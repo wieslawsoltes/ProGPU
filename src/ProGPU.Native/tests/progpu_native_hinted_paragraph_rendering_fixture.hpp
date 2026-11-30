@@ -233,8 +233,10 @@ void verify_hinted_paragraph_glyph_rendering(Render render, Require require) {
                 if (no_ink) require(pixels[0][pixel + 3U] == 255U, "hinted paragraph no-ink clear alpha changed");
             }
             require(painted != no_ink, "hinted paragraph GPU compared empty images or painted no-ink input");
+            // The first frame writes its instances; the replay of the same
+            // instances on the same engine writes only what changed: nothing.
             if (!no_ink) require(first_color && second_color && rendered_metrics[0].instance_upload_bytes != 0U &&
-                rendered_metrics[2].instance_upload_bytes != 0U, "hinted paragraph GPU omitted a visible style or current instances");
+                rendered_metrics[2].instance_upload_bytes == 0U, "hinted paragraph GPU omitted a visible style or current instances");
             else require(rendered_metrics[0].instance_upload_bytes == 0U && rendered_metrics[0].outline_upload_bytes == 0U &&
                 rendered_metrics[0].coverage_staging_bytes == 0U && rendered_metrics[0].uniform_upload_bytes == 0U,
                 "hinted paragraph no-ink sources entered raster or instance uploads");
