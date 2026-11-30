@@ -825,8 +825,9 @@ bool render_browser_frame(double, void*) {
         builder_frame_metrics.color_glyph_upload_bytes != 0U ||
         builder_frame_metrics.text_style_upload_bytes != 0U ||
         builder_frame_metrics.coverage_staging_bytes != 0U ||
-        builder_frame_metrics.vertex_upload_bytes !=
-            4U * sizeof(progpu::native::vector_vertex)) {
+        // The image page keeps its vertex buffer; its quads did not move, so
+        // only the 16 pixel bytes are written.
+        builder_frame_metrics.vertex_upload_bytes != 0U) {
         std::fprintf(
             stderr,
             "C++ incremental image metrics: brush=%" PRIu64
