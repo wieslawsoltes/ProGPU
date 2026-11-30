@@ -332,7 +332,9 @@ void verify_hinted_glyph_rendering(Render render, Require require) {
                 if (no_ink) require(pixels[0][pixel + 3U] == 255U, "hinted no-ink target clear alpha changed");
             }
             require(painted != no_ink, "hinted rendering compared empty images or painted a no-ink descriptor");
-            if (!no_ink) require(metrics[0].instance_upload_bytes != 0U && metrics[2].instance_upload_bytes != 0U,
+            // The first frame writes its instances; the replay of the same
+            // instances on the same engine writes only what changed: nothing.
+            if (!no_ink) require(metrics[0].instance_upload_bytes != 0U && metrics[2].instance_upload_bytes == 0U,
                 "hinted flags-zero consumer did not upload current original instances");
             if (no_ink) require(metrics[0].instance_upload_bytes == 0U && metrics[0].outline_upload_bytes == 0U &&
                 metrics[0].coverage_staging_bytes == 0U && metrics[0].uniform_upload_bytes == 0U,
