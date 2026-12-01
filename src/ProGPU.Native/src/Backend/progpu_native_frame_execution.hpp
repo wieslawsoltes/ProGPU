@@ -10,6 +10,7 @@
 struct progpu_native_engine;
 struct semantic_group_compiled;
 struct semantic_compiled_scene;
+struct semantic_group_tree_compiled;
 
 namespace progpu::native::groups {
 struct group;
@@ -103,12 +104,14 @@ progpu_native_status compile_group(
     progpu_native_scene_frame_metrics* metrics);
 
 // The root pass of a tree of groups compiled on their own: the spans of each
-// compiled scene in order, in one pass into the frame's target, then the submit
-// of the encoder with the compute work of the compiles before it.
+// compiled scene of `tree.order` in order, in one pass into the frame's target,
+// then the submit of the encoder with the compute work of the compiles before
+// it. Chunks of groups whose compiles did not change are replayed as the render
+// bundles of `tree.root_chunks`.
 progpu_native_status replay_compiled_scenes(
     progpu_native_engine* engine,
     const progpu_native_scene_frame& frame,
-    std::span<semantic_compiled_scene* const> scenes,
+    semantic_group_tree_compiled& tree,
     progpu_native_scene_frame_metrics* metrics);
 
 // Draws the tree of `scene_id` from its groups compiled on their own, when every

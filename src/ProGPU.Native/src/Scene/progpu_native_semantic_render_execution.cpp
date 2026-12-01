@@ -7315,9 +7315,10 @@ progpu_native_status render_scene(
 progpu_native_status replay_compiled_scenes(
     progpu_native_engine* engine,
     const progpu_native_scene_frame& frame,
-    std::span<semantic_compiled_scene* const> scenes,
+    semantic_group_tree_compiled& tree,
     progpu_native_scene_frame_metrics* metrics) {
     const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+    const std::span<semantic_compiled_scene* const> scenes(tree.order);
     const std::uint64_t submission_start = engine->submission_count;
     // The frame uniforms of the root pass, as render_scene writes them for a frame
     // without destination sampling.
@@ -7371,26 +7372,140 @@ progpu_native_status replay_compiled_scenes(
     std::uint32_t draw_calls = 0U;
     // The scissor of the pass, set again only when a span has another one.
     std::array<std::uint32_t, 4U> scissor{0U, 0U, frame.width, frame.height};
-    for (const auto* scene : scenes) {
-        for (const auto& span : scene->render_bundle_spans) {
-            const std::array<std::uint32_t, 4U> clip{span.clip_x, span.clip_y, span.clip_width, span.clip_height};
-            if (clip != scissor) {
-                wgpuRenderPassEncoderSetScissorRect(pass, clip[0], clip[1], clip[2], clip[3]);
-                scissor = clip;
-            }
-            if (span.bundle != nullptr) {
-                wgpuRenderPassEncoderExecuteBundles(pass, 1U, &span.bundle);
-                state.reset();
-            } else if (!replay_semantic_span_commands(
-                    pass, scene->span_commands.data() + span.command_offset, span.command_count, state)) {
-                wgpuRenderPassEncoderEnd(pass);
-                wgpuRenderPassEncoderRelease(pass);
-                discard_encoder();
-                return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                    "The commands of a group's span could not be replayed.");
-            }
-            draw_calls += span.draw_call_count;
+    const auto set_scissor = [&](const std::array<std::uint32_t, 4U>& clip) noexcept {
+        if (clip != scissor) {
+            wgpuRenderPassEncoderSetScissorRect(pass, clip[0], clip[1], clip[2], clip[3]);
+            scissor = clip;
         }
+    };
+    const auto span_clip = [](const semantic_render_bundle_span& span) noexcept {
+        return std::array<std::uint32_t, 4U>{span.clip_x, span.clip_y, span.clip_width, span.clip_height};
+    };
+    const auto replay_direct = [&](std::size_t begin, std::size_t end) noexcept {
+        for (std::size_t index = begin; index < end; ++index) {
+            const auto* scene = scenes[index];
+            for (const auto& span : scene->render_bundle_spans) {
+                set_scissor(span_clip(span));
+                if (span.bundle != nullptr) {
+                    wgpuRenderPassEncoderExecuteBundles(pass, 1U, &span.bundle);
+                    state.reset();
+                } else if (!replay_semantic_span_commands(
+                        pass, scene->span_commands.data() + span.command_offset, span.command_count, state)) {
+                    return false;
+                }
+                draw_calls += span.draw_call_count;
+            }
+        }
+        return true;
+    };
+    // Records the spans of scenes [begin, end) as bundles, one per run of spans
+    // under one scissor; a span with a bundle of its own keeps it. False when a
+    // bundle could not be made: the chunk is then replayed from its lists.
+    const auto record_chunk = [&](semantic_group_root_chunk& chunk, std::size_t begin, std::size_t end) {
+        WGPURenderBundleEncoder encoder = nullptr;
+        progpu::native::span_commands::replay_state bundle_state{};
+        semantic_group_root_run run{};
+        bool recorded = true;
+        const auto finish_run = [&]() {
+            if (encoder == nullptr) {
+                return;
+            }
+            run.bundle = finish_semantic_span_bundle(encoder, recorded);
+            encoder = nullptr;
+            if (run.bundle == nullptr) {
+                recorded = false;
+                return;
+            }
+            chunk.runs.push_back(run);
+        };
+        for (std::size_t index = begin; index < end && recorded; ++index) {
+            const auto* scene = scenes[index];
+            for (const auto& span : scene->render_bundle_spans) {
+                const auto clip = span_clip(span);
+                if (encoder != nullptr && (span.bundle != nullptr || clip != run.clip)) {
+                    finish_run();
+                    if (!recorded) {
+                        break;
+                    }
+                }
+                if (span.bundle != nullptr) {
+                    wgpuRenderBundleAddRef(span.bundle);
+                    chunk.runs.push_back(semantic_group_root_run{span.bundle, clip, span.draw_call_count});
+                    continue;
+                }
+                if (encoder == nullptr) {
+                    encoder = begin_semantic_span_bundle(*engine);
+                    if (encoder == nullptr) {
+                        recorded = false;
+                        break;
+                    }
+                    bundle_state.reset();
+                    run = semantic_group_root_run{nullptr, clip, 0U};
+                }
+                if (!record_semantic_span_bundle_commands(encoder,
+                        scene->span_commands.data() + span.command_offset, span.command_count, bundle_state)) {
+                    recorded = false;
+                    break;
+                }
+                run.draw_calls += span.draw_call_count;
+            }
+        }
+        finish_run();
+        if (!recorded) {
+            progpu_native_engine::release_group_root_chunk(chunk);
+        }
+        return recorded;
+    };
+    bool replayed = true;
+    try {
+        const std::size_t count = scenes.size();
+        const std::size_t chunk_groups = semantic_group_root_chunk_groups;
+        const std::size_t chunk_count = (count + chunk_groups - 1U) / chunk_groups;
+        while (tree.root_chunks.size() > chunk_count) {
+            progpu_native_engine::release_group_root_chunk(tree.root_chunks.back());
+            tree.root_chunks.pop_back();
+        }
+        tree.root_chunks.resize(chunk_count);
+        for (std::size_t chunk_index = 0U; chunk_index < chunk_count && replayed; ++chunk_index) {
+            auto& chunk = tree.root_chunks[chunk_index];
+            const std::size_t begin = chunk_index * chunk_groups;
+            const std::size_t end = std::min(count, begin + chunk_groups);
+            const std::span<const std::uint64_t> key(tree.order_serials.data() + begin, end - begin);
+            if (!std::equal(key.begin(), key.end(), chunk.key.begin(), chunk.key.end())) {
+                // Groups compiled since the chunk was last met: replayed from their
+                // lists, and recorded the next frame that meets them unchanged.
+                progpu_native_engine::release_group_root_chunk(chunk);
+                chunk.key.assign(key.begin(), key.end());
+                replayed = replay_direct(begin, end);
+                continue;
+            }
+            if (!chunk.recorded) {
+                chunk.recorded = true;
+                if (!record_chunk(chunk, begin, end)) {
+                    replayed = replay_direct(begin, end);
+                    continue;
+                }
+            }
+            for (const auto& run : chunk.runs) {
+                set_scissor(run.clip);
+                wgpuRenderPassEncoderExecuteBundles(pass, 1U, &run.bundle);
+                draw_calls += run.draw_calls;
+            }
+            state.reset();
+        }
+    } catch (const std::bad_alloc&) {
+        // The root pass is drawn from the lists of every group, and no chunk is kept.
+        progpu_native_engine::release_group_root_pass(tree);
+        state.reset();
+        draw_calls = 0U;
+        replayed = false;
+    }
+    if (!replayed) {
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        discard_encoder();
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The commands of a group's span could not be replayed.");
     }
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);

@@ -1474,6 +1474,26 @@ void verify_group_pixels(const gpu_context& gpu)
         require(submit(removal.build(scene, 5U), nullptr) == removed_expected,
             "a removed compiled group was still drawn");
 
+        // Frames that keep the compiles of the groups replay the root pass from
+        // render bundles: the first such frame records them, and a moved group
+        // keeps them, its translation written to its slot.
+        require(submit(groups::delta_writer{}.build(scene, 6U), nullptr) == removed_expected,
+            "the root pass recorded as bundles drew other pixels");
+        groups::delta_writer move_back;
+        auto placed = groups::default_properties();
+        placed.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        placed.transform = translation(10.0F, 5.0F);
+        move_back.properties(1U, placed);
+        // The expected pixels first: their engine writes the metrics too.
+        const auto placed_expected = expected_of(plain_scene(10.0F, 5.0F, red, false, 1U));
+        const auto placed_pixels = submit(move_back.build(scene, 7U), nullptr);
+        require(placed_pixels == placed_expected && metrics.command_count == 0U,
+            "a group moved under the bundles of the root pass drew other pixels or was compiled again");
+        groups::delta_writer move_again;
+        move_again.properties(1U, moved);
+        require(submit(move_again.build(scene, 8U), nullptr) == removed_expected,
+            "a group moved twice under the bundles of the root pass drew other pixels");
+
         // A clip sends the tree to the flattened path, and taking it away brings it
         // back; the clip holds the whole content, so the pixels stay.
         groups::delta_writer clip;
@@ -1482,14 +1502,14 @@ void verify_group_pixels(const gpu_context& gpu)
         clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
         clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
         clip.properties(3U, clipped_group);
-        require(submit(clip.build(scene, 6U), nullptr) == removed_expected,
+        require(submit(clip.build(scene, 9U), nullptr) == removed_expected,
             "a clipped tree drew other pixels on the flattened path");
         groups::delta_writer unclip;
         clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_NONE;
         clipped_group.clip_rect = {};
         unclip.properties(3U, clipped_group);
         unclip.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
-        require(submit(unclip.build(scene, 7U), nullptr) == removed_expected,
+        require(submit(unclip.build(scene, 10U), nullptr) == removed_expected,
             "a tree back from the flattened path drew other pixels");
         // And to the flattened path again, after compiled frames that changed the tree.
         groups::delta_writer clip_again;
@@ -1497,8 +1517,8 @@ void verify_group_pixels(const gpu_context& gpu)
         clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
         clip_again.properties(3U, clipped_group);
         clip_again.properties(1U, moved);
-        require(submit(clip_again.build(scene, 8U), nullptr) == removed_expected &&
-                submit(groups::delta_writer{}.build(scene, 9U), nullptr) == removed_expected,
+        require(submit(clip_again.build(scene, 11U), nullptr) == removed_expected &&
+                submit(groups::delta_writer{}.build(scene, 12U), nullptr) == removed_expected,
             "the flattened path drew a stream of the tree from before the compiled frames");
     }
     wgpuTextureViewRelease(view);

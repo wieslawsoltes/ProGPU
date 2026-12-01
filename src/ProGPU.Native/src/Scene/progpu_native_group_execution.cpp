@@ -156,6 +156,7 @@ progpu_native_status compile_group(
     group.width = frame.width;
     group.height = frame.height;
     group.dpi_scale = frame.dpi_scale;
+    group.compile_serial = ++engine->group_compile_serial;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
@@ -260,7 +261,9 @@ progpu_native_status render_group_tree(
                     engine->release_compiled_scene(entry.second.scene);
                     entry.second.content_hash = 0U;
                 }
+                progpu_native_engine::release_group_root_pass(compiled);
                 compiled.order.clear();
+                compiled.order_serials.clear();
             }
         }
         if (!compiled.alone) {
@@ -282,7 +285,9 @@ progpu_native_status render_group_tree(
             compiled.dpi_scale != frame.dpi_scale) {
             compiled.current = false;
             compiled.order.clear();
+            compiled.order_serials.clear();
             compiled.order.reserve(compiled.groups.size());
+            compiled.order_serials.reserve(compiled.groups.size());
             // The groups in drawing order: a group's content, then its children.
             struct pending_group final {
                 std::uint64_t id;
@@ -316,6 +321,7 @@ progpu_native_status render_group_tree(
                                 engine->semantic_encoder = nullptr;
                             }
                             compiled.order.clear();
+                            compiled.order_serials.clear();
                             return status;
                         }
                         ++compiled.groups_reencoded;
@@ -343,6 +349,7 @@ progpu_native_status render_group_tree(
                         ++compiled.groups_reused;
                     }
                     compiled.order.push_back(&record.scene);
+                    compiled.order_serials.push_back(record.compile_serial);
                 }
                 for (auto child = value.children.rbegin(); child != value.children.rend(); ++child) {
                     pending.push_back({*child, transform});
@@ -355,7 +362,7 @@ progpu_native_status render_group_tree(
         } else {
             compiled.groups_reused = static_cast<std::uint32_t>(compiled.order.size());
         }
-        const auto status = replay_compiled_scenes(engine, frame, compiled.order, metrics);
+        const auto status = replay_compiled_scenes(engine, frame, compiled, metrics);
         if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
             return status;
         }

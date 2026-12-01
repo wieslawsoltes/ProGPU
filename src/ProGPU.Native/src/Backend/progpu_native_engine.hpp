@@ -261,13 +261,47 @@ struct semantic_group_compiled {
     // The frame of the tree that last drew it, so that groups removed from the
     // tree are found.
     std::uint64_t last_frame = 0U;
+    // Names this compile of the group: no other compile of any group in the engine
+    // has it. The root pass knows by it that the group's commands are unchanged.
+    std::uint64_t compile_serial = 0U;
+};
+
+// Draws of the root pass of a tree drawn from its groups under one scissor: a
+// render bundle recorded from the command lists of consecutive groups, or the
+// bundle a span had of its own.
+struct semantic_group_root_run {
+    WGPURenderBundle bundle = nullptr;
+    std::array<std::uint32_t, 4U> clip{};
+    std::uint32_t draw_calls = 0U;
+};
+
+// How many consecutive groups a chunk of the root pass holds. A changed group
+// sends its chunk back to the command lists for a frame, and each chunk costs one
+// bundle execution: 64 keeps both small for trees of a few to many thousand
+// groups (32 to 128 measure the same on 1,000 groups).
+inline constexpr std::size_t semantic_group_root_chunk_groups = 64U;
+
+// Consecutive groups of the root pass, replayed as render bundles while the
+// groups it holds keep their compiles. A translation written into a group's
+// transform slot changes what a draw reads, not the commands, so it keeps them.
+// A chunk met with other compiles is replayed from the command lists, and
+// recorded as bundles the next frame that meets it unchanged.
+struct semantic_group_root_chunk {
+    // The compile serials of its groups, in drawing order.
+    std::vector<std::uint64_t> key;
+    std::vector<semantic_group_root_run> runs;
+    bool recorded = false;
 };
 
 // The groups of one tree compiled on their own, and what its root pass draws.
 struct semantic_group_tree_compiled {
     std::unordered_map<std::uint64_t, semantic_group_compiled> groups;
-    // The compiled scenes of the groups with content, in drawing order.
+    // The compiled scenes of the groups with content, in drawing order, and the
+    // compile serial of each.
     std::vector<semantic_compiled_scene*> order;
+    std::vector<std::uint64_t> order_serials;
+    // The root pass over `order`, in chunks of consecutive groups.
+    std::vector<semantic_group_root_chunk> root_chunks;
     // Whether every group of the tree as it is can be drawn this way (`checked`).
     bool checked = false;
     bool alone = false;
@@ -1652,12 +1686,32 @@ struct progpu_native_engine {
         compiled = current;
     }
 
+    // Releases the bundles of a chunk of a root pass of groups.
+    static void release_group_root_chunk(semantic_group_root_chunk& chunk) noexcept {
+        for (auto& run : chunk.runs) {
+            if (run.bundle != nullptr) {
+                wgpuRenderBundleRelease(run.bundle);
+            }
+        }
+        chunk.runs.clear();
+        chunk.recorded = false;
+    }
+
+    // Releases the root pass of a tree of groups.
+    static void release_group_root_pass(semantic_group_tree_compiled& tree) noexcept {
+        for (auto& chunk : tree.root_chunks) {
+            release_group_root_chunk(chunk);
+        }
+        tree.root_chunks.clear();
+    }
+
     // Releases the groups of a scene compiled on their own, or of every scene.
     void release_group_compiled(std::uint64_t scene_id) noexcept {
         const auto found = group_compiled.find(scene_id);
         if (found == group_compiled.end()) {
             return;
         }
+        release_group_root_pass(found->second);
         for (auto& entry : found->second.groups) {
             release_compiled_scene(entry.second.scene);
         }
@@ -1666,6 +1720,7 @@ struct progpu_native_engine {
 
     void release_group_compiled() noexcept {
         for (auto& scene : group_compiled) {
+            release_group_root_pass(scene.second);
             for (auto& entry : scene.second.groups) {
                 release_compiled_scene(entry.second.scene);
             }
@@ -2720,6 +2775,8 @@ struct progpu_native_engine {
     // The groups compiled on their own, by scene id and group id (stage 2 of #470).
     std::unordered_map<std::uint64_t, semantic_group_tree_compiled> group_compiled;
     std::uint64_t group_frame_clock = 0U;
+    // The last compile serial given to a group (`semantic_group_compiled`).
+    std::uint64_t group_compile_serial = 0U;
     // Set while a group is compiled: render_scene stops after the compile phase.
     bool semantic_compile_only = false;
 };

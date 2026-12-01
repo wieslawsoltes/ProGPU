@@ -738,10 +738,8 @@ bool replay_semantic_span_commands(
             pass, words, count, state);
 }
 
-WGPURenderBundle create_semantic_span_bundle(
-    progpu_native_engine& engine,
-    const std::uint64_t* words,
-    std::size_t count) {
+WGPURenderBundleEncoder begin_semantic_span_bundle(
+    progpu_native_engine& engine) {
     WGPURenderBundleEncoderDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view(
         "ProGPU kept semantic clip-span bundle encoder");
@@ -749,17 +747,24 @@ WGPURenderBundle create_semantic_span_bundle(
     descriptor.colorFormats = &engine.target_format;
     descriptor.depthStencilFormat = WGPUTextureFormat_Undefined;
     descriptor.sampleCount = 1U;
-    WGPURenderBundleEncoder encoder = wgpuDeviceCreateRenderBundleEncoder(
-        engine.device, &descriptor);
-    if (encoder == nullptr) {
-        return nullptr;
-    }
-    progpu::native::span_commands::replay_state state{};
-    const bool replayed =
+    return wgpuDeviceCreateRenderBundleEncoder(engine.device, &descriptor);
+}
+
+bool record_semantic_span_bundle_commands(
+    WGPURenderBundleEncoder encoder,
+    const std::uint64_t* words,
+    std::size_t count,
+    progpu::native::span_commands::replay_state& state) {
+    return encoder != nullptr &&
         progpu::native::span_commands::replay<semantic_span_bundle_sink>(
             encoder, words, count, state);
+}
+
+WGPURenderBundle finish_semantic_span_bundle(
+    WGPURenderBundleEncoder encoder,
+    bool recorded) {
     WGPURenderBundle bundle = nullptr;
-    if (replayed) {
+    if (recorded) {
         WGPURenderBundleDescriptor finish_descriptor{};
         finish_descriptor.label = progpu::native::webgpu::string_view(
             "ProGPU kept semantic clip-span bundle");
@@ -767,6 +772,20 @@ WGPURenderBundle create_semantic_span_bundle(
     }
     wgpuRenderBundleEncoderRelease(encoder);
     return bundle;
+}
+
+WGPURenderBundle create_semantic_span_bundle(
+    progpu_native_engine& engine,
+    const std::uint64_t* words,
+    std::size_t count) {
+    WGPURenderBundleEncoder encoder = begin_semantic_span_bundle(engine);
+    if (encoder == nullptr) {
+        return nullptr;
+    }
+    progpu::native::span_commands::replay_state state{};
+    const bool replayed =
+        record_semantic_span_bundle_commands(encoder, words, count, state);
+    return finish_semantic_span_bundle(encoder, replayed);
 }
 
 } // namespace progpu::native::execution
