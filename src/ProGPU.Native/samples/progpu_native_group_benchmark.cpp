@@ -2,9 +2,16 @@
 // each a translated group of six rectangles and rounded rectangles, against the
 // same scene written whole:
 //
-//   progpu_native_group_benchmark [frames]           the four medians below
+//   progpu_native_group_benchmark [frames]           the five medians below
+//   progpu_native_group_benchmark [frames] steady    the same, with the CPU kept
+//                                                    busy for 6 ms after each round
 //   progpu_native_group_benchmark [frames] groups    only frames with one changed
 //                                                    group, for a profiler
+//
+// The CPU lowers its clock while it waits for the GPU between frames, and the
+// shorter the group frames are, the lower it goes before the next frame: a change
+// that makes some frames much cheaper makes the others look slower. `steady`
+// holds the clock up, so builds compare by their own work.
 //
 // - whole, one changed: the host writes the whole scene with one group changed;
 // - whole, rewritten unchanged: the host writes the whole scene again, unchanged;
@@ -138,6 +145,7 @@ int main(int argc, char** argv) {
     std::uint64_t generation = 1U;
     const auto unchanged_whole = whole(1U, 0U, 0.2F);
     const bool only_groups = argc > 2 && std::strcmp(argv[2], "groups") == 0;
+    const bool steady = argc > 2 && std::strcmp(argv[2], "steady") == 0;
     for (int f = 0; f < frames; ++f) {
         ++generation;
         if (only_groups) {
@@ -182,6 +190,13 @@ int main(int argc, char** argv) {
         }
         groups_moved.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
         (void)wgpuDevicePoll(device, true, nullptr);
+        if (steady) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6);
+            volatile std::uint64_t spins = 0U;
+            while (std::chrono::steady_clock::now() < until) {
+                spins = spins + 1U;
+            }
+        }
     }
     if (only_groups) return 0;
     std::printf("medians in ms: whole, one changed %.3f | whole, rewritten unchanged %.3f | "

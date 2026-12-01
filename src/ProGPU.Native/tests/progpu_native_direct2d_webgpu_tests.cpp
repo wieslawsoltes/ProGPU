@@ -1483,11 +1483,12 @@ void verify_group_pixels(const gpu_context& gpu)
         require(submit(removal.build(scene, 5U), nullptr) == removed_expected,
             "a removed compiled group was still drawn");
 
-        // Frames that keep the compiles of the groups replay the root pass from
-        // render bundles: the first such frame records them, and a moved group
-        // keeps them, its translation written to its slot.
+        // Frames that keep the compiles of the groups after a removal: a frame with
+        // no delta, and moves that write the moved group's vertices in the shared
+        // page (without a page, the root pass would keep its bundles and write the
+        // slot).
         require(submit(groups::delta_writer{}.build(scene, 6U), nullptr) == removed_expected,
-            "the root pass recorded as bundles drew other pixels");
+            "a frame with no delta after a removal drew other pixels");
         groups::delta_writer move_back;
         auto placed = groups::default_properties();
         placed.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
@@ -1497,11 +1498,11 @@ void verify_group_pixels(const gpu_context& gpu)
         const auto placed_expected = expected_of(plain_scene(10.0F, 5.0F, red, false, 1U));
         const auto placed_pixels = submit(move_back.build(scene, 7U), nullptr);
         require(placed_pixels == placed_expected && metrics.command_count == 0U,
-            "a group moved under the bundles of the root pass drew other pixels or was compiled again");
+            "a group moved after a removal drew other pixels or was compiled again");
         groups::delta_writer move_again;
         move_again.properties(1U, moved);
         require(submit(move_again.build(scene, 8U), nullptr) == removed_expected,
-            "a group moved twice under the bundles of the root pass drew other pixels");
+            "a group moved back after a removal drew other pixels");
 
         // A clip sends the tree to the flattened path, and taking it away brings it
         // back; the clip holds the whole content, so the pixels stay.

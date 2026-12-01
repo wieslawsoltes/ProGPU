@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 5 done)
+### Stage 2: compiled per group (route A, steps 1 to 8 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -313,9 +313,14 @@ How a step is measured:
   The compiled scene therefore comes after the other fields, and what stage 2 adds to the engine
   comes after it. Check a step that adds or removes engine fields against this before looking for
   a cause in the code.
+- The group benchmark has a `steady` mode, which keeps the CPU busy for 6 ms after each round of
+  frames. The CPU lowers its clock while it waits for the GPU between frames, and the shorter the
+  group frames are, the lower it goes: from step 7 on, the group frames are so short that the
+  whole-scene frames of the same run look 10 % slower in the default mode, with no change to their
+  code. In `steady` mode they are the same as on the base. Builds are compared in both modes.
 
 Numbers, means of interleaved runs (five rounds each) on an Apple M3 Pro, in ms. The first table
-is from the benchmark before step 5 (four frames), the second from the benchmark of step 5, which
+is from the benchmark before step 5 (four frames), the others from the benchmark of step 5, which
 adds the frame where one group only moves:
 
 | Build | Whole, one changed | Whole, unchanged | Groups, one changed | Groups, no delta |
@@ -332,18 +337,42 @@ adds the frame where one group only moves:
 | Step 4 | 4.00 | 3.92 | 1.36 | 1.02 | 1.13 |
 | Step 5 | 3.70 | 3.65 | 1.22 | 0.98 | 1.08 |
 
+Steps 6 to 8, default mode (left) and `steady` mode (right), one run of each:
+
+| Build | Whole, one changed | Whole, unchanged | Groups, one changed | Groups, no delta | Groups, one moved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base (stage 1) | 3.90 / 3.79 | 3.68 / 3.55 | 4.12 / 4.09 | 0.337 / 0.333 | 3.65 / 3.64 |
+| Step 5 | 3.70 / 3.66 | 3.65 / 3.58 | 1.25 / 1.23 | 1.01 / 1.01 | 1.13 / 1.05 |
+| Step 6 | 3.78 / 3.66 | 3.72 / 3.55 | 0.93 / 0.90 | 0.74 / 0.73 | 0.81 / 0.76 |
+| Step 7 | 4.20 / 3.65 | 4.12 / 3.61 | 0.39 / 0.30 | 0.049 / 0.043 | 0.20 / 0.14 |
+| Step 8 | 4.11 / 3.62 | 4.04 / 3.57 | 0.42 / 0.34 | 0.049 / 0.043 | 0.15 / 0.11 |
+
 What the numbers say:
 
-- A changed group now costs that group: its compile is about 0.05 to 0.1 ms of the 1.2 ms. The
-  rest is the root pass, which replays the 1,000 groups as 1,000 draws, each with its own bind
-  group and buffers (a profile puts it in `wgpuRenderPassEncoderEnd`, where wgpu records the pass
-  into Metal, and in the driver's `drawIndexedPrimitives`).
-- That root pass is also why a frame with no delta costs 0.98 ms instead of 0.34 ms: stage 1
-  replays the kept bundles of one flattened scene, whose 6,000 shapes draw in a few calls. The
-  floor of route A is one draw per group until groups share pages (#471, below).
-- A moved group costs the root pass and an 8-byte write.
-- The whole-scene frames run on the same engine as the groups; step 4's 4.00 and 3.92 did not
-  repeat with step 5 and are within the noise of a run with 1,000 more compiled scenes alive.
+- Step 4 made a frame with no delta cost 0.98 ms instead of 0.34 ms. Its root pass replayed the
+  1,000 groups as 1,000 draws, each with its own bind group and buffers: a profile put the time in
+  `wgpuRenderPassEncoderEnd`, where wgpu records the pass into Metal (`drawIndexedPrimitives`,
+  `setVertexBuffer`, `setFragmentBuffer` per group), and in the submit, which tracks every buffer
+  the pass names.
+- Step 6 (the root pass as render bundles) saves wgpu's checks but not the Metal calls or the
+  tracking: 0.72 ms with no delta, still twice stage 1. Bundles alone are not enough.
+- Step 7 (shared pages, #471) draws the tree in one call per run of groups under one scissor:
+  1,000 groups are one draw. Every group frame is now below stage 1: about 0.05 ms with no delta,
+  0.3 to 0.4 ms with one group changed (of which the compile of the group is under a tenth), and
+  0.1 to 0.2 ms with one group moved.
+- What a changed or moved frame still pays, by a profile of step 8: the submit and the start of
+  the pass in wgpu and Metal (about half), the walk of the tree and `check_tree` (both visit every
+  group on a frame with records), the compile of the group.
+- The whole-scene frames of steps 7 and 8 look 10 % slower in the default mode only: in `steady`
+  mode they are those of the base. Their code did not change; the group frames around them got
+  short enough for the CPU clock to drop (see above).
+- Step 8 against step 7: a moved group no longer makes the page look into every group (0.14 to
+  0.11 ms in `steady` mode). Its one changed frame does less work and still measures about
+  0.03 ms slower in both modes. The same clock effect works within a frame: adding back the scan
+  of every group that step 8 removed (an experiment, not committed) makes that frame 0.035 ms
+  faster again, and the benchmark mode that draws only changed frames gives 0.76 ms for step 7
+  and 0.53 ms for step 8. Work taken out of a frame this short is not yet worth its time on this
+  machine; it is kept because it scales with the groups that changed, not with the tree.
 
 1. **The compiled scene as a structure** (pure refactor, done).
    - `semantic_compiled_scene` (`src/Backend/progpu_native_engine.hpp`) holds what `render_scene`
@@ -434,18 +463,80 @@ What the numbers say:
      way.
    - The path, glyph and image families read the slot when their content can be compiled alone.
 
+6. **The root pass as render bundles** (done; now the fallback of step 7).
+   - The root pass is cut into chunks of 64 consecutive groups (`semantic_group_root_chunk`). A
+     chunk whose groups kept their compiles is replayed as render bundles, one per run of spans
+     under one scissor. Each compile of a group has a serial of its own (`compile_serial`), and a
+     chunk is keyed by the serials of its groups.
+   - A chunk met with a new compile is replayed from the command lists and recorded the next frame
+     that meets it unchanged (as the kept bundles of #439 are made the second time). A slot write
+     changes what a draw reads, not the commands, so a move keeps the bundles.
+   - 32 to 128 groups per chunk measure the same; 64 bounds both the groups a change sends back
+     to the lists and the bundle executions of a frame.
+   - Since step 7 the chunks draw only a tree the shared page cannot hold.
+7. **Shared pages (#471)** (done for the analytic family).
+   - `semantic_group_page` (one per tree, in `semantic_group_tree_compiled`) holds the analytic
+     data of every group in drawing order: vertices, indices, brushes and gradient stops. Each
+     group's place is its `semantic_group_placement`. Its indices are moved past the vertices of
+     the groups before it, its vertices' brush indices past their brushes, its brushes' stop
+     offsets past their stops.
+   - A group that takes its translation late has it added to its vertices on the CPU, which is
+     the sum the vertex stage makes with the slot (the late transform is otherwise the identity
+     for these vertices), so the pixels stay those of the scene written whole. One bind group
+     names the page's brushes and stops with the frame uniforms.
+   - The root pass over the page is written once into a command store: each group's command lists
+     with its analytic bind group and buffers replaced by the page's and its first indices moved;
+     what sets the state already set is left out; an indexed draw that continues the one before
+     with the same state joins it. Consecutive groups under one scissor become one draw. A group
+     whose content has a clip in its states draws under its own scissor and keeps its translation
+     in its vertices.
+   - Writes: a frame with no delta writes nothing; a moved group writes its vertices (and the 8
+     bytes of its slot, kept for the fallback); a group compiled again with the same sizes writes
+     its own ranges; a change of the structure or of a group's sizes lays the page out again and
+     writes it whole. The buffers grow by doubling and the layout is always compact, so adding and
+     removing groups leaves no holes.
+   - A tree the page cannot hold keeps the chunks of step 6: spans that are not plain command
+     lists, more than 2^24 brushes (brush indices are vertex floats), or a buffer that cannot be
+     made.
+   - `verify_group_pixels` checks the one draw and the writes of a frame with no delta and of a
+     move, and a tree with a group whose content has a clip in its states against the same tree on
+     the flattened path (a frame that captures CPU stages takes it), through a move of that group
+     with a child and a change that lays the page out again.
+8. **The page looks only into groups compiled since they were placed** (done).
+   - A placed compile was eligible and keeps its sizes and commands, so a frame reads for each
+     group only whether its compile and translation are those placed.
+   - A group compiled again gets a signature of what it adds to the root pass
+     (`command_signature`: its spans' clips and command lists with its own analytic bind group and
+     buffers taken out). The commands over the page are written again only when a signature
+     changes, the page is laid out again or its buffers or bind group are made again.
+
+   - Memory: `progpu_native_engine_get_gpu_memory_snapshot` counts the buffers of every compiled
+     scene, the groups' included, and of each tree's page. `verify_group_pixels` adds and removes
+     a group each frame for 10,000 frames, each drawn from the page in one call, and checks that
+     the buffers and their bytes after the last frame are those after the hundredth.
+
 Left to do:
 
 - **Counters (#463).** The frame counters of #463 are not on this stack. Each tree's
   `semantic_group_tree_compiled` already counts, per frame, `groups_reencoded`, `groups_reused`,
-  `groups_moved` (reused with only the slot written), `groups_removed` and `group_upload_bytes`;
+  `groups_moved` (reused with only their translation written: the slot, and their vertices in
+  the shared page), `groups_removed` and `group_upload_bytes`;
   they are copied into the frame counters once the stacks merge, and the tests listed under
   Counters are then written against them.
-- **The root pass floor: shared pages (#471).** One draw per group makes the root pass cost the
-  number of groups. With the groups' vertices in pages they share, and the slot index carried per
-  instance instead of per bind group, consecutive groups of one family draw in one call, and a
-  frame with no delta comes back to the cost of stage 1.
+- **Shared pages, what is left of #471:**
+  - the budget of #477 (drop the compiled form and the page place of the groups drawn longest
+    ago);
+  - a compile that fills only the CPU side of a group's pages: the compile still writes the
+    group's own analytic buffers and slot, which the page path does not draw from (they are the
+    fallback's);
+  - the counters of #463 for the page writes (the tests use the frame metrics for now).
+- **Frames with records still visit every group:** `check_tree` and the walk of
+  `render_group_tree` run over the whole tree on any frame with records. A delta without
+  structure records (contents and properties only) could name the groups to visit: the touched
+  groups and the subtrees of changed transforms.
 - **More content compiled alone:** glyph runs and paths (the atlas conditions above), images,
-  strokes; then clips and opacity per group; the slot in every family.
+  strokes; then clips and opacity per group; the slot in every family. Each family compiled alone
+  also needs its place in the shared page; until it has one, its draws keep their own buffers
+  within the root pass over the page, one draw per group.
 - **Device loss:** the tree is not yet cloned to a replacement engine (as in stage 1); the compiled
   groups are GPU data and are compiled again there.
