@@ -255,6 +255,40 @@ bool page_eligible(const semantic_group_compiled& group) noexcept {
         scene.indices.size() <= std::numeric_limits<std::uint32_t>::max();
 }
 
+// What a group adds to the root pass over the page, as a hash of its spans'
+// clips and command lists with its own analytic bind group and buffers taken out:
+// a compile with the same signature leaves the page's commands as they are.
+std::uint64_t command_signature(const semantic_group_compiled& group) noexcept {
+    const auto& scene = group.scene;
+    const std::array<span_handle, 3U> own{handle_of(scene.analytic_uniform_bind_group),
+        handle_of(scene.analytic_cache.vertex_buffer), handle_of(scene.analytic_cache.index_buffer)};
+    std::uint64_t hash = 14695981039346656037ULL;
+    const auto add = [&](std::uint64_t word) noexcept {
+        hash ^= word;
+        hash *= 1099511628211ULL;
+        hash ^= hash >> 29U;
+    };
+    for (const auto& span : scene.render_bundle_spans) {
+        add(span.clip_x);
+        add(span.clip_y);
+        add(span.clip_width);
+        add(span.clip_height);
+        add(span.command_count);
+        const auto* words = scene.span_commands.data() + span.command_offset;
+        for (std::size_t index = 0U; index < span.command_count; ++index) {
+            const auto word = words[index];
+            std::uint64_t token = word;
+            for (std::size_t own_index = 0U; own_index < own.size(); ++own_index) {
+                if (own[own_index] != 0U && word == own[own_index]) {
+                    token = own_index + 1U;
+                }
+            }
+            add(token);
+        }
+    }
+    return hash;
+}
+
 // Writes a group's analytic data at its place in the page, with its indices,
 // brush indices and stop offsets moved past those of the groups before it.
 void fill_group(semantic_group_page& page, const semantic_group_compiled& group) noexcept {
@@ -520,40 +554,51 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     progpu_native_scene_frame_metrics& uploads) {
     auto& page = tree.page;
     const auto& order = tree.order;
-    bool relayout = !page.valid || page.layout.size() != order.size();
-    std::uint64_t vertex_total = 0U;
-    std::uint64_t index_total = 0U;
-    std::uint64_t brush_total = 0U;
-    std::uint64_t stop_total = 0U;
-    for (std::size_t index = 0U; index < order.size(); ++index) {
-        const auto& group = *order[index];
-        if (!page_eligible(group)) {
-            page.valid = false;
-            return false;
-        }
-        const auto& placement = group.placement;
-        relayout = relayout || page.layout[index] != &group ||
-            placement.vertex_count != group.scene.vertices.size() ||
-            placement.index_count != group.scene.indices.size() ||
-            placement.brush_count != group.scene.brush_cache.brushes.size() ||
-            placement.stop_count != group.scene.brush_cache.gradient_stops.size();
-        vertex_total += group.scene.vertices.size();
-        index_total += group.scene.indices.size();
-        brush_total += group.scene.brush_cache.brushes.size();
-        stop_total += group.scene.brush_cache.gradient_stops.size();
-    }
-    constexpr std::uint64_t limit = std::numeric_limits<std::uint32_t>::max();
-    // Brush indices are vertex floats: exact below 2^24.
-    if (vertex_total > limit || index_total > limit || brush_total > (1U << 24U) || stop_total > limit) {
-        page.valid = false;
-        return false;
-    }
     if (order.empty()) {
         page.valid = false;
         return false;
     }
+    // Only the groups compiled since they were placed are looked into: a placed
+    // compile was eligible and keeps its sizes and commands.
+    bool relayout = !page.valid || page.layout.size() != order.size();
     bool commands_changed = relayout;
+    for (std::size_t index = 0U; index < order.size(); ++index) {
+        auto& group = *order[index];
+        relayout = relayout || page.layout[index] != &group;
+        auto& placement = group.placement;
+        if (placement.serial == group.compile_serial) {
+            continue;
+        }
+        if (!page_eligible(group)) {
+            page.valid = false;
+            return false;
+        }
+        relayout = relayout || placement.vertex_count != group.scene.vertices.size() ||
+            placement.index_count != group.scene.indices.size() ||
+            placement.brush_count != group.scene.brush_cache.brushes.size() ||
+            placement.stop_count != group.scene.brush_cache.gradient_stops.size();
+        const auto signature = command_signature(group);
+        commands_changed = commands_changed || signature != placement.signature;
+        placement.signature = signature;
+    }
+    commands_changed = commands_changed || relayout;
     if (relayout) {
+        std::uint64_t vertex_total = 0U;
+        std::uint64_t index_total = 0U;
+        std::uint64_t brush_total = 0U;
+        std::uint64_t stop_total = 0U;
+        for (const auto* group : order) {
+            vertex_total += group->scene.vertices.size();
+            index_total += group->scene.indices.size();
+            brush_total += group->scene.brush_cache.brushes.size();
+            stop_total += group->scene.brush_cache.gradient_stops.size();
+        }
+        constexpr std::uint64_t limit = std::numeric_limits<std::uint32_t>::max();
+        // Brush indices are vertex floats: exact below 2^24.
+        if (vertex_total > limit || index_total > limit || brush_total > (1U << 24U) || stop_total > limit) {
+            page.valid = false;
+            return false;
+        }
         page.vertices.resize(static_cast<std::size_t>(vertex_total));
         page.indices.resize(static_cast<std::size_t>(index_total));
         page.brushes.resize(static_cast<std::size_t>(brush_total));
@@ -588,15 +633,15 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     bool remade_brushes = false;
     bool remade_stops = false;
     if (!ensure_page_buffer(engine, page.vertex_buffer, page.vertex_capacity,
-            vertex_total * sizeof(progpu::native::vector_vertex), 256U, WGPUBufferUsage_Vertex,
+            page.vertices.size() * sizeof(progpu::native::vector_vertex), 256U, WGPUBufferUsage_Vertex,
             "ProGPU native group page vertices", remade_vertices) ||
-        !ensure_page_buffer(engine, page.index_buffer, page.index_capacity, index_total * sizeof(std::uint32_t),
+        !ensure_page_buffer(engine, page.index_buffer, page.index_capacity, page.indices.size() * sizeof(std::uint32_t),
             256U, WGPUBufferUsage_Index, "ProGPU native group page indices", remade_indices) ||
         !ensure_page_buffer(engine, page.brush_buffer, page.brush_capacity,
-            brush_total * sizeof(progpu_native_scene_brush), gpu_brush_size, WGPUBufferUsage_Storage,
+            page.brushes.size() * sizeof(progpu_native_scene_brush), gpu_brush_size, WGPUBufferUsage_Storage,
             "ProGPU native group page brushes", remade_brushes) ||
         !ensure_page_buffer(engine, page.stop_buffer, page.stop_capacity,
-            stop_total * sizeof(progpu_native_scene_gradient_stop), sizeof(progpu_native_scene_gradient_stop),
+            page.stops.size() * sizeof(progpu_native_scene_gradient_stop), sizeof(progpu_native_scene_gradient_stop),
             WGPUBufferUsage_Storage, "ProGPU native group page gradient stops", remade_stops)) {
         page.valid = false;
         return false;

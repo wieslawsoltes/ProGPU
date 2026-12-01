@@ -232,6 +232,8 @@ struct semantic_compiled_scene {
 // what was placed there: the compile and the translation.
 struct semantic_group_placement {
     std::uint64_t serial = 0U;
+    // What the group adds to the root pass over the page (`command_signature`).
+    std::uint64_t signature = 0U;
     float translation_x = 0.0F;
     float translation_y = 0.0F;
     std::uint32_t vertex_base = 0U;
