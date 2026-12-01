@@ -416,8 +416,15 @@ struct semantic_group_page {
     std::vector<std::uint32_t> batched_indices;
     std::vector<gpu_glyph_instance> batched_glyphs;
     // Whether a draw is drawn before an earlier draw of another batch because
-    // their bounds do not overlap: a group that moves then writes it again.
+    // their bounds do not overlap: a group that moves then writes it again,
+    // unless the levels still hold with its new bounds.
     bool reordered = false;
+    // The level of each draw of `source_draws` and its pixel bounds ([x0, y0,
+    // x1, y1), `draw_bounded` zero for a draw without bounds), when the levels
+    // were made from bounds.
+    std::vector<std::uint32_t> draw_levels;
+    std::vector<std::array<std::int32_t, 4U>> draw_bounds;
+    std::vector<std::uint8_t> draw_bounded;
     // Whether the root pass draws from the page.
     bool valid = false;
 };

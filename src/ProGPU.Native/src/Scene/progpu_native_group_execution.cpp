@@ -979,12 +979,21 @@ bool batch_page_draws(const progpu_native_engine& engine, semantic_group_page& p
     std::vector<std::uint32_t> batch_level;
     const bool permutable = partitions(page, draws);
     bool reordered = false;
+    // The bounds of each draw, kept with the levels when the grid made them.
+    std::vector<std::array<std::int32_t, 4U>> draw_bounds;
+    std::vector<std::uint8_t> draw_bounded;
     if (permutable) {
         const page_bounds bounds_of(engine, page, dpi_scale);
         std::unique_ptr<level_grid> grid;
+        const auto bounds_at = [&](std::uint32_t index, pixel_bounds& bounds) {
+            const bool bounded = bounds_of.of(draws[index], bounds);
+            draw_bounds[index] = {bounds.x0, bounds.y0, bounds.x1, bounds.y1};
+            draw_bounded[index] = bounded ? 1U : 0U;
+            return bounded;
+        };
         const auto place = [&](std::uint32_t index) {
             pixel_bounds bounds{};
-            grid->add(bounds_of.of(draws[index], bounds) ? &bounds : nullptr, levels[index], draws[index].key);
+            grid->add(bounds_at(index, bounds) ? &bounds : nullptr, levels[index], draws[index].key);
         };
         std::unordered_map<std::uint64_t, std::uint32_t> batch_of;
         for (std::uint32_t index = 0U; index < draws.size(); ++index) {
@@ -993,13 +1002,15 @@ bool batch_page_draws(const progpu_native_engine& engine, semantic_group_page& p
                 // A second key: the draws before, all of the first key at level
                 // zero, are placed with their bounds.
                 grid = std::make_unique<level_grid>(width, height);
+                draw_bounds.resize(draws.size());
+                draw_bounded.resize(draws.size());
                 for (std::uint32_t placed = 0U; placed < index; ++placed) {
                     place(placed);
                 }
             }
             if (grid != nullptr) {
                 pixel_bounds bounds{};
-                const bool bounded = bounds_of.of(draw, bounds);
+                const bool bounded = bounds_at(index, bounds);
                 levels[index] = grid->level_of(bounded ? &bounds : nullptr, draw.key);
                 grid->add(bounded ? &bounds : nullptr, levels[index], draw.key);
             }
@@ -1159,6 +1170,111 @@ bool batch_page_draws(const progpu_native_engine& engine, semantic_group_page& p
     page.draw_map = std::move(map);
     page.permuted = permuted;
     page.reordered = reordered;
+    if (reordered) {
+        page.draw_levels = std::move(levels);
+        page.draw_bounds = std::move(draw_bounds);
+        page.draw_bounded = std::move(draw_bounded);
+    } else {
+        page.draw_levels.clear();
+        page.draw_bounds.clear();
+        page.draw_bounded.clear();
+    }
+    return true;
+}
+
+// Whether the levels of the root pass over the page are still those
+// `batch_page_draws` would make after the groups `moved` lists (their indices in
+// drawing order) moved. A draw's level depends only on the earlier draws it
+// touches: the levels of the moved groups' draws, with their new bounds, and of
+// the other draws that touch their old or new bounds are made again from the
+// kept levels, and when each is the one kept, every level is, and so are the
+// batches and the root pass. Only the moved groups' ranges are then written.
+// Records the new bounds when the levels hold. Trees with draws without bounds
+// make the root pass again.
+bool levels_hold(const progpu_native_engine& engine, semantic_group_page& page,
+    const std::vector<std::uint32_t>& moved, float dpi_scale) {
+    const auto& draws = page.source_draws;
+    if (!page.reordered || page.draw_levels.size() != draws.size() || page.draw_bounds.size() != draws.size() ||
+        page.draw_bounded.size() != draws.size() || moved.empty()) {
+        return false;
+    }
+    std::vector<std::uint8_t> moving(page.layout.size(), 0U);
+    for (const auto group : moved) {
+        if (group >= moving.size()) {
+            return false;
+        }
+        moving[group] = 1U;
+    }
+    const auto stored = [&](std::uint32_t index) noexcept {
+        const auto& value = page.draw_bounds[index];
+        return pixel_bounds{value[0], value[1], value[2], value[3]};
+    };
+    // The moved draws with their old and new bounds.
+    const page_bounds bounds_of(engine, page, dpi_scale);
+    struct moved_draw final {
+        std::uint32_t index;
+        pixel_bounds before;
+        pixel_bounds after;
+    };
+    std::vector<moved_draw> changed;
+    for (std::uint32_t index = 0U; index < draws.size(); ++index) {
+        if (page.draw_bounded[index] == 0U) {
+            return false;
+        }
+        if (draws[index].group < moving.size() && moving[draws[index].group] != 0U) {
+            pixel_bounds bounds{};
+            if (!bounds_of.of(draws[index], bounds)) {
+                return false;
+            }
+            changed.push_back({index, stored(index), bounds});
+        }
+    }
+    if (changed.empty()) {
+        return false;
+    }
+    std::vector<std::uint8_t> is_moved(draws.size(), 0U);
+    for (const auto& value : changed) {
+        is_moved[value.index] = 1U;
+    }
+    // The bounds a draw has now: the moved draws' new ones.
+    std::vector<std::uint32_t> slot(draws.size(), 0U);
+    for (std::uint32_t k = 0U; k < changed.size(); ++k) {
+        slot[changed[k].index] = k;
+    }
+    const auto now = [&](std::uint32_t index) noexcept {
+        return is_moved[index] != 0U ? changed[slot[index]].after : stored(index);
+    };
+    // The draws whose level may change: the moved ones, and those touching the old
+    // or new bounds of one after it.
+    std::vector<std::uint32_t> candidates;
+    for (std::uint32_t index = 0U; index < draws.size(); ++index) {
+        if (is_moved[index] != 0U) {
+            candidates.push_back(index);
+            continue;
+        }
+        const auto bounds = stored(index);
+        for (const auto& value : changed) {
+            if (value.index < index && (overlaps(bounds, value.before) || overlaps(bounds, value.after))) {
+                candidates.push_back(index);
+                break;
+            }
+        }
+    }
+    for (const auto index : candidates) {
+        const auto bounds = now(index);
+        std::uint32_t level = 0U;
+        for (std::uint32_t other = 0U; other < index; ++other) {
+            if (overlaps(now(other), bounds)) {
+                level = std::max(level, page.draw_levels[other] + (draws[other].key != draws[index].key ? 1U : 0U));
+            }
+        }
+        if (level != page.draw_levels[index]) {
+            return false;
+        }
+    }
+    for (const auto& value : changed) {
+        page.draw_bounds[value.index] = {value.after.x0, value.after.y0, value.after.x1, value.after.y1};
+    }
     return true;
 }
 
@@ -1460,10 +1576,19 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
             placement.translation_y = group->translation_y;
             fill_group(page, *group);
             touched.emplace_back(static_cast<std::uint32_t>(index), compiled ? 2U : 1U);
-            // Batches made by bounds hold while the groups keep their place.
-            commands_changed = commands_changed || compiled || page.reordered;
+            commands_changed = commands_changed || compiled;
             walk = walk || compiled;
         }
+    }
+    // Batches made by bounds hold while the groups keep their place, and after a
+    // move that breaks no level (`levels_hold`).
+    if (!commands_changed && page.reordered && !touched.empty()) {
+        std::vector<std::uint32_t> moved;
+        moved.reserve(touched.size());
+        for (const auto& [index, kind] : touched) {
+            moved.push_back(index);
+        }
+        commands_changed = !levels_hold(engine, page, moved, frame.dpi_scale);
     }
     const bool was_permuted = page.permuted;
     std::vector<semantic_group_page_draw> previous;

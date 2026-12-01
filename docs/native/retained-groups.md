@@ -774,13 +774,41 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      new epoch and a second walk), over 24 frames; then, on new engines, a path group replaced
      for 2,000 frames by paths never drawn before, with the pixels compared every 250 frames,
      the atlas at its first size and the buffers flat (several new epochs on the way).
+13. **Levels kept on a move** (done).
+   - The problem: a move of a group in a tree whose order relies on bounds (`reordered`) made
+     the levels of every draw again, and the root pass with them (step 11): about 0.2 ms for
+     the 2,000 draws of the glyph tree, for a move that mostly changes no level.
+   - A draw's level depends only on the earlier draws it touches. The page keeps the level and
+     the pixel bounds of each draw from the last time the levels were made (`draw_levels`,
+     `draw_bounds`, `draw_bounded`). On a frame where groups only moved, `levels_hold` makes
+     again the levels of the moved groups' draws, with their new bounds, and of the other draws
+     that touch the old or the new bounds of a moved draw before them, from the kept levels
+     (a linear scan of the earlier draws for each). When each is the level kept, every level is
+     the one `batch_page_draws` would make, by induction over the draws in drawing order, and so
+     are the batches, the places of the ranges in the batched buffers and the root pass: only
+     the moved groups' ranges are written, at their places, and the new bounds are kept.
+   - Otherwise (a level changes, a draw has no bounds, or a group was compiled), the root pass
+     is made again as before, so a move that lets a draw drop a level still gets the fewer
+     batches.
+   - `verify_group_pixels` covers it with the moves of step 11: glyph groups moved over others
+     and back (the draws fall back to two, which needs the levels made again), and 600 frames of
+     moves and changes over each other compared with the flattened tree.
+   - Numbers, means of five interleaved rounds against step 12, benchmark of step 9, default mode
+     (left) and `steady` mode (right), in ms: the glyph tree's moved frame 0.52 / 0.52 on step
+     12 against 0.35 / 0.34 (a third less); the analytic tree has one key and is not reordered,
+     so its moved frame does not take this path (0.18 / 0.14 against 0.17 / 0.15). The other
+     frames move within the spread of these runs (the whole-scene frames, whose code did not
+     change, by up to 2 % by default and 2 % in `steady` mode); the glyph tree's changed frame
+     measured 0.11 ms slower in `steady` mode in one run of five rounds and 0.10 ms slower by
+     default, with the whole-scene frames slower in the same runs. A changed frame makes the
+     levels again as before and only also keeps the bounds it computes (two arrays of the
+     draws); this needs a longer run to separate from the clock effect.
+
 Left to do:
 
-- **Batches on a move without the whole root pass.** A move of a group in a tree whose order
-  relies on bounds makes the levels of every draw again (step 11), about 0.2 ms for 2,000
-  draws. Only the draws from the moved group's first draw on can change level, and only through
-  draws whose bounds meet its old or new bounds; a move that changes no level could keep the
-  commands and write the group's ranges at their places.
+- **Levels on a move that changes them:** a move that changes a level makes the levels of every
+  draw again (step 13 keeps them only when none changes). The levels from the moved group's
+  first draw on could be made again from the kept ones, with a grid of the kept bounds.
 - **The changed frame of the analytic and glyph trees after step 12:** 0.02 to 0.05 ms slower
   than on step 11 (about 8 %), with no cause found yet (step 12 lists what was ruled out). Next:
   bisect the files of step 12 one by one against step 11 with the benchmark of step 9.
