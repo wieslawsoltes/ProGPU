@@ -226,3 +226,80 @@ Decision: sharing goes into #466, not #465.
 - #465 stays per engine: the keys and the record are the same in either place.
 - The kept pipelines hold handles of the engine's own layouts and modules. The fingerprint check
   makes sure no engine is given a pipeline made for another layout.
+
+## Made before the first draw (#466)
+
+- **A store per device.** The engines of one device share a store of pipelines and shader modules
+  (`device_pipeline_store` in `progpu_native_pipeline_cache.hpp`):
+  - A pipeline of a fixed family, or a module of the engine's own WGSL, is made once per device.
+    Every other engine gets it with a reference of its own.
+  - A request of a key that another thread is making at that moment waits for that one
+    (`prewarm_waits`, `prewarm_wait_nanoseconds` in the frame counters) instead of making it again.
+  - Host programs (labels that name a program) are not shared.
+  - The pipelines made for one engine work with the bind groups of another, because their bind
+    group layouts come from the same descriptors. The native suite renders on 36 engines of one
+    device with sharing on and no validation error.
+  - In the suite the warm creations fell from 349 render pipelines, 18 compute pipelines and
+    251 modules (1,019 ms) to 171, 9 and 148 (296 ms).
+- **No pipeline at engine creation.** `progpu_native_engine_create` makes the vector shader module,
+  the frame uniform layout and its binding; it no longer makes the solid rectangle pipeline. That
+  pipeline is made by its first use or by the prewarm.
+- **The prewarm** (`progpu_native_engine_prewarm`, `_get_prewarm_status`, `_wait_prewarm`; Rust
+  `pipelines::prewarm`, `prewarm_status`, `wait_prewarm`):
+  - What it makes:
+    - with a record read: each family and recipe of the record once;
+    - without one: the common set (analytic shapes, images, group composites and the source-over
+      blends, text, glyph rasters, image masks, the linear and ordinary path rasters, clips, brush
+      masks, masked shapes).
+  - How:
+    - It runs on a worker thread with a stack of 16 MiB: shader validation recurses deeper than
+      the default stack of a secondary thread.
+    - The worker has an engine of its own, which calls each family's own creation, so a prewarmed
+      pipeline is the same one a draw would make.
+    - The recipe in the key carries the parameters of the parametric families: blend mode and
+      switches of the fixed group blends, the requirement of a path raster, the RGB glyph variants.
+  - What it skips: families it cannot make from a key (host programs, mask chains, image blurs and
+    effects, glyph paint, hit testing, layer effects); their first draw makes them.
+  - Threads:
+    - Destroying the engines while it runs stops the worker after the pipeline in hand.
+    - On the pinned wgpu-native, renderer calls share one process lock. The worker takes it per
+      family, and only while no host thread waits for it, so a frame waits behind at most one
+      family.
+    - The browser build has no worker: the prewarm returns UNSUPPORTED there.
+- **Measured** on the scene of 1,600 rounded rectangles, as a first start of an application with
+  its own Metal cache: cold (the cache deleted) and warm.
+  - The time is from the device's creation to the end of the first frame. "Gap" is the host's own
+    start-up work between creating the engine and drawing, such as opening its window.
+  - Medians of 5 runs; the baseline is the build of #465, where the engine made its pipeline at
+    creation and nothing was prewarmed.
+
+  | Build | Gap | Mode | Cold | Warm |
+  | --- | ---: | --- | ---: | ---: |
+  | through `progpu-native-sys` (wgpu-native 30, as FerroUI) | 0 ms | baseline | 624 ms | 27.0 ms |
+  | | | no prewarm, lazy creation | 560 ms | 26.1 ms |
+  | | | record | 539 ms | 26.5 ms |
+  | | | common set | 557 ms | 23.5 ms |
+  | | 100 ms | baseline | 717 ms | 141.8 ms |
+  | | | no prewarm, lazy creation | 663 ms | 140.4 ms |
+  | | | record | 533 ms | 136.0 ms |
+  | | | common set | 528 ms | 131.6 ms |
+  | pinned wgpu-native, C++ | 0 ms | baseline | 954 ms | 13.0 ms |
+  | | | no prewarm, lazy creation | 697 ms | 10.9 ms |
+  | | | record | 698 ms | 11.5 ms |
+  | | 100 ms | baseline | 1,081 ms | 124.2 ms |
+  | | | no prewarm, lazy creation | 812 ms | 124.2 ms |
+  | | | record | 690 ms | 119.2 ms |
+
+  - With a record, the first frame creates no pipeline (`render_pipelines_created` is 0). It finds
+    its pipeline made, or waits for the one the worker has in hand. No frame after it creates one.
+  - Where the gain comes from:
+    - The lazy solid rectangle pipeline takes the cold compile out of engine creation for content
+      that does not draw solid rectangles: 22 to 27 % of the cold first frame.
+    - The prewarm then moves the remaining compiles onto the worker, overlapped with the host's own
+      start: up to 26 % of a cold first start through `progpu-native-sys`, and 36 % on the pinned
+      build, with 100 ms of other start-up work.
+  - Without such work (gap 0), a first frame that needs a pipeline the worker is still compiling
+    waits for it, so the prewarm gains little there.
+  - Warm, the gains are a few milliseconds.
+  - These scenes need one lazy pipeline. An application's first frames need many; the catalog and
+    hello world through FerroUI are measured with the FerroUI side (FerroUI #1544).
