@@ -515,6 +515,19 @@ private:
                         return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
                     }
                     // The subtree goes with it: what was under it no longer exists.
+                    if (parent_of.empty()) {
+                        // No record before moved or added a group: the subtree is that of
+                        // the tree, walked down from the group (a delta of many removals
+                        // does not walk the whole tree for each).
+                        std::vector<std::uint64_t> pending{id};
+                        while (!pending.empty()) {
+                            const auto current = pending.back();
+                            pending.pop_back();
+                            if (!removed.insert(current).second) continue;
+                            for (const auto child : groups_.at(current).children) pending.push_back(child);
+                        }
+                        break;
+                    }
                     std::vector<std::uint64_t> gone;
                     for (const auto& [candidate, value] : groups_) {
                         if (candidate != root_id && exists(candidate) && inside(candidate, id)) gone.push_back(candidate);
