@@ -15,7 +15,7 @@
 mod common;
 
 use progpu_native_sys::counters::frame_counters;
-use progpu_native_sys::pipelines::{pipeline_record, prewarm, set_pipeline_record};
+use progpu_native_sys::pipelines::{pipeline_record, prewarm, set_pipeline_record, wait_prewarm};
 use progpu_native_sys::progpu::*;
 use progpu_native_sys::scene_builder::*;
 use std::ffi::c_void;
@@ -107,6 +107,8 @@ fn main() {
             counters.prewarm_waits,
             counters.prewarm_wait_nanoseconds as f64 / 1e6
         );
+        // A host runs on after its first frame: the prewarm finishes.
+        wait_prewarm(gpu.engine).unwrap();
         if mode == "none" && !record_path.is_empty() {
             std::fs::write(&record_path, pipeline_record(gpu.engine).unwrap()).expect("the record is written");
         }
