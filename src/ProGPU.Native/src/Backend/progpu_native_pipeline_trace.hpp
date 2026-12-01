@@ -88,24 +88,53 @@ inline void write(
     std::fflush(trace.file);
 }
 
+inline void record_module(
+    state& trace,
+    const void* module,
+    std::string_view label,
+    std::string_view wgsl,
+    std::uint64_t nanoseconds) noexcept {
+    const module_use use{
+        wgsl.find("textureSample") != std::string_view::npos,
+        wgsl.find("textureLoad") != std::string_view::npos};
+    const std::lock_guard lock(trace.mutex);
+    try {
+        trace.modules[module] = use;
+    } catch (...) {
+    }
+    write(trace, "module", label, nanoseconds, use);
+}
+
+inline void record_pipeline(
+    state& trace,
+    const char* kind,
+    std::string_view label,
+    const void* first_module,
+    const void* second_module,
+    std::uint64_t nanoseconds) noexcept {
+    const std::lock_guard lock(trace.mutex);
+    module_use use{};
+    for (const void* module : {first_module, second_module}) {
+        if (module == nullptr) {
+            continue;
+        }
+        const auto found = trace.modules.find(module);
+        if (found != trace.modules.end()) {
+            use.samples = use.samples || found->second.samples;
+            use.loads = use.loads || found->second.loads;
+        }
+    }
+    write(trace, kind, label, nanoseconds, use);
+}
+
 inline void shader_module(
     const void* module,
     std::string_view label,
     std::string_view wgsl,
     std::uint64_t nanoseconds) noexcept {
-    auto* trace = active();
-    if (trace == nullptr) {
-        return;
+    if (auto* trace = active(); trace != nullptr) {
+        record_module(*trace, module, label, wgsl, nanoseconds);
     }
-    const module_use use{
-        wgsl.find("textureSample") != std::string_view::npos,
-        wgsl.find("textureLoad") != std::string_view::npos};
-    const std::lock_guard lock(trace->mutex);
-    try {
-        trace->modules[module] = use;
-    } catch (...) {
-    }
-    write(*trace, "module", label, nanoseconds, use);
 }
 
 inline void pipeline(
@@ -114,23 +143,9 @@ inline void pipeline(
     const void* first_module,
     const void* second_module,
     std::uint64_t nanoseconds) noexcept {
-    auto* trace = active();
-    if (trace == nullptr) {
-        return;
+    if (auto* trace = active(); trace != nullptr) {
+        record_pipeline(*trace, kind, label, first_module, second_module, nanoseconds);
     }
-    const std::lock_guard lock(trace->mutex);
-    module_use use{};
-    for (const void* module : {first_module, second_module}) {
-        if (module == nullptr) {
-            continue;
-        }
-        const auto found = trace->modules.find(module);
-        if (found != trace->modules.end()) {
-            use.samples = use.samples || found->second.samples;
-            use.loads = use.loads || found->second.loads;
-        }
-    }
-    write(*trace, kind, label, nanoseconds, use);
 }
 
 } // namespace progpu::native::pipeline_trace

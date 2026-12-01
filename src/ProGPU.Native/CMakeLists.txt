@@ -797,6 +797,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_webgpu_resources.hpp
     src/Backend/progpu_native_vector_execution.cpp
     src/Backend/progpu_webgpu_compat.hpp
+    src/Backend/progpu_native_frame_counters.hpp
+    src/Backend/progpu_native_pipeline_trace.hpp
     src/HitTesting/progpu_native_hit_testing_execution.cpp
     src/HitTesting/progpu_native_hit_testing_execution.hpp)
 
@@ -2186,6 +2188,8 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
         src/Backend/progpu_native_glyph_outline_registry.hpp
         src/Backend/progpu_native_glyph_raster_identity.hpp
         src/Backend/progpu_native_mask_uniform_slots.hpp
+        src/Backend/progpu_native_frame_counters.hpp
+        src/Backend/progpu_native_pipeline_trace.hpp
         src/Backend/progpu_native_path_dispatch.hpp
         src/Backend/progpu_native_effect_plan.cpp
         src/Backend/progpu_native_effect_plan.hpp

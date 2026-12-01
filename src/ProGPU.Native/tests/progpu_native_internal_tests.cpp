@@ -23,6 +23,7 @@
 #include "progpu_native_semantic_glyph_keys.hpp"
 #include "progpu_native_semantic_image_tests.hpp"
 #include "progpu_native_mask_uniform_slots.hpp"
+#include "progpu_native_pipeline_trace.hpp"
 #include "progpu_native_semantic_layer_mask_tests.hpp"
 #include "progpu_native_semantic_draw_merge.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
@@ -3105,7 +3106,74 @@ bool run_shader_effect_translation_tests();
 bool run_shader_effect_arithmetic_tests();
 bool run_shader_effect_uniform_tests();
 
+// The frame counters publish at the outermost frame, and the pipeline census
+// writes one line per creation, telling the phase and texture use.
+void frame_counters_publish_and_pipeline_census_lines() {
+    using namespace progpu::native;
+    frame_counters counters;
+    active_frame_counters = &counters;
+    {
+        const frame_counter_frame outer(counters);
+        count(&frame_counter_values::draw_call_count, 3U);
+        {
+            const frame_counter_frame nested(counters);
+            count(&frame_counter_values::draw_call_count);
+        }
+        require(counters.frames == 0U && counters.current.draw_call_count == 4U);
+    }
+    require(counters.frames == 1U && counters.last.draw_call_count == 4U &&
+        counters.current.draw_call_count == 0U);
+
+    pipeline_trace::state trace;
+    trace.file = std::tmpfile();
+    require(trace.file != nullptr);
+    const int sampling_module = 0;
+    const int plain_module = 0;
+    counters.creating_engine = true;
+    pipeline_trace::record_module(trace, &sampling_module, "sampling",
+        "let c = textureSample(t, s, uv);", 1500U);
+    counters.creating_engine = false;
+    pipeline_trace::record_module(trace, &plain_module, "plain", "let c = textureLoad(t, p, 0);", 20U);
+    {
+        const frame_counter_frame frame(counters);
+        pipeline_trace::record_pipeline(trace, "render", "drawn", &sampling_module, &plain_module, 700U);
+    }
+    pipeline_trace::record_pipeline(trace, "compute", "unknown", nullptr, nullptr, 9U);
+    std::rewind(trace.file);
+    std::string text;
+    for (int character = std::fgetc(trace.file); character != EOF; character = std::fgetc(trace.file)) {
+        text.push_back(static_cast<char>(character));
+    }
+    std::fclose(trace.file);
+    std::vector<std::string> fields;
+    std::vector<std::vector<std::string>> lines;
+    std::string field;
+    for (const char character : text) {
+        if (character == ',' || character == '\n') {
+            fields.push_back(field);
+            field.clear();
+            if (character == '\n') {
+                lines.push_back(fields);
+                fields.clear();
+            }
+        } else {
+            field.push_back(character);
+        }
+    }
+    require(lines.size() == 4U);
+    for (const auto& line : lines) require(line.size() == 8U);
+    require(lines[0][0] == "module" && lines[0][1] == "sampling" && lines[0][3] == "1" &&
+        lines[0][4] == "engine_create" && lines[0][5] == "1500" && lines[0][6] == "1" && lines[0][7] == "0");
+    require(lines[1][1] == "plain" && lines[1][4] == "between" && lines[1][6] == "0" && lines[1][7] == "1");
+    require(lines[2][0] == "render" && lines[2][4] == "frame" && lines[2][5] == "700" &&
+        lines[2][6] == "1" && lines[2][7] == "1");
+    require(lines[3][0] == "compute" && lines[3][3] == "2" && lines[3][6] == "0" && lines[3][7] == "0");
+    active_frame_counters = nullptr;
+}
+
+
 int main() {
+    frame_counters_publish_and_pipeline_census_lines();
     require(progpu::native::tests::miter_or_bevel_join_triangles_and_masks());
     require(progpu::native::tests::miter_or_bevel_semantic_resources());
     require(progpu::native::tests::clipped_miter_triangles_and_flags());
