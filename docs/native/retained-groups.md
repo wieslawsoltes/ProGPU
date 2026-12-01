@@ -291,40 +291,101 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, not started)
+### Stage 2: compiled per group (route A, steps 1 and 2 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
 
-1. **The compiled scene as a structure** (pure refactor).
-   - `execution::render_scene` (`src/Scene/progpu_native_semantic_render_execution.cpp`, one
-     function of about 7,200 lines) keeps its compiled result in engine fields:
-     - `semantic_render_bundle_spans`, `semantic_span_commands`, `semantic_span_bundles`,
-       `semantic_span_promotion_pending`;
-     - the `semantic_render_bundle_*` fields (valid, scene hash, width, height, dpi scale, draw
-       call and family switch counts);
-     - the family caches `semantic_brush_cache`, `semantic_text_style_cache`,
-       `semantic_analytic_cache`, `semantic_path_cache`, `semantic_glyph_cache`,
-       `semantic_glyph_keys`, `semantic_image_cache`, `semantic_3d_cache`,
-       `semantic_picture_cache`;
-     - the layer and root slots and `semantic_layer_vertex_*`;
-     - `semantic_group_plan`, `semantic_hashes`;
-     - the path and glyph draw ranges (`semantic_path_first_index` and the others).
-   - Move them into one structure that the engine reaches through a pointer, with the engine's own
-     instance as the default.
-2. **Family data per group.** The path and glyph pages are drawn through
-   `progpu_native_engine_render_paths` and `progpu_native_engine_render_glyphs` in prepare-only
-   mode (`semantic_prepare_only`). These write engine-level buffers: the text vertex buffer, the
-   path buffers, the vector vertex buffer, the image page buffers. Each needs to be owned by the
-   compiled structure of step 1, so that compiling one group leaves the buffers of the others as
-   they were. The glyph atlas and the pipeline store stay shared. This is the core of #471.
+How a step is measured:
+
+- The full native suite (`ctest` in the native build): 47 of 48 pass on this base. The one failure
+  is `progpu_native_internal_tests`, which stops at
+  `semantic_scene_builder_rgb_transport_is_owned_and_atomic` (the RGB glyph test that #456 fixes),
+  so the internal tests after it do not run. `verify_group_pixels` runs in
+  `progpu_native_direct2d_webgpu_tests` and passes.
+- The group benchmark, in A/B: keep a copy of `libprogpu_native.dylib` and the benchmark of the
+  base and of each step, run them interleaved several rounds (the library found through
+  `DYLD_LIBRARY_PATH`), and compare the means of the medians. One run of one build varies by about
+  2 %; the order of the builds within a round does not matter.
+- The layout of `progpu_native_engine` alone moves a frame by about 1 %: with the compiled scene
+  placed among the engine's fields, a frame cost 1 to 1.5 % more for code that did not change.
+  The compiled scene is therefore the engine's last field. Check a step that adds or removes
+  engine fields against this before looking for a cause in the code.
+
+Numbers, means of interleaved runs (five or six rounds each) on an Apple M3 Pro, in ms:
+
+| Build | Whole, one changed | Whole, unchanged | Groups, one changed | Groups, no delta |
+| --- | ---: | ---: | ---: | ---: |
+| Base (stage 1) | 3.87 to 3.90 | 3.67 to 3.71 | 4.16 to 4.20 | 0.335 to 0.341 |
+| Step 1 | 3.90 to 3.92 | 3.71 to 3.73 | 4.21 to 4.22 | 0.336 to 0.338 |
+| Step 2 | 3.85 to 3.86 | 3.67 | 4.15 to 4.16 | 0.336 to 0.339 |
+| Step 2 with the release | 3.88 | 3.68 | 4.16 | 0.336 |
+
+1. **The compiled scene as a structure** (pure refactor, done).
+   - `semantic_compiled_scene` (`src/Backend/progpu_native_engine.hpp`) holds what `render_scene`
+     compiles: the content hashes, the group page plan, the family pages (brush, text style,
+     analytic, path, glyph, glyph keys, image, 3D, picture), the spans of the root pass with their
+     command lists and kept bundles, the effect dispatches, the bundle key (valid, scene hash, size,
+     DPI scale, counts) and the draw ranges of the path and glyph pages.
+   - The engine reaches it through `compiled`, which points at its own `compiled_root`.
+     `render_scene` takes `auto& compiled = *engine->compiled` once at its start; other code reads
+     `engine->compiled->...`.
+   - Left on the engine on purpose: the layer, root, advanced-blend and coverage slots, the layer
+     vertex buffer and the cached layer identities. They are targets of the root pass, sized by the
+     target; groups with layers keep the flattened path (step 4).
+   - The engine cannot be copied any more: `compiled` points into it.
+2. **Family data per compiled scene** (done).
+   - Moved into `semantic_compiled_scene`, with what the CPU keeps of them:
+     - the analytic materials (`analytic_brush_buffer`, `analytic_gradient_buffer`, their sizes,
+       `analytic_material_owner_hash`) and `analytic_uniform_bind_group`, which names them;
+     - the text styles (`text_style_buffer`, its size and owner hash) and `text_uniform_bind_group`;
+     - the vector family (`vertex_buffer`, `index_buffer`, `vertices`, `indices`, the brush index
+       lists, `brush_bytes`, the `geometry_*` keys);
+     - the path family (`path_vertex_buffer`, `path_index_buffer`, their mirrors, `path_vertices`,
+       `path_indices`, `path_brush_bytes`, the `path_*` keys);
+     - the glyph instances (`text_vertex_buffer`, its mirror, `glyph_instances`,
+       `glyph_source_alphas`, the `glyph_*` keys).
+   - Stay with the engine: the frame uniform buffers and their bind groups, the pipelines, the glyph
+     atlas with `glyph_rasters` and the atlas cache, and **the path atlas with `path_rasters`**.
+     The path vertices hold coordinates in the path atlas, so a group whose content has paths must
+     not be compiled on its own until the path atlas keeps the placements of more than one compiled
+     scene (the glyph atlas cache already keys its entries). Until then such groups go through the
+     flattened path.
+   - The image page (`image_cache`) moved with step 1. The engine's `image_vertex_buffer` and
+     `image_index_buffer` belong to the direct image API, which the scene path does not use.
+   - `release_compiled_scene()` releases what the structure `compiled` points at owns, and
+     `release_compiled_scene(scene)` one it does not point at (a retained group's). The engine's
+     destructor uses it for its own.
+
+Left to do, with what was found while doing steps 1 and 2:
+
 3. **Compile one group on its own:** its fragment, with its transform, into its own compiled
    structure, without the root pass.
+   - Where to keep them: a `semantic_compiled_scene` per group, by scene id and group id beside
+     `group_trees`, released with `release_compiled_scene(scene)` when the group is removed or its
+     scene dropped (after the submission that used it completed).
+   - The input of a compile: `render_scene` reads the scene from the engine, not from the frame:
+     `semantic_scene_snapshot`, `semantic_scene_header`, `semantic_scene_id`,
+     `semantic_scene_generation` and `semantic_scene_hash`, which `update_scene` installs together
+     with the content hashes (now `compiled->hashes`). A group's compile must install its own stream
+     the same way and put the root's back, without the parking of scenes per target (#454) taking
+     the group's stream for another target's scene. Moving these inputs into
+     `semantic_compiled_scene` too is the likely shape; parked scenes keep copies of them.
+   - The stream of one group: the fragment with the group's full transform composed, as `flatten`
+     makes it for the whole tree (`flatten_detail::copy_fragment`), so that the CPU transform of
+     today still applies until step 5.
+   - Where to stop: in `render_scene` the compile phase ends at
+     `compiled.span_bundles.end_compile()`; the replay pass (search for "semantic 2D bundle replay
+     pass") follows, then `flush_encoder()` submits. A compile-only mode returns after the compile
+     phase, keeping the encoder's compute work (path and glyph rasters) for the frame's submit.
+   - Which groups: content that `fragment_supported` accepts, with no layer, mask, effect,
+     destination sampling or path (see step 2); others stay on the flattened path.
 4. **Replay the groups in one root pass.**
-   - The root pass replay of `render_scene` (search for "semantic 2D bundle replay pass") walks
-     `semantic_render_bundle_spans`: it sets each span's scissor, then executes its kept bundle or
-     replays its span commands.
-   - Walk the groups in order instead, each with its own spans.
+   - The root pass replay walks `compiled.render_bundle_spans`: it sets each span's scissor, then
+     executes its kept bundle or replays its span commands from `compiled.span_commands`.
+   - Walk the groups in order instead, each with its own spans and command store. A span's command
+     list holds the handles it binds (the group's own `analytic_uniform_bind_group` and buffers), so
+     replaying another group's list needs nothing from the engine's compiled scene.
    - Groups with an opacity below one or a rounded clip keep the flattened path until layers per
      group exist.
 5. **The transform slot.** A per-group uniform read by the vertex stage of the analytic, path, glyph
