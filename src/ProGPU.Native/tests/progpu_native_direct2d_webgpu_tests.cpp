@@ -1164,7 +1164,7 @@ void verify_frame_counters(const gpu_context& gpu)
     require(second.frame_index == 2U && second.render_pipelines_created == 0U &&
         second.compute_pipelines_created == 0U && second.shader_modules_created == 0U &&
         second.pipeline_create_nanoseconds == 0U && second.texture_upload_bytes == 0U &&
-        second.buffer_upload_bytes < first.buffer_upload_bytes &&
+        second.buffer_upload_bytes == 0U && second.buffer_write_count == 0U &&
         second.render_pipelines_total == first.render_pipelines_total &&
         second.groups_reencoded == 0U &&
         second.draw_call_count + second.render_bundles_replayed != 0U,
