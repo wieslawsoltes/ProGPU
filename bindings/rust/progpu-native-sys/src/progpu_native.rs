@@ -5766,11 +5766,13 @@ pub struct progpu_native_frame_counters {
     pub groups_reencoded: u64,
     pub groups_reused: u64,
     pub groups_removed: u64,
+    pub prewarm_waits: u64,
+    pub prewarm_wait_nanoseconds: u64,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of progpu_native_frame_counters"]
-        [::core::mem::size_of::<progpu_native_frame_counters>() - 240usize];
+        [::core::mem::size_of::<progpu_native_frame_counters>() - 256usize];
     ["Alignment of progpu_native_frame_counters"]
         [::core::mem::align_of::<progpu_native_frame_counters>() - 8usize];
     ["Offset of field: progpu_native_frame_counters::struct_size"]
@@ -5835,6 +5837,10 @@ const _: () = {
         [::core::mem::offset_of!(progpu_native_frame_counters, groups_reused) - 224usize];
     ["Offset of field: progpu_native_frame_counters::groups_removed"]
         [::core::mem::offset_of!(progpu_native_frame_counters, groups_removed) - 232usize];
+    ["Offset of field: progpu_native_frame_counters::prewarm_waits"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, prewarm_waits) - 240usize];
+    ["Offset of field: progpu_native_frame_counters::prewarm_wait_nanoseconds"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, prewarm_wait_nanoseconds) - 248usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -5864,6 +5870,35 @@ const _: () = {
         [::core::mem::offset_of!(progpu_native_pipeline_record_info, reused_pipelines) - 24usize];
     ["Offset of field: progpu_native_pipeline_record_info::key_mismatches"]
         [::core::mem::offset_of!(progpu_native_pipeline_record_info, key_mismatches) - 32usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct progpu_native_prewarm_status {
+    pub struct_size: u32,
+    pub running: u32,
+    pub queued: u64,
+    pub made: u64,
+    pub skipped: u64,
+    pub nanoseconds: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of progpu_native_prewarm_status"]
+        [::core::mem::size_of::<progpu_native_prewarm_status>() - 40usize];
+    ["Alignment of progpu_native_prewarm_status"]
+        [::core::mem::align_of::<progpu_native_prewarm_status>() - 8usize];
+    ["Offset of field: progpu_native_prewarm_status::struct_size"]
+        [::core::mem::offset_of!(progpu_native_prewarm_status, struct_size) - 0usize];
+    ["Offset of field: progpu_native_prewarm_status::running"]
+        [::core::mem::offset_of!(progpu_native_prewarm_status, running) - 4usize];
+    ["Offset of field: progpu_native_prewarm_status::queued"]
+        [::core::mem::offset_of!(progpu_native_prewarm_status, queued) - 8usize];
+    ["Offset of field: progpu_native_prewarm_status::made"]
+        [::core::mem::offset_of!(progpu_native_prewarm_status, made) - 16usize];
+    ["Offset of field: progpu_native_prewarm_status::skipped"]
+        [::core::mem::offset_of!(progpu_native_prewarm_status, skipped) - 24usize];
+    ["Offset of field: progpu_native_prewarm_status::nanoseconds"]
+        [::core::mem::offset_of!(progpu_native_prewarm_status, nanoseconds) - 32usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -6804,6 +6839,12 @@ unsafe extern "C" {
         engine: *mut progpu_native_engine,
         info: *mut progpu_native_pipeline_record_info,
     ) -> progpu_native_status;
+    pub fn progpu_native_engine_prewarm(engine: *mut progpu_native_engine) -> progpu_native_status;
+    pub fn progpu_native_engine_get_prewarm_status(
+        engine: *mut progpu_native_engine,
+        status: *mut progpu_native_prewarm_status,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_wait_prewarm(engine: *mut progpu_native_engine) -> progpu_native_status;
     pub fn progpu_native_engine_get_gpu_memory_snapshot(
         engine: *mut progpu_native_engine,
         snapshot: *mut progpu_native_gpu_memory_snapshot,

@@ -1,8 +1,54 @@
 use crate::progpu::{
-    progpu_native_engine, progpu_native_engine_get_pipeline_record_info,
-    progpu_native_engine_read_pipeline_record, progpu_native_engine_write_pipeline_record,
-    progpu_native_pipeline_record_info, progpu_native_status, PROGPU_NATIVE_STATUS_SUCCESS,
+    progpu_native_engine, progpu_native_engine_get_pipeline_record_info, progpu_native_engine_get_prewarm_status,
+    progpu_native_engine_prewarm, progpu_native_engine_read_pipeline_record, progpu_native_engine_wait_prewarm,
+    progpu_native_engine_write_pipeline_record, progpu_native_pipeline_record_info, progpu_native_prewarm_status,
+    progpu_native_status, PROGPU_NATIVE_STATUS_SUCCESS,
 };
+
+/// The last prewarm of the engine's device: running, the keys queued, made and skipped, and its
+/// duration. Documented at `progpu_native_prewarm_status` in `progpu_native.h`.
+pub type PrewarmStatus = progpu_native_prewarm_status;
+
+fn status(status: progpu_native_status) -> Result<(), progpu_native_status> {
+    if status == PROGPU_NATIVE_STATUS_SUCCESS {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+/// Starts making, on a worker thread, the pipelines of the record given to [`set_pipeline_record`]
+/// (or, without one, the common set), so that the first draws find them made. Returns at once;
+/// the engine renders while it runs.
+///
+/// # Safety
+/// `engine` is a live engine, used from the thread that owns it.
+pub unsafe fn prewarm(engine: *mut progpu_native_engine) -> Result<(), progpu_native_status> {
+    // SAFETY: the caller guarantees the engine.
+    status(unsafe { progpu_native_engine_prewarm(engine) })
+}
+
+/// The status of the last prewarm of the engine's device.
+///
+/// # Safety
+/// `engine` is a live engine, used from the thread that owns it.
+pub unsafe fn prewarm_status(engine: *mut progpu_native_engine) -> Result<PrewarmStatus, progpu_native_status> {
+    // SAFETY: a plain structure of integers; zero is a valid value of each.
+    let mut value: PrewarmStatus = unsafe { core::mem::zeroed() };
+    value.struct_size = core::mem::size_of::<PrewarmStatus>() as u32;
+    // SAFETY: the caller guarantees the engine; the structure is complete.
+    status(unsafe { progpu_native_engine_get_prewarm_status(engine, &mut value) })?;
+    Ok(value)
+}
+
+/// Returns when no prewarm of the engine's device runs.
+///
+/// # Safety
+/// `engine` is a live engine, used from the thread that owns it.
+pub unsafe fn wait_prewarm(engine: *mut progpu_native_engine) -> Result<(), progpu_native_status> {
+    // SAFETY: the caller guarantees the engine.
+    status(unsafe { progpu_native_engine_wait_prewarm(engine) })
+}
 
 /// How many pipeline keys the engine noted and stored, how many requests reused a kept pipeline,
 /// and how many keys named a pipeline other than the one asked for (zero unless the engine has a
