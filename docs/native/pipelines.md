@@ -294,7 +294,8 @@ Decision: sharing goes into #466, not #465.
     its pipeline made, or waits for the one the worker has in hand. No frame after it creates one.
   - Where the gain comes from:
     - The lazy solid rectangle pipeline takes the cold compile out of engine creation for content
-      that does not draw solid rectangles: 22 to 27 % of the cold first frame.
+      that does not draw solid rectangles: 10 % of the cold first start through `progpu-native-sys`
+      and 27 % on the pinned build.
     - The prewarm then moves the remaining compiles onto the worker, overlapped with the host's own
       start: up to 26 % of a cold first start through `progpu-native-sys`, and 36 % on the pinned
       build, with 100 ms of other start-up work.
