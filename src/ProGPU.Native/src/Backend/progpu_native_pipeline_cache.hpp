@@ -132,6 +132,25 @@ inline pipeline_key key_of(
 }
 
 // The engine's pipelines by key, and the keys in their order of first use.
+// A thread with a stack of its own size: pipeline creation validates shaders
+// recursively, deeper than the default stack of a secondary thread allows on
+// some platforms. Defined in progpu_native_pipeline_record.cpp.
+class large_stack_thread final {
+public:
+    large_stack_thread() = default;
+    large_stack_thread(const large_stack_thread&) = delete;
+    large_stack_thread& operator=(const large_stack_thread&) = delete;
+    ~large_stack_thread() { join(); }
+
+    // False when the platform has no threads or the thread could not start.
+    bool start(std::function<void()> body, std::size_t stack_bytes) noexcept;
+    void join() noexcept;
+    bool joinable() const noexcept { return state_ != nullptr; }
+
+private:
+    void* state_ = nullptr;
+};
+
 // The pipelines and shader modules of one device, shared by the engines on it,
 // and the prewarm that makes pipelines on a worker thread before their first
 // draw (#466). Engines of one device get each pipeline of a fixed family and
@@ -270,27 +289,24 @@ public:
         if (prewarm_.running) {
             return false;
         }
-        if (worker_.joinable()) {
-            worker_.join();
-        }
+        // A finished worker no longer takes the lock: joining it here is safe.
+        worker_.join();
         prewarm_ = {};
         prewarm_.running = true;
         prewarm_.queued = queued;
         stop_.store(false);
-        try {
-            worker_ = std::thread([this, job = std::move(job)]() mutable {
-                const auto start = std::chrono::steady_clock::now();
-                job(*this);
-                const std::lock_guard done(mutex_);
-                prewarm_.running = false;
-                prewarm_.nanoseconds = elapsed_nanoseconds(start);
-                changed_.notify_all();
-            });
-            return true;
-        } catch (...) {
+        const bool started = worker_.start([this, job = std::move(job)]() mutable {
+            const auto start = std::chrono::steady_clock::now();
+            job(*this);
+            const std::lock_guard done(mutex_);
             prewarm_.running = false;
-            return false;
+            prewarm_.nanoseconds = elapsed_nanoseconds(start);
+            changed_.notify_all();
+        }, prewarm_stack_bytes);
+        if (!started) {
+            prewarm_.running = false;
         }
+        return started;
     }
 
     void note_prewarm(bool made) noexcept {
@@ -389,10 +405,11 @@ private:
 
     void stop_prewarm() noexcept {
         stop_.store(true);
-        if (worker_.joinable()) {
-            worker_.join();
-        }
+        worker_.join();
     }
+
+    // Shader validation recurses: debug builds need several megabytes.
+    static constexpr std::size_t prewarm_stack_bytes = 16U * 1024U * 1024U;
 
     WGPUDevice device_ = nullptr;
     webgpu::dispatch dispatch_{};
@@ -402,7 +419,7 @@ private:
     std::vector<entry<WGPUComputePipeline>> compute_;
     std::vector<module_entry> modules_;
     std::vector<pipeline_key> in_flight_;
-    std::thread worker_;
+    large_stack_thread worker_;
     std::atomic<bool> stop_{false};
     prewarm_status prewarm_{};
 };

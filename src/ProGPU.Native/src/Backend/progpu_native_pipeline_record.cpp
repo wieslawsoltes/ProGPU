@@ -32,6 +32,8 @@
 #include "WpfBytecodeSampleEffectWgsl.generated.hpp"
 
 #include <array>
+#include <functional>
+#include <new>
 #include <string_view>
 
 namespace progpu::native::pipeline_record {
@@ -122,6 +124,107 @@ WGPUShaderModule find_shared_shader_module(
 void keep_shared_shader_module(
     device_pipeline_store& store, std::uint64_t source, std::string_view, WGPUShaderModule module) noexcept {
     store.keep_module(source, module);
+}
+
+} // namespace progpu::native
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif !defined(PROGPU_NATIVE_BROWSER)
+#include <pthread.h>
+#endif
+
+namespace progpu::native {
+
+namespace {
+
+struct large_stack_state final {
+    std::function<void()> body;
+#if defined(_WIN32)
+    HANDLE handle = nullptr;
+#elif !defined(PROGPU_NATIVE_BROWSER)
+    pthread_t handle{};
+#endif
+};
+
+#if defined(_WIN32)
+DWORD WINAPI run_large_stack(void* argument) {
+    static_cast<large_stack_state*>(argument)->body();
+    return 0U;
+}
+#elif !defined(PROGPU_NATIVE_BROWSER)
+void* run_large_stack(void* argument) {
+    static_cast<large_stack_state*>(argument)->body();
+    return nullptr;
+}
+#endif
+
+} // namespace
+
+bool large_stack_thread::start(std::function<void()> body, std::size_t stack_bytes) noexcept {
+#if defined(PROGPU_NATIVE_BROWSER)
+    (void)body;
+    (void)stack_bytes;
+    return false;
+#else
+    if (state_ != nullptr) {
+        return false;
+    }
+    auto* state = new (std::nothrow) large_stack_state{};
+    if (state == nullptr) {
+        return false;
+    }
+    try {
+        state->body = std::move(body);
+    } catch (...) {
+        delete state;
+        return false;
+    }
+#if defined(_WIN32)
+    state->handle = CreateThread(nullptr, stack_bytes, run_large_stack, state,
+        STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (state->handle == nullptr) {
+        delete state;
+        return false;
+    }
+#else
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) {
+        delete state;
+        return false;
+    }
+    const bool sized = pthread_attr_setstacksize(&attributes, stack_bytes) == 0;
+    const bool created = sized && pthread_create(&state->handle, &attributes, run_large_stack, state) == 0;
+    pthread_attr_destroy(&attributes);
+    if (!created) {
+        delete state;
+        return false;
+    }
+#endif
+    state_ = state;
+    return true;
+#endif
+}
+
+void large_stack_thread::join() noexcept {
+    auto* state = static_cast<large_stack_state*>(state_);
+    if (state == nullptr) {
+        return;
+    }
+#if defined(_WIN32)
+    WaitForSingleObject(state->handle, INFINITE);
+    CloseHandle(state->handle);
+#elif !defined(PROGPU_NATIVE_BROWSER)
+    pthread_join(state->handle, nullptr);
+#endif
+    delete state;
+    state_ = nullptr;
 }
 
 } // namespace progpu::native

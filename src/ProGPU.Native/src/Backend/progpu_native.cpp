@@ -985,7 +985,7 @@ progpu_native_status progpu_native_engine_prewarm(progpu_native_engine* engine) 
         const auto format = engine->target_format;
         const auto flags = engine->engine_flags;
         const std::size_t queued = keys.size();
-        (void)store->start_prewarm(queued, [=, keys = std::move(keys)](progpu::native::device_pipeline_store& owner) {
+        const bool started = store->start_prewarm(queued, [=, keys = std::move(keys)](progpu::native::device_pipeline_store& owner) {
             progpu_native_engine* scratch = nullptr;
             if (create_engine(instance, device, queue, format, flags, dispatch, &scratch, nullptr, &owner) !=
                     PROGPU_NATIVE_STATUS_SUCCESS || scratch == nullptr) {
@@ -1008,6 +1008,10 @@ progpu_native_status progpu_native_engine_prewarm(progpu_native_engine* engine) 
             }
             progpu_native_engine_destroy(scratch);
         });
+        if (!started && !store->prewarm().running) {
+            return engine->fail(PROGPU_NATIVE_STATUS_UNSUPPORTED,
+                "The prewarm needs a worker thread, which this platform could not start.");
+        }
     } catch (const std::bad_alloc&) {
         return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The prewarm could not be started.");
     }
