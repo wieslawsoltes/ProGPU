@@ -1061,8 +1061,8 @@ void verify_frame_counters(const gpu_context& gpu)
     before.struct_size = sizeof(before);
     require(progpu_native_engine_read_frame_counters(engine, &before) == PROGPU_NATIVE_STATUS_SUCCESS &&
         before.struct_size == sizeof(before) && before.frame_index == 0U &&
-        before.render_pipelines_total != 0U && before.shader_modules_total != 0U,
-        "frame counters omitted the pipelines of engine creation");
+        before.render_pipelines_total == 0U && before.shader_modules_total != 0U,
+        "engine creation waited for a pipeline or its shader module was not counted");
     progpu_native_frame_counters short_counters{};
     short_counters.struct_size = offsetof(progpu_native_frame_counters, groups_reencoded) - 1U;
     require(progpu_native_engine_read_frame_counters(engine, &short_counters) ==
