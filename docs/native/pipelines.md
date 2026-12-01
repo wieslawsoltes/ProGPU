@@ -151,3 +151,78 @@ kind, effect kind) identifies every pipeline that samples a texture, and the eng
 before any texture exists. The one exception is the WPF bytecode effect pipeline, which is made from
 the effect's own program: its key is the program, and a record can name it only by the program's
 hash, which the host must supply again.
+
+## Keys and the record (#465)
+
+Every pipeline the engine creates is now named by a key before it is made
+(`src/Backend/progpu_native_pipeline_key.hpp`, `progpu_native_pipeline_cache.hpp`):
+
+- **The key** is 24 bytes: the family (one of 31, one per kind of pipeline the engine makes), the
+  variant within the family, the colour format the pipeline writes, and for the two families whose
+  pipelines come from a program the host supplies (WPF shader effects and layer effect programs) the
+  hash of that program.
+- **The variant** is a stable 32-bit hash of what the descriptor selects: its label, entry points,
+  vertex layout, primitive state, depth state, and its targets with their formats, blend and write
+  channels. It holds no handle, so it is the same in every run of the same build. Within one family
+  it tells apart, for example, the 30 blend modes, masked or not, and the write channels of the
+  fixed group blends, the 9 pipelines of retained 3D, and the 9 RGB glyph composites.
+- **The cache.** Each request goes through the engine's cache. It notes the key the first time it
+  is used, and it keeps the pipelines of the fixed families. A second request of the same key gets
+  the kept pipeline (`reused_pipelines`).
+  - Each kept pipeline also has a fingerprint, the same hash with its shader modules included. A
+    request whose key matches but whose fingerprint does not counts as a key mismatch: the pipeline
+    is made again and not reused. The native GPU suite runs with no mismatch: 92 keys on its main
+    engine, and its test requires zero.
+  - Pipelines of the program families are noted in the record but not kept by the cache: their
+    owners already keep them within a budget of their own.
+  - Compute pipelines are noted and made; their owners keep them.
+- **Unchanged creation.** With the keys in place the suite creates the same pipelines and shader
+  modules as before, the same number of each, in the same frames. The one extra solid rectangle
+  pipeline and `Vector.wgsl` module in the suite come from the second engine that the test of the
+  record creates. Engine creation and the first frame take the same time as before:
+
+  | | Cold | Warm |
+  | --- | ---: | ---: |
+  | `progpu_native_engine_create` | 473 to 579 ms | 8.5 to 8.9 ms |
+  | First frame of the rounded rectangles | 481 to 503 ms | 3.4 to 4.0 ms |
+
+- **The record** (`progpu_native_engine_write_pipeline_record` and `_read_pipeline_record` in C;
+  `pipelines::pipeline_record` and `pipelines::set_pipeline_record` in Rust):
+  - It is the keys in their order of first use, after a 32-byte header.
+  - The header names:
+    - the format version and the key layout version;
+    - the build, a hash of every shader source of the engine and of `PROGPU_NATIVE_ABI_VERSION`;
+    - the adapter, a hash of the device's limits (the pinned wgpu-native cannot name the adapter of
+      a device);
+    - the target format.
+  - A record whose header does not match, or that is truncated or malformed, is ignored without an
+    error. Keys of families the build does not have are skipped.
+  - The engine stores the keys it reads; #466 makes them.
+  - The engine does no file I/O.
+- **Pipelines that sample a texture** have keys like any other. Their layouts depend only on the
+  family and the target format, so the key names each of them before any texture exists.
+
+## Sharing across the engines of one device
+
+Engines do not share pipelines or shader modules today. The numbers above give what sharing would
+save:
+
+- **Warm, a second engine pays its own creation:** 8.5 ms at `progpu_native_engine_create`
+  (`Vector.wgsl` 6 ms, the solid rectangle pipeline 2.7 ms). After that it pays 0.1 to 3 ms for each
+  pipeline it first uses, and 0.2 to 7.5 ms for each shader module.
+- **Cold, sharing saves nothing more:** the driver's cache is per process. A second engine in the
+  same process gets warm-cost creations even when the first engine's were cold, because the first
+  engine filled the driver's cache (the "again" column).
+- **In a host such as FerroUI**, one engine serves a window, and nested pictures already borrow
+  their parent's pipelines. So sharing pays only for a host with several windows or targets on one
+  device: about 10 to 30 ms of each further window's first frames, most of it WGSL translation.
+
+Decision: sharing goes into #466, not #465.
+
+- The prewarm of #466 needs a store at the level of the device: it holds its own reference to the
+  device and makes pipelines on a worker thread while engines are created and render. Shared
+  pipelines and shader modules for the engines of one device are that same store. It is keyed by the
+  keys of #465 and holds the shader modules by source.
+- #465 stays per engine: the keys and the record are the same in either place.
+- The kept pipelines hold handles of the engine's own layouts and modules. The fingerprint check
+  makes sure no engine is given a pipeline made for another layout.
