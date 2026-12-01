@@ -5734,6 +5734,110 @@ const _: () = {
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct progpu_native_frame_counters {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub frame_index: u64,
+    pub render_pipelines_created: u64,
+    pub compute_pipelines_created: u64,
+    pub pipeline_create_nanoseconds: u64,
+    pub shader_modules_created: u64,
+    pub shader_module_create_nanoseconds: u64,
+    pub render_pipelines_total: u64,
+    pub compute_pipelines_total: u64,
+    pub shader_modules_total: u64,
+    pub buffer_upload_bytes: u64,
+    pub buffer_write_count: u64,
+    pub texture_upload_bytes: u64,
+    pub texture_write_count: u64,
+    pub page_shift_bytes: u64,
+    pub render_pass_count: u64,
+    pub compute_pass_count: u64,
+    pub draw_call_count: u64,
+    pub dispatch_count: u64,
+    pub render_bundles_replayed: u64,
+    pub render_bundles_encoded: u64,
+    pub submit_count: u64,
+    pub encode_nanoseconds: u64,
+    pub glyphs_rasterized: u64,
+    pub glyph_atlas_pages: u64,
+    pub glyph_atlas_evictions: u64,
+    pub glyph_atlas_growths: u64,
+    pub groups_reencoded: u64,
+    pub groups_reused: u64,
+    pub groups_removed: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of progpu_native_frame_counters"]
+        [::core::mem::size_of::<progpu_native_frame_counters>() - 240usize];
+    ["Alignment of progpu_native_frame_counters"]
+        [::core::mem::align_of::<progpu_native_frame_counters>() - 8usize];
+    ["Offset of field: progpu_native_frame_counters::struct_size"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, struct_size) - 0usize];
+    ["Offset of field: progpu_native_frame_counters::reserved"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, reserved) - 4usize];
+    ["Offset of field: progpu_native_frame_counters::frame_index"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, frame_index) - 8usize];
+    ["Offset of field: progpu_native_frame_counters::render_pipelines_created"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, render_pipelines_created) - 16usize];
+    ["Offset of field: progpu_native_frame_counters::compute_pipelines_created"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, compute_pipelines_created) - 24usize];
+    ["Offset of field: progpu_native_frame_counters::pipeline_create_nanoseconds"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, pipeline_create_nanoseconds) - 32usize];
+    ["Offset of field: progpu_native_frame_counters::shader_modules_created"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, shader_modules_created) - 40usize];
+    ["Offset of field: progpu_native_frame_counters::shader_module_create_nanoseconds"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, shader_module_create_nanoseconds) - 48usize];
+    ["Offset of field: progpu_native_frame_counters::render_pipelines_total"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, render_pipelines_total) - 56usize];
+    ["Offset of field: progpu_native_frame_counters::compute_pipelines_total"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, compute_pipelines_total) - 64usize];
+    ["Offset of field: progpu_native_frame_counters::shader_modules_total"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, shader_modules_total) - 72usize];
+    ["Offset of field: progpu_native_frame_counters::buffer_upload_bytes"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, buffer_upload_bytes) - 80usize];
+    ["Offset of field: progpu_native_frame_counters::buffer_write_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, buffer_write_count) - 88usize];
+    ["Offset of field: progpu_native_frame_counters::texture_upload_bytes"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, texture_upload_bytes) - 96usize];
+    ["Offset of field: progpu_native_frame_counters::texture_write_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, texture_write_count) - 104usize];
+    ["Offset of field: progpu_native_frame_counters::page_shift_bytes"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, page_shift_bytes) - 112usize];
+    ["Offset of field: progpu_native_frame_counters::render_pass_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, render_pass_count) - 120usize];
+    ["Offset of field: progpu_native_frame_counters::compute_pass_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, compute_pass_count) - 128usize];
+    ["Offset of field: progpu_native_frame_counters::draw_call_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, draw_call_count) - 136usize];
+    ["Offset of field: progpu_native_frame_counters::dispatch_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, dispatch_count) - 144usize];
+    ["Offset of field: progpu_native_frame_counters::render_bundles_replayed"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, render_bundles_replayed) - 152usize];
+    ["Offset of field: progpu_native_frame_counters::render_bundles_encoded"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, render_bundles_encoded) - 160usize];
+    ["Offset of field: progpu_native_frame_counters::submit_count"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, submit_count) - 168usize];
+    ["Offset of field: progpu_native_frame_counters::encode_nanoseconds"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, encode_nanoseconds) - 176usize];
+    ["Offset of field: progpu_native_frame_counters::glyphs_rasterized"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, glyphs_rasterized) - 184usize];
+    ["Offset of field: progpu_native_frame_counters::glyph_atlas_pages"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, glyph_atlas_pages) - 192usize];
+    ["Offset of field: progpu_native_frame_counters::glyph_atlas_evictions"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, glyph_atlas_evictions) - 200usize];
+    ["Offset of field: progpu_native_frame_counters::glyph_atlas_growths"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, glyph_atlas_growths) - 208usize];
+    ["Offset of field: progpu_native_frame_counters::groups_reencoded"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, groups_reencoded) - 216usize];
+    ["Offset of field: progpu_native_frame_counters::groups_reused"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, groups_reused) - 224usize];
+    ["Offset of field: progpu_native_frame_counters::groups_removed"]
+        [::core::mem::offset_of!(progpu_native_frame_counters, groups_removed) - 232usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct progpu_native_frame_metrics {
     pub struct_size: u32,
     pub draw_call_count: u32,
@@ -6651,6 +6755,10 @@ unsafe extern "C" {
     pub fn progpu_native_engine_get_layer_metrics(
         engine: *mut progpu_native_engine,
         metrics: *mut progpu_native_layer_metrics,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_read_frame_counters(
+        engine: *mut progpu_native_engine,
+        counters: *mut progpu_native_frame_counters,
     ) -> progpu_native_status;
     pub fn progpu_native_engine_get_gpu_memory_snapshot(
         engine: *mut progpu_native_engine,

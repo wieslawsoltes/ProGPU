@@ -41,6 +41,12 @@ pub mod image {
     include!("image.rs");
 }
 
+/// What the engine did in a frame and what it cost (`progpu_native_engine_read_frame_counters`):
+/// [`counters::frame_counters`].
+pub mod counters {
+    include!("counters.rs");
+}
+
 /// The wgpu-native WebGPU C ABI, with the native-object interop of the fork.
 pub mod webgpu {
     include!("webgpu.rs");

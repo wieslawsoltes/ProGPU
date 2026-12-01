@@ -102,6 +102,8 @@ struct progpu_native_engine {
     progpu::native::gpu_memory_inventory memory_inventory;
     std::thread::id owner_thread;
     progpu::native::webgpu::dispatch webgpu_dispatch{};
+    // What the frames of this engine did; its dispatch table points here.
+    progpu::native::frame_counters frame_counters;
     WGPUInstance instance = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;

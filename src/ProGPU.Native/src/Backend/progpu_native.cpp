@@ -63,6 +63,11 @@ progpu_native_status create_engine(
         auto result = std::make_unique<progpu_native_engine>();
         result->owner_thread = std::this_thread::get_id();
         result->webgpu_dispatch = webgpu_dispatch;
+        // A nested picture engine counts into its parent: its work is part of
+        // the parent's frame.
+        result->webgpu_dispatch.counters = shared_vector_pipeline != nullptr
+            ? shared_vector_pipeline->webgpu_dispatch.counters
+            : &result->frame_counters;
         result->instance = instance;
         result->device = device;
         result->queue = queue;
@@ -587,10 +592,12 @@ progpu_native_status progpu_native_engine_render(
     const progpu_native_frame* frame,
     progpu_native_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_solid(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_solid(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_render_analytic(
@@ -598,10 +605,12 @@ progpu_native_status progpu_native_engine_render_analytic(
     const progpu_native_analytic_frame* frame,
     progpu_native_analytic_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_analytic(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_analytic(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_render_geometry(
@@ -609,10 +618,12 @@ progpu_native_status progpu_native_engine_render_geometry(
     const progpu_native_geometry_frame* frame,
     progpu_native_geometry_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_geometry(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_geometry(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_render_paths(
@@ -620,10 +631,12 @@ progpu_native_status progpu_native_engine_render_paths(
     const progpu_native_path_frame* frame,
     progpu_native_path_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_paths(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_paths(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_render_glyphs(
@@ -631,10 +644,12 @@ progpu_native_status progpu_native_engine_render_glyphs(
     const progpu_native_glyph_frame* frame,
     progpu_native_glyph_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_glyphs(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_glyphs(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_render_image(
@@ -642,10 +657,12 @@ progpu_native_status progpu_native_engine_render_image(
     const progpu_native_image_frame* frame,
     progpu_native_image_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_image(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_image(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_render_scene(
@@ -653,10 +670,12 @@ progpu_native_status progpu_native_engine_render_scene(
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_scene(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const progpu::native::frame_counter_frame counted(
+        *engine->webgpu_dispatch.counters);
+    return progpu::native::execution::render_scene(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_get_last_submission(
@@ -757,6 +776,60 @@ progpu_native_status progpu_native_engine_get_layer_metrics(
             requested_size,
             sizeof(progpu_native_layer_metrics)));
     metrics->struct_size = sizeof(progpu_native_layer_metrics);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_read_frame_counters(
+    progpu_native_engine* engine,
+    progpu_native_frame_counters* counters) {
+    constexpr std::uint32_t minimum_size =
+        offsetof(progpu_native_frame_counters, groups_reencoded);
+    if (engine == nullptr || counters == nullptr ||
+        counters->struct_size < minimum_size) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "The native renderer frame counters must be read from its owner thread.");
+    }
+    const auto& source = engine->frame_counters;
+    const auto& frame = source.last;
+    progpu_native_frame_counters result{};
+    result.struct_size = sizeof(progpu_native_frame_counters);
+    result.frame_index = source.frames;
+    result.render_pipelines_created = frame.render_pipelines_created;
+    result.compute_pipelines_created = frame.compute_pipelines_created;
+    result.pipeline_create_nanoseconds = frame.pipeline_create_nanoseconds;
+    result.shader_modules_created = frame.shader_modules_created;
+    result.shader_module_create_nanoseconds = frame.shader_module_create_nanoseconds;
+    result.render_pipelines_total = source.render_pipelines_total;
+    result.compute_pipelines_total = source.compute_pipelines_total;
+    result.shader_modules_total = source.shader_modules_total;
+    result.buffer_upload_bytes = frame.buffer_upload_bytes;
+    result.buffer_write_count = frame.buffer_write_count;
+    result.texture_upload_bytes = frame.texture_upload_bytes;
+    result.texture_write_count = frame.texture_write_count;
+    result.render_pass_count = frame.render_pass_count;
+    result.compute_pass_count = frame.compute_pass_count;
+    result.draw_call_count = frame.draw_call_count;
+    result.dispatch_count = frame.dispatch_count;
+    result.render_bundles_replayed = frame.render_bundles_replayed;
+    result.render_bundles_encoded = frame.render_bundles_encoded;
+    result.submit_count = frame.submit_count;
+    result.encode_nanoseconds = frame.encode_nanoseconds;
+    result.glyphs_rasterized = frame.glyphs_rasterized;
+    result.glyph_atlas_pages =
+        (engine->glyph_atlas_texture != nullptr ? 1U : 0U) +
+        (engine->color_glyph_atlas_texture != nullptr ? 1U : 0U);
+    result.glyph_atlas_evictions = frame.glyph_atlas_evictions;
+    result.glyph_atlas_growths = frame.glyph_atlas_growths;
+    const std::uint32_t written = std::min<std::uint32_t>(
+        counters->struct_size,
+        static_cast<std::uint32_t>(sizeof(progpu_native_frame_counters)));
+    std::memcpy(counters, &result, written);
+    counters->struct_size = written;
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }

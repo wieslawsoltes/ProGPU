@@ -3736,6 +3736,99 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_layer_metrics(
     progpu_native_engine* engine,
     progpu_native_layer_metrics* metrics);
 
+/*
+ * What the engine did in its last frame and what it cost, for a host's own
+ * measurements. A frame is one outermost render call of the engine
+ * (progpu_native_engine_render_scene, or another progpu_native_engine_render
+ * call), together with the calls the host made since the frame before it:
+ * updates of the scene, registrations, image uploads. The engine counts into a
+ * frame as it works and publishes the frame when that render call returns; the
+ * counters of the next frame start at zero then. Work inside a frame, such as
+ * the glyph runs and nested pictures of a scene, is part of that frame. No
+ * flag is needed and nothing is logged; counting is an increment where the
+ * work happens, and each pipeline or shader module creation is timed.
+ *
+ * struct_size comes first: a caller passes the size of the structure it knows,
+ * at least through glyph_atlas_growths, and the engine fills that much and
+ * writes the size it filled. Fields added later go at the end.
+ *
+ * Pipelines
+ *   render_pipelines_created, compute_pipelines_created: pipelines the frame
+ *     created, wherever the engine made them (eager resources made on first
+ *     use, caches of blend, effect and 3D pipelines).
+ *   pipeline_create_nanoseconds: CPU time inside those creations.
+ *   shader_modules_created, shader_module_create_nanoseconds: the same for
+ *     shader modules, counted apart from the pipelines.
+ *   render_pipelines_total, compute_pipelines_total, shader_modules_total:
+ *     created since the engine was created, including those of
+ *     progpu_native_engine_create. Never reset.
+ * Uploads
+ *   buffer_upload_bytes, buffer_write_count: bytes and calls of the buffer
+ *     writes of the frame (vertices, instances, uniforms, brushes, pages).
+ *   texture_upload_bytes, texture_write_count: the same for texture writes.
+ *   page_shift_bytes: uploaded bytes that only moved within a retained page;
+ *     zero until the retained pages count them.
+ * Encoding
+ *   render_pass_count, compute_pass_count: passes begun.
+ *   draw_call_count: draws recorded on the CPU, into passes and into render
+ *     bundles that were encoded.
+ *   dispatch_count: compute dispatches.
+ *   render_bundles_replayed: bundles executed in passes.
+ *   render_bundles_encoded: bundles encoded again (finished) in the frame.
+ *   submit_count: queue submissions.
+ *   encode_nanoseconds: CPU time from the first command encoder of each
+ *     submission to that submission, summed over the frame.
+ * Glyphs
+ *   glyphs_rasterized: glyph rasters the frame computed into the atlas.
+ *   glyph_atlas_pages: glyph atlas textures the engine holds after the frame.
+ *   glyph_atlas_evictions: times the atlas was full and its tiles were
+ *     forgotten to make room.
+ *   glyph_atlas_growths: times the atlas doubled its size.
+ * Groups
+ *   groups_reencoded, groups_reused, groups_removed: reserved for retained
+ *     groups, zero until they exist.
+ *
+ * frame_index counts the frames published, starting at 1; zero means no frame
+ * has been published. Owner-thread affine. Reading does not reset anything.
+ */
+typedef struct progpu_native_frame_counters {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t frame_index;
+    uint64_t render_pipelines_created;
+    uint64_t compute_pipelines_created;
+    uint64_t pipeline_create_nanoseconds;
+    uint64_t shader_modules_created;
+    uint64_t shader_module_create_nanoseconds;
+    uint64_t render_pipelines_total;
+    uint64_t compute_pipelines_total;
+    uint64_t shader_modules_total;
+    uint64_t buffer_upload_bytes;
+    uint64_t buffer_write_count;
+    uint64_t texture_upload_bytes;
+    uint64_t texture_write_count;
+    uint64_t page_shift_bytes;
+    uint64_t render_pass_count;
+    uint64_t compute_pass_count;
+    uint64_t draw_call_count;
+    uint64_t dispatch_count;
+    uint64_t render_bundles_replayed;
+    uint64_t render_bundles_encoded;
+    uint64_t submit_count;
+    uint64_t encode_nanoseconds;
+    uint64_t glyphs_rasterized;
+    uint64_t glyph_atlas_pages;
+    uint64_t glyph_atlas_evictions;
+    uint64_t glyph_atlas_growths;
+    uint64_t groups_reencoded;
+    uint64_t groups_reused;
+    uint64_t groups_removed;
+} progpu_native_frame_counters;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_frame_counters(
+    progpu_native_engine* engine,
+    progpu_native_frame_counters* counters);
+
 /* Owner-thread, quiescent API-boundary snapshot. Does not submit, wait, purge,
  * map, or read GPU contents. O(R log R) work and retained O(R) scratch for R
  * resource references; no allocation after the inventory high-water mark. */

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "progpu_native_webgpu_synchronization.hpp"
+#include "progpu_native_frame_counters.hpp"
 
 #include <webgpu.h>
 
@@ -150,6 +151,8 @@ struct dispatch final {
     WGPUProc##Name wgpu##Name = nullptr;
     PROGPU_NATIVE_DAWN_PROC_LIST(PROGPU_NATIVE_DECLARE_DAWN_PROC)
 #undef PROGPU_NATIVE_DECLARE_DAWN_PROC
+    // The counters of the engine that owns this table; a scope of it counts there.
+    frame_counters* counters = nullptr;
 
     bool load(void* context, proc_resolver resolver) noexcept {
 #if defined(PROGPU_NATIVE_BROWSER)
@@ -181,12 +184,17 @@ inline thread_local const dispatch* current_dispatch = nullptr;
 class dispatch_scope final {
 public:
     explicit dispatch_scope(const dispatch* value) noexcept
-        : previous_(current_dispatch) {
+        : previous_(current_dispatch),
+          previous_counters_(active_frame_counters) {
         current_dispatch = value;
+        if (value != nullptr && value->counters != nullptr) {
+            active_frame_counters = value->counters;
+        }
     }
 
     ~dispatch_scope() {
         current_dispatch = previous_;
+        active_frame_counters = previous_counters_;
     }
 
     dispatch_scope(const dispatch_scope&) = delete;
@@ -194,6 +202,7 @@ public:
 
 private:
     const dispatch* previous_;
+    frame_counters* previous_counters_;
 };
 
 inline const dispatch& active_dispatch() noexcept {
@@ -276,9 +285,11 @@ inline std::uint64_t submit(
     WGPUCommandBuffer const* commands) noexcept {
 #if defined(PROGPU_NATIVE_BROWSER)
     static thread_local std::uint64_t submission_count = 0U;
+    note_submit();
     active_dispatch().wgpuQueueSubmit(queue, command_count, commands);
     return ++submission_count;
 #else
+    note_submit();
     active_dispatch().wgpuQueueSubmit(queue, command_count, commands);
     WGPUQueueWorkDoneCallbackInfo callback{};
     callback.mode = WGPUCallbackMode_WaitAnyOnly;
@@ -363,11 +374,21 @@ inline void buffer_unmap(WGPUBuffer buffer) noexcept {
 #else
 
 struct dispatch final {
+    // The counters of the engine that owns this table; a scope of it counts there.
+    frame_counters* counters = nullptr;
 };
 
 class dispatch_scope final {
 public:
-    explicit dispatch_scope(const dispatch*) noexcept {
+    explicit dispatch_scope(const dispatch* value) noexcept
+        : previous_counters_(active_frame_counters) {
+        if (value != nullptr && value->counters != nullptr) {
+            active_frame_counters = value->counters;
+        }
+    }
+
+    ~dispatch_scope() {
+        active_frame_counters = previous_counters_;
     }
 
     dispatch_scope(const dispatch_scope&) = delete;
@@ -375,6 +396,7 @@ public:
 
 private:
     process_render_scope synchronization_scope_;
+    frame_counters* previous_counters_;
 };
 
 template<std::size_t Size>
@@ -438,6 +460,7 @@ inline std::uint64_t submit(
     WGPUQueue queue,
     std::size_t command_count,
     WGPUCommandBuffer const* commands) noexcept {
+    note_submit();
     return wgpuQueueSubmitForIndex(queue, command_count, commands);
 }
 
@@ -670,3 +693,206 @@ inline WGPUVertexAttribute vertex_attribute(
 #define wgpuRenderBundleAddRef wgpuRenderBundleReference
 #define wgpuRenderPipelineAddRef wgpuRenderPipelineReference
 #endif
+
+// The calls that create, upload, encode and submit count themselves into the
+// frame counters of the engine whose dispatch scope is open on this thread
+// (progpu_native_frame_counters.hpp). Each wrapper calls the call as it was
+// named above: the export of wgpu-native, or the Dawn table entry. Outside a
+// scope of an engine nothing is counted.
+namespace progpu::native::webgpu::counted {
+
+template<class Device, class Descriptor>
+inline auto device_create_render_pipeline(Device device, Descriptor descriptor) noexcept {
+    auto* counters = active_frame_counters;
+    const auto start = counters != nullptr
+        ? std::chrono::steady_clock::now()
+        : std::chrono::steady_clock::time_point{};
+    auto pipeline = wgpuDeviceCreateRenderPipeline(device, descriptor);
+    if (counters != nullptr) {
+        ++counters->current.render_pipelines_created;
+        ++counters->render_pipelines_total;
+        counters->current.pipeline_create_nanoseconds += elapsed_nanoseconds(start);
+    }
+    return pipeline;
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_compute_pipeline(Device device, Descriptor descriptor) noexcept {
+    auto* counters = active_frame_counters;
+    const auto start = counters != nullptr
+        ? std::chrono::steady_clock::now()
+        : std::chrono::steady_clock::time_point{};
+    auto pipeline = wgpuDeviceCreateComputePipeline(device, descriptor);
+    if (counters != nullptr) {
+        ++counters->current.compute_pipelines_created;
+        ++counters->compute_pipelines_total;
+        counters->current.pipeline_create_nanoseconds += elapsed_nanoseconds(start);
+    }
+    return pipeline;
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_shader_module(Device device, Descriptor descriptor) noexcept {
+    auto* counters = active_frame_counters;
+    const auto start = counters != nullptr
+        ? std::chrono::steady_clock::now()
+        : std::chrono::steady_clock::time_point{};
+    auto module = wgpuDeviceCreateShaderModule(device, descriptor);
+    if (counters != nullptr) {
+        ++counters->current.shader_modules_created;
+        ++counters->shader_modules_total;
+        counters->current.shader_module_create_nanoseconds += elapsed_nanoseconds(start);
+    }
+    return module;
+}
+
+template<class Queue, class Buffer>
+inline void queue_write_buffer(
+    Queue queue, Buffer buffer, std::uint64_t offset, const void* data, std::size_t size) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        counters->current.buffer_upload_bytes += size;
+        ++counters->current.buffer_write_count;
+    }
+    wgpuQueueWriteBuffer(queue, buffer, offset, data, size);
+}
+
+template<class Queue, class Destination, class Layout, class Extent>
+inline void queue_write_texture(
+    Queue queue, Destination destination, const void* data, std::size_t size,
+    Layout layout, Extent extent) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        counters->current.texture_upload_bytes += size;
+        ++counters->current.texture_write_count;
+    }
+    wgpuQueueWriteTexture(queue, destination, data, size, layout, extent);
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_command_encoder(Device device, Descriptor descriptor) noexcept {
+    note_command_encoder();
+    return wgpuDeviceCreateCommandEncoder(device, descriptor);
+}
+
+template<class Encoder, class Descriptor>
+inline auto command_encoder_begin_render_pass(Encoder encoder, Descriptor descriptor) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.render_pass_count;
+    }
+    return wgpuCommandEncoderBeginRenderPass(encoder, descriptor);
+}
+
+template<class Encoder, class Descriptor>
+inline auto command_encoder_begin_compute_pass(Encoder encoder, Descriptor descriptor) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.compute_pass_count;
+    }
+    return wgpuCommandEncoderBeginComputePass(encoder, descriptor);
+}
+
+inline void note_draw() noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.draw_call_count;
+    }
+}
+
+inline void note_dispatch() noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.dispatch_count;
+    }
+}
+
+template<class Pass>
+inline void render_pass_draw(
+    Pass pass, std::uint32_t vertices, std::uint32_t instances,
+    std::uint32_t first_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderPassEncoderDraw(pass, vertices, instances, first_vertex, first_instance);
+}
+
+template<class Pass>
+inline void render_pass_draw_indexed(
+    Pass pass, std::uint32_t indices, std::uint32_t instances, std::uint32_t first_index,
+    std::int32_t base_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderPassEncoderDrawIndexed(pass, indices, instances, first_index, base_vertex, first_instance);
+}
+
+template<class Encoder>
+inline void render_bundle_draw(
+    Encoder encoder, std::uint32_t vertices, std::uint32_t instances,
+    std::uint32_t first_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderBundleEncoderDraw(encoder, vertices, instances, first_vertex, first_instance);
+}
+
+template<class Encoder>
+inline void render_bundle_draw_indexed(
+    Encoder encoder, std::uint32_t indices, std::uint32_t instances, std::uint32_t first_index,
+    std::int32_t base_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderBundleEncoderDrawIndexed(encoder, indices, instances, first_index, base_vertex, first_instance);
+}
+
+template<class Pass, class Bundles>
+inline void render_pass_execute_bundles(Pass pass, std::size_t count, Bundles bundles) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        counters->current.render_bundles_replayed += count;
+    }
+    wgpuRenderPassEncoderExecuteBundles(pass, count, bundles);
+}
+
+template<class Encoder, class Descriptor>
+inline auto render_bundle_encoder_finish(Encoder encoder, Descriptor descriptor) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.render_bundles_encoded;
+    }
+    return wgpuRenderBundleEncoderFinish(encoder, descriptor);
+}
+
+template<class Pass>
+inline void compute_pass_dispatch(
+    Pass pass, std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
+    note_dispatch();
+    wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
+}
+
+template<class Pass, class Buffer>
+inline void compute_pass_dispatch_indirect(Pass pass, Buffer buffer, std::uint64_t offset) noexcept {
+    note_dispatch();
+    wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, buffer, offset);
+}
+
+} // namespace progpu::native::webgpu::counted
+
+#undef wgpuDeviceCreateRenderPipeline
+#define wgpuDeviceCreateRenderPipeline ::progpu::native::webgpu::counted::device_create_render_pipeline
+#undef wgpuDeviceCreateComputePipeline
+#define wgpuDeviceCreateComputePipeline ::progpu::native::webgpu::counted::device_create_compute_pipeline
+#undef wgpuDeviceCreateShaderModule
+#define wgpuDeviceCreateShaderModule ::progpu::native::webgpu::counted::device_create_shader_module
+#undef wgpuQueueWriteBuffer
+#define wgpuQueueWriteBuffer ::progpu::native::webgpu::counted::queue_write_buffer
+#undef wgpuQueueWriteTexture
+#define wgpuQueueWriteTexture ::progpu::native::webgpu::counted::queue_write_texture
+#undef wgpuDeviceCreateCommandEncoder
+#define wgpuDeviceCreateCommandEncoder ::progpu::native::webgpu::counted::device_create_command_encoder
+#undef wgpuCommandEncoderBeginRenderPass
+#define wgpuCommandEncoderBeginRenderPass ::progpu::native::webgpu::counted::command_encoder_begin_render_pass
+#undef wgpuCommandEncoderBeginComputePass
+#define wgpuCommandEncoderBeginComputePass ::progpu::native::webgpu::counted::command_encoder_begin_compute_pass
+#undef wgpuRenderPassEncoderDraw
+#define wgpuRenderPassEncoderDraw ::progpu::native::webgpu::counted::render_pass_draw
+#undef wgpuRenderPassEncoderDrawIndexed
+#define wgpuRenderPassEncoderDrawIndexed ::progpu::native::webgpu::counted::render_pass_draw_indexed
+#undef wgpuRenderBundleEncoderDraw
+#define wgpuRenderBundleEncoderDraw ::progpu::native::webgpu::counted::render_bundle_draw
+#undef wgpuRenderBundleEncoderDrawIndexed
+#define wgpuRenderBundleEncoderDrawIndexed ::progpu::native::webgpu::counted::render_bundle_draw_indexed
+#undef wgpuRenderPassEncoderExecuteBundles
+#define wgpuRenderPassEncoderExecuteBundles ::progpu::native::webgpu::counted::render_pass_execute_bundles
+#undef wgpuRenderBundleEncoderFinish
+#define wgpuRenderBundleEncoderFinish ::progpu::native::webgpu::counted::render_bundle_encoder_finish
+#undef wgpuComputePassEncoderDispatchWorkgroups
+#define wgpuComputePassEncoderDispatchWorkgroups ::progpu::native::webgpu::counted::compute_pass_dispatch
+#undef wgpuComputePassEncoderDispatchWorkgroupsIndirect
+#define wgpuComputePassEncoderDispatchWorkgroupsIndirect ::progpu::native::webgpu::counted::compute_pass_dispatch_indirect

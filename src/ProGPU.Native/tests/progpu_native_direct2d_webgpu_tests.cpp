@@ -1050,6 +1050,131 @@ std::vector<std::uint8_t> render_hinted_glyphs(const gpu_context& gpu,
 }
 #endif
 
+// The frame counters: what a frame created, uploaded and encoded, published
+// when its outermost render call returns; the same scene rendered again
+// creates no pipeline and writes no texture.
+void verify_frame_counters(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    progpu_native_engine* engine = create_engine(gpu);
+    progpu_native_frame_counters before{};
+    before.struct_size = sizeof(before);
+    require(progpu_native_engine_read_frame_counters(engine, &before) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        before.struct_size == sizeof(before) && before.frame_index == 0U &&
+        before.render_pipelines_total != 0U && before.shader_modules_total != 0U,
+        "frame counters omitted the pipelines of engine creation");
+    progpu_native_frame_counters short_counters{};
+    short_counters.struct_size = offsetof(progpu_native_frame_counters, groups_reencoded) - 1U;
+    require(progpu_native_engine_read_frame_counters(engine, &short_counters) ==
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+        "frame counters accepted a structure without its glyph counters");
+    progpu_native_frame_counters minimal{};
+    minimal.struct_size = offsetof(progpu_native_frame_counters, groups_reencoded);
+    minimal.groups_reencoded = 77U;
+    require(progpu_native_engine_read_frame_counters(engine, &minimal) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        minimal.struct_size == offsetof(progpu_native_frame_counters, groups_reencoded) &&
+        minimal.groups_reencoded == 77U,
+        "frame counters wrote past the size the caller knows");
+    progpu_native_status wrong_thread = PROGPU_NATIVE_STATUS_SUCCESS;
+    std::thread worker([&] {
+        progpu_native_frame_counters other{};
+        other.struct_size = sizeof(other);
+        wrong_thread = progpu_native_engine_read_frame_counters(engine, &other);
+    });
+    worker.join();
+    require(wrong_thread == PROGPU_NATIVE_STATUS_WRONG_THREAD, "frame counters were read from another thread");
+
+    semantic_scene_builder builder(0x9463U, 1U);
+    std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    require(builder.add_solid_brush({0.2F, 0.5F, 0.8F, 1.0F}, 1.0F, brush), "frame counter brush");
+    for (std::uint32_t index = 0U; index < 16U; ++index) {
+        progpu_native_analytic_primitive rectangle{};
+        rectangle.kind = PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+        rectangle.x = static_cast<float>((index % 4U) * 16U);
+        rectangle.y = static_cast<float>((index / 4U) * 16U);
+        rectangle.width = rectangle.height = 12.0F;
+        rectangle.corner_radius = 3.0F;
+        rectangle.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        rectangle.transform = semantic_scene_builder::identity_transform();
+        require(builder.draw_analytic({&rectangle, 1U}, {&brush, 1U},
+                    {rectangle.x, rectangle.y, rectangle.width, rectangle.height}),
+            "frame counter rectangle");
+    }
+    std::vector<std::byte> stream;
+    require(builder.build(stream), "frame counter scene");
+    progpu_native_scene_metrics scene_metrics{};
+    scene_metrics.struct_size = sizeof(scene_metrics);
+    require(progpu_native_engine_update_scene(engine, stream.data(), stream.size(), &scene_metrics) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "frame counter scene update");
+
+    WGPUTextureDescriptor texture_descriptor{};
+    texture_descriptor.label = "ProGPU frame counter target";
+    texture_descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    texture_descriptor.dimension = WGPUTextureDimension_2D;
+    texture_descriptor.size = {64U, 64U, 1U};
+    texture_descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    texture_descriptor.mipLevelCount = 1U;
+    texture_descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(gpu.device, &texture_descriptor);
+    require(texture != nullptr, "frame counter target texture");
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    require(view != nullptr, "frame counter target view");
+    const auto render = [&] {
+        progpu_native_scene_frame frame{};
+        frame.struct_size = sizeof(frame);
+        frame.width = frame.height = 64U;
+        frame.dpi_scale = 1.0F;
+        frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+        frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+        frame.scene_id = 0x9463U;
+        frame.generation = 1U;
+        progpu_native_scene_frame_metrics metrics{};
+        metrics.struct_size = sizeof(metrics);
+        require(progpu_native_engine_render_scene(engine, &frame, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "frame counter render");
+        progpu_native_frame_counters counters{};
+        counters.struct_size = sizeof(counters);
+        require(progpu_native_engine_read_frame_counters(engine, &counters) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "frame counter read");
+        return counters;
+    };
+    const auto first = render();
+    const auto second = render();
+    std::fprintf(stderr,
+        "Frame counters: first pipelines=%llu modules=%llu buffer=%llu/%llu texture=%llu passes=%llu draws=%llu "
+        "submits=%llu encode=%lluns; second pipelines=%llu buffer=%llu/%llu draws=%llu encode=%lluns\n",
+        static_cast<unsigned long long>(first.render_pipelines_created),
+        static_cast<unsigned long long>(first.shader_modules_created),
+        static_cast<unsigned long long>(first.buffer_upload_bytes),
+        static_cast<unsigned long long>(first.buffer_write_count),
+        static_cast<unsigned long long>(first.texture_upload_bytes),
+        static_cast<unsigned long long>(first.render_pass_count),
+        static_cast<unsigned long long>(first.draw_call_count),
+        static_cast<unsigned long long>(first.submit_count),
+        static_cast<unsigned long long>(first.encode_nanoseconds),
+        static_cast<unsigned long long>(second.render_pipelines_created),
+        static_cast<unsigned long long>(second.buffer_upload_bytes),
+        static_cast<unsigned long long>(second.buffer_write_count),
+        static_cast<unsigned long long>(second.draw_call_count),
+        static_cast<unsigned long long>(second.encode_nanoseconds));
+    require(first.frame_index == 1U && first.render_pass_count != 0U && first.draw_call_count != 0U &&
+        first.submit_count != 0U && first.buffer_upload_bytes != 0U && first.buffer_write_count != 0U &&
+        first.encode_nanoseconds != 0U,
+        "the first frame counted no pass, draw, submission or upload");
+    require(second.frame_index == 2U && second.render_pipelines_created == 0U &&
+        second.compute_pipelines_created == 0U && second.shader_modules_created == 0U &&
+        second.pipeline_create_nanoseconds == 0U && second.texture_upload_bytes == 0U &&
+        second.buffer_upload_bytes < first.buffer_upload_bytes &&
+        second.render_pipelines_total == first.render_pipelines_total &&
+        second.groups_reencoded == 0U &&
+        second.draw_call_count + second.render_bundles_replayed != 0U,
+        "the unchanged frame created pipelines or uploaded what did not change");
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    progpu_native_engine_destroy(engine);
+}
+
 void verify_incremental_picture_backing(const gpu_context& gpu, progpu_native_engine* engine)
 {
     using progpu::native::semantic_scene_builder;
@@ -2325,6 +2450,7 @@ int main(int argc, char** argv)
     // A host owns one engine across scene updates. Keep its device-local
     // pipelines alive across fixtures too: recreating them per image repeats
     // expensive cold D3D12 shader compilation, not rendering validation.
+    verify_frame_counters(gpu);
     progpu_native_engine* engine = create_engine(gpu);
     if (clear_software || (argc == 2 && std::strcmp(argv[1], "--target-clear-only") == 0)) {
         // Diagnostic entry only. The default corpus still executes every
