@@ -5838,6 +5838,35 @@ const _: () = {
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct progpu_native_pipeline_record_info {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub used_keys: u64,
+    pub stored_keys: u64,
+    pub reused_pipelines: u64,
+    pub key_mismatches: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of progpu_native_pipeline_record_info"]
+        [::core::mem::size_of::<progpu_native_pipeline_record_info>() - 40usize];
+    ["Alignment of progpu_native_pipeline_record_info"]
+        [::core::mem::align_of::<progpu_native_pipeline_record_info>() - 8usize];
+    ["Offset of field: progpu_native_pipeline_record_info::struct_size"]
+        [::core::mem::offset_of!(progpu_native_pipeline_record_info, struct_size) - 0usize];
+    ["Offset of field: progpu_native_pipeline_record_info::reserved"]
+        [::core::mem::offset_of!(progpu_native_pipeline_record_info, reserved) - 4usize];
+    ["Offset of field: progpu_native_pipeline_record_info::used_keys"]
+        [::core::mem::offset_of!(progpu_native_pipeline_record_info, used_keys) - 8usize];
+    ["Offset of field: progpu_native_pipeline_record_info::stored_keys"]
+        [::core::mem::offset_of!(progpu_native_pipeline_record_info, stored_keys) - 16usize];
+    ["Offset of field: progpu_native_pipeline_record_info::reused_pipelines"]
+        [::core::mem::offset_of!(progpu_native_pipeline_record_info, reused_pipelines) - 24usize];
+    ["Offset of field: progpu_native_pipeline_record_info::key_mismatches"]
+        [::core::mem::offset_of!(progpu_native_pipeline_record_info, key_mismatches) - 32usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct progpu_native_frame_metrics {
     pub struct_size: u32,
     pub draw_call_count: u32,
@@ -6759,6 +6788,21 @@ unsafe extern "C" {
     pub fn progpu_native_engine_read_frame_counters(
         engine: *mut progpu_native_engine,
         counters: *mut progpu_native_frame_counters,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_write_pipeline_record(
+        engine: *mut progpu_native_engine,
+        buffer: *mut ::core::ffi::c_void,
+        capacity: usize,
+        written: *mut usize,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_read_pipeline_record(
+        engine: *mut progpu_native_engine,
+        bytes: *const ::core::ffi::c_void,
+        length: usize,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_pipeline_record_info(
+        engine: *mut progpu_native_engine,
+        info: *mut progpu_native_pipeline_record_info,
     ) -> progpu_native_status;
     pub fn progpu_native_engine_get_gpu_memory_snapshot(
         engine: *mut progpu_native_engine,

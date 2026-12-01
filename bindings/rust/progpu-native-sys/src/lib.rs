@@ -47,6 +47,12 @@ pub mod counters {
     include!("counters.rs");
 }
 
+/// The record of the pipelines a host used, by key (`progpu_native_engine_write_pipeline_record`):
+/// [`pipelines::pipeline_record`] and [`pipelines::set_pipeline_record`].
+pub mod pipelines {
+    include!("pipelines.rs");
+}
+
 /// The wgpu-native WebGPU C ABI, with the native-object interop of the fork.
 pub mod webgpu {
     include!("webgpu.rs");
