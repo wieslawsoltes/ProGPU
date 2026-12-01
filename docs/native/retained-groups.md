@@ -355,7 +355,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 20 done)
+### Stage 2: compiled per group (route A, steps 1 to 21 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -1267,6 +1267,66 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
 
      Every frame is the same or faster; the whole-scene frames, whose code did not change, are
      within 2 %.
+
+21. **The glyph atlas: measured, and the raster work uploads only what it rasterizes** (done).
+   - Measured with the census over the corpus of the text gate (162 sheets, each on an engine of
+     its own and all of them on one shared engine; docs/native/text-quality-gate.md):
+     - The atlas is one `R8Unorm` texture per engine, 1,024 texels square at first (1 MB) and
+       doubled when full (26 sheets need 2,048 and 6 need 4,096); a full atlas at its largest
+       size is cleared. One byte per texel is already the smallest format for coverage.
+     - Occupancy: the tiles with their gutters cover a median of 35 % of the atlas (at most
+       88 %); the shelf rows the packing opened, 51 % (at most 98 %); so the tiles fill a median
+       of 67 % of the rows they opened (31 % at worst).
+     - The tiles are rasterized on the GPU (a compute pass into a staging buffer, copied into the
+       atlas); a frame uploads the outlines' uniforms, records and segments, never coverage.
+       Every tile was rasterized once per engine (62,038 tiles, each sheet's count of tiles
+       rasterized equal to the tiles its atlas keeps; the 32 sheets that outgrew the first size
+       cleared the cache once more, before any tile was written): the cache keeps tiles by their
+       exact raster identity
+       (outline bytes or registered key, raster scale, subpixel phase), so two groups or two
+       targets of one engine share a tile.
+     - Engines do not share: each holds its own atlas and rasterizes its own tiles (the shared
+       engine of the corpus 197 tiles in 4 MB; every sheet's own engine 1 MB or more).
+     - The shared engine cleared its atlas 115 times in 162 sheets: a frame at another DPI scale
+       than the last drops every tile, and the sheets alternate scales 1, 1.5 and 2.
+     - Upload per rasterized tile: 354 bytes, of which 256 are the uniform slot of its outline.
+       But a raster rebuild uploaded the uniforms, records and segments of every outline of the
+       frame, not of those it rasterized: a frame of 1,000 outlines in the atlas and one new
+       one uploaded 528,528 bytes for one tile.
+   - The change: the raster work uploads the uniforms, records and segments of the outlines it
+     rasterizes only, in work order (a uniform names its record by its place in that order). The
+     coverage is the same: the shader reads the same uniform and record values.
+   - A scene of N outlines in the atlas and one new outline per frame (a whole scene, one engine,
+     `steady`), medians over six interleaved rounds of 60 frames (step 20 / this step):
+
+     | Outlines | Wall clock, ms | Cycles, M | Instructions, M | Upload, bytes |
+     | ---: | ---: | ---: | ---: | ---: |
+     | 100 | 0.341 / 0.309 | 1.19 / 1.11 | 1.27 / 1.18 | 53,328 / 528 |
+     | 1,000 | 0.802 / 0.736 | 2.86 / 2.62 | 5.94 / 5.47 | 528,528 / 528 |
+
+   - The frames of the group benchmark, medians over six rounds, the order rotated: every frame
+     the same or faster (the glyph groups do not rasterize in them; within 1 to 5 %).
+   - Text gate: every image identical to the stack before (594 images), to `main` (138) and to
+     `v0.1.0-preview.70` (132), no new invariant failure against the stack before.
+   - Left out, with the numbers:
+     - **Keeping the tiles across a DPI change.** A tile's identity holds its raster scale, so
+       the clear on a scale change is not needed for correctness: a scene drawn at scales 1 and
+       2 in turn (1,000 outlines) took 2.1 to 2.9 ms a frame with every tile rasterized again,
+       and 0.6 to 0.9 ms with the tiles kept. Every image of the gate stayed identical, but the
+       `#shared-engine` invariants of the 12 `transforms` sheets changed (241 to 638 pixels for
+       grayscale, 1 to 2 for aliased): rotated and stretched glyphs sample the atlas with
+       filtering, and their pixels depend on where the tiles sit (the defect recorded in
+       docs/native/text-quality-gate.md). It waits for that sampling to stop depending on the
+       placement.
+     - **Tighter packing**, **a smaller first atlas** and **an atlas per device shared by the
+       engines**: each moves tiles, or changes the atlas size, so the same filtered samples
+       change; the last also needs the engines' owner threads to share a cache and its epochs.
+     - **A budget with LRU eviction (#477):** an evicted tile changes the epoch that the glyph
+       instances of every compiled group name, so each glyph group compiles again; the atlas
+       already clears when full at its largest size. The census reports its occupancy.
+     - **Glyph runs as handles (#473):** a run drawn again in an unchanged group costs nothing
+       (the group is not compiled), and runs of registered outlines are found by key without
+       reading their bytes; a whole scene still checks its runs each frame.
 
 Left to do:
 

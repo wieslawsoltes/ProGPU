@@ -90,8 +90,19 @@ at the time of writing.
 | `main` | `native/pipeline-prewarm` | 138 | 0 | 0 | 456 of 482 | 0 |
 | `main` | `native/rgb-glyph-lcd-filter` | 138 | 0 | 24 | 504 of 546 | 16 |
 | `main` | `native/retained-groups` | 138 | 0 | 456 | 840 of 978 | 112 |
+| `native/retained-groups` | the same, steps 19 to 21 (memory census, own buffers, glyph uploads) | 594 | 0 | 0 | 840 of 978 | 0 |
+| `main` | the same, steps 19 to 21 | 138 | 0 | 456 | 840 of 978 | 112 |
+| `v0.1.0-preview.70` | the same, steps 19 to 21 | 132 | 0 | 462 | 840 of 978 | 113 |
 
 No text pixel of the reference release changed on `main` or on any of the three stacks.
+
+- Steps 19 to 21 of `native/retained-groups` (docs/native/retained-groups.md): every image is the
+  same as before them, the 456 group images included, and against `main` and the reference release
+  the invariant failures are those of the stack. The one more against the reference release is the
+  translated RGB frame of `matrix/cjk-large/rgb-light-on-dark-x2`, which fails there with another
+  pixel count (the run of the reference release that drew it without any glyph, below). One run of
+  step 20 drew `groups/identity/matrix/cjk-large/rgb-dark-on-light-x2` without any glyph (841,778
+  pixels); two runs of that sheet and the full run of step 21 drew it as before.
 
 - `preview.70` to `main`: the six new images are the transfer exponents 14 to 78, which `main` adds;
   the transfers 0 to 13 draw as before.

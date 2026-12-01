@@ -2110,6 +2110,11 @@ void verify_group_pixels(const gpu_context& gpu)
         // many are left at a snapshot depends on the GPU, never above the settled.
         // A group's own buffers are sized to its content, which grows here by a
         // few vertices (step 20): the bytes may differ by what one group holds.
+        std::fprintf(stderr, "Replaced path groups: buffers %llu / %llu, bytes %llu / %llu (settled / last)\n",
+            static_cast<unsigned long long>(settled.owned_buffer_count),
+            static_cast<unsigned long long>(last.owned_buffer_count),
+            static_cast<unsigned long long>(settled.owned_buffer_bytes),
+            static_cast<unsigned long long>(last.owned_buffer_bytes));
         require(last.owned_buffer_count <= settled.owned_buffer_count &&
                 last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U &&
                 last.owned_texture_count == settled.owned_texture_count &&

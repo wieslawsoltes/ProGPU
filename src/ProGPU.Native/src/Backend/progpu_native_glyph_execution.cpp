@@ -1643,6 +1643,7 @@ progpu_native_status render_glyphs(
         *engine, raster_work);
     auto& temporary = temporary_lease.get();
     std::vector<std::byte> uniform_bytes;
+    std::vector<gpu_glyph_record> work_records;
     std::vector<std::byte> cpu_coverage;
     const bool glyph_raster_shader_fallback =
         (engine->engine_flags &
@@ -1695,19 +1696,44 @@ progpu_native_status render_glyphs(
             }
             outline_upload_bytes = coverage_staging_bytes;
         } else {
+        // The raster work names only the outlines that need coverage: their
+        // uniforms, records and segments are uploaded, in work order, and not
+        // those of the outlines the atlas already holds. A uniform names its
+        // record by its place in that order.
         try {
-            uniform_bytes.resize(frame->outline_count * 256U);
+            uniform_bytes.resize(raster_work_indices.size() * 256U);
+            work_records.reserve(raster_work_indices.size());
+            if (outline_entries == nullptr) {
+                // The segments are the frame's: gather those of the work. (With
+                // registered outlines they were gathered above.)
+                std::size_t work_segment_count = 0U;
+                for (const auto index : raster_work_indices) {
+                    work_segment_count += records[index].segment_count;
+                }
+                work_segments.reserve(work_segment_count);
+            }
         } catch (const std::bad_alloc&) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The glyph uniform staging arena could not be allocated.");
         }
-        for (std::size_t index = 0U; index < uniforms.size(); ++index) {
+        for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
+            const auto index = raster_work_indices[work];
+            auto record = records[index];
+            if (outline_entries == nullptr) {
+                const auto first = raster_segments.begin() + record.start_segment;
+                record.start_segment = static_cast<std::uint32_t>(work_segments.size());
+                work_segments.insert(work_segments.end(), first, first + record.segment_count);
+            }
+            work_records.push_back(record);
+            auto uniform = uniforms[index];
+            uniform.glyph_index = static_cast<std::uint32_t>(work);
             std::memcpy(
-                uniform_bytes.data() + index * 256U,
-                &uniforms[index],
+                uniform_bytes.data() + work * 256U,
+                &uniform,
                 sizeof(gpu_glyph_uniforms));
         }
+        raster_segments = work_segments;
         const auto create_buffer = [&engine](
             const char* label,
             std::uint64_t size,
@@ -1727,7 +1753,7 @@ progpu_native_status render_glyphs(
             WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
         temporary.records = create_buffer(
             "ProGPU native glyph records",
-            records.size() * sizeof(gpu_glyph_record),
+            work_records.size() * sizeof(gpu_glyph_record),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         temporary.segments = create_buffer(
             "ProGPU native glyph segments",
@@ -1750,7 +1776,7 @@ progpu_native_status render_glyphs(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The native glyph raster staging buffers could not be allocated.");
         }
-        const std::uint64_t record_bytes = records.size() *
+        const std::uint64_t record_bytes = work_records.size() *
             sizeof(gpu_glyph_record);
         const std::uint64_t segment_bytes = raster_segments.size() *
             sizeof(progpu_native_path_segment);
@@ -1764,7 +1790,7 @@ progpu_native_status render_glyphs(
             engine->queue,
             temporary.records,
             0U,
-            records.data(),
+            work_records.data(),
             record_bytes);
         wgpuQueueWriteBuffer(
             engine->queue,
@@ -1862,8 +1888,9 @@ progpu_native_status render_glyphs(
             wgpuRenderPassEncoderSetPipeline(
                 render_pass,
                 engine->glyph_raster_fallback_pipeline);
-            for (const auto index : raster_work_indices) {
-                const std::uint32_t dynamic_offset = index * 256U;
+            for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
+                const auto index = raster_work_indices[work];
+                const std::uint32_t dynamic_offset = static_cast<std::uint32_t>(work) * 256U;
                 wgpuRenderPassEncoderSetBindGroup(
                     render_pass,
                     0U,
@@ -1907,8 +1934,9 @@ progpu_native_status render_glyphs(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The native glyph compute pass could not be created.");
         }
-        for (const auto index : raster_work_indices) {
-            const std::uint32_t dynamic_offset = index * 256U;
+        for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
+            const auto index = raster_work_indices[work];
+            const std::uint32_t dynamic_offset = static_cast<std::uint32_t>(work) * 256U;
             const bool binary = records[index].pad0 != 0U;
             wgpuComputePassEncoderSetBindGroup(
                 compute_pass,
