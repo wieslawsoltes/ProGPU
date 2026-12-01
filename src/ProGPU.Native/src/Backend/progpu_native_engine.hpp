@@ -16,6 +16,7 @@
 #include "progpu_native_semantic_identity.hpp"
 #include "progpu_native_semantic_text_style.hpp"
 #include "progpu_webgpu_compat.hpp"
+#include "progpu_native_pipeline_cache.hpp"
 #include "progpu_native_semantic_replay.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_submission_resources.hpp"
@@ -104,6 +105,8 @@ struct progpu_native_engine {
     progpu::native::webgpu::dispatch webgpu_dispatch{};
     // What the frames of this engine did; its dispatch table points here.
     progpu::native::frame_counters frame_counters;
+    // The pipelines by key and the keys a host used (pipeline record).
+    progpu::native::pipeline_cache pipelines;
     WGPUInstance instance = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
@@ -2346,6 +2349,8 @@ struct progpu_native_engine {
         if (shader != nullptr && !borrows_shared_vector_pipeline) {
             wgpuShaderModuleRelease(shader);
         }
+        // The references the cache keeps of pipelines by key, before the device.
+        pipelines.release();
         if (queue != nullptr) {
             wgpuQueueRelease(queue);
         }

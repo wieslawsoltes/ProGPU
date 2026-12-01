@@ -179,7 +179,7 @@ bool ensure_glyph_paint_pipeline(progpu_native_engine& engine,
     descriptor.primitive.frontFace = WGPUFrontFace_CCW; descriptor.primitive.cullMode = WGPUCullMode_None;
     descriptor.multisample.count = 1U; descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::glyph_paint, descriptor);
     wgpuPipelineLayoutRelease(layout);
     return pipeline != nullptr;
 }

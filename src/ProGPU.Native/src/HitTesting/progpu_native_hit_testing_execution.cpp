@@ -63,7 +63,7 @@ bool ensure_ordered_pipelines(progpu_native_engine& engine, std::size_t kind) no
         descriptor.layout = engine.semantic_hit_test_pipeline_layout;
         descriptor.compute.module = engine.semantic_hit_test_shader;
         descriptor.compute.entryPoint = webgpu::string_view(entry);
-        pipeline = wgpuDeviceCreateComputePipeline(engine.device, &descriptor);
+        pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::hit_test, descriptor);
         return pipeline != nullptr;
     };
     if (!prepare(0U, "cs_collect") || !prepare(1U, "cs_merge")) return false;
@@ -258,7 +258,7 @@ bool ensure_browser_hit_test_readback(
         engine.semantic_hit_test_readback_shader;
     pipeline_descriptor.compute.entryPoint = webgpu::string_view("cs_main");
     engine.semantic_hit_test_readback_pipeline =
-        wgpuDeviceCreateComputePipeline(engine.device, &pipeline_descriptor);
+        engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::hit_test, pipeline_descriptor);
     if (engine.semantic_hit_test_readback_pipeline == nullptr) {
         return false;
     }
@@ -728,7 +728,7 @@ progpu_native_status begin_hit_test(
         descriptor.layout = engine->semantic_hit_test_pipeline_layout;
         descriptor.compute.module = engine->semantic_hit_test_shader;
         descriptor.compute.entryPoint = webgpu::string_view(entry_points[query_kind]);
-        query_pipeline = wgpuDeviceCreateComputePipeline(engine->device, &descriptor);
+        query_pipeline = engine->pipelines.compute(engine->device, ::progpu::native::pipeline_family::hit_test, descriptor);
         if (query_pipeline == nullptr) {
             return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The retained GPU hit-test pipeline could not be created.");

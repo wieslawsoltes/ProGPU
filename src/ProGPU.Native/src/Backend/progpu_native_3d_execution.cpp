@@ -170,7 +170,7 @@ WGPURenderPipeline create_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    return wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    return engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::retained_3d, descriptor);
 }
 
 bool create_semantic_3d_resources(progpu_native_engine& engine) {

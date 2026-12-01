@@ -51,7 +51,7 @@ bool ensure_target_clear_pipeline(progpu_native_engine& engine) {
         pipeline.multisample.count = 1U;
         pipeline.multisample.mask = 0xFFFFFFFFU;
         pipeline.fragment = &fragment;
-        owned.pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &pipeline);
+        owned.pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::target_clear, pipeline);
         return owned.pipeline != nullptr;
     };
     if (create()) return true;

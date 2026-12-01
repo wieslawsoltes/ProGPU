@@ -162,9 +162,7 @@ bool create_analytic_masked_pipeline(progpu_native_engine& engine) {
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment_state;
-    engine.analytic_masked_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    engine.analytic_masked_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::masked_vector, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return engine.analytic_masked_pipeline != nullptr;
 }

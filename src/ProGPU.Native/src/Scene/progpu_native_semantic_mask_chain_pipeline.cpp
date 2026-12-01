@@ -100,9 +100,7 @@ WGPURenderPipeline create_chain_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    WGPURenderPipeline pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::mask_chain, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return pipeline;
 }

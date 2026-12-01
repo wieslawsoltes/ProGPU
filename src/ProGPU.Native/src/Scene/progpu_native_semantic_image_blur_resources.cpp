@@ -237,9 +237,7 @@ bool create_blur_pipeline_variant(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::image_blur, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return pipeline != nullptr;
 }

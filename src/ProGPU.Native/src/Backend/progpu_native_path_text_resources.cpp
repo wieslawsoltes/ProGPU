@@ -285,8 +285,7 @@ bool ensure_path_raster_pipelines(
         descriptor.compute.module = selected_shader;
         descriptor.compute.entryPoint =
             progpu::native::webgpu::string_view(entry_point);
-        selected_pipeline = wgpuDeviceCreateComputePipeline(
-            engine.device, &descriptor);
+        selected_pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::path_raster, descriptor);
         return selected_pipeline != nullptr;
     };
     using namespace progpu::native::generated;
@@ -379,11 +378,11 @@ bool create_binary_glyph_resources(progpu_native_engine& engine) {
         pipeline.compute.module = owned.shader;
         pipeline.label = progpu::native::webgpu::string_view("ProGPU binary horizontal glyph scan");
         pipeline.compute.entryPoint = progpu::native::webgpu::string_view("cs_binary_horizontal");
-        owned.horizontal = wgpuDeviceCreateComputePipeline(engine.device, &pipeline);
+        owned.horizontal = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::binary_glyph_scan, pipeline);
         if (owned.horizontal == nullptr) return false;
         pipeline.label = progpu::native::webgpu::string_view("ProGPU binary vertical glyph scan");
         pipeline.compute.entryPoint = progpu::native::webgpu::string_view("cs_binary_vertical");
-        owned.vertical = wgpuDeviceCreateComputePipeline(engine.device, &pipeline);
+        owned.vertical = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::binary_glyph_scan, pipeline);
         return owned.vertical != nullptr;
     };
     if (create()) return true;
@@ -485,7 +484,7 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
         descriptor.multisample.mask = 0xFFFFFFFFU;
         descriptor.fragment = &fragment;
         engine.glyph_raster_fallback_pipeline =
-            wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+            engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::glyph_raster, descriptor);
         if (engine.glyph_raster_fallback_pipeline == nullptr) {
             return false;
         }
@@ -545,9 +544,7 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
             engine.glyph_raster_shader;
         compute_pipeline_descriptor.compute.entryPoint =
             progpu::native::webgpu::string_view("cs_main");
-        engine.glyph_raster_pipeline = wgpuDeviceCreateComputePipeline(
-            engine.device,
-            &compute_pipeline_descriptor);
+        engine.glyph_raster_pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::glyph_raster, compute_pipeline_descriptor);
         if (engine.glyph_raster_pipeline == nullptr) {
             return false;
         }

@@ -3829,6 +3829,55 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_frame_counters(
     progpu_native_engine* engine,
     progpu_native_frame_counters* counters);
 
+/*
+ * The record of the pipelines a host used (docs/native/pipelines.md). Every
+ * pipeline the engine creates is named by a key: its family, which pipeline of
+ * the family, the colour format it writes and, for pipelines of a program the
+ * host supplies, the program's hash. The engine notes each key the first time
+ * it is used. The record is those keys in that order, after a header that
+ * names the engine's build (a hash of its shader sources and ABI version), the
+ * adapter (a hash of the device's limits) and the target format. The engine
+ * does no file I/O: the host stores the bytes and gives them back on its next
+ * start.
+ *
+ * write_pipeline_record: *written receives the size of the record. With a
+ * null buffer or a capacity smaller than that, nothing is written and the
+ * call returns INVALID_ARGUMENT; ask with a null buffer first.
+ *
+ * read_pipeline_record: stores the keys of a record for the prewarm of the
+ * pipelines before their first draw. A record of another build, adapter or
+ * target format, or a truncated one, is ignored, which is not an error: it
+ * stores no keys and returns SUCCESS. Keys of families this build does not
+ * have are skipped. A later call replaces the keys stored before.
+ *
+ * get_pipeline_record_info: how many keys were noted and stored, how many
+ * requests of a key reused a kept pipeline, and key_mismatches, the requests
+ * whose key named a pipeline that differs from the one asked for (zero unless
+ * the engine has a defect; the pipeline is then made and not reused).
+ * All three are owner-thread affine.
+ */
+typedef struct progpu_native_pipeline_record_info {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t used_keys;
+    uint64_t stored_keys;
+    uint64_t reused_pipelines;
+    uint64_t key_mismatches;
+} progpu_native_pipeline_record_info;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_write_pipeline_record(
+    progpu_native_engine* engine,
+    void* buffer,
+    size_t capacity,
+    size_t* written);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_pipeline_record(
+    progpu_native_engine* engine,
+    const void* bytes,
+    size_t length);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_pipeline_record_info(
+    progpu_native_engine* engine,
+    progpu_native_pipeline_record_info* info);
+
 /* Owner-thread, quiescent API-boundary snapshot. Does not submit, wait, purge,
  * map, or read GPU contents. O(R log R) work and retained O(R) scratch for R
  * resource references; no allocation after the inventory high-water mark. */

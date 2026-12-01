@@ -149,9 +149,7 @@ bool create_pipeline(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment_state;
-    engine.pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::solid_rectangle, pipeline_descriptor);
     if (engine.pipeline == nullptr) {
         return false;
     }
@@ -461,9 +459,7 @@ bool create_analytic_pipeline(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment_state;
-    const auto pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    const auto pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::analytic_primitive, pipeline_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (pipeline == nullptr) {
         return false;

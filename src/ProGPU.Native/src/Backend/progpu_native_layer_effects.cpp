@@ -23,7 +23,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
+#include <string_view>
 #include <vector>
+
+using progpu::native::pipeline_family;
+namespace pipeline_fingerprint = progpu::native::pipeline_fingerprint;
 
 namespace {
 
@@ -91,8 +95,8 @@ bool valid_target(const progpu_native_layer_effect_target* target) noexcept {
 }
 
 // A render pipeline of a fragment entry point over a triangle that covers the target.
-WGPURenderPipeline create_pipeline(WGPUDevice device, WGPUPipelineLayout layout, WGPUShaderModule shader,
-    const char* vertex_entry, const char* fragment_entry) {
+WGPURenderPipeline create_pipeline(progpu_native_engine& engine, pipeline_family family, std::uint64_t program,
+    WGPUPipelineLayout layout, WGPUShaderModule shader, const char* vertex_entry, const char* fragment_entry) {
     WGPUColorTargetState color{};
     color.format = output_format;
     color.writeMask = WGPUColorWriteMask_All;
@@ -112,7 +116,7 @@ WGPURenderPipeline create_pipeline(WGPUDevice device, WGPUPipelineLayout layout,
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    return wgpuDeviceCreateRenderPipeline(device, &descriptor);
+    return engine.pipelines.render(engine.device, family, descriptor, program);
 }
 
 WGPUBindGroupLayoutEntry uniform_entry(std::uint32_t binding, std::uint64_t size) noexcept {
@@ -273,7 +277,8 @@ struct progpu_native_layer_effects final {
         const parameter_block& block) {
         auto& pipeline = pipelines[static_cast<std::size_t>(kind)];
         if (pipeline == nullptr) {
-            pipeline = create_pipeline(engine->device, pipeline_layout, shader, "vs_layer_effect",
+            pipeline = create_pipeline(*engine, pipeline_family::layer_effect, 0U, pipeline_layout, shader,
+                "vs_layer_effect",
                 fragment_entries[static_cast<std::size_t>(kind)]);
             if (pipeline == nullptr) {
                 return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
@@ -578,8 +583,13 @@ progpu_native_status progpu_native_layer_effects_create_program(progpu_native_la
         created->pipeline_layout = wgpuDeviceCreatePipelineLayout(engine.device, &pipeline);
     }
     if (created->pipeline_layout != nullptr) {
-        created->pipeline = create_pipeline(
-            engine.device, created->pipeline_layout, created->shader, "vs_main", "fs_main");
+        // A program is named in the record by the hash of its WGSL and block.
+        std::uint64_t program_hash = pipeline_fingerprint::mix(0xCBF29CE484222325ULL,
+            std::string_view(wgsl, wgsl_size));
+        program_hash = pipeline_fingerprint::mix(program_hash, static_cast<std::uint64_t>(uniform_size));
+        program_hash = pipeline_fingerprint::mix(program_hash, static_cast<std::uint64_t>(image_count));
+        created->pipeline = create_pipeline(engine, pipeline_family::layer_effect_program, program_hash,
+            created->pipeline_layout, created->shader, "vs_main", "fs_main");
         created->uniforms = create_uniform_buffer(engine.device, uniform_size);
         created->pass = create_uniform_buffer(engine.device, 16U);
     }

@@ -20,6 +20,7 @@
 #include "progpu_native_engine.hpp"
 #include "progpu_native_engine_memory.hpp"
 #include "progpu_native_pipeline.hpp"
+#include "progpu_native_pipeline_record.hpp"
 #include "progpu_native_child_engine.hpp"
 
 #include <algorithm>
@@ -834,6 +835,101 @@ progpu_native_status progpu_native_engine_read_frame_counters(
         static_cast<std::uint32_t>(sizeof(progpu_native_frame_counters)));
     std::memcpy(counters, &result, written);
     counters->struct_size = written;
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+namespace {
+
+progpu_native_status check_record_owner(progpu_native_engine* engine) noexcept {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "The pipeline record must be used from the engine's owner thread.");
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu::native::pipeline_record::header record_identity(progpu_native_engine& engine) noexcept {
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+    progpu::native::pipeline_record::header identity{};
+    identity.build = progpu::native::pipeline_record::build_identity();
+    identity.adapter = progpu::native::pipeline_record::adapter_identity(engine.device);
+    identity.target_format = static_cast<std::uint32_t>(engine.target_format);
+    return identity;
+}
+
+} // namespace
+
+progpu_native_status progpu_native_engine_write_pipeline_record(
+    progpu_native_engine* engine,
+    void* buffer,
+    size_t capacity,
+    size_t* written) {
+    if (written == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    *written = 0U;
+    const auto status = check_record_owner(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    const auto identity = record_identity(*engine);
+    const auto keys = engine->pipelines.used();
+    const std::size_t size = progpu::native::pipeline_record::write({}, identity, keys);
+    *written = size;
+    if (buffer == nullptr || capacity < size) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    (void)progpu::native::pipeline_record::write(
+        std::span(static_cast<std::byte*>(buffer), capacity), identity, keys);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_read_pipeline_record(
+    progpu_native_engine* engine,
+    const void* bytes,
+    size_t length) {
+    const auto status = check_record_owner(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (bytes == nullptr && length != 0U) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const auto keys = progpu::native::pipeline_record::read(
+            std::span(static_cast<const std::byte*>(bytes), length), record_identity(*engine));
+        if (!engine->pipelines.set_requested(keys)) {
+            return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The pipeline record could not be stored.");
+        }
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The pipeline record could not be read.");
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_pipeline_record_info(
+    progpu_native_engine* engine,
+    progpu_native_pipeline_record_info* info) {
+    if (info == nullptr || info->struct_size < sizeof(progpu_native_pipeline_record_info)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto status = check_record_owner(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    info->struct_size = sizeof(progpu_native_pipeline_record_info);
+    info->reserved = 0U;
+    info->used_keys = engine->pipelines.used().size();
+    info->stored_keys = engine->pipelines.requested().size();
+    info->reused_pipelines = engine->pipelines.reused();
+    info->key_mismatches = engine->pipelines.mismatches();
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }

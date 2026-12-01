@@ -62,7 +62,7 @@ bool create_rgb_composite_pipelines(progpu_native_engine& engine, WGPUPipelineLa
         descriptor.multisample.count = 1U;
         descriptor.multisample.mask = 0xFFFFFFFFU;
         descriptor.fragment = &stage;
-        pipelines[channel] = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+        pipelines[channel] = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::rgb_glyph_composite, descriptor);
         if (pipelines[channel] == nullptr) return false;
     }
     return true;
@@ -120,7 +120,7 @@ bool ensure_rgb_pipelines(progpu_native_engine& engine, bool fragment)
             descriptor.layout = owned.raster_pipeline_layout;
             descriptor.compute.module = owned.raster_shader;
             descriptor.compute.entryPoint = webgpu::string_view("cs_rgb");
-            owned.compute = wgpuDeviceCreateComputePipeline(engine.device, &descriptor);
+            owned.compute = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::rgb_glyph_raster, descriptor);
             if (owned.compute == nullptr) return false;
         } else {
             WGPUColorTargetState target{};
@@ -142,7 +142,7 @@ bool ensure_rgb_pipelines(progpu_native_engine& engine, bool fragment)
             descriptor.multisample.count = 1U;
             descriptor.multisample.mask = 0xFFFFFFFFU;
             descriptor.fragment = &stage;
-            owned.fragment = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+            owned.fragment = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::rgb_glyph_raster, descriptor);
             if (owned.fragment == nullptr) return false;
         }
         std::array<WGPUBindGroupLayoutEntry, 6U> composite{};

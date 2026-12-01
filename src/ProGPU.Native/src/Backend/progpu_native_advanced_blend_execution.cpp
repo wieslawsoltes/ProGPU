@@ -115,7 +115,7 @@ bool create_advanced_blend_pipeline(progpu_native_engine& engine) {
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
     engine.semantic_advanced_blend_pipeline =
-        wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+        engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::destination_blend, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return engine.semantic_advanced_blend_pipeline != nullptr;
 }
