@@ -17,7 +17,9 @@
 // - whole, rewritten unchanged: the host writes the whole scene again, unchanged;
 // - groups, one changed: a delta that replaces one group's content;
 // - groups, no delta: a delta with no records;
-// - groups, one moved: a delta that changes one group's translation.
+// - groups, one moved: a delta that changes one group's translation;
+// - glyph groups, the same three frames for a second tree of 1,000 groups, each a
+//   rectangle and a styled run of eight glyphs of four outlines.
 //
 // Each frame starts with an idle GPU, so its time is the CPU's: writing the
 // stream and the one submit.
@@ -27,6 +29,7 @@
 #include <webgpu.h>
 #include <wgpu.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -52,6 +55,46 @@ void content(semantic_scene_builder& b, float tint, std::uint32_t state) {
         p.transform = semantic_scene_builder::identity_transform();
         need(b.draw_analytic({&p, 1U}, {&brush, 1U}, {p.x, 0.0F, 3.0F, 3.0F}, state), "draw");
     }
+}
+
+// A run of eight glyphs over a rectangle: four notched outlines of nine units.
+std::vector<std::byte> glyph_fragment(float tint) {
+    semantic_scene_builder b(4901U, 1U);
+    std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    need(b.add_solid_brush({0.2F, 0.2F, 0.25F, 1.0F}, 1.0F, brush), "glyph brush");
+    progpu_native_analytic_primitive back{};
+    back.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+    back.width = 18.0F;
+    back.height = 10.0F;
+    back.color = {1.0F, 1.0F, 1.0F, 1.0F};
+    back.transform = semantic_scene_builder::identity_transform();
+    need(b.draw_analytic({&back, 1U}, {&brush, 1U}, {0.0F, 0.0F, 18.0F, 10.0F}), "glyph back");
+    std::vector<progpu_native_path_segment> segments;
+    std::vector<progpu_native_scene_glyph_outline> outlines;
+    for (std::uint32_t o = 0U; o < 4U; ++o) {
+        const float notch = 2.0F + static_cast<float>(o);
+        const std::array<progpu_native_point, 5U> points{{{0.0F, 0.0F}, {9.0F, 0.0F}, {9.0F, 9.0F}, {notch, 5.0F}, {0.0F, 9.0F}}};
+        outlines.push_back({static_cast<std::uint32_t>(segments.size()), 5U, 0.0F, 0.0F, 9.0F, 9.0F, 0.25F, 0.0F});
+        for (std::size_t i = 0U; i < points.size(); ++i) {
+            segments.push_back({points[i], points[(i + 1U) % points.size()], {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+        }
+    }
+    std::uint32_t glyph_resource = PROGPU_NATIVE_SCENE_NO_INDEX;
+    need(b.add_glyph_outlines(outlines, segments, glyph_resource), "glyph outlines");
+    progpu_native_scene_text_style style{};
+    style.color = {tint, 0.9F, 0.9F, 1.0F};
+    std::uint32_t style_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    need(b.add_text_style(style, style_index), "glyph style");
+    std::vector<progpu_native_positioned_glyph> glyphs;
+    for (std::uint32_t i = 0U; i < 8U; ++i) {
+        glyphs.push_back({i % 4U, 0U, {1.0F + static_cast<float>(i) * 2.0F, 8.0F}, {1.0F, 0.0F}, {0.0F, 1.0F},
+            {1.0F, 1.0F, 1.0F, 1.0F}, 1.0F, 0.0F, 0.0F, 0.0F});
+    }
+    need(b.draw_glyph_run(glyph_resource, glyphs, {1.0F, 6.0F, 16.0F, 3.0F}, PROGPU_NATIVE_SCENE_NO_INDEX, style_index),
+        "glyph run");
+    std::vector<std::byte> bytes;
+    need(b.build(bytes), "glyph fragment");
+    return bytes;
 }
 
 progpu_native_affine_2d at(std::uint32_t g) {
@@ -140,8 +183,22 @@ int main(int argc, char** argv) {
         }
         // A different scene id from the whole scene's.
         submit(delta.build(4800U, 1U));
+        groups::delta_writer glyph_delta;
+        for (std::uint32_t g = 0U; g < group_count; ++g) {
+            properties.transform = at(g);
+            glyph_delta.add(g + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+            glyph_delta.content(g + 1U, glyph_fragment(0.2F));
+        }
+        submit(glyph_delta.build(4900U, 1U));
     }
     std::vector<double> whole_changed, groups_changed, groups_unchanged, whole_unchanged, groups_moved;
+    std::vector<double> glyphs_changed, glyphs_unchanged, glyphs_moved;
+    // The fragments the glyph frames replace a group's content with, written before.
+    const auto glyphs_light = glyph_fragment(0.9F);
+    const auto glyphs_dark = glyph_fragment(0.5F);
+    // The tree of glyph groups takes the flattened path where its groups cannot be
+    // compiled on their own, which needs a new generation for each changed tree.
+    std::uint64_t glyph_generation = 1U;
     std::uint64_t generation = 1U;
     const auto unchanged_whole = whole(1U, 0U, 0.2F);
     const bool only_groups = argc > 2 && std::strcmp(argv[2], "groups") == 0;
@@ -190,6 +247,30 @@ int main(int argc, char** argv) {
         }
         groups_moved.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
         (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        {
+            groups::delta_writer delta;
+            delta.content(changed + 1U, (f % 2) == 0 ? glyphs_light : glyphs_dark);
+            submit(delta.build(4900U, ++glyph_generation));
+        }
+        glyphs_changed.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        submit(groups::delta_writer{}.build(4900U, glyph_generation));
+        glyphs_unchanged.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        {
+            groups::delta_writer delta;
+            auto moved = groups::default_properties();
+            moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+            moved.transform = at(changed);
+            moved.transform.m32 += (f % 2) == 0 ? 3.0F : 0.0F;
+            delta.properties(changed + 1U, moved);
+            submit(delta.build(4900U, ++glyph_generation));
+        }
+        glyphs_moved.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
         if (steady) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6);
             volatile std::uint64_t spins = 0U;
@@ -200,9 +281,10 @@ int main(int argc, char** argv) {
     }
     if (only_groups) return 0;
     std::printf("medians in ms: whole, one changed %.3f | whole, rewritten unchanged %.3f | "
-        "groups, one changed %.3f | groups, no delta %.3f | groups, one moved %.3f\n",
+        "groups, one changed %.3f | groups, no delta %.3f | groups, one moved %.3f | "
+        "glyph groups, one changed %.3f | glyph groups, no delta %.3f | glyph groups, one moved %.3f\n",
         median(whole_changed), median(whole_unchanged), median(groups_changed), median(groups_unchanged),
-        median(groups_moved));
+        median(groups_moved), median(glyphs_changed), median(glyphs_unchanged), median(glyphs_moved));
     progpu_native_engine_destroy(engine);
     return 0;
 }
