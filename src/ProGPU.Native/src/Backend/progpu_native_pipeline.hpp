@@ -73,6 +73,9 @@ struct path_raster_pipeline_requirements {
 bool ensure_path_raster_pipelines(
     progpu_native_engine& engine,
     const path_raster_pipeline_requirements& required);
+// The render pipeline that writes rasters of a coverage staging buffer into the
+// path atlas with one draw, as their copies would.
+bool ensure_path_scatter_pipeline(progpu_native_engine& engine);
 bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster = true);
 bool create_binary_glyph_resources(progpu_native_engine& engine);
 bool ensure_text_style_buffer(

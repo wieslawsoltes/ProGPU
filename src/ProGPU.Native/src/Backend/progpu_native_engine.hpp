@@ -637,6 +637,12 @@ struct progpu_native_engine {
     WGPUComputePipeline path_split_boolean_combine_pipeline = nullptr;
     WGPUBindGroupLayout path_raster_layout = nullptr;
     WGPUPipelineLayout path_raster_pipeline_layout = nullptr;
+    // The pass that writes the coverage of many rasters into the path atlas with
+    // one draw (ensure_path_scatter_pipeline).
+    WGPUShaderModule path_scatter_shader = nullptr;
+    WGPUBindGroupLayout path_scatter_layout = nullptr;
+    WGPUPipelineLayout path_scatter_pipeline_layout = nullptr;
+    WGPURenderPipeline path_scatter_pipeline = nullptr;
     WGPUSampler path_atlas_sampler = nullptr;
     WGPUTexture path_atlas_texture = nullptr;
     WGPUTextureView path_atlas_texture_view = nullptr;
@@ -2868,6 +2874,18 @@ struct progpu_native_engine {
         }
         if (path_raster_pipeline_layout != nullptr) {
             wgpuPipelineLayoutRelease(path_raster_pipeline_layout);
+        }
+        if (path_scatter_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_scatter_pipeline);
+        }
+        if (path_scatter_pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(path_scatter_pipeline_layout);
+        }
+        if (path_scatter_layout != nullptr) {
+            wgpuBindGroupLayoutRelease(path_scatter_layout);
+        }
+        if (path_scatter_shader != nullptr) {
+            wgpuShaderModuleRelease(path_scatter_shader);
         }
         if (path_raster_layout != nullptr) {
             wgpuBindGroupLayoutRelease(path_raster_layout);

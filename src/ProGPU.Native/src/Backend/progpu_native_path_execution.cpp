@@ -1486,7 +1486,65 @@ progpu_native_status render_paths(
             wgpuComputePassEncoderRelease(combine_pass);
         }
 
-        for (const auto& raster : engine->path_rasters) {
+        // Many rasters go into the atlas with one draw of the scatter pass, which
+        // writes the texels their copies would; a few are copied, one command each.
+        constexpr std::size_t scatter_min_rasters = 8U;
+        bool scattered = false;
+        if (engine->path_rasters.size() >= scatter_min_rasters &&
+            engine->path_atlas_texture_view != nullptr &&
+            ensure_path_scatter_pipeline(*engine)) {
+            std::vector<std::uint32_t> words;
+            words.reserve(engine->path_rasters.size() * 8U);
+            for (const auto& raster : engine->path_rasters) {
+                words.insert(words.end(), {raster.atlas_x, raster.atlas_y, raster.width, raster.height,
+                    raster.output_offset, raster.output_bytes_per_row, engine->path_atlas_size, 0U});
+            }
+            temporary.scatter_rasters = create_buffer(
+                "ProGPU native path coverage scatter rasters",
+                words.size() * sizeof(std::uint32_t),
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+            if (temporary.scatter_rasters != nullptr) {
+                wgpuQueueWriteBuffer(engine->queue, temporary.scatter_rasters, 0U, words.data(),
+                    words.size() * sizeof(std::uint32_t));
+                const std::array<WGPUBindGroupEntry, 2U> entries{{
+                    {nullptr, 0U, coverage_buffer, 0U, coverage_staging_bytes, nullptr, nullptr},
+                    {nullptr, 1U, temporary.scatter_rasters, 0U, words.size() * sizeof(std::uint32_t), nullptr,
+                        nullptr},
+                }};
+                WGPUBindGroupDescriptor group_descriptor{};
+                group_descriptor.label =
+                    progpu::native::webgpu::string_view("ProGPU native path coverage scatter bind group");
+                group_descriptor.layout = engine->path_scatter_layout;
+                group_descriptor.entryCount = entries.size();
+                group_descriptor.entries = entries.data();
+                temporary.scatter_bind_group = wgpuDeviceCreateBindGroup(engine->device, &group_descriptor);
+            }
+            if (temporary.scatter_bind_group != nullptr) {
+                WGPURenderPassColorAttachment scatter_attachment{};
+                progpu::native::webgpu::initialize_color_attachment(scatter_attachment);
+                scatter_attachment.view = engine->path_atlas_texture_view;
+                scatter_attachment.loadOp = WGPULoadOp_Load;
+                scatter_attachment.storeOp = WGPUStoreOp_Store;
+                WGPURenderPassDescriptor scatter_descriptor{};
+                scatter_descriptor.label =
+                    progpu::native::webgpu::string_view("ProGPU native path coverage scatter pass");
+                scatter_descriptor.colorAttachmentCount = 1U;
+                scatter_descriptor.colorAttachments = &scatter_attachment;
+                WGPURenderPassEncoder scatter_pass =
+                    wgpuCommandEncoderBeginRenderPass(encoder, &scatter_descriptor);
+                if (scatter_pass != nullptr) {
+                    wgpuRenderPassEncoderSetPipeline(scatter_pass, engine->path_scatter_pipeline);
+                    wgpuRenderPassEncoderSetBindGroup(scatter_pass, 0U, temporary.scatter_bind_group, 0U, nullptr);
+                    wgpuRenderPassEncoderDraw(scatter_pass, 6U,
+                        static_cast<std::uint32_t>(engine->path_rasters.size()), 0U, 0U);
+                    wgpuRenderPassEncoderEnd(scatter_pass);
+                    wgpuRenderPassEncoderRelease(scatter_pass);
+                    scattered = true;
+                }
+            }
+        }
+        for (std::size_t index = 0U; !scattered && index < engine->path_rasters.size(); ++index) {
+            const auto& raster = engine->path_rasters[index];
             progpu::native::webgpu::image_copy_buffer source{};
             source.buffer = coverage_buffer;
             source.layout.offset = raster.output_offset;
