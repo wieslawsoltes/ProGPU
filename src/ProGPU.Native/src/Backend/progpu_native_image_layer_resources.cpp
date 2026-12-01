@@ -921,7 +921,12 @@ WGPURenderPipeline get_or_create_fixed_group_blend_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::fixed_group_blend, descriptor);
+    // The recipe of the prewarm: the blend mode and the switches of this variant.
+    const std::uint32_t recipe = (blend_mode & 0xFFU) | (masked ? 1U << 8U : 0U) |
+        (coverage_only ? 1U << 9U : 0U) | (static_cast<std::uint32_t>(channels) << 10U) |
+        (linear_byte_opacity ? 1U << 12U : 0U);
+    pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::fixed_group_blend,
+        descriptor, 0U, recipe);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return pipeline;
 }

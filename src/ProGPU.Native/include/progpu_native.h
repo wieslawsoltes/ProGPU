@@ -3787,6 +3787,11 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_layer_metrics(
  * Groups
  *   groups_reencoded, groups_reused, groups_removed: reserved for retained
  *     groups, zero until they exist.
+ * Prewarm (progpu_native_engine_prewarm)
+ *   prewarm_waits, prewarm_wait_nanoseconds: draws that needed a pipeline the
+ *     prewarm was making at that moment, and the time they waited for it. A
+ *     pipeline the prewarm already made is counted by neither: it is not
+ *     created (render_pipelines_created stays zero for it).
  *
  * frame_index counts the frames published, starting at 1; zero means no frame
  * has been published. Owner-thread affine. Reading does not reset anything.
@@ -3823,6 +3828,8 @@ typedef struct progpu_native_frame_counters {
     uint64_t groups_reencoded;
     uint64_t groups_reused;
     uint64_t groups_removed;
+    uint64_t prewarm_waits;
+    uint64_t prewarm_wait_nanoseconds;
 } progpu_native_frame_counters;
 
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_frame_counters(
@@ -3877,6 +3884,41 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_pipeline_record
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_pipeline_record_info(
     progpu_native_engine* engine,
     progpu_native_pipeline_record_info* info);
+
+/*
+ * Pipelines made before their first draw (docs/native/pipelines.md). The
+ * engines of one device share a store of pipelines and shader modules: a
+ * pipeline or module one engine made is given to the others, and a draw that
+ * needs a pipeline another thread is making waits for that one.
+ *
+ * prewarm: starts making, on a worker thread with an engine of its own on the
+ * same device, the pipelines of the record given to read_pipeline_record, or
+ * without a record the common set (the families of ordinary content). It
+ * returns at once. Keys whose family the prewarm cannot make from a key (host
+ * programs and a few parametric families) are skipped; their first draw makes
+ * them. One prewarm runs per device at a time; a call while one runs returns
+ * SUCCESS and starts nothing. The engine can render while it runs.
+ *
+ * get_prewarm_status: running, and the keys queued, made and skipped by the
+ * last prewarm of the device, with its duration. wait_prewarm returns when no
+ * prewarm runs. Owner-thread affine.
+ */
+typedef struct progpu_native_prewarm_status {
+    uint32_t struct_size;
+    uint32_t running;
+    uint64_t queued;
+    uint64_t made;
+    uint64_t skipped;
+    uint64_t nanoseconds;
+} progpu_native_prewarm_status;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_prewarm(
+    progpu_native_engine* engine);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_prewarm_status(
+    progpu_native_engine* engine,
+    progpu_native_prewarm_status* status);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_wait_prewarm(
+    progpu_native_engine* engine);
 
 /* Owner-thread, quiescent API-boundary snapshot. Does not submit, wait, purge,
  * map, or read GPU contents. O(R log R) work and retained O(R) scratch for R

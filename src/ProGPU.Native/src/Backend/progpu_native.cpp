@@ -21,6 +21,7 @@
 #include "progpu_native_engine_memory.hpp"
 #include "progpu_native_pipeline.hpp"
 #include "progpu_native_pipeline_record.hpp"
+#include "progpu_native_prewarm.hpp"
 #include "progpu_native_child_engine.hpp"
 
 #include <algorithm>
@@ -59,7 +60,8 @@ progpu_native_status create_engine(
     std::uint64_t engine_flags,
     const progpu::native::webgpu::dispatch& webgpu_dispatch,
     progpu_native_engine** engine,
-    const progpu_native_engine* shared_vector_pipeline = nullptr) {
+    const progpu_native_engine* shared_vector_pipeline = nullptr,
+    progpu::native::device_pipeline_store* prewarm_store = nullptr) {
     try {
         auto result = std::make_unique<progpu_native_engine>();
         result->owner_thread = std::this_thread::get_id();
@@ -69,6 +71,15 @@ progpu_native_status create_engine(
         result->webgpu_dispatch.counters = shared_vector_pipeline != nullptr
             ? shared_vector_pipeline->webgpu_dispatch.counters
             : &result->frame_counters;
+        // The pipelines and shader modules of the device are shared by its
+        // engines; the prewarm's own engine uses the store it was made for.
+        if (prewarm_store != nullptr) {
+            result->webgpu_dispatch.store = prewarm_store;
+        } else {
+            result->pipeline_store = progpu::native::device_pipeline_store::acquire(device, webgpu_dispatch);
+            result->webgpu_dispatch.store = result->pipeline_store.get();
+        }
+        result->pipelines.set_store(result->webgpu_dispatch.store);
         result->instance = instance;
         result->device = device;
         result->queue = queue;
@@ -855,6 +866,8 @@ progpu_native_status progpu_native_engine_read_frame_counters(
         (engine->color_glyph_atlas_texture != nullptr ? 1U : 0U);
     result.glyph_atlas_evictions = frame.glyph_atlas_evictions;
     result.glyph_atlas_growths = frame.glyph_atlas_growths;
+    result.prewarm_waits = frame.prewarm_waits;
+    result.prewarm_wait_nanoseconds = frame.prewarm_wait_nanoseconds;
     const std::uint32_t written = std::min<std::uint32_t>(
         counters->struct_size,
         static_cast<std::uint32_t>(sizeof(progpu_native_frame_counters)));
@@ -930,6 +943,105 @@ progpu_native_status progpu_native_engine_get_pipeline_record_info(
     info->stored_keys = engine->pipelines.requested().size();
     info->reused_pipelines = engine->pipelines.reused();
     info->key_mismatches = engine->pipelines.mismatches();
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_prewarm(progpu_native_engine* engine) {
+    const auto status = check_record_owner(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    auto* store = engine->webgpu_dispatch.store;
+    if (store == nullptr || engine->device_lost) {
+        return engine->fail(PROGPU_NATIVE_STATUS_UNSUPPORTED, "The engine has no pipeline store to prewarm.");
+    }
+    try {
+        // The record's keys, or the common set; each family and recipe once.
+        std::vector<progpu::native::pipeline_key> keys;
+        const auto requested = engine->pipelines.requested();
+        const auto source = requested.empty()
+            ? progpu::native::execution::common_prewarm_keys()
+            : std::vector<progpu::native::pipeline_key>(requested.begin(), requested.end());
+        for (const auto& key : source) {
+            if (std::none_of(keys.begin(), keys.end(), [&](const auto& kept) {
+                    return kept.family == key.family && kept.recipe == key.recipe;
+                })) {
+                keys.push_back(key);
+            }
+        }
+        auto dispatch = engine->webgpu_dispatch;
+        dispatch.counters = nullptr;
+        dispatch.store = nullptr;
+        const auto instance = engine->instance;
+        const auto device = engine->device;
+        const auto queue = engine->queue;
+        const auto format = engine->target_format;
+        const auto flags = engine->engine_flags;
+        const std::size_t queued = keys.size();
+        (void)store->start_prewarm(queued, [=, keys = std::move(keys)](progpu::native::device_pipeline_store& owner) {
+            progpu_native_engine* scratch = nullptr;
+            if (create_engine(instance, device, queue, format, flags, dispatch, &scratch, nullptr, &owner) !=
+                    PROGPU_NATIVE_STATUS_SUCCESS || scratch == nullptr) {
+                return;
+            }
+            for (const auto& key : keys) {
+                if (owner.stopping()) {
+                    break;
+                }
+                if (key.variant != 0U && owner.contains(key)) {
+                    owner.note_prewarm(false);
+                    continue;
+                }
+                bool made = false;
+                {
+                    const progpu::native::webgpu::dispatch_scope scope(&scratch->webgpu_dispatch);
+                    made = progpu::native::execution::prewarm_family(*scratch, key);
+                }
+                owner.note_prewarm(made);
+            }
+            progpu_native_engine_destroy(scratch);
+        });
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The prewarm could not be started.");
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_prewarm_status(
+    progpu_native_engine* engine,
+    progpu_native_prewarm_status* status) {
+    if (status == nullptr || status->struct_size < sizeof(progpu_native_prewarm_status)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto owner = check_record_owner(engine);
+    if (owner != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return owner;
+    }
+    progpu_native_prewarm_status result{};
+    result.struct_size = sizeof(result);
+    if (auto* store = engine->webgpu_dispatch.store; store != nullptr) {
+        const auto prewarm = store->prewarm();
+        result.running = prewarm.running ? 1U : 0U;
+        result.queued = prewarm.queued;
+        result.made = prewarm.made;
+        result.skipped = prewarm.skipped;
+        result.nanoseconds = prewarm.nanoseconds;
+    }
+    *status = result;
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_wait_prewarm(progpu_native_engine* engine) {
+    const auto status = check_record_owner(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (auto* store = engine->webgpu_dispatch.store; store != nullptr) {
+        store->wait_prewarm();
+    }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }

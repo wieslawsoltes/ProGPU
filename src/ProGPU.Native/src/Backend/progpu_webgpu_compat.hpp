@@ -15,6 +15,23 @@
 #include <string_view>
 #include <thread>
 
+namespace progpu::native {
+
+// The store of pipelines and shader modules of one device, shared by the
+// engines on it (progpu_native_device_pipelines.hpp).
+class device_pipeline_store;
+inline thread_local device_pipeline_store* active_pipeline_store = nullptr;
+
+// Shader modules shared by source: a module made from the same WGSL on the
+// same device is given again (with a reference of its own). Host programs
+// are not shared.
+WGPUShaderModule find_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view label) noexcept;
+void keep_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view label, WGPUShaderModule module) noexcept;
+
+} // namespace progpu::native
+
 namespace progpu::native::webgpu {
 
 struct buffer_map_read_state final {
@@ -84,6 +101,7 @@ using proc_resolver = void* (*)(void* context, const char* name);
     X(ComputePassEncoderRelease) \
     X(ComputePassEncoderSetBindGroup) \
     X(ComputePassEncoderSetPipeline) \
+    X(ComputePipelineAddRef) \
     X(ComputePipelineRelease) \
     X(DeviceAddRef) \
     X(DeviceGetLimits) \
@@ -134,6 +152,7 @@ using proc_resolver = void* (*)(void* context, const char* name);
     X(RenderPipelineAddRef) \
     X(RenderPipelineRelease) \
     X(SamplerRelease) \
+    X(ShaderModuleAddRef) \
     X(ShaderModuleRelease) \
     X(TextureCreateView) \
     X(TextureDestroy) \
@@ -155,6 +174,8 @@ struct dispatch final {
 #undef PROGPU_NATIVE_DECLARE_DAWN_PROC
     // The counters of the engine that owns this table; a scope of it counts there.
     frame_counters* counters = nullptr;
+    // The pipeline store of the device, which shares shader modules by source.
+    device_pipeline_store* store = nullptr;
 
     bool load(void* context, proc_resolver resolver) noexcept {
 #if defined(PROGPU_NATIVE_BROWSER)
@@ -187,16 +208,21 @@ class dispatch_scope final {
 public:
     explicit dispatch_scope(const dispatch* value) noexcept
         : previous_(current_dispatch),
-          previous_counters_(active_frame_counters) {
+          previous_counters_(active_frame_counters),
+          previous_store_(active_pipeline_store) {
         current_dispatch = value;
         if (value != nullptr && value->counters != nullptr) {
             active_frame_counters = value->counters;
+        }
+        if (value != nullptr && value->store != nullptr) {
+            active_pipeline_store = value->store;
         }
     }
 
     ~dispatch_scope() {
         current_dispatch = previous_;
         active_frame_counters = previous_counters_;
+        active_pipeline_store = previous_store_;
     }
 
     dispatch_scope(const dispatch_scope&) = delete;
@@ -205,6 +231,7 @@ public:
 private:
     const dispatch* previous_;
     frame_counters* previous_counters_;
+    device_pipeline_store* previous_store_;
 };
 
 inline const dispatch& active_dispatch() noexcept {
@@ -397,19 +424,26 @@ inline void buffer_unmap(WGPUBuffer buffer) noexcept {
 struct dispatch final {
     // The counters of the engine that owns this table; a scope of it counts there.
     frame_counters* counters = nullptr;
+    // The pipeline store of the device, which shares shader modules by source.
+    device_pipeline_store* store = nullptr;
 };
 
 class dispatch_scope final {
 public:
     explicit dispatch_scope(const dispatch* value) noexcept
-        : previous_counters_(active_frame_counters) {
+        : previous_counters_(active_frame_counters),
+          previous_store_(active_pipeline_store) {
         if (value != nullptr && value->counters != nullptr) {
             active_frame_counters = value->counters;
+        }
+        if (value != nullptr && value->store != nullptr) {
+            active_pipeline_store = value->store;
         }
     }
 
     ~dispatch_scope() {
         active_frame_counters = previous_counters_;
+        active_pipeline_store = previous_store_;
     }
 
     dispatch_scope(const dispatch_scope&) = delete;
@@ -418,6 +452,7 @@ public:
 private:
     process_render_scope synchronization_scope_;
     frame_counters* previous_counters_;
+    device_pipeline_store* previous_store_;
 };
 
 template<std::size_t Size>
@@ -699,6 +734,10 @@ inline WGPUVertexAttribute vertex_attribute(
     (::progpu::native::webgpu::active_dispatch().wgpuSamplerRelease)
 #define wgpuShaderModuleRelease \
     (::progpu::native::webgpu::active_dispatch().wgpuShaderModuleRelease)
+#define wgpuShaderModuleAddRef \
+    (::progpu::native::webgpu::active_dispatch().wgpuShaderModuleAddRef)
+#define wgpuComputePipelineAddRef \
+    (::progpu::native::webgpu::active_dispatch().wgpuComputePipelineAddRef)
 #define wgpuTextureCreateView \
     (::progpu::native::webgpu::active_dispatch().wgpuTextureCreateView)
 #define wgpuTextureDestroy \
@@ -727,6 +766,8 @@ inline WGPUVertexAttribute vertex_attribute(
 #define wgpuBufferAddRef wgpuBufferReference
 #define wgpuRenderBundleAddRef wgpuRenderBundleReference
 #define wgpuRenderPipelineAddRef wgpuRenderPipelineReference
+#define wgpuComputePipelineAddRef wgpuComputePipelineReference
+#define wgpuShaderModuleAddRef wgpuShaderModuleReference
 #endif
 
 // The calls that create, upload, encode and submit count themselves into the
@@ -782,7 +823,26 @@ inline auto device_create_shader_module(Device device, Descriptor descriptor) no
     auto* trace = pipeline_trace::active();
     const bool timed = counters != nullptr || trace != nullptr;
     const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    // Modules of the engine's own sources are shared by the engines of the
+    // device; the label of a host program says "program".
+    auto* store = active_pipeline_store;
+    const std::string_view label = descriptor != nullptr ? label_text(descriptor->label) : std::string_view{};
+    const std::string_view wgsl = wgsl_code(descriptor);
+    const bool shared = store != nullptr && !wgsl.empty() && label.find("program") == std::string_view::npos;
+    std::uint64_t source = 0U;
+    if (shared) {
+        source = 0xCBF29CE484222325ULL;
+        for (const char character : wgsl) {
+            source = (source ^ static_cast<unsigned char>(character)) * 0x100000001B3ULL;
+        }
+        if (auto found = find_shared_shader_module(*store, source, label); found != nullptr) {
+            return found;
+        }
+    }
     auto module = wgpuDeviceCreateShaderModule(device, descriptor);
+    if (shared && module != nullptr) {
+        keep_shared_shader_module(*store, source, label, module);
+    }
     const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
         ++counters->current.shader_modules_created;

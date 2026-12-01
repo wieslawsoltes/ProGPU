@@ -23,6 +23,7 @@
 #include "progpu_native_pipeline.hpp"
 
 #include <array>
+#include <string_view>
 #include <cstdint>
 #include <limits>
 
@@ -250,6 +251,20 @@ bool create_path_resources(progpu_native_engine& engine) {
     return true;
 }
 
+// The recipe of a path raster pipeline for the prewarm: the index of its
+// requirement in path_raster_pipeline_requirements, by its label.
+static std::uint32_t path_raster_recipe(std::string_view label) noexcept {
+    constexpr std::array<std::string_view, 9U> requirements{
+        "linear path", "cubic path", "single path", "ordinary path", " signed path",
+        "linear winding", "split leaf", "split boolean", "signed-winding"};
+    for (std::uint32_t index = 0U; index < requirements.size(); ++index) {
+        if (label.find(requirements[index]) != std::string_view::npos) {
+            return index;
+        }
+    }
+    return 0U;
+}
+
 bool ensure_path_raster_pipelines(
     progpu_native_engine& engine,
     const path_raster_pipeline_requirements& required) {
@@ -285,7 +300,8 @@ bool ensure_path_raster_pipelines(
         descriptor.compute.module = selected_shader;
         descriptor.compute.entryPoint =
             progpu::native::webgpu::string_view(entry_point);
-        selected_pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::path_raster, descriptor);
+        selected_pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::path_raster,
+            descriptor, 0U, path_raster_recipe(label));
         return selected_pipeline != nullptr;
     };
     using namespace progpu::native::generated;

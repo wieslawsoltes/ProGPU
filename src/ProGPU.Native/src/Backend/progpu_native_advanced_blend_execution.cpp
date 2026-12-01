@@ -523,4 +523,10 @@ bool encode_semantic_root_copy(
     return copied;
 }
 
+
+// The prewarm of #466 makes this family before its first draw.
+bool prewarm_destination_blend(progpu_native_engine& engine) {
+    return create_advanced_blend_pipeline(engine);
+}
+
 } // namespace progpu::native::execution

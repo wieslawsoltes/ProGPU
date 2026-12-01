@@ -105,8 +105,12 @@ struct progpu_native_engine {
     progpu::native::webgpu::dispatch webgpu_dispatch{};
     // What the frames of this engine did; its dispatch table points here.
     progpu::native::frame_counters frame_counters;
-    // The pipelines by key and the keys a host used (pipeline record).
+    // The keys a host used (pipeline record) and its requests of the store.
     progpu::native::pipeline_cache pipelines;
+    // The pipelines and shader modules of the device, shared by its engines.
+    // Released after the destructor's dispatch scope, when the last engine of
+    // the device goes, so the store can join its prewarm worker.
+    std::shared_ptr<progpu::native::device_pipeline_store> pipeline_store;
     WGPUInstance instance = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
@@ -2349,8 +2353,6 @@ struct progpu_native_engine {
         if (shader != nullptr && !borrows_shared_vector_pipeline) {
             wgpuShaderModuleRelease(shader);
         }
-        // The references the cache keeps of pipelines by key, before the device.
-        pipelines.release();
         if (queue != nullptr) {
             wgpuQueueRelease(queue);
         }

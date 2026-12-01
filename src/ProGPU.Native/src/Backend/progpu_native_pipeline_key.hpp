@@ -62,7 +62,9 @@ struct pipeline_key final {
     // with their formats, blend and write channels), without any handle.
     std::uint32_t variant = 0U;
     std::uint32_t color_format = 0U;
-    std::uint32_t reserved1 = 0U;
+    // The parameters a family needs to make this variant again, in the
+    // family's own encoding (the prewarm reads them), or 0.
+    std::uint32_t recipe = 0U;
     // The hash of a host program (shader effects, layer effect programs), or 0.
     std::uint64_t program = 0U;
 

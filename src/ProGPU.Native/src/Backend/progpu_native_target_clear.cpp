@@ -115,4 +115,10 @@ progpu_native_status encode_target_clear(progpu_native_engine& engine,
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+
+// The prewarm of #466 makes this family before its first draw.
+bool prewarm_target_clear(progpu_native_engine& engine) {
+    return ensure_target_clear_pipeline(engine);
+}
+
 } // namespace progpu::native::execution

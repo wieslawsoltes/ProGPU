@@ -1000,4 +1000,14 @@ progpu_native_status encode_semantic_3d_bundle_draw(
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+
+// The prewarm of #466 makes every pipeline of retained 3D.
+bool prewarm_retained_3d(progpu_native_engine& engine) {
+    pipeline_requirements required{};
+    required.line = required.mesh = required.front = required.back = true;
+    required.strip = required.front_strip = required.back_strip = true;
+    required.edge = required.occluded_edge = true;
+    return create_semantic_3d_resources(engine) && ensure_semantic_3d_pipelines(engine, required);
+}
+
 } // namespace progpu::native::execution

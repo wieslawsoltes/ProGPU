@@ -756,6 +756,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_backdrop_execution.cpp
     src/Backend/progpu_native.cpp
     src/Backend/progpu_native_pipeline_record.cpp
+    src/Backend/progpu_native_prewarm.cpp
+    src/Backend/progpu_native_prewarm.hpp
     src/Backend/progpu_native_pipeline_record.hpp
     src/Backend/progpu_native_pipeline_cache.hpp
     src/Backend/progpu_native_pipeline_key.hpp

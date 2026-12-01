@@ -32,6 +32,8 @@ struct frame_counter_values final {
     std::uint64_t glyphs_rasterized = 0U;
     std::uint64_t glyph_atlas_evictions = 0U;
     std::uint64_t glyph_atlas_growths = 0U;
+    std::uint64_t prewarm_waits = 0U;
+    std::uint64_t prewarm_wait_nanoseconds = 0U;
 };
 
 struct frame_counters final {

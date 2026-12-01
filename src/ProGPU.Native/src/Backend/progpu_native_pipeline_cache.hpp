@@ -4,6 +4,13 @@
 #include "progpu_webgpu_compat.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -119,12 +126,293 @@ inline pipeline_key key_of(
     std::uint64_t program = 0U) noexcept {
     pipeline_key key{};
     key.family = static_cast<std::uint16_t>(family);
-    key.variant = pipeline_fingerprint::fold(pipeline_fingerprint::of(descriptor, false));
-    key.program = program;
-    return key;
+    key.variant = pipeline_fingerprint::fold(pipeline_fingerprint::of(de// The pipelines and shader modules of one device, shared by the engines on it,
+// and the prewarm that makes pipelines on a worker thread before their first
+// draw (#466). Engines of one device get each pipeline of a fixed family and
+// each module of the engine's own sources once: the first request makes it,
+// the others get it with a reference of their own. A request of a key that
+// another thread is making waits for it instead of making it again.
+//
+// A pipeline made for one engine is used with the bind groups of another:
+// their bind group layouts come from the same descriptors, which WebGPU
+// implementations deduplicate on a device, and the fingerprint (with the
+// shared modules) must match.
+class device_pipeline_store final {
+public:
+    struct statistics final {
+        std::uint64_t reused = 0U;
+        std::uint64_t mismatches = 0U;
+    };
+
+    // The prewarm of one host: keys to make, made by job on the worker.
+    struct prewarm_status final {
+        bool running = false;
+        std::uint64_t queued = 0U;
+        std::uint64_t made = 0U;
+        std::uint64_t skipped = 0U;
+        std::uint64_t nanoseconds = 0U;
+    };
+
+    device_pipeline_store(WGPUDevice device, const webgpu::dispatch& dispatch) noexcept
+        : device_(device), dispatch_(dispatch) {
+        dispatch_.counters = nullptr;
+        dispatch_.store = nullptr;
+        const webgpu::dispatch_scope scope(&dispatch_);
+        webgpu::device_add_ref(device_);
+    }
+
+    device_pipeline_store(const device_pipeline_store&) = delete;
+    device_pipeline_store& operator=(const device_pipeline_store&) = delete;
+
+    ~device_pipeline_store() {
+        stop_prewarm();
+        const webgpu::dispatch_scope scope(&dispatch_);
+        for (auto& entry : render_) {
+            wgpuRenderPipelineRelease(entry.pipeline);
+        }
+        for (auto& entry : compute_) {
+            wgpuComputePipelineRelease(entry.pipeline);
+        }
+        for (auto& entry : modules_) {
+            wgpuShaderModuleRelease(entry.module);
+        }
+        wgpuDeviceRelease(device_);
+    }
+
+    // The store of a device: the one its engines already share, or a new one.
+    static std::shared_ptr<device_pipeline_store> acquire(
+        WGPUDevice device, const webgpu::dispatch& dispatch) noexcept {
+        static std::mutex registry_mutex;
+        static std::vector<std::pair<WGPUDevice, std::weak_ptr<device_pipeline_store>>> registry;
+        const std::lock_guard lock(registry_mutex);
+        try {
+            for (auto entry = registry.begin(); entry != registry.end();) {
+                if (entry->second.expired()) {
+                    entry = registry.erase(entry);
+                } else if (entry->first == device) {
+                    return entry->second.lock();
+                } else {
+                    ++entry;
+                }
+            }
+            auto created = std::make_shared<device_pipeline_store>(device, dispatch);
+            registry.emplace_back(device, created);
+            return created;
+        } catch (...) {
+            return {};
+        }
+    }
+
+    WGPURenderPipeline render(
+        WGPUDevice device,
+        const pipeline_key& key,
+        std::uint64_t fingerprint,
+        const WGPURenderPipelineDescriptor& descriptor,
+        statistics& statistics) noexcept {
+        return make<WGPURenderPipeline>(render_, key, fingerprint, statistics,
+            [&] { return wgpuDeviceCreateRenderPipeline(device, &descriptor); },
+            [](WGPURenderPipeline pipeline) { wgpuRenderPipelineAddRef(pipeline); });
+    }
+
+    WGPUComputePipeline compute(
+        WGPUDevice device,
+        const pipeline_key& key,
+        std::uint64_t fingerprint,
+        const WGPUComputePipelineDescriptor& descriptor,
+        statistics& statistics) noexcept {
+        return make<WGPUComputePipeline>(compute_, key, fingerprint, statistics,
+            [&] { return wgpuDeviceCreateComputePipeline(device, &descriptor); },
+            [](WGPUComputePipeline pipeline) { wgpuComputePipelineAddRef(pipeline); });
+    }
+
+    bool contains(const pipeline_key& key) noexcept {
+        const std::lock_guard lock(mutex_);
+        return std::any_of(render_.begin(), render_.end(), [&](const auto& entry) { return entry.key == key; }) ||
+            std::any_of(compute_.begin(), compute_.end(), [&](const auto& entry) { return entry.key == key; });
+    }
+
+    WGPUShaderModule find_module(std::uint64_t source) noexcept {
+        const std::lock_guard lock(mutex_);
+        for (const auto& entry : modules_) {
+            if (entry.source == source) {
+                wgpuShaderModuleAddRef(entry.module);
+                return entry.module;
+            }
+        }
+        return nullptr;
+    }
+
+    void keep_module(std::uint64_t source, WGPUShaderModule module) noexcept {
+        const std::lock_guard lock(mutex_);
+        for (const auto& entry : modules_) {
+            if (entry.source == source) {
+                return;
+            }
+        }
+        try {
+            modules_.push_back({source, module});
+            wgpuShaderModuleAddRef(module);
+        } catch (...) {
+        }
+    }
+
+    // Starts job on the worker thread unless a prewarm is running. job makes
+    // the keys given; it calls note_prewarm for each and stops early when
+    // stopping() is true.
+    bool start_prewarm(std::uint64_t queued, std::function<void(device_pipeline_store&)> job) noexcept {
+        const std::lock_guard lock(mutex_);
+        if (prewarm_.running) {
+            return false;
+        }
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+        prewarm_ = {};
+        prewarm_.running = true;
+        prewarm_.queued = queued;
+        stop_.store(false);
+        try {
+            worker_ = std::thread([this, job = std::move(job)]() mutable {
+                const auto start = std::chrono::steady_clock::now();
+                job(*this);
+                const std::lock_guard done(mutex_);
+                prewarm_.running = false;
+                prewarm_.nanoseconds = elapsed_nanoseconds(start);
+                changed_.notify_all();
+            });
+            return true;
+        } catch (...) {
+            prewarm_.running = false;
+            return false;
+        }
+    }
+
+    void note_prewarm(bool made) noexcept {
+        const std::lock_guard lock(mutex_);
+        if (made) {
+            ++prewarm_.made;
+        } else {
+            ++prewarm_.skipped;
+        }
+    }
+
+    bool stopping() const noexcept {
+        return stop_.load(std::memory_order_relaxed);
+    }
+
+    prewarm_status prewarm() noexcept {
+        const std::lock_guard lock(mutex_);
+        return prewarm_;
+    }
+
+    void wait_prewarm() noexcept {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [&] { return !prewarm_.running; });
+    }
+
+    const webgpu::dispatch& dispatch() const noexcept {
+        return dispatch_;
+    }
+
+private:
+    template<class Pipeline>
+    struct entry final {
+        pipeline_key key;
+        std::uint64_t fingerprint = 0U;
+        Pipeline pipeline = nullptr;
+    };
+
+    struct module_entry final {
+        std::uint64_t source = 0U;
+        WGPUShaderModule module = nullptr;
+    };
+
+    template<class Pipeline, class Create, class AddRef>
+    Pipeline make(
+        std::vector<entry<Pipeline>>& entries,
+        const pipeline_key& key,
+        std::uint64_t fingerprint,
+        statistics& statistics,
+        Create create,
+        AddRef add_ref) noexcept {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            const auto found = std::find_if(entries.begin(), entries.end(),
+                [&](const auto& kept) { return kept.key == key; });
+            if (found != entries.end()) {
+                if (found->fingerprint == fingerprint) {
+                    add_ref(found->pipeline);
+                    ++statistics.reused;
+                    return found->pipeline;
+                }
+                // The key does not name what the descriptor asks for: make
+                // it and keep the first, so nothing wrong is reused.
+                ++statistics.mismatches;
+                lock.unlock();
+                return create();
+            }
+            if (std::find(in_flight_.begin(), in_flight_.end(), key) == in_flight_.end()) {
+                break;
+            }
+            // Another thread (the prewarm) is making it: wait for that one.
+            const auto start = std::chrono::steady_clock::now();
+            changed_.wait(lock);
+            count(&frame_counter_values::prewarm_waits);
+            count(&frame_counter_values::prewarm_wait_nanoseconds, elapsed_nanoseconds(start));
+        }
+        try {
+            in_flight_.push_back(key);
+        } catch (...) {
+            lock.unlock();
+            return create();
+        }
+        lock.unlock();
+        Pipeline pipeline = create();
+        lock.lock();
+        in_flight_.erase(std::find(in_flight_.begin(), in_flight_.end(), key));
+        if (pipeline != nullptr) {
+            try {
+                entries.push_back({key, fingerprint, pipeline});
+                add_ref(pipeline);
+            } catch (...) {
+            }
+        }
+        changed_.notify_all();
+        return pipeline;
+    }
+
+    void stop_prewarm() noexcept {
+        stop_.store(true);
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+    }
+
+    WGPUDevice device_ = nullptr;
+    webgpu::dispatch dispatch_{};
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<entry<WGPURenderPipeline>> render_;
+    std::vector<entry<WGPUComputePipeline>> compute_;
+    std::vector<module_entry> modules_;
+    std::vector<pipeline_key> in_flight_;
+    std::thread worker_;
+    std::atomic<bool> stop_{false};
+    prewarm_status prewarm_{};
+};
+
+inline WGPUShaderModule find_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view) noexcept {
+    return store.find_module(source);
 }
 
-// The engine's pipelines by key, and the keys in their order of first use.
+inline void keep_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view, WGPUShaderModule module) noexcept {
+    store.keep_module(source, module);
+}
+
+// The keys an engine used, its record read back, and its requests of the
+// device store.
 class pipeline_cache final {
 public:
     // At most this many keys are noted; a record names at most this many.
@@ -134,68 +422,58 @@ public:
     pipeline_cache(const pipeline_cache&) = delete;
     pipeline_cache& operator=(const pipeline_cache&) = delete;
 
-    ~pipeline_cache() {
-        release();
+    void set_store(device_pipeline_store* store) noexcept {
+        store_ = store;
+    }
+
+    device_pipeline_store* store() const noexcept {
+        return store_;
     }
 
     // Returns a pipeline of the key that the caller owns (one reference), made
-    // from the descriptor or reused from an earlier request of the same key.
+    // from the descriptor or the one the device store keeps for the key.
     WGPURenderPipeline render(
         WGPUDevice device,
         const pipeline_key& key,
         const WGPURenderPipelineDescriptor& descriptor) noexcept {
         note(key);
-        const bool kept = !pipeline_family_is_programmed(key.family);
-        const std::uint64_t fingerprint = pipeline_fingerprint::of(descriptor, true);
-        if (kept) {
-            for (const auto& entry : render_entries_) {
-                if (entry.key == key) {
-                    if (entry.fingerprint == fingerprint) {
-                        wgpuRenderPipelineAddRef(entry.pipeline);
-                        ++reused_;
-                        return entry.pipeline;
-                    }
-                    // The key does not name what the descriptor asks for:
-                    // make it and keep the first, so nothing wrong is reused.
-                    ++mismatches_;
-                    return wgpuDeviceCreateRenderPipeline(device, &descriptor);
-                }
-            }
+        if (store_ == nullptr || pipeline_family_is_programmed(key.family)) {
+            return wgpuDeviceCreateRenderPipeline(device, &descriptor);
         }
-        WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &descriptor);
-        if (pipeline != nullptr && kept) {
-            try {
-                render_entries_.push_back({key, fingerprint, pipeline});
-                wgpuRenderPipelineAddRef(pipeline);
-            } catch (...) {
-            }
+        return store_->render(device, key, pipeline_fingerprint::of(descriptor, true), descriptor, statistics_);
+    }
+
+    WGPUComputePipeline compute(
+        WGPUDevice device,
+        const pipeline_key& key,
+        const WGPUComputePipelineDescriptor& descriptor) noexcept {
+        note(key);
+        if (store_ == nullptr || pipeline_family_is_programmed(key.family)) {
+            return wgpuDeviceCreateComputePipeline(device, &descriptor);
         }
-        return pipeline;
+        return store_->compute(device, key, pipeline_fingerprint::of(descriptor, true), descriptor, statistics_);
     }
 
     WGPURenderPipeline render(
         WGPUDevice device,
         pipeline_family family,
         const WGPURenderPipelineDescriptor& descriptor,
-        std::uint64_t program = 0U) noexcept {
-        return render(device, key_of(family, descriptor, program), descriptor);
+        std::uint64_t program = 0U,
+        std::uint32_t recipe = 0U) noexcept {
+        auto key = key_of(family, descriptor, program);
+        key.recipe = recipe;
+        return render(device, key, descriptor);
     }
 
     WGPUComputePipeline compute(
         WGPUDevice device,
         pipeline_family family,
         const WGPUComputePipelineDescriptor& descriptor,
-        std::uint64_t program = 0U) noexcept {
-        return compute(device, key_of(family, descriptor, program), descriptor);
-    }
-
-    // Compute pipelines are noted by key and made; their owners keep them.
-    WGPUComputePipeline compute(
-        WGPUDevice device,
-        const pipeline_key& key,
-        const WGPUComputePipelineDescriptor& descriptor) noexcept {
-        note(key);
-        return wgpuDeviceCreateComputePipeline(device, &descriptor);
+        std::uint64_t program = 0U,
+        std::uint32_t recipe = 0U) noexcept {
+        auto key = key_of(family, descriptor, program);
+        key.recipe = recipe;
+        return compute(device, key, descriptor);
     }
 
     std::span<const pipeline_key> used() const noexcept {
@@ -206,8 +484,8 @@ public:
         return requested_;
     }
 
-    // The keys of a record read back, for the prewarm (#466). Replaces the
-    // keys read before.
+    // The keys of a record read back, for the prewarm. Replaces the keys read
+    // before.
     bool set_requested(std::span<const pipeline_key> keys) noexcept {
         try {
             requested_.assign(keys.begin(), keys.end());
@@ -218,25 +496,10 @@ public:
         }
     }
 
-    std::uint64_t reused() const noexcept { return reused_; }
-    std::uint64_t mismatches() const noexcept { return mismatches_; }
-
-    void release() noexcept {
-        for (auto& entry : render_entries_) {
-            if (entry.pipeline != nullptr) {
-                wgpuRenderPipelineRelease(entry.pipeline);
-            }
-        }
-        render_entries_.clear();
-    }
+    std::uint64_t reused() const noexcept { return statistics_.reused; }
+    std::uint64_t mismatches() const noexcept { return statistics_.mismatches; }
 
 private:
-    struct render_entry final {
-        pipeline_key key;
-        std::uint64_t fingerprint = 0U;
-        WGPURenderPipeline pipeline = nullptr;
-    };
-
     void note(const pipeline_key& key) noexcept {
         if (used_.size() >= used_capacity ||
             std::find(used_.begin(), used_.end(), key) != used_.end()) {
@@ -248,8 +511,13 @@ private:
         }
     }
 
-    std::vector<render_entry> render_entries_;
+    device_pipeline_store* store_ = nullptr;
     std::vector<pipeline_key> used_;
+    std::vector<pipeline_key> requested_;
+    device_pipeline_store::statistics statistics_{};
+};
+
+ector<pipeline_key> used_;
     std::vector<pipeline_key> requested_;
     std::uint64_t reused_ = 0U;
     std::uint64_t mismatches_ = 0U;
