@@ -986,6 +986,9 @@ progpu_native_status progpu_native_engine_prewarm(progpu_native_engine* engine) 
         const auto flags = engine->engine_flags;
         const std::size_t queued = keys.size();
         const bool started = store->start_prewarm(queued, [=, keys = std::move(keys)](progpu::native::device_pipeline_store& owner) {
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+            progpu::native::webgpu::process_render_prewarm_thread = true;
+#endif
             progpu_native_engine* scratch = nullptr;
             if (create_engine(instance, device, queue, format, flags, dispatch, &scratch, nullptr, &owner) !=
                     PROGPU_NATIVE_STATUS_SUCCESS || scratch == nullptr) {
