@@ -117,7 +117,7 @@ bool prepare_group(const progpu::native::groups::group& value, const progpu_nati
         prepared.metrics = {};
         prepared.metrics.struct_size = sizeof(progpu_native_scene_metrics);
         progpu::native::scene::write_metrics(validation, &prepared.metrics);
-        prepared.hash = append_content_hash64(14695981039346656037ULL, prepared.stream.data(), prepared.stream.size());
+        prepared.hash = scene_stream_hash(prepared.stream.data(), prepared.stream.size());
         prepared.hashes = progpu::native::semantic::compute_content_hashes(
             prepared.stream.data(), prepared.header, resource_scope);
     } catch (...) {
@@ -188,7 +188,7 @@ progpu_native_status compile_group(
         group.metrics = {};
         group.metrics.struct_size = sizeof(progpu_native_scene_metrics);
         progpu::native::scene::write_metrics(validation, &group.metrics);
-        group.hash = append_content_hash64(14695981039346656037ULL, group.stream.data(), group.stream.size());
+        group.hash = scene_stream_hash(group.stream.data(), group.stream.size());
         try {
             group.scene.hashes = progpu::native::semantic::compute_content_hashes(
                 group.stream.data(), group.header, engine->semantic_resource_scope);

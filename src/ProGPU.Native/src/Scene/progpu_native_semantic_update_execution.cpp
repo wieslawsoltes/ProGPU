@@ -333,13 +333,10 @@ progpu_native_status commit_scene(
         if (owned != nullptr) {
             next = std::move(*owned);
         } else {
-            next.resize(stream_size);
-            std::memcpy(next.data(), stream, stream_size);
+            const auto* first = static_cast<const std::byte*>(stream);
+            next.assign(first, first + stream_size);
         }
-        const std::uint64_t next_hash = append_content_hash64(
-            14695981039346656037ULL,
-            stream,
-            stream_size);
+        const std::uint64_t next_hash = scene_stream_hash(stream, stream_size);
         const auto next_content_hashes =
             progpu::native::semantic::compute_content_hashes(
                 static_cast<const std::byte*>(stream),
