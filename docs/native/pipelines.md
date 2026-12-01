@@ -164,7 +164,7 @@ Every pipeline the engine creates is now named by a key before it is made
 - **The variant** is a stable 32-bit hash of what the descriptor selects: its label, entry points,
   vertex layout, primitive state, depth state, and its targets with their formats, blend and write
   channels. It holds no handle, so it is the same in every run of the same build. Within one family
-  it tells apart, for example, the 30 blend modes, masked or not, and the write channels of the
+  it tells apart, for example, the blend modes, masked or not, and the write channels of the
   fixed group blends, the 9 pipelines of retained 3D, and the 9 RGB glyph composites.
 - **The cache.** Each request goes through the engine's cache. It notes the key the first time it
   is used, and it keeps the pipelines of the fixed families. A second request of the same key gets
