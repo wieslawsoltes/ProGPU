@@ -375,7 +375,7 @@ bool semantic_scene_builder_rgb_transport_is_owned_and_atomic() {
         switch (variant) {
             case 0U: bad.struct_size--; break;
             case 1U: bad.glyph_count--; break;
-            case 2U: bad.filter_model = 2U; break;
+            case 2U: bad.filter_model = 3U; break;
             case 3U: bad.pixel_geometry = 3U; break;
             case 4U: bad.gamma = 2.2F; break;
             case 5U: bad.enhanced_contrast = 0.5F; break;
