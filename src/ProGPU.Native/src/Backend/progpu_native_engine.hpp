@@ -220,6 +220,35 @@ struct semantic_compiled_scene {
     bool glyph_gpu_cache_valid = false;
 };
 
+// A retained group compiled on its own (stage 2 of #470): the stream of its content
+// with its full transform, what render_scene reads of that stream, and the compiled
+// scene it compiles into. The engine keeps one per group with content, by scene id
+// and group id, while its tree is drawn by the root pass of its groups.
+struct semantic_group_compiled {
+    semantic_compiled_scene scene;
+    std::vector<std::byte> stream;
+    std::uint64_t generation = 0U;
+    std::uint64_t hash = 0U;
+    progpu_native_scene_header header{};
+    progpu_native_scene_metrics metrics{};
+    // A resource keeps its generation while its content does not change.
+    std::vector<progpu::native::groups::resource_identity> identities;
+    // What the stream was made from: the group's content and its full transform,
+    // and the target size and scale it was compiled for.
+    std::uint64_t content_hash = 0U;
+    progpu_native_affine_2d transform{};
+    std::uint32_t width = 0U;
+    std::uint32_t height = 0U;
+    float dpi_scale = 0.0F;
+    // Whether the content of `alone_hash` can be compiled on its own
+    // (`groups::compiled_alone`).
+    std::uint64_t alone_hash = 0U;
+    bool alone = false;
+    // The frame of the tree that last drew it, so that groups removed from the
+    // tree are found.
+    std::uint64_t last_frame = 0U;
+};
+
 struct progpu_native_engine {
     progpu::native::diagnostics::compute_trace compute_trace;
     progpu::native::gpu_memory_inventory memory_inventory;
@@ -1584,6 +1613,27 @@ struct progpu_native_engine {
         compiled = current;
     }
 
+    // Releases the groups of a scene compiled on their own, or of every scene.
+    void release_group_compiled(std::uint64_t scene_id) noexcept {
+        const auto found = group_compiled.find(scene_id);
+        if (found == group_compiled.end()) {
+            return;
+        }
+        for (auto& entry : found->second) {
+            release_compiled_scene(entry.second.scene);
+        }
+        group_compiled.erase(found);
+    }
+
+    void release_group_compiled() noexcept {
+        for (auto& scene : group_compiled) {
+            for (auto& entry : scene.second) {
+                release_compiled_scene(entry.second.scene);
+            }
+        }
+        group_compiled.clear();
+    }
+
     void release_semantic_layer_resources() noexcept {
         release_glyph_paint_uniform_bindings();
         if (semantic_layer_vertex_buffer != nullptr) {
@@ -1997,6 +2047,7 @@ struct progpu_native_engine {
             }
             retained_raster_resources.clear();
         }
+        release_group_compiled();
         release_compiled_scene();
         release_semantic_layer_resources();
         semantic_picture_mask_cache.clear();
@@ -2622,8 +2673,14 @@ struct progpu_native_engine {
     }
 
     // The compiled scene the engine renders. It points at `compiled_root` unless a
-    // group is being compiled into a structure of its own. Kept last: between the
-    // other fields it moves their offsets, which cost about 1 % of a frame.
+    // group is being compiled into a structure of its own. Kept after the other
+    // fields, with what stage 2 of #470 added after it: between the other fields it
+    // moves their offsets, which cost about 1 % of a frame.
     semantic_compiled_scene compiled_root;
     semantic_compiled_scene* compiled = &compiled_root;
+    // The groups compiled on their own, by scene id and group id (stage 2 of #470).
+    std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, semantic_group_compiled>> group_compiled;
+    std::uint64_t group_frame_clock = 0U;
+    // Set while a group is compiled: render_scene stops after the compile phase.
+    bool semantic_compile_only = false;
 };

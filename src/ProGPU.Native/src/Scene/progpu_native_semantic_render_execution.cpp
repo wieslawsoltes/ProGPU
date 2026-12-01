@@ -6367,6 +6367,26 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "Semantic destination sampling changed during bundle compilation.");
     }
+    if (engine->semantic_compile_only) {
+        // A retained group compiled on its own (stage 2 of #470): its spans are
+        // drawn by the root pass of its tree, and the encoder stays open with the
+        // compute work of the compile for the submit of that pass.
+        if (metrics != nullptr && metrics->struct_size >= legacy_metrics_size) {
+            metrics->command_count = header.command_count;
+            metrics->draw_call_count = draw_calls;
+            metrics->vertex_upload_bytes = vertex_upload_bytes;
+            metrics->index_upload_bytes = index_upload_bytes;
+            metrics->texture_upload_bytes = texture_upload_bytes;
+            metrics->uniform_upload_bytes = uniform_upload_bytes;
+            if (metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics,
+                    gradient_stop_upload_bytes) + sizeof(std::uint64_t)) {
+                metrics->brush_upload_bytes = semantic_brush_upload_bytes;
+                metrics->gradient_stop_upload_bytes = semantic_gradient_stop_upload_bytes;
+            }
+        }
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
     if (trace_encode_checkpoints) {
         cpu_bundle_end = cpu_clock::now();
         trace_encode_checkpoint(

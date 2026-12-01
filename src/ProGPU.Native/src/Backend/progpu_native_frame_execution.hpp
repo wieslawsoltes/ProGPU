@@ -7,6 +7,11 @@
 #include <cstddef>
 
 struct progpu_native_engine;
+struct semantic_group_compiled;
+
+namespace progpu::native::groups {
+struct group;
+}
 
 namespace progpu::native::execution {
 
@@ -74,6 +79,19 @@ progpu_native_status render_image(
 progpu_native_status render_scene(
     progpu_native_engine* engine,
     const progpu_native_scene_frame* frame,
+    progpu_native_scene_frame_metrics* metrics);
+
+// Compiles a retained group's content, with its full transform, into the group's own
+// compiled scene for `frame`, and stops before any pass (stage 2 of #470). The
+// encoder stays open with the compute work of the compile, for the root pass.
+progpu_native_status compile_group(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame& frame,
+    std::uint64_t scene_id,
+    std::uint64_t generation,
+    const progpu::native::groups::group& value,
+    const progpu_native_affine_2d& transform,
+    semantic_group_compiled& group,
     progpu_native_scene_frame_metrics* metrics);
 
 } // namespace progpu::native::execution

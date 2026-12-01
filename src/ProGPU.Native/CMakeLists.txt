@@ -829,6 +829,7 @@ set(PROGPU_NATIVE_SCENE_SOURCES
     src/Scene/progpu_native_semantic_draw_execution.cpp
     src/Scene/progpu_native_semantic_draw_execution.hpp
     src/Scene/progpu_native_semantic_update_execution.cpp
+    src/Scene/progpu_native_group_execution.cpp
     src/Scene/progpu_native_semantic_render_execution.cpp
     src/Scene/progpu_native_semantic_replay.hpp
     src/Scene/progpu_native_semantic_span_commands.hpp

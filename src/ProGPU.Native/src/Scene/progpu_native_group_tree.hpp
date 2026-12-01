@@ -736,13 +736,12 @@ struct resource_identity final {
     std::uint64_t generation = 0U;
 };
 
-// The scene stream of the tree. Its resources and commands are numbered in
+namespace flatten_detail {
+
+// The stream of what `out` holds. Its resources and commands are numbered in
 // drawing order; its offsets are absolute.
-inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id, std::uint64_t generation,
+inline std::vector<std::byte> write(const output& out, std::uint64_t scene_id, std::uint64_t generation,
     std::vector<resource_identity>& identities) {
-    flatten_detail::output out;
-    const progpu_native_affine_2d identity{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};
-    flatten_detail::flatten_group(out, groups, root_id, *groups.find(root_id), identity);
     progpu_native_scene_header header{};
     header.struct_size = sizeof(header);
     header.magic = PROGPU_NATIVE_SCENE_STREAM_MAGIC;
@@ -793,6 +792,95 @@ inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id
         std::memcpy(bytes.data() + header.arena_offset, out.arena.data(), out.arena.size());
     }
     return bytes;
+}
+
+} // namespace flatten_detail
+
+// The scene stream of the tree. Its resources and commands are numbered in
+// drawing order; its offsets are absolute.
+inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id, std::uint64_t generation,
+    std::vector<resource_identity>& identities) {
+    flatten_detail::output out;
+    const progpu_native_affine_2d identity{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};
+    flatten_detail::flatten_group(out, groups, root_id, *groups.find(root_id), identity);
+    return flatten_detail::write(out, scene_id, generation, identities);
+}
+
+// Stage 2 of #470: what a group's content may hold to be compiled on its own,
+// into a compiled scene of its own, and drawn in the root pass with the others.
+// - Analytic shapes, in states without a mask.
+// - Paths wait for a path atlas that keeps the placements of more than one
+//   compiled scene: the path vertices hold coordinates in the one atlas, which
+//   each compile packs again.
+// - Glyph runs wait for a glyph atlas whose tiles stay while another compiled
+//   scene fills it: a full atlas is cleared, and the instances of the groups
+//   compiled before would then sample other tiles.
+// - Images, strokes, layers and masks wait for their own steps.
+// A tree with any other content keeps the flattened path of stage 1.
+inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
+    const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
+    for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
+        const auto resource = read_at<progpu_native_scene_resource>(
+            fragment, header.resource_offset + static_cast<std::size_t>(index) * header.resource_stride);
+        switch (resource.kind) {
+            case PROGPU_NATIVE_SCENE_RESOURCE_ANALYTIC_BATCH:
+            case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
+                break;
+            case PROGPU_NATIVE_SCENE_RESOURCE_STATE: {
+                const auto state = read_at<progpu_native_scene_state>(fragment, resource.payload_offset);
+                if ((state.flags & (PROGPU_NATIVE_SCENE_STATE_MASK | PROGPU_NATIVE_SCENE_STATE_GUIDELINE_SET)) != 0U) {
+                    return false;
+                }
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    for (std::uint32_t index = 0U; index < header.command_count; ++index) {
+        const auto command = read_at<progpu_native_scene_command>(
+            fragment, header.command_offset + static_cast<std::size_t>(index) * header.command_stride);
+        switch (command.kind) {
+            case PROGPU_NATIVE_SCENE_COMMAND_SAVE:
+            case PROGPU_NATIVE_SCENE_COMMAND_RESTORE:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
+// Whether a group's own properties let it be drawn in the root pass with no
+// layer: a clip or an opacity below one keeps the flattened path until groups
+// have layers of their own.
+inline bool drawn_without_layer(const progpu_native_scene_group_properties& properties) noexcept {
+    return properties.clip_kind == PROGPU_NATIVE_GROUP_CLIP_NONE && properties.opacity >= 1.0F;
+}
+
+// The scene stream of one group's own content, with its full transform: what
+// `flatten` makes of the group, without its children and its layer. Draws
+// without a state of their own get the transform from a SAVE, as there.
+inline std::vector<std::byte> group_stream(const group& value, const progpu_native_affine_2d& transform,
+    std::uint64_t scene_id, std::uint64_t generation, std::vector<resource_identity>& identities) {
+    flatten_detail::output out;
+    const bool transformed = !flatten_detail::identity(transform);
+    if (transformed) {
+        progpu_native_scene_state state{};
+        state.struct_size = sizeof(state);
+        state.transform = transform;
+        state.opacity = 1.0F;
+        const std::uint32_t index = out.add_resource(PROGPU_NATIVE_SCENE_RESOURCE_STATE, &state, sizeof(state));
+        out.add_command(PROGPU_NATIVE_SCENE_COMMAND_SAVE, index, nullptr, 0U);
+    }
+    if (!value.content.empty()) {
+        flatten_detail::copy_fragment(out, value.content, transform);
+    }
+    if (transformed) {
+        out.add_command(PROGPU_NATIVE_SCENE_COMMAND_RESTORE, PROGPU_NATIVE_SCENE_NO_INDEX, nullptr, 0U);
+    }
+    return flatten_detail::write(out, scene_id, generation, identities);
 }
 
 // Writes a delta: the records in order, their payloads and fragments in the
