@@ -862,30 +862,14 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
     return true;
 }
 
-// Whether a group's content draws glyph runs.
-inline bool draws_glyphs(std::span<const std::byte> fragment) noexcept {
-    const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
-    for (std::uint32_t index = 0U; index < header.command_count; ++index) {
-        const auto command = read_at<progpu_native_scene_command>(
-            fragment, header.command_offset + static_cast<std::size_t>(index) * header.command_stride);
-        if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // Whether a group's content can take its translation late, from a transform
 // slot read in the vertex stage (step 5 of #470): content that
 // `compiled_alone` accepts, with no clip in its states, since a clip becomes a
-// scissor in target pixels when the content is compiled. Glyph runs take their
-// translation in their instances, which a move compiles again: the text vertex
+// scissor in target pixels when the content is compiled. Glyph runs take it in
+// the shared page of the tree, added to their instance positions: the text vertex
 // stage reads no slot (its late transform would leave the certified glyph
-// coverage frame).
+// coverage frame), so a tree with such a group needs its page.
 inline bool translates_late(std::span<const std::byte> fragment) noexcept {
-    if (draws_glyphs(fragment)) {
-        return false;
-    }
     const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
     for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
         const auto resource = read_at<progpu_native_scene_resource>(

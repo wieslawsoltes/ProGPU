@@ -908,6 +908,14 @@ bool resize_glyph_atlas(
     return preserved || !preserve_content;
 }
 
+WGPUBindGroup create_text_uniform_bind_group_for_buffer(
+    progpu_native_engine& engine,
+    WGPUBuffer style_buffer,
+    std::uint64_t style_buffer_size,
+    const char* label) {
+    return create_text_uniform_bind_group(engine, style_buffer, style_buffer_size, label);
+}
+
 bool refresh_text_atlas_bind_group(progpu_native_engine& engine) {
     WGPUBindGroup replacement = create_text_atlas_bind_group(
         engine,

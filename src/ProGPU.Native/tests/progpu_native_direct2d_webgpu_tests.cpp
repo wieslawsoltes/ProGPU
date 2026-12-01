@@ -1597,9 +1597,10 @@ void verify_group_pixels(const gpu_context& gpu)
         progpu_native_engine_destroy(flattened);
     }
 
-    // Groups that draw glyph runs (#470): compiled on their own, with the pixels of
-    // the same tree on the flattened path, through a move, a changed run and a
-    // frame with no delta. Then glyphs large enough that a few fill the atlas at
+    // Groups that draw glyph runs (#470): compiled on their own and drawn from the
+    // shared page of the tree, with the pixels of the same tree on the flattened
+    // path, through a move (written to the page), a changed run and a frame with
+    // no delta. Then glyphs large enough that a few fill the atlas at
     // its largest size: a group whose new glyphs find it full starts a new epoch
     // of the atlas, and the groups compiled before it are compiled again with
     // their glyphs placed anew. The atlas also grows on the way, while the
@@ -1686,6 +1687,9 @@ void verify_group_pixels(const gpu_context& gpu)
         moved.transform = translation(7.0F, 25.0F);
         move.properties(2U, moved);
         compare(move.build(scene, 3U), "a moved glyph group drew other pixels than the flattened tree");
+        // Its translation goes into its glyph instances in the shared page.
+        require(metrics.command_count == 0U && metrics.vertex_upload_bytes != 0U,
+            "a moved glyph group was compiled again");
         groups::delta_writer change;
         change.content(1U, glyph_fragment(green, 1.0F, 5U, true));
         compare(change.build(scene, 4U), "a changed glyph group drew other pixels than the flattened tree");

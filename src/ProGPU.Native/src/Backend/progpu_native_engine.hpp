@@ -248,6 +248,10 @@ struct semantic_group_placement {
     std::uint32_t brush_count = 0U;
     std::uint32_t stop_base = 0U;
     std::uint32_t stop_count = 0U;
+    std::uint32_t glyph_base = 0U;
+    std::uint32_t glyph_count = 0U;
+    std::uint32_t style_base = 0U;
+    std::uint32_t style_count = 0U;
 };
 
 // A retained group compiled on its own (stage 2 of #470): the stream of its content
@@ -326,6 +330,17 @@ struct semantic_group_page {
     std::uint64_t brush_capacity = 0U;
     std::uint64_t stop_capacity = 0U;
     WGPUBindGroup bind_group = nullptr;
+    // The glyph instances and text styles of the groups that draw glyph runs, with
+    // each group's style indices moved past the styles before it and the
+    // translation of a group that takes it late added to its instances. One bind
+    // group names the styles with the frame uniforms.
+    std::vector<gpu_glyph_instance> glyphs;
+    std::vector<progpu_native_scene_text_style> styles;
+    WGPUBuffer glyph_buffer = nullptr;
+    WGPUBuffer style_buffer = nullptr;
+    std::uint64_t glyph_capacity = 0U;
+    std::uint64_t style_capacity = 0U;
+    WGPUBindGroup text_bind_group = nullptr;
     // The groups the page was laid out for, in drawing order.
     std::vector<const semantic_group_compiled*> layout;
     // The root pass over the page.
@@ -1792,7 +1807,13 @@ struct progpu_native_engine {
             wgpuBindGroupRelease(page.bind_group);
             page.bind_group = nullptr;
         }
+        if (page.text_bind_group != nullptr) {
+            wgpuBindGroupRelease(page.text_bind_group);
+            page.text_bind_group = nullptr;
+        }
         page.commands.clear();
+        release_buffer(page.glyph_buffer);
+        release_buffer(page.style_buffer);
         release_buffer(page.vertex_buffer);
         release_buffer(page.index_buffer);
         release_buffer(page.brush_buffer);

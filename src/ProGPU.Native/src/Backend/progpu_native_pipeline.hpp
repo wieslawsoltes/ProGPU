@@ -90,6 +90,13 @@ bool resize_glyph_atlas(
     bool preserve_content);
 
 bool refresh_text_atlas_bind_group(progpu_native_engine& engine);
+// The text uniform bind group of the frame uniforms with a style buffer of the
+// caller's (the shared page of a tree of retained groups).
+WGPUBindGroup create_text_uniform_bind_group_for_buffer(
+    progpu_native_engine& engine,
+    WGPUBuffer style_buffer,
+    std::uint64_t style_buffer_size,
+    const char* label);
 
 WGPUBindGroup create_image_texture_bind_group(
     progpu_native_engine& engine,
