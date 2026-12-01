@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 14 done)
+### Stage 2: compiled per group (route A, steps 1 to 15 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -558,7 +558,8 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
    - A group compiled again gets a signature of what it adds to the root pass
      (`command_signature`: its spans' clips and command lists with its own analytic bind group and
      buffers taken out). The commands over the page are written again only when a signature
-     changes, the page is laid out again or its buffers or bind group are made again.
+     changes, the page is laid out again or its buffers or bind group are made again. Step 15
+     replaces the signature with the group's draws themselves.
 
    - Memory: `progpu_native_engine_get_gpu_memory_snapshot` counts the buffers of every compiled
      scene, the groups' included, and of each tree's page. `verify_group_pixels` adds and removes
@@ -859,6 +860,72 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      page draws' path ranges and the kept bounds of step 13. Its time is now set by the cache
      lines the visits read; the next step for it is to visit fewer groups (see Left to do).
 
+15. **The page reads only the draws of the groups compiled again** (done).
+   - The problem: a frame that compiled a group read the draws of every group from its command
+     lists (`walk_page_draws`), gave them their keys and made the levels and the root pass again
+     (`batch_page_draws`), whatever the compile changed. After step 14 these were about 40 % of
+     the cycles of a frame with one changed analytic group and 55 to 65 % of one with a changed
+     glyph or path group; a path group's move, which compiles it again (step 12), paid the same.
+   - A group compiled again in a page that keeps its layout and handles adds its draws at the
+     same places: its ranges and bases are those placed. `update_group_page` now reads the draws
+     of those groups only (`rewalk_page_draws`, the walk of one group, `walk_group_draws`) and
+     compares them with the draws kept with the page for the group, field by field
+     (`same_draw`); the kept draws of a group are found by its place in drawing order, as the
+     draws are kept in that order.
+     - Every group adds the draws it added before: the batches and the root pass depend on the
+       new content only through the bounds of its draws, as after a move. A page whose order
+       does not rely on bounds keeps its root pass; one that does (`reordered`) checks its
+       levels with `levels_hold` of step 13, with the compiled groups among the moved ones, and
+       makes the levels again only when one changes. The compiled groups' ranges are written as
+       before.
+     - A group adds other draws (another scissor, state or count): its draws replace its kept
+       ones in place, the keys are made again over the kept draws, and the batches and the root
+       pass are made again as before, still without reading the other groups' command lists.
+   - The comparison of the draws replaces the signature of step 8 (`command_signature` and the
+     placement's `signature`), which hashed the same command lists: the root pass is made from
+     the draws alone, so equal draws are the exact condition, and a frame reads a compiled
+     group's commands once.
+   - `verify_group_pixels` covers both: compiles that add the same draws in pages that keep and
+     that rely on bounds (the glyph and path groups, the 600 frames of moves and changes over
+     each other), and compiles that add other draws with the same sizes (the clipped group moved,
+     whose scissor follows it), compared with the flattened tree.
+   - Counters, medians of the submit call (instructions and cycles of the thread) over 200
+     frames, the median of five interleaved runs in `steady` mode, against step 14:
+
+     | Frame | Step 14 instructions | This step | Step 14 cycles | This step |
+     | --- | ---: | ---: | ---: | ---: |
+     | Whole scene, one changed | 46.58 M | 46.61 M | 11.32 M | 11.27 M |
+     | Whole scene, unchanged | 46.60 M | 46.58 M | 11.11 M | 10.88 M |
+     | Groups, one changed | 1.747 M | 1.235 M | 1.528 M | 0.793 M |
+     | Groups, no delta | 0.463 M | 0.462 M | 0.195 M | 0.164 M |
+     | Groups, one moved | 0.945 M | 0.944 M | 0.508 M | 0.427 M |
+     | Glyph groups, one changed | 7.637 M | 3.686 M | 3.054 M | 1.376 M |
+     | Glyph groups, no delta | 2.570 M | 2.569 M | 0.676 M | 0.585 M |
+     | Glyph groups, one moved | 3.364 M | 3.364 M | 1.080 M | 0.994 M |
+     | Path groups, one changed | 6.467 M | 2.269 M | 3.333 M | 1.402 M |
+     | Path groups, no delta | 1.157 M | 1.155 M | 0.358 M | 0.319 M |
+     | Path groups, one moved | 6.438 M | 2.190 M | 1.698 M | 0.760 M |
+
+   - Per loop, cycles of the changed frames (a build that counts each loop, medians of four
+     interleaved runs; step 14 / this step): analytic `walk_page_draws` 412,000 / 6,000,
+     `batch_page_draws` 41,000 / 0, `update_group_page` (with both) 530,000 / 82,000; glyph
+     `walk_page_draws` 662,000 / 7,000, `batch_page_draws` 879,000 / 0, `update_group_page`
+     1,655,000 / 179,000; path `update_group_page` 1,857,000 / 154,000 changed and 1,027,000 /
+     108,000 moved. `check_tree` (about 190,000) and the walk's own visits are unchanged and are
+     now the largest part of a changed analytic frame (see Left to do).
+   - Wall-clock means of six interleaved rounds of the group benchmark, `steady` mode (left) and
+     default mode (right), in ms:
+
+     | Build | Groups, one changed | Groups, no delta | Groups, one moved | Glyph groups, one changed | Glyph groups, no delta | Glyph groups, one moved | Path groups, one changed | Path groups, no delta | Path groups, one moved |
+     | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+     | Step 14 | 0.468 / 0.492 | 0.061 / 0.069 | 0.165 / 0.173 | 0.997 / 1.086 | 0.200 / 0.215 | 0.331 / 0.368 | 1.064 / 1.171 | 0.113 / 0.130 | 0.519 / 0.543 |
+     | This step | 0.265 / 0.290 | 0.061 / 0.066 | 0.160 / 0.164 | 0.467 / 0.478 | 0.191 / 0.202 | 0.318 / 0.335 | 0.478 / 0.404 | 0.100 / 0.107 | 0.257 / 0.269 |
+
+     The whole-scene frames measure 4.45 / 4.71 ms (one changed) and 4.29 / 4.76 ms (unchanged)
+     on step 14 against 4.36 / 4.70 and 4.22 / 4.63 ms. No frame is slower.
+   - Memory: the peak resident size of the benchmark is the same after 200 and 2,000 frames
+     (224 MB), and the GPU buffer checks of `verify_group_pixels` hold.
+
 Left to do:
 
 - **Levels on a move that changes them:** a move that changes a level makes the levels of every
@@ -886,12 +953,10 @@ Left to do:
     fallback's);
   - the counters of #463 for the page writes (the tests use the frame metrics for now).
 - **Frames with records still visit every group:** `check_tree` and the walk of
-  `render_group_tree` run over the whole tree on any frame with records. A delta without
-  structure records (contents and properties only) could name the groups to visit: the touched
-  groups and the subtrees of changed transforms. The largest of these visits is
-  `walk_page_draws` (a third of a changed analytic frame, step 14): a group compiled again with
-  the signature it had (`command_signature`) and the same sizes adds the same draws, so the
-  walk could keep the other groups' draws and read only its own.
+  `render_group_tree` run over the whole tree on any frame with records (since step 15 the page
+  reads only the draws of the groups compiled again). A delta without structure records
+  (contents and properties only) could name the groups to visit: the touched groups and the
+  subtrees of changed transforms.
 - **More content compiled alone:** color glyphs and painted glyph runs, source paths, images,
   strokes; then clips and opacity per group; the slot in every family. Each family compiled alone
   also needs its place in the shared page; until it has one, its draws keep their own buffers

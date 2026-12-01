@@ -323,43 +323,6 @@ bool page_eligible(const semantic_group_compiled& group) noexcept {
         scene.indices.size() <= std::numeric_limits<std::uint32_t>::max();
 }
 
-// What a group adds to the root pass over the page, as a hash of its spans'
-// clips and command lists with its own analytic bind group and buffers taken out:
-// a compile with the same signature leaves the page's commands as they are.
-std::uint64_t command_signature(const semantic_group_compiled& group) noexcept {
-    const auto& scene = group.scene;
-    const auto& handles = group.own;
-    const std::array<span_handle, 7U> own{handle_of(handles.analytic_bind_group),
-        handle_of(handles.analytic_vertex_buffer), handle_of(handles.analytic_index_buffer),
-        handle_of(handles.text_bind_group), handle_of(handles.text_vertex_buffer),
-        handle_of(handles.path_vertex_buffer), handle_of(handles.path_index_buffer)};
-    std::uint64_t hash = 14695981039346656037ULL;
-    const auto add = [&](std::uint64_t word) noexcept {
-        hash ^= word;
-        hash *= 1099511628211ULL;
-        hash ^= hash >> 29U;
-    };
-    for (const auto& span : scene.render_bundle_spans) {
-        add(span.clip_x);
-        add(span.clip_y);
-        add(span.clip_width);
-        add(span.clip_height);
-        add(span.command_count);
-        const auto* words = scene.span_commands.data() + span.command_offset;
-        for (std::size_t index = 0U; index < span.command_count; ++index) {
-            const auto word = words[index];
-            std::uint64_t token = word;
-            for (std::size_t own_index = 0U; own_index < own.size(); ++own_index) {
-                if (own[own_index] != 0U && word == own[own_index]) {
-                    token = own_index + 1U;
-                }
-            }
-            add(token);
-        }
-    }
-    return hash;
-}
-
 // The text styles a group places in the page: those its glyph instances name.
 std::size_t page_styles(const semantic_compiled_scene& scene) noexcept {
     return scene.glyph_instances.empty() ? 0U : scene.text_style_cache.styles.size();
@@ -828,124 +791,137 @@ bool partitions(const semantic_group_page& page, const std::vector<page_draw>& d
     return index_end <= page.indices.size() && glyph_end <= page.glyphs.size();
 }
 
-// The draws of the root pass over the page, as the groups' command lists write
-// them, with the page's handles and their keys (`page.source_draws`). What each
-// draw needs is what its span set before it: a span's command list sets all the
-// state its draws read, as it is also replayed alone and recorded into bundles
-// that start empty. Throws std::bad_alloc.
-bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compiled* const> groups) {
+// Appends the draws of the root pass over the page that one group's command
+// lists write, with the page's handles in place of the group's and its first
+// indices and instances moved to its place. What each draw needs is what its span
+// set before it: a span's command list sets all the state its draws read, as it
+// is also replayed alone and recorded into bundles that start empty. The keys are
+// not set. Throws std::bad_alloc.
+bool walk_group_draws(const semantic_group_page& page, const semantic_group_compiled& group,
+    std::uint32_t group_index, std::vector<page_draw>& draws) {
     using progpu::native::span_commands::replay_state;
-    auto& draws = page.source_draws;
     const auto vertex_bytes = page.vertices.size() * sizeof(progpu::native::vector_vertex);
     const auto index_bytes = page.indices.size() * sizeof(std::uint32_t);
     const auto glyph_bytes = page.glyphs.size() * sizeof(gpu_glyph_instance);
-    for (std::size_t group_index = 0U; group_index < groups.size(); ++group_index) {
-        const auto& group = *groups[group_index];
-        const auto& scene = group.scene;
-        for (const auto& span : scene.render_bundle_spans) {
-            struct visitor_type final {
-                std::vector<page_draw>& draws;
-                const semantic_group_page& page;
-                // A copy: the draws written do not make the compiler read it again.
-                const semantic_group_own_handles own;
-                std::array<std::uint32_t, 4U> clip;
-                std::uint32_t group;
-                std::uint32_t index_base;
-                std::uint32_t glyph_base;
-                std::uint64_t vertex_bytes;
-                std::uint64_t index_bytes;
-                std::uint64_t glyph_bytes;
-                std::uint32_t path_index_base;
-                replay_state state{};
-                bool page_indices = false;
-                bool page_path_indices = false;
-                bool page_glyphs = false;
+    const auto& scene = group.scene;
+    for (const auto& span : scene.render_bundle_spans) {
+        struct visitor_type final {
+            std::vector<page_draw>& draws;
+            const semantic_group_page& page;
+            // A copy: the draws written do not make the compiler read it again.
+            const semantic_group_own_handles own;
+            std::array<std::uint32_t, 4U> clip;
+            std::uint32_t group;
+            std::uint32_t index_base;
+            std::uint32_t glyph_base;
+            std::uint64_t vertex_bytes;
+            std::uint64_t index_bytes;
+            std::uint64_t glyph_bytes;
+            std::uint32_t path_index_base;
+            replay_state state{};
+            bool page_indices = false;
+            bool page_path_indices = false;
+            bool page_glyphs = false;
 
-                void set_pipeline(span_handle handle) {
-                    state.pipeline = handle;
-                }
-                void set_bind_group(std::uint32_t slot, span_handle handle) {
-                    if (handle == handle_of(own.analytic_bind_group)) {
-                        handle = handle_of(page.bind_group);
-                    } else if (own.text_bind_group != nullptr &&
-                        handle == handle_of(own.text_bind_group)) {
-                        handle = handle_of(page.text_bind_group);
-                    }
-                    state.bind_groups[slot] = handle;
-                }
-                void set_vertex_buffer(span_handle handle, std::uint64_t size) {
-                    page_glyphs = own.text_vertex_buffer != nullptr && handle == handle_of(own.text_vertex_buffer);
-                    if (handle == handle_of(own.analytic_vertex_buffer) ||
-                        (own.path_vertex_buffer != nullptr && handle == handle_of(own.path_vertex_buffer))) {
-                        handle = handle_of(page.vertex_buffer);
-                        size = vertex_bytes;
-                    } else if (page_glyphs) {
-                        handle = handle_of(page.glyph_buffer);
-                        size = glyph_bytes;
-                    }
-                    state.vertex_buffer = handle;
-                    state.vertex_size = size;
-                }
-                void set_index_buffer(span_handle handle, std::uint64_t size) {
-                    const bool analytic_indices = handle == handle_of(own.analytic_index_buffer);
-                    page_path_indices = !analytic_indices && own.path_index_buffer != nullptr &&
-                        handle == handle_of(own.path_index_buffer);
-                    page_indices = analytic_indices || page_path_indices;
-                    if (page_indices) {
-                        handle = handle_of(page.index_buffer);
-                        size = index_bytes;
-                    }
-                    state.index_buffer = handle;
-                    state.index_size = size;
-                }
-                void draw(std::uint32_t vertex_count, std::uint32_t instance_count, std::uint32_t first_vertex,
-                    std::uint32_t first_instance) {
-                    page_draw value{};
-                    value.state = state;
-                    value.clip = clip;
-                    value.group = group;
-                    if (page_glyphs) {
-                        first_instance += glyph_base;
-                        value.family = page_family::glyphs;
-                    }
-                    value.a = vertex_count;
-                    value.b = instance_count;
-                    value.c = first_vertex;
-                    value.d = first_instance;
-                    draws.push_back(value);
-                }
-                void draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t base_vertex) {
-                    page_draw value{};
-                    value.state = state;
-                    value.clip = clip;
-                    value.group = group;
-                    value.indexed = true;
-                    if (page_indices) {
-                        first_index += page_path_indices ? path_index_base : index_base;
-                        value.family = page_family::indices;
-                    }
-                    value.a = index_count;
-                    value.b = first_index;
-                    value.c = static_cast<std::uint32_t>(base_vertex);
-                    draws.push_back(value);
-                }
-            };
-            if (!progpu::native::span_commands::visit(scene.span_commands.data() + span.command_offset,
-                    span.command_count,
-                    visitor_type{draws, page, group.own, {span.clip_x, span.clip_y, span.clip_width, span.clip_height},
-                        static_cast<std::uint32_t>(group_index), group.placement.index_base,
-                        group.placement.glyph_base, vertex_bytes, index_bytes, glyph_bytes,
-                        group.placement.index_base + group.placement.index_count})) {
-                return false;
+            void set_pipeline(span_handle handle) {
+                state.pipeline = handle;
             }
+            void set_bind_group(std::uint32_t slot, span_handle handle) {
+                if (handle == handle_of(own.analytic_bind_group)) {
+                    handle = handle_of(page.bind_group);
+                } else if (own.text_bind_group != nullptr &&
+                    handle == handle_of(own.text_bind_group)) {
+                    handle = handle_of(page.text_bind_group);
+                }
+                state.bind_groups[slot] = handle;
+            }
+            void set_vertex_buffer(span_handle handle, std::uint64_t size) {
+                page_glyphs = own.text_vertex_buffer != nullptr && handle == handle_of(own.text_vertex_buffer);
+                if (handle == handle_of(own.analytic_vertex_buffer) ||
+                    (own.path_vertex_buffer != nullptr && handle == handle_of(own.path_vertex_buffer))) {
+                    handle = handle_of(page.vertex_buffer);
+                    size = vertex_bytes;
+                } else if (page_glyphs) {
+                    handle = handle_of(page.glyph_buffer);
+                    size = glyph_bytes;
+                }
+                state.vertex_buffer = handle;
+                state.vertex_size = size;
+            }
+            void set_index_buffer(span_handle handle, std::uint64_t size) {
+                const bool analytic_indices = handle == handle_of(own.analytic_index_buffer);
+                page_path_indices = !analytic_indices && own.path_index_buffer != nullptr &&
+                    handle == handle_of(own.path_index_buffer);
+                page_indices = analytic_indices || page_path_indices;
+                if (page_indices) {
+                    handle = handle_of(page.index_buffer);
+                    size = index_bytes;
+                }
+                state.index_buffer = handle;
+                state.index_size = size;
+            }
+            void draw(std::uint32_t vertex_count, std::uint32_t instance_count, std::uint32_t first_vertex,
+                std::uint32_t first_instance) {
+                page_draw value{};
+                value.state = state;
+                value.clip = clip;
+                value.group = group;
+                if (page_glyphs) {
+                    first_instance += glyph_base;
+                    value.family = page_family::glyphs;
+                }
+                value.a = vertex_count;
+                value.b = instance_count;
+                value.c = first_vertex;
+                value.d = first_instance;
+                draws.push_back(value);
+            }
+            void draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t base_vertex) {
+                page_draw value{};
+                value.state = state;
+                value.clip = clip;
+                value.group = group;
+                value.indexed = true;
+                if (page_indices) {
+                    first_index += page_path_indices ? path_index_base : index_base;
+                    value.family = page_family::indices;
+                }
+                value.a = index_count;
+                value.b = first_index;
+                value.c = static_cast<std::uint32_t>(base_vertex);
+                draws.push_back(value);
+            }
+        };
+        if (!progpu::native::span_commands::visit(scene.span_commands.data() + span.command_offset,
+                span.command_count,
+                visitor_type{draws, page, group.own, {span.clip_x, span.clip_y, span.clip_width, span.clip_height},
+                    group_index, group.placement.index_base,
+                    group.placement.glyph_base, vertex_bytes, index_bytes, glyph_bytes,
+                    group.placement.index_base + group.placement.index_count})) {
+            return false;
         }
     }
+    return true;
+}
+
+// Whether two draws of the root pass over the page are the same draw: the same
+// state, scissor and range.
+bool same_draw(const page_draw& a, const page_draw& b) noexcept {
+    const auto& x = a.state;
+    const auto& y = b.state;
+    return x.pipeline == y.pipeline && x.bind_groups == y.bind_groups && x.vertex_buffer == y.vertex_buffer &&
+        x.vertex_size == y.vertex_size && x.index_buffer == y.index_buffer && x.index_size == y.index_size &&
+        a.clip == b.clip && a.family == b.family && a.indexed == b.indexed && a.group == b.group && a.a == b.a &&
+        a.b == b.b && a.c == b.c && a.d == b.d;
+}
+
+// Sets the keys of the draws: draws of one key may be one batch. A draw that
+// reads no page range has one of its own. False when there are too many draws.
+// Throws std::bad_alloc.
+bool key_page_draws(std::vector<page_draw>& draws) {
     if (draws.size() >= std::numeric_limits<std::uint32_t>::max()) {
         return false;
     }
-
-    // Keys: draws of one key may be one batch. A draw that reads no page range
-    // has one of its own.
     {
         std::unordered_map<std::uint64_t, std::uint32_t> keys;
         std::vector<std::uint32_t> first_of_key;
@@ -970,6 +946,75 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
         }
     }
     return true;
+}
+
+// The draws of the root pass over the page, as the groups' command lists write
+// them, with the page's handles and their keys (`page.source_draws`). Throws
+// std::bad_alloc.
+bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compiled* const> groups) {
+    auto& draws = page.source_draws;
+    for (std::size_t group_index = 0U; group_index < groups.size(); ++group_index) {
+        if (group_index >= std::numeric_limits<std::uint32_t>::max() ||
+            !walk_group_draws(page, *groups[group_index], static_cast<std::uint32_t>(group_index), draws)) {
+            return false;
+        }
+    }
+    return key_page_draws(draws);
+}
+
+// Takes into `page.source_draws` the draws of the groups compiled again while
+// the page kept its layout and handles (`compiled`, their indices in drawing
+// order, ascending), read from their command lists; the other groups' draws are
+// those kept with the page. Sets `same` when every such group adds the draws it
+// added before: the batches and the root pass then depend on them only through
+// their bounds, as after a move. Throws std::bad_alloc.
+bool rewalk_page_draws(semantic_group_page& page, std::span<semantic_group_compiled* const> groups,
+    const std::vector<std::uint32_t>& compiled, bool& same) {
+    auto& draws = page.source_draws;
+    same = true;
+    std::vector<page_draw> fresh;
+    std::vector<std::size_t> fresh_end;
+    std::vector<std::pair<std::size_t, std::size_t>> kept;
+    fresh_end.reserve(compiled.size());
+    kept.reserve(compiled.size());
+    for (const auto index : compiled) {
+        const auto begin = std::lower_bound(draws.begin(), draws.end(), index,
+            [](const page_draw& draw, std::uint32_t group) noexcept { return draw.group < group; });
+        auto end = begin;
+        while (end != draws.end() && end->group == index) {
+            ++end;
+        }
+        const auto first = fresh.size();
+        if (!walk_group_draws(page, *groups[index], index, fresh)) {
+            return false;
+        }
+        fresh_end.push_back(fresh.size());
+        kept.emplace_back(static_cast<std::size_t>(begin - draws.begin()), static_cast<std::size_t>(end - draws.begin()));
+        if (same) {
+            same = static_cast<std::size_t>(end - begin) == fresh.size() - first &&
+                std::equal(begin, end, fresh.begin() + static_cast<std::ptrdiff_t>(first), same_draw);
+        }
+    }
+    if (same) {
+        return true;
+    }
+    // The kept draws between the compiled groups' and their fresh ones, in drawing
+    // order; the keys are made again.
+    std::vector<page_draw> spliced;
+    spliced.reserve(draws.size() - kept.size() + fresh.size());
+    std::size_t at = 0U;
+    std::size_t fresh_at = 0U;
+    for (std::size_t k = 0U; k < kept.size(); ++k) {
+        spliced.insert(spliced.end(), draws.begin() + static_cast<std::ptrdiff_t>(at),
+            draws.begin() + static_cast<std::ptrdiff_t>(kept[k].first));
+        spliced.insert(spliced.end(), fresh.begin() + static_cast<std::ptrdiff_t>(fresh_at),
+            fresh.begin() + static_cast<std::ptrdiff_t>(fresh_end[k]));
+        at = kept[k].second;
+        fresh_at = fresh_end[k];
+    }
+    spliced.insert(spliced.end(), draws.begin() + static_cast<std::ptrdiff_t>(at), draws.end());
+    draws = std::move(spliced);
+    return key_page_draws(draws);
 }
 
 // Makes the batches of `page.source_draws` and writes the root pass. Throws
@@ -1304,9 +1349,10 @@ bool levels_hold(const progpu_native_engine& engine, semantic_group_page& page,
 // whose draws do not read each range of the page once keeps drawing order, with
 // a draw that continues the one before with the same state joining it.
 // `reordered` records whether the order relies on bounds: a move changes bounds,
-// so the root pass is written again then. `walk` reads the groups' command lists
-// again; when groups only moved, their draws are those kept with the page (the
-// page's handles and ranges did not change) and only the levels are made again.
+// so the root pass is written again then. `walk` reads every group's command
+// lists again; otherwise the draws are those kept with the page (the page's
+// handles and ranges did not change), with those of the groups compiled again
+// read anew (`rewalk_page_draws`), and only the levels are made again.
 // Throws std::bad_alloc.
 bool build_page_commands(const progpu_native_engine& engine, semantic_group_page& page,
     std::span<semantic_group_compiled* const> groups, std::uint32_t width, std::uint32_t height, float dpi_scale,
@@ -1438,9 +1484,6 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
             placement.stop_count != group.scene.brush_cache.gradient_stops.size() ||
             placement.glyph_count != group.scene.glyph_instances.size() ||
             placement.style_count != page_styles(group.scene);
-        const auto signature = command_signature(group);
-        commands_changed = commands_changed || signature != placement.signature;
-        placement.signature = signature;
     }
     commands_changed = commands_changed || relayout;
     if (relayout) {
@@ -1561,12 +1604,13 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
         commands_changed = true;
     }
     commands_changed = commands_changed || remade_vertices || remade_indices || remade_glyphs;
-    // The draws are read from the groups again when the page's handles or a
-    // group's commands changed.
-    bool walk = commands_changed;
+    // The draws are read from every group again when the page's layout or
+    // handles changed; otherwise only from the groups compiled again.
+    const bool walk = commands_changed;
     // The groups compiled (2) or only moved (1) since they were placed take their
     // place in the page again.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> touched;
+    std::vector<std::uint32_t> recompiled;
     if (!relayout) {
         for (std::size_t index = 0U; index < order.size(); ++index) {
             auto* group = order[index];
@@ -1582,12 +1626,25 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
             placement.translation_y = group->translation_y;
             fill_group(page, *group);
             touched.emplace_back(static_cast<std::uint32_t>(index), compiled ? 2U : 1U);
-            commands_changed = commands_changed || compiled;
-            walk = walk || compiled;
+            if (compiled) {
+                recompiled.push_back(static_cast<std::uint32_t>(index));
+            }
         }
     }
+    // A group compiled again in a page that kept its layout and handles reads its
+    // draws again; the others keep theirs. When each adds the draws it added
+    // before, its new content changes only their bounds, as a move does.
+    if (!walk && !recompiled.empty()) {
+        bool same = false;
+        if (!rewalk_page_draws(page, order, recompiled, same)) {
+            page.source_draws.clear();
+            page.valid = false;
+            return false;
+        }
+        commands_changed = !same;
+    }
     // Batches made by bounds hold while the groups keep their place, and after a
-    // move that breaks no level (`levels_hold`).
+    // move or a compile that breaks no level (`levels_hold`).
     if (!commands_changed && page.reordered && !touched.empty()) {
         std::vector<std::uint32_t> moved;
         moved.reserve(touched.size());

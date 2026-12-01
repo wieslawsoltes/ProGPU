@@ -244,8 +244,6 @@ struct semantic_compiled_scene {
 // what was placed there: the compile and the translation.
 struct semantic_group_placement {
     std::uint64_t serial = 0U;
-    // What the group adds to the root pass over the page (`command_signature`).
-    std::uint64_t signature = 0U;
     float translation_x = 0.0F;
     float translation_y = 0.0F;
     std::uint32_t vertex_base = 0U;
@@ -291,7 +289,7 @@ struct semantic_group_own_handles {
 // are far apart (each holds its compiled scene): such a frame costs about one cache
 // miss per group for each cache line of a record it reads. The fields those visits
 // read therefore come first, on cache lines of their own (the record is aligned to
-// them), in the order the visits read them: 232 bytes, four lines, with the
+// them), in the order the visits read them: 224 bytes, four lines, with the
 // compiled scene read only for the groups a frame compiles (and the command lists
 // of its spans by `walk_page_draws`). A field read by those visits belongs here,
 // not after them.
@@ -328,10 +326,10 @@ struct alignas(64) semantic_group_compiled {
     std::uint32_t height = 0U;
     float dpi_scale = 0.0F;
     // Its place in the shared page of its tree (`update_group_page`, and
-    // `walk_page_draws` for its bases).
+    // `walk_group_draws` for its bases).
     semantic_group_placement placement;
     // The handles its last compile left in its compiled scene, which
-    // `walk_page_draws` replaces with the page's.
+    // `walk_group_draws` replaces with the page's.
     semantic_group_own_handles own;
     // The glyph atlas its glyph instances and commands name, when it draws glyph
     // runs: the epoch of the atlas cache whose tiles they sample and the atlas
