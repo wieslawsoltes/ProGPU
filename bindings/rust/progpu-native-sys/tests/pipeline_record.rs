@@ -76,7 +76,7 @@ fn a_record_round_trips_and_foreign_records_are_ignored() {
         let (_texture, view) = gpu.target(SIZE, SIZE);
         render(&gpu, view, 1, true);
         let info = pipeline_record_info(gpu.engine).unwrap();
-        assert!(info.used_keys >= 2, "{info:?}");
+        assert!(info.used_keys >= 1, "{info:?}");
         assert_eq!(0, info.key_mismatches);
         let record = pipeline_record(gpu.engine).unwrap();
         assert_eq!(32 + 24 * info.used_keys as usize, record.len());

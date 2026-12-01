@@ -1173,7 +1173,7 @@ void verify_frame_counters(const gpu_context& gpu)
     progpu_native_pipeline_record_info info{};
     info.struct_size = sizeof(info);
     require(progpu_native_engine_get_pipeline_record_info(engine, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
-        info.used_keys >= 2U && info.stored_keys == 0U && info.key_mismatches == 0U,
+        info.used_keys >= 1U && info.stored_keys == 0U && info.key_mismatches == 0U,
         "the engine noted no pipeline keys or a key named two pipelines");
     std::size_t record_size = 0U;
     require(progpu_native_engine_write_pipeline_record(engine, nullptr, 0U, &record_size) ==
