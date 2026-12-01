@@ -1310,6 +1310,11 @@ if(WIN32)
     progpu_native_enable_warnings(progpu_native_direct2d)
 endif()
 
+# The engine's worker threads (docs/native/retained-groups.md, step 18).
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+endif()
+
 if(NOT EMSCRIPTEN AND PROGPU_NATIVE_BUILD_WGPU_TARGET)
 add_library(progpu_native SHARED
     ${PROGPU_NATIVE_RENDERER_SOURCES})
@@ -1327,6 +1332,7 @@ target_link_libraries(progpu_native PRIVATE
     progpu_native_mil
     progpu_native_text
     progpu_native_geometry
+    Threads::Threads
     "${PROGPU_NATIVE_WEBGPU_LIBRARY}")
 progpu_native_enable_warnings(progpu_native)
 progpu_native_enable_sanitizers(progpu_native)
@@ -1365,7 +1371,8 @@ if(NOT EMSCRIPTEN AND PROGPU_NATIVE_DAWN_WEBGPU_INCLUDE_DIR)
     target_link_libraries(progpu_native_dawn PRIVATE
         progpu_native_mil
         progpu_native_text
-        progpu_native_geometry)
+        progpu_native_geometry
+        Threads::Threads)
     progpu_native_enable_warnings(progpu_native_dawn)
     progpu_native_enable_sanitizers(progpu_native_dawn)
     set_target_properties(progpu_native_dawn PROPERTIES

@@ -734,7 +734,15 @@ progpu_native_status progpu_native_engine_apply_group_delta(
     }
     try {
         auto& tree = engine->group_trees[header.scene_id];
-        const auto result = tree.apply(bytes);
+        // The fragments of a delta with many contents are checked and hashed on the
+        // engine's worker threads (step 18 of stage 2).
+        auto* pool = engine->group_worker_pool();
+        const auto result = pool == nullptr
+            ? tree.apply(bytes)
+            : tree.apply(
+                  bytes,
+                  [pool](std::size_t count, auto&& cost, auto&& job) { pool->run(count, cost, job); },
+                  progpu_native_engine::group_parallel_bytes);
         if (metrics != nullptr) {
             const std::uint32_t struct_size = metrics->struct_size;
             *metrics = {};

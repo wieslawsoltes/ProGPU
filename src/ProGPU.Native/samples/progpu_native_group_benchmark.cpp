@@ -7,11 +7,12 @@
 //                                                    busy for 6 ms after each round
 //   progpu_native_group_benchmark [frames] groups    only frames with one changed
 //                                                    group, for a profiler
-//   progpu_native_group_benchmark [frames] many [steady]
+//   progpu_native_group_benchmark [frames] many [steady] [threads]
 //                                                    frames where many groups change:
 //                                                    10, 50 and 100 % of each tree's
 //                                                    contents replaced, the submit
-//                                                    alone timed
+//                                                    alone timed; `threads` sets the
+//                                                    engine's compile threads
 //
 // The CPU lowers its clock while it waits for the GPU between frames, and the
 // shorter the group frames are, the lower it goes before the next frame: a change
@@ -189,6 +190,18 @@ std::vector<std::byte> fragment(float tint) {
 
 int main(int argc, char** argv) {
     const int frames = argc > 1 ? std::atoi(argv[1]) : 200;
+    // `many ... threads`: the compile threads of the engine, read when it is made.
+    if (argc > 2 && std::strcmp(argv[2], "many") == 0) {
+        for (int arg = 3; arg < argc; ++arg) {
+            if (std::atoi(argv[arg]) > 0) {
+#if defined(_WIN32)
+                _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", argv[arg]);
+#else
+                setenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS", argv[arg], 1);
+#endif
+            }
+        }
+    }
     WGPUInstance instance = wgpuCreateInstance(nullptr);
     WGPURequestAdapterOptions adapter_options{};
     WGPUAdapter adapter = nullptr;

@@ -217,11 +217,27 @@ struct apply_result final {
     std::uint64_t contents_unchanged = 0U;
 };
 
-// One record of a delta, read and checked for its own fields.
+// One record of a delta, read and checked for its own fields. A content record
+// also holds what the check of its fragment found and the fragment's hash.
 struct parsed_record final {
     std::uint32_t kind = 0U;
     progpu_native_scene_group_record record{};
     std::span<const std::byte> fragment;
+    std::uint32_t fragment_error = PROGPU_NATIVE_SCENE_VALIDATION_NONE;
+    std::uint64_t hash = 0U;
+};
+
+// Runs `job(begin, end)` over [0, count) on the calling thread. A tree applies a
+// delta's fragment checks with it unless it is given a runner that spreads them
+// over threads (the engine's worker pool): `runner(count, cost, job)` with
+// `cost(index)` the estimated cost of item `index`.
+struct serial_runner final {
+    template<class Cost, class Job>
+    void operator()(std::size_t count, Cost&&, Job&& job) const {
+        if (count != 0U) {
+            job(std::size_t{0U}, count);
+        }
+    }
 };
 
 class tree final {
@@ -259,9 +275,46 @@ public:
     // Checks the delta against the tree, then applies it. Nothing applies when
     // any record is refused.
     apply_result apply(std::span<const std::byte> delta) {
+        return apply(delta, serial_runner{}, 0U);
+    }
+
+    // The same, with the fragments of the content records checked and hashed by
+    // `runner` when they hold at least `parallel_bytes` (step 18 of stage 2 in
+    // docs/native/retained-groups.md). Each fragment is checked on its own; the
+    // record refused is the first in the delta's order, as without a runner.
+    template<class Runner>
+    apply_result apply(std::span<const std::byte> delta, Runner&& runner, std::uint64_t parallel_bytes) {
         apply_result result{};
         std::vector<parsed_record> records;
-        if (!parse(delta, records, result)) {
+        // The records whose fragments are checked before a refusal of `parse`
+        // stands: those before the refused one, and the refused one when its
+        // fragment comes before the check it failed.
+        std::size_t fragments_before = 0U;
+        const bool parsed = parse(delta, records, result, fragments_before);
+        const std::size_t checked = parsed ? records.size() : std::min(fragments_before, records.size());
+        std::uint64_t fragment_bytes = 0U;
+        for (std::size_t index = 0U; index < checked; ++index) {
+            fragment_bytes += records[index].fragment.size();
+        }
+        const auto check_fragments = [&](std::size_t begin, std::size_t end) noexcept {
+            for (std::size_t index = begin; index < end; ++index) {
+                check_fragment(records[index]);
+            }
+        };
+        if (fragment_bytes >= parallel_bytes && parallel_bytes != 0U) {
+            runner(checked, [&](std::size_t index) noexcept { return records[index].fragment.size() + 64U; },
+                check_fragments);
+        } else {
+            check_fragments(0U, checked);
+        }
+        for (std::size_t index = 0U; index < checked; ++index) {
+            if (records[index].fragment_error != PROGPU_NATIVE_SCENE_VALIDATION_NONE) {
+                fail(result, records[index].fragment_error, static_cast<std::uint32_t>(index));
+                result.status = PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+                return result;
+            }
+        }
+        if (!parsed) {
             result.status = PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
             return result;
         }
@@ -305,7 +358,39 @@ private:
         return false;
     }
 
-    static bool parse(std::span<const std::byte> delta, std::vector<parsed_record>& records, apply_result& result) {
+    // Checks a content record's fragment and hashes it. Reads only the record, so
+    // the records of a delta are checked on any threads.
+    static void check_fragment(parsed_record& parsed) noexcept {
+        if (parsed.kind != PROGPU_NATIVE_SCENE_COMMAND_GROUP_CONTENT) {
+            return;
+        }
+        if (!parsed.fragment.empty()) {
+            bool valid = false;
+            try {
+                valid = scene::validate(parsed.fragment.data(), parsed.fragment.size()).status ==
+                    PROGPU_NATIVE_STATUS_SUCCESS;
+            } catch (...) {
+                valid = false;
+            }
+            if (!valid) {
+                parsed.fragment_error = PROGPU_NATIVE_SCENE_VALIDATION_RANGE;
+                return;
+            }
+            if (!fragment_supported(parsed.fragment)) {
+                parsed.fragment_error = PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED;
+                return;
+            }
+        }
+        parsed.hash = content_hash(parsed.fragment);
+    }
+
+    // Reads the records and checks their own fields, but for the fragments of
+    // content records (`check_fragment`). On a refusal, `fragments_before` is the
+    // number of records whose fragments a check of the records one after the
+    // other would have looked at before it.
+    static bool parse(std::span<const std::byte> delta, std::vector<parsed_record>& records, apply_result& result,
+        std::size_t& fragments_before) {
+        fragments_before = 0U;
         progpu_native_scene_header header{};
         if (delta.size() < sizeof(header)) {
             return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_HEADER, 0U);
@@ -330,6 +415,7 @@ private:
         }
         records.reserve(header.command_count);
         for (std::uint32_t index = 0U; index < header.command_count; ++index) {
+            fragments_before = index;
             progpu_native_scene_command command{};
             std::memcpy(&command,
                 delta.data() + header.command_offset + static_cast<std::size_t>(index) * sizeof(command),
@@ -353,14 +439,10 @@ private:
                     return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
                 }
                 parsed.fragment = delta.subspan(parsed.record.fragment_offset, parsed.record.fragment_size);
-                if (!parsed.fragment.empty() &&
-                    scene::validate(parsed.fragment.data(), parsed.fragment.size()).status !=
-                        PROGPU_NATIVE_STATUS_SUCCESS) {
-                    return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
-                }
-                if (!parsed.fragment.empty() && !fragment_supported(parsed.fragment)) {
-                    return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED, index);
-                }
+                // Its fragment is checked before the checks that follow: kept
+                // with the records, it is looked at should one of them fail.
+                records.push_back(parsed);
+                fragments_before = index + 1U;
             } else if (parsed.record.fragment_offset != 0U || parsed.record.fragment_size != 0U) {
                 return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
             }
@@ -379,7 +461,9 @@ private:
                 !axis_aligned(parsed.record.properties.transform)) {
                 return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED, index);
             }
-            records.push_back(parsed);
+            if (parsed.kind != PROGPU_NATIVE_SCENE_COMMAND_GROUP_CONTENT) {
+                records.push_back(parsed);
+            }
         }
         return true;
     }
@@ -516,7 +600,7 @@ private:
                 break;
             case PROGPU_NATIVE_SCENE_COMMAND_GROUP_CONTENT: {
                 auto& value = groups_.at(id);
-                const auto hash = content_hash(parsed.fragment);
+                const auto hash = parsed.hash;
                 if (hash == value.content_hash && value.content.size() == parsed.fragment.size() &&
                     std::equal(value.content.begin(), value.content.end(), parsed.fragment.begin())) {
                     ++result.contents_unchanged;

@@ -2172,6 +2172,253 @@ void verify_group_pixels(const gpu_context& gpu)
     progpu_native_engine_destroy(engine);
 }
 
+// The streams of a frame's changed groups and the checks of a delta's fragments
+// are made on worker threads when there are enough of them (step 18 of stage 2
+// in docs/native/retained-groups.md). An engine with one thread and one with four
+// draw the same deltas: their pixels and what they report must be the same.
+void verify_group_compile_threads(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    namespace groups = progpu::native::groups;
+    constexpr std::uint32_t extent = 160U;
+    constexpr std::uint32_t count = 192U;
+    const auto identity = semantic_scene_builder::identity_transform();
+    // Analytic shapes, a glyph run of carried outlines and path fills: the families
+    // a group compiled on its own draws.
+    const auto analytic = [&](float tint) {
+        semantic_scene_builder builder(0x9481U, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({tint, 0.4F, 0.7F, 1.0F}, 1.0F, brush), "thread test brush");
+        for (std::uint32_t index = 0U; index < 6U; ++index) {
+            progpu_native_analytic_primitive shape{};
+            shape.kind = (index % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE
+                                            : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+            shape.x = static_cast<float>(index) * 1.5F;
+            shape.width = shape.height = 2.5F + tint;
+            shape.corner_radius = 1.0F;
+            shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            shape.transform = identity;
+            require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {shape.x, 0.0F, shape.width, shape.height}),
+                "thread test shape");
+        }
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "thread test analytic fragment");
+        return bytes;
+    };
+    const auto glyphs = [&](float tint) {
+        semantic_scene_builder builder(0x9482U, 1U);
+        std::vector<progpu_native_path_segment> segments;
+        std::vector<progpu_native_scene_glyph_outline> outlines;
+        for (std::uint32_t outline = 0U; outline < 3U; ++outline) {
+            const float notch = 1.0F + static_cast<float>(outline) + tint;
+            const std::array<progpu_native_point, 5U> points{
+                {{0.0F, 0.0F}, {6.0F, 0.0F}, {6.0F, 6.0F}, {notch, 3.0F}, {0.0F, 6.0F}}};
+            outlines.push_back({static_cast<std::uint32_t>(segments.size()), 5U, 0.0F, 0.0F, 6.0F, 6.0F, 0.25F, 0.0F});
+            for (std::size_t point = 0U; point < points.size(); ++point) {
+                segments.push_back({points[point], points[(point + 1U) % points.size()], {}, {},
+                    PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+            }
+        }
+        std::uint32_t outline_resource = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_glyph_outlines(outlines, segments, outline_resource), "thread test outlines");
+        progpu_native_scene_text_style style{};
+        style.color = {tint, 0.9F, 0.9F, 1.0F};
+        std::uint32_t style_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_text_style(style, style_index), "thread test style");
+        std::vector<progpu_native_positioned_glyph> run;
+        for (std::uint32_t glyph = 0U; glyph < 3U; ++glyph) {
+            run.push_back({glyph, 0U, {static_cast<float>(glyph) * 3.0F, 6.0F}, {1.0F, 0.0F}, {0.0F, 1.0F},
+                {1.0F, 1.0F, 1.0F, 1.0F}, 1.0F, 0.0F, 0.0F, 0.0F});
+        }
+        require(builder.draw_glyph_run(outline_resource, run, {0.0F, 0.0F, 10.0F, 6.0F}, PROGPU_NATIVE_SCENE_NO_INDEX,
+                    style_index),
+            "thread test glyph run");
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "thread test glyph fragment");
+        return bytes;
+    };
+    const auto paths = [&](float tint) {
+        semantic_scene_builder builder(0x9483U, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({tint, 0.8F, 0.4F, 1.0F}, 1.0F, brush), "thread test path brush");
+        std::vector<progpu_native_path_segment> segments;
+        std::vector<progpu_native_scene_path_fill> fills;
+        for (std::uint32_t star = 0U; star < 2U; ++star) {
+            const float cx = 2.5F + static_cast<float>(star) * 4.5F;
+            const auto first = static_cast<std::uint64_t>(segments.size());
+            std::array<progpu_native_point, 10U> corners{};
+            for (std::uint32_t corner = 0U; corner < corners.size(); ++corner) {
+                const float angle = 3.14159265F * static_cast<float>(corner) / 5.0F;
+                const float radius = (corner % 2U) == 0U ? 2.2F + tint * 0.3F : 1.0F;
+                corners[corner] = {cx + radius * std::sin(angle), 3.0F - radius * std::cos(angle)};
+            }
+            for (std::size_t corner = 0U; corner < corners.size(); ++corner) {
+                segments.push_back({corners[corner], corners[(corner + 1U) % corners.size()], {}, {},
+                    PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+            }
+            fills.push_back({first, segments.size() - first, 0U, 0U, cx - 2.5F, 0.5F, cx + 2.5F, 5.5F,
+                {1.0F, 1.0F, 1.0F, 1.0F}, identity, PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U});
+        }
+        const std::array<std::uint32_t, 2U> brushes{brush, brush};
+        require(builder.draw_paths(fills, segments, brushes, {0.0F, 0.0F, 10.0F, 6.0F}), "thread test paths");
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "thread test path fragment");
+        return bytes;
+    };
+    const std::array<std::array<std::vector<std::byte>, 2U>, 3U> contents{{
+        {analytic(0.3F), analytic(0.8F)},
+        {glyphs(0.3F), glyphs(0.8F)},
+        {paths(0.3F), paths(0.8F)},
+    }};
+    const auto place = [](std::uint64_t id, float shift) {
+        auto properties = groups::default_properties();
+        properties.transform = {1.0F, 0.0F, 0.0F, 1.0F, static_cast<float>(((id - 1U) % 16U) * 10U) + shift,
+            static_cast<float>(((id - 1U) / 16U) * 13U)};
+        return properties;
+    };
+    const auto family = [](std::uint64_t id) { return static_cast<std::size_t>(id % 3U); };
+    // The deltas: the tree; half and then all of the contents replaced; every group
+    // moved by a fraction of a pixel (the path groups are compiled again); groups
+    // removed and added with contents replaced (a change of the structure); a frame
+    // with no delta; and a delta refused for a fragment in its middle.
+    constexpr std::uint64_t scene = 0x9484U;
+    std::vector<std::vector<std::byte>> deltas;
+    {
+        groups::delta_writer delta;
+        for (std::uint64_t id = 1U; id <= count; ++id) {
+            delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id, 0.0F));
+            delta.content(id, contents[family(id)][0]);
+        }
+        deltas.push_back(delta.build(scene, 1U));
+    }
+    for (std::uint64_t stride = 2U; stride >= 1U; --stride) {
+        groups::delta_writer delta;
+        for (std::uint64_t id = 1U; id <= count; id += stride) {
+            delta.content(id, contents[family(id)][stride == 2U ? 1U : (id % 2U)]);
+        }
+        deltas.push_back(delta.build(scene, deltas.size() + 1U));
+    }
+    {
+        groups::delta_writer delta;
+        for (std::uint64_t id = 1U; id <= count; ++id) {
+            auto moved = place(id, 0.375F);
+            moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+            delta.properties(id, moved);
+        }
+        deltas.push_back(delta.build(scene, deltas.size() + 1U));
+    }
+    {
+        groups::delta_writer delta;
+        for (std::uint64_t id = 1U; id <= 8U; ++id) {
+            delta.remove(id);
+        }
+        for (std::uint64_t id = count + 1U; id <= count + 8U; ++id) {
+            delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id - count, 0.0F));
+            delta.content(id, contents[family(id)][1]);
+        }
+        for (std::uint64_t id = 9U; id <= count; ++id) {
+            delta.content(id, contents[family(id)][(id + 1U) % 2U]);
+        }
+        deltas.push_back(delta.build(scene, deltas.size() + 1U));
+    }
+    deltas.push_back(groups::delta_writer{}.build(scene, deltas.size()));
+    const std::size_t refused_index = deltas.size();
+    {
+        groups::delta_writer delta;
+        auto broken = contents[0][0];
+        broken[8] = std::byte{0xFFU};
+        for (std::uint64_t id = 9U; id <= count; ++id) {
+            delta.content(id, id == count / 2U || id == count - 3U ? broken : contents[family(id)][id % 2U]);
+        }
+        deltas.push_back(delta.build(scene, deltas.size() + 1U));
+    }
+
+    WGPUTextureDescriptor descriptor{};
+    descriptor.label = "ProGPU group thread target";
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {extent, extent, 1U};
+    descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    descriptor.mipLevelCount = 1U;
+    descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    require(texture != nullptr && view != nullptr, "group thread target");
+    progpu_native_scene_frame frame{};
+    frame.struct_size = sizeof(frame);
+    frame.width = frame.height = extent;
+    frame.dpi_scale = 1.0F;
+    frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+    frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+    // The engine reads its number of threads when it is made.
+    const auto engine_with_threads = [&](const char* threads) {
+#if defined(_WIN32)
+        _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", threads);
+#else
+        setenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS", threads, 1);
+#endif
+        progpu_native_engine* value = create_engine(gpu);
+#if defined(_WIN32)
+        _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", "");
+#else
+        unsetenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS");
+#endif
+        return value;
+    };
+    struct frame_result final {
+        progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
+        std::vector<std::uint8_t> pixels;
+        progpu_native_scene_frame_metrics metrics{};
+        progpu_native_group_delta_metrics delta{};
+    };
+    const auto draw_all = [&](const char* threads) {
+        progpu_native_engine* engine = engine_with_threads(threads);
+        std::vector<frame_result> results;
+        for (std::size_t index = 0U; index < deltas.size(); ++index) {
+            frame_result result{};
+            result.metrics.struct_size = sizeof(result.metrics);
+            result.status = progpu_native_engine_submit_scene_stream(engine, &frame, deltas[index].data(),
+                deltas[index].size(), nullptr, &result.metrics);
+            if (index == refused_index) {
+                // The same delta, applied alone, names the record it refused.
+                result.delta.struct_size = sizeof(result.delta);
+                (void)progpu_native_engine_apply_group_delta(engine, deltas[index].data(), deltas[index].size(),
+                    &result.delta);
+            } else {
+                result.pixels = read_target(gpu, texture, extent);
+            }
+            results.push_back(std::move(result));
+        }
+        progpu_native_engine_destroy(engine);
+        return results;
+    };
+    const auto one = draw_all("1");
+    const auto four = draw_all("4");
+    for (std::size_t index = 0U; index < deltas.size(); ++index) {
+        const bool refused = index == refused_index;
+        require(one[index].status == (refused ? PROGPU_NATIVE_STATUS_INVALID_ARGUMENT : PROGPU_NATIVE_STATUS_SUCCESS) &&
+                four[index].status == one[index].status,
+            "a delta drawn with one and with four threads did not succeed or fail alike");
+        require(one[index].pixels == four[index].pixels,
+            "the groups drawn with four threads drew other pixels than with one");
+        require(one[index].metrics.draw_call_count == four[index].metrics.draw_call_count &&
+                one[index].metrics.command_count == four[index].metrics.command_count &&
+                one[index].metrics.vertex_upload_bytes == four[index].metrics.vertex_upload_bytes &&
+                one[index].metrics.index_upload_bytes == four[index].metrics.index_upload_bytes,
+            "the groups drawn with four threads drew or wrote otherwise than with one");
+    }
+    // The first fragment refused in the delta's order: the record of group
+    // `count / 2`, the 88th of the records (groups 9 on).
+    require(one[refused_index].delta.error_record == count / 2U - 9U &&
+            one[refused_index].delta.validation_error == PROGPU_NATIVE_SCENE_VALIDATION_RANGE &&
+            four[refused_index].delta.error_record == one[refused_index].delta.error_record &&
+            four[refused_index].delta.validation_error == one[refused_index].delta.validation_error,
+        "a delta with refused fragments did not name its first refused record with four threads");
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+}
+
 void verify_incremental_picture_backing(const gpu_context& gpu, progpu_native_engine* engine)
 {
     using progpu::native::semantic_scene_builder;
@@ -3449,6 +3696,7 @@ int main(int argc, char** argv)
     // expensive cold D3D12 shader compilation, not rendering validation.
     verify_scene_stream_submit(gpu);
     verify_group_pixels(gpu);
+    verify_group_compile_threads(gpu);
     progpu_native_engine* engine = create_engine(gpu);
     if (clear_software || (argc == 2 && std::strcmp(argv[1], "--target-clear-only") == 0)) {
         // Diagnostic entry only. The default corpus still executes every

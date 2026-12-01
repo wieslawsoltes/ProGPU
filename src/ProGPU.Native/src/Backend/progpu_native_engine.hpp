@@ -24,11 +24,13 @@
 #include "progpu_native_submission_resources.hpp"
 #include "progpu_native_webgpu_resources.hpp"
 #include "progpu_native_memory_inventory.hpp"
+#include "progpu_native_worker_pool.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -284,6 +286,29 @@ struct semantic_group_own_handles {
     WGPUBuffer path_index_buffer = nullptr;
 };
 
+// The part of a group's compile that reads only the group, made ahead of the walk
+// on worker threads when a frame compiles many groups (step 18 of stage 2): the
+// stream of its content with a transform composed into it, its validation and its
+// hashes. A compile of the group with the same content, transform, scene,
+// generation and resource scope takes it instead of making it again; no compile
+// of the group can come between, so its resource identities are those it was
+// made from. The stream and identities are exchanged with the group's: the
+// identities' memory is kept for the next time, the replaced stream is released.
+struct semantic_group_prepared {
+    bool ready = false;
+    std::uint64_t content_hash = 0U;
+    progpu_native_affine_2d transform{};
+    std::uint64_t scene_id = 0U;
+    std::uint64_t generation = 0U;
+    std::uint64_t resource_scope = 0U;
+    std::vector<std::byte> stream;
+    std::vector<progpu::native::groups::resource_identity> identities;
+    progpu_native_scene_header header{};
+    progpu_native_scene_metrics metrics{};
+    std::uint64_t hash = 0U;
+    progpu::native::semantic::semantic_content_hashes hashes{};
+};
+
 // A retained group compiled on its own (stage 2 of #470): the stream of its content
 // with its full transform, what render_scene reads of that stream, and the compiled
 // scene it compiles into. The engine keeps one per group with content, by scene id
@@ -355,6 +380,8 @@ struct alignas(64) semantic_group_compiled {
     progpu_native_scene_metrics metrics{};
     // A resource keeps its generation while its content does not change.
     std::vector<progpu::native::groups::resource_identity> identities;
+    // Its stream made ahead of the walk, when a frame compiles many groups.
+    semantic_group_prepared prepared;
 };
 
 // Commands of the root pass over the shared page under one scissor: words of the
@@ -3033,4 +3060,46 @@ struct progpu_native_engine {
     bool semantic_compile_only = false;
     // The tiles of the path atlas the scene path keeps across compiles.
     progpu::native::path_atlas_cache path_atlas_cache;
+    // The threads that make the streams of a frame's groups ahead of its walk
+    // (step 18 of stage 2), the caller included, and the groups of the frame
+    // to make them for. The pool starts its workers the first time a frame
+    // has enough of them, and joins them when the engine goes.
+    // PROGPU_NATIVE_GROUP_COMPILE_THREADS, read when an engine is made, sets their
+    // number (1: the engine's thread alone); without it the engine takes its
+    // performance cores, at most four.
+    static std::uint32_t configured_group_compile_threads() noexcept {
+        if (const char* value = std::getenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS"); value != nullptr) {
+            char* end = nullptr;
+            const unsigned long threads = std::strtoul(value, &end, 10);
+            if (end != value && *end == '\0' && threads >= 1UL && threads <= 64UL) {
+                return static_cast<std::uint32_t>(threads);
+            }
+        }
+        return progpu::native::worker_pool::default_threads(4U);
+    }
+    std::uint32_t group_compile_threads = configured_group_compile_threads();
+    std::unique_ptr<progpu::native::worker_pool> group_workers;
+    // The bytes of group content from which a frame's work on the groups goes to
+    // the worker threads: below them it stays on the engine's thread, so that a
+    // frame with a few changed groups wakes no thread (about 50 analytic groups
+    // of the group benchmark).
+    static constexpr std::uint64_t group_parallel_bytes = 32U * 1024U;
+    // The pool, made the first time it is asked for; null with one thread, or
+    // when it cannot be made (the engine's thread then does the work).
+    progpu::native::worker_pool* group_worker_pool() noexcept {
+        if (group_workers == nullptr && group_compile_threads > 1U) {
+            try {
+                group_workers = std::make_unique<progpu::native::worker_pool>(group_compile_threads);
+            } catch (...) {
+                group_compile_threads = 1U;
+            }
+        }
+        return group_workers.get();
+    }
+    struct group_prepare_item {
+        semantic_group_compiled* record = nullptr;
+        const progpu::native::groups::group* value = nullptr;
+        progpu_native_affine_2d transform{};
+    };
+    std::vector<group_prepare_item> group_prepare_items;
 };

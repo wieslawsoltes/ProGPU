@@ -95,6 +95,53 @@ bool write_transform_slot(progpu_native_engine& engine, semantic_compiled_scene&
     return true;
 }
 
+// Makes the part of a group's compile that reads only the group (step 18): the
+// stream of its content with `transform` composed into it, from `identities`,
+// its validation and its hashes. Reads nothing of the engine, so it runs on any
+// thread. False when it could not be made; the compile then makes it again on
+// the engine's thread and reports why.
+bool prepare_group(const progpu::native::groups::group& value, const progpu_native_affine_2d& transform,
+    std::uint64_t scene_id, std::uint64_t generation, std::uint64_t resource_scope,
+    const std::vector<progpu::native::groups::resource_identity>& identities,
+    semantic_group_prepared& prepared) noexcept {
+    prepared.ready = false;
+    try {
+        prepared.identities = identities;
+        prepared.stream = progpu::native::groups::group_stream(value, transform, scene_id, generation,
+            prepared.identities);
+        const auto validation = progpu::native::scene::validate(prepared.stream.data(), prepared.stream.size());
+        if (validation.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return false;
+        }
+        prepared.header = validation.header;
+        prepared.metrics = {};
+        prepared.metrics.struct_size = sizeof(progpu_native_scene_metrics);
+        progpu::native::scene::write_metrics(validation, &prepared.metrics);
+        prepared.hash = append_content_hash64(14695981039346656037ULL, prepared.stream.data(), prepared.stream.size());
+        prepared.hashes = progpu::native::semantic::compute_content_hashes(
+            prepared.stream.data(), prepared.header, resource_scope);
+    } catch (...) {
+        return false;
+    }
+    prepared.content_hash = value.content_hash;
+    prepared.transform = transform;
+    prepared.scene_id = scene_id;
+    prepared.generation = generation;
+    prepared.resource_scope = resource_scope;
+    prepared.ready = true;
+    return true;
+}
+
+// Whether a group's prepared stream is the one its compile with these inputs
+// makes. The transform is compared bit for bit, as the stream holds its bits.
+bool prepared_for(const semantic_group_prepared& prepared, const progpu::native::groups::group& value,
+    const progpu_native_affine_2d& transform, std::uint64_t scene_id, std::uint64_t generation,
+    std::uint64_t resource_scope) noexcept {
+    return prepared.ready && prepared.content_hash == value.content_hash && prepared.scene_id == scene_id &&
+        prepared.generation == generation && prepared.resource_scope == resource_scope &&
+        std::memcmp(&prepared.transform, &transform, sizeof(transform)) == 0;
+}
+
 } // namespace
 
 progpu_native_status compile_group(
@@ -109,29 +156,46 @@ progpu_native_status compile_group(
     float translation_y,
     semantic_group_compiled& group,
     progpu_native_scene_frame_metrics* metrics) {
-    try {
-        group.stream = progpu::native::groups::group_stream(value, transform, scene_id, generation, group.identities);
-    } catch (const std::bad_alloc&) {
-        group.content_hash = 0U;
-        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The stream of a group could not be written.");
-    }
-    const auto validation = progpu::native::scene::validate(group.stream.data(), group.stream.size());
-    if (validation.status != PROGPU_NATIVE_STATUS_SUCCESS) {
-        group.content_hash = 0U;
-        return engine->fail(validation.status, "The stream of a group failed validation.");
-    }
-    group.generation = generation;
-    group.header = validation.header;
-    group.metrics = {};
-    group.metrics.struct_size = sizeof(progpu_native_scene_metrics);
-    progpu::native::scene::write_metrics(validation, &group.metrics);
-    group.hash = append_content_hash64(14695981039346656037ULL, group.stream.data(), group.stream.size());
-    try {
-        group.scene.hashes = progpu::native::semantic::compute_content_hashes(
-            group.stream.data(), group.header, engine->semantic_resource_scope);
-    } catch (const std::bad_alloc&) {
-        group.content_hash = 0U;
-        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The hashes of a group could not be computed.");
+    auto& prepared = group.prepared;
+    if (prepared_for(prepared, value, transform, scene_id, generation, engine->semantic_resource_scope)) {
+        // Made ahead of the walk (step 18), from the identities the group still has.
+        std::swap(group.stream, prepared.stream);
+        std::swap(group.identities, prepared.identities);
+        group.generation = generation;
+        group.header = prepared.header;
+        group.metrics = prepared.metrics;
+        group.hash = prepared.hash;
+        group.scene.hashes = prepared.hashes;
+        prepared.ready = false;
+        // The stream it replaced is not kept: the next one is written anew.
+        std::vector<std::byte>().swap(prepared.stream);
+    } else {
+        prepared.ready = false;
+        try {
+            group.stream =
+                progpu::native::groups::group_stream(value, transform, scene_id, generation, group.identities);
+        } catch (const std::bad_alloc&) {
+            group.content_hash = 0U;
+            return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The stream of a group could not be written.");
+        }
+        const auto validation = progpu::native::scene::validate(group.stream.data(), group.stream.size());
+        if (validation.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            group.content_hash = 0U;
+            return engine->fail(validation.status, "The stream of a group failed validation.");
+        }
+        group.generation = generation;
+        group.header = validation.header;
+        group.metrics = {};
+        group.metrics.struct_size = sizeof(progpu_native_scene_metrics);
+        progpu::native::scene::write_metrics(validation, &group.metrics);
+        group.hash = append_content_hash64(14695981039346656037ULL, group.stream.data(), group.stream.size());
+        try {
+            group.scene.hashes = progpu::native::semantic::compute_content_hashes(
+                group.stream.data(), group.header, engine->semantic_resource_scope);
+        } catch (const std::bad_alloc&) {
+            group.content_hash = 0U;
+            return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The hashes of a group could not be computed.");
+        }
     }
     group.scene.group_plan_applied = 0U;
     group.scene.late_translation = late;
@@ -234,8 +298,10 @@ bool same_transform(const progpu_native_affine_2d& a, const progpu_native_affine
 // Whether every group of the tree can be drawn from a compiled scene of its own.
 // Keeps a record for each group with content, and releases the records of the
 // groups no longer in the tree. May throw std::bad_alloc.
+// `changed_bytes` adds up the contents of the groups whose content is not the one
+// they were last compiled with: the work the walk has ahead (step 18).
 bool check_tree(progpu_native_engine& engine, const progpu::native::groups::tree& tree,
-    semantic_group_tree_compiled& compiled, std::uint64_t clock) {
+    semantic_group_tree_compiled& compiled, std::uint64_t clock, std::uint64_t& changed_bytes) {
     namespace groups = progpu::native::groups;
     bool alone = true;
     std::vector<std::uint64_t> pending{groups::root_id};
@@ -258,6 +324,9 @@ bool check_tree(progpu_native_engine& engine, const progpu::native::groups::tree
                 record.alone_hash = value->content_hash;
             }
             alone = alone && record.alone;
+            if (record.content_hash != value->content_hash) {
+                changed_bytes += value->content.size();
+            }
         }
         pending.insert(pending.end(), value->children.begin(), value->children.end());
     }
@@ -1763,6 +1832,38 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     return true;
 }
 
+namespace {
+
+// Makes the streams of `engine.group_prepare_items` on the worker threads: each
+// item's group, with the transform its compile in the walk composes. The walk
+// then takes each one in its own order (`compile_group`), so the compiles are
+// those of a walk on one thread. Nothing is made when the pool cannot be had.
+void prepare_ahead(progpu_native_engine& engine, std::uint64_t scene_id, std::uint64_t generation) noexcept {
+    auto& items = engine.group_prepare_items;
+    auto* pool = engine.group_worker_pool();
+    try {
+        if (pool == nullptr) {
+            items.clear();
+            return;
+        }
+        const std::uint64_t scope = engine.semantic_resource_scope;
+        pool->run(
+            items.size(),
+            [&](std::size_t index) noexcept { return items[index].value->content.size() + 64U; },
+            [&](std::size_t begin, std::size_t end) noexcept {
+                for (std::size_t index = begin; index < end; ++index) {
+                    const auto& item = items[index];
+                    prepare_group(*item.value, item.transform, scene_id, generation, scope, item.record->identities,
+                        item.record->prepared);
+                }
+            });
+    } catch (...) {
+    }
+    items.clear();
+}
+
+} // namespace
+
 progpu_native_status render_group_tree(
     progpu_native_engine* engine,
     const progpu_native_scene_frame& frame,
@@ -1835,8 +1936,9 @@ progpu_native_status render_group_tree(
         if (named) {
             compiled.current = false;
         }
+        std::uint64_t changed_bytes = 0U;
         if ((changed && !named) || !compiled.checked) {
-            compiled.alone = check_tree(*engine, tree, compiled, ++engine->group_frame_clock);
+            compiled.alone = check_tree(*engine, tree, compiled, ++engine->group_frame_clock, changed_bytes);
             compiled.checked = true;
             compiled.current = false;
             if (!compiled.alone) {
@@ -1934,6 +2036,30 @@ progpu_native_status render_group_tree(
             }
             return PROGPU_NATIVE_STATUS_SUCCESS;
         };
+        // The groups the walk will compile, with the transform it composes for
+        // each, for `prepare_ahead` (step 18): those whose content, transform or
+        // target changed. A group a compile of the walk sends back to its atlas
+        // is not foreseen; its stream is made in the walk.
+        auto& ahead = engine->group_prepare_items;
+        std::uint64_t ahead_bytes = 0U;
+        const bool parallel = engine->group_compile_threads > 1U;
+        const auto plan_group = [&](const groups::group& value, const progpu_native_affine_2d& transform,
+                                    semantic_group_compiled& record) {
+            const auto composed = record.late
+                ? progpu_native_affine_2d{transform.m11, transform.m12, transform.m21, transform.m22, 0.0F, 0.0F}
+                : transform;
+            if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
+                record.width != frame.width || record.height != frame.height || record.dpi_scale != frame.dpi_scale) {
+                try {
+                    ahead.push_back({&record, &value, composed});
+                    ahead_bytes += value.content.size();
+                } catch (const std::bad_alloc&) {
+                    // Without memory for the plan, the walk makes every stream.
+                    ahead.clear();
+                    ahead_bytes = 0U;
+                }
+            }
+        };
         // The walk of the groups a delta names (`named`): each group whose content
         // changed, and each subtree whose transform changed, once. The order of the
         // groups and their places in it are those of the last whole walk. A compile
@@ -1963,8 +2089,9 @@ progpu_native_status render_group_tree(
             std::vector<std::uint64_t> chain;
             bool whole_tree = false;
             // Visits a group, and its subtree when `subtree`, unless an ancestor's
-            // transform changed: the walk of that subtree visits it.
-            const auto visit_named = [&](std::uint64_t id, bool subtree) -> progpu_native_status {
+            // transform changed: the walk of that subtree visits it. `planning`
+            // only notes the groups the walk will compile (`plan_group`).
+            const auto visit_named = [&](std::uint64_t id, bool subtree, bool planning) -> progpu_native_status {
                 chain.clear();
                 const auto* value = tree.find(id);
                 if (value == nullptr) {
@@ -2005,14 +2132,18 @@ progpu_native_status render_group_tree(
                             return PROGPU_NATIVE_STATUS_SUCCESS;
                         }
                         auto& record = found_record->second;
-                        const auto status = visit_group(group, transform, record, atlases_current);
-                        if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                            return status;
+                        if (planning) {
+                            plan_group(group, transform, record);
+                        } else {
+                            const auto status = visit_group(group, transform, record, atlases_current);
+                            if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                return status;
+                            }
+                            uses_glyph_atlas = uses_glyph_atlas || record.uses_glyph_atlas;
+                            uses_path_atlas = uses_path_atlas || record.uses_path_atlas;
+                            compiled.order_serials[record.order_index] = record.compile_serial;
+                            visited.push_back(record.order_index);
                         }
-                        uses_glyph_atlas = uses_glyph_atlas || record.uses_glyph_atlas;
-                        uses_path_atlas = uses_path_atlas || record.uses_path_atlas;
-                        compiled.order_serials[record.order_index] = record.compile_serial;
-                        visited.push_back(record.order_index);
                     }
                     if (subtree) {
                         for (auto child = group.children.rbegin(); child != group.children.rend(); ++child) {
@@ -2022,19 +2153,33 @@ progpu_native_status render_group_tree(
                 }
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             };
-            for (std::size_t index = 0U; !whole_tree && index < moved.size(); ++index) {
-                const auto status = visit_named(moved[index], true);
-                if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                    return status;
+            // The named groups, first planned when there are enough of them for
+            // the worker threads, then walked.
+            const bool plan = parallel && moved.size() + replaced.size() >= 2U;
+            for (std::uint32_t pass = plan ? 0U : 1U; pass < 2U; ++pass) {
+                const bool planning = pass == 0U;
+                for (std::size_t index = 0U; !whole_tree && index < moved.size(); ++index) {
+                    const auto status = visit_named(moved[index], true, planning);
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
+                    }
                 }
-            }
-            for (std::size_t index = 0U; !whole_tree && index < replaced.size(); ++index) {
-                if (std::binary_search(moved.begin(), moved.end(), replaced[index])) {
-                    continue;
+                for (std::size_t index = 0U; !whole_tree && index < replaced.size(); ++index) {
+                    if (std::binary_search(moved.begin(), moved.end(), replaced[index])) {
+                        continue;
+                    }
+                    const auto status = visit_named(replaced[index], false, planning);
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
+                    }
                 }
-                const auto status = visit_named(replaced[index], false);
-                if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                    return status;
+                if (planning) {
+                    if (!whole_tree && ahead_bytes >= progpu_native_engine::group_parallel_bytes) {
+                        prepare_ahead(*engine, scene_id, generation);
+                    }
+                    ahead.clear();
+                    ahead_bytes = 0U;
+                    whole_tree = false;
                 }
             }
             if (!whole_tree && engine->glyph_atlas_cache.epoch() == epoch_before &&
@@ -2062,6 +2207,36 @@ progpu_native_status render_group_tree(
             (compiled.uses_path_atlas && (compiled.path_atlas_epoch != engine->path_atlas_cache.epoch() ||
                 compiled.path_atlas_bind_group != engine->path_atlas_bind_group)));
         if (whole) {
+          // A walk that compiles groups of enough content plans them first, for
+          // the worker threads: every group, when the target changed, else those
+          // whose content `check_tree` found changed.
+          if (parallel &&
+              (changed_bytes >= progpu_native_engine::group_parallel_bytes || compiled.width != frame.width ||
+                  compiled.height != frame.height || compiled.dpi_scale != frame.dpi_scale)) {
+            struct planned_group final {
+                std::uint64_t id;
+                progpu_native_affine_2d transform;
+            };
+            std::vector<planned_group> pending{{groups::root_id, {1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F}}};
+            while (!pending.empty()) {
+                const auto next = pending.back();
+                pending.pop_back();
+                const auto& value = *tree.find(next.id);
+                const auto transform = next.id == groups::root_id
+                    ? next.transform
+                    : groups::flatten_detail::compose(value.properties.transform, next.transform);
+                if (!value.content.empty()) {
+                    plan_group(value, transform, compiled.groups.at(next.id));
+                }
+                for (auto child = value.children.rbegin(); child != value.children.rend(); ++child) {
+                    pending.push_back({*child, transform});
+                }
+            }
+            if (ahead_bytes >= progpu_native_engine::group_parallel_bytes) {
+                prepare_ahead(*engine, scene_id, generation);
+            }
+            ahead.clear();
+          }
           // A compile that starts a new epoch of the glyph or path atlas (it was
           // full) or replaces its texture leaves the groups compiled before it in
           // the frame that use it naming the old one: a second walk compiles them
