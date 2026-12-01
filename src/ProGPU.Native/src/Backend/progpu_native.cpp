@@ -118,9 +118,13 @@ progpu_native_status create_engine(
                     shared_vector_pipeline->analytic_atlas_layout;
             }
         }
-        if (!(shared_vector_pipeline != nullptr
-                ? create_frame_uniform_binding(*result)
-                : create_pipeline(*result)) ||
+        // What creation makes is eager; the census tells it from first use.
+        result->frame_counters.creating_engine = shared_vector_pipeline == nullptr;
+        const bool created = shared_vector_pipeline != nullptr
+            ? create_frame_uniform_binding(*result)
+            : create_pipeline(*result);
+        result->frame_counters.creating_engine = false;
+        if (!created ||
             !result->ensure_vertex_buffer(initial_vertex_buffer_size)) {
             result->last_error =
                 "The shared vector shader or native WebGPU pipeline could not be created.";

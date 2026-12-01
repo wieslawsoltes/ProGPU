@@ -2,6 +2,7 @@
 
 #include "progpu_native_webgpu_synchronization.hpp"
 #include "progpu_native_frame_counters.hpp"
+#include "progpu_native_pipeline_trace.hpp"
 
 #include <webgpu.h>
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <new>
+#include <string_view>
 #include <thread>
 
 namespace progpu::native::webgpu {
@@ -231,6 +233,25 @@ inline WGPUStringView string_view(
     };
 }
 
+inline std::string_view label_text(WGPUStringView label) noexcept {
+    if (label.data == nullptr) {
+        return {};
+    }
+    return label.length == WGPU_STRLEN
+        ? std::string_view(label.data)
+        : std::string_view(label.data, label.length);
+}
+
+inline std::string_view wgsl_code(const WGPUShaderModuleDescriptor* descriptor) noexcept {
+    for (const WGPUChainedStruct* chain = descriptor != nullptr ? descriptor->nextInChain : nullptr;
+         chain != nullptr; chain = chain->next) {
+        if (chain->sType == WGPUSType_ShaderSourceWGSL) {
+            return label_text(reinterpret_cast<const WGPUShaderSourceWGSL*>(chain)->code);
+        }
+    }
+    return {};
+}
+
 struct wgsl_source final {
     WGPUShaderSourceWGSL value{};
 
@@ -413,6 +434,20 @@ inline const char* string_view(
     const std::uint8_t* value,
     std::size_t) noexcept {
     return reinterpret_cast<const char*>(value);
+}
+
+inline std::string_view label_text(const char* label) noexcept {
+    return label != nullptr ? std::string_view(label) : std::string_view{};
+}
+
+inline std::string_view wgsl_code(const WGPUShaderModuleDescriptor* descriptor) noexcept {
+    for (const WGPUChainedStruct* chain = descriptor != nullptr ? descriptor->nextInChain : nullptr;
+         chain != nullptr; chain = chain->next) {
+        if (chain->sType == WGPUSType_ShaderModuleWGSLDescriptor) {
+            return label_text(reinterpret_cast<const WGPUShaderModuleWGSLDescriptor*>(chain)->code);
+        }
+    }
+    return {};
 }
 
 struct wgsl_source final {
@@ -704,14 +739,19 @@ namespace progpu::native::webgpu::counted {
 template<class Device, class Descriptor>
 inline auto device_create_render_pipeline(Device device, Descriptor descriptor) noexcept {
     auto* counters = active_frame_counters;
-    const auto start = counters != nullptr
-        ? std::chrono::steady_clock::now()
-        : std::chrono::steady_clock::time_point{};
+    auto* trace = pipeline_trace::active();
+    const bool timed = counters != nullptr || trace != nullptr;
+    const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto pipeline = wgpuDeviceCreateRenderPipeline(device, descriptor);
+    const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
         ++counters->current.render_pipelines_created;
         ++counters->render_pipelines_total;
-        counters->current.pipeline_create_nanoseconds += elapsed_nanoseconds(start);
+        counters->current.pipeline_create_nanoseconds += nanoseconds;
+    }
+    if (trace != nullptr && descriptor != nullptr) {
+        pipeline_trace::pipeline("render", label_text(descriptor->label), descriptor->vertex.module,
+            descriptor->fragment != nullptr ? descriptor->fragment->module : nullptr, nanoseconds);
     }
     return pipeline;
 }
@@ -719,14 +759,19 @@ inline auto device_create_render_pipeline(Device device, Descriptor descriptor) 
 template<class Device, class Descriptor>
 inline auto device_create_compute_pipeline(Device device, Descriptor descriptor) noexcept {
     auto* counters = active_frame_counters;
-    const auto start = counters != nullptr
-        ? std::chrono::steady_clock::now()
-        : std::chrono::steady_clock::time_point{};
+    auto* trace = pipeline_trace::active();
+    const bool timed = counters != nullptr || trace != nullptr;
+    const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto pipeline = wgpuDeviceCreateComputePipeline(device, descriptor);
+    const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
         ++counters->current.compute_pipelines_created;
         ++counters->compute_pipelines_total;
-        counters->current.pipeline_create_nanoseconds += elapsed_nanoseconds(start);
+        counters->current.pipeline_create_nanoseconds += nanoseconds;
+    }
+    if (trace != nullptr && descriptor != nullptr) {
+        pipeline_trace::pipeline("compute", label_text(descriptor->label), descriptor->compute.module,
+            nullptr, nanoseconds);
     }
     return pipeline;
 }
@@ -734,14 +779,18 @@ inline auto device_create_compute_pipeline(Device device, Descriptor descriptor)
 template<class Device, class Descriptor>
 inline auto device_create_shader_module(Device device, Descriptor descriptor) noexcept {
     auto* counters = active_frame_counters;
-    const auto start = counters != nullptr
-        ? std::chrono::steady_clock::now()
-        : std::chrono::steady_clock::time_point{};
+    auto* trace = pipeline_trace::active();
+    const bool timed = counters != nullptr || trace != nullptr;
+    const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto module = wgpuDeviceCreateShaderModule(device, descriptor);
+    const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
         ++counters->current.shader_modules_created;
         ++counters->shader_modules_total;
-        counters->current.shader_module_create_nanoseconds += elapsed_nanoseconds(start);
+        counters->current.shader_module_create_nanoseconds += nanoseconds;
+    }
+    if (trace != nullptr && descriptor != nullptr) {
+        pipeline_trace::shader_module(module, label_text(descriptor->label), wgsl_code(descriptor), nanoseconds);
     }
     return module;
 }

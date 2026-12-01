@@ -47,6 +47,8 @@ struct frame_counters final {
     // Entry points of the C ABI nest (a scene renders its glyph runs through
     // progpu_native_engine_render_glyphs); only the outermost publishes.
     std::uint32_t render_depth = 0U;
+    // Set while progpu_native_engine_create makes the engine's resources.
+    bool creating_engine = false;
     bool encoding = false;
     std::chrono::steady_clock::time_point encode_start{};
 
