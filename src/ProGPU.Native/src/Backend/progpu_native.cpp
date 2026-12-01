@@ -942,6 +942,27 @@ progpu_native_status progpu_native_engine_get_gpu_memory_snapshot(
     }
 }
 
+progpu_native_status progpu_native_engine_get_memory_census(
+    progpu_native_engine* engine,
+    progpu_native_memory_census* census) {
+    if (engine == nullptr || census == nullptr || census->struct_size != sizeof(*census))
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    if (!engine->is_owner_thread())
+        return engine->fail(PROGPU_NATIVE_STATUS_WRONG_THREAD, "The native memory census must be taken on the owner thread.");
+    if (engine->device_lost)
+        return engine->fail(PROGPU_NATIVE_STATUS_DEVICE_LOST, "The native memory census belongs to a lost device.");
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+    try {
+        *census = progpu::native::collect_census(*engine);
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The native memory census could not allocate.");
+    } catch (...) {
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "The native memory census failed.");
+    }
+}
+
 progpu_native_status progpu_native_engine_get_layer_metrics(
     progpu_native_engine* engine,
     progpu_native_layer_metrics* metrics) {

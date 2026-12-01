@@ -236,6 +236,69 @@ are written against them:
 - a replaced group re-encodes itself only;
 - 1,000 groups with one changed per frame show one group re-encoded.
 
+## Memory
+
+`progpu_native_engine_get_memory_census` reports an engine's memory by owner, for measurement and
+diagnostics (a debug call: it walks every group, so it is not for frames; the frame counters of
+#463 are not on this stack).
+
+- **GPU owners** count the bytes of the buffers and textures the engine holds, as the GPU memory
+  snapshot does, each resource under the first owner that names it: the glyph, colour glyph and
+  path atlases; the clip textures; the shared pages of the group trees; each group's own buffers
+  (the analytic page, brushes, stops, text styles, glyph instances and path vertices and indices
+  of its compiled scene); the groups' transform slots; the engine's own compiled scene; layers,
+  effects and pictures; the raster work still in flight; and everything else (`other`). The census
+  and the snapshot name the same resources (`verify_group_compile_threads` checks it).
+- **CPU owners** count the heap bytes the capacity of the engine's containers reserves: the group
+  trees with their fragments; the streams each group is compiled from (with the prepared ones);
+  each group's compiled scene (its record, family pages, command lists and arrays); the mirrors of
+  its buffers (`range_upload_mirror`); the shared pages; the engine's own compiled scene and
+  snapshot; the glyph caches (atlas tiles, registered outlines, raster records); the path atlas
+  cache; and the parked scenes. A hash container counts its buckets and one node per element.
+- **The glyph atlas:** its edge, the tiles it keeps, the texels the tiles cover with their gutters,
+  the texels of the rows its shelf packing opened, its epoch, growths and clears, and since the
+  engine was made the tiles rasterized, the bytes uploaded for that work, the calls with raster
+  work and the outlines a rebuild found in the atlas.
+- **Counts** of the bind groups and render bundles the compiled scenes and pages own.
+
+The census of the group benchmark (three trees of 1,000 groups: analytic, glyph and path; then the
+frames of the benchmark, which add the whole scene to the engine) after step 18, in MB, with the
+buffers, textures or entries of each owner:
+
+| Owner | Trees built | After the frames | After the many-changed frames |
+| --- | ---: | ---: | ---: |
+| GPU glyph atlas | 1.0 (1) | 1.0 (1) | 1.0 (1) |
+| GPU path atlas | 1.0 (1) | 1.0 (1) | 1.0 (1) |
+| GPU group pages | 7.1 (14) | 7.1 (14) | 7.1 (14) |
+| GPU group own buffers | 200.1 (16,000) | 200.1 (16,000) | 200.1 (16,000) |
+| GPU group transform slots | 0.7 (3,000) | 0.7 (3,000) | 0.7 (3,000) |
+| GPU engine scene | 0.1 (1) | 2.4 (5) | 0.1 (1) |
+| GPU raster staging, other | 0.03 (13) | 0.0 (3) | 0.0 (3) |
+| **GPU total** | **210.1** | **212.5** | **210.1** |
+| CPU group trees | 7.0 (3,000) | 7.0 | 7.0 |
+| CPU group streams | 7.0 | 7.0 | 7.2 |
+| CPU group compiled scenes | 82.2 (3,000) | 82.2 | 82.2 |
+| CPU group mirrors | 3.5 | 3.5 | 3.5 |
+| CPU group pages | 7.2 (3) | 7.2 | 7.2 |
+| CPU engine scene | 0 | 7.4 | 0 |
+| CPU glyph and path caches | 0.004 | 0.004 | 0.004 |
+| **CPU total** | **106.9** | **114.3** | **107.2** |
+| Process heap in use (all of it) | 156.2 | 155.9 | 149.0 |
+
+What the census shows:
+
+- **The groups' own buffers are 95 % of the GPU memory**, about 67 KB per group, and almost all of it
+  is the floor of a buffer's first size, made for a whole scene: 16 KB of brushes per group, 64 KB
+  of glyph instances per glyph group, 64 KB of path vertices and 16 KB of path indices per path
+  group. The groups use a few hundred bytes of each. The root pass over the shared page does not
+  draw from them at all (step 20).
+- **A group's compiled scene is 27 KB of CPU memory**, of which 3.4 KB is its record and about
+  18 KB the first reserve of its brush page (64 brushes and 64 stops); a group uses one or two.
+- The glyph atlas of the benchmark holds 4 tiles (676 texels of its 1,048,576); its first size of
+  1,024 by 1,024 texels is a floor. The transforms of the text gate sample the atlas with
+  filtering, and their pixels depend on the atlas size (the `#shared-engine` defects of
+  docs/native/text-quality-gate.md), so the floor stays.
+
 ## What is left out
 
 - **Caching a group's pixels** (a bitmap cache) is not part of a group. A host that wants it uses a
@@ -290,7 +353,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 18 done)
+### Stage 2: compiled per group (route A, steps 1 to 19 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -1119,6 +1182,13 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      rounds, with one thread and with four; that of the earlier benchmark is 225, 229 and 225 MB
      after 200, 2,000 and 4,000 frames (step 16: 194, 225 and 227 MB). The threads exit when the
      engine is destroyed: every engine of the tests and benchmarks is.
+
+19. **A memory census** (done).
+   - `progpu_native_engine_get_memory_census`, with the owners, counts and glyph atlas figures of
+     the section Memory above, and the census of the group benchmark there. The GPU memory
+     snapshot now also counts the glyph instances and text styles of the shared pages.
+   - The census costs nothing in a frame: the glyph atlas counters are four additions in a call
+     with raster work.
 
 Left to do:
 

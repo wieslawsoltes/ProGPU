@@ -2389,6 +2389,25 @@ void verify_group_compile_threads(const gpu_context& gpu)
             }
             results.push_back(std::move(result));
         }
+        // The memory census names every resource the snapshot counts, each once,
+        // and finds the tree, its shared pages and the glyph tiles.
+        progpu_native_memory_census census{};
+        census.struct_size = sizeof(census);
+        progpu_native_gpu_memory_snapshot snapshot{};
+        snapshot.struct_size = sizeof(snapshot);
+        require(progpu_native_engine_get_memory_census(engine, &census) == PROGPU_NATIVE_STATUS_SUCCESS &&
+                progpu_native_engine_get_gpu_memory_snapshot(engine, &snapshot) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "group thread memory census");
+        std::uint64_t gpu_objects = 0U;
+        for (std::uint32_t owner = 0U; owner <= PROGPU_NATIVE_MEMORY_GPU_OTHER; ++owner) {
+            gpu_objects += census.objects[owner];
+        }
+        require(census.owner_count == PROGPU_NATIVE_MEMORY_OWNER_COUNT &&
+                gpu_objects == snapshot.owned_buffer_count + snapshot.owned_texture_count &&
+                census.bytes[PROGPU_NATIVE_MEMORY_GPU_GROUP_PAGES] != 0U &&
+                census.objects[PROGPU_NATIVE_MEMORY_CPU_GROUP_TREES] == count &&
+                census.glyph_atlas_tiles != 0U && census.glyph_atlas_tile_texels != 0U,
+            "group thread memory census owners");
         progpu_native_engine_destroy(engine);
         return results;
     };

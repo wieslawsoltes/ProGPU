@@ -184,6 +184,11 @@ public:
         return valid_;
     }
 
+    // The heap bytes of the copy of the buffer the mirror keeps.
+    std::uint64_t memory_bytes() const noexcept {
+        return static_cast<std::uint64_t>(bytes_.capacity());
+    }
+
     // Makes the buffer hold `bytes` from offset zero through
     // write(offset, data, size). Returns the bytes written. With counters it also
     // finds what of those bytes only moved, which costs more than the upload.

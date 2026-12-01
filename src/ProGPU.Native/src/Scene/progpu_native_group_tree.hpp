@@ -2,6 +2,7 @@
 
 #include "progpu_native.h"
 #include "progpu_native_scene.hpp"
+#include "../Backend/progpu_native_container_bytes.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -253,6 +254,16 @@ public:
 
     std::size_t size() const noexcept {
         return groups_.size() - 1U;
+    }
+
+    // The heap bytes of the tree: its groups, their children and their contents.
+    std::uint64_t memory_bytes() const noexcept {
+        std::uint64_t total = hash_bytes(groups_) + vector_bytes(changes_.contents) +
+            vector_bytes(changes_.transforms);
+        for (const auto& [id, value] : groups_) {
+            total += vector_bytes(value.children) + vector_bytes(value.content);
+        }
+        return total;
     }
 
     std::uint64_t content_bytes() const noexcept {

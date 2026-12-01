@@ -1,5 +1,6 @@
 #pragma once
 
+#include "progpu_native_container_bytes.hpp"
 #include "progpu_native.h"
 
 #include <algorithm>
@@ -161,6 +162,15 @@ public:
     static std::uint64_t area(const path_atlas_tile& tile) noexcept {
         return static_cast<std::uint64_t>(tile.width + 2U) * (tile.height + 2U);
     }
+
+    // The heap bytes of the cache, with the path bytes it keeps as keys, and
+    // the count of its tiles.
+    std::uint64_t memory_bytes() const noexcept {
+        std::uint64_t total = hash_bytes(entries_);
+        for (const auto& [hash, value] : entries_) total += vector_bytes(value.content);
+        return total;
+    }
+    std::size_t tile_count() const noexcept { return entries_.size(); }
 
 private:
     struct entry {

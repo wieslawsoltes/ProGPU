@@ -1213,6 +1213,7 @@ progpu_native_status render_glyphs(
                     if (persistent_atlas) {
                         if (const auto* tile = kept_tile) {
                             // The coverage is in the atlas: no raster work.
+                            ++engine->glyph_census.tiles_reused;
                             engine->glyph_rasters.push_back({
                                 tile->atlas_x,
                                 tile->atlas_y,
@@ -2112,6 +2113,11 @@ progpu_native_status render_glyphs(
     engine->compiled->glyph_atlas_bind_group = engine->text_atlas_bind_group;
     engine->glyph_raster_dpi_scale = frame->dpi_scale;
     engine->glyph_raster_cache_valid = retain_compiled_payload;
+    if (raster_work) {
+        engine->glyph_census.tiles_rasterized += raster_work_indices.size();
+        engine->glyph_census.raster_upload_bytes += outline_upload_bytes;
+        ++engine->glyph_census.raster_batches;
+    }
     std::uint64_t payload_hash = 0U;
     if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "progpu_native_container_bytes.hpp"
 #include "progpu_native_draw_state.hpp"
 
 #include <algorithm>
@@ -214,6 +215,20 @@ public:
     const glyph_atlas_cursor& cursor() const noexcept { return cursor_; }
     void set_cursor(const glyph_atlas_cursor& cursor) noexcept {
         cursor_ = cursor;
+    }
+
+    // Calls `visit(tile)` for every tile the cache holds.
+    template<class Visit>
+    void visit_tiles(Visit&& visit) const {
+        for (const auto& [hash, value] : entries_) visit(value.tile);
+        for (const auto& [key, tile] : keyed_) visit(tile);
+    }
+
+    // The heap bytes of the cache, with the outline bytes it keeps as keys.
+    std::uint64_t memory_bytes() const noexcept {
+        std::uint64_t total = hash_bytes(entries_) + hash_bytes(keyed_);
+        for (const auto& [hash, value] : entries_) total += vector_bytes(value.segments);
+        return total;
     }
 
 private:

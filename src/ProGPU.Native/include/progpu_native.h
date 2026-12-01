@@ -3834,6 +3834,75 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_group(
     progpu_native_group_info* info);
 
 /*
+ * The memory of an engine by owner, for measurement and diagnostics
+ * (docs/native/retained-groups.md, Memory). GPU owners count the bytes of the
+ * buffers and textures the engine holds (as get_gpu_memory_snapshot, each
+ * resource under the first owner that names it); CPU owners count the heap
+ * bytes the capacity of the engine's containers reserves. objects counts the
+ * buffers and textures of a GPU owner, and the containers or entries of a CPU
+ * owner. Owner-thread affine; it walks every group, so it is not for frames.
+ */
+typedef enum progpu_native_memory_owner {
+    PROGPU_NATIVE_MEMORY_GPU_GLYPH_ATLAS = 0,
+    PROGPU_NATIVE_MEMORY_GPU_COLOR_GLYPH_ATLAS = 1,
+    PROGPU_NATIVE_MEMORY_GPU_PATH_ATLAS = 2,
+    PROGPU_NATIVE_MEMORY_GPU_CLIP = 3,
+    PROGPU_NATIVE_MEMORY_GPU_GROUP_PAGES = 4,
+    PROGPU_NATIVE_MEMORY_GPU_GROUP_OWN = 5,
+    PROGPU_NATIVE_MEMORY_GPU_GROUP_SLOTS = 6,
+    PROGPU_NATIVE_MEMORY_GPU_SCENE = 7,
+    PROGPU_NATIVE_MEMORY_GPU_LAYERS = 8,
+    PROGPU_NATIVE_MEMORY_GPU_RASTER_STAGING = 9,
+    PROGPU_NATIVE_MEMORY_GPU_OTHER = 10,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_TREES = 11,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_STREAMS = 12,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_COMPILED = 13,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_MIRRORS = 14,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_PAGES = 15,
+    PROGPU_NATIVE_MEMORY_CPU_SCENE = 16,
+    PROGPU_NATIVE_MEMORY_CPU_GLYPH_CACHE = 17,
+    PROGPU_NATIVE_MEMORY_CPU_PATH_CACHE = 18,
+    PROGPU_NATIVE_MEMORY_CPU_PARKED_SCENES = 19,
+    PROGPU_NATIVE_MEMORY_OWNER_COUNT = 20
+} progpu_native_memory_owner;
+
+typedef struct progpu_native_memory_census {
+    uint32_t struct_size;
+    uint32_t owner_count;
+    uint64_t bytes[PROGPU_NATIVE_MEMORY_OWNER_COUNT];
+    uint64_t objects[PROGPU_NATIVE_MEMORY_OWNER_COUNT];
+    /* Bind groups and render bundles the compiled scenes and group pages own. */
+    uint64_t bind_groups;
+    uint64_t render_bundles;
+    /* The coverage atlas of glyphs: its edge in texels, the tiles it keeps, the
+     * texels those tiles cover with their gutters of two texels, and the texels
+     * of the rows its shelf packing has opened (its height in use times its
+     * edge). */
+    uint64_t glyph_atlas_edge;
+    uint64_t glyph_atlas_tiles;
+    uint64_t glyph_atlas_tile_texels;
+    uint64_t glyph_atlas_row_texels;
+    uint64_t glyph_atlas_epoch;
+    uint64_t glyph_atlas_growths;
+    /* Since the engine was made: tiles rasterized into the atlas, the bytes
+     * uploaded for that work (uniforms, records and outline segments), the
+     * calls that had raster work, the outlines found in the atlas, and the
+     * times the atlas was cleared. */
+    uint64_t glyph_tiles_rasterized;
+    uint64_t glyph_raster_upload_bytes;
+    uint64_t glyph_raster_batches;
+    uint64_t glyph_tiles_reused;
+    uint64_t glyph_atlas_clears;
+    /* The path atlas: its edge and the tiles its cache keeps. */
+    uint64_t path_atlas_edge;
+    uint64_t path_atlas_tiles;
+} progpu_native_memory_census;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_memory_census(
+    progpu_native_engine* engine,
+    progpu_native_memory_census* census);
+
+/*
  * One call per frame: the scene stream a host wrote on its side (with the
  * builder, or the Rust writer of progpu-native), installed and rendered. The
  * stream is validated once, as progpu_native_engine_update_scene does: a stream

@@ -3102,4 +3102,14 @@ struct progpu_native_engine {
         progpu_native_affine_2d transform{};
     };
     std::vector<group_prepare_item> group_prepare_items;
+    // What the glyph atlas did since the engine was made, for the memory census:
+    // tiles rasterized, the bytes uploaded for that work, the calls with such
+    // work, and the outlines found in the atlas.
+    struct glyph_census_counters {
+        std::uint64_t tiles_rasterized = 0U;
+        std::uint64_t raster_upload_bytes = 0U;
+        std::uint64_t raster_batches = 0U;
+        std::uint64_t tiles_reused = 0U;
+    };
+    glyph_census_counters glyph_census;
 };
