@@ -401,27 +401,32 @@ the base (step 8) that tree takes the flattened path. Means of interleaved runs,
 
 Step 11, draws batched across groups, against step 10 with the benchmark of step 9. Means of
 five interleaved rounds, default mode (left) and `steady` mode (right), in ms. This machine was
-busier than for the tables above (the whole-scene frames measure 4.2 to 5.1 ms), so only the
-columns of one table compare:
+busier than for the tables above (the whole-scene frames measure 4.0 to 4.8 ms), so only the
+rows of one table compare:
 
 | Build | Glyph groups, one changed | Glyph groups, no delta | Glyph groups, one moved |
 | --- | ---: | ---: | ---: |
-| Step 10 | 2.23 / 1.85 | 1.54 / 1.26 | 1.69 / 1.42 |
-| Step 11 | 1.20 / 1.03 | 0.23 / 0.19 | 0.82 / 0.66 |
+| Step 10 | 1.92 / 1.73 | 1.32 / 1.19 | 1.47 / 1.32 |
+| Step 11 | 0.97 / 0.91 | 0.21 / 0.19 | 0.56 / 0.52 |
+
+The analytic group frames, with the benchmark of step 8 (no glyph tree):
 
 | Build | Groups, one changed | Groups, no delta | Groups, one moved |
 | --- | ---: | ---: | ---: |
-| Step 10 | 0.586 / 0.464 | 0.073 / 0.061 | 0.197 / 0.178 |
-| Step 11 | 0.594 / 0.383 | 0.075 / 0.059 | 0.197 / 0.154 |
+| Step 10 | 0.454 / 0.375 | 0.058 / 0.050 | 0.152 / 0.152 |
+| Step 11 | 0.441 / 0.356 | 0.056 / 0.051 | 0.153 / 0.149 |
 
 - The glyph groups of the benchmark overlap: each run of eight glyphs reaches past its 18-unit
   rectangle into the next group, 20 units on, and the glyph quads reach 1 unit into the next row.
   Every group's rectangle must follow the glyphs of its left neighbour, so no order draws each
   family in one draw: the levels give 206 draws for the 2,000 of step 10 (the longest chain of
-  overlapping draws across the 25 by 40 grid). A frame with no delta is 6.7 times faster, and
+  overlapping draws across the 25 by 40 grid). A frame with no delta is 6 times faster, and
   well below the flattened path's 1.51 ms.
-- A changed or moved glyph group writes the root pass again (its bounds changed): about 0.3 ms
-  of the moved frame. The analytic tree has one key, looks at no bounds and measures the same.
+- A changed or moved glyph group makes the levels again (its bounds changed). A move keeps the
+  draws read from the groups (`source_draws`) and makes only the levels, the order and the
+  commands: about 0.2 ms of the moved frame for 2,000 draws. A changed group also reads every
+  group's command list again, as step 10 did.
+- The analytic tree has one key, looks at no bounds and measures the same or faster.
 
 1. **The compiled scene as a structure** (pure refactor, done).
    - `semantic_compiled_scene` (`src/Backend/progpu_native_engine.hpp`) holds what `render_scene`
@@ -665,8 +670,9 @@ columns of one table compare:
    - The bounds are looked at only once a draw of a second key comes, so a tree of one key (the
      analytic benchmark) costs what it did. A tree whose draws do not read disjoint ranges in
      drawing order keeps drawing order.
-   - A move changes bounds: when the order relies on them (`reordered`), the root pass is written
-     again on a move; the moved group's ranges are written at their places.
+   - A move changes bounds: when the order relies on them (`reordered`), the levels and the
+     root pass are made again on a move, from the draws kept with the page (`source_draws`: a
+     move changes no handle or range); the moved group's ranges are written at their places.
    - `verify_group_pixels` checks 16 glyph groups in a grid that do not overlap (two draws, pixels
      of the flattened tree), groups moved over earlier and later ones and back (two draws again),
      glyph runs that reach into the next group, a group without glyphs among them, a removed group
@@ -676,10 +682,10 @@ columns of one table compare:
 Left to do:
 
 - **Batches on a move without the whole root pass.** A move of a group in a tree whose order
-  relies on bounds writes the root pass again (step 11): the levels of every draw, about 0.3 ms
-  for 2,000 draws. Only the draws whose bounds meet the moved group's old or new bounds can
-  change level; a move that changes no level could keep the commands and write the group's
-  ranges at their places.
+  relies on bounds makes the levels of every draw again (step 11), about 0.2 ms for 2,000
+  draws. Only the draws from the moved group's first draw on can change level, and only through
+  draws whose bounds meet its old or new bounds; a move that changes no level could keep the
+  commands and write the group's ranges at their places.
 - **Paths compiled per group.** The path vertices hold coordinates in the path atlas, which each
   compile packs again from the origin (`path_rasters` keeps the placements of the last compile
   only). They need what the glyph atlas has: a cache of placements by path content kept across

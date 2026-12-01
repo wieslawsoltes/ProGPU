@@ -310,6 +310,36 @@ struct semantic_group_page_run {
     std::uint32_t draw_calls = 0U;
 };
 
+// What a draw of the root pass over the shared page reads of the page: its own
+// buffers or a range the batches do not move, the analytic indices, or the
+// glyph instances.
+enum class semantic_group_page_family : std::uint8_t {
+    none,
+    indices,
+    glyphs,
+};
+
+// A draw of the root pass over the shared page as a group's command list writes
+// it, with the page's handles in place of the group's, and its key: draws of one
+// key share their state, scissor and fixed parameters and may be one batch (a
+// draw that reads no page range has a key of its own). Kept with the page, so
+// that a move makes the batches again without reading the groups' commands.
+struct semantic_group_page_source_draw {
+    progpu::native::span_commands::replay_state state{};
+    std::array<std::uint32_t, 4U> clip{};
+    semantic_group_page_family family = semantic_group_page_family::none;
+    bool indexed = false;
+    // The group's place in drawing order.
+    std::uint32_t group = 0U;
+    // Indexed: index count, first index (in the page), base vertex. Instanced:
+    // vertex count, instance count, first vertex, first instance (in the page).
+    std::uint32_t a = 0U;
+    std::uint32_t b = 0U;
+    std::uint32_t c = 0U;
+    std::uint32_t d = 0U;
+    std::uint32_t key = 0U;
+};
+
 // Where a draw of the root pass over the shared page reads its range of the
 // page's analytic indices or glyph instances (`family` 1 or 2; 0 for a draw from
 // buffers of its own), and where that range sits in the GPU buffer, which holds
@@ -359,6 +389,8 @@ struct semantic_group_page {
     // groups do not overlap (`build_page_commands`).
     semantic_span_command_store commands;
     std::vector<semantic_group_page_run> runs;
+    // The draws of the root pass as the groups' command lists write them.
+    std::vector<semantic_group_page_source_draw> source_draws;
     // Where each draw of the root pass reads its range of the analytic indices or
     // glyph instances, in the order the batches draw them.
     std::vector<semantic_group_page_draw> draw_map;
@@ -1836,6 +1868,7 @@ struct progpu_native_engine {
             page.text_bind_group = nullptr;
         }
         page.commands.clear();
+        page.source_draws.clear();
         release_buffer(page.glyph_buffer);
         release_buffer(page.style_buffer);
         release_buffer(page.vertex_buffer);

@@ -482,44 +482,16 @@ private:
     bool finite_ = true;
 };
 
-// What a draw of the root pass over the page reads of the page.
-enum class page_family : std::uint8_t {
-    // Its own buffers, or a range the batches do not move: it keeps its command.
-    none,
-    // The analytic indices of the page.
-    indices,
-    // The glyph instances of the page.
-    glyphs,
-};
+using page_family = semantic_group_page_family;
+using page_draw = semantic_group_page_source_draw;
 
-// A draw of the root pass over the page, as the groups' command lists write it,
-// with its state and the place the batches give it.
-struct page_draw final {
-    progpu::native::span_commands::replay_state state{};
-    std::array<std::uint32_t, 4U> clip{};
-    page_family family = page_family::none;
-    bool indexed = false;
-    // The group's place in drawing order.
-    std::uint32_t group = 0U;
-    // Indexed: index count, first index (in the page), base vertex. Instanced:
-    // vertex count, instance count, first vertex, first instance (in the page).
-    std::uint32_t a = 0U;
-    std::uint32_t b = 0U;
-    std::uint32_t c = 0U;
-    std::uint32_t d = 0U;
-    // What it may be drawn with: draws of one key share their state, scissor and
-    // fixed parameters (a draw that reads no page range has a key of its own).
-    std::uint32_t key = 0U;
-    std::uint32_t level = 0U;
-    std::uint32_t batch = 0U;
+std::uint32_t first_of(const page_draw& draw) noexcept {
+    return draw.indexed ? draw.b : draw.d;
+}
 
-    std::uint32_t first() const noexcept {
-        return indexed ? b : d;
-    }
-    std::uint32_t count() const noexcept {
-        return indexed ? a : b;
-    }
-};
+std::uint32_t count_of(const page_draw& draw) noexcept {
+    return draw.indexed ? draw.a : draw.b;
+}
 
 // The bounds of the draws of the page that the GPU rasterizes, derived from the
 // vertex stages of the two families the page holds, as the root pass runs them:
@@ -799,43 +771,22 @@ bool partitions(const semantic_group_page& page, const std::vector<page_draw>& d
             continue;
         }
         auto& end = draw.family == page_family::indices ? index_end : glyph_end;
-        if (draw.first() < end) {
+        if (first_of(draw) < end) {
             return false;
         }
-        end = static_cast<std::uint64_t>(draw.first()) + draw.count();
+        end = static_cast<std::uint64_t>(first_of(draw)) + count_of(draw);
     }
     return index_end <= page.indices.size() && glyph_end <= page.glyphs.size();
 }
 
-// Writes the root pass over the page: each group's draws with its analytic and
-// text bind groups, vertex, index and instance buffers replaced by the page's and
-// its first indices and instances moved to its place, made into batches.
-//
-// Each draw gets a level: the lowest above every earlier draw of another key it
-// touches a pixel of, and not below an earlier draw of its key it touches. Draws
-// of one key and level are one batch, drawn in drawing order; the batches are
-// drawn by level. Two draws that touch a common pixel are then drawn in drawing
-// order, and draws that touch none commute, so the pixels are those of the draws
-// in drawing order. Where groups do not overlap, each family of the tree is one
-// draw; where they do, there are as many as the longest chain of overlapping
-// draws of alternating families. The batches read the page's analytic indices
-// and glyph instances in their order (`draw_map`): the GPU buffers of those hold
-// that order when it is not the page's (`permuted`).
-//
-// The bounds (`page_bounds`) are looked at only once a draw of a second key
-// comes: draws of one key are one batch in drawing order without them. A tree
-// whose draws do not read each range of the page once keeps drawing order, with
-// a draw that continues the one before with the same state joining it.
-// `reordered` records whether the order relies on bounds: a move changes bounds,
-// so the root pass is written again then.
-//
-// What each draw needs is what its span set before it: a span's command list
-// sets all the state its draws read, as it is also replayed alone and recorded
-// into bundles that start empty. Throws std::bad_alloc.
-bool build_page_commands(const progpu_native_engine& engine, semantic_group_page& page,
-    std::span<semantic_group_compiled* const> groups, std::uint32_t width, std::uint32_t height, float dpi_scale) {
+// The draws of the root pass over the page, as the groups' command lists write
+// them, with the page's handles and their keys (`page.source_draws`). What each
+// draw needs is what its span set before it: a span's command list sets all the
+// state its draws read, as it is also replayed alone and recorded into bundles
+// that start empty. Throws std::bad_alloc.
+bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compiled* const> groups) {
     using progpu::native::span_commands::replay_state;
-    std::vector<page_draw> draws;
+    auto& draws = page.source_draws;
     const auto vertex_bytes = page.vertices.size() * sizeof(progpu::native::vector_vertex);
     const auto index_bytes = page.indices.size() * sizeof(std::uint32_t);
     const auto glyph_bytes = page.glyphs.size() * sizeof(gpu_glyph_instance);
@@ -944,6 +895,12 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
         for (std::uint32_t index = 0U; index < draws.size(); ++index) {
             auto& draw = draws[index];
             const auto fresh = static_cast<std::uint32_t>(first_of_key.size());
+            if (draw.family != page_family::none && index != 0U && draws[index - 1U].family == draw.family &&
+                same_key(draws[index - 1U], draw)) {
+                // Consecutive draws of one key, as in a tree of one family.
+                draw.key = draws[index - 1U].key;
+                continue;
+            }
             if (draw.family != page_family::none) {
                 const auto [found, added] = keys.try_emplace(key_hash(draw), fresh);
                 if (!added && same_key(draws[first_of_key[found->second]], draw)) {
@@ -955,7 +912,17 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
             first_of_key.push_back(index);
         }
     }
+    return true;
+}
 
+// Makes the batches of `page.source_draws` and writes the root pass. Throws
+// std::bad_alloc.
+bool batch_page_draws(const progpu_native_engine& engine, semantic_group_page& page, std::uint32_t width,
+    std::uint32_t height, float dpi_scale) {
+    using progpu::native::span_commands::replay_state;
+    const auto& draws = page.source_draws;
+    std::vector<std::uint32_t> levels(draws.size(), 0U);
+    std::vector<std::uint32_t> batches(draws.size(), 0U);
     // Levels and batches.
     std::uint32_t batch_count = 0U;
     std::vector<std::uint32_t> batch_level;
@@ -964,49 +931,54 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
     if (permutable) {
         const page_bounds bounds_of(engine, page, dpi_scale);
         std::unique_ptr<level_grid> grid;
-        const auto place = [&](const page_draw& draw) {
+        const auto place = [&](std::uint32_t index) {
             pixel_bounds bounds{};
-            grid->add(bounds_of.of(draw, bounds) ? &bounds : nullptr, draw.level, draw.key);
+            grid->add(bounds_of.of(draws[index], bounds) ? &bounds : nullptr, levels[index], draws[index].key);
         };
         std::unordered_map<std::uint64_t, std::uint32_t> batch_of;
         for (std::uint32_t index = 0U; index < draws.size(); ++index) {
-            auto& draw = draws[index];
+            const auto& draw = draws[index];
             if (grid == nullptr && (draw.key != draws.front().key || draw.family == page_family::none)) {
                 // A second key: the draws before, all of the first key at level
                 // zero, are placed with their bounds.
                 grid = std::make_unique<level_grid>(width, height);
                 for (std::uint32_t placed = 0U; placed < index; ++placed) {
-                    place(draws[placed]);
+                    place(placed);
                 }
             }
             if (grid != nullptr) {
                 pixel_bounds bounds{};
                 const bool bounded = bounds_of.of(draw, bounds);
-                draw.level = grid->level_of(bounded ? &bounds : nullptr, draw.key);
-                grid->add(bounded ? &bounds : nullptr, draw.level, draw.key);
+                levels[index] = grid->level_of(bounded ? &bounds : nullptr, draw.key);
+                grid->add(bounded ? &bounds : nullptr, levels[index], draw.key);
+            }
+            if (index != 0U && levels[index] == levels[index - 1U] && draw.key == draws[index - 1U].key &&
+                draw.family != page_family::none) {
+                batches[index] = batches[index - 1U];
+                continue;
             }
             const auto [found, added] = batch_of.try_emplace(
-                (static_cast<std::uint64_t>(draw.level) << 32U) | draw.key, batch_count);
+                (static_cast<std::uint64_t>(levels[index]) << 32U) | draw.key, batch_count);
             if (added) {
-                batch_level.push_back(draw.level);
+                batch_level.push_back(levels[index]);
                 ++batch_count;
             }
-            draw.batch = found->second;
+            batches[index] = found->second;
         }
     } else {
         // Drawing order: a draw that continues the one before with the same state
         // joins it.
         for (std::uint32_t index = 0U; index < draws.size(); ++index) {
-            auto& draw = draws[index];
+            const auto& draw = draws[index];
             const bool joins = index != 0U && draw.family != page_family::none &&
                 draws[index - 1U].key == draw.key &&
-                draws[index - 1U].first() + draws[index - 1U].count() == draw.first();
+                first_of(draws[index - 1U]) + count_of(draws[index - 1U]) == first_of(draw);
             if (!joins) {
                 batch_level.push_back(batch_count);
                 ++batch_count;
             }
-            draw.level = batch_level.back();
-            draw.batch = batch_count - 1U;
+            levels[index] = batch_level.back();
+            batches[index] = batch_count - 1U;
         }
     }
 
@@ -1019,8 +991,8 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
     std::stable_sort(batch_order.begin(), batch_order.end(),
         [&](std::uint32_t a, std::uint32_t b) { return batch_level[a] < batch_level[b]; });
     std::vector<std::uint32_t> batch_start(static_cast<std::size_t>(batch_count) + 1U, 0U);
-    for (const auto& draw : draws) {
-        ++batch_start[draw.batch + 1U];
+    for (const auto batch : batches) {
+        ++batch_start[batch + 1U];
     }
     {
         // Prefix sums in drawing order of the batches.
@@ -1035,7 +1007,7 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
     {
         std::vector<std::uint32_t> cursor(batch_start.begin(), batch_start.end() - 1);
         for (std::uint32_t index = 0U; index < draws.size(); ++index) {
-            sequence[cursor[draws[index].batch]++] = index;
+            sequence[cursor[batches[index]]++] = index;
         }
     }
 
@@ -1052,8 +1024,9 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
     std::size_t position = 0U;
     while (position < sequence.size()) {
         const auto& head = draws[sequence[position]];
+        const std::uint32_t head_batch = batches[sequence[position]];
         std::uint32_t total = 0U;
-        const std::uint32_t target = !permutable ? head.first()
+        const std::uint32_t target = !permutable ? first_of(head)
             : head.family == page_family::glyphs ? glyph_target : index_target;
         do {
             const auto index = sequence[position];
@@ -1062,16 +1035,16 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
             auto& entry = map[index];
             entry.group = draw.group;
             entry.family = static_cast<std::uint8_t>(draw.family);
-            entry.source = draw.first();
-            entry.count = draw.count();
-            entry.target = draw.first();
+            entry.source = first_of(draw);
+            entry.count = count_of(draw);
+            entry.target = first_of(draw);
             if (draw.family != page_family::none) {
                 entry.target = target + total;
                 permuted = permuted || entry.target != entry.source;
             }
-            total += draw.count();
+            total += count_of(draw);
             ++position;
-        } while (position < sequence.size() && draws[sequence[position]].batch == head.batch &&
+        } while (position < sequence.size() && batches[sequence[position]] == head_batch &&
             head.family != page_family::none);
         if (head.family == page_family::glyphs) {
             glyph_target += total;
@@ -1138,16 +1111,54 @@ bool build_page_commands(const progpu_native_engine& engine, semantic_group_page
     return true;
 }
 
+// Writes the root pass over the page: each group's draws with its analytic and
+// text bind groups, vertex, index and instance buffers replaced by the page's and
+// its first indices and instances moved to its place, made into batches.
+//
+// Each draw gets a level: the lowest above every earlier draw of another key it
+// touches a pixel of, and not below an earlier draw of its key it touches. Draws
+// of one key and level are one batch, drawn in drawing order; the batches are
+// drawn by level. Two draws that touch a common pixel are then drawn in drawing
+// order, and draws that touch none commute, so the pixels are those of the draws
+// in drawing order. Where groups do not overlap, each family of the tree is one
+// draw; where they do, there are as many as the longest chain of overlapping
+// draws of alternating families. The batches read the page's analytic indices
+// and glyph instances in their order (`draw_map`): the GPU buffers of those hold
+// that order when it is not the page's (`permuted`).
+//
+// The bounds (`page_bounds`) are looked at only once a draw of a second key
+// comes: draws of one key are one batch in drawing order without them. A tree
+// whose draws do not read each range of the page once keeps drawing order, with
+// a draw that continues the one before with the same state joining it.
+// `reordered` records whether the order relies on bounds: a move changes bounds,
+// so the root pass is written again then. `walk` reads the groups' command lists
+// again; when groups only moved, their draws are those kept with the page (the
+// page's handles and ranges did not change) and only the levels are made again.
+// Throws std::bad_alloc.
+bool build_page_commands(const progpu_native_engine& engine, semantic_group_page& page,
+    std::span<semantic_group_compiled* const> groups, std::uint32_t width, std::uint32_t height, float dpi_scale,
+    bool walk) {
+    auto& draws = page.source_draws;
+    if (walk || draws.empty()) {
+        draws.clear();
+        if (!walk_page_draws(page, groups)) {
+            draws.clear();
+            return false;
+        }
+    }
+    return batch_page_draws(engine, page, width, height, dpi_scale);
+}
+
 // Writes the analytic indices or glyph instances of the page into its GPU buffer.
 // In the page's order, `whole` writes them all and otherwise the ranges of the
-// groups `touched` names with at least `rank` (1 moved, 2 compiled). In the
+// groups `touched` lists with at least `rank` (1 moved, 2 compiled). In the
 // order of the batches, each draw's range is copied to its place in `batched`
 // when it is new there, or its group was touched, and those places are written.
 template<typename Value>
 std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, const std::vector<Value>& source,
     std::vector<Value>& batched, page_family family, const semantic_group_page& page,
     const std::vector<semantic_group_page_draw>& previous, bool was_permuted, bool whole,
-    const std::vector<std::uint8_t>& touched, std::uint8_t rank,
+    const std::vector<std::pair<std::uint32_t, std::uint8_t>>& touched, std::uint8_t rank,
     std::span<semantic_group_compiled* const> groups) {
     if (source.empty()) {
         return 0U;
@@ -1157,8 +1168,8 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
             return write_range(engine, buffer, source, 0U, source.size());
         }
         std::uint64_t bytes = 0U;
-        for (std::size_t index = 0U; index < touched.size(); ++index) {
-            if (touched[index] < rank) {
+        for (const auto& [index, kind] : touched) {
+            if (kind < rank) {
                 continue;
             }
             const auto& placement = groups[index]->placement;
@@ -1172,13 +1183,20 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
         batched.size() != source.size();
     batched.resize(source.size());
     std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+    std::vector<std::uint8_t> touched_groups;
+    if (!all && !touched.empty()) {
+        touched_groups.assign(groups.size(), 0U);
+        for (const auto& [index, kind] : touched) {
+            touched_groups[index] = kind;
+        }
+    }
     const auto family_tag = static_cast<std::uint8_t>(family);
     for (std::size_t index = 0U; index < page.draw_map.size(); ++index) {
         const auto& entry = page.draw_map[index];
         if (entry.family != family_tag) {
             continue;
         }
-        const bool dirty = all || (entry.group < touched.size() && touched[entry.group] != 0U) ||
+        const bool dirty = all || (entry.group < touched_groups.size() && touched_groups[entry.group] != 0U) ||
             previous[index].family != entry.family || previous[index].source != entry.source ||
             previous[index].count != entry.count || previous[index].target != entry.target;
         if (!dirty) {
@@ -1365,11 +1383,13 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
         commands_changed = true;
     }
     commands_changed = commands_changed || remade_vertices || remade_indices || remade_glyphs;
+    // The draws are read from the groups again when the page's handles or a
+    // group's commands changed.
+    bool walk = commands_changed;
     // The groups compiled (2) or only moved (1) since they were placed take their
     // place in the page again.
-    std::vector<std::uint8_t> touched;
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> touched;
     if (!relayout) {
-        touched.assign(order.size(), 0U);
         for (std::size_t index = 0U; index < order.size(); ++index) {
             auto* group = order[index];
             auto& placement = group->placement;
@@ -1383,16 +1403,17 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
             placement.translation_x = group->translation_x;
             placement.translation_y = group->translation_y;
             fill_group(page, *group);
-            touched[index] = compiled ? 2U : 1U;
+            touched.emplace_back(static_cast<std::uint32_t>(index), compiled ? 2U : 1U);
             // Batches made by bounds hold while the groups keep their place.
             commands_changed = commands_changed || compiled || page.reordered;
+            walk = walk || compiled;
         }
     }
     const bool was_permuted = page.permuted;
     std::vector<semantic_group_page_draw> previous;
     if (commands_changed) {
         previous = std::move(page.draw_map);
-        if (!build_page_commands(engine, page, order, frame.width, frame.height, frame.dpi_scale)) {
+        if (!build_page_commands(engine, page, order, frame.width, frame.height, frame.dpi_scale, walk)) {
             page.valid = false;
             return false;
         }
@@ -1411,16 +1432,13 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     if (!page.styles.empty() && (relayout || remade_styles)) {
         uploads.brush_upload_bytes += write_range(engine, page.style_buffer, page.styles, 0U, page.styles.size());
     }
-    for (std::size_t index = 0U; index < touched.size(); ++index) {
-        if (touched[index] == 0U) {
-            continue;
-        }
+    for (const auto& [index, kind] : touched) {
         const auto& placement = order[index]->placement;
         if (!remade_vertices) {
             uploads.vertex_upload_bytes += write_range(engine, page.vertex_buffer, page.vertices,
                 placement.vertex_base, placement.vertex_count);
         }
-        if (touched[index] != 2U) {
+        if (kind != 2U) {
             continue;
         }
         if (!remade_brushes) {
