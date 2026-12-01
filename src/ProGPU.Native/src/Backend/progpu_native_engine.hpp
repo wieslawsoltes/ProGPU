@@ -228,6 +228,22 @@ struct semantic_compiled_scene {
     bool late_translation = false;
 };
 
+// Where a group's analytic data sits in the shared page of its tree (#471), and
+// what was placed there: the compile and the translation.
+struct semantic_group_placement {
+    std::uint64_t serial = 0U;
+    float translation_x = 0.0F;
+    float translation_y = 0.0F;
+    std::uint32_t vertex_base = 0U;
+    std::uint32_t vertex_count = 0U;
+    std::uint32_t index_base = 0U;
+    std::uint32_t index_count = 0U;
+    std::uint32_t brush_base = 0U;
+    std::uint32_t brush_count = 0U;
+    std::uint32_t stop_base = 0U;
+    std::uint32_t stop_count = 0U;
+};
+
 // A retained group compiled on its own (stage 2 of #470): the stream of its content
 // with its full transform, what render_scene reads of that stream, and the compiled
 // scene it compiles into. The engine keeps one per group with content, by scene id
@@ -264,6 +280,46 @@ struct semantic_group_compiled {
     // Names this compile of the group: no other compile of any group in the engine
     // has it. The root pass knows by it that the group's commands are unchanged.
     std::uint64_t compile_serial = 0U;
+    // Its place in the shared page of its tree.
+    semantic_group_placement placement;
+};
+
+// Commands of the root pass over the shared page under one scissor: words of the
+// page's command store.
+struct semantic_group_page_run {
+    std::array<std::uint32_t, 4U> clip{};
+    std::size_t command_offset = 0U;
+    std::size_t command_count = 0U;
+    std::uint32_t draw_calls = 0U;
+};
+
+// The analytic data of the groups of one tree in pages they share (#471): the
+// vertices, indices, brushes and gradient stops of every group in drawing order,
+// with each group's indices, brush indices and stop offsets moved past those
+// before it, and the translation of a group that takes it late added to its
+// vertices. One bind group names the brushes, the stops and the frame uniforms,
+// so the draws of consecutive groups join into one.
+struct semantic_group_page {
+    std::vector<progpu::native::vector_vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<progpu_native_scene_brush> brushes;
+    std::vector<progpu_native_scene_gradient_stop> stops;
+    WGPUBuffer vertex_buffer = nullptr;
+    WGPUBuffer index_buffer = nullptr;
+    WGPUBuffer brush_buffer = nullptr;
+    WGPUBuffer stop_buffer = nullptr;
+    std::uint64_t vertex_capacity = 0U;
+    std::uint64_t index_capacity = 0U;
+    std::uint64_t brush_capacity = 0U;
+    std::uint64_t stop_capacity = 0U;
+    WGPUBindGroup bind_group = nullptr;
+    // The groups the page was laid out for, in drawing order.
+    std::vector<const semantic_group_compiled*> layout;
+    // The root pass over the page.
+    semantic_span_command_store commands;
+    std::vector<semantic_group_page_run> runs;
+    // Whether the root pass draws from the page.
+    bool valid = false;
 };
 
 // Draws of the root pass of a tree drawn from its groups under one scissor: a
@@ -296,11 +352,12 @@ struct semantic_group_root_chunk {
 // The groups of one tree compiled on their own, and what its root pass draws.
 struct semantic_group_tree_compiled {
     std::unordered_map<std::uint64_t, semantic_group_compiled> groups;
-    // The compiled scenes of the groups with content, in drawing order, and the
-    // compile serial of each.
-    std::vector<semantic_compiled_scene*> order;
+    // The groups with content, in drawing order, and the compile serial of each.
+    std::vector<semantic_group_compiled*> order;
     std::vector<std::uint64_t> order_serials;
-    // The root pass over `order`, in chunks of consecutive groups.
+    // The root pass over `order` from the shared page, or, when the page cannot
+    // hold the tree, in chunks of consecutive groups drawn from their own buffers.
+    semantic_group_page page;
     std::vector<semantic_group_root_chunk> root_chunks;
     // Whether every group of the tree as it is can be drawn this way (`checked`).
     bool checked = false;
@@ -1697,12 +1754,39 @@ struct progpu_native_engine {
         chunk.recorded = false;
     }
 
-    // Releases the root pass of a tree of groups.
-    static void release_group_root_pass(semantic_group_tree_compiled& tree) noexcept {
+    // Releases the chunks of the root pass of a tree of groups.
+    static void release_group_root_chunks(semantic_group_tree_compiled& tree) noexcept {
         for (auto& chunk : tree.root_chunks) {
             release_group_root_chunk(chunk);
         }
         tree.root_chunks.clear();
+    }
+
+    // Releases the shared page of a tree of groups.
+    static void release_group_page(semantic_group_page& page) noexcept {
+        const auto release_buffer = [](WGPUBuffer& buffer) noexcept {
+            if (buffer != nullptr) {
+                wgpuBufferDestroy(buffer);
+                wgpuBufferRelease(buffer);
+                buffer = nullptr;
+            }
+        };
+        if (page.bind_group != nullptr) {
+            wgpuBindGroupRelease(page.bind_group);
+            page.bind_group = nullptr;
+        }
+        page.commands.clear();
+        release_buffer(page.vertex_buffer);
+        release_buffer(page.index_buffer);
+        release_buffer(page.brush_buffer);
+        release_buffer(page.stop_buffer);
+        page = semantic_group_page{};
+    }
+
+    // Releases the root pass of a tree of groups.
+    static void release_group_root_pass(semantic_group_tree_compiled& tree) noexcept {
+        release_group_root_chunks(tree);
+        release_group_page(tree.page);
     }
 
     // Releases the groups of a scene compiled on their own, or of every scene.

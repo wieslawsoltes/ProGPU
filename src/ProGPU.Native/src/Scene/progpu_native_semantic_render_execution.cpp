@@ -7318,7 +7318,7 @@ progpu_native_status replay_compiled_scenes(
     semantic_group_tree_compiled& tree,
     progpu_native_scene_frame_metrics* metrics) {
     const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
-    const std::span<semantic_compiled_scene* const> scenes(tree.order);
+    const auto& groups = tree.order;
     const std::uint64_t submission_start = engine->submission_count;
     // The frame uniforms of the root pass, as render_scene writes them for a frame
     // without destination sampling.
@@ -7383,7 +7383,7 @@ progpu_native_status replay_compiled_scenes(
     };
     const auto replay_direct = [&](std::size_t begin, std::size_t end) noexcept {
         for (std::size_t index = begin; index < end; ++index) {
-            const auto* scene = scenes[index];
+            const auto* scene = &groups[index]->scene;
             for (const auto& span : scene->render_bundle_spans) {
                 set_scissor(span_clip(span));
                 if (span.bundle != nullptr) {
@@ -7398,7 +7398,7 @@ progpu_native_status replay_compiled_scenes(
         }
         return true;
     };
-    // Records the spans of scenes [begin, end) as bundles, one per run of spans
+    // Records the spans of groups [begin, end) as bundles, one per run of spans
     // under one scissor; a span with a bundle of its own keeps it. False when a
     // bundle could not be made: the chunk is then replayed from its lists.
     const auto record_chunk = [&](semantic_group_root_chunk& chunk, std::size_t begin, std::size_t end) {
@@ -7419,7 +7419,7 @@ progpu_native_status replay_compiled_scenes(
             chunk.runs.push_back(run);
         };
         for (std::size_t index = begin; index < end && recorded; ++index) {
-            const auto* scene = scenes[index];
+            const auto* scene = &groups[index]->scene;
             for (const auto& span : scene->render_bundle_spans) {
                 const auto clip = span_clip(span);
                 if (encoder != nullptr && (span.bundle != nullptr || clip != run.clip)) {
@@ -7457,8 +7457,19 @@ progpu_native_status replay_compiled_scenes(
         return recorded;
     };
     bool replayed = true;
-    try {
-        const std::size_t count = scenes.size();
+    if (tree.page.valid) {
+        // The groups from their shared page: a few draws for the whole tree.
+        for (const auto& run : tree.page.runs) {
+            set_scissor(run.clip);
+            if (!replay_semantic_span_commands(
+                    pass, tree.page.commands.data() + run.command_offset, run.command_count, state)) {
+                replayed = false;
+                break;
+            }
+            draw_calls += run.draw_calls;
+        }
+    } else try {
+        const std::size_t count = groups.size();
         const std::size_t chunk_groups = semantic_group_root_chunk_groups;
         const std::size_t chunk_count = (count + chunk_groups - 1U) / chunk_groups;
         while (tree.root_chunks.size() > chunk_count) {

@@ -1443,6 +1443,11 @@ void verify_group_pixels(const gpu_context& gpu)
                 (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U && metrics.command_count == 0U &&
                 metrics.draw_call_count != 0U,
             "a frame of compiled groups with no delta compiled or drew otherwise");
+        // The groups share pages (#471): the tree is one draw, and a frame with no
+        // delta writes none of their bytes.
+        require(metrics.draw_call_count == 1U && metrics.vertex_upload_bytes == 0U &&
+                metrics.index_upload_bytes == 0U && metrics.brush_upload_bytes == 0U,
+            "the compiled groups did not draw from their shared page in one call, or wrote it again");
 
         // A moved group with a child: their translations are written to their
         // transform slots and nothing is compiled.
@@ -1455,6 +1460,10 @@ void verify_group_pixels(const gpu_context& gpu)
         require(submit(move.build(scene, 3U), nullptr) == moved_expected && metrics.command_count == 0U &&
                 metrics.uniform_upload_bytes != 0U,
             "a moved compiled group drew other pixels or was compiled again");
+        // In the shared page a move writes the vertices of the moved groups only.
+        require(metrics.vertex_upload_bytes != 0U && metrics.index_upload_bytes == 0U &&
+                metrics.brush_upload_bytes == 0U && metrics.draw_call_count == 1U,
+            "a moved compiled group wrote more than its vertices to the shared page");
 
         // A replaced content and an added group.
         groups::delta_writer change;
@@ -1520,6 +1529,71 @@ void verify_group_pixels(const gpu_context& gpu)
         require(submit(clip_again.build(scene, 11U), nullptr) == removed_expected &&
                 submit(groups::delta_writer{}.build(scene, 12U), nullptr) == removed_expected,
             "the flattened path drew a stream of the tree from before the compiled frames");
+    }
+
+    // The shared page of a tree (#471) with a group whose content has a clip in its
+    // states: that group keeps its translation in its vertices and draws under its
+    // own scissor, between groups that take theirs late. Each frame is compared
+    // with the same tree drawn on the flattened path (a frame that captures CPU
+    // stages takes it).
+    {
+        constexpr std::uint64_t scene = 0x9477U;
+        const auto clipped_fragment = [&](progpu_native_color color, float size) {
+            semantic_scene_builder builder(0x9478U, 1U);
+            auto state = semantic_scene_builder::identity_state();
+            state.flags = PROGPU_NATIVE_SCENE_STATE_CLIP_RECT;
+            state.clip_rect = {1.0F, 1.0F, size * 0.75F, size * 0.75F};
+            std::uint32_t index = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_state(state, index), "clipped group state");
+            content(builder, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, color, size, index);
+            std::vector<std::byte> bytes;
+            require(builder.build(bytes), "clipped group fragment");
+            return bytes;
+        };
+        progpu_native_engine* flattened = create_engine(gpu);
+        const auto compare = [&](const std::vector<std::byte>& delta, const char* what) {
+            auto captured = frame;
+            captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+            require(progpu_native_engine_submit_scene_stream(flattened, &captured, delta.data(), delta.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the flattened tree did not render");
+            const auto expected = read_target(gpu, texture, extent);
+            require(progpu_native_engine_submit_scene_stream(engine, &frame, delta.data(), delta.size(), nullptr,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the paged tree did not render");
+            // One draw per run of groups under one scissor: here three.
+            require(read_target(gpu, texture, extent) == expected && metrics.draw_call_count == 3U, what);
+        };
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(6.0F, 4.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(20.0F, 10.0F);
+        build.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(3.0F, 12.0F);
+        build.add(3U, 2U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(40.0F, 30.0F);
+        build.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F));
+        build.content(2U, clipped_fragment(green, 16.0F));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+        build.content(4U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 8.0F));
+        compare(build.build(scene, 1U), "a paged tree with a clipped group drew other pixels than the flattened tree");
+        compare(groups::delta_writer{}.build(scene, 2U), "a paged tree with no delta drew other pixels");
+        // The clipped group moves with its child: it is compiled again, the child
+        // writes its vertices with the new translation.
+        groups::delta_writer move;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(24.0F, 7.0F);
+        move.properties(2U, moved);
+        compare(move.build(scene, 3U), "a moved clipped group drew other pixels in the paged tree");
+        // A changed content of another size relays the page out.
+        groups::delta_writer change;
+        change.content(1U, clipped_fragment(blue, 14.0F));
+        change.remove(4U);
+        compare(change.build(scene, 4U), "a relaid paged tree drew other pixels than the flattened tree");
+        progpu_native_engine_destroy(flattened);
     }
     wgpuTextureViewRelease(view);
     wgpuTextureDestroy(texture);
