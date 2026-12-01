@@ -1237,7 +1237,6 @@ void verify_group_pixels(const gpu_context& gpu)
     const auto translation = [](float x, float y) { return progpu_native_affine_2d{1.0F, 0.0F, 0.0F, 1.0F, x, y}; };
 
     // The scene written whole.
-    semantic_scene_builder whole(0x9471U, 1U);
     const auto state_of = [&](semantic_scene_builder& builder, const progpu_native_affine_2d& transform) {
         auto state = semantic_scene_builder::identity_state();
         state.transform = transform;
@@ -1245,28 +1244,33 @@ void verify_group_pixels(const gpu_context& gpu)
         require(builder.add_state(state, index), "group reference state");
         return index;
     };
-    require(whole.save(state_of(whole, translation(10.0F, 5.0F))), "reference save 1");
-    content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
     progpu_native_scene_layer faded{};
     faded.struct_size = sizeof(faded);
     faded.opacity = 0.5F;
     faded.blend_mode = PROGPU_NATIVE_BLEND_SRC_OVER;
     faded.mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
     faded.effect_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
-    require(whole.push_layer(faded), "reference layer 2");
-    require(whole.save(state_of(whole, translation(14.0F, 25.0F))), "reference save 2");
-    content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
-    require(whole.restore() && whole.pop_layer() && whole.restore(), "reference end 1");
     auto clipped = faded;
     clipped.opacity = 1.0F;
     clipped.flags = PROGPU_NATIVE_SCENE_LAYER_BOUNDS;
     clipped.bounds = {30.0F, 30.0F, 20.0F, 20.0F};
-    require(whole.push_layer(clipped), "reference layer 3");
-    require(whole.save(state_of(whole, translation(30.0F, 30.0F))), "reference save 3");
-    content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, blue, 24.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
-    require(whole.restore() && whole.pop_layer(), "reference end 3");
-    std::vector<std::byte> whole_stream;
-    require(whole.build(whole_stream), "reference scene");
+    const auto whole_scene = [&](float x1, float y1, progpu_native_color third, std::uint64_t generation) {
+        semantic_scene_builder whole(0x9471U, generation);
+        require(whole.save(state_of(whole, translation(x1, y1))), "reference save 1");
+        content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        require(whole.push_layer(faded), "reference layer 2");
+        require(whole.save(state_of(whole, translation(x1 + 4.0F, y1 + 20.0F))), "reference save 2");
+        content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        require(whole.restore() && whole.pop_layer() && whole.restore(), "reference end 1");
+        require(whole.push_layer(clipped), "reference layer 3");
+        require(whole.save(state_of(whole, translation(30.0F, 30.0F))), "reference save 3");
+        content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, third, 24.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        require(whole.restore() && whole.pop_layer(), "reference end 3");
+        std::vector<std::byte> bytes;
+        require(whole.build(bytes), "reference scene");
+        return bytes;
+    };
+    const auto whole_stream = whole_scene(10.0F, 5.0F, blue, 1U);
 
     // The same as groups.
     const auto fragment = [&](std::uint32_t kind, progpu_native_color color, float size) {
@@ -1341,10 +1345,34 @@ void verify_group_pixels(const gpu_context& gpu)
             read_target(gpu, texture, extent) == expected,
         "a frame with no delta was not a snapshot of the scene");
 
+    // A second frame that moves one group and replaces the content of another:
+    // the pixels of the whole scene written with the same changes.
+    {
+        reference_engine = create_engine(gpu);
+        const auto changed_stream = whole_scene(12.0F, 6.0F, red, 1U);
+        require(progpu_native_engine_submit_scene_stream(reference_engine, &frame, changed_stream.data(),
+                    changed_stream.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "the changed whole scene did not render");
+        const auto changed_expected = read_target(gpu, texture, extent);
+        progpu_native_engine_destroy(reference_engine);
+        groups::delta_writer change;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(12.0F, 6.0F);
+        change.properties(1U, moved);
+        change.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 24.0F));
+        const auto change_delta = change.build(0x9473U, 3U);
+        require(progpu_native_engine_submit_scene_stream(engine, &frame, change_delta.data(), change_delta.size(),
+                    nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "the changed groups did not render");
+        require(read_target(gpu, texture, extent) == changed_expected,
+            "the changed groups drew other pixels than the changed whole scene");
+    }
+
     // A refused delta leaves the tree and the picture as they were.
     groups::delta_writer refused;
     refused.remove(42U);
-    const auto refused_delta = refused.build(0x9473U, 3U);
+    const auto refused_delta = refused.build(0x9473U, 4U);
     require(progpu_native_engine_submit_scene_stream(engine, &frame, refused_delta.data(), refused_delta.size(),
                 nullptr, &metrics) != PROGPU_NATIVE_STATUS_SUCCESS &&
             progpu_native_engine_get_group(engine, 0x9473U, 3U, &info) == PROGPU_NATIVE_STATUS_SUCCESS,

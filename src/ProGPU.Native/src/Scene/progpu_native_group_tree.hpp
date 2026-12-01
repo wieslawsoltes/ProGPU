@@ -727,9 +727,19 @@ inline void flatten_group(output& out, const tree& groups, std::uint64_t id, con
 
 } // namespace flatten_detail
 
+// What the flattened stream of the frame before held at each resource id: a
+// hash of the resource's content and the generation it was given. A resource
+// keeps its generation while its content does not change, and takes the new
+// scene generation when it does, as the engine's retained identities require.
+struct resource_identity final {
+    std::uint64_t hash = 0U;
+    std::uint64_t generation = 0U;
+};
+
 // The scene stream of the tree. Its resources and commands are numbered in
 // drawing order; its offsets are absolute.
-inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id, std::uint64_t generation) {
+inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id, std::uint64_t generation,
+    std::vector<resource_identity>& identities) {
     flatten_detail::output out;
     const progpu_native_affine_2d identity{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};
     flatten_detail::flatten_group(out, groups, root_id, *groups.find(root_id), identity);
@@ -761,9 +771,20 @@ inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id
         std::memcpy(bytes.data() + header.command_offset + index * sizeof(command), &command, sizeof(command));
     }
     std::uint64_t resource_id = 0U;
+    identities.resize(out.resources.size());
     for (std::size_t index = 0U; index < out.resources.size(); ++index) {
         auto resource = out.resources[index];
         resource.resource_id = ++resource_id;
+        std::uint64_t hash = content_hash(std::span(out.arena.data() + resource.payload_offset, resource.payload_size));
+        hash = hash * 31U + content_hash(std::span(out.arena.data() + resource.auxiliary_offset, resource.auxiliary_size));
+        hash = hash * 31U + resource.kind;
+        hash = hash * 31U + resource.flags;
+        auto& identity = identities[index];
+        if (identity.generation == 0U || identity.hash != hash) {
+            identity.hash = hash;
+            identity.generation = generation;
+        }
+        resource.generation = identity.generation;
         if (resource.payload_size != 0U) resource.payload_offset += header.arena_offset;
         if (resource.auxiliary_size != 0U) resource.auxiliary_offset += header.arena_offset;
         std::memcpy(bytes.data() + header.resource_offset + index * sizeof(resource), &resource, sizeof(resource));

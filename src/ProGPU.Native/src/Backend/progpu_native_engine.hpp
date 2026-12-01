@@ -121,6 +121,7 @@ struct progpu_native_engine {
     std::unordered_map<std::uint64_t, progpu::native::groups::tree> group_trees;
     // The scene stream of each tree as last flattened (stage 1 of #470).
     std::unordered_map<std::uint64_t, std::vector<std::byte>> group_streams;
+    std::unordered_map<std::uint64_t, std::vector<progpu::native::groups::resource_identity>> group_identities;
     WGPUInstance instance = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;

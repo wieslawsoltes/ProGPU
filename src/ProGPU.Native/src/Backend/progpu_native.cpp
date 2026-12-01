@@ -821,7 +821,7 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
             auto& flattened = engine->group_streams[header.scene_id];
             if (flattened.empty() || delta_metrics.record_count > delta_metrics.contents_unchanged) {
                 flattened = progpu::native::groups::flatten(engine->group_trees.at(header.scene_id),
-                    header.scene_id, header.generation);
+                    header.scene_id, header.generation, engine->group_identities[header.scene_id]);
             }
             std::memcpy(&header, flattened.data(), sizeof(header));
             const progpu_native_status updated = progpu::native::execution::update_scene(
