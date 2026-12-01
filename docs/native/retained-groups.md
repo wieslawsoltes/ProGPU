@@ -197,12 +197,11 @@ re-encoding, and so does every other property but the content.
 - The submit takes the parts in the host's order: the records of a part apply after those of the
   parts before it. The host keeps parent-before-child order across parts, as FerroUI's band threads
   already keep their bands in order.
-- The engine applies a delta on its owner thread, as today. Compiling the changed groups can later
-  run on worker threads:
-  - each group's compile reads only its own fragment;
-  - render bundles can be encoded on any thread of the device.
-
-  That is a step after #470, measured on its own.
+- The engine applies a delta on its owner thread, as today. The part of a changed group's work
+  that reads only the group runs on worker threads when a frame has enough of it (step 18 of
+  stage 2): the check and hash of each fragment of a delta, and the stream each changed group is
+  compiled from. Render bundles could be encoded on any thread of the device; the compiles still
+  write their GPU data on the owner thread (see Left to do).
 
 ## The mapping for FerroUI (FerroUI #1543)
 
@@ -291,7 +290,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 16 done)
+### Stage 2: compiled per group (route A, steps 1 to 18 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -1011,6 +1010,116 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      (226 to 230 MB, as step 15), the notes of a tree are bounded by its size and kept with their
      capacity, and the GPU buffer checks of `verify_group_pixels` hold.
 
+17. **The writes and level checks of a frame where many groups change** (done).
+   - The problem: the group benchmark gained a mode with frames where many groups change
+     (`many`: a tenth, half and every content of each tree of 1,000 groups replaced, the submit
+     alone timed). Per loop (the thread's cycles, medians of three interleaved runs in `steady`
+     mode), a frame that replaces every analytic content took 71.8 million cycles: 11.5 million
+     applying the delta, 36.7 million compiling the groups and 21.7 million in the page. A
+     profile put 60 % of the submit in `wgpuQueueWriteBuffer`: each queue write stages its bytes
+     in a buffer of its own, so the page's one write per group and buffer (vertices, brushes,
+     stops, styles, indices or glyph instances) and the compile's write of every transform slot
+     cost about 5,000 cycles each, whatever their size. On the glyph and path trees,
+     `levels_hold` added 9 million cycles: it checks each moved or compiled draw against every
+     draw before it (step 13), so its cost grows with the square of the changed draws.
+   - The page writes the ranges of the groups a frame touched together where they lie within
+     16 KB of each other (`write_ranges`): one queue write per run instead of one per group and
+     buffer. The page's arrays hold what its buffers hold, so the bytes between two ranges are
+     written with what they already are. A frame of one changed group writes what it wrote.
+   - A compile writes the group's transform slot only when the target size, scale or the
+     translation it holds changed (`transform_slot_key`, kept in the compiled scene; the write
+     of a move keeps it current). A group compiled again for a new content keeps both.
+   - `levels_hold` gives up when more than a sixteenth of the draws moved: the levels are then
+     made again in the grid of `batch_page_draws`, whose cost follows the draws.
+   - Per loop, millions of cycles (step 16 / this step), every content replaced:
+
+     | Tree | Apply | Compile | Of it, slot writes | Page | Of it, `levels_hold` | Submit |
+     | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+     | Analytic | 11.5 / 11.5 | 36.7 / 30.6 | 6.3 / 0.2 | 21.7 / 1.8 | 0 / 0 | 71.8 / 44.9 |
+     | Glyph | 14.8 / 14.8 | 42.0 / 34.9 | 7.2 / 0.2 | 42.0 / 2.9 | 9.0 / 0.2 | 101.0 / 54.1 |
+     | Path | 14.8 / 14.7 | 52.5 / 47.0 | 6.3 / 0.2 | 37.0 / 2.9 | 9.0 / 0.1 | 105.7 / 65.9 |
+
+18. **Changed groups prepared on worker threads** (done).
+   - The problem: after step 17 the CPU work of a frame of many changed groups that reads only the
+     groups is the check and hash of each fragment of the delta (in `apply`, about 11 million
+     cycles for 1,000 analytic contents) and the stream each group is compiled from:
+     `groups::group_stream`, its validation and its hashes (about 6.5 million). Each reads one
+     group and writes its own record; nothing of the engine.
+   - The pool (`progpu::native::worker_pool`, `src/Backend/progpu_native_worker_pool.hpp`): a few
+     persistent threads that work with the thread that calls `run`. A run splits its items into
+     two parts per thread of about equal estimated cost (the content bytes); the caller and the
+     workers take parts by a compare and exchange of one word that holds the run's epoch, its
+     parts and the parts taken, so a late worker never takes a part of a later run. Workers spin
+     for some thousand pauses after a run, then sleep on an atomic wait. A run allocates nothing
+     once the part bounds have their largest count. On Apple systems the workers take the
+     quality of service of the engine's thread. Browser builds without threads run every job on
+     the caller.
+   - The number of threads, the engine's included: the performance cores where the system tells
+     them apart, else half the hardware threads, at most four;
+     `PROGPU_NATIVE_GROUP_COMPILE_THREADS`, read when an engine is made, sets it (1: no worker).
+     The pool starts its workers the first time a frame has enough work and joins them when the
+     engine is destroyed.
+   - Below 32 KB of content (`group_parallel_bytes`, about 50 analytic groups of the benchmark) a
+     frame does everything on the engine's thread, as before: a frame with a few changed groups
+     wakes no thread, and a frame with one named group does not even plan.
+   - The delta: `groups::tree::apply` with a runner reads the records and checks their own fields
+     first, then checks and hashes the content records' fragments on the threads, each into its
+     own record (`check_fragment`). The record refused is the first in the delta's order, as
+     before: a refusal of the first pass stands only after the fragments of the records before it
+     (and of the refused record itself, when its fragment comes before the check it failed) are
+     found valid. `apply_record` takes the hash of the record.
+   - The compile: before the walk, a plan visits the groups the walk will visit (those a delta
+     names, or the whole tree when `check_tree` found enough changed contents or the target
+     changed) and lists those whose content, transform or target changed, with the transform the
+     walk will compose (`plan_group`). `prepare_ahead` makes their streams on the threads
+     (`prepare_group`), each from a copy of the group's resource identities, into the group's
+     `semantic_group_prepared`. The walk then runs on the engine's thread as before, and
+     `compile_group` takes a prepared stream only when it was made from the same content,
+     transform (bit for bit), scene, generation and resource scope; no compile of the group can
+     come between, so its identities are those it was made from. A group the plan did not foresee
+     (one an atlas change sends back, the second walk of step 9) makes its stream in the walk. The
+     compiles, the atlas inserts, the page and every call on the device and queue stay on the
+     engine's thread, in the walk's order: the pixels do not depend on the threads.
+   - `verify_group_compile_threads` (in `progpu_native_direct2d_webgpu_tests`) draws the same
+     deltas with one and with four threads on two engines (192 groups of analytic, glyph and path
+     contents: the tree, half and all contents replaced, every group moved by a fraction of a
+     pixel, groups removed and added with contents replaced, a frame with no delta, and a delta
+     refused for two broken fragments): the pixels, draws, commands and uploads are the same, and
+     the refused delta names the same first record.
+   - Many changed groups, wall-clock means of five interleaved rounds in `steady` mode on an Apple
+     M3 Pro (five performance cores), in ms, by threads:
+
+     | Build | Analytic 10 % | 50 % | 100 % | Glyph 10 % | 50 % | 100 % | Path 10 % | 50 % | 100 % |
+     | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+     | Step 16 | 4.39 | 16.62 | 22.63 | 6.58 | 24.36 | 31.07 | 6.78 | 25.26 | 33.38 |
+     | Step 17 | 2.76 | 9.25 | 13.05 | 3.51 | 11.70 | 16.01 | 4.03 | 14.27 | 19.06 |
+     | This step, 1 thread | 2.89 | 10.29 | 13.92 | 3.45 | 11.97 | 16.56 | 4.22 | 15.00 | 20.46 |
+     | 2 threads | 2.68 | 8.96 | 11.63 | 3.21 | 10.42 | 13.90 | 3.79 | 13.60 | 17.19 |
+     | 4 threads (the default here) | 2.33 | 7.98 | 10.29 | 2.86 | 9.22 | 12.01 | 3.44 | 11.74 | 14.84 |
+     | 5 threads | 2.30 | 7.59 | 9.63 | 2.75 | 8.90 | 11.51 | 3.39 | 11.62 | 14.67 |
+     | 11 threads | 2.38 | 7.51 | 9.52 | 2.80 | 8.65 | 11.07 | 3.37 | 11.39 | 14.13 |
+
+     With four threads a frame that replaces every content is 21 to 25 % faster than step 17 and
+     55 to 61 % faster than step 16. More threads than the performance cores add little: what is
+     left is on the engine's thread. One thread measures 1 to 7 % slower than step 17 in this run
+     and 1 to 5 % in another (four rounds): the fragments are read in a pass of their own.
+   - Per loop with four threads, millions of cycles of the engine's thread (step 17 / this step),
+     every content replaced: apply 11.5 / 3.9, the compiles 30.6 / 24.4 (their streams 6.6 / 0.6,
+     and 1.8 waiting for the threads), the submit 44.9 / 33.1 (analytic); 54.1 / 39.7 (glyph);
+     65.9 / 50.0 (path). `render_scene` within the compiles is unchanged (22.6 million cycles for
+     1,000 analytic groups): it writes each group's own buffers (see Left to do).
+   - The frames of the earlier benchmark (one changed, no delta, one moved on the three trees,
+     and the whole scene), against step 16, the cost runner rotating the order of the builds over
+     twelve rounds, medians: the instructions of every frame are the same or fewer (the changed
+     frames 0.5 to 2 % fewer); the cycles and the wall clock of each frame are within 3 % of
+     step 16, the whole-scene frames (whose code did not change) included. The worker threads
+     start during the benchmark's setup (1,000 contents per tree) and sleep through these
+     frames.
+   - Memory: the peak resident size of the many-changed benchmark is 221 MB after 30 and after 300
+     rounds, with one thread and with four; that of the earlier benchmark is 225, 229 and 225 MB
+     after 200, 2,000 and 4,000 frames (step 16: 194, 225 and 227 MB). The threads exit when the
+     engine is destroyed: every engine of the tests and benchmarks is.
+
 Left to do:
 
 - **Levels on a move that changes them:** a move that changes a level makes the levels of every
@@ -1037,6 +1146,18 @@ Left to do:
     group's own analytic buffers and slot, which the page path does not draw from (they are the
     fallback's);
   - the counters of #463 for the page writes (the tests use the frame metrics for now).
+- **The compile still writes each group's own buffers:** `render_scene` writes the vertices,
+  indices, brushes and uniforms of a compiled group into buffers of its own, which the root pass
+  over the page does not read (they are the fallback's). For 1,000 changed analytic groups this is
+  about 22 million cycles, two thirds of a frame after step 18, and it stays on the engine's
+  thread. A compile that fills only the CPU side (above, under shared pages), with the group's own
+  buffers written when the fallback first needs them, leaves the compile CPU work that can move to
+  the worker threads as a whole: the family data, vertices and glyph and path lookups, with atlas
+  inserts in a serial step after.
+- **More on the worker threads:** a frame that changes the structure (adds, removes or moves a
+  group) plans only when `check_tree` counts enough changed contents; the check of each changed
+  content (`groups::compiled_alone`) in the walk of the named groups and in `check_tree` stays on
+  the engine's thread.
 - **Frames that change the structure still visit every group:** a delta that adds, removes or
   moves a group walks the whole tree in `check_tree`, the walk of `render_group_tree` and
   `update_group_page` (step 16 visits only the named groups for contents and transforms). An
