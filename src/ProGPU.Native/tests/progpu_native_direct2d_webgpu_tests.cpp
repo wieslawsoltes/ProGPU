@@ -1050,6 +1050,156 @@ std::vector<std::uint8_t> render_hinted_glyphs(const gpu_context& gpu,
 }
 #endif
 
+// One call per frame: a stream submitted renders what the same stream updated
+// and rendered renders; a stream the engine refuses renders nothing.
+std::vector<std::uint8_t> read_target(const gpu_context& gpu, WGPUTexture texture, std::uint32_t extent)
+{
+    const std::uint32_t row_stride = (extent * 4U + 255U) & ~255U;
+    WGPUBufferDescriptor buffer_descriptor{};
+    buffer_descriptor.label = "ProGPU submit readback";
+    buffer_descriptor.size = static_cast<std::uint64_t>(row_stride) * extent;
+    buffer_descriptor.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(gpu.device, &buffer_descriptor);
+    require(buffer != nullptr, "submit readback buffer");
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(gpu.device, nullptr);
+    WGPUImageCopyTexture source{};
+    source.texture = texture;
+    source.aspect = WGPUTextureAspect_All;
+    WGPUImageCopyBuffer destination{};
+    destination.buffer = buffer;
+    destination.layout.bytesPerRow = row_stride;
+    destination.layout.rowsPerImage = extent;
+    const WGPUExtent3D size{extent, extent, 1U};
+    wgpuCommandEncoderCopyTextureToBuffer(encoder, &source, &destination, &size);
+    WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuQueueSubmit(gpu.queue, 1U, &command);
+    map_request mapped{};
+    wgpuBufferMapAsync(buffer, WGPUMapMode_Read, 0U, buffer_descriptor.size, on_buffer_mapped, &mapped);
+    wait_for_gpu_callback(gpu.device, mapped, "submit readback mapping timed out");
+    require(mapped.status == WGPUBufferMapAsyncStatus_Success, "submit readback mapping failed");
+    const auto* bytes = static_cast<const std::uint8_t*>(
+        wgpuBufferGetConstMappedRange(buffer, 0U, buffer_descriptor.size));
+    std::vector<std::uint8_t> result(static_cast<std::size_t>(extent) * extent * 4U);
+    for (std::uint32_t row = 0U; row < extent; ++row)
+        std::copy_n(bytes + static_cast<std::size_t>(row) * row_stride, extent * 4U,
+            result.data() + static_cast<std::size_t>(row) * extent * 4U);
+    wgpuBufferUnmap(buffer);
+    wgpuCommandBufferRelease(command);
+    wgpuCommandEncoderRelease(encoder);
+    wgpuBufferDestroy(buffer);
+    wgpuBufferRelease(buffer);
+    return result;
+}
+
+void verify_scene_stream_submit(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    constexpr std::uint32_t extent = 64U;
+    const auto make_stream = [](std::uint64_t scene_id, std::uint64_t generation) {
+        semantic_scene_builder builder(scene_id, generation);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({0.9F, 0.3F, 0.1F, 1.0F}, 1.0F, brush), "submit brush");
+        for (std::uint32_t index = 0U; index < 6U; ++index) {
+            progpu_native_analytic_primitive shape{};
+            shape.kind = (index % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+            shape.x = static_cast<float>(index * 10U + 1U);
+            shape.y = static_cast<float>(index * 7U + 2U);
+            shape.width = shape.height = 9.0F;
+            shape.corner_radius = 2.0F;
+            shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            shape.transform = semantic_scene_builder::identity_transform();
+            require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {shape.x, shape.y, 9.0F, 9.0F}),
+                "submit shape");
+        }
+        std::vector<std::byte> stream;
+        require(builder.build(stream), "submit stream");
+        return stream;
+    };
+    const auto make_target = [&](WGPUTexture& texture, WGPUTextureView& view) {
+        WGPUTextureDescriptor descriptor{};
+        descriptor.label = "ProGPU submit target";
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {extent, extent, 1U};
+        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        descriptor.mipLevelCount = 1U;
+        descriptor.sampleCount = 1U;
+        texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+        view = wgpuTextureCreateView(texture, nullptr);
+        require(texture != nullptr && view != nullptr, "submit target");
+    };
+    const auto frame_for = [&](WGPUTextureView view) {
+        progpu_native_scene_frame frame{};
+        frame.struct_size = sizeof(frame);
+        frame.width = frame.height = extent;
+        frame.dpi_scale = 1.0F;
+        frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+        frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+        // Ignored by the submit: the stream names its scene and generation.
+        frame.scene_id = 77U;
+        frame.generation = 99U;
+        return frame;
+    };
+    const auto stream = make_stream(0x9468U, 1U);
+
+    progpu_native_engine* reference_engine = create_engine(gpu);
+    WGPUTexture reference_texture = nullptr;
+    WGPUTextureView reference_view = nullptr;
+    make_target(reference_texture, reference_view);
+    progpu_native_scene_metrics scene_metrics{};
+    scene_metrics.struct_size = sizeof(scene_metrics);
+    require(progpu_native_engine_update_scene(reference_engine, stream.data(), stream.size(), &scene_metrics) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "submit reference update");
+    auto reference_frame = frame_for(reference_view);
+    reference_frame.scene_id = 0x9468U;
+    reference_frame.generation = 1U;
+    progpu_native_scene_frame_metrics frame_metrics{};
+    frame_metrics.struct_size = sizeof(frame_metrics);
+    require(progpu_native_engine_render_scene(reference_engine, &reference_frame, &frame_metrics) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "submit reference render");
+    const auto expected = read_target(gpu, reference_texture, extent);
+
+    progpu_native_engine* engine = create_engine(gpu);
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+    make_target(texture, view);
+    const auto frame = frame_for(view);
+    progpu_native_scene_frame_metrics submitted{};
+    submitted.struct_size = sizeof(submitted);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), stream.size(), nullptr,
+                &submitted) == PROGPU_NATIVE_STATUS_SUCCESS && submitted.draw_call_count != 0U,
+        "the submitted stream did not render");
+    require(read_target(gpu, texture, extent) == expected,
+        "the submitted stream rendered other pixels than its update and render");
+    // The same stream again: no validation, the same pixels.
+    progpu_native_scene_metrics again{};
+    again.struct_size = sizeof(again);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), stream.size(), &again,
+                &submitted) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            (again.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U &&
+            read_target(gpu, texture, extent) == expected,
+        "the same stream submitted again was validated or rendered otherwise");
+    // A stream the engine refuses renders nothing and keeps the installed scene.
+    auto broken = make_stream(0x9468U, 2U);
+    broken[8] = std::byte{0xFF};
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, broken.data(), broken.size(), nullptr,
+                &submitted) != PROGPU_NATIVE_STATUS_SUCCESS,
+        "a broken stream was accepted");
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), 8U, nullptr, &submitted) ==
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT &&
+        progpu_native_engine_submit_scene_stream(engine, nullptr, stream.data(), stream.size(), nullptr,
+            &submitted) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+        "a submit without its frame or header was accepted");
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    wgpuTextureViewRelease(reference_view);
+    wgpuTextureDestroy(reference_texture);
+    wgpuTextureRelease(reference_texture);
+    progpu_native_engine_destroy(engine);
+    progpu_native_engine_destroy(reference_engine);
+}
+
 void verify_incremental_picture_backing(const gpu_context& gpu, progpu_native_engine* engine)
 {
     using progpu::native::semantic_scene_builder;
@@ -2325,6 +2475,7 @@ int main(int argc, char** argv)
     // A host owns one engine across scene updates. Keep its device-local
     // pipelines alive across fixtures too: recreating them per image repeats
     // expensive cold D3D12 shader compilation, not rendering validation.
+    verify_scene_stream_submit(gpu);
     progpu_native_engine* engine = create_engine(gpu);
     if (clear_software || (argc == 2 && std::strcmp(argv[1], "--target-clear-only") == 0)) {
         // Diagnostic entry only. The default corpus still executes every
