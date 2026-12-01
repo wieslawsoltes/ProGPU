@@ -25,17 +25,16 @@ bool semantic_scene_builder::add_text_style(
     if (!semantic::is_valid_semantic_text_style(style)) {
         return implementation_->fail(scene_build_error::invalid_argument);
     }
-    for (std::uint32_t index = 0U;
-         index < implementation_->text_styles.size();
-         ++index) {
-        if (std::memcmp(
-                &implementation_->text_styles[index],
-                &style,
-                sizeof(style)) == 0) {
-            style_index = index;
-            implementation_->error = scene_build_error::none;
-            return true;
-        }
+    const std::uint64_t key =
+        scene_builder_detail::record_words_hash(&style, sizeof(style));
+    const std::uint32_t existing = implementation_->text_style_index.find(
+        key, [&](std::uint32_t index) {
+            return std::memcmp(&implementation_->text_styles[index], &style, sizeof(style)) == 0;
+        });
+    if (existing != scene_builder_detail::first_record_index::none) {
+        style_index = existing;
+        implementation_->error = scene_build_error::none;
+        return true;
     }
     if (implementation_->text_styles.size() >=
         PROGPU_NATIVE_SCENE_MAX_TEXT_STYLES) {
@@ -44,6 +43,7 @@ bool semantic_scene_builder::add_text_style(
     try {
         scene_builder_detail::reserve_append(
             implementation_->text_styles, 1U);
+        implementation_->text_style_index.reserve_one();
         if (implementation_->text_style_resource_index ==
             PROGPU_NATIVE_SCENE_NO_INDEX) {
             if (implementation_->resources.size() >=
@@ -68,6 +68,7 @@ bool semantic_scene_builder::add_text_style(
         style_index = static_cast<std::uint32_t>(
             implementation_->text_styles.size());
         implementation_->text_styles.push_back(style);
+        implementation_->text_style_index.insert(key, style_index);
         implementation_->error = scene_build_error::none;
         return true;
     } catch (const std::bad_alloc&) {
