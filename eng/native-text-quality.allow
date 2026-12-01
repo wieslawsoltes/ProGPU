@@ -1,0 +1,8 @@
+# Intended text pixel changes for eng/native-text-quality.py compare --allow.
+#
+# One entry per line: an image name pattern (fnmatch, as in manifest.json),
+# then the reason, which names the commit or the issue of the intended fix.
+# Every entry is shown with images in the pull request that adds it.
+#
+# Example:
+#   matrix/*/rgb-* #456 five-tap LCD filter for RGB glyphs
