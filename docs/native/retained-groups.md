@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 and 2 done)
+### Stage 2: compiled per group (route A, steps 1 to 5 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -303,16 +303,20 @@ How a step is measured:
   `semantic_scene_builder_rgb_transport_is_owned_and_atomic` (the RGB glyph test that #456 fixes),
   so the internal tests after it do not run. `verify_group_pixels` runs in
   `progpu_native_direct2d_webgpu_tests` and passes.
-- The group benchmark, in A/B: keep a copy of `libprogpu_native.dylib` and the benchmark of the
-  base and of each step, run them interleaved several rounds (the library found through
-  `DYLD_LIBRARY_PATH`), and compare the means of the medians. One run of one build varies by about
-  2 %; the order of the builds within a round does not matter.
+- The group benchmark, in A/B: keep a copy of `libprogpu_native.dylib` of the base and of each
+  step, run one build of the benchmark against each library in turn (found through
+  `DYLD_LIBRARY_PATH`), interleaved over several rounds, and compare the means of the medians. One
+  run of one build varies by about 2 %; the order of the builds within a round does not matter.
+  The benchmark only uses the C ABI, so its newest build runs against every library.
 - The layout of `progpu_native_engine` alone moves a frame by about 1 %: with the compiled scene
   placed among the engine's fields, a frame cost 1 to 1.5 % more for code that did not change.
-  The compiled scene is therefore the engine's last field. Check a step that adds or removes
-  engine fields against this before looking for a cause in the code.
+  The compiled scene therefore comes after the other fields, and what stage 2 adds to the engine
+  comes after it. Check a step that adds or removes engine fields against this before looking for
+  a cause in the code.
 
-Numbers, means of interleaved runs (five or six rounds each) on an Apple M3 Pro, in ms:
+Numbers, means of interleaved runs (five rounds each) on an Apple M3 Pro, in ms. The first table
+is from the benchmark before step 5 (four frames), the second from the benchmark of step 5, which
+adds the frame where one group only moves:
 
 | Build | Whole, one changed | Whole, unchanged | Groups, one changed | Groups, no delta |
 | --- | ---: | ---: | ---: | ---: |
@@ -320,6 +324,26 @@ Numbers, means of interleaved runs (five or six rounds each) on an Apple M3 Pro,
 | Step 1 | 3.90 to 3.92 | 3.71 to 3.73 | 4.21 to 4.22 | 0.336 to 0.338 |
 | Step 2 | 3.85 to 3.86 | 3.67 | 4.15 to 4.16 | 0.336 to 0.339 |
 | Step 2 with the release | 3.88 | 3.68 | 4.16 | 0.336 |
+
+| Build | Whole, one changed | Whole, unchanged | Groups, one changed | Groups, no delta | Groups, one moved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base (stage 1) | 3.83 | 3.66 | 4.09 | 0.337 | 3.63 |
+| Step 3 | 3.82 | 3.64 | 4.04 | 0.334 | 3.64 |
+| Step 4 | 4.00 | 3.92 | 1.36 | 1.02 | 1.13 |
+| Step 5 | 3.70 | 3.65 | 1.22 | 0.98 | 1.08 |
+
+What the numbers say:
+
+- A changed group now costs that group: its compile is about 0.05 to 0.1 ms of the 1.2 ms. The
+  rest is the root pass, which replays the 1,000 groups as 1,000 draws, each with its own bind
+  group and buffers (a profile puts it in `wgpuRenderPassEncoderEnd`, where wgpu records the pass
+  into Metal, and in the driver's `drawIndexedPrimitives`).
+- That root pass is also why a frame with no delta costs 0.98 ms instead of 0.34 ms: stage 1
+  replays the kept bundles of one flattened scene, whose 6,000 shapes draw in a few calls. The
+  floor of route A is one draw per group until groups share pages (#471, below).
+- A moved group costs the root pass and an 8-byte write.
+- The whole-scene frames run on the same engine as the groups; step 4's 4.00 and 3.92 did not
+  repeat with step 5 and are within the noise of a run with 1,000 more compiled scenes alive.
 
 1. **The compiled scene as a structure** (pure refactor, done).
    - `semantic_compiled_scene` (`src/Backend/progpu_native_engine.hpp`) holds what `render_scene`
@@ -356,39 +380,72 @@ Numbers, means of interleaved runs (five or six rounds each) on an Apple M3 Pro,
    - `release_compiled_scene()` releases what the structure `compiled` points at owns, and
      `release_compiled_scene(scene)` one it does not point at (a retained group's). The engine's
      destructor uses it for its own.
+3. **A group compiled on its own** (done).
+   - `groups::group_stream` (`src/Scene/progpu_native_group_tree.hpp`) writes the stream of one
+     group's content with a transform composed into it, as `flatten` writes it within the tree: a
+     `SAVE` of a state of that transform around the copied fragment, resources numbered in drawing
+     order, generations kept while a resource's content is unchanged.
+   - `compile_group` (`src/Scene/progpu_native_group_execution.cpp`) installs that stream as the
+     scene `render_scene` reads by exchanging the engine's scene fields (snapshot, id, generation,
+     hash, header, metrics) with the group's, and points `compiled` at the group's compiled scene;
+     both go back when it returns. Nothing is parked, so the scenes kept per target (#454) never
+     take the group's stream, and `select_retained_scene` sees the group's id as the active one.
+   - With `semantic_compile_only` set, `render_scene` returns after the compile phase, before the
+     replay pass: its spans stay in the group's compiled scene and the encoder stays open with the
+     compute work of the compile.
+   - The engine keeps a `semantic_group_compiled` per group with content, in a
+     `semantic_group_tree_compiled` per scene id (`group_compiled`), and releases them with
+     `release_group_compiled`.
+4. **The groups replayed in one root pass** (done).
+   - `render_group_tree` decides per tree: every group must have no clip and an opacity of one
+     (`groups::drawn_without_layer`) and content that `groups::compiled_alone` accepts (analytic
+     shapes in states without a mask). Any other tree keeps the flattened path of stage 1, and so
+     do frames with damage, a mapped presentation or captured CPU stages. The check runs when a
+     delta has records; its answer is kept with the tree.
+   - It walks the tree in drawing order (a group's content, then its children), compiles the
+     groups whose content, composed transform or target changed, and passes their compiled scenes
+     in order to `replay_compiled_scenes`, which replays the spans of each in one pass and submits
+     the encoder. A frame with no records replays the kept order without a walk.
+   - The flattened stream of the tree is made again after frames drawn this way; a tree that goes
+     to the flattened path releases the compiled scenes of its groups; removed groups release
+     theirs.
+   - Limits, each a reason a tree takes the flattened path:
+     - **Paths:** the path vertices hold coordinates in the one path atlas, which each compile
+       packs again. They wait for a path atlas that keeps the placements of more than one compiled
+       scene.
+     - **Glyph runs:** a full glyph atlas is cleared, and the instances of the groups compiled
+       before would then sample other tiles. They wait for atlas tiles that stay while another
+       compiled scene fills the atlas, or for a recompile of the groups that used a cleared atlas.
+     - **Images, strokes, layers and masks in content:** not yet validated alone.
+     - **Group clips and opacity:** wait for layers per group (a rectangle clip as a scissor, a
+       rounded clip as a pooled mask slot, opacity as a composite).
+5. **The transform slot** (done for the analytic family).
+   - Each compiled scene of a group has `transform_uniform_buffer`: the frame uniforms with the
+     group's translation as the late transform the vertex stage reads (`mvp`, as for static
+     buffers). The analytic family's bind group names it in place of the frame uniforms.
+   - A group whose content has no clip in its states (`groups::translates_late`) is compiled with
+     the linear part of its full transform only, and its analytic vertices are marked static (shape
+     type plus 200). A delta that changes only its translation, or an ancestor's, writes the 8 bytes
+     of the translation into the slot and encodes nothing. A change of the linear part compiles the
+     group again, since the antialiasing padding is computed for the scale.
+   - Pixels: identical to the scene written whole for translations (the vertex stage adds the
+     translation to the position the CPU computed with the linear part, which is the CPU's own sum
+     when the linear part is the identity). `verify_group_pixels` moves a group with a child this
+     way.
+   - The path, glyph and image families read the slot when their content can be compiled alone.
 
-Left to do, with what was found while doing steps 1 and 2:
+Left to do:
 
-3. **Compile one group on its own:** its fragment, with its transform, into its own compiled
-   structure, without the root pass.
-   - Where to keep them: a `semantic_compiled_scene` per group, by scene id and group id beside
-     `group_trees`, released with `release_compiled_scene(scene)` when the group is removed or its
-     scene dropped (after the submission that used it completed).
-   - The input of a compile: `render_scene` reads the scene from the engine, not from the frame:
-     `semantic_scene_snapshot`, `semantic_scene_header`, `semantic_scene_id`,
-     `semantic_scene_generation` and `semantic_scene_hash`, which `update_scene` installs together
-     with the content hashes (now `compiled->hashes`). A group's compile must install its own stream
-     the same way and put the root's back, without the parking of scenes per target (#454) taking
-     the group's stream for another target's scene. Moving these inputs into
-     `semantic_compiled_scene` too is the likely shape; parked scenes keep copies of them.
-   - The stream of one group: the fragment with the group's full transform composed, as `flatten`
-     makes it for the whole tree (`flatten_detail::copy_fragment`), so that the CPU transform of
-     today still applies until step 5.
-   - Where to stop: in `render_scene` the compile phase ends at
-     `compiled.span_bundles.end_compile()`; the replay pass (search for "semantic 2D bundle replay
-     pass") follows, then `flush_encoder()` submits. A compile-only mode returns after the compile
-     phase, keeping the encoder's compute work (path and glyph rasters) for the frame's submit.
-   - Which groups: content that `fragment_supported` accepts, with no layer, mask, effect,
-     destination sampling or path (see step 2); others stay on the flattened path.
-4. **Replay the groups in one root pass.**
-   - The root pass replay walks `compiled.render_bundle_spans`: it sets each span's scissor, then
-     executes its kept bundle or replays its span commands from `compiled.span_commands`.
-   - Walk the groups in order instead, each with its own spans and command store. A span's command
-     list holds the handles it binds (the group's own `analytic_uniform_bind_group` and buffers), so
-     replaying another group's list needs nothing from the engine's compiled scene.
-   - Groups with an opacity below one or a rounded clip keep the flattened path until layers per
-     group exist.
-5. **The transform slot.** A per-group uniform read by the vertex stage of the analytic, path, glyph
-   and image families, so that a transform change re-encodes nothing.
-
-Then fill the group counters of #463 and measure the 1,000-group benchmark against stage 1.
+- **Counters (#463).** The frame counters of #463 are not on this stack. Each tree's
+  `semantic_group_tree_compiled` already counts, per frame, `groups_reencoded`, `groups_reused`,
+  `groups_moved` (reused with only the slot written), `groups_removed` and `group_upload_bytes`;
+  they are copied into the frame counters once the stacks merge, and the tests listed under
+  Counters are then written against them.
+- **The root pass floor: shared pages (#471).** One draw per group makes the root pass cost the
+  number of groups. With the groups' vertices in pages they share, and the slot index carried per
+  instance instead of per bind group, consecutive groups of one family draw in one call, and a
+  frame with no delta comes back to the cost of stage 1.
+- **More content compiled alone:** glyph runs and paths (the atlas conditions above), images,
+  strokes; then clips and opacity per group; the slot in every family.
+- **Device loss:** the tree is not yet cloned to a replacement engine (as in stage 1); the compiled
+  groups are GPU data and are compiled again there.
