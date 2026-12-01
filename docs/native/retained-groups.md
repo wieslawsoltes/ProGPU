@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 11 done)
+### Stage 2: compiled per group (route A, steps 1 to 11 done; paths per group next)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -686,10 +686,43 @@ Left to do:
   draws. Only the draws from the moved group's first draw on can change level, and only through
   draws whose bounds meet its old or new bounds; a move that changes no level could keep the
   commands and write the group's ranges at their places.
-- **Paths compiled per group.** The path vertices hold coordinates in the path atlas, which each
-  compile packs again from the origin (`path_rasters` keeps the placements of the last compile
-  only). They need what the glyph atlas has: a cache of placements by path content kept across
-  compiles, and then the same epochs and second walk.
+- **Paths compiled per group (next, not started).** The path vertices hold coordinates in the
+  path atlas, which each compile packs again from the origin. What has to change, as found in
+  the code:
+  - `render_paths` (`src/Backend/progpu_native_path_execution.cpp`) packs every path of a
+    compile from (2, 2) with local cursors (`atlas_x`, `atlas_y`, `row_height`). Its
+    `retained_tiles` map shares a tile between paths of one compile only, and its
+    `native_path_cache_key` holds segment and boolean-node offsets into the frame, not their
+    content. A cache across compiles needs a key of the content: a hash of the path's segments
+    and boolean nodes (wide enough that a collision is not a concern, or checked against a
+    copy) with the bounds, raster scale, subpixel phases, fill rule and sample grid the key
+    already holds; the cursors move into the cache with the placements.
+  - `engine->path_rasters` drives the compute dispatch sizes and the copies of coverage into
+    the atlas (the loops over it before the raster passes and after them), and the vertex build
+    reads each path's placement from it. A path found in the cache must keep its placement for
+    the vertices and stay out of the raster and copy loops.
+  - `resize_path_atlas` (`src/Backend/progpu_native_path_text_resources.cpp`) replaces the
+    texture without copying it. With placements kept it must copy the old atlas into the new
+    one, in the open scene encoder, as the glyph atlas does (step 9).
+  - A full atlas starts a new epoch: the cache is cleared and the compile packs again from the
+    origin; paths of the same compile placed in the old epoch are placed again (the compile
+    restarts its loop).
+  - `compiled_payload_hit` skips the raster work when a compiled scene's path content did not
+    change, on the assumption that the atlas still holds its tiles. Each compiled scene then
+    records the path atlas epoch and bind group of its vertices (as `glyph_atlas_epoch` and
+    `glyph_atlas_bind_group`) and compiles its path family again when either changed; groups
+    record them too and take part in the second walk of `render_group_tree`.
+  - The group side: `groups::compiled_alone` accepts path draws, and the root pass over the
+    page must handle them. Path draws set bind group 0 to the compiled scene's analytic bind
+    group (`encode_semantic_path_draw` through `select_semantic_analytic_uniform_bind_group`),
+    the handle `walk_page_draws` replaces with the page's bind group, whose brushes are the
+    page's; their brush indices (path brushes) are not moved past the page's. Either the path
+    brushes go into the page with their indices moved (as `fill_group` moves analytic brush
+    indices), or path draws keep the group's own bind group (bind group 1 is
+    `path_atlas_bind_group`, which tells them apart). A group that takes its translation late
+    needs it in its path vertices as well (the page adds it to analytic vertices and glyph
+    instances only); path draws read the group's own buffers and are drawn as draws without
+    bounds (`page_family::none`) until the path vertices have a place in the page.
 
 - **Counters (#463).** The frame counters of #463 are not on this stack. Each tree's
   `semantic_group_tree_compiled` already counts, per frame, `groups_reencoded`, `groups_reused`,
