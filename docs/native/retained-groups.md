@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 8 done)
+### Stage 2: compiled per group (route A, steps 1 to 10 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -374,6 +374,31 @@ What the numbers say:
   and 0.53 ms for step 8. Work taken out of a frame this short is not yet worth its time on this
   machine; it is kept because it scales with the groups that changed, not with the tree.
 
+Steps 9 and 10, glyph groups. The benchmark of step 9 adds a second tree of 1,000 groups, each
+a rectangle and a styled run of eight glyphs of four outlines, with the three group frames. On
+the base (step 8) that tree takes the flattened path. Means of interleaved runs, default mode
+(left) and `steady` mode (right), in ms:
+
+| Build | Glyph groups, one changed | Glyph groups, no delta | Glyph groups, one moved |
+| --- | ---: | ---: | ---: |
+| Step 8 (flattened) | 5.72 to 6.11 / 5.65 to 5.80 | 1.51 to 1.61 / 1.49 to 1.54 | 5.18 to 5.43 / 5.09 to 5.27 |
+| Step 9 | 2.87 / 2.38 | 1.98 / 1.65 | 2.51 / 2.10 |
+| Step 10 | 2.06 to 2.07 / 1.59 to 1.64 | 1.33 to 1.41 / 1.09 to 1.15 | 1.50 to 1.58 / 1.21 to 1.28 |
+
+- Step 9 compiles one group instead of the tree: a changed or moved glyph group costs half of
+  the flattened frame. Its frame with no delta is slower than the flattened one: each group's
+  glyph draw binds its own instance buffer and text bind group.
+- Step 10 draws the glyphs from the page and moves a glyph group by writing its instances: about
+  3.5 and 4 times faster than the flattened path for a changed and a moved group. A frame with
+  no delta is 25 % faster than the flattened one, not more: rectangle and glyph run alternate in
+  every group, so the root pass sets two pipelines and draws twice per group (see Left to do).
+- The analytic group frames, measured with the benchmark of step 8 (no glyph tree), are those of
+  step 8 in both modes (0.328 / 0.037 / 0.108 ms against 0.329 / 0.037 / 0.113 ms by default,
+  0.361 / 0.047 / 0.129 against 0.363 / 0.043 / 0.130 in `steady` mode, one changed / no delta
+  / one moved). In the benchmark of step 9 they look slower by default and in `steady` mode
+  next to the faster glyph frames, and so do the whole-scene frames, whose code did not change:
+  the clock effect described above.
+
 1. **The compiled scene as a structure** (pure refactor, done).
    - `semantic_compiled_scene` (`src/Backend/progpu_native_engine.hpp`) holds what `render_scene`
      compiles: the content hashes, the group page plan, the family pages (brush, text style,
@@ -442,9 +467,8 @@ What the numbers say:
      - **Paths:** the path vertices hold coordinates in the one path atlas, which each compile
        packs again. They wait for a path atlas that keeps the placements of more than one compiled
        scene.
-     - **Glyph runs:** a full glyph atlas is cleared, and the instances of the groups compiled
-       before would then sample other tiles. They wait for atlas tiles that stay while another
-       compiled scene fills the atlas, or for a recompile of the groups that used a cleared atlas.
+     - **Glyph runs:** done by step 9 (color glyphs, painted glyph runs and RGB glyph runs
+       still wait: their atlas and paint bindings are per scene).
      - **Images, strokes, layers and masks in content:** not yet validated alone.
      - **Group clips and opacity:** wait for layers per group (a rectangle clip as a scissor, a
        rounded clip as a pooled mask slot, opacity as a composite).
@@ -515,7 +539,92 @@ What the numbers say:
      a group each frame for 10,000 frames, each drawn from the page in one call, and checks that
      the buffers and their bytes after the last frame are those after the hundredth.
 
+9. **Glyph runs compiled per group** (done).
+   - The problem: the glyph instances of a compiled scene name tiles of the engine's glyph atlas
+     by their texel coordinates, and the commands of its spans name the atlas bind group. A full
+     atlas is cleared and packed again from the origin with the payload of the compile that
+     filled it, and a grown atlas is a new texture with a new bind group. The groups compiled
+     before would then sample other tiles, or bind an old texture.
+   - The options weighed:
+     - *Pages of the atlas with a generation, and a group that names an evicted page compiled
+       again:* the right unit of invalidation, but a page array changes the text shaders (a layer
+       index per instance) and the bind group layout of every text pipeline.
+     - *Growing the atlas instead of clearing it:* it already grows from 1,024 to 4,096 texels and
+       keeps its tiles while it grows; at 4,096 it is 16 MB of R8 and cannot grow further, so a
+       full atlas still has to drop tiles. Growth alone moves the problem, it does not solve it.
+     - *Placements held by groups and kept while held:* needs a reference count per tile and an
+       allocator that frees and reuses holes; the shelf packer cannot reuse a hole, and a tile
+       no group holds is still worth keeping for the next compile that names the glyph.
+   - The decision: **epochs of the atlas cache, with a second walk.** It is the first option at
+     the granularity the packer has: the whole atlas is one page.
+     - `glyph_atlas_cache` counts epochs: every `clear()` starts a new one. Within an epoch tiles
+       are only added, never moved or overwritten, so instances built in an epoch stay valid while
+       it lasts.
+     - Each compiled scene records the epoch its instances were built in and the atlas bind group
+       of that time (`glyph_atlas_epoch`, `glyph_atlas_bind_group`). A scene whose epoch or atlas
+       bind group is not current prepares its glyph family again (the instances are built from
+       the new tiles) and records its commands again; this holds for whole scenes too (a scene
+       kept for another target, #454, after a group filled the atlas).
+     - Each group records the same (`semantic_group_compiled::glyph_atlas_epoch`,
+       `text_atlas_bind_group`). The walk of `render_group_tree` compiles again a group whose
+       atlas changed. When a compile in the walk starts a new epoch (the atlas was full) or
+       replaces the atlas texture (it grew), the groups compiled before it in the same walk name
+       the old one: the tree is walked a second time, which compiles them again; their glyphs are
+       then placed in the new epoch, after the glyphs of the group that filled the atlas. The
+       second walk is a compaction: only the glyphs the tree draws are placed again.
+     - If the second walk starts yet another epoch, the glyphs of the tree do not fit the atlas
+       together, and the tree takes the flattened path until it changes (the flattened scene then
+       fails the same way the whole scene would).
+     - The atlas grows inside an open scene encoder: the copy of the old atlas is encoded after
+       the raster work of the groups compiled before in the frame (not submitted yet) and before
+       the work for the new atlas, and the old texture is released, not destroyed, so it lives
+       until that encoder is done.
+     - An abandoned scene encoder (a failed compile or replay) clears the atlas cache, since the
+       raster work it held never runs.
+     - Cost: a clear compiles every glyph group of the tree once; it comes after the atlas filled
+       at its largest size, so after many frames of new glyphs. Growth compiles them once per
+       doubling (twice in an engine's life).
+   - What may be compiled alone (`groups::compiled_alone`): glyph runs (`DRAW_GLYPH_RUN`) of
+     outlines carried or registered with the engine, styled or not, and text style tables.
+   - Each compiled scene creates its own text style sentinel and text bind group
+     (`create_compiled_text_bindings`); the text pipeline and the atlas stay with the engine.
+   - `verify_group_pixels` compares a tree of glyph groups with the same tree on the flattened
+     path through a move, a changed run and frames with no delta; then glyphs large enough that
+     nine fill the atlas at its largest size, so that the atlas grows while the raster work of a
+     group compiled before in the frame is pending, and later fills (each a second walk), over
+     twelve frames of new glyphs.
+10. **Glyph instances in the shared page** (done).
+   - The page of a tree holds the glyph instances and text styles of its groups, each group's
+     style indices moved past the styles before it (`fill_group_glyphs`). One instance buffer and
+     one text bind group (the frame uniforms and the page's styles) serve the tree. The commands
+     over the page replace a group's own text bind group and instance buffer with the page's,
+     move its first instance to its place, and join a glyph draw with the one before when it
+     continues it with the same state.
+   - A group whose content draws glyph runs takes its translation late: it is compiled with the
+     linear part of its transform, and the page adds the translation to its instance positions.
+     That is the sum the CPU makes when it applies the whole transform (`transform_point` adds
+     the translation last), so the pixels stay those of the flattened tree. A move writes the
+     group's instances (and analytic vertices) in the page and compiles nothing.
+   - The text vertex stage reads no transform slot: its late transform (`mvp`) would take the
+     glyphs out of the certified coverage frame and change their pixels. A tree with a late
+     glyph group therefore takes the flattened path when its page cannot be made.
+   - `verify_group_pixels` checks that a moved glyph group writes its instances and compiles
+     nothing, and replaces a glyph group by another for 2,000 frames with the memory flat.
+
 Left to do:
+
+- **Draws of different families across groups.** A tree whose groups each draw a rectangle and
+  a glyph run alternates pipelines in the root pass over the page: two draws and about ten
+  commands per group, where a tree of analytic groups is one draw. The next step is batching by
+  bounds: a draw joins the last batch with its state when it does not overlap any draw emitted
+  after that batch, which keeps the pixels (draws that touch no common pixel commute). The
+  bounds must be conservative and taken from what the GPU rasterizes (the analytic quads and the
+  glyph quads as the vertex stages expand them), and they change with a move, so the order is
+  made again on moves as well; it pays where groups do not overlap, as in lists and grids.
+- **Paths compiled per group.** The path vertices hold coordinates in the path atlas, which each
+  compile packs again from the origin (`path_rasters` keeps the placements of the last compile
+  only). They need what the glyph atlas has: a cache of placements by path content kept across
+  compiles, and then the same epochs and second walk.
 
 - **Counters (#463).** The frame counters of #463 are not on this stack. Each tree's
   `semantic_group_tree_compiled` already counts, per frame, `groups_reencoded`, `groups_reused`,
@@ -534,7 +643,7 @@ Left to do:
   `render_group_tree` run over the whole tree on any frame with records. A delta without
   structure records (contents and properties only) could name the groups to visit: the touched
   groups and the subtrees of changed transforms.
-- **More content compiled alone:** glyph runs and paths (the atlas conditions above), images,
+- **More content compiled alone:** paths (above), color glyphs and painted glyph runs, images,
   strokes; then clips and opacity per group; the slot in every family. Each family compiled alone
   also needs its place in the shared page; until it has one, its draws keep their own buffers
   within the root pass over the page, one draw per group.
