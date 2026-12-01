@@ -7,6 +7,11 @@
 //                                                    busy for 6 ms after each round
 //   progpu_native_group_benchmark [frames] groups    only frames with one changed
 //                                                    group, for a profiler
+//   progpu_native_group_benchmark [frames] many [steady]
+//                                                    frames where many groups change:
+//                                                    10, 50 and 100 % of each tree's
+//                                                    contents replaced, the submit
+//                                                    alone timed
 //
 // The CPU lowers its clock while it waits for the GPU between frames, and the
 // shorter the group frames are, the lower it goes before the next frame: a change
@@ -270,7 +275,59 @@ int main(int argc, char** argv) {
     std::uint64_t generation = 1U;
     const auto unchanged_whole = whole(1U, 0U, 0.2F);
     const bool only_groups = argc > 2 && std::strcmp(argv[2], "groups") == 0;
-    const bool steady = argc > 2 && std::strcmp(argv[2], "steady") == 0;
+    const bool many = argc > 2 && std::strcmp(argv[2], "many") == 0;
+    const bool steady = argc > 2 && (std::strcmp(argv[2], "steady") == 0 ||
+                                        (many && argc > 3 && std::strcmp(argv[3], "steady") == 0));
+    if (many) {
+        // Frames where many groups change: a tenth, half and every group of each
+        // tree gets a new content, alternating between two fragments so that every
+        // replaced content differs from the one it replaces. The groups replaced
+        // are spread over the tree and move on each frame.
+        const std::array<const char*, 3U> trees{"groups", "glyph groups", "path groups"};
+        const std::array<std::uint64_t, 3U> scene_ids{4800U, 4900U, 5000U};
+        const std::array<std::uint32_t, 3U> percents{10U, 50U, 100U};
+        const std::array<std::array<std::vector<std::byte>, 2U>, 3U> contents{{
+            {fragment(0.9F), fragment(0.5F)},
+            {glyph_fragment(0.9F), glyph_fragment(0.5F)},
+            {path_fragment(0.9F), path_fragment(0.5F)},
+        }};
+        std::array<std::uint64_t, 3U> generations{generation, glyph_generation, path_generation};
+        std::array<std::array<std::vector<double>, 3U>, 3U> times{};
+        for (int f = 0; f < frames; ++f) {
+            for (std::size_t t = 0U; t < trees.size(); ++t) {
+                for (std::size_t p = 0U; p < percents.size(); ++p) {
+                    const std::uint32_t stride = 100U / percents[p];
+                    groups::delta_writer delta;
+                    for (std::uint32_t g = static_cast<std::uint32_t>(f) % stride; g < group_count; g += stride) {
+                        delta.content(g + 1U, contents[t][static_cast<std::size_t>(f) % 2U]);
+                    }
+                    const auto bytes = delta.build(scene_ids[t], ++generations[t]);
+                    const auto start = std::chrono::steady_clock::now();
+                    submit(bytes);
+                    times[t][p].push_back(
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+                    (void)wgpuDevicePoll(device, true, nullptr);
+                }
+            }
+            if (steady) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6);
+                volatile std::uint64_t spins = 0U;
+                while (std::chrono::steady_clock::now() < until) {
+                    spins = spins + 1U;
+                }
+            }
+        }
+        std::printf("medians in ms:");
+        for (std::size_t t = 0U; t < trees.size(); ++t) {
+            for (std::size_t p = 0U; p < percents.size(); ++p) {
+                std::printf("%s %s, %u %% changed %.3f", t + p == 0U ? "" : " |", trees[t], percents[p],
+                    median(times[t][p]));
+            }
+        }
+        std::printf("\n");
+        progpu_native_engine_destroy(engine);
+        return 0;
+    }
     for (int f = 0; f < frames; ++f) {
         ++generation;
         if (only_groups) {
