@@ -284,18 +284,20 @@ struct semantic_group_own_handles {
 // scene it compiles into. The engine keeps one per group with content, by scene id
 // and group id, while its tree is drawn by the root pass of its groups.
 //
-// A frame with records visits every group of the tree in `check_tree`, the walk of
-// `render_group_tree`, `update_group_page` and `walk_page_draws`, and the records
-// are far apart (each holds its compiled scene): such a frame costs about one cache
-// miss per group for each cache line of a record it reads. The fields those visits
+// A frame whose records change the structure of the tree visits every group of it
+// in `check_tree`, the walk of `render_group_tree`, `update_group_page` and
+// `walk_page_draws` (a frame of contents and transforms only visits the groups its
+// records name), and the records are far apart (each holds its compiled scene):
+// such a frame costs about one cache miss per group for each cache line of a
+// record it reads. The fields those visits
 // read therefore come first, on cache lines of their own (the record is aligned to
-// them), in the order the visits read them: 224 bytes, four lines, with the
+// them), in the order the visits read them: 232 bytes, four lines, with the
 // compiled scene read only for the groups a frame compiles (and the command lists
 // of its spans by `walk_page_draws`). A field read by those visits belongs here,
 // not after them.
 struct alignas(64) semantic_group_compiled {
     // The first line holds what `check_tree` reads (`alone_hash`, `alone`,
-    // `last_frame`); the walk reads up to `dpi_scale`.
+    // `last_frame`); the walk reads up to `order_index`.
     // Whether the content of `alone_hash` can be compiled on its own
     // (`groups::compiled_alone`).
     std::uint64_t alone_hash = 0U;
@@ -325,6 +327,9 @@ struct alignas(64) semantic_group_compiled {
     std::uint32_t width = 0U;
     std::uint32_t height = 0U;
     float dpi_scale = 0.0F;
+    // Its place in the tree's groups in drawing order (`order`), as the last walk
+    // of the whole tree found it, for the walks of the groups a delta names.
+    std::uint32_t order_index = 0U;
     // Its place in the shared page of its tree (`update_group_page`, and
     // `walk_group_draws` for its bases).
     semantic_group_placement placement;

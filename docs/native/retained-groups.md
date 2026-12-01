@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 15 done)
+### Stage 2: compiled per group (route A, steps 1 to 16 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -926,6 +926,91 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
    - Memory: the peak resident size of the benchmark is the same after 200 and 2,000 frames
      (224 MB), and the GPU buffer checks of `verify_group_pixels` hold.
 
+16. **A delta of contents and transforms visits the groups it names** (done).
+   - The problem: after step 15 a frame with records still visited every group twice before the
+     page: `check_tree` (about 190,000 cycles for 1,000 groups, a quarter of a changed analytic
+     frame) and the walk of `render_group_tree`, which composes every transform and looks into
+     every record; `update_group_page` then looked at every group's placement. A frame that only
+     replaces contents or sets transforms changes none of what those visits find for the other
+     groups: their order, their composed transforms, whether they can be compiled alone.
+   - The tree notes what its deltas change (`groups::tree_changes`, kept by `groups::tree` and
+     read by `tree::changes`): the groups whose content was replaced and those whose transform was
+     set. Anything else is a change of the structure: a group added, removed or moved, content
+     given to a group without it or taken from one, a clip or opacity of a group drawn with a
+     layer before or after, or more noted groups than the tree holds (which also bounds the
+     notes). A record that changes nothing (the same content, the same transform) notes nothing.
+     The notes add up over the deltas until a frame draws the tree from its groups and takes
+     them; a frame drawn flattened (damage, captured stages) leaves them for the next, so a delta
+     applied in such a frame, or on its own with `progpu_native_engine_apply_group_delta`, is
+     drawn by the next frame even when that frame's delta is empty.
+   - A frame whose tree is current (its target size, scale and atlases those of the last walk)
+     and whose notes hold no structure change visits only the groups they name:
+     - each replaced content is checked as `check_tree` would (`compiled_alone`,
+       `translates_late`); one that cannot be compiled alone sends the frame to the whole check;
+     - each subtree of a changed transform is walked from the full transform of its parent
+       (composed from the root along its ancestors), and each replaced group outside those
+       subtrees is visited alone; a group inside two of them is visited once;
+     - a group is compiled again or has its slot written exactly as in the whole walk (the same
+       code, `visit_group`), and its compile serial is written at its place in drawing order,
+       which each record keeps from the last whole walk (`order_index`);
+     - `update_group_page` looks only at the visited groups when the page keeps its layout (the
+       others keep their compile, translation, place and draws); a page laid out again looks at
+       every group, as before.
+   - The tree is marked not current before the walk, so a frame that stops before it (an invalid
+     frame, a failed compile) leaves the next frame the whole walk. A compile in the walk that
+     starts a new epoch of an atlas or replaces its texture hands the frame to the whole walk,
+     which compiles again the groups that name the old one (steps 9 and 12).
+   - `verify_group_pixels` covers it with the frames of the earlier steps, compared with the
+     flattened tree: moves of single groups and of a group with a child (a subtree), replaced
+     glyph runs and paths, both in one delta, and replaced runs whose compile grows or fills an
+     atlas (the hand-over to the whole walk); frames that add or remove groups take the whole
+     check.
+   - Counters, medians of the submit call over 200 frames, the median of five interleaved runs in
+     `steady` mode (step 14 / step 15 / this step; the machine was busier than in the runs of
+     step 15, so the cycles of every build are higher and spread more, the instructions are not
+     affected):
+
+     | Frame | Instructions | Cycles |
+     | --- | ---: | ---: |
+     | Whole scene, one changed | 46.65 / 46.59 / 46.67 M | 12.44 / 12.05 / 11.70 M |
+     | Whole scene, unchanged | 46.69 / 46.68 / 46.59 M | 12.29 / 11.53 / 11.32 M |
+     | Groups, one changed | 1.798 / 1.259 / 0.906 M | 2.005 / 1.189 / 0.729 M |
+     | Groups, no delta | 0.468 / 0.465 / 0.464 M | 0.449 / 0.399 / 0.255 M |
+     | Groups, one moved | 0.948 / 0.946 / 0.598 M | 0.956 / 0.893 / 0.386 M |
+     | Glyph groups, one changed | 7.738 / 3.739 / 3.370 M | 3.994 / 1.992 / 1.291 M |
+     | Glyph groups, no delta | 2.581 / 2.574 / 2.573 M | 0.953 / 0.873 / 0.753 M |
+     | Glyph groups, one moved | 3.370 / 3.367 / 3.021 M | 1.529 / 1.354 / 0.960 M |
+     | Path groups, one changed | 6.602 / 2.322 / 1.966 M | 3.936 / 1.959 / 1.301 M |
+     | Path groups, no delta | 1.166 / 1.158 / 1.156 M | 0.813 / 0.656 / 0.471 M |
+     | Path groups, one moved | 6.448 / 2.217 / 1.848 M | 2.292 / 1.273 / 0.820 M |
+
+   - Per loop, the analytic tree (a build that counts each loop, medians of four interleaved runs;
+     step 14 / step 15 / this step): one changed group, `check_tree` 193,000 / 204,000 / 0
+     cycles, the walk without its compile and the page 75,000 / 66,000 / 7,000, the page 534,000 /
+     82,000 / 67,000, the frame 1.325 / 0.873 / 0.616 million; one moved group, `check_tree`
+     182,000 / 186,000 / 0, the walk with the page 190,000 / 192,000 / 108,000 (with its slot
+     write), the frame 0.572 / 0.608 / 0.357 million. Glyph and path trees: the walk with its
+     compile and without the page 0.442 / 0.472 / 0.390 million (glyph, changed) and 0.489 /
+     0.495 / 0.412 (path, changed); the frames with no delta are not affected (the same
+     instructions; their cycles moved by up to 10 % between runs in both directions with the
+     machine's load).
+   - Wall-clock means of six interleaved rounds of the group benchmark, `steady` mode (left) and
+     default mode (right), in ms:
+
+     | Build | Groups, one changed | Groups, no delta | Groups, one moved | Glyph groups, one changed | Glyph groups, no delta | Glyph groups, one moved | Path groups, one changed | Path groups, no delta | Path groups, one moved |
+     | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+     | Step 14 | 0.428 / 0.452 | 0.078 / 0.078 | 0.190 / 0.178 | 0.930 / 0.910 | 0.220 / 0.206 | 0.334 / 0.335 | 0.893 / 0.989 | 0.118 / 0.155 | 0.540 / 0.568 |
+     | Step 15 | 0.259 / 0.318 | 0.069 / 0.090 | 0.165 / 0.206 | 0.459 / 0.487 | 0.210 / 0.227 | 0.349 / 0.372 | 0.456 / 0.462 | 0.118 / 0.160 | 0.270 / 0.348 |
+     | This step | 0.193 / 0.212 | 0.072 / 0.083 | 0.107 / 0.118 | 0.366 / 0.382 | 0.201 / 0.209 | 0.254 / 0.269 | 0.363 / 0.324 | 0.117 / 0.121 | 0.198 / 0.214 |
+
+     The whole-scene frames measure 4.08 / 4.23 ms (one changed) and 3.89 / 4.27 ms (unchanged)
+     on step 14, 4.32 / 4.33 and 3.92 / 4.41 on step 15, and 4.31 / 4.28 and 3.92 / 4.26 on this
+     step. Against step 15, the changed frames are 20 to 33 % faster, the moved frames 27 to 43 %;
+     the frames with no delta, whose path does not change, are within the spread of the runs.
+   - Memory: the peak resident size of the benchmark is the same after 200 and 2,000 frames
+     (226 to 230 MB, as step 15), the notes of a tree are bounded by its size and kept with their
+     capacity, and the GPU buffer checks of `verify_group_pixels` hold.
+
 Left to do:
 
 - **Levels on a move that changes them:** a move that changes a level makes the levels of every
@@ -952,11 +1037,11 @@ Left to do:
     group's own analytic buffers and slot, which the page path does not draw from (they are the
     fallback's);
   - the counters of #463 for the page writes (the tests use the frame metrics for now).
-- **Frames with records still visit every group:** `check_tree` and the walk of
-  `render_group_tree` run over the whole tree on any frame with records (since step 15 the page
-  reads only the draws of the groups compiled again). A delta without structure records
-  (contents and properties only) could name the groups to visit: the touched groups and the
-  subtrees of changed transforms.
+- **Frames that change the structure still visit every group:** a delta that adds, removes or
+  moves a group walks the whole tree in `check_tree`, the walk of `render_group_tree` and
+  `update_group_page` (step 16 visits only the named groups for contents and transforms). An
+  added or removed group changes the order and the page layout, so the walk and the layout
+  would need an order kept by subtree to visit less.
 - **More content compiled alone:** color glyphs and painted glyph runs, source paths, images,
   strokes; then clips and opacity per group; the slot in every family. Each family compiled alone
   also needs its place in the shared page; until it has one, its draws keep their own buffers

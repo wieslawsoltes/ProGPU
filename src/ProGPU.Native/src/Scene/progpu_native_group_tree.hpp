@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -160,6 +161,13 @@ inline bool fragment_supported(std::span<const std::byte> fragment) noexcept {
     return true;
 }
 
+// Whether a group's own properties let it be drawn in the root pass with no
+// layer: a clip or an opacity below one keeps the flattened path until groups
+// have layers of their own.
+inline bool drawn_without_layer(const progpu_native_scene_group_properties& properties) noexcept {
+    return properties.clip_kind == PROGPU_NATIVE_GROUP_CLIP_NONE && properties.opacity >= 1.0F;
+}
+
 inline void merge_properties(
     progpu_native_scene_group_properties& target,
     const progpu_native_scene_group_properties& source,
@@ -177,6 +185,28 @@ inline void merge_properties(
         target.opacity = source.opacity;
     }
 }
+
+// What the deltas applied to a tree since its groups were last drawn changed
+// (`tree::changes`): the groups whose content was replaced and those whose
+// transform was set, or, for any other change, `structure`. A record that adds,
+// removes or moves a group, gives content to a group without or takes it from
+// one, or changes the clip or opacity of a group drawn with a layer (before or
+// after) changes the structure, as do more named groups than the tree holds.
+struct tree_changes final {
+    bool structure = false;
+    std::vector<std::uint64_t> contents;
+    std::vector<std::uint64_t> transforms;
+
+    bool empty() const noexcept {
+        return !structure && contents.empty() && transforms.empty();
+    }
+
+    void clear() noexcept {
+        structure = false;
+        contents.clear();
+        transforms.clear();
+    }
+};
 
 struct apply_result final {
     progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
@@ -244,6 +274,15 @@ public:
             apply_record(parsed, result);
         }
         return result;
+    }
+
+    // What the deltas applied since the last `clear_changes` changed.
+    const tree_changes& changes() const noexcept {
+        return changes_;
+    }
+
+    void clear_changes() noexcept {
+        changes_.clear();
     }
 
     // The ids of a subtree in drawing order: the group, then its children.
@@ -432,10 +471,33 @@ private:
         groups_.erase(id);
     }
 
+    // Notes a group whose content or transform changed. Without memory for it,
+    // the change is noted as one of the structure: a delta applies as a whole.
+    void note(std::vector<std::uint64_t>& ids, std::uint64_t id) noexcept {
+        if (changes_.structure) {
+            return;
+        }
+        if (changes_.contents.size() + changes_.transforms.size() >= groups_.size()) {
+            note_structure();
+            return;
+        }
+        try {
+            ids.push_back(id);
+        } catch (const std::bad_alloc&) {
+            note_structure();
+        }
+    }
+
+    void note_structure() noexcept {
+        changes_.clear();
+        changes_.structure = true;
+    }
+
     void apply_record(const parsed_record& parsed, apply_result& result) {
         const auto id = parsed.record.group_id;
         switch (parsed.kind) {
             case PROGPU_NATIVE_SCENE_COMMAND_GROUP_ADD: {
+                note_structure();
                 group value{};
                 value.parent = parsed.record.parent_id;
                 value.properties = default_properties();
@@ -448,6 +510,7 @@ private:
                 break;
             }
             case PROGPU_NATIVE_SCENE_COMMAND_GROUP_REMOVE:
+                note_structure();
                 detach(id);
                 erase_subtree(id);
                 break;
@@ -459,15 +522,40 @@ private:
                     ++result.contents_unchanged;
                     break;
                 }
+                if (value.content.empty() != parsed.fragment.empty()) {
+                    note_structure();
+                } else {
+                    note(changes_.contents, id);
+                }
                 value.content.assign(parsed.fragment.begin(), parsed.fragment.end());
                 value.content_hash = hash;
                 ++result.contents_replaced;
                 break;
             }
-            case PROGPU_NATIVE_SCENE_COMMAND_GROUP_PROPERTIES:
-                merge_properties(groups_.at(id).properties, parsed.record.properties, parsed.record.properties.mask);
+            case PROGPU_NATIVE_SCENE_COMMAND_GROUP_PROPERTIES: {
+                auto& properties = groups_.at(id).properties;
+                const auto before = properties;
+                merge_properties(properties, parsed.record.properties, parsed.record.properties.mask);
+                // A clip or opacity of a group drawn with a layer, before or after.
+                if ((!drawn_without_layer(before) || !drawn_without_layer(properties)) &&
+                    (before.clip_kind != properties.clip_kind || before.clip_rect.x != properties.clip_rect.x ||
+                        before.clip_rect.y != properties.clip_rect.y ||
+                        before.clip_rect.width != properties.clip_rect.width ||
+                        before.clip_rect.height != properties.clip_rect.height ||
+                        before.clip_radius_x != properties.clip_radius_x ||
+                        before.clip_radius_y != properties.clip_radius_y || before.opacity != properties.opacity)) {
+                    note_structure();
+                }
+                const auto& a = before.transform;
+                const auto& b = properties.transform;
+                if (a.m11 != b.m11 || a.m12 != b.m12 || a.m21 != b.m21 || a.m22 != b.m22 || a.m31 != b.m31 ||
+                    a.m32 != b.m32) {
+                    note(changes_.transforms, id);
+                }
                 break;
+            }
             case PROGPU_NATIVE_SCENE_COMMAND_GROUP_MOVE:
+                note_structure();
                 detach(id);
                 groups_.at(id).parent = parsed.record.parent_id;
                 insert_child(groups_.at(parsed.record.parent_id).children, id, parsed.record.index);
@@ -478,6 +566,7 @@ private:
     }
 
     std::unordered_map<std::uint64_t, group> groups_;
+    tree_changes changes_;
 };
 
 // Stage 1 of #470: the tree as one scene stream, drawn by the engine as any
@@ -894,13 +983,6 @@ inline bool translates_late(std::span<const std::byte> fragment) noexcept {
         }
     }
     return compiled_alone(fragment);
-}
-
-// Whether a group's own properties let it be drawn in the root pass with no
-// layer: a clip or an opacity below one keeps the flattened path until groups
-// have layers of their own.
-inline bool drawn_without_layer(const progpu_native_scene_group_properties& properties) noexcept {
-    return properties.clip_kind == PROGPU_NATIVE_GROUP_CLIP_NONE && properties.opacity >= 1.0F;
 }
 
 // The scene stream of one group's own content, with its full transform: what

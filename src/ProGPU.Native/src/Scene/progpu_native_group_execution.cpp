@@ -1452,9 +1452,13 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
 // writes its vertices; one compiled again writes its own ranges while the page
 // keeps its layout. False, with the page no longer valid, when the tree cannot
 // be drawn from a page: the root pass then draws each group from its own buffers.
-// Throws std::bad_alloc.
+// `visited`, when not null, lists (ascending) the only groups of `tree.order`
+// the frame visited: a walk of the groups a delta names leaves the others with
+// the compile and translation they had, so a page that keeps its layout looks
+// into those only. Throws std::bad_alloc.
 bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compiled& tree,
-    const progpu_native_scene_frame& frame, progpu_native_scene_frame_metrics& uploads) {
+    const progpu_native_scene_frame& frame, progpu_native_scene_frame_metrics& uploads,
+    const std::vector<std::uint32_t>* visited) {
     auto& page = tree.page;
     const auto& order = tree.order;
     if (order.empty()) {
@@ -1465,7 +1469,10 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     // compile was eligible and keeps its sizes and commands.
     bool relayout = !page.valid || page.layout.size() != order.size();
     bool commands_changed = relayout;
-    for (std::size_t index = 0U; index < order.size(); ++index) {
+    const bool subset = visited != nullptr && !relayout;
+    const std::size_t looked = subset ? visited->size() : order.size();
+    for (std::size_t at = 0U; at < looked; ++at) {
+        const std::size_t index = subset ? (*visited)[at] : at;
         auto& group = *order[index];
         relayout = relayout || page.layout[index] != &group;
         auto& placement = group.placement;
@@ -1612,7 +1619,8 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     std::vector<std::pair<std::uint32_t, std::uint8_t>> touched;
     std::vector<std::uint32_t> recompiled;
     if (!relayout) {
-        for (std::size_t index = 0U; index < order.size(); ++index) {
+        for (std::size_t at = 0U; at < looked; ++at) {
+            const std::size_t index = subset ? (*visited)[at] : at;
             auto* group = order[index];
             auto& placement = group->placement;
             const bool compiled = placement.serial != group->compile_serial;
@@ -1724,13 +1732,22 @@ progpu_native_status render_group_tree(
     if (found == engine->group_trees.end()) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-    const auto& tree = found->second;
+    auto& tree = found->second;
     // Frames with damage, a mapped presentation or captured CPU stages keep the
-    // flattened path, which knows them.
+    // flattened path, which knows them. The changes of their deltas stay noted for
+    // the next frame drawn from the groups.
     const bool has_flags = frame.struct_size >= offsetof(progpu_native_scene_frame, flags) + sizeof(frame.flags);
     if (has_flags && (frame.flags & ~static_cast<std::uint32_t>(PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET)) != 0U) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
+    // This frame takes what the deltas since the last one changed.
+    struct changes_taken final {
+        groups::tree& tree;
+        ~changes_taken() {
+            tree.clear_changes();
+        }
+    } taken{tree};
+    const auto& changes = tree.changes();
     try {
         auto& compiled = engine->group_compiled[scene_id];
         compiled.groups_reencoded = 0U;
@@ -1738,7 +1755,41 @@ progpu_native_status render_group_tree(
         compiled.groups_removed = 0U;
         compiled.groups_moved = 0U;
         compiled.group_upload_bytes = 0U;
-        if (tree_changed || !compiled.checked) {
+        // A tree drawn from its groups as it was, which the deltas changed only in
+        // contents and transforms, visits the groups they name: the groups whose
+        // content changed and the subtrees of the transforms. The others keep their
+        // compile, translation, place in the page and draws.
+        const bool changed = tree_changed || !changes.empty();
+        bool named = changed && compiled.checked && compiled.alone && compiled.current && !changes.structure &&
+            compiled.width == frame.width && compiled.height == frame.height &&
+            compiled.dpi_scale == frame.dpi_scale &&
+            !(compiled.uses_glyph_atlas && (compiled.glyph_atlas_epoch != engine->glyph_atlas_cache.epoch() ||
+                compiled.text_atlas_bind_group != engine->text_atlas_bind_group)) &&
+            !(compiled.uses_path_atlas && (compiled.path_atlas_epoch != engine->path_atlas_cache.epoch() ||
+                compiled.path_atlas_bind_group != engine->path_atlas_bind_group));
+        // Whether each changed content can still be compiled on its own, as
+        // `check_tree` finds it; one that cannot sends the tree to the whole check.
+        for (std::size_t index = 0U; named && index < changes.contents.size(); ++index) {
+            const auto id = changes.contents[index];
+            const auto* value = tree.find(id);
+            const auto record = compiled.groups.find(id);
+            if (value == nullptr || value->content.empty() || record == compiled.groups.end()) {
+                named = false;
+                break;
+            }
+            if (record->second.alone_hash != value->content_hash) {
+                record->second.alone = groups::compiled_alone(value->content);
+                record->second.late = record->second.alone && groups::translates_late(value->content);
+                record->second.alone_hash = value->content_hash;
+            }
+            named = record->second.alone;
+        }
+        // Until the walk of the named groups is done, the tree is not current: a
+        // frame that stops before it leaves the next one the whole walk.
+        if (named) {
+            compiled.current = false;
+        }
+        if ((changed && !named) || !compiled.checked) {
             compiled.alone = check_tree(*engine, tree, compiled, ++engine->group_frame_clock);
             compiled.checked = true;
             compiled.current = false;
@@ -1782,12 +1833,187 @@ progpu_native_status render_group_tree(
             compiled.current = false;
             compiled.alone = false;
         };
-        if (!compiled.current || compiled.width != frame.width || compiled.height != frame.height ||
+        // Compiles a group whose content, transform, target or atlas changed since
+        // its last compile, or writes the slot of one whose late translation alone
+        // moved.
+        const auto visit_group = [&](const groups::group& value, const progpu_native_affine_2d& transform,
+                                     semantic_group_compiled& record,
+                                     bool& atlases_current) -> progpu_native_status {
+            // A group that takes its translation late is compiled with the linear
+            // part of its transform only.
+            const auto composed = record.late
+                ? progpu_native_affine_2d{transform.m11, transform.m12, transform.m21, transform.m22, 0.0F, 0.0F}
+                : transform;
+            if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
+                record.width != frame.width || record.height != frame.height || record.dpi_scale != frame.dpi_scale ||
+                (!atlases_current && atlas_changed(*engine, record))) {
+                progpu_native_scene_frame_metrics compile_metrics{};
+                compile_metrics.struct_size = sizeof(compile_metrics);
+                const auto status = compile_group(engine, frame, scene_id, generation, value, composed, record.late,
+                    transform.m31, transform.m32, record, &compile_metrics);
+                atlases_current = atlases_of_tree(*engine, compiled);
+                if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                    discard_scene_encoder(*engine);
+                    compiled.order.clear();
+                    compiled.order_serials.clear();
+                    compiled.page.valid = false;
+                    compiled.current = false;
+                    return status;
+                }
+                ++compiled.groups_reencoded;
+                compiled.group_upload_bytes += upload_bytes(compile_metrics);
+                uploads.vertex_upload_bytes += compile_metrics.vertex_upload_bytes;
+                uploads.index_upload_bytes += compile_metrics.index_upload_bytes;
+                uploads.texture_upload_bytes += compile_metrics.texture_upload_bytes;
+                uploads.uniform_upload_bytes += compile_metrics.uniform_upload_bytes;
+                uploads.brush_upload_bytes += compile_metrics.brush_upload_bytes;
+                uploads.gradient_stop_upload_bytes += compile_metrics.gradient_stop_upload_bytes;
+                uploads.command_count += compile_metrics.command_count;
+                uploads.coverage_staging_bytes += compile_metrics.coverage_staging_bytes;
+            } else {
+                if (record.late && (record.translation_x != transform.m31 || record.translation_y != transform.m32)) {
+                    // Only the translation moved: the slot is written, nothing is encoded.
+                    const float translation[2]{transform.m31, transform.m32};
+                    wgpuQueueWriteBuffer(engine->queue, record.scene.transform_uniform_buffer, slot_translation_offset,
+                        translation, sizeof(translation));
+                    record.translation_x = transform.m31;
+                    record.translation_y = transform.m32;
+                    uploads.uniform_upload_bytes += sizeof(translation);
+                    compiled.group_upload_bytes += sizeof(translation);
+                    ++compiled.groups_moved;
+                }
+                ++compiled.groups_reused;
+            }
+            return PROGPU_NATIVE_STATUS_SUCCESS;
+        };
+        // The walk of the groups a delta names (`named`): each group whose content
+        // changed, and each subtree whose transform changed, once. The order of the
+        // groups and their places in it are those of the last whole walk. A compile
+        // that starts a new epoch of an atlas or replaces its texture leaves the
+        // walk to the whole tree, which compiles again the groups naming the old one.
+        std::vector<std::uint32_t> visited;
+        bool walked = false;
+        if (named) {
+            const std::uint64_t epoch_before = engine->glyph_atlas_cache.epoch();
+            const WGPUBindGroup atlas_before = engine->text_atlas_bind_group;
+            const std::uint64_t path_epoch_before = engine->path_atlas_cache.epoch();
+            const WGPUBindGroup path_atlas_before = engine->path_atlas_bind_group;
+            bool atlases_current = atlases_of_tree(*engine, compiled);
+            bool uses_glyph_atlas = compiled.uses_glyph_atlas;
+            bool uses_path_atlas = compiled.uses_path_atlas;
+            std::vector<std::uint64_t> moved(changes.transforms.begin(), changes.transforms.end());
+            std::sort(moved.begin(), moved.end());
+            moved.erase(std::unique(moved.begin(), moved.end()), moved.end());
+            std::vector<std::uint64_t> replaced(changes.contents.begin(), changes.contents.end());
+            std::sort(replaced.begin(), replaced.end());
+            replaced.erase(std::unique(replaced.begin(), replaced.end()), replaced.end());
+            struct pending_group final {
+                std::uint64_t id;
+                progpu_native_affine_2d transform;
+            };
+            std::vector<pending_group> pending;
+            std::vector<std::uint64_t> chain;
+            bool whole_tree = false;
+            // Visits a group, and its subtree when `subtree`, unless an ancestor's
+            // transform changed: the walk of that subtree visits it.
+            const auto visit_named = [&](std::uint64_t id, bool subtree) -> progpu_native_status {
+                chain.clear();
+                const auto* value = tree.find(id);
+                if (value == nullptr) {
+                    whole_tree = true;
+                    return PROGPU_NATIVE_STATUS_SUCCESS;
+                }
+                for (auto parent = value->parent; parent != groups::root_id;) {
+                    if (std::binary_search(moved.begin(), moved.end(), parent)) {
+                        return PROGPU_NATIVE_STATUS_SUCCESS;
+                    }
+                    const auto* ancestor = tree.find(parent);
+                    if (ancestor == nullptr) {
+                        whole_tree = true;
+                        return PROGPU_NATIVE_STATUS_SUCCESS;
+                    }
+                    chain.push_back(parent);
+                    parent = ancestor->parent;
+                }
+                // The full transform of its parent: the ancestors' composed from the root.
+                progpu_native_affine_2d parent_transform{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};
+                for (auto ancestor = chain.rbegin(); ancestor != chain.rend(); ++ancestor) {
+                    parent_transform = groups::flatten_detail::compose(tree.find(*ancestor)->properties.transform,
+                        parent_transform);
+                }
+                pending.clear();
+                pending.push_back({id, parent_transform});
+                while (!pending.empty()) {
+                    const auto next = pending.back();
+                    pending.pop_back();
+                    const auto& group = *tree.find(next.id);
+                    const auto transform = groups::flatten_detail::compose(group.properties.transform, next.transform);
+                    if (!group.content.empty()) {
+                        const auto found_record = compiled.groups.find(next.id);
+                        if (found_record == compiled.groups.end() ||
+                            found_record->second.order_index >= compiled.order.size() ||
+                            compiled.order[found_record->second.order_index] != &found_record->second) {
+                            whole_tree = true;
+                            return PROGPU_NATIVE_STATUS_SUCCESS;
+                        }
+                        auto& record = found_record->second;
+                        const auto status = visit_group(group, transform, record, atlases_current);
+                        if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                            return status;
+                        }
+                        uses_glyph_atlas = uses_glyph_atlas || record.uses_glyph_atlas;
+                        uses_path_atlas = uses_path_atlas || record.uses_path_atlas;
+                        compiled.order_serials[record.order_index] = record.compile_serial;
+                        visited.push_back(record.order_index);
+                    }
+                    if (subtree) {
+                        for (auto child = group.children.rbegin(); child != group.children.rend(); ++child) {
+                            pending.push_back({*child, transform});
+                        }
+                    }
+                }
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            };
+            for (std::size_t index = 0U; !whole_tree && index < moved.size(); ++index) {
+                const auto status = visit_named(moved[index], true);
+                if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                    return status;
+                }
+            }
+            for (std::size_t index = 0U; !whole_tree && index < replaced.size(); ++index) {
+                if (std::binary_search(moved.begin(), moved.end(), replaced[index])) {
+                    continue;
+                }
+                const auto status = visit_named(replaced[index], false);
+                if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                    return status;
+                }
+            }
+            if (!whole_tree && engine->glyph_atlas_cache.epoch() == epoch_before &&
+                engine->text_atlas_bind_group == atlas_before && engine->path_atlas_cache.epoch() == path_epoch_before &&
+                engine->path_atlas_bind_group == path_atlas_before) {
+                // The atlases every group names: the tree's, as no compile changed them,
+                // and the engine's for the groups that start to use one.
+                compiled.uses_glyph_atlas = uses_glyph_atlas;
+                compiled.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
+                compiled.text_atlas_bind_group = engine->text_atlas_bind_group;
+                compiled.uses_path_atlas = uses_path_atlas;
+                compiled.path_atlas_epoch = engine->path_atlas_cache.epoch();
+                compiled.path_atlas_bind_group = engine->path_atlas_bind_group;
+                std::sort(visited.begin(), visited.end());
+                visited.erase(std::unique(visited.begin(), visited.end()), visited.end());
+                compiled.groups_reused = static_cast<std::uint32_t>(compiled.order.size()) - compiled.groups_reencoded;
+                walked = true;
+            }
+        }
+        const bool whole = !walked &&
+            (!compiled.current || compiled.width != frame.width || compiled.height != frame.height ||
             compiled.dpi_scale != frame.dpi_scale ||
             (compiled.uses_glyph_atlas && (compiled.glyph_atlas_epoch != engine->glyph_atlas_cache.epoch() ||
                 compiled.text_atlas_bind_group != engine->text_atlas_bind_group)) ||
             (compiled.uses_path_atlas && (compiled.path_atlas_epoch != engine->path_atlas_cache.epoch() ||
-                compiled.path_atlas_bind_group != engine->path_atlas_bind_group))) {
+                compiled.path_atlas_bind_group != engine->path_atlas_bind_group)));
+        if (whole) {
           // A compile that starts a new epoch of the glyph or path atlas (it was
           // full) or replaces its texture leaves the groups compiled before it in
           // the frame that use it naming the old one: a second walk compiles them
@@ -1826,54 +2052,16 @@ progpu_native_status render_group_tree(
                     : groups::flatten_detail::compose(value.properties.transform, next.transform);
                 if (!value.content.empty()) {
                     auto& record = compiled.groups.at(next.id);
-                    // A group that takes its translation late is compiled with the
-                    // linear part of its transform only.
-                    const auto composed = record.late
-                        ? progpu_native_affine_2d{transform.m11, transform.m12, transform.m21, transform.m22, 0.0F, 0.0F}
-                        : transform;
-                    if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
-                        record.width != frame.width || record.height != frame.height ||
-                        record.dpi_scale != frame.dpi_scale ||
-                        (!atlases_current && atlas_changed(*engine, record))) {
-                        progpu_native_scene_frame_metrics compile_metrics{};
-                        compile_metrics.struct_size = sizeof(compile_metrics);
-                        const auto status = compile_group(engine, frame, scene_id, generation, value, composed,
-                            record.late, transform.m31, transform.m32, record, &compile_metrics);
-                        atlases_current = atlases_of_tree(*engine, compiled);
-                        if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                            discard_scene_encoder(*engine);
-                            compiled.order.clear();
-                            compiled.order_serials.clear();
-                            compiled.page.valid = false;
-                            return status;
-                        }
-                        ++compiled.groups_reencoded;
-                        compiled.group_upload_bytes += upload_bytes(compile_metrics);
-                        uploads.vertex_upload_bytes += compile_metrics.vertex_upload_bytes;
-                        uploads.index_upload_bytes += compile_metrics.index_upload_bytes;
-                        uploads.texture_upload_bytes += compile_metrics.texture_upload_bytes;
-                        uploads.uniform_upload_bytes += compile_metrics.uniform_upload_bytes;
-                        uploads.brush_upload_bytes += compile_metrics.brush_upload_bytes;
-                        uploads.gradient_stop_upload_bytes += compile_metrics.gradient_stop_upload_bytes;
-                        uploads.command_count += compile_metrics.command_count;
-                        uploads.coverage_staging_bytes += compile_metrics.coverage_staging_bytes;
-                    } else {
-                        if (record.late &&
-                            (record.translation_x != transform.m31 || record.translation_y != transform.m32)) {
-                            // Only the translation moved: the slot is written, nothing is encoded.
-                            const float translation[2]{transform.m31, transform.m32};
-                            wgpuQueueWriteBuffer(engine->queue, record.scene.transform_uniform_buffer,
-                                slot_translation_offset, translation, sizeof(translation));
-                            record.translation_x = transform.m31;
-                            record.translation_y = transform.m32;
-                            uploads.uniform_upload_bytes += sizeof(translation);
-                            compiled.group_upload_bytes += sizeof(translation);
-                            ++compiled.groups_moved;
-                        }
-                        ++compiled.groups_reused;
+                    const auto status = visit_group(value, transform, record, atlases_current);
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
                     }
                     uses_glyph_atlas = uses_glyph_atlas || record.uses_glyph_atlas;
                     uses_path_atlas = uses_path_atlas || record.uses_path_atlas;
+                    const auto order_index = static_cast<std::uint32_t>(compiled.order.size());
+                    if (record.order_index != order_index) {
+                        record.order_index = order_index;
+                    }
                     compiled.order.push_back(&record);
                     compiled.order_serials.push_back(record.compile_serial);
                 }
@@ -1910,9 +2098,11 @@ progpu_native_status render_group_tree(
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             }
           }
+        }
+        if (walked || whole) {
             // The shared page takes what this walk compiled and moved.
             const auto page_bytes = upload_bytes(uploads);
-            if (update_group_page(*engine, compiled, frame, uploads)) {
+            if (update_group_page(*engine, compiled, frame, uploads, walked ? &visited : nullptr)) {
                 progpu_native_engine::release_group_root_chunks(compiled);
             } else if (std::any_of(compiled.order.begin(), compiled.order.end(),
                            [](const semantic_group_compiled* group) {
