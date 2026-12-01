@@ -1,0 +1,179 @@
+// The CPU time of a frame of 1,000 retained groups (docs/native/retained-groups.md),
+// each a translated group of six rectangles and rounded rectangles, against the
+// same scene written whole:
+//
+//   progpu_native_group_benchmark [frames]           the four medians below
+//   progpu_native_group_benchmark [frames] groups    only frames with one changed
+//                                                    group, for a profiler
+//
+// - whole, one changed: the host writes the whole scene with one group changed;
+// - whole, rewritten unchanged: the host writes the whole scene again, unchanged;
+// - groups, one changed: a delta that replaces one group's content;
+// - groups, no delta: a delta with no records.
+//
+// Each frame starts with an idle GPU, so its time is the CPU's: writing the
+// stream and the one submit.
+#include "progpu_native.h"
+#include "progpu_native_scene_builder.hpp"
+#include "progpu_native_group_tree.hpp"
+#include <webgpu.h>
+#include <wgpu.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+using progpu::native::semantic_scene_builder;
+namespace groups = progpu::native::groups;
+
+namespace {
+struct device_request { WGPUDevice device = nullptr; };
+void need(bool v, const char* w) { if (!v) { std::fprintf(stderr, "failed: %s\n", w); std::exit(1); } }
+constexpr std::uint32_t group_count = 1000U;
+
+void content(semantic_scene_builder& b, float tint, std::uint32_t state) {
+    std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    need(b.add_solid_brush({tint, 0.4F, 0.7F, 1.0F}, 1.0F, brush), "brush");
+    for (std::uint32_t i = 0U; i < 6U; ++i) {
+        progpu_native_analytic_primitive p{};
+        p.kind = (i % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+        p.x = static_cast<float>(i * 3U); p.y = 0.0F; p.width = p.height = 3.0F; p.corner_radius = 1.0F;
+        p.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        p.transform = semantic_scene_builder::identity_transform();
+        need(b.draw_analytic({&p, 1U}, {&brush, 1U}, {p.x, 0.0F, 3.0F, 3.0F}, state), "draw");
+    }
+}
+
+progpu_native_affine_2d at(std::uint32_t g) {
+    return {1.0F, 0.0F, 0.0F, 1.0F, static_cast<float>((g % 25U) * 20U), static_cast<float>((g / 25U) * 12U)};
+}
+
+std::vector<std::byte> whole(std::uint64_t generation, std::uint32_t changed, float tint) {
+    semantic_scene_builder b(4700U, generation);
+    for (std::uint32_t g = 0U; g < group_count; ++g) {
+        auto state = semantic_scene_builder::identity_state();
+        state.transform = at(g);
+        std::uint32_t index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        need(b.add_state(state, index) && b.save(index), "save");
+        content(b, g == changed ? tint : 0.2F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        need(b.restore(), "restore");
+    }
+    std::vector<std::byte> bytes;
+    need(b.build(bytes), "build");
+    return bytes;
+}
+
+std::vector<std::byte> fragment(float tint) {
+    semantic_scene_builder b(4701U, 1U);
+    content(b, tint, PROGPU_NATIVE_SCENE_NO_INDEX);
+    std::vector<std::byte> bytes;
+    need(b.build(bytes), "fragment");
+    return bytes;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    const int frames = argc > 1 ? std::atoi(argv[1]) : 200;
+    WGPUInstance instance = wgpuCreateInstance(nullptr);
+    WGPURequestAdapterOptions adapter_options{};
+    WGPUAdapter adapter = nullptr;
+    wgpuInstanceRequestAdapter(instance, &adapter_options,
+        [](WGPURequestAdapterStatus, WGPUAdapter value, const char*, void* user) { *static_cast<WGPUAdapter*>(user) = value; }, &adapter);
+    device_request request{};
+    wgpuAdapterRequestDevice(adapter, nullptr,
+        [](WGPURequestDeviceStatus, WGPUDevice device, const char*, void* user) { static_cast<device_request*>(user)->device = device; }, &request);
+    WGPUDevice device = request.device;
+    WGPUQueue queue = wgpuDeviceGetQueue(device);
+    progpu_native_engine_options options{};
+    options.struct_size = sizeof(options);
+    options.abi_version = PROGPU_NATIVE_ABI_VERSION;
+    options.backend_abi = PROGPU_NATIVE_BACKEND_ABI_WGPU_NATIVE_2024_05;
+    options.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM;
+    options.device = reinterpret_cast<std::uintptr_t>(device);
+    options.queue = reinterpret_cast<std::uintptr_t>(queue);
+    progpu_native_engine* engine = nullptr;
+    need(progpu_native_engine_create(&options, &engine) == PROGPU_NATIVE_STATUS_SUCCESS, "engine");
+    WGPUTextureDescriptor td{};
+    td.usage = WGPUTextureUsage_RenderAttachment;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size = {512U, 512U, 1U};
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.mipLevelCount = 1U; td.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(device, &td);
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    progpu_native_scene_frame frame{};
+    frame.struct_size = sizeof(frame);
+    frame.width = frame.height = 512U;
+    frame.dpi_scale = 1.0F;
+    frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+    frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+    progpu_native_scene_frame_metrics metrics{};
+    metrics.struct_size = sizeof(metrics);
+    const auto submit = [&](const std::vector<std::byte>& bytes) {
+        const auto status = progpu_native_engine_submit_scene_stream(engine, &frame, bytes.data(), bytes.size(), nullptr, &metrics);
+        if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            char error[512]{};
+            progpu_native_engine_get_last_error(engine, error, sizeof(error));
+            std::fprintf(stderr, "submit %u: %s\n", static_cast<unsigned>(status), error);
+            std::exit(1);
+        }
+    };
+    const auto median = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2U]; };
+    // Groups: build the tree once.
+    {
+        groups::delta_writer delta;
+        auto properties = groups::default_properties();
+        for (std::uint32_t g = 0U; g < group_count; ++g) {
+            properties.transform = at(g);
+            delta.add(g + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+            delta.content(g + 1U, fragment(0.2F));
+        }
+        // A different scene id from the whole scene's.
+        submit(delta.build(4800U, 1U));
+    }
+    std::vector<double> whole_changed, groups_changed, groups_unchanged, whole_unchanged;
+    std::uint64_t generation = 1U;
+    const auto unchanged_whole = whole(1U, 0U, 0.2F);
+    const bool only_groups = argc > 2 && std::strcmp(argv[2], "groups") == 0;
+    for (int f = 0; f < frames; ++f) {
+        ++generation;
+        if (only_groups) {
+            const float tint = (f % 2) == 0 ? 0.9F : 0.5F;
+            groups::delta_writer delta;
+            delta.content(static_cast<std::uint32_t>(f) % group_count + 1U, fragment(tint));
+            submit(delta.build(4800U, generation));
+            (void)wgpuDevicePoll(device, true, nullptr);
+            continue;
+        }
+        const float tint = (f % 2) == 0 ? 0.9F : 0.5F;
+        const std::uint32_t changed = static_cast<std::uint32_t>(f) % group_count;
+        auto t = std::chrono::steady_clock::now();
+        submit(whole(generation * 2U, changed, tint));
+        whole_changed.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        submit(whole(generation * 2U + 1U, group_count, 0.2F));
+        whole_unchanged.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        {
+            groups::delta_writer delta;
+            delta.content(changed + 1U, fragment(tint));
+            submit(delta.build(4800U, generation));
+        }
+        groups_changed.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        submit(groups::delta_writer{}.build(4800U, generation));
+        groups_unchanged.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+    }
+    if (only_groups) return 0;
+    std::printf("medians in ms: whole, one changed %.3f | whole, rewritten unchanged %.3f | "
+        "groups, one changed %.3f | groups, no delta %.3f\n",
+        median(whole_changed), median(whole_unchanged), median(groups_changed), median(groups_unchanged));
+    progpu_native_engine_destroy(engine);
+    return 0;
+}
