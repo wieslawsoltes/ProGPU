@@ -254,6 +254,8 @@ fn main() {
     let mut generation = 1u64;
     let mut per_call_samples = Vec::new();
     let mut writer_samples = Vec::new();
+    let mut per_call_write = Vec::new();
+    let mut writer_write = Vec::new();
     // Alternate the two ways, frame by frame, on the same engine and device.
     for frame_number in 0..frames * 2 {
         generation += 1;
@@ -265,6 +267,7 @@ fn main() {
                 let mut bytes = vec![0u8; progpu_native_scene_builder_required_stream_size(builder)];
                 let mut written = 0;
                 assert_eq!(1, progpu_native_scene_builder_build_into(builder, bytes.as_mut_ptr() as *mut c_void, bytes.len(), &mut written));
+                per_call_write.push(start.elapsed().as_secs_f64() * 1e3);
                 let mut scene_metrics: progpu_native_scene_metrics = std::mem::zeroed();
                 scene_metrics.struct_size = std::mem::size_of::<progpu_native_scene_metrics>() as u32;
                 assert_eq!(
@@ -279,18 +282,21 @@ fn main() {
         } else {
             write_frame(&mut writer, generation);
             let stream = writer.build().unwrap();
+            writer_write.push(start.elapsed().as_secs_f64() * 1e3);
             // SAFETY: the engine and the view are alive on this thread.
             unsafe { submit_scene_stream(gpu.engine, &frame(view, generation), stream).unwrap() };
             writer_samples.push(start.elapsed().as_secs_f64() * 1e3);
         }
-        if frame_number % 8 == 7 {
-            // SAFETY: the device is alive.
-            unsafe { progpu_native_sys::webgpu::wgpuDevicePoll(gpu.device, 1, std::ptr::null()) };
-        }
+        // Each frame starts with an idle GPU, so that its time is the CPU's, not a wait for the
+        // frame before.
+        // SAFETY: the device is alive.
+        unsafe { progpu_native_sys::webgpu::wgpuDevicePoll(gpu.device, 1, std::ptr::null()) };
     }
     // The first frames compile pipelines: leave them out.
-    summary("per call, then update and render", per_call_samples.split_off(10));
-    summary("Rust writer, then one submit", writer_samples.split_off(10));
+    summary("per call: writing the stream", per_call_write.split_off(10));
+    summary("Rust writer: writing the stream", writer_write.split_off(10));
+    summary("per call, then update and render: the frame", per_call_samples.split_off(10));
+    summary("Rust writer, then one submit: the frame", writer_samples.split_off(10));
     // SAFETY: owned here.
     unsafe { progpu_native_scene_builder_destroy(builder) };
 }
