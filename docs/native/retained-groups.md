@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 13 done)
+### Stage 2: compiled per group (route A, steps 1 to 14 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -761,7 +761,7 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      the atlases (each group's check now runs only when the atlases are not those the tree
      recorded at its last walk), the place of the new fields of the compiled scene, and the
      size of the engine (the cache behind a pointer). Profiles of frames with only changed
-     groups show the same share in each function. Left open (see Left to do). In the
+     groups show the same share in each function. Found and fixed by step 14. In the
      benchmark of this step the analytic and glyph frames look 15 to 35 % slower and so do the
      whole-scene frames, whose code did not change: the clock effect described above, now that
      the path frames are 9 to 17 times shorter.
@@ -804,14 +804,66 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      levels again as before and only also keeps the bounds it computes (two arrays of the
      draws); this needs a longer run to separate from the clock effect.
 
+14. **What every group's visit reads, first in its record** (done).
+   - The problem: after step 12 the frame with one changed group measured about 8 % slower on
+     the analytic and glyph trees, which draw no paths. The time sits in the visits of every
+     group that a frame with records makes (`check_tree`, the walk of `render_group_tree`,
+     `update_group_page`, `walk_page_draws`): each group record holds its compiled scene and is
+     about 3 KB from the next, so such a visit costs about one cache miss per group for each
+     line of a record it reads, and the frame's time follows the lines read, not the
+     instructions.
+   - How it was found: wall-clock means of the benchmark did not separate a 5 % shift on this
+     machine, so the frames were measured by the thread's own counters (instructions and
+     cycles of the submit call, medians of 300 frames, interleaved runs), then with a build
+     that counts each of the visits above. Bisected file by file and hunk by hunk against
+     step 11:
+     - Step 12's fields moved the tail of the group record by 24 bytes, so that `last_frame`,
+       which `check_tree` writes for every group, went onto a cache line of its own. The same
+       24 bytes of padding alone, with no other change, cost the same: `check_tree` 197,000 to
+       216,000 cycles on the analytic tree (211,000 to 234,000 on the glyph tree), with the
+       same instructions.
+     - `walk_page_draws` compared each command with the group's path buffers, read from its
+       compiled scene on lines nothing else in the visit reads: about 25,000 to 45,000 cycles
+       and 13,000 instructions more for the 1,000 groups.
+     - The walk asked for every group whether the atlases are those of the tree's last walk
+       (each a few loads and compares): 18,000 instructions.
+   - The record (`semantic_group_compiled`) now starts with the fields those visits read, in
+     the order they read them, and is aligned to a cache line: `check_tree` reads one line, the
+     walk two, `update_group_page` two. `walk_page_draws` reads the group's own handles from a
+     copy taken when the group is compiled (`semantic_group_own_handles`), next to its place
+     in the page, instead of its compiled scene, which a frame reads only for the groups it
+     compiles (and for the command lists of the spans). The walk looks at the atlases before
+     it starts and after each compile. A field such a visit reads belongs in that first part.
+   - Counters, medians of the visits of a frame with one changed analytic group (six
+     interleaved runs; step 11 / step 13 / this step): `check_tree` 201,000 / 215,000 /
+     187,000 cycles; `walk_page_draws` 468,000 / 491,000 / 451,000; `update_group_page`
+     594,000 / 610,000 / 572,000; instructions of the frame 1.609 / 1.652 / 1.636 million.
+     The glyph tree's visits move the same way (`check_tree` 205,000 / 222,000 / 194,000).
+   - Wall-clock means against step 11, benchmark of step 9, ten interleaved rounds, `steady`
+     mode (left) and default mode (right), in ms (this machine was busy; the whole-scene
+     frames, whose code did not change, moved by up to 2 % between builds):
+
+     | Build | Groups, one changed | Groups, no delta | Groups, one moved | Glyph groups, one changed | Glyph groups, no delta | Glyph groups, one moved |
+     | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+     | Step 11 | 0.390 / 0.417 | 0.068 / 0.064 | 0.182 / 0.170 | 0.931 / 0.952 | 0.190 / 0.194 | 0.515 / 0.486 |
+     | This step | 0.393 / 0.433 | 0.071 / 0.065 | 0.182 / 0.172 | 0.931 / 0.927 | 0.184 / 0.181 | 0.304 / 0.306 |
+
+     The changed frames are those of step 11 within the spread of these runs (one run of the
+     same builds had the analytic one 4 % slower by default, another the glyph one 3 % faster);
+     the glyph tree's moved frame keeps the gain of step 13. With the benchmark of step 12,
+     five rounds, the path tree measures 0.90 / 1.04 ms with one changed group, 0.12 / 0.17 ms
+     with no delta and 0.57 / 0.70 ms with one moved (step 11, flattened: 11.8 / 11.4, 1.15 /
+     1.24 and 9.6 / 9.6 ms); the other trees there show the clock effect of the short path
+     frames described above.
+   - What a changed frame still pays over step 11 is about 27,000 instructions (1.7 %): the
+     page draws' path ranges and the kept bounds of step 13. Its time is now set by the cache
+     lines the visits read; the next step for it is to visit fewer groups (see Left to do).
+
 Left to do:
 
 - **Levels on a move that changes them:** a move that changes a level makes the levels of every
   draw again (step 13 keeps them only when none changes). The levels from the moved group's
   first draw on could be made again from the kept ones, with a grid of the kept bounds.
-- **The changed frame of the analytic and glyph trees after step 12:** 0.02 to 0.05 ms slower
-  than on step 11 (about 8 %), with no cause found yet (step 12 lists what was ruled out). Next:
-  bisect the files of step 12 one by one against step 11 with the benchmark of step 9.
 - **Paths with a late translation:** a path group is compiled again on every move. For moves by
   whole pixels at the frame's scale the subpixel phases and the exact pixel mapping do not
   change; such a move could add the translation to the group's path vertices in the page, as
