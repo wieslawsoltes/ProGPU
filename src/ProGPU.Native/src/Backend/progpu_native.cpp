@@ -208,6 +208,31 @@ progpu_native_status create_child_engine(
 
 } // namespace progpu::native::execution
 
+namespace {
+
+progpu_native_status check_record_owner(progpu_native_engine* engine) noexcept {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "The pipeline record must be used from the engine's owner thread.");
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu::native::pipeline_record::header record_identity(progpu_native_engine& engine) noexcept {
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
+    progpu::native::pipeline_record::header identity{};
+    identity.build = progpu::native::pipeline_record::build_identity();
+    identity.adapter = progpu::native::pipeline_record::adapter_identity(engine.device);
+    identity.target_format = static_cast<std::uint32_t>(engine.target_format);
+    return identity;
+}
+
+} // namespace
+
 extern "C" {
 
 uint32_t progpu_native_get_abi_version(void) {
@@ -838,31 +863,6 @@ progpu_native_status progpu_native_engine_read_frame_counters(
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
-
-namespace {
-
-progpu_native_status check_record_owner(progpu_native_engine* engine) noexcept {
-    if (engine == nullptr) {
-        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
-    }
-    if (!engine->is_owner_thread()) {
-        return engine->fail(
-            PROGPU_NATIVE_STATUS_WRONG_THREAD,
-            "The pipeline record must be used from the engine's owner thread.");
-    }
-    return PROGPU_NATIVE_STATUS_SUCCESS;
-}
-
-progpu::native::pipeline_record::header record_identity(progpu_native_engine& engine) noexcept {
-    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine.webgpu_dispatch);
-    progpu::native::pipeline_record::header identity{};
-    identity.build = progpu::native::pipeline_record::build_identity();
-    identity.adapter = progpu::native::pipeline_record::adapter_identity(engine.device);
-    identity.target_format = static_cast<std::uint32_t>(engine.target_format);
-    return identity;
-}
-
-} // namespace
 
 progpu_native_status progpu_native_engine_write_pipeline_record(
     progpu_native_engine* engine,

@@ -1,5 +1,13 @@
 #pragma once
 
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+#include <webgpu.h>
+#include <wgpu.h>
+#else
+#define WGPU_SKIP_DECLARATIONS
+#include <webgpu.h>
+#endif
+
 #include "progpu_native_pipeline_cache.hpp"
 
 #include <cstdint>
