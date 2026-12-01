@@ -166,8 +166,6 @@ progpu_native_status compile_group(
     group.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
     group.text_atlas_bind_group = engine->text_atlas_bind_group;
     group.uses_path_atlas = !group.scene.path_vertices.empty();
-    group.path_atlas_epoch = engine->path_atlas_cache.epoch();
-    group.path_atlas_bind_group = engine->path_atlas_bind_group;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
@@ -186,12 +184,21 @@ bool glyph_atlas_changed(const progpu_native_engine& engine, const semantic_grou
 // earlier epoch of the path atlas cache (cleared when full, or by a direct path
 // frame), or whose commands bind an atlas texture since replaced (grown).
 bool path_atlas_changed(const progpu_native_engine& engine, const semantic_group_compiled& group) noexcept {
-    return group.uses_path_atlas && (group.path_atlas_epoch != engine.path_atlas_cache.epoch() ||
-        group.path_atlas_bind_group != engine.path_atlas_bind_group);
+    return group.uses_path_atlas && (group.scene.path_atlas_epoch != engine.path_atlas_cache.epoch() ||
+        group.scene.path_atlas_bind_group != engine.path_atlas_bind_group);
 }
 
 bool atlas_changed(const progpu_native_engine& engine, const semantic_group_compiled& group) noexcept {
     return glyph_atlas_changed(engine, group) || path_atlas_changed(engine, group);
+}
+
+// Whether the atlases are those the tree recorded at the end of its last walk:
+// every group of the tree then names them, and none needs to be looked into.
+bool atlases_of_tree(const progpu_native_engine& engine, const semantic_group_tree_compiled& tree) noexcept {
+    return tree.glyph_atlas_epoch == engine.glyph_atlas_cache.epoch() &&
+        tree.text_atlas_bind_group == engine.text_atlas_bind_group &&
+        tree.path_atlas_epoch == engine.path_atlas_cache.epoch() &&
+        tree.path_atlas_bind_group == engine.path_atlas_bind_group;
 }
 
 // Abandons the open scene encoder, with the raster work it holds for the atlas:
@@ -294,10 +301,13 @@ bool page_eligible(const semantic_group_compiled& group) noexcept {
             scene.text_style_cache.styles.size() > std::numeric_limits<std::uint32_t>::max())) {
         return false;
     }
-    // Path vertices, when the group draws paths, are what its own path buffers hold.
+    // Path vertices and indices, when the group draws paths, are the CPU copy of
+    // what its own path buffers hold; their brush indices name its brushes.
     if (!scene.path_vertices.empty() &&
         (!scene.path_cache_valid || !scene.path_gpu_cache_valid || scene.path_vertex_buffer == nullptr ||
-            scene.path_index_buffer == nullptr)) {
+            scene.path_index_buffer == nullptr ||
+            scene.vertices.size() + scene.path_vertices.size() > std::numeric_limits<std::uint32_t>::max() ||
+            scene.indices.size() + scene.path_indices.size() > std::numeric_limits<std::uint32_t>::max())) {
         return false;
     }
     const auto& analytic = scene.analytic_cache;
@@ -315,9 +325,10 @@ bool page_eligible(const semantic_group_compiled& group) noexcept {
 // a compile with the same signature leaves the page's commands as they are.
 std::uint64_t command_signature(const semantic_group_compiled& group) noexcept {
     const auto& scene = group.scene;
-    const std::array<span_handle, 5U> own{handle_of(scene.analytic_uniform_bind_group),
+    const std::array<span_handle, 7U> own{handle_of(scene.analytic_uniform_bind_group),
         handle_of(scene.analytic_cache.vertex_buffer), handle_of(scene.analytic_cache.index_buffer),
-        handle_of(scene.text_uniform_bind_group), handle_of(scene.text_vertex_buffer)};
+        handle_of(scene.text_uniform_bind_group), handle_of(scene.text_vertex_buffer),
+        handle_of(scene.path_vertex_buffer), handle_of(scene.path_index_buffer)};
     std::uint64_t hash = 14695981039346656037ULL;
     const auto add = [&](std::uint64_t word) noexcept {
         hash ^= word;
@@ -341,12 +352,6 @@ std::uint64_t command_signature(const semantic_group_compiled& group) noexcept {
             }
             add(token);
         }
-    }
-    if (!scene.path_vertices.empty()) {
-        // Path draws keep the group's analytic bind group and its path buffers.
-        add(handle_of(scene.analytic_uniform_bind_group));
-        add(handle_of(scene.path_vertex_buffer));
-        add(handle_of(scene.path_index_buffer));
     }
     return hash;
 }
@@ -401,6 +406,18 @@ void fill_group(semantic_group_page& page, const semantic_group_compiled& group)
     }
     for (std::uint32_t index = 0U; index < placement.index_count; ++index) {
         page.indices[placement.index_base + index] = scene.indices[index] + placement.vertex_base;
+    }
+    // The path vertices after the analytic ones, their brush indices moved as
+    // theirs: a path's brush is one of the group's brushes.
+    const std::uint32_t path_vertex_base = placement.vertex_base + placement.vertex_count;
+    for (std::uint32_t index = 0U; index < placement.path_vertex_count; ++index) {
+        auto vertex = scene.path_vertices[index];
+        vertex.brush_index += brush_base;
+        page.vertices[path_vertex_base + index] = vertex;
+    }
+    const std::uint32_t path_index_base = placement.index_base + placement.index_count;
+    for (std::uint32_t index = 0U; index < placement.path_index_count; ++index) {
+        page.indices[path_index_base + index] = scene.path_indices[index] + path_vertex_base;
     }
     for (std::uint32_t index = 0U; index < placement.brush_count; ++index) {
         auto brush = scene.brush_cache.brushes[index];
@@ -833,18 +850,16 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                 std::uint64_t vertex_bytes;
                 std::uint64_t index_bytes;
                 std::uint64_t glyph_bytes;
+                std::uint32_t path_index_base;
                 replay_state state{};
                 bool page_indices = false;
+                bool page_path_indices = false;
                 bool page_glyphs = false;
-                span_handle own_bind_group = 0U;
 
                 void set_pipeline(span_handle handle) {
                     state.pipeline = handle;
                 }
                 void set_bind_group(std::uint32_t slot, span_handle handle) {
-                    if (slot == 0U) {
-                        own_bind_group = handle;
-                    }
                     if (handle == handle_of(scene.analytic_uniform_bind_group)) {
                         handle = handle_of(page.bind_group);
                     } else if (scene.text_uniform_bind_group != nullptr &&
@@ -855,7 +870,8 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                 }
                 void set_vertex_buffer(span_handle handle, std::uint64_t size) {
                     page_glyphs = scene.text_vertex_buffer != nullptr && handle == handle_of(scene.text_vertex_buffer);
-                    if (handle == handle_of(scene.analytic_cache.vertex_buffer)) {
+                    if (handle == handle_of(scene.analytic_cache.vertex_buffer) ||
+                        (scene.path_vertex_buffer != nullptr && handle == handle_of(scene.path_vertex_buffer))) {
                         handle = handle_of(page.vertex_buffer);
                         size = vertex_bytes;
                     } else if (page_glyphs) {
@@ -866,7 +882,9 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                     state.vertex_size = size;
                 }
                 void set_index_buffer(span_handle handle, std::uint64_t size) {
-                    page_indices = handle == handle_of(scene.analytic_cache.index_buffer);
+                    page_path_indices =
+                        scene.path_index_buffer != nullptr && handle == handle_of(scene.path_index_buffer);
+                    page_indices = page_path_indices || handle == handle_of(scene.analytic_cache.index_buffer);
                     if (page_indices) {
                         handle = handle_of(page.index_buffer);
                         size = index_bytes;
@@ -893,17 +911,11 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                 void draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t base_vertex) {
                     page_draw value{};
                     value.state = state;
-                    if (scene.path_vertex_buffer != nullptr &&
-                        state.vertex_buffer == handle_of(scene.path_vertex_buffer)) {
-                        // A path draw reads the group's own buffers, whose brush
-                        // indices name the group's own brushes.
-                        value.state.bind_groups[0] = own_bind_group;
-                    }
                     value.clip = clip;
                     value.group = group;
                     value.indexed = true;
                     if (page_indices) {
-                        first_index += index_base;
+                        first_index += page_path_indices ? path_index_base : index_base;
                         value.family = page_family::indices;
                     }
                     value.a = index_count;
@@ -916,7 +928,8 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                     span.command_count,
                     visitor_type{draws, page, scene, {span.clip_x, span.clip_y, span.clip_width, span.clip_height},
                         static_cast<std::uint32_t>(group_index), group.placement.index_base,
-                        group.placement.glyph_base, vertex_bytes, index_bytes, glyph_bytes})) {
+                        group.placement.glyph_base, vertex_bytes, index_bytes, glyph_bytes,
+                        group.placement.index_base + group.placement.index_count})) {
                 return false;
             }
         }
@@ -1212,7 +1225,8 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
             }
             const auto& placement = groups[index]->placement;
             bytes += family == page_family::indices
-                ? write_range(engine, buffer, source, placement.index_base, placement.index_count)
+                ? write_range(engine, buffer, source, placement.index_base,
+                      placement.index_count + placement.path_index_count)
                 : write_range(engine, buffer, source, placement.glyph_base, placement.glyph_count);
         }
         return bytes;
@@ -1296,6 +1310,8 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
         }
         relayout = relayout || placement.vertex_count != group.scene.vertices.size() ||
             placement.index_count != group.scene.indices.size() ||
+            placement.path_vertex_count != group.scene.path_vertices.size() ||
+            placement.path_index_count != group.scene.path_indices.size() ||
             placement.brush_count != group.scene.brush_cache.brushes.size() ||
             placement.stop_count != group.scene.brush_cache.gradient_stops.size() ||
             placement.glyph_count != group.scene.glyph_instances.size() ||
@@ -1313,8 +1329,8 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
         std::uint64_t glyph_total = 0U;
         std::uint64_t style_total = 0U;
         for (const auto* group : order) {
-            vertex_total += group->scene.vertices.size();
-            index_total += group->scene.indices.size();
+            vertex_total += group->scene.vertices.size() + group->scene.path_vertices.size();
+            index_total += group->scene.indices.size() + group->scene.path_indices.size();
             brush_total += group->scene.brush_cache.brushes.size();
             stop_total += group->scene.brush_cache.gradient_stops.size();
             glyph_total += group->scene.glyph_instances.size();
@@ -1349,6 +1365,8 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
             placement.vertex_count = static_cast<std::uint32_t>(group->scene.vertices.size());
             placement.index_base = index_base;
             placement.index_count = static_cast<std::uint32_t>(group->scene.indices.size());
+            placement.path_vertex_count = static_cast<std::uint32_t>(group->scene.path_vertices.size());
+            placement.path_index_count = static_cast<std::uint32_t>(group->scene.path_indices.size());
             placement.brush_base = brush_base;
             placement.brush_count = static_cast<std::uint32_t>(group->scene.brush_cache.brushes.size());
             placement.stop_base = stop_base;
@@ -1359,8 +1377,8 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
             placement.style_count = static_cast<std::uint32_t>(page_styles(group->scene));
             glyph_base += placement.glyph_count;
             style_base += placement.style_count;
-            vertex_base += placement.vertex_count;
-            index_base += placement.index_count;
+            vertex_base += placement.vertex_count + placement.path_vertex_count;
+            index_base += placement.index_count + placement.path_index_count;
             brush_base += placement.brush_count;
             stop_base += placement.stop_count;
             fill_group(page, *group);
@@ -1474,7 +1492,7 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
         const auto& placement = order[index]->placement;
         if (!remade_vertices) {
             uploads.vertex_upload_bytes += write_range(engine, page.vertex_buffer, page.vertices,
-                placement.vertex_base, placement.vertex_count);
+                placement.vertex_base, placement.vertex_count + placement.path_vertex_count);
         }
         if (kind != 2U) {
             continue;
@@ -1624,7 +1642,8 @@ progpu_native_status render_group_tree(
                         : transform;
                     if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
                         record.width != frame.width || record.height != frame.height ||
-                        record.dpi_scale != frame.dpi_scale || atlas_changed(*engine, record)) {
+                        record.dpi_scale != frame.dpi_scale ||
+                        (!atlases_of_tree(*engine, compiled) && atlas_changed(*engine, record))) {
                         progpu_native_scene_frame_metrics compile_metrics{};
                         compile_metrics.struct_size = sizeof(compile_metrics);
                         const auto status = compile_group(engine, frame, scene_id, generation, value, composed,
@@ -1681,13 +1700,16 @@ progpu_native_status render_group_tree(
                     changed = changed || atlas_changed(*engine, *group);
                 }
             }
-            compiled.uses_glyph_atlas = uses_glyph_atlas;
-            compiled.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
-            compiled.text_atlas_bind_group = engine->text_atlas_bind_group;
-            compiled.uses_path_atlas = uses_path_atlas;
-            compiled.path_atlas_epoch = engine->path_atlas_cache.epoch();
-            compiled.path_atlas_bind_group = engine->path_atlas_bind_group;
             if (!changed) {
+                // The atlases every group now names. A walk that leaves a group
+                // naming an older one keeps the older record, so that the second
+                // walk looks into the groups.
+                compiled.uses_glyph_atlas = uses_glyph_atlas;
+                compiled.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
+                compiled.text_atlas_bind_group = engine->text_atlas_bind_group;
+                compiled.uses_path_atlas = uses_path_atlas;
+                compiled.path_atlas_epoch = engine->path_atlas_cache.epoch();
+                compiled.path_atlas_bind_group = engine->path_atlas_bind_group;
                 break;
             }
             if (walk != 0U) {

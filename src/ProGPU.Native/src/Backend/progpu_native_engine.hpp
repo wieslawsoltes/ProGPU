@@ -223,12 +223,6 @@ struct semantic_compiled_scene {
     // atlas bind group then (compared, never bound).
     std::uint64_t glyph_atlas_epoch = 0U;
     WGPUBindGroup glyph_atlas_bind_group = nullptr;
-    // The same for the path vertices, which name tiles of the path atlas cache, with
-    // the texels those tiles cover (counted once per path) for the cache's count of
-    // what its epoch still uses.
-    std::uint64_t path_atlas_epoch = 0U;
-    WGPUBindGroup path_atlas_bind_group = nullptr;
-    std::uint64_t path_atlas_area = 0U;
     // The transform slot of a retained group compiled on its own (step 5 of #470):
     // the frame uniforms with the group's translation as their late transform,
     // which the bind group of the analytic family names in place of the frame's.
@@ -237,6 +231,13 @@ struct semantic_compiled_scene {
     // nothing. Null for the engine's own compiled scene.
     WGPUBuffer transform_uniform_buffer = nullptr;
     bool late_translation = false;
+    // The epoch of the path atlas cache the path vertices were built in and the
+    // atlas bind group then, as for the glyph instances, with the texels their
+    // tiles cover (counted once per path) for the cache's count of what its epoch
+    // still uses. Last, so that the fields before keep their offsets.
+    std::uint64_t path_atlas_epoch = 0U;
+    WGPUBindGroup path_atlas_bind_group = nullptr;
+    std::uint64_t path_atlas_area = 0U;
 };
 
 // Where a group's analytic data sits in the shared page of its tree (#471), and
@@ -259,6 +260,11 @@ struct semantic_group_placement {
     std::uint32_t glyph_count = 0U;
     std::uint32_t style_base = 0U;
     std::uint32_t style_count = 0U;
+    // The path vertices and indices follow the analytic ones of the group in the
+    // page's vertices and indices: at `vertex_base + vertex_count` and
+    // `index_base + index_count`.
+    std::uint32_t path_vertex_count = 0U;
+    std::uint32_t path_index_count = 0U;
 };
 
 // A retained group compiled on its own (stage 2 of #470): the stream of its content
@@ -289,13 +295,12 @@ struct semantic_group_compiled {
     // runs: the epoch of the atlas cache whose tiles they sample and the atlas
     // bind group its commands set. Either one changed, the group is compiled
     // again before it is drawn. Next to the fields the walk of the tree reads.
+    // The same for the path atlas, when it draws paths: its compiled scene records
+    // the epoch and the bind group (`path_atlas_epoch`, `path_atlas_bind_group`).
     bool uses_glyph_atlas = false;
+    bool uses_path_atlas = false;
     std::uint64_t glyph_atlas_epoch = 0U;
     WGPUBindGroup text_atlas_bind_group = nullptr;
-    // The same for the path atlas, when it draws paths.
-    bool uses_path_atlas = false;
-    std::uint64_t path_atlas_epoch = 0U;
-    WGPUBindGroup path_atlas_bind_group = nullptr;
     // Whether the content of `alone_hash` can be compiled on its own
     // (`groups::compiled_alone`).
     std::uint64_t alone_hash = 0U;

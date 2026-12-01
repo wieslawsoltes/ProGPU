@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 11 done; paths per group next)
+### Stage 2: compiled per group (route A, steps 1 to 13 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -454,10 +454,9 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
        `glyph_source_alphas`, the `glyph_*` keys).
    - Stay with the engine: the frame uniform buffers and their bind groups, the pipelines, the glyph
      atlas with `glyph_rasters` and the atlas cache, and **the path atlas with `path_rasters`**.
-     The path vertices hold coordinates in the path atlas, so a group whose content has paths must
-     not be compiled on its own until the path atlas keeps the placements of more than one compiled
-     scene (the glyph atlas cache already keys its entries). Until then such groups go through the
-     flattened path.
+     The path vertices hold coordinates in the path atlas, so a group whose content has paths could
+     not be compiled on its own until the path atlas kept the placements of more than one compiled
+     scene: done by step 12.
    - The image page (`image_cache`) moved with step 1. The engine's `image_vertex_buffer` and
      `image_index_buffer` belong to the direct image API, which the scene path does not use.
    - `release_compiled_scene()` releases what the structure `compiled` points at owns, and
@@ -493,9 +492,7 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      to the flattened path releases the compiled scenes of its groups; removed groups release
      theirs.
    - Limits, each a reason a tree takes the flattened path:
-     - **Paths:** the path vertices hold coordinates in the one path atlas, which each compile
-       packs again. They wait for a path atlas that keeps the placements of more than one compiled
-       scene.
+     - **Paths:** done by step 12 (source paths still wait).
      - **Glyph runs:** done by step 9 (color glyphs, painted glyph runs and RGB glyph runs
        still wait: their atlas and paint bindings are per scene).
      - **Images, strokes, layers and masks in content:** not yet validated alone.
@@ -679,6 +676,104 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
      and an added child, and 600 frames of moves and changes over each other, with the pixels
      compared every 50 frames and the memory flat.
 
+12. **Paths compiled per group** (done).
+   - The problem: the path vertices of a compiled scene name tiles of the engine's path atlas,
+     and `render_paths` packed every compile from (2, 2), sharing a tile between paths of one
+     compile only (by their offsets into the frame). A compile of one group overwrote the tiles
+     of the others.
+   - The path atlas cache (`progpu::native::path_atlas_cache`,
+     `src/Backend/progpu_native_path_atlas_cache.hpp`) keeps the tiles across compiles. A tile
+     is found by the content of its path: the segments and, for a boolean program, each node
+     with its segments, checked against a copy the cache owns, with the bounds, raster scale,
+     subpixel phases, fill rule, sample grid and the staging of signed winding compared bit for
+     bit. The same path in another compiled scene (another group's, or the next compile of a
+     whole scene) keeps its tile; only the paths the cache does not hold go into
+     `path_rasters`, and so into the raster dispatches and the copies into the atlas. A compile
+     whose paths are all in the cache creates no raster resources.
+   - Epochs, as for the glyph atlas (step 9): every clear starts one, and within it tiles are
+     only added. Each compiled scene records the epoch and the atlas bind group of its path
+     vertices (`path_atlas_epoch`, `path_atlas_bind_group`); `compiled_payload_hit` requires the
+     epoch, and `render_scene` prepares the path family again and records its commands again
+     when either changed. Each group records them too (`uses_path_atlas`), and the walk of
+     `render_group_tree` compiles a group whose path atlas changed, and walks a second time
+     when a compile of the walk started a new epoch or replaced the atlas texture.
+   - The atlas grows by copying its tiles into the larger texture (`resize_path_atlas` with
+     `preserve_content`): into the open scene encoder, after the raster work of the groups
+     compiled before in the frame, with the old texture released, not destroyed; without an
+     open encoder, as a submission of its own. The texture is made with `CopySrc` for it.
+   - When a new epoch starts: a tile that does not fit the atlas at its largest size (8,192
+     texels), or a tile that would grow the atlas while its epoch placed more than twice the
+     texels the compiled scenes of the epoch use. The cache counts both: `placed` grows with
+     each tile, `live` is the sum over the compiled scenes of the tiles their last compile in
+     the epoch used (`path_atlas_area`, kept with the compiled scene and released with it).
+     The compile then places its paths again from the origin, once; the other compiled scenes
+     place theirs when they are next drawn. Tiles of paths no scene draws any more (a path
+     that changes every frame, a removed group) so go without growing the atlas, and a tree
+     whose paths need a larger atlas grows it. A compile whose paths do not fit even after a
+     new epoch fails as before, and a tree whose second walk starts yet another epoch takes
+     the flattened path.
+   - Direct path frames (`progpu_native_engine_render_paths` outside the scene path) start a
+     new epoch and pack from the origin, as they always did. Their pixels and atlas places are
+     those of before.
+   - An abandoned scene encoder, and a compile that fails after it placed tiles, clear the
+     cache: the raster work for those tiles never runs.
+   - The group side: `groups::compiled_alone` accepts path fills (`DRAW_PATH` with path
+     batches; source paths wait). A group that draws paths takes no late translation
+     (`groups::translates_late`): the subpixel phases of its coverage and the exact pixel
+     mapping of its quads are made from its full transform. A move compiles it again; for a
+     move by whole pixels its paths keep their tiles and nothing is rasterized.
+   - The shared page holds the path vertices and indices of each group after its analytic
+     ones (`path_vertex_count`, `path_index_count` in its placement), with their brush indices
+     moved past the brushes of the groups before it, as `fill_group` moves the analytic ones:
+     a path's brush is one of the group's brushes. The root pass over the page replaces the
+     group's path buffers and analytic bind group with the page's, so path draws are draws of
+     the indices family with bounds from their quads (`page_bounds`, shape kind 4); bind group
+     1 (the path atlas) gives them a key of their own, and they are batched across groups as
+     the other families are.
+   - The trap named before this step: with the page's bind group, the brush indices of the
+     path vertices in the groups' own buffers would name the page's first brushes. Two ways
+     were measured on the benchmark's path tree (1,000 groups, each a rectangle, two stars and
+     a shape of cubics):
+     - path draws keeping the group's own analytic bind group and path buffers: each path
+       draw is a draw of its own without bounds, which orders every draw after it behind it;
+     - path vertices and indices in the page (taken): the path draws are batched.
+     Means of five interleaved rounds with the benchmark of this step, default mode (left) and
+     `steady` mode (right), in ms (on the base the path tree takes the flattened path):
+
+     | Build | Path groups, one changed | Path groups, no delta | Path groups, one moved |
+     | --- | ---: | ---: | ---: |
+     | Step 11 (flattened) | 9.66 / 10.21 | 1.09 / 1.16 | 8.80 / 9.12 |
+     | Own bind group and buffers | 2.75 / 2.68 | 1.80 / 1.78 | 2.47 / 2.39 |
+     | Path vertices in the page | 1.08 / 1.04 | 0.12 / 0.13 | 0.54 / 0.52 |
+
+     With their own buffers, a frame with no delta is slower than the flattened path (one draw
+     and a state change per path draw, and the draws after it cannot join a batch before it);
+     in the page it is 9 times faster than the flattened path and 15 times faster than with
+     their own buffers, and the changed and moved frames are 2.5 to 4.5 times faster than with
+     their own buffers. The page is taken. The path draws of the benchmark's tree make 206
+     draws with the rectangles, the chain of overlaps of step 11 (the quads of a path reach
+     four texels of padding past its bounds, into the next group).
+   - The analytic and glyph trees, measured with the benchmark of step 9 (no path tree), in
+     `steady` mode, eight or ten interleaved rounds: frames with no delta and moved frames are
+     those of step 11; a frame with one changed group measures 0.02 to 0.05 ms slower (0.344
+     to 0.377 ms on step 11 against 0.371 to 0.430 ms, analytic; 0.79 to 0.85 against 0.81 to
+     0.89, glyph), about 8 %. Ruled out by variants measured the same way: the walk's look at
+     the atlases (each group's check now runs only when the atlases are not those the tree
+     recorded at its last walk), the place of the new fields of the compiled scene, and the
+     size of the engine (the cache behind a pointer). Profiles of frames with only changed
+     groups show the same share in each function. Left open (see Left to do). In the
+     benchmark of this step the analytic and glyph frames look 15 to 35 % slower and so do the
+     whole-scene frames, whose code did not change: the clock effect described above, now that
+     the path frames are 9 to 17 times shorter.
+   - `verify_group_pixels` compares path groups (stars of lines, a boolean difference, an
+     analytic group among them) with the same tree on the flattened path: a frame with no delta
+     (nothing compiled, the path draws batched), a move by whole pixels (compiled, nothing
+     rasterized), a changed path, a move by a fraction of a pixel; then paths with tiles of
+     1,300 to 1,800 texels, so that the atlas grows from 1,024 to 8,192 texels while the raster
+     work of a group compiled before in the frame is pending, and fills at its largest size (a
+     new epoch and a second walk), over 24 frames; then, on new engines, a path group replaced
+     for 2,000 frames by paths never drawn before, with the pixels compared every 250 frames,
+     the atlas at its first size and the buffers flat (several new epochs on the way).
 Left to do:
 
 - **Batches on a move without the whole root pass.** A move of a group in a tree whose order
@@ -686,44 +781,17 @@ Left to do:
   draws. Only the draws from the moved group's first draw on can change level, and only through
   draws whose bounds meet its old or new bounds; a move that changes no level could keep the
   commands and write the group's ranges at their places.
-- **Paths compiled per group (next, not started).** The path vertices hold coordinates in the
-  path atlas, which each compile packs again from the origin. What has to change, as found in
-  the code:
-  - `render_paths` (`src/Backend/progpu_native_path_execution.cpp`) packs every path of a
-    compile from (2, 2) with local cursors (`atlas_x`, `atlas_y`, `row_height`). Its
-    `retained_tiles` map shares a tile between paths of one compile only, and its
-    `native_path_cache_key` holds segment and boolean-node offsets into the frame, not their
-    content. A cache across compiles needs a key of the content: a hash of the path's segments
-    and boolean nodes (wide enough that a collision is not a concern, or checked against a
-    copy) with the bounds, raster scale, subpixel phases, fill rule and sample grid the key
-    already holds; the cursors move into the cache with the placements.
-  - `engine->path_rasters` drives the compute dispatch sizes and the copies of coverage into
-    the atlas (the loops over it before the raster passes and after them), and the vertex build
-    reads each path's placement from it. A path found in the cache must keep its placement for
-    the vertices and stay out of the raster and copy loops.
-  - `resize_path_atlas` (`src/Backend/progpu_native_path_text_resources.cpp`) replaces the
-    texture without copying it. With placements kept it must copy the old atlas into the new
-    one, in the open scene encoder, as the glyph atlas does (step 9).
-  - A full atlas starts a new epoch: the cache is cleared and the compile packs again from the
-    origin; paths of the same compile placed in the old epoch are placed again (the compile
-    restarts its loop).
-  - `compiled_payload_hit` skips the raster work when a compiled scene's path content did not
-    change, on the assumption that the atlas still holds its tiles. Each compiled scene then
-    records the path atlas epoch and bind group of its vertices (as `glyph_atlas_epoch` and
-    `glyph_atlas_bind_group`) and compiles its path family again when either changed; groups
-    record them too and take part in the second walk of `render_group_tree`.
-  - The group side: `groups::compiled_alone` accepts path draws, and the root pass over the
-    page must handle them. Path draws set bind group 0 to the compiled scene's analytic bind
-    group (`encode_semantic_path_draw` through `select_semantic_analytic_uniform_bind_group`),
-    the handle `walk_page_draws` replaces with the page's bind group, whose brushes are the
-    page's; their brush indices (path brushes) are not moved past the page's. Either the path
-    brushes go into the page with their indices moved (as `fill_group` moves analytic brush
-    indices), or path draws keep the group's own bind group (bind group 1 is
-    `path_atlas_bind_group`, which tells them apart). A group that takes its translation late
-    needs it in its path vertices as well (the page adds it to analytic vertices and glyph
-    instances only); path draws read the group's own buffers and are drawn as draws without
-    bounds (`page_family::none`) until the path vertices have a place in the page.
-
+- **The changed frame of the analytic and glyph trees after step 12:** 0.02 to 0.05 ms slower
+  than on step 11 (about 8 %), with no cause found yet (step 12 lists what was ruled out). Next:
+  bisect the files of step 12 one by one against step 11 with the benchmark of step 9.
+- **Paths with a late translation:** a path group is compiled again on every move. For moves by
+  whole pixels at the frame's scale the subpixel phases and the exact pixel mapping do not
+  change; such a move could add the translation to the group's path vertices in the page, as
+  for analytic vertices, if the sums stay those the CPU makes with the full transform.
+- **Path indices in drawing order within a group:** the page places a group's path indices after
+  its analytic indices. A group that draws a path before an analytic shape, or between two,
+  reads its ranges out of order, so the tree keeps drawing order (no batches across groups).
+  Placing each draw's range in drawing order would lift it.
 - **Counters (#463).** The frame counters of #463 are not on this stack. Each tree's
   `semantic_group_tree_compiled` already counts, per frame, `groups_reencoded`, `groups_reused`,
   `groups_moved` (reused with only their translation written: the slot, and their vertices in
@@ -741,7 +809,7 @@ Left to do:
   `render_group_tree` run over the whole tree on any frame with records. A delta without
   structure records (contents and properties only) could name the groups to visit: the touched
   groups and the subtrees of changed transforms.
-- **More content compiled alone:** paths (above), color glyphs and painted glyph runs, images,
+- **More content compiled alone:** color glyphs and painted glyph runs, source paths, images,
   strokes; then clips and opacity per group; the slot in every family. Each family compiled alone
   also needs its place in the shared page; until it has one, its draws keep their own buffers
   within the root pass over the page, one draw per group.
