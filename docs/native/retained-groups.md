@@ -244,3 +244,90 @@ are written against them:
 - **Hit testing over groups** stays with the existing GPU hit testing of a scene: a group tree
   flattens to the same primitives. Doing it per group is a later step.
 - **The C++ builder** gains a group writer only if a C++ host asks for one; FerroUI writes from Rust.
+
+## Implementation status
+
+This section records how far #470 has come, so that the work can be picked up where it stopped.
+
+### Stage 1: flattened groups (done)
+
+- `src/Scene/progpu_native_group_tree.hpp` holds:
+  - the tree of one scene (`groups::tree`), with a delta checked as a whole before any record
+    applies;
+  - a C++ delta writer (`groups::delta_writer`);
+  - the flattener (`groups::flatten`).
+- In the C ABI (`progpu_native.h`):
+  - the delta records `PROGPU_NATIVE_SCENE_COMMAND_GROUP_ADD` to `GROUP_MOVE`, with the
+    `progpu_native_scene_group_record` and `progpu_native_scene_group_properties` records;
+  - `progpu_native_engine_apply_group_delta` and `progpu_native_engine_get_group`;
+  - `progpu_native_engine_submit_scene_stream`, which takes a delta: it applies the delta, flattens
+    the tree when it changed, and renders the flattened scene.
+- Flattening:
+  - It copies each fragment's arena as one block and moves its resource indices past those before
+    it: the command `state_index` and `resource_index`, the state's `mask_resource_index`, the
+    layer's mask and effect indices, the draw's `brush_resource_index`, and the glyph run's
+    `style_resource_index`.
+  - It composes the group's full transform into states and masks, and maps rectangles (state clips,
+    layer bounds, command bounds).
+  - A group with a transform is wrapped in a `SAVE` of a state of that transform. A clip or an
+    opacity below one becomes a layer; a rounded clip adds a rounded mask.
+  - Resource ids are renumbered in drawing order. A resource keeps its generation while its content
+    hash is unchanged and takes the scene generation when it changes
+    (`groups::resource_identity`, kept per scene in the engine). The engine requires this.
+- Limits of stage 1:
+  - Group transforms must be axis-aligned.
+  - Fragments may hold only the kinds `groups::fragment_supported` lists.
+  - Anything else is refused as `PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED`.
+- Tests:
+  - `group_deltas_build_the_tree_and_refuse_as_a_whole` in the internal tests;
+  - `verify_group_pixels` in `progpu_native_direct2d_webgpu_tests`: groups against the same scene
+    written whole, byte for byte in pixels, a frame with no delta as a snapshot hit, a second frame
+    with a moved group and a replaced content, and a refused delta.
+- Numbers: `samples/progpu_native_group_benchmark.cpp` (built with `PROGPU_NATIVE_BUILD_SAMPLE`),
+  1,000 groups of six shapes, medians on an Apple M3 Pro:
+
+  | Frame | Whole scene | Groups, flattened |
+  | --- | ---: | ---: |
+  | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
+  | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
+
+### Stage 2: compiled per group (route A, not started)
+
+Each step is committed on its own. After every step the full native suite and the group benchmark
+must give identical pixels, and the same time for steps that change no behaviour.
+
+1. **The compiled scene as a structure** (pure refactor).
+   - `execution::render_scene` (`src/Scene/progpu_native_semantic_render_execution.cpp`, one
+     function of about 7,200 lines) keeps its compiled result in engine fields:
+     - `semantic_render_bundle_spans`, `semantic_span_commands`, `semantic_span_bundles`,
+       `semantic_span_promotion_pending`;
+     - the `semantic_render_bundle_*` fields (valid, scene hash, width, height, dpi scale, draw
+       call and family switch counts);
+     - the family caches `semantic_brush_cache`, `semantic_text_style_cache`,
+       `semantic_analytic_cache`, `semantic_path_cache`, `semantic_glyph_cache`,
+       `semantic_glyph_keys`, `semantic_image_cache`, `semantic_3d_cache`,
+       `semantic_picture_cache`;
+     - the layer and root slots and `semantic_layer_vertex_*`;
+     - `semantic_group_plan`, `semantic_hashes`;
+     - the path and glyph draw ranges (`semantic_path_first_index` and the others).
+   - Move them into one structure that the engine reaches through a pointer, with the engine's own
+     instance as the default.
+2. **Family data per group.** The path and glyph pages are drawn through
+   `progpu_native_engine_render_paths` and `progpu_native_engine_render_glyphs` in prepare-only
+   mode (`semantic_prepare_only`). These write engine-level buffers: the text vertex buffer, the
+   path buffers, the vector vertex buffer, the image page buffers. Each needs to be owned by the
+   compiled structure of step 1, so that compiling one group leaves the buffers of the others as
+   they were. The glyph atlas and the pipeline store stay shared. This is the core of #471.
+3. **Compile one group on its own:** its fragment, with its transform, into its own compiled
+   structure, without the root pass.
+4. **Replay the groups in one root pass.**
+   - The root pass replay of `render_scene` (search for "semantic 2D bundle replay pass") walks
+     `semantic_render_bundle_spans`: it sets each span's scissor, then executes its kept bundle or
+     replays its span commands.
+   - Walk the groups in order instead, each with its own spans.
+   - Groups with an opacity below one or a rounded clip keep the flattened path until layers per
+     group exist.
+5. **The transform slot.** A per-group uniform read by the vertex stage of the analytic, path, glyph
+   and image families, so that a transform change re-encodes nothing.
+
+Then fill the group counters of #463 and measure the 1,000-group benchmark against stage 1.
