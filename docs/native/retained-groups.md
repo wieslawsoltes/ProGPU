@@ -888,7 +888,10 @@ Left to do:
 - **Frames with records still visit every group:** `check_tree` and the walk of
   `render_group_tree` run over the whole tree on any frame with records. A delta without
   structure records (contents and properties only) could name the groups to visit: the touched
-  groups and the subtrees of changed transforms.
+  groups and the subtrees of changed transforms. The largest of these visits is
+  `walk_page_draws` (a third of a changed analytic frame, step 14): a group compiled again with
+  the signature it had (`command_signature`) and the same sizes adds the same draws, so the
+  walk could keep the other groups' draws and read only its own.
 - **More content compiled alone:** color glyphs and painted glyph runs, source paths, images,
   strokes; then clips and opacity per group; the slot in every family. Each family compiled alone
   also needs its place in the shared page; until it has one, its draws keep their own buffers
