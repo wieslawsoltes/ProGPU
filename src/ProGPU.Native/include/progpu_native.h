@@ -3741,7 +3741,9 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_layer_metrics(
  * measurements. A frame is one outermost render call of the engine
  * (progpu_native_engine_render_scene, or another progpu_native_engine_render
  * call), together with the calls the host made since the frame before it:
- * updates of the scene, registrations, image uploads. The engine counts into a
+ * updates of the scene, registrations, image uploads. What
+ * progpu_native_engine_create made is in the totals only, not in the first
+ * frame. The engine counts into a
  * frame as it works and publishes the frame when that render call returns; the
  * counters of the next frame start at zero then. Work inside a frame, such as
  * the glyph runs and nested pictures of a scene, is part of that frame. No
