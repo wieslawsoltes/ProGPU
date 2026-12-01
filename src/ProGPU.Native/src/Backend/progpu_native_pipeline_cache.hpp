@@ -126,7 +126,13 @@ inline pipeline_key key_of(
     std::uint64_t program = 0U) noexcept {
     pipeline_key key{};
     key.family = static_cast<std::uint16_t>(family);
-    key.variant = pipeline_fingerprint::fold(pipeline_fingerprint::of(de// The pipelines and shader modules of one device, shared by the engines on it,
+    key.variant = pipeline_fingerprint::fold(pipeline_fingerprint::of(descriptor, false));
+    key.program = program;
+    return key;
+}
+
+// The engine's pipelines by key, and the keys in their order of first use.
+// The pipelines and shader modules of one device, shared by the engines on it,
 // and the prewarm that makes pipelines on a worker thread before their first
 // draw (#466). Engines of one device get each pipeline of a fixed family and
 // each module of the engine's own sources once: the first request makes it,
@@ -401,16 +407,6 @@ private:
     prewarm_status prewarm_{};
 };
 
-inline WGPUShaderModule find_shared_shader_module(
-    device_pipeline_store& store, std::uint64_t source, std::string_view) noexcept {
-    return store.find_module(source);
-}
-
-inline void keep_shared_shader_module(
-    device_pipeline_store& store, std::uint64_t source, std::string_view, WGPUShaderModule module) noexcept {
-    store.keep_module(source, module);
-}
-
 // The keys an engine used, its record read back, and its requests of the
 // device store.
 class pipeline_cache final {
@@ -515,12 +511,6 @@ private:
     std::vector<pipeline_key> used_;
     std::vector<pipeline_key> requested_;
     device_pipeline_store::statistics statistics_{};
-};
-
-ector<pipeline_key> used_;
-    std::vector<pipeline_key> requested_;
-    std::uint64_t reused_ = 0U;
-    std::uint64_t mismatches_ = 0U;
 };
 
 } // namespace progpu::native

@@ -111,3 +111,17 @@ std::uint64_t adapter_identity(WGPUDevice device) noexcept {
 }
 
 } // namespace progpu::native::pipeline_record
+
+namespace progpu::native {
+
+WGPUShaderModule find_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view) noexcept {
+    return store.find_module(source);
+}
+
+void keep_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view, WGPUShaderModule module) noexcept {
+    store.keep_module(source, module);
+}
+
+} // namespace progpu::native
