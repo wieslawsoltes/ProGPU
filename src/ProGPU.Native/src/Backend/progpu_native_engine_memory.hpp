@@ -51,6 +51,42 @@ inline void collect_memory(gpu_memory_inventory& inventory, const semantic_image
     inventory.buffer(value.blur_vertical_uniform_buffer);
 }
 
+// The buffers a compiled scene owns: the engine's own, or a retained group's.
+inline void collect_memory(gpu_memory_inventory& inventory, const semantic_compiled_scene& value) {
+    inventory.buffer(value.analytic_brush_buffer);
+    inventory.buffer(value.analytic_gradient_buffer);
+    inventory.buffer(value.text_style_buffer);
+    inventory.buffer(value.text_vertex_buffer);
+    inventory.buffer(value.vertex_buffer);
+    inventory.buffer(value.index_buffer);
+    inventory.buffer(value.path_vertex_buffer);
+    inventory.buffer(value.path_index_buffer);
+    inventory.buffer(value.transform_uniform_buffer);
+    inventory.buffer(value.analytic_cache.vertex_buffer);
+    inventory.buffer(value.analytic_cache.index_buffer);
+    inventory.buffer(value.image_cache.vertex_buffer);
+    inventory.buffer(value.scene_3d_cache.camera_buffer);
+    inventory.buffer(value.scene_3d_cache.line_buffer);
+    inventory.buffer(value.scene_3d_cache.mesh_buffer);
+    inventory.buffer(value.scene_3d_cache.vertex_buffer);
+    inventory.buffer(value.scene_3d_cache.index_buffer);
+    inventory.buffer(value.scene_3d_cache.edge_buffer);
+    inventory.buffer(value.scene_3d_cache.light_buffer);
+    inventory.buffer(value.scene_3d_cache.material_buffer);
+    inventory.buffer(value.scene_3d_cache.material_gradient_stop_buffer);
+}
+
+// The retained groups of a tree compiled on their own and their shared page.
+inline void collect_memory(gpu_memory_inventory& inventory, const semantic_group_tree_compiled& value) {
+    for (const auto& entry : value.groups) {
+        collect_memory(inventory, entry.second.scene);
+    }
+    inventory.buffer(value.page.vertex_buffer);
+    inventory.buffer(value.page.index_buffer);
+    inventory.buffer(value.page.brush_buffer);
+    inventory.buffer(value.page.stop_buffer);
+}
+
 inline void collect_engine_memory(
     gpu_memory_inventory& inventory,
     progpu_native_engine& engine) {
@@ -60,15 +96,7 @@ inline void collect_engine_memory(
 #define T(field) inventory.texture(engine.field)
     B(uniform_buffer);
     B(analytic_uniform_buffer);
-    B(compiled->analytic_brush_buffer);
-    B(compiled->analytic_gradient_buffer);
-    B(compiled->text_style_buffer);
-    B(compiled->text_vertex_buffer);
     B(glyph_paint_buffer);
-    B(compiled->vertex_buffer);
-    B(compiled->index_buffer);
-    B(compiled->path_vertex_buffer);
-    B(compiled->path_index_buffer);
     B(image_uniform_buffer);
     B(image_mask_uniform_buffer);
     B(image_vertex_buffer);
@@ -99,18 +127,6 @@ inline void collect_engine_memory(
     B(semantic_layer_vertex_buffer);
     B(semantic_effect_uniform_buffer);
     B(semantic_advanced_blend_uniform_buffer);
-    B(compiled->analytic_cache.vertex_buffer);
-    B(compiled->analytic_cache.index_buffer);
-    B(compiled->image_cache.vertex_buffer);
-    B(compiled->scene_3d_cache.camera_buffer);
-    B(compiled->scene_3d_cache.line_buffer);
-    B(compiled->scene_3d_cache.mesh_buffer);
-    B(compiled->scene_3d_cache.vertex_buffer);
-    B(compiled->scene_3d_cache.index_buffer);
-    B(compiled->scene_3d_cache.edge_buffer);
-    B(compiled->scene_3d_cache.light_buffer);
-    B(compiled->scene_3d_cache.material_buffer);
-    B(compiled->scene_3d_cache.material_gradient_stop_buffer);
     T(analytic_sentinel_texture);
     T(path_atlas_texture);
     T(glyph_atlas_texture);
@@ -128,6 +144,10 @@ inline void collect_engine_memory(
     T(semantic_hit_test_readback_texture);
 #undef B
 #undef T
+    collect_memory(inventory, *engine.compiled);
+    for (const auto& tree : engine.group_compiled) {
+        collect_memory(inventory, tree.second);
+    }
     for (const auto& picture : engine.compiled->picture_cache)
         if (picture) inventory.texture(picture->texture);
     for (const auto& picture : engine.semantic_picture_mask_cache)

@@ -1595,6 +1595,58 @@ void verify_group_pixels(const gpu_context& gpu)
         compare(change.build(scene, 4U), "a relaid paged tree drew other pixels than the flattened tree");
         progpu_native_engine_destroy(flattened);
     }
+
+    // Groups added and removed for 10,000 frames (#471): the shared page is laid
+    // out again every frame, and its memory, with that of the groups compiled on
+    // their own, stays flat.
+    {
+        constexpr std::uint64_t scene = 0x9479U;
+        constexpr std::uint64_t live = 16U;
+        constexpr std::uint64_t frames = 10000U;
+        const auto place = [&](std::uint64_t id) {
+            auto value = groups::default_properties();
+            value.transform = translation(static_cast<float>(id % 8U) * 8.0F, static_cast<float>(id % 5U) * 9.0F);
+            return value;
+        };
+        const auto content_of = [&](std::uint64_t id) {
+            return fragment((id % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE
+                                            : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE,
+                (id % 3U) == 0U ? red : blue, 4.0F + static_cast<float>(id % 3U));
+        };
+        groups::delta_writer first;
+        for (std::uint64_t id = 1U; id <= live; ++id) {
+            first.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id));
+            first.content(id, content_of(id));
+        }
+        const auto submit_delta = [&](const std::vector<std::byte>& delta) {
+            require(progpu_native_engine_submit_scene_stream(engine, &frame, delta.data(), delta.size(), nullptr,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS && metrics.draw_call_count == 1U,
+                "a frame of added and removed groups did not draw from the shared page");
+        };
+        submit_delta(first.build(scene, 1U));
+        const auto snapshot = [&]() {
+            progpu_native_gpu_memory_snapshot value{};
+            value.struct_size = sizeof(value);
+            require(progpu_native_engine_get_gpu_memory_snapshot(engine, &value) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the memory of the engine could not be read");
+            return value;
+        };
+        progpu_native_gpu_memory_snapshot settled{};
+        for (std::uint64_t index = 1U; index <= frames; ++index) {
+            groups::delta_writer turn;
+            turn.remove(index);
+            turn.add(index + live, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(index + live));
+            turn.content(index + live, content_of(index + live));
+            submit_delta(turn.build(scene, index + 1U));
+            if (index == 100U) {
+                settled = snapshot();
+            }
+        }
+        const auto last = snapshot();
+        require(last.owned_buffer_count == settled.owned_buffer_count &&
+                last.owned_buffer_bytes == settled.owned_buffer_bytes,
+            "the memory of added and removed groups grew");
+    }
     wgpuTextureViewRelease(view);
     wgpuTextureDestroy(texture);
     wgpuTextureRelease(texture);
