@@ -1210,6 +1210,153 @@ void verify_frame_counters(const gpu_context& gpu)
     progpu_native_engine_destroy(engine);
 }
 
+// A scene of rounded rectangles on an engine, rendered into a target of its
+// own; returns the counters of the frame.
+struct counted_scene final {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+
+    explicit counted_scene(const gpu_context& gpu) {
+        WGPUTextureDescriptor descriptor{};
+        descriptor.label = "ProGPU prewarm target";
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {64U, 64U, 1U};
+        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        descriptor.mipLevelCount = 1U;
+        descriptor.sampleCount = 1U;
+        texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+        require(texture != nullptr, "prewarm target texture");
+        view = wgpuTextureCreateView(texture, nullptr);
+        require(view != nullptr, "prewarm target view");
+    }
+
+    ~counted_scene() {
+        wgpuTextureViewRelease(view);
+        wgpuTextureDestroy(texture);
+        wgpuTextureRelease(texture);
+    }
+
+    progpu_native_frame_counters render(progpu_native_engine* engine, std::uint64_t scene_id) const {
+        using progpu::native::semantic_scene_builder;
+        semantic_scene_builder builder(scene_id, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({0.8F, 0.4F, 0.1F, 1.0F}, 1.0F, brush), "prewarm brush");
+        for (std::uint32_t index = 0U; index < 8U; ++index) {
+            progpu_native_analytic_primitive shape{};
+            shape.kind = PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+            shape.x = static_cast<float>(index * 8U);
+            shape.width = shape.height = 6.0F;
+            shape.corner_radius = 2.0F;
+            shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            shape.transform = semantic_scene_builder::identity_transform();
+            require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {shape.x, 0.0F, 6.0F, 6.0F}),
+                "prewarm rectangle");
+        }
+        std::vector<std::byte> stream;
+        require(builder.build(stream), "prewarm scene");
+        progpu_native_scene_metrics scene_metrics{};
+        scene_metrics.struct_size = sizeof(scene_metrics);
+        require(progpu_native_engine_update_scene(engine, stream.data(), stream.size(), &scene_metrics) ==
+                PROGPU_NATIVE_STATUS_SUCCESS, "prewarm scene update");
+        progpu_native_scene_frame frame{};
+        frame.struct_size = sizeof(frame);
+        frame.width = frame.height = 64U;
+        frame.dpi_scale = 1.0F;
+        frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+        frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+        frame.scene_id = scene_id;
+        frame.generation = 1U;
+        progpu_native_scene_frame_metrics metrics{};
+        metrics.struct_size = sizeof(metrics);
+        require(progpu_native_engine_render_scene(engine, &frame, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "prewarm render");
+        progpu_native_frame_counters counters{};
+        counters.struct_size = sizeof(counters);
+        require(progpu_native_engine_read_frame_counters(engine, &counters) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "prewarm counters");
+        return counters;
+    }
+};
+
+// The prewarm: pipelines of a record made on a worker thread before the first
+// draw, frames rendered while it runs, and an engine destroyed while it runs.
+// Each part has a device of its own, so its store starts empty.
+void verify_prewarm()
+{
+    std::vector<std::byte> record;
+    {
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        const counted_scene scene(gpu);
+        const auto first = scene.render(engine, 0x9466U);
+        require(first.render_pipelines_created != 0U, "the scene made no pipeline on a new device");
+        std::size_t size = 0U;
+        (void)progpu_native_engine_write_pipeline_record(engine, nullptr, 0U, &size);
+        record.resize(size);
+        require(progpu_native_engine_write_pipeline_record(engine, record.data(), size, &size) ==
+                PROGPU_NATIVE_STATUS_SUCCESS, "prewarm record");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+    {
+        // With the record: the prewarm makes the scene's pipelines, and the
+        // first frame after it creates none.
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        require(progpu_native_engine_read_pipeline_record(engine, record.data(), record.size()) ==
+                PROGPU_NATIVE_STATUS_SUCCESS &&
+            progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            progpu_native_engine_wait_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "the prewarm of a record could not run");
+        progpu_native_prewarm_status status{};
+        status.struct_size = sizeof(status);
+        require(progpu_native_engine_get_prewarm_status(engine, &status) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            status.running == 0U && status.queued != 0U && status.made != 0U,
+            "the prewarm made nothing of the record");
+        const counted_scene scene(gpu);
+        const auto first = scene.render(engine, 0x9466U);
+        std::fprintf(stderr, "Prewarm: queued=%llu made=%llu skipped=%llu %.2f ms; first frame pipelines=%llu waits=%llu\n",
+            static_cast<unsigned long long>(status.queued), static_cast<unsigned long long>(status.made),
+            static_cast<unsigned long long>(status.skipped), static_cast<double>(status.nanoseconds) / 1.0e6,
+            static_cast<unsigned long long>(first.render_pipelines_created),
+            static_cast<unsigned long long>(first.prewarm_waits));
+        require(first.render_pipelines_created == 0U && first.shader_modules_created == 0U,
+            "the first frame after the prewarm created a pipeline of the record");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+    {
+        // Frames while the prewarm runs: each draw gets its pipeline once,
+        // made by the frame, by the prewarm, or waited for.
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        require(progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the common prewarm");
+        const counted_scene scene(gpu);
+        std::uint64_t created = 0U;
+        for (std::uint64_t frame = 0U; frame < 8U; ++frame) {
+            created += scene.render(engine, 0x9467U + frame).render_pipelines_created;
+        }
+        require(progpu_native_engine_wait_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the common prewarm wait");
+        require(created <= 1U, "frames made a pipeline more than once while the prewarm ran");
+        progpu_native_pipeline_record_info info{};
+        info.struct_size = sizeof(info);
+        require(progpu_native_engine_get_pipeline_record_info(engine, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            info.key_mismatches == 0U, "a prewarmed pipeline did not match its key");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+    {
+        // An engine destroyed while its prewarm runs: the store stops the
+        // worker and releases what it made.
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        require(progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the prewarm to cancel");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+}
+
 void verify_incremental_picture_backing(const gpu_context& gpu, progpu_native_engine* engine)
 {
     using progpu::native::semantic_scene_builder;
@@ -2486,6 +2633,7 @@ int main(int argc, char** argv)
     // pipelines alive across fixtures too: recreating them per image repeats
     // expensive cold D3D12 shader compilation, not rendering validation.
     verify_frame_counters(gpu);
+    verify_prewarm();
     progpu_native_engine* engine = create_engine(gpu);
     if (clear_software || (argc == 2 && std::strcmp(argv[1], "--target-clear-only") == 0)) {
         // Diagnostic entry only. The default corpus still executes every
