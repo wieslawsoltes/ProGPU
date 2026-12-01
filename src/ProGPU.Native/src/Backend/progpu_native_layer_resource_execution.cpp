@@ -320,8 +320,8 @@ WGPUBindGroup create_semantic_text_uniform_bind_group(
     const std::array<WGPUBindGroupEntry, 2U> entries{{
         {nullptr, 0U, uniform_buffer, 0U,
             sizeof(gpu_uniforms), nullptr, nullptr},
-        {nullptr, 1U, engine.text_style_buffer, 0U,
-            engine.text_style_buffer_size, nullptr, nullptr}
+        {nullptr, 1U, engine.compiled->text_style_buffer, 0U,
+            engine.compiled->text_style_buffer_size, nullptr, nullptr}
     }};
     WGPUBindGroupDescriptor descriptor{};
     descriptor.label = ::progpu::native::webgpu::string_view(
@@ -362,13 +362,13 @@ bool ensure_semantic_layer_slot_bindings(
         }
     }
     if (engine.analytic_uniform_layout != nullptr &&
-        engine.analytic_brush_buffer != nullptr &&
-        engine.analytic_gradient_buffer != nullptr &&
+        engine.compiled->analytic_brush_buffer != nullptr &&
+        engine.compiled->analytic_gradient_buffer != nullptr &&
         (slot.analytic_uniform_bind_group == nullptr ||
             slot.bound_analytic_brush_buffer !=
-                engine.analytic_brush_buffer ||
+                engine.compiled->analytic_brush_buffer ||
             slot.bound_analytic_gradient_buffer !=
-                engine.analytic_gradient_buffer)) {
+                engine.compiled->analytic_gradient_buffer)) {
         if (slot.analytic_uniform_bind_group != nullptr) {
             wgpuBindGroupRelease(slot.analytic_uniform_bind_group);
         }
@@ -376,24 +376,24 @@ bool ensure_semantic_layer_slot_bindings(
             create_analytic_uniform_bind_group_for_buffer(
                 engine,
                 slot.uniform_buffer,
-                engine.analytic_brush_buffer,
-                engine.analytic_brush_buffer_size,
-                engine.analytic_gradient_buffer,
-                engine.analytic_gradient_buffer_size,
+                engine.compiled->analytic_brush_buffer,
+                engine.compiled->analytic_brush_buffer_size,
+                engine.compiled->analytic_gradient_buffer,
+                engine.compiled->analytic_gradient_buffer_size,
                 "ProGPU semantic bounded-layer analytic uniforms");
         if (slot.analytic_uniform_bind_group == nullptr) {
             slot.bound_analytic_brush_buffer = nullptr;
             slot.bound_analytic_gradient_buffer = nullptr;
             return false;
         }
-        slot.bound_analytic_brush_buffer = engine.analytic_brush_buffer;
+        slot.bound_analytic_brush_buffer = engine.compiled->analytic_brush_buffer;
         slot.bound_analytic_gradient_buffer =
-            engine.analytic_gradient_buffer;
+            engine.compiled->analytic_gradient_buffer;
     }
     if (engine.text_uniform_layout != nullptr &&
-        engine.text_style_buffer != nullptr &&
+        engine.compiled->text_style_buffer != nullptr &&
         (slot.text_uniform_bind_group == nullptr ||
-            slot.bound_text_style_buffer != engine.text_style_buffer)) {
+            slot.bound_text_style_buffer != engine.compiled->text_style_buffer)) {
         if (slot.text_uniform_bind_group != nullptr) {
             wgpuBindGroupRelease(slot.text_uniform_bind_group);
         }
@@ -405,7 +405,7 @@ bool ensure_semantic_layer_slot_bindings(
             slot.bound_text_style_buffer = nullptr;
             return false;
         }
-        slot.bound_text_style_buffer = engine.text_style_buffer;
+        slot.bound_text_style_buffer = engine.compiled->text_style_buffer;
     }
     return true;
 }
@@ -683,10 +683,26 @@ bool prepare_semantic_layer_resources(
     std::uint32_t frame_height,
     float dpi_scale,
     std::uint32_t composite_count,
-    std::uint64_t& uploaded_uniform_bytes) {
+    std::uint64_t& uploaded_uniform_bytes,
+    std::uint32_t group_page_count) {
     uploaded_uniform_bytes = 0U;
     if (!create_layer_binding_resources(engine)) {
         return false;
+    }
+    for (std::uint32_t page = 0U; page < group_page_count; ++page) {
+        const std::uint32_t index = semantic::group_page_slot_base + page;
+        if (!ensure_semantic_layer_slot(engine, index, frame_width, frame_height)) {
+            return false;
+        }
+        auto& slot = engine.semantic_layer_slots[index];
+        const gpu_uniforms uniforms = create_uniforms(slot.width, slot.height, dpi_scale);
+        if (engine.upload_uniform_if_changed(
+                slot.uniform_buffer,
+                uniforms,
+                slot.cached_uniforms,
+                slot.uniform_cache_valid)) {
+            uploaded_uniform_bytes += sizeof(gpu_uniforms);
+        }
     }
     for (std::uint32_t index = 0U;
          index < budget.peak_materialized_depth;

@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <span>
 
 
 namespace progpu::native::execution {
@@ -71,6 +72,8 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_WRONG_THREAD,
             "Semantic scene rendering is owner-thread affine.");
     }
+    // What this render compiles into, and replays.
+    auto& compiled = *engine->compiled;
     // No commands are open between two frames, so the mask uniform slots
     // that were given back since the last frame began can be used again.
     engine->layer_mask_slots.recycle();
@@ -105,6 +108,7 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
             "Native scene CPU stage capture requires complete frame metrics.");
     }
+    engine->counted_uploads = capture_cpu_stages ? &engine->upload_counters : nullptr;
     progpu_native_scene_presentation presentation{};
     if (!semantic::try_resolve_scene_presentation(*frame, presentation)) {
         return engine->fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
@@ -142,6 +146,7 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
             "The semantic scene frame damage descriptor is invalid.");
     }
+    select_retained_scene(engine, frame->scene_id);
     if (frame->scene_id != engine->semantic_scene_id ||
         frame->generation != engine->semantic_scene_generation ||
         engine->semantic_scene_snapshot.empty()) {
@@ -176,6 +181,7 @@ progpu_native_status render_scene(
         capture_cpu_stages && trace_encode_requested();
     cpu_clock::time_point cpu_preflight_end{};
     cpu_clock::time_point cpu_resource_end{};
+    std::uint64_t counting_before_encode = 0U;
     cpu_clock::time_point cpu_prepare_end{};
     cpu_clock::time_point cpu_bundle_end{};
     cpu_clock::time_point cpu_encode_end{};
@@ -321,27 +327,27 @@ progpu_native_status render_scene(
         return required_auxiliary == resource.auxiliary_size;
     };
 
-    auto& semantic_brush_page = engine->semantic_brush_cache;
+    auto& semantic_brush_page = compiled.brush_cache;
     if (!semantic_brush_page.cache_valid ||
-        semantic_brush_page.scene_hash != engine->semantic_hashes.brush) {
+        semantic_brush_page.scene_hash != compiled.hashes.brush) {
         if (!compile_brush_page(
                 bytes,
                 header,
-                engine->semantic_hashes.brush,
+                compiled.hashes.brush,
                 semantic_brush_page)) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained-brush page could not be compiled.");
         }
     }
-    auto& semantic_text_style_page = engine->semantic_text_style_cache;
+    auto& semantic_text_style_page = compiled.text_style_cache;
     if (!semantic_text_style_page.cache_valid ||
         semantic_text_style_page.scene_hash !=
-            engine->semantic_hashes.text_style) {
+            compiled.hashes.text_style) {
         if (!compile_text_style_page(
                 bytes,
                 header,
-                engine->semantic_hashes.text_style,
+                compiled.hashes.text_style,
                 semantic_text_style_page)) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -396,6 +402,23 @@ progpu_native_status render_scene(
             primitive.color = brush.colors[0];
         }
     };
+
+    // Groups that read nothing of their surroundings are drawn before the root pass.
+    auto& group_plan = compiled.group_plan;
+    group_plan.reset();
+    if ((engine->engine_flags & PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS) != 0U &&
+        (engine->engine_flags & PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING) == 0U &&
+        !mapped_presentation) {
+        try {
+            semantic::build_group_page_plan(bytes, header, frame->width, frame->height, presentation, group_plan);
+        } catch (const std::bad_alloc&) {
+            group_plan.reset();
+        }
+    }
+    apply_group_plan_hash(engine, group_plan.hash);
+    const std::uint64_t group_page_bytes = static_cast<std::uint64_t>(group_plan.page_count) *
+        frame->width * frame->height * 4U;
+    std::uint32_t budget_layer_ordinal = 0U;
 
     semantic_layer_budget layer_budget{};
     semantic::cache_budget cache_budget{};
@@ -761,9 +784,11 @@ progpu_native_status render_scene(
                     semantic_advanced_source_height,
                     target_extent.height);
             }
+            const bool on_group_page = materialized && group_plan.page_of(budget_layer_ordinal) != 0U;
+            budget_layer_ordinal += materialized ? 1U : 0U;
             if (!layer_budget.push(
                     final_sample_layer ? semantic_scissor{0U, 0U, 1U, 1U, true} : target_extent,
-                    materialized && !cached,
+                    materialized && !cached && !on_group_page,
                     effected && !cached && !final_sample_layer)) {
                 return engine->fail(
                     PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -873,9 +898,10 @@ progpu_native_status render_scene(
         frame->width,
         frame->height,
         presentation);
+    preflight_target_cursor.use_group_pages(&group_plan);
     std::vector<std::uint8_t> semantic_generated_masks_budgeted;
     std::vector<std::uint8_t> semantic_glyph_resources_budgeted;
-    engine->semantic_glyph_keys.reset();
+    compiled.glyph_keys.reset();
     try {
         semantic_generated_masks_budgeted.resize(header.resource_count, 0U);
         semantic_glyph_resources_budgeted.resize(header.resource_count, 0U);
@@ -1663,7 +1689,7 @@ progpu_native_status render_scene(
                     // several resources, or several times by one, is one
                     // outline of the glyph page and one tile of the atlas, so
                     // it is counted and budgeted once.
-                    auto& keys = engine->semantic_glyph_keys;
+                    auto& keys = compiled.glyph_keys;
                     const auto& registry = *engine->glyph_outlines;
                     try {
                         if (keys.resource_starts.size() != header.resource_count) {
@@ -2037,7 +2063,7 @@ progpu_native_status render_scene(
     const std::uint64_t semantic_all_effect_uniform_bytes = semantic_effect_uniform_bytes +
         static_cast<std::uint64_t>(semantic_shader_effect_count) * 528U +
         static_cast<std::uint64_t>(semantic_shader_sample_count) * 64U + semantic_shader_sampler_bytes;
-    const std::uint64_t pooled_layer_bytes = layer_budget.pooled_bytes();
+    const std::uint64_t pooled_layer_bytes = layer_budget.pooled_bytes() + group_page_bytes;
     const std::uint64_t pooled_effect_bytes =
         layer_budget.pooled_effect_bytes();
     const std::uint64_t pooled_cache_bytes = cache_budget.pooled_bytes();
@@ -2231,23 +2257,29 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained-brush GPU page could not be allocated.");
         }
-        if (engine->analytic_material_owner_hash !=
-                engine->semantic_hashes.brush ||
-            engine->analytic_material_owner_hash == 0U) {
+        if ((compiled.analytic_material_owner_hash !=
+                compiled.hashes.brush ||
+            compiled.analytic_material_owner_hash == 0U) &&
+            engine->semantic_compile_only) {
+            // A retained group's: written when its own buffers are drawn.
+            compiled.own_brushes_pending = true;
+        } else if (compiled.analytic_material_owner_hash !=
+                compiled.hashes.brush ||
+            compiled.analytic_material_owner_hash == 0U) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->analytic_brush_buffer,
+                compiled.analytic_brush_buffer,
                 0U,
                 semantic_brush_page.brushes.data(),
                 semantic_brush_bytes);
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->analytic_gradient_buffer,
+                compiled.analytic_gradient_buffer,
                 0U,
                 semantic_brush_page.gradient_stops.data(),
                 semantic_gradient_stop_bytes);
-            engine->analytic_material_owner_hash =
-                engine->semantic_hashes.brush;
+            compiled.analytic_material_owner_hash =
+                compiled.hashes.brush;
             semantic_brush_upload_bytes = semantic_brush_bytes;
             semantic_gradient_stop_upload_bytes =
                 semantic_gradient_stop_bytes;
@@ -2266,25 +2298,30 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained text-style GPU page could not be allocated.");
         }
-        if (engine->text_style_owner_hash !=
-                engine->semantic_hashes.text_style ||
-            engine->text_style_owner_hash == 0U) {
+        if ((compiled.text_style_owner_hash !=
+                compiled.hashes.text_style ||
+            compiled.text_style_owner_hash == 0U) &&
+            engine->semantic_compile_only) {
+            compiled.own_styles_pending = true;
+        } else if (compiled.text_style_owner_hash !=
+                compiled.hashes.text_style ||
+            compiled.text_style_owner_hash == 0U) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->text_style_buffer,
+                compiled.text_style_buffer,
                 0U,
                 semantic_text_style_page.styles.data(),
                 semantic_text_style_bytes);
-            engine->text_style_owner_hash =
-                engine->semantic_hashes.text_style;
+            compiled.text_style_owner_hash =
+                compiled.hashes.text_style;
             semantic_text_style_upload_bytes = semantic_text_style_bytes;
         }
     }
 
-    const auto analytic_replay_hash = semantic::presentation_content_hash(engine->semantic_hashes.analytic, *frame, presentation);
-    const auto path_replay_hash = semantic::presentation_content_hash(engine->semantic_hashes.path, *frame, presentation);
-    const auto glyph_replay_hash = semantic::presentation_content_hash(engine->semantic_hashes.glyph, *frame, presentation);
-    const auto image_replay_hash = semantic::presentation_content_hash(engine->semantic_hashes.image, *frame, presentation);
+    const auto analytic_replay_hash = semantic::presentation_content_hash(compiled.hashes.analytic, *frame, presentation);
+    const auto path_replay_hash = semantic::presentation_content_hash(compiled.hashes.path, *frame, presentation);
+    const auto glyph_replay_hash = semantic::presentation_content_hash(compiled.hashes.glyph, *frame, presentation);
+    const auto image_replay_hash = semantic::presentation_content_hash(compiled.hashes.image, *frame, presentation);
     auto semantic_bundle_replay_hash = semantic::presentation_content_hash(engine->semantic_scene_hash, *frame, presentation);
     semantic_bundle_replay_hash = append_content_hash64(
         semantic_bundle_replay_hash,
@@ -2301,18 +2338,30 @@ progpu_native_status render_scene(
             damage_identity.data(),
             sizeof(damage_identity));
     }
+    // The glyph instances name tiles of one epoch of the atlas cache, and the
+    // recorded commands the atlas bind group: another compiled scene (a retained
+    // group's, or one kept for another target) may have cleared the atlas or
+    // replaced its texture since this one was prepared.
+    const bool semantic_glyph_atlas_current = semantic_glyph_draw_count == 0U ||
+        (compiled.glyph_atlas_epoch == engine->glyph_atlas_cache.epoch() &&
+            compiled.glyph_atlas_bind_group == engine->text_atlas_bind_group);
+    // The same for the path vertices and the path atlas.
+    const bool semantic_path_atlas_current = semantic_path_draw_count == 0U ||
+        (compiled.path_atlas_epoch == engine->path_atlas_cache.epoch() &&
+            compiled.path_atlas_bind_group == engine->path_atlas_bind_group);
     const bool semantic_render_bundle_hit =
-        engine->semantic_render_bundle_valid &&
-        engine->semantic_render_bundle_scene_hash ==
+        semantic_glyph_atlas_current && semantic_path_atlas_current &&
+        compiled.render_bundle_valid &&
+        compiled.render_bundle_scene_hash ==
             semantic_bundle_replay_hash &&
-        engine->semantic_render_bundle_dpi_scale == frame->dpi_scale &&
-        engine->semantic_render_bundle_width == frame->width &&
-        engine->semantic_render_bundle_height == frame->height &&
+        compiled.render_bundle_dpi_scale == frame->dpi_scale &&
+        compiled.render_bundle_width == frame->width &&
+        compiled.render_bundle_height == frame->height &&
         (semantic_path_draw_count == 0U ||
-            engine->semantic_path_gpu_scene_hash ==
+            compiled.path_gpu_scene_hash ==
                 path_replay_hash) &&
         (semantic_glyph_draw_count == 0U ||
-            engine->semantic_glyph_gpu_scene_hash ==
+            compiled.glyph_gpu_scene_hash ==
                 glyph_replay_hash);
     if (!semantic_render_bundle_hit) {
         engine->release_semantic_render_bundle();
@@ -2320,7 +2369,7 @@ progpu_native_status render_scene(
 
     std::uint64_t semantic_analytic_vertex_upload_bytes = 0U;
     std::uint64_t semantic_analytic_index_upload_bytes = 0U;
-    auto& semantic_analytic_page = engine->semantic_analytic_cache;
+    auto& semantic_analytic_page = compiled.analytic_cache;
     const bool semantic_analytic_page_hit =
         semantic_analytic_draw_count != 0U &&
         semantic_analytic_page.cache_valid &&
@@ -2348,16 +2397,16 @@ progpu_native_status render_scene(
         std::vector<analytic_family_rectangle> analytic_family_scratch;
         try {
             compiled_draws.reserve(semantic_analytic_draw_count);
-            engine->vertices.clear();
-            engine->indices.clear();
-            engine->vertices.reserve(static_cast<std::size_t>(
+            compiled.vertices.clear();
+            compiled.indices.clear();
+            compiled.vertices.reserve(static_cast<std::size_t>(
                 semantic_analytic_vertex_bytes /
                     sizeof(progpu::native::vector_vertex)));
-            engine->indices.reserve(static_cast<std::size_t>(
+            compiled.indices.reserve(static_cast<std::size_t>(
                 semantic_analytic_index_bytes /
                     sizeof(std::uint32_t)));
-            engine->geometry_cache_valid = false;
-            engine->geometry_gpu_cache_valid = false;
+            compiled.geometry_cache_valid = false;
+            compiled.geometry_gpu_cache_valid = false;
 
             semantic_state_cursor state_cursor(
                 bytes, header, presentation.dpi_scale_x, presentation.dpi_scale_y);
@@ -2366,6 +2415,7 @@ progpu_native_status render_scene(
                 frame->width,
                 frame->height,
                 presentation);
+            target_cursor.use_group_pages(&group_plan);
             for (std::uint32_t index = 0U;
                  index < header.command_count;
                  ++index) {
@@ -2387,8 +2437,8 @@ progpu_native_status render_scene(
                     continue;
                 }
                 const auto resource = read_resource(command.resource_index);
-                const std::size_t vertex_start = engine->vertices.size();
-                const std::size_t index_start = engine->indices.size();
+                const std::size_t vertex_start = compiled.vertices.size();
+                const std::size_t index_start = compiled.indices.size();
                 auto family = semantic_analytic_family::general;
                 if (command.kind ==
                     PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC) {
@@ -2457,6 +2507,10 @@ progpu_native_status render_scene(
                         opaque = opaque && bounds.aligned;
                         analytic_family_scratch.push_back(bounds);
                     }
+                    // A group that takes its translation late (in the vertex
+                    // stage, or in the page) may move by a fraction of a pixel,
+                    // so its rectangles are not known to be on pixel bounds.
+                    opaque = opaque && !compiled.late_translation;
                     if (opaque) {
                         family = semantic_analytic_family::opaque;
                     } else if (solid_box) {
@@ -2477,8 +2531,8 @@ progpu_native_status render_scene(
                                     prepared.top,
                                     prepared.right,
                                     prepared.bottom,
-                                    engine->vertices,
-                                    engine->indices,
+                                    compiled.vertices,
+                                    compiled.indices,
                                     static_cast<float>(brush_index))) {
                                 return engine->fail(
                                     PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
@@ -2493,12 +2547,19 @@ progpu_native_status render_scene(
                             !progpu::native::append_analytic_primitive(
                                 primitive,
                                 antialias_padding_pixels / minimum_scale,
-                                engine->vertices,
-                                engine->indices,
+                                compiled.vertices,
+                                compiled.indices,
                                 static_cast<float>(brush_index))) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic analytic payload could not be compiled.");
+                        }
+                    }
+                    if (compiled.late_translation) {
+                        // The vertex stage applies the group's translation from
+                        // its transform slot, as it applies a static buffer's.
+                        for (std::size_t vertex = vertex_start; vertex < compiled.vertices.size(); ++vertex) {
+                            compiled.vertices[vertex].shape_type += 200.0F;
                         }
                     }
                 } else if (command.kind ==
@@ -2535,8 +2596,8 @@ progpu_native_status render_scene(
                         if (!progpu::native::append_geometry_primitive(
                                 primitive,
                                 static_cast<float>(brush_index),
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic geometry payload could not be compiled.");
@@ -2589,8 +2650,8 @@ progpu_native_status render_scene(
                                 point_count,
                                 static_cast<float>(brush_index),
                                 local_brush_coordinates,
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic point-batch payload could not be compiled.");
@@ -2647,7 +2708,7 @@ progpu_native_status render_scene(
                                     target_cursor.current_presentation(), source_x, source_y))
                                 return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "A preflighted source coverage frame changed during compilation.");
                             append_source_coverage(mesh, source_vertices, source_x, source_y, state.opacity,
-                                static_cast<float>(brush_index), engine->vertices, engine->indices);
+                                static_cast<float>(brush_index), compiled.vertices, compiled.indices);
                             continue;
                         }
                         apply_semantic_transform(mesh, state);
@@ -2659,8 +2720,8 @@ progpu_native_status render_scene(
                                 source_index_count,
                                 state.opacity,
                                 static_cast<float>(brush_index),
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic vertex-mesh payload could not be compiled.");
@@ -2721,8 +2782,8 @@ progpu_native_status render_scene(
                                 static_cast<float>(brush_index),
                                 engine->spline_sampled_points,
                                 engine->spline_work,
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic stroke-batch payload could not be compiled.");
@@ -2730,9 +2791,9 @@ progpu_native_status render_scene(
                     }
                 }
                 const std::size_t vertex_count =
-                    engine->vertices.size() - vertex_start;
+                    compiled.vertices.size() - vertex_start;
                 const std::size_t index_count =
-                    engine->indices.size() - index_start;
+                    compiled.indices.size() - index_start;
                 if (vertex_count >
                         std::numeric_limits<std::uint32_t>::max() ||
                     index_count >
@@ -2756,10 +2817,10 @@ progpu_native_status render_scene(
         }
 
         const std::uint64_t compiled_vertex_bytes =
-            engine->vertices.size() *
+            compiled.vertices.size() *
                 sizeof(progpu::native::vector_vertex);
         const std::uint64_t compiled_index_bytes =
-            engine->indices.size() * sizeof(std::uint32_t);
+            compiled.indices.size() * sizeof(std::uint32_t);
         if (compiled_draws.size() != semantic_analytic_draw_count ||
             compiled_vertex_bytes > semantic_analytic_vertex_bytes ||
             compiled_index_bytes > semantic_analytic_index_bytes) {
@@ -2774,18 +2835,24 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic analytic packed GPU page could not be allocated.");
         }
-        wgpuQueueWriteBuffer(
-            engine->queue,
-            semantic_analytic_page.vertex_buffer,
-            0U,
-            engine->vertices.data(),
-            static_cast<std::size_t>(compiled_vertex_bytes));
-        wgpuQueueWriteBuffer(
-            engine->queue,
-            semantic_analytic_page.index_buffer,
-            0U,
-            engine->indices.data(),
-            static_cast<std::size_t>(compiled_index_bytes));
+        const auto write_to = [engine](WGPUBuffer buffer) noexcept {
+            return [engine, buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                wgpuQueueWriteBuffer(engine->queue, buffer, offset, data, size);
+            };
+        };
+        if (engine->semantic_compile_only) {
+            compiled.own_analytic_pending = true;
+        } else {
+        semantic_analytic_vertex_upload_bytes = semantic_analytic_page.vertex_mirror.upload(
+            std::as_bytes(std::span(compiled.vertices)),
+            write_to(semantic_analytic_page.vertex_buffer),
+            engine->counted_uploads);
+        semantic_analytic_index_upload_bytes = semantic_analytic_page.index_mirror.upload(
+            std::as_bytes(std::span(compiled.indices)),
+            write_to(semantic_analytic_page.index_buffer),
+            engine->counted_uploads,
+            progpu::native::range_upload_content::indices);
+        }
         semantic_analytic_page.draws = std::move(compiled_draws);
         semantic_analytic_page.vertex_bytes = compiled_vertex_bytes;
         semantic_analytic_page.index_bytes = compiled_index_bytes;
@@ -2795,11 +2862,9 @@ progpu_native_status render_scene(
         semantic_analytic_page.target_width = frame->width;
         semantic_analytic_page.target_height = frame->height;
         semantic_analytic_page.cache_valid = true;
-        semantic_analytic_vertex_upload_bytes = compiled_vertex_bytes;
-        semantic_analytic_index_upload_bytes = compiled_index_bytes;
     }
 
-    auto& semantic_path_page = engine->semantic_path_cache;
+    auto& semantic_path_page = compiled.path_cache;
     const bool semantic_path_page_hit =
         semantic_path_draw_count != 0U &&
         semantic_path_page.cache_valid &&
@@ -2837,6 +2902,7 @@ progpu_native_status render_scene(
                 frame->width,
                 frame->height,
                 presentation);
+            target_cursor.use_group_pages(&group_plan);
             for (std::uint32_t index = 0U;
                  index < header.command_count;
                  ++index) {
@@ -3057,17 +3123,17 @@ progpu_native_status render_scene(
         semantic_path_page.target_width = frame->width;
         semantic_path_page.target_height = frame->height;
         semantic_path_page.cache_valid = true;
-        engine->semantic_path_gpu_scene_hash = 0U;
+        compiled.path_gpu_scene_hash = 0U;
     }
 
     if (semantic_path_draw_count != 0U &&
-        engine->semantic_path_gpu_scene_hash !=
+        compiled.path_gpu_scene_hash !=
             path_replay_hash) {
-        engine->path_cache_valid = false;
-        engine->path_gpu_cache_valid = false;
+        compiled.path_cache_valid = false;
+        compiled.path_gpu_cache_valid = false;
     }
 
-    auto& semantic_glyph_page = engine->semantic_glyph_cache;
+    auto& semantic_glyph_page = compiled.glyph_cache;
     const bool semantic_glyph_page_hit =
         semantic_glyph_draw_count != 0U &&
         semantic_glyph_page.cache_valid &&
@@ -3118,7 +3184,7 @@ progpu_native_status render_scene(
                 static_cast<std::size_t>(semantic_glyph_outline_count));
             // The registered outlines the frame names come first, each once;
             // the outlines carried by resources follow them.
-            const auto& glyph_keys = engine->semantic_glyph_keys;
+            const auto& glyph_keys = compiled.glyph_keys;
             compiled_outlines.insert(
                 compiled_outlines.end(),
                 glyph_keys.outlines.begin(),
@@ -3158,6 +3224,7 @@ progpu_native_status render_scene(
                 frame->width,
                 frame->height,
                 presentation);
+            target_cursor.use_group_pages(&group_plan);
             for (std::uint32_t index = 0U;
                  index < header.command_count;
                  ++index) {
@@ -3449,20 +3516,20 @@ progpu_native_status render_scene(
         semantic_glyph_page.target_width = frame->width;
         semantic_glyph_page.target_height = frame->height;
         semantic_glyph_page.cache_valid = true;
-        engine->semantic_glyph_gpu_scene_hash = 0U;
+        compiled.glyph_gpu_scene_hash = 0U;
     }
 
     if (semantic_glyph_draw_count != 0U &&
-        engine->semantic_glyph_gpu_scene_hash !=
+        compiled.glyph_gpu_scene_hash !=
             glyph_replay_hash) {
-        engine->glyph_cache_valid = false;
-        engine->glyph_gpu_cache_valid = false;
+        compiled.glyph_cache_valid = false;
+        compiled.glyph_gpu_cache_valid = false;
     }
     if (semantic_glyph_draw_count != 0U &&
         !prepare_color_glyph_atlas(
             *engine,
             semantic_glyph_page,
-            engine->semantic_hashes.glyph,
+            compiled.hashes.glyph,
             semantic_color_glyph_upload_bytes)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -3476,7 +3543,7 @@ progpu_native_status render_scene(
     std::uint64_t semantic_image_index_upload_bytes = 0U;
     std::uint64_t semantic_image_texture_upload_bytes = 0U;
     std::uint64_t semantic_image_color_uniform_upload_bytes = 0U;
-    auto& semantic_image_page = engine->semantic_image_cache;
+    auto& semantic_image_page = compiled.image_cache;
     const bool semantic_image_page_hit =
         semantic_image_draw_count != 0U &&
         semantic_image_page.cache_valid &&
@@ -3560,6 +3627,7 @@ progpu_native_status render_scene(
                 frame->width,
                 frame->height,
                 presentation);
+            target_cursor.use_group_pages(&group_plan);
             for (std::uint32_t index = 0U;
                  index < header.command_count;
                  ++index) {
@@ -3974,29 +4042,46 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The semantic image packed-page budget did not match compilation.");
         }
-        WGPUBufferDescriptor vertex_descriptor{};
-        vertex_descriptor.label = progpu::native::webgpu::string_view(
-            "ProGPU semantic image packed vertex page");
-        vertex_descriptor.usage =
-            WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-        vertex_descriptor.size = vertex_bytes;
-        compiled_vertex_buffer = wgpuDeviceCreateBuffer(
-            engine->device,
-            &vertex_descriptor);
-        if (compiled_vertex_buffer == nullptr) {
-            release_compiled();
-            return engine->fail(
-                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                "The semantic image packed vertex page could not be allocated.");
+        // A page that fits the buffer of the page before keeps it and writes what changed.
+        const bool keep_vertex_buffer = semantic_image_page.vertex_buffer != nullptr &&
+            vertex_bytes <= semantic_image_page.vertex_buffer_capacity;
+        if (!keep_vertex_buffer) {
+            WGPUBufferDescriptor vertex_descriptor{};
+            vertex_descriptor.label = progpu::native::webgpu::string_view(
+                "ProGPU semantic image packed vertex page");
+            vertex_descriptor.usage =
+                WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+            vertex_descriptor.size = vertex_bytes;
+            compiled_vertex_buffer = wgpuDeviceCreateBuffer(
+                engine->device,
+                &vertex_descriptor);
+            if (compiled_vertex_buffer == nullptr) {
+                release_compiled();
+                return engine->fail(
+                    PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                    "The semantic image packed vertex page could not be allocated.");
+            }
         }
-        wgpuQueueWriteBuffer(
-            engine->queue,
-            compiled_vertex_buffer,
-            0U,
-            vertices.data(),
-            static_cast<std::size_t>(vertex_bytes));
+        const WGPUBuffer image_vertex_target =
+            keep_vertex_buffer ? semantic_image_page.vertex_buffer : compiled_vertex_buffer;
+        const std::uint64_t image_vertex_capacity =
+            keep_vertex_buffer ? semantic_image_page.vertex_buffer_capacity : vertex_bytes;
+        progpu::native::range_upload_mirror image_vertex_mirror;
+        if (keep_vertex_buffer) {
+            image_vertex_mirror = std::move(semantic_image_page.vertex_mirror);
+            // It outlives the release of the page below.
+            semantic_image_page.vertex_buffer = nullptr;
+        }
+        semantic_image_vertex_upload_bytes = image_vertex_mirror.upload(
+            std::as_bytes(std::span(vertices)),
+            [engine, image_vertex_target](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                wgpuQueueWriteBuffer(engine->queue, image_vertex_target, offset, data, size);
+            },
+            engine->counted_uploads);
         engine->release_semantic_image_page();
-        semantic_image_page.vertex_buffer = compiled_vertex_buffer;
+        semantic_image_page.vertex_buffer = image_vertex_target;
+        semantic_image_page.vertex_buffer_capacity = image_vertex_capacity;
+        semantic_image_page.vertex_mirror = std::move(image_vertex_mirror);
         compiled_vertex_buffer = nullptr;
         semantic_image_page.vertex_bytes = vertex_bytes;
         semantic_image_page.draws = std::move(compiled_draws);
@@ -4005,18 +4090,20 @@ progpu_native_status render_scene(
         semantic_image_page.target_width = frame->width;
         semantic_image_page.target_height = frame->height;
         semantic_image_page.cache_valid = true;
-        semantic_image_vertex_upload_bytes = vertex_bytes;
         semantic_image_index_upload_bytes = created_resources
             ? 6U * sizeof(std::uint32_t)
             : 0U;
     }
 
-    if (capture_cpu_stages) cpu_resource_end = cpu_clock::now();
+    if (capture_cpu_stages) {
+        cpu_resource_end = cpu_clock::now();
+        counting_before_encode = engine->upload_counters.counting_nanoseconds;
+    }
     if (trace_encode_checkpoints) {
         trace_encode_checkpoint(
             "resources", cpu_preflight_end, cpu_resource_end,
             header.command_count, semantic_render_bundle_hit,
-            engine->semantic_render_bundle_spans.size());
+            compiled.render_bundle_spans.size());
     }
 
     std::uint32_t draw_calls = 0U;
@@ -4064,8 +4151,9 @@ progpu_native_status render_scene(
         // The atlas cache may hold tiles that encoder was to write.
         engine->glyph_atlas_cache.clear();
         engine->glyph_raster_cache_valid = false;
-        engine->glyph_cache_valid = false;
-        engine->glyph_gpu_cache_valid = false;
+        engine->path_atlas_cache.clear();
+        compiled.glyph_cache_valid = false;
+        compiled.glyph_gpu_cache_valid = false;
         if (engine->semantic_encoder != nullptr) {
             wgpuCommandEncoderRelease(engine->semantic_encoder);
             engine->semantic_encoder = nullptr;
@@ -4118,13 +4206,13 @@ progpu_native_status render_scene(
     const auto reset_semantic_prepare_state = [&]() noexcept {
         engine->semantic_prepare_only = false;
         engine->semantic_load_target = false;
-        engine->semantic_path_draw_active = false;
-        engine->semantic_path_first_index = 0U;
-        engine->semantic_path_index_count = 0U;
+        compiled.path_draw_active = false;
+        compiled.path_first_index = 0U;
+        compiled.path_index_count = 0U;
         engine->semantic_path_materials_active = false;
-        engine->semantic_glyph_draw_active = false;
-        engine->semantic_glyph_first_instance = 0U;
-        engine->semantic_glyph_instance_count = 0U;
+        compiled.glyph_draw_active = false;
+        compiled.glyph_first_instance = 0U;
+        compiled.glyph_instance_count = 0U;
     };
 
     std::uint32_t profile_span_direct_count = 0U;
@@ -4180,10 +4268,11 @@ progpu_native_status render_scene(
     }
 
     if (semantic_path_draw_count != 0U &&
-        (engine->semantic_path_gpu_scene_hash !=
+        (!semantic_path_atlas_current ||
+            compiled.path_gpu_scene_hash !=
                 path_replay_hash ||
-            !engine->path_cache_valid ||
-            !engine->path_gpu_cache_valid)) {
+            !compiled.path_cache_valid ||
+            !compiled.path_gpu_cache_valid)) {
         progpu_native_path_frame family{};
         family.struct_size = sizeof(family);
         family.width = frame->width;
@@ -4286,11 +4375,11 @@ progpu_native_status render_scene(
         progpu_native_path_frame_metrics family_metrics{};
         family_metrics.struct_size = sizeof(family_metrics);
         engine->semantic_prepare_only = true;
-        engine->semantic_path_draw_active = true;
+        compiled.path_draw_active = true;
         engine->semantic_path_materials_active = true;
-        engine->semantic_path_first_index =
+        compiled.path_first_index =
             semantic_path_page.draws.front().first_index;
-        engine->semantic_path_index_count =
+        compiled.path_index_count =
             semantic_path_page.draws.front().index_count;
         const auto status = progpu_native_engine_render_paths(
             engine, &family, &family_metrics);
@@ -4303,15 +4392,16 @@ progpu_native_status render_scene(
             discard_encoder();
             return status;
         }
-        engine->semantic_path_gpu_scene_hash =
+        compiled.path_gpu_scene_hash =
             path_replay_hash;
     }
 
     if (semantic_glyph_draw_count != 0U &&
-        (engine->semantic_glyph_gpu_scene_hash !=
+        (!semantic_glyph_atlas_current ||
+            compiled.glyph_gpu_scene_hash !=
                 glyph_replay_hash ||
-            !engine->glyph_cache_valid ||
-            !engine->glyph_gpu_cache_valid)) {
+            !compiled.glyph_cache_valid ||
+            !compiled.glyph_gpu_cache_valid)) {
         progpu_native_glyph_frame family{};
         family.struct_size = sizeof(family);
         family.width = frame->width;
@@ -4379,10 +4469,10 @@ progpu_native_status render_scene(
         progpu_native_glyph_frame_metrics family_metrics{};
         family_metrics.struct_size = sizeof(family_metrics);
         engine->semantic_prepare_only = true;
-        engine->semantic_glyph_draw_active = true;
-        engine->semantic_glyph_first_instance =
+        compiled.glyph_draw_active = true;
+        compiled.glyph_first_instance =
             semantic_glyph_page.draws.front().first_instance;
-        engine->semantic_glyph_instance_count =
+        compiled.glyph_instance_count =
             semantic_glyph_page.draws.front().instance_count;
         const auto status = progpu_native_engine_render_glyphs(
             engine, &family, &family_metrics);
@@ -4394,7 +4484,7 @@ progpu_native_status render_scene(
             discard_encoder();
             return status;
         }
-        engine->semantic_glyph_gpu_scene_hash =
+        compiled.glyph_gpu_scene_hash =
             glyph_replay_hash;
     }
 
@@ -4467,11 +4557,14 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The semantic vector pipeline could not be created.");
         }
-        const bool uploaded = engine->upload_uniform_if_changed(
-            engine->analytic_uniform_buffer,
-            uniforms,
-            engine->cached_analytic_uniforms,
-            engine->analytic_uniform_cache_valid);
+        // A retained group's compile draws nothing: the root pass of its tree
+        // writes the frame uniforms it draws with.
+        const bool uploaded = !engine->semantic_compile_only &&
+            engine->upload_uniform_if_changed(
+                engine->analytic_uniform_buffer,
+                uniforms,
+                engine->cached_analytic_uniforms,
+                engine->analytic_uniform_cache_valid);
         uniform_upload_bytes += uploaded ? sizeof(gpu_uniforms) : 0U;
     }
     if (semantic_image_draw_count != 0U) {
@@ -4547,7 +4640,8 @@ progpu_native_status render_scene(
                 frame->height,
                 frame->dpi_scale,
                 semantic_layer_quad_count,
-                semantic_layer_uniform_upload_bytes)) {
+                semantic_layer_uniform_upload_bytes,
+                group_plan.page_count)) {
             discard_encoder();
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -4594,12 +4688,12 @@ progpu_native_status render_scene(
         trace_encode_checkpoint(
             "prepare", cpu_resource_end, cpu_prepare_end,
             header.command_count, semantic_render_bundle_hit,
-            engine->semantic_render_bundle_spans.size());
+            compiled.render_bundle_spans.size());
     }
 
     if ((semantic_draw_count != 0U ||
             semantic_has_materialized_layers) &&
-        !engine->semantic_render_bundle_valid) {
+        !compiled.render_bundle_valid) {
         std::vector<semantic_render_bundle_span> compiled_spans;
         std::vector<semantic_effect_dispatch> compiled_effect_dispatches;
         std::vector<std::byte> semantic_effect_uniform_data;
@@ -4629,7 +4723,7 @@ progpu_native_status render_scene(
         semantic_span_command_store compiled_commands;
         bool recording_span = false;
         std::size_t active_command_begin = 0U;
-        engine->semantic_span_bundles.begin_compile();
+        compiled.span_bundles.begin_compile();
         std::uint32_t semantic_effect_uniform_cursor = 0U;
         std::uint32_t active_bundle_draw_count = 0U;
         bool active_bundle_uses_depth = false;
@@ -4818,7 +4912,7 @@ progpu_native_status render_scene(
                     const auto hash =
                         progpu::native::span_commands::hash_words(
                             format, words, command_count);
-                    auto& kept = engine->semantic_span_bundles;
+                    auto& kept = compiled.span_bundles;
                     auto bundle = reinterpret_cast<WGPURenderBundle>(
                         kept.find(hash, format, words, command_count));
                     if (bundle != nullptr) {
@@ -5198,6 +5292,7 @@ progpu_native_status render_scene(
             frame->width,
             frame->height,
             presentation);
+        target_cursor.use_group_pages(&group_plan);
         std::array<bool,
             PROGPU_NATIVE_SCENE_MAX_STACK_DEPTH>
             layer_scope_materialized{};
@@ -5216,6 +5311,8 @@ progpu_native_status render_scene(
         std::uint32_t layer_scope_depth = 0U;
         std::uint32_t materialized_depth = 0U;
         std::uint32_t transient_materialized_depth = 0U;
+        std::uint32_t compiled_layer_ordinal = 0U;
+        std::array<bool, PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS> materialized_on_page{};
         std::uint32_t advanced_operation_index = 0U;
         std::uint32_t current_target_layer =
             PROGPU_NATIVE_SCENE_NO_INDEX;
@@ -5265,7 +5362,10 @@ progpu_native_status render_scene(
                     const bool cached =
                         (layer.flags &
                             PROGPU_NATIVE_SCENE_LAYER_CACHE_CONTENT) != 0U;
-                    std::uint32_t slot = transient_materialized_depth;
+                    const std::uint32_t group_page = group_plan.page_of(compiled_layer_ordinal++);
+                    std::uint32_t slot = group_page != 0U
+                        ? semantic::group_page_slot_base + group_page - 1U
+                        : transient_materialized_depth;
                     if (cached) {
                         slot = PROGPU_NATIVE_SCENE_NO_INDEX;
                         for (std::uint32_t cache_index = 0U;
@@ -5282,15 +5382,23 @@ progpu_native_status render_scene(
                                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                                 "A retained cache layer lost its stable GPU slot during compilation."));
                         }
-                    } else {
+                    } else if (group_page == 0U) {
                         ++transient_materialized_depth;
                     }
                     const std::uint32_t depth_index = materialized_depth++;
                     materialized_layers[depth_index] = layer;
-                    materialized_extents[depth_index] = target_extent;
+                    // The source of the composite: on a page, the rectangle of the group.
+                    const auto group_extent = group_page != 0U ? target_cursor.true_current() : target_extent;
+                    materialized_extents[depth_index] = group_extent;
+                    materialized_on_page[depth_index] = group_page != 0U;
                     materialized_slots[depth_index] = slot;
                     semantic_render_bundle_span operation{};
                     operation.kind = semantic_replay_kind::push_layer;
+                    operation.group_page = group_page != 0U;
+                    operation.group_x = group_extent.x;
+                    operation.group_y = group_extent.y;
+                    operation.group_width = group_extent.width;
+                    operation.group_height = group_extent.height;
                     operation.target_layer = slot;
                     operation.source_layer = slot;
                     operation.parent_layer = parent_layer;
@@ -5358,7 +5466,8 @@ progpu_native_status render_scene(
                     const bool cached =
                         (layer.flags &
                             PROGPU_NATIVE_SCENE_LAYER_CACHE_CONTENT) != 0U;
-                    if (!cached) {
+                    const bool source_on_page = materialized_on_page[source_depth];
+                    if (!cached && !source_on_page) {
                         --transient_materialized_depth;
                     }
                     const std::uint32_t first_vertex =
@@ -5488,6 +5597,16 @@ progpu_native_status render_scene(
                             engine->semantic_layer_slots[source_layer].height,
                             frame->dpi_scale,
                             layer.opacity);
+                        if (source_on_page) {
+                            // The group is at its own place on the page.
+                            const auto& page = engine->semantic_layer_slots[source_layer];
+                            for (std::size_t vertex = first_vertex; vertex < semantic_layer_vertices.size(); ++vertex) {
+                                semantic_layer_vertices[vertex].texture_coordinate[0] +=
+                                    static_cast<float>(source_extent.x) / static_cast<float>(page.width);
+                                semantic_layer_vertices[vertex].texture_coordinate[1] +=
+                                    static_cast<float>(source_extent.y) / static_cast<float>(page.height);
+                            }
+                        }
                     }
                     if ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) == 0U &&
                         (engine->engine_flags & PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING) != 0U &&
@@ -5520,6 +5639,7 @@ progpu_native_status render_scene(
                     }
                     semantic_render_bundle_span operation{};
                     operation.kind = semantic_replay_kind::pop_layer;
+                    operation.group_page = source_on_page;
                     operation.operation_id = command.command_id;
                     operation.target_layer = materialized_depth == 0U
                         ? PROGPU_NATIVE_SCENE_NO_INDEX
@@ -5845,7 +5965,8 @@ progpu_native_status render_scene(
                 try {
                     auto packet = std::make_shared<semantic_rgb_glyph_packet>();
                     packet->policy = {draw.gamma, draw.enhanced_contrast, draw.cleartype_level,
-                        draw.pixel_geometry, rgb_glyph_filter_model::full_pixel_box_8x8};
+                        draw.pixel_geometry, static_cast<rgb_glyph_filter_model>(draw.filter_model),
+                        draw.coverage_transfer};
                     const auto resource = read_resource(command.resource_index);
                     packet->segments.resize(resource.auxiliary_size / sizeof(progpu_native_path_segment));
                     std::memcpy(packet->segments.data(), bytes + resource.auxiliary_offset, resource.auxiliary_size);
@@ -6173,7 +6294,7 @@ progpu_native_status render_scene(
                 case PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH:
                 case PROGPU_NATIVE_SCENE_COMMAND_DRAW_MESH_3D_BATCH: {
                     if (semantic_3d_draw_index >=
-                        engine->semantic_3d_cache.draws.size()) {
+                        compiled.scene_3d_cache.draws.size()) {
                         return fail_bundle(engine->fail(
                             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                             "The semantic retained 3D packed-page index is invalid."));
@@ -6187,7 +6308,7 @@ progpu_native_status render_scene(
                             status = encode_semantic_3d_bundle_draw(
                                 *engine,
                                 bundle_encoder,
-                                engine->semantic_3d_cache.draws[draw_index]);
+                                compiled.scene_3d_cache.draws[draw_index]);
                             if (trace_encode_checkpoints) {
                                 ++profile_bundle_draw_count;
                                 profile_bundle_draw_ns += stage_nanoseconds(
@@ -6300,35 +6421,35 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The commands of the semantic clip spans could not be retained."));
         }
-        engine->semantic_render_bundle_spans = std::move(compiled_spans);
-        engine->semantic_span_commands = std::move(compiled_commands);
-        engine->semantic_span_bundles.end_compile();
-        engine->semantic_span_promotion_pending = true;
-        engine->semantic_effect_dispatches =
+        compiled.render_bundle_spans = std::move(compiled_spans);
+        compiled.span_commands = std::move(compiled_commands);
+        compiled.span_bundles.end_compile();
+        compiled.span_promotion_pending = true;
+        compiled.effect_dispatches =
             std::move(compiled_effect_dispatches);
-        engine->semantic_render_bundle_valid = true;
-        engine->semantic_render_bundle_scene_hash =
+        compiled.render_bundle_valid = true;
+        compiled.render_bundle_scene_hash =
             semantic_bundle_replay_hash;
-        engine->semantic_render_bundle_dpi_scale = frame->dpi_scale;
-        engine->semantic_render_bundle_width = frame->width;
-        engine->semantic_render_bundle_height = frame->height;
-        engine->semantic_render_bundle_draw_call_count = draw_calls;
-        engine->semantic_render_bundle_family_switch_count =
+        compiled.render_bundle_dpi_scale = frame->dpi_scale;
+        compiled.render_bundle_width = frame->width;
+        compiled.render_bundle_height = frame->height;
+        compiled.render_bundle_draw_call_count = draw_calls;
+        compiled.render_bundle_family_switch_count =
             family_switches;
     } else if (semantic_draw_count != 0U ||
         semantic_has_materialized_layers) {
-        draw_calls = engine->semantic_render_bundle_draw_call_count;
+        draw_calls = compiled.render_bundle_draw_call_count;
         family_switches =
-            engine->semantic_render_bundle_family_switch_count;
-        if (engine->semantic_span_promotion_pending) {
+            compiled.render_bundle_family_switch_count;
+        if (compiled.span_promotion_pending) {
             // The compiled scene is drawn again as it is. Its command lists
             // repeat from here on, so every list with enough draws becomes
             // a bundle now. A list that cannot is still replayed directly.
-            engine->semantic_span_promotion_pending = false;
-            auto& kept = engine->semantic_span_bundles;
+            compiled.span_promotion_pending = false;
+            auto& kept = compiled.span_bundles;
             const auto format =
                 static_cast<std::uint32_t>(engine->target_format);
-            for (auto& span : engine->semantic_render_bundle_spans) {
+            for (auto& span : compiled.render_bundle_spans) {
                 if (span.kind != semantic_replay_kind::bundle ||
                     span.bundle != nullptr ||
                     span.draw_call_count <
@@ -6336,7 +6457,7 @@ progpu_native_status render_scene(
                             kept_bundle_min_draws) {
                     continue;
                 }
-                const auto* words = engine->semantic_span_commands.data() +
+                const auto* words = compiled.span_commands.data() +
                     span.command_offset;
                 const auto hash =
                     progpu::native::span_commands::hash_words(
@@ -6370,12 +6491,32 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "Semantic destination sampling changed during bundle compilation.");
     }
+    if (engine->semantic_compile_only) {
+        // A retained group compiled on its own (stage 2 of #470): its spans are
+        // drawn by the root pass of its tree, and the encoder stays open with the
+        // compute work of the compile for the submit of that pass.
+        if (metrics != nullptr && metrics->struct_size >= legacy_metrics_size) {
+            metrics->command_count = header.command_count;
+            metrics->draw_call_count = draw_calls;
+            metrics->vertex_upload_bytes = vertex_upload_bytes;
+            metrics->index_upload_bytes = index_upload_bytes;
+            metrics->texture_upload_bytes = texture_upload_bytes;
+            metrics->uniform_upload_bytes = uniform_upload_bytes;
+            if (metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics,
+                    gradient_stop_upload_bytes) + sizeof(std::uint64_t)) {
+                metrics->brush_upload_bytes = semantic_brush_upload_bytes;
+                metrics->gradient_stop_upload_bytes = semantic_gradient_stop_upload_bytes;
+            }
+        }
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
     if (trace_encode_checkpoints) {
         cpu_bundle_end = cpu_clock::now();
         trace_encode_checkpoint(
             "bundles", cpu_prepare_end, cpu_bundle_end,
             header.command_count, semantic_render_bundle_hit,
-            engine->semantic_render_bundle_spans.size());
+            compiled.render_bundle_spans.size());
         const auto to_ms = [](std::uint64_t nanoseconds) noexcept {
             return static_cast<double>(nanoseconds) / 1'000'000.0;
         };
@@ -6396,9 +6537,9 @@ progpu_native_status render_scene(
             static_cast<unsigned long long>(frame->scene_id),
             static_cast<unsigned long long>(frame->generation),
             header.command_count,
-            engine->semantic_render_bundle_spans.size(),
+            compiled.render_bundle_spans.size(),
             profile_span_direct_count, profile_span_kept_count,
-            engine->semantic_span_bundles.size(),
+            compiled.span_bundles.size(),
             profile_bundle_create_count, to_ms(profile_bundle_create_ns),
             profile_bundle_draw_count, to_ms(profile_bundle_draw_ns),
             profile_bundle_finish_count, to_ms(profile_bundle_finish_ns),
@@ -6493,15 +6634,15 @@ progpu_native_status render_scene(
             return pass != nullptr;
         };
         const bool initial_uses_depth =
-            !engine->semantic_render_bundle_spans.empty() &&
-            engine->semantic_render_bundle_spans.front().uses_depth;
+            !compiled.render_bundle_spans.empty() &&
+            compiled.render_bundle_spans.front().uses_depth;
         if (!begin_pass(initial_uses_depth)) {
             discard_encoder();
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The semantic bundle replay pass could not be created.");
         }
-        for (const auto& span : engine->semantic_render_bundle_spans) {
+        for (const auto& span : compiled.render_bundle_spans) {
             if (span.uses_depth != active_pass_uses_depth) {
                 finish_pass();
                 if (!begin_pass(span.uses_depth)) {
@@ -6525,7 +6666,7 @@ progpu_native_status render_scene(
                 direct_state.reset();
             } else if (!replay_semantic_span_commands(
                     pass,
-                    engine->semantic_span_commands.data() +
+                    compiled.span_commands.data() +
                         span.command_offset,
                     span.command_count,
                     direct_state)) {
@@ -6677,6 +6818,69 @@ progpu_native_status render_scene(
                 message);
         };
 
+        // The pages of the groups, deepest first: a group's composite samples the page below it.
+        for (std::uint32_t page = group_plan.page_count; page-- != 0U;) {
+            const std::uint32_t page_slot = semantic::group_page_slot_base + page;
+            if (!begin_pass(page_slot, WGPULoadOp_Clear, false)) {
+                return fail_replay("A semantic group page pass could not be created.");
+            }
+            ++semantic_layer_content_pass_count;
+            std::array<semantic_scissor, PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS> open_groups{};
+            std::uint32_t open_group_count = 0U;
+            progpu::native::span_commands::replay_state page_state{};
+            bool page_state_continues = false;
+            for (const auto& operation : compiled.render_bundle_spans) {
+                if (operation.kind == semantic_replay_kind::push_layer) {
+                    if (operation.group_page) {
+                        open_groups[open_group_count++] = {
+                            operation.group_x, operation.group_y,
+                            operation.group_width, operation.group_height, true};
+                    }
+                    continue;
+                }
+                if (operation.kind == semantic_replay_kind::pop_layer) {
+                    if (operation.group_page) {
+                        --open_group_count;
+                        if (operation.target_layer == page_slot) {
+                            page_state_continues = false;
+                            if (!encode_semantic_layer_composite(*engine, pass, operation)) {
+                                return fail_replay("A semantic group could not be composited on its page.");
+                            }
+                            executed_draw_calls += operation.composite_drawable ? 1U : 0U;
+                        }
+                    }
+                    continue;
+                }
+                if (operation.kind != semantic_replay_kind::bundle || operation.target_layer != page_slot) {
+                    continue;
+                }
+                const auto clip = intersect_semantic_scissors(
+                    {operation.clip_x, operation.clip_y, operation.clip_width, operation.clip_height, true},
+                    open_groups[open_group_count - 1U]);
+                if (!clip.drawable || clip.width == 0U || clip.height == 0U) {
+                    continue;
+                }
+                wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
+                if (operation.bundle != nullptr) {
+                    wgpuRenderPassEncoderExecuteBundles(pass, 1U, &operation.bundle);
+                    page_state_continues = false;
+                } else {
+                    if (!page_state_continues) {
+                        page_state.reset();
+                    }
+                    if (!replay_semantic_span_commands(
+                            pass,
+                            compiled.span_commands.data() + operation.command_offset,
+                            operation.command_count,
+                            page_state)) {
+                        return fail_replay("The commands of a semantic group span could not be replayed.");
+                    }
+                    page_state_continues = true;
+                }
+                executed_draw_calls += operation.draw_call_count;
+            }
+            finish_pass();
+        }
         if (!begin_pass(
                 PROGPU_NATIVE_SCENE_NO_INDEX,
                 semantic_preserve_target_active
@@ -6689,9 +6893,17 @@ progpu_native_status render_scene(
         progpu::native::span_commands::replay_state direct_state{};
         bool last_was_direct = false;
         for (const auto& operation :
-             engine->semantic_render_bundle_spans) {
+             compiled.render_bundle_spans) {
             const bool previous_was_direct = last_was_direct;
             last_was_direct = false;
+            // What is drawn on a page is done: only the composite of a group into a
+            // target that is not a page is left.
+            if ((operation.kind == semantic_replay_kind::push_layer && operation.group_page) ||
+                (operation.target_layer != PROGPU_NATIVE_SCENE_NO_INDEX &&
+                    operation.target_layer >= semantic::group_page_slot_base &&
+                    operation.kind != semantic_replay_kind::push_layer)) {
+                continue;
+            }
             if (skipped_cached_depth != 0U) {
                 if (operation.kind == semantic_replay_kind::push_layer) {
                     ++skipped_cached_depth;
@@ -6799,7 +7011,13 @@ progpu_native_status render_scene(
                 const bool advanced_blend =
                     is_advanced_group_blend(operation.blend_mode) ||
                     operation.replace_axis_clip_background || operation.axis_clip_composite;
-                if (!content_cached || advanced_blend ||
+                if (operation.group_page) {
+                    // Its content is on a page: it is one more draw of the parent's pass.
+                    if (pass != nullptr &&
+                        (active_target_layer != operation.target_layer || active_pass_uses_depth)) {
+                        finish_pass();
+                    }
+                } else if (!content_cached || advanced_blend ||
                     active_pass_uses_depth) {
                     finish_pass();
                 }
@@ -6996,7 +7214,7 @@ progpu_native_status render_scene(
                 }
                 if (!replay_semantic_span_commands(
                         pass,
-                        engine->semantic_span_commands.data() +
+                        compiled.span_commands.data() +
                             operation.command_offset,
                         operation.command_count,
                         direct_state)) {
@@ -7023,12 +7241,16 @@ progpu_native_status render_scene(
 
     draw_calls = executed_draw_calls;
 
-    if (capture_cpu_stages) cpu_encode_end = cpu_clock::now();
+    if (capture_cpu_stages) {
+        cpu_encode_end = cpu_clock::now();
+        engine->upload_counters.counting_in_encode_nanoseconds +=
+            engine->upload_counters.counting_nanoseconds - counting_before_encode;
+    }
     if (trace_encode_checkpoints) {
         trace_encode_checkpoint(
             "replay", cpu_bundle_end, cpu_encode_end,
             header.command_count, semantic_render_bundle_hit,
-            engine->semantic_render_bundle_spans.size());
+            compiled.render_bundle_spans.size());
     }
     const auto flush_status = flush_encoder();
     if (flush_status != PROGPU_NATIVE_STATUS_SUCCESS) {
@@ -7040,7 +7262,7 @@ progpu_native_status render_scene(
         trace_encode_checkpoint(
             "flush", cpu_encode_end, cpu_flush_end,
             header.command_count, semantic_render_bundle_hit,
-            engine->semantic_render_bundle_spans.size());
+            compiled.render_bundle_spans.size());
     }
     for (std::size_t index = 0U;
          index < semantic_effect_cache_updates.size();
@@ -7118,6 +7340,7 @@ progpu_native_status render_scene(
             semantic_render_bundle_hit ? 1U : 0U;
         engine->last_layer_metrics.texture_bytes =
             layer_budget.pooled_bytes() +
+            group_page_bytes +
             cache_budget.pooled_bytes() +
             semantic_destination_texture_bytes;
         engine->last_layer_metrics.vertex_upload_bytes =
@@ -7223,6 +7446,312 @@ progpu_native_status render_scene(
         metrics->cpu_total_nanoseconds =
             stage_nanoseconds(cpu_start, cpu_end);
     }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+namespace {
+
+// Writes what a retained group's compile left out of its own buffers (step 20),
+// from the CPU copies its compile made: before the root pass draws the group from
+// those buffers rather than from the shared page. Returns the bytes written.
+std::uint64_t write_own_buffers(progpu_native_engine& engine, semantic_compiled_scene& scene) noexcept {
+    const auto write_to = [&engine](WGPUBuffer buffer) noexcept {
+        return [&engine, buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+            wgpuQueueWriteBuffer(engine.queue, buffer, offset, data, size);
+        };
+    };
+    std::uint64_t bytes = 0U;
+    if (scene.own_brushes_pending && scene.analytic_brush_buffer != nullptr &&
+        scene.analytic_gradient_buffer != nullptr) {
+        const auto& page = scene.brush_cache;
+        const std::uint64_t brush_bytes = page.brushes.size() * sizeof(progpu_native_scene_brush);
+        const std::uint64_t stop_bytes = page.gradient_stops.size() * sizeof(progpu_native_scene_gradient_stop);
+        wgpuQueueWriteBuffer(engine.queue, scene.analytic_brush_buffer, 0U, page.brushes.data(), brush_bytes);
+        wgpuQueueWriteBuffer(engine.queue, scene.analytic_gradient_buffer, 0U, page.gradient_stops.data(),
+            stop_bytes);
+        scene.analytic_material_owner_hash = scene.hashes.brush;
+        bytes += brush_bytes + stop_bytes;
+    }
+    if (scene.own_styles_pending && scene.text_style_buffer != nullptr) {
+        const auto& styles = scene.text_style_cache.styles;
+        const std::uint64_t style_bytes = styles.size() * sizeof(progpu_native_scene_text_style);
+        wgpuQueueWriteBuffer(engine.queue, scene.text_style_buffer, 0U, styles.data(), style_bytes);
+        scene.text_style_owner_hash = scene.hashes.text_style;
+        bytes += style_bytes;
+    }
+    auto& analytic = scene.analytic_cache;
+    if (scene.own_analytic_pending && analytic.vertex_buffer != nullptr && analytic.index_buffer != nullptr) {
+        bytes += analytic.vertex_mirror.upload(std::as_bytes(std::span(scene.vertices)),
+            write_to(analytic.vertex_buffer), engine.counted_uploads);
+        bytes += analytic.index_mirror.upload(std::as_bytes(std::span(scene.indices)),
+            write_to(analytic.index_buffer), engine.counted_uploads,
+            progpu::native::range_upload_content::indices);
+    }
+    if (scene.own_glyphs_pending && scene.text_vertex_buffer != nullptr) {
+        bytes += scene.text_vertex_mirror.upload(std::as_bytes(std::span(scene.glyph_instances)),
+            write_to(scene.text_vertex_buffer), engine.counted_uploads);
+    }
+    if (scene.own_paths_pending && scene.path_vertex_buffer != nullptr && scene.path_index_buffer != nullptr) {
+        bytes += scene.path_vertex_mirror.upload(std::as_bytes(std::span(scene.path_vertices)),
+            write_to(scene.path_vertex_buffer), engine.counted_uploads);
+        bytes += scene.path_index_mirror.upload(std::as_bytes(std::span(scene.path_indices)),
+            write_to(scene.path_index_buffer), engine.counted_uploads,
+            progpu::native::range_upload_content::indices);
+    }
+    scene.own_brushes_pending = false;
+    scene.own_styles_pending = false;
+    scene.own_analytic_pending = false;
+    scene.own_glyphs_pending = false;
+    scene.own_paths_pending = false;
+    return bytes;
+}
+
+} // namespace
+
+progpu_native_status replay_compiled_scenes(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame& frame,
+    semantic_group_tree_compiled& tree,
+    progpu_native_scene_frame_metrics* metrics) {
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+    const auto& groups = tree.order;
+    const std::uint64_t submission_start = engine->submission_count;
+    // The frame uniforms of the root pass, as render_scene writes them for a frame
+    // without destination sampling.
+    gpu_uniforms uniforms = create_uniforms(frame.width, frame.height, frame.dpi_scale);
+    certify_root_glyph_coverage_frame(uniforms, frame.width, frame.height, 0.0F, 0.0F,
+        static_cast<float>(frame.width), static_cast<float>(frame.height));
+    std::uint64_t uniform_upload_bytes = 0U;
+    if (engine->analytic_uniform_buffer != nullptr &&
+        engine->upload_uniform_if_changed(engine->analytic_uniform_buffer, uniforms,
+            engine->cached_analytic_uniforms, engine->analytic_uniform_cache_valid)) {
+        uniform_upload_bytes = sizeof(gpu_uniforms);
+    }
+    if (engine->semantic_encoder == nullptr) {
+        WGPUCommandEncoderDescriptor descriptor{};
+        descriptor.label = progpu::native::webgpu::string_view("ProGPU native semantic scene encoder");
+        engine->semantic_encoder = wgpuDeviceCreateCommandEncoder(engine->device, &descriptor);
+        if (engine->semantic_encoder == nullptr) {
+            return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The semantic scene command encoder could not be created.");
+        }
+    }
+    const auto discard_encoder = [&]() noexcept {
+        wgpuCommandEncoderRelease(engine->semantic_encoder);
+        engine->semantic_encoder = nullptr;
+        // The encoder may hold the raster work of the groups compiled this frame.
+        engine->glyph_atlas_cache.clear();
+        engine->glyph_raster_cache_valid = false;
+        engine->path_atlas_cache.clear();
+    };
+    const bool has_flags = frame.struct_size >= offsetof(progpu_native_scene_frame, flags) + sizeof(frame.flags);
+    const bool preserve = has_flags && (frame.flags & PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET) != 0U;
+    WGPURenderPassColorAttachment color_attachment{};
+    progpu::native::webgpu::initialize_color_attachment(color_attachment);
+    color_attachment.view = reinterpret_cast<WGPUTextureView>(frame.target_view);
+    color_attachment.loadOp = preserve ? WGPULoadOp_Load : WGPULoadOp_Clear;
+    color_attachment.storeOp = WGPUStoreOp_Store;
+    color_attachment.clearValue = WGPUColor{
+        frame.clear_color.r, frame.clear_color.g, frame.clear_color.b, frame.clear_color.a};
+    WGPURenderPassDescriptor pass_descriptor{};
+    pass_descriptor.label = progpu::native::webgpu::string_view("ProGPU retained semantic 2D group replay pass");
+    pass_descriptor.colorAttachmentCount = 1U;
+    pass_descriptor.colorAttachments = &color_attachment;
+    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(engine->semantic_encoder, &pass_descriptor);
+    if (pass == nullptr) {
+        discard_encoder();
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "The group replay pass could not be created.");
+    }
+    if (uniforms.pad0 == -1.0F) {
+        wgpuRenderPassEncoderSetViewport(pass, 0.0F, 0.0F,
+            static_cast<float>(frame.width), static_cast<float>(frame.height), 0.0F, 1.0F);
+    }
+    // Each scene's spans in order, as render_scene replays the spans of one. A span's
+    // commands bind the scene's own buffers and bind groups.
+    progpu::native::span_commands::replay_state state{};
+    std::uint32_t draw_calls = 0U;
+    // The scissor of the pass, set again only when a span has another one.
+    std::array<std::uint32_t, 4U> scissor{0U, 0U, frame.width, frame.height};
+    const auto set_scissor = [&](const std::array<std::uint32_t, 4U>& clip) noexcept {
+        if (clip != scissor) {
+            wgpuRenderPassEncoderSetScissorRect(pass, clip[0], clip[1], clip[2], clip[3]);
+            scissor = clip;
+        }
+    };
+    const auto span_clip = [](const semantic_render_bundle_span& span) noexcept {
+        return std::array<std::uint32_t, 4U>{span.clip_x, span.clip_y, span.clip_width, span.clip_height};
+    };
+    const auto replay_direct = [&](std::size_t begin, std::size_t end) noexcept {
+        for (std::size_t index = begin; index < end; ++index) {
+            const auto* scene = &groups[index]->scene;
+            for (const auto& span : scene->render_bundle_spans) {
+                set_scissor(span_clip(span));
+                if (span.bundle != nullptr) {
+                    wgpuRenderPassEncoderExecuteBundles(pass, 1U, &span.bundle);
+                    state.reset();
+                } else if (!replay_semantic_span_commands(
+                        pass, scene->span_commands.data() + span.command_offset, span.command_count, state)) {
+                    return false;
+                }
+                draw_calls += span.draw_call_count;
+            }
+        }
+        return true;
+    };
+    // Records the spans of groups [begin, end) as bundles, one per run of spans
+    // under one scissor; a span with a bundle of its own keeps it. False when a
+    // bundle could not be made: the chunk is then replayed from its lists.
+    const auto record_chunk = [&](semantic_group_root_chunk& chunk, std::size_t begin, std::size_t end) {
+        WGPURenderBundleEncoder encoder = nullptr;
+        progpu::native::span_commands::replay_state bundle_state{};
+        semantic_group_root_run run{};
+        bool recorded = true;
+        const auto finish_run = [&]() {
+            if (encoder == nullptr) {
+                return;
+            }
+            run.bundle = finish_semantic_span_bundle(encoder, recorded);
+            encoder = nullptr;
+            if (run.bundle == nullptr) {
+                recorded = false;
+                return;
+            }
+            chunk.runs.push_back(run);
+        };
+        for (std::size_t index = begin; index < end && recorded; ++index) {
+            const auto* scene = &groups[index]->scene;
+            for (const auto& span : scene->render_bundle_spans) {
+                const auto clip = span_clip(span);
+                if (encoder != nullptr && (span.bundle != nullptr || clip != run.clip)) {
+                    finish_run();
+                    if (!recorded) {
+                        break;
+                    }
+                }
+                if (span.bundle != nullptr) {
+                    wgpuRenderBundleAddRef(span.bundle);
+                    chunk.runs.push_back(semantic_group_root_run{span.bundle, clip, span.draw_call_count});
+                    continue;
+                }
+                if (encoder == nullptr) {
+                    encoder = begin_semantic_span_bundle(*engine);
+                    if (encoder == nullptr) {
+                        recorded = false;
+                        break;
+                    }
+                    bundle_state.reset();
+                    run = semantic_group_root_run{nullptr, clip, 0U};
+                }
+                if (!record_semantic_span_bundle_commands(encoder,
+                        scene->span_commands.data() + span.command_offset, span.command_count, bundle_state)) {
+                    recorded = false;
+                    break;
+                }
+                run.draw_calls += span.draw_call_count;
+            }
+        }
+        finish_run();
+        if (!recorded) {
+            progpu_native_engine::release_group_root_chunk(chunk);
+        }
+        return recorded;
+    };
+    bool replayed = true;
+    std::uint64_t own_upload_bytes = 0U;
+    if (tree.page.valid) {
+        // The groups from their shared page: a few draws for the whole tree.
+        for (const auto& run : tree.page.runs) {
+            set_scissor(run.clip);
+            if (!replay_semantic_span_commands(
+                    pass, tree.page.commands.data() + run.command_offset, run.command_count, state)) {
+                replayed = false;
+                break;
+            }
+            draw_calls += run.draw_calls;
+        }
+    } else try {
+        // The groups from their own buffers: what their compiles left out of them
+        // is written first (step 20).
+        for (auto* group : groups) {
+            auto& scene = group->scene;
+            if (scene.own_brushes_pending || scene.own_styles_pending || scene.own_analytic_pending ||
+                scene.own_glyphs_pending || scene.own_paths_pending) {
+                own_upload_bytes += write_own_buffers(*engine, scene);
+            }
+        }
+        const std::size_t count = groups.size();
+        const std::size_t chunk_groups = semantic_group_root_chunk_groups;
+        const std::size_t chunk_count = (count + chunk_groups - 1U) / chunk_groups;
+        while (tree.root_chunks.size() > chunk_count) {
+            progpu_native_engine::release_group_root_chunk(tree.root_chunks.back());
+            tree.root_chunks.pop_back();
+        }
+        tree.root_chunks.resize(chunk_count);
+        for (std::size_t chunk_index = 0U; chunk_index < chunk_count && replayed; ++chunk_index) {
+            auto& chunk = tree.root_chunks[chunk_index];
+            const std::size_t begin = chunk_index * chunk_groups;
+            const std::size_t end = std::min(count, begin + chunk_groups);
+            const std::span<const std::uint64_t> key(tree.order_serials.data() + begin, end - begin);
+            if (!std::equal(key.begin(), key.end(), chunk.key.begin(), chunk.key.end())) {
+                // Groups compiled since the chunk was last met: replayed from their
+                // lists, and recorded the next frame that meets them unchanged.
+                progpu_native_engine::release_group_root_chunk(chunk);
+                chunk.key.assign(key.begin(), key.end());
+                replayed = replay_direct(begin, end);
+                continue;
+            }
+            if (!chunk.recorded) {
+                chunk.recorded = true;
+                if (!record_chunk(chunk, begin, end)) {
+                    replayed = replay_direct(begin, end);
+                    continue;
+                }
+            }
+            for (const auto& run : chunk.runs) {
+                set_scissor(run.clip);
+                wgpuRenderPassEncoderExecuteBundles(pass, 1U, &run.bundle);
+                draw_calls += run.draw_calls;
+            }
+            state.reset();
+        }
+    } catch (const std::bad_alloc&) {
+        // The root pass is drawn from the lists of every group, and no chunk is kept.
+        progpu_native_engine::release_group_root_pass(tree);
+        state.reset();
+        draw_calls = 0U;
+        replayed = false;
+    }
+    if (!replayed) {
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        discard_encoder();
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The commands of a group's span could not be replayed.");
+    }
+    wgpuRenderPassEncoderEnd(pass);
+    wgpuRenderPassEncoderRelease(pass);
+    WGPUCommandEncoder encoder = engine->semantic_encoder;
+    engine->semantic_encoder = nullptr;
+    engine->semantic_vector_mask_uses_shared_clip_resources = false;
+    WGPUCommandBufferDescriptor descriptor{};
+    descriptor.label = progpu::native::webgpu::string_view("ProGPU native semantic scene commands");
+    WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &descriptor);
+    wgpuCommandEncoderRelease(encoder);
+    if (command == nullptr) {
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The semantic scene command buffer could not be finished.");
+    }
+    engine->submit(command);
+    wgpuCommandBufferRelease(command);
+    engine->last_layer_metrics = {};
+    engine->last_layer_metrics.struct_size = sizeof(progpu_native_layer_metrics);
+    if (metrics != nullptr && metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics, brush_upload_bytes)) {
+        metrics->draw_call_count = draw_calls;
+        metrics->submission_count = engine->submission_count - submission_start;
+        metrics->uniform_upload_bytes += uniform_upload_bytes;
+        metrics->vertex_upload_bytes += own_upload_bytes;
+    }
+    engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 

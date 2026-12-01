@@ -78,6 +78,23 @@ bool replay_semantic_span_commands(
     std::size_t count,
     progpu::native::span_commands::replay_state& state);
 
+// A bundle of several command lists: begin one for the target format of the
+// engine (null when it could not be made), record lists into it with a state of
+// its own, and finish it. Finishing releases the encoder; it gives null when
+// `recorded` is false or the bundle could not be made.
+WGPURenderBundleEncoder begin_semantic_span_bundle(
+    progpu_native_engine& engine);
+
+bool record_semantic_span_bundle_commands(
+    WGPURenderBundleEncoder encoder,
+    const std::uint64_t* words,
+    std::size_t count,
+    progpu::native::span_commands::replay_state& state);
+
+WGPURenderBundle finish_semantic_span_bundle(
+    WGPURenderBundleEncoder encoder,
+    bool recorded);
+
 // Makes a bundle of a command list for the target format of the engine, or
 // null when it could not be made.
 WGPURenderBundle create_semantic_span_bundle(

@@ -192,8 +192,11 @@ bool compile_brush_page(
     semantic_brush_page& page) noexcept {
     try {
         semantic_brush_page compiled{};
-        compiled.brushes.reserve(64U);
-        compiled.gradient_stops.reserve(64U);
+        // A scene of a few commands (a retained group's) keeps a few brushes: the
+        // page is kept with its compile, so it reserves no more than its commands.
+        const std::size_t expected = std::min<std::size_t>(64U, header.command_count + 1U);
+        compiled.brushes.reserve(expected);
+        compiled.gradient_stops.reserve(expected);
         compiled.command_draws.resize(header.command_count);
         compiled.brushes.push_back(solid_sentinel());
         compiled.gradient_stops.push_back({});
@@ -202,8 +205,8 @@ bool compile_brush_page(
             brush_variant_hash> variants;
         std::unordered_map<brush_stop_key, std::uint32_t,
             brush_stop_hash> stop_ranges;
-        variants.reserve(64U);
-        stop_ranges.reserve(32U);
+        variants.reserve(expected);
+        stop_ranges.reserve(std::min<std::size_t>(32U, expected));
         semantic_state_cursor state_cursor(bytes, header);
         for (std::uint32_t command_index = 0U;
              command_index < header.command_count;

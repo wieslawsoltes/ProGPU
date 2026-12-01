@@ -235,7 +235,7 @@ WGPUBindGroup select_semantic_analytic_uniform_bind_group(
     return target_layer == PROGPU_NATIVE_SCENE_NO_INDEX
         ? engine.semantic_destination_sampling_active
             ? engine.semantic_root_slot.analytic_uniform_bind_group
-            : engine.analytic_uniform_bind_group
+            : engine.compiled->analytic_uniform_bind_group
         : target_layer < engine.semantic_layer_slots.size()
             ? engine.semantic_layer_slots[target_layer]
                 .analytic_uniform_bind_group
@@ -248,7 +248,7 @@ WGPUBindGroup select_semantic_text_uniform_bind_group(
     return target_layer == PROGPU_NATIVE_SCENE_NO_INDEX
         ? engine.semantic_destination_sampling_active
             ? engine.semantic_root_slot.text_uniform_bind_group
-            : engine.text_uniform_bind_group
+            : engine.compiled->text_uniform_bind_group
         : target_layer < engine.semantic_layer_slots.size()
             ? engine.semantic_layer_slots[target_layer]
                 .text_uniform_bind_group
@@ -279,7 +279,7 @@ progpu_native_status encode_semantic_analytic_draw(
     if (draw.vertex_count == 0U && draw.index_count == 0U) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-    auto& page = engine.semantic_analytic_cache;
+    auto& page = engine.compiled->analytic_cache;
     WGPUBindGroup uniform_group =
         select_semantic_analytic_uniform_bind_group(
             engine,
@@ -359,24 +359,24 @@ progpu_native_status encode_semantic_path_draw(
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group) {
-    const std::uint64_t vertex_bytes = engine.path_vertices.size() *
+    const std::uint64_t vertex_bytes = engine.compiled->path_vertices.size() *
         sizeof(progpu::native::vector_vertex);
-    const std::uint64_t index_bytes = engine.path_indices.size() *
+    const std::uint64_t index_bytes = engine.compiled->path_indices.size() *
         sizeof(std::uint32_t);
     WGPUBindGroup uniform_group =
         select_semantic_analytic_uniform_bind_group(
             engine,
             target_layer);
-    if (!engine.semantic_path_cache.cache_valid ||
-        !engine.path_cache_valid || !engine.path_gpu_cache_valid ||
-        engine.path_vertex_buffer == nullptr ||
-        engine.path_index_buffer == nullptr ||
+    if (!engine.compiled->path_cache.cache_valid ||
+        !engine.compiled->path_cache_valid || !engine.compiled->path_gpu_cache_valid ||
+        engine.compiled->path_vertex_buffer == nullptr ||
+        engine.compiled->path_index_buffer == nullptr ||
         engine.path_atlas_bind_group == nullptr ||
         encoder == nullptr || uniform_group == nullptr ||
         draw.index_count == 0U ||
-        draw.first_index > engine.path_indices.size() ||
+        draw.first_index > engine.compiled->path_indices.size() ||
         draw.index_count >
-            engine.path_indices.size() - draw.first_index) {
+            engine.compiled->path_indices.size() - draw.first_index) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic path packed page is incomplete.");
@@ -410,9 +410,9 @@ progpu_native_status encode_semantic_path_draw(
             chained ? mask_chain_bind_group : mask_bind_group);
     }
     Commands::set_vertex_buffer(
-        encoder, engine.path_vertex_buffer, vertex_bytes);
+        encoder, engine.compiled->path_vertex_buffer, vertex_bytes);
     Commands::set_index_buffer(
-        encoder, engine.path_index_buffer, index_bytes);
+        encoder, engine.compiled->path_index_buffer, index_bytes);
     Commands::draw_indexed(
         encoder, draw.index_count, draw.first_index, 0);
     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -426,21 +426,21 @@ progpu_native_status encode_semantic_glyph_draw(
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group) {
-    const std::uint64_t instance_bytes = engine.glyph_instances.size() *
+    const std::uint64_t instance_bytes = engine.compiled->glyph_instances.size() *
         sizeof(gpu_glyph_instance);
     const bool painted = draw.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX;
     WGPUBindGroup uniform_group = painted
         ? semantic::glyph_paint_uniform_binding(engine, target_layer)
         : select_semantic_text_uniform_bind_group(engine, target_layer);
-    if (!engine.semantic_glyph_cache.cache_valid ||
-        !engine.glyph_cache_valid || !engine.glyph_gpu_cache_valid ||
-        engine.text_vertex_buffer == nullptr ||
+    if (!engine.compiled->glyph_cache.cache_valid ||
+        !engine.compiled->glyph_cache_valid || !engine.compiled->glyph_gpu_cache_valid ||
+        engine.compiled->text_vertex_buffer == nullptr ||
         engine.text_atlas_bind_group == nullptr ||
         encoder == nullptr || uniform_group == nullptr ||
         draw.instance_count == 0U ||
-        draw.first_instance > engine.glyph_instances.size() ||
+        draw.first_instance > engine.compiled->glyph_instances.size() ||
         draw.instance_count >
-            engine.glyph_instances.size() - draw.first_instance) {
+            engine.compiled->glyph_instances.size() - draw.first_instance) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic glyph packed page is incomplete.");
@@ -449,13 +449,13 @@ progpu_native_status encode_semantic_glyph_draw(
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
     if (painted) {
-        if (draw.paint_index >= engine.semantic_glyph_cache.paints.size() ||
+        if (draw.paint_index >= engine.compiled->glyph_cache.paints.size() ||
             draw.paint_index >= engine.glyph_paint_texture_bindings.size() ||
             engine.glyph_paint_texture_bindings[draw.paint_index].bind_group == nullptr)
             return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The original hinted glyph paint binding is incomplete.");
         const bool premultiplied_output = semantic::glyph_paint_premultiplied_output(
-            engine.semantic_glyph_cache.paints[draw.paint_index],
+            engine.compiled->glyph_cache.paints[draw.paint_index],
             engine.target_format == WGPUTextureFormat_R8Unorm);
         if (!semantic::ensure_glyph_paint_pipeline(engine, masked, chained, premultiplied_output))
             return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
@@ -469,8 +469,8 @@ progpu_native_status encode_semantic_glyph_draw(
                 engine.glyph_paint_empty_mask_bind_group);
         Commands::set_bind_group(encoder, 3U,
             engine.glyph_paint_texture_bindings[draw.paint_index].bind_group);
-        Commands::set_vertex_buffer(encoder, engine.text_vertex_buffer, instance_bytes);
-        const auto& paint = engine.semantic_glyph_cache.paints[draw.paint_index];
+        Commands::set_vertex_buffer(encoder, engine.compiled->text_vertex_buffer, instance_bytes);
+        const auto& paint = engine.compiled->glyph_cache.paints[draw.paint_index];
         const std::uint32_t vertex_count = paint.kind == PROGPU_NATIVE_SCENE_GLYPH_PAINT_TEXTURE &&
             (paint.flags & PROGPU_NATIVE_SCENE_GLYPH_PAINT_BOUNDED) != 0U ? 12U : 6U;
         Commands::draw(encoder, vertex_count, draw.instance_count, 0U, draw.first_instance);
@@ -502,7 +502,7 @@ progpu_native_status encode_semantic_glyph_draw(
             chained ? mask_chain_bind_group : mask_bind_group);
     }
     Commands::set_vertex_buffer(
-        encoder, engine.text_vertex_buffer, instance_bytes);
+        encoder, engine.compiled->text_vertex_buffer, instance_bytes);
     Commands::draw(
         encoder, 6U, draw.instance_count, 0U, draw.first_instance);
     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -516,7 +516,7 @@ progpu_native_status encode_semantic_image_draw(
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group) {
-    auto& page = engine.semantic_image_cache;
+    auto& page = engine.compiled->image_cache;
     WGPUBindGroup texture_group = draw.texture_bind_group;
     WGPUBindGroup uniform_group =
         select_semantic_image_uniform_bind_group(
@@ -749,10 +749,8 @@ bool replay_semantic_span_commands(
             pass, words, count, state);
 }
 
-WGPURenderBundle create_semantic_span_bundle(
-    progpu_native_engine& engine,
-    const std::uint64_t* words,
-    std::size_t count) {
+WGPURenderBundleEncoder begin_semantic_span_bundle(
+    progpu_native_engine& engine) {
     WGPURenderBundleEncoderDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view(
         "ProGPU kept semantic clip-span bundle encoder");
@@ -760,17 +758,24 @@ WGPURenderBundle create_semantic_span_bundle(
     descriptor.colorFormats = &engine.target_format;
     descriptor.depthStencilFormat = WGPUTextureFormat_Undefined;
     descriptor.sampleCount = 1U;
-    WGPURenderBundleEncoder encoder = wgpuDeviceCreateRenderBundleEncoder(
-        engine.device, &descriptor);
-    if (encoder == nullptr) {
-        return nullptr;
-    }
-    progpu::native::span_commands::replay_state state{};
-    const bool replayed =
+    return wgpuDeviceCreateRenderBundleEncoder(engine.device, &descriptor);
+}
+
+bool record_semantic_span_bundle_commands(
+    WGPURenderBundleEncoder encoder,
+    const std::uint64_t* words,
+    std::size_t count,
+    progpu::native::span_commands::replay_state& state) {
+    return encoder != nullptr &&
         progpu::native::span_commands::replay<semantic_span_bundle_sink>(
             encoder, words, count, state);
+}
+
+WGPURenderBundle finish_semantic_span_bundle(
+    WGPURenderBundleEncoder encoder,
+    bool recorded) {
     WGPURenderBundle bundle = nullptr;
-    if (replayed) {
+    if (recorded) {
         WGPURenderBundleDescriptor finish_descriptor{};
         finish_descriptor.label = progpu::native::webgpu::string_view(
             "ProGPU kept semantic clip-span bundle");
@@ -778,6 +783,20 @@ WGPURenderBundle create_semantic_span_bundle(
     }
     wgpuRenderBundleEncoderRelease(encoder);
     return bundle;
+}
+
+WGPURenderBundle create_semantic_span_bundle(
+    progpu_native_engine& engine,
+    const std::uint64_t* words,
+    std::size_t count) {
+    WGPURenderBundleEncoder encoder = begin_semantic_span_bundle(engine);
+    if (encoder == nullptr) {
+        return nullptr;
+    }
+    progpu::native::span_commands::replay_state state{};
+    const bool replayed =
+        record_semantic_span_bundle_commands(encoder, words, count, state);
+    return finish_semantic_span_bundle(encoder, replayed);
 }
 
 } // namespace progpu::native::execution

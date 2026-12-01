@@ -848,6 +848,7 @@ set(PROGPU_NATIVE_SCENE_SOURCES
     src/Scene/progpu_native_semantic_draw_execution.cpp
     src/Scene/progpu_native_semantic_draw_execution.hpp
     src/Scene/progpu_native_semantic_update_execution.cpp
+    src/Scene/progpu_native_group_execution.cpp
     src/Scene/progpu_native_semantic_render_execution.cpp
     src/Scene/progpu_native_semantic_replay.hpp
     src/Scene/progpu_native_semantic_span_commands.hpp
@@ -855,7 +856,11 @@ set(PROGPU_NATIVE_SCENE_SOURCES
     src/Scene/progpu_native_semantic_glyph_keys.hpp
     src/Backend/progpu_native_glyph_outline_registry.hpp
     src/Backend/progpu_native_glyph_raster_identity.hpp
+    src/Backend/progpu_native_range_upload.hpp
     src/Backend/progpu_native_mask_uniform_slots.hpp
+    src/Scene/progpu_native_semantic_group_pages.cpp
+    src/Scene/progpu_native_semantic_group_pages.hpp
+    src/Scene/progpu_native_group_tree.hpp
     src/Scene/progpu_native_semantic_state.cpp
     src/Scene/progpu_native_semantic_state.hpp
     src/Scene/progpu_native_semantic_validation.cpp
@@ -969,6 +974,8 @@ add_library(progpu_native_image STATIC
     src/Image/progpu_native_bmp.cpp
     src/Image/progpu_native_gif.cpp
     src/Image/progpu_native_jpeg.cpp
+    src/Image/progpu_native_jpeg_encode.cpp
+    src/Image/progpu_native_png_encode.cpp
     include/progpu_native_image.hpp)
 target_compile_features(progpu_native_image PUBLIC cxx_std_20)
 target_include_directories(progpu_native_image
@@ -1322,6 +1329,11 @@ if(WIN32)
     progpu_native_enable_warnings(progpu_native_direct2d)
 endif()
 
+# The engine's worker threads (docs/native/retained-groups.md, step 18).
+if(NOT EMSCRIPTEN)
+    find_package(Threads REQUIRED)
+endif()
+
 if(NOT EMSCRIPTEN AND PROGPU_NATIVE_BUILD_WGPU_TARGET)
 add_library(progpu_native SHARED
     ${PROGPU_NATIVE_RENDERER_SOURCES})
@@ -1339,6 +1351,7 @@ target_link_libraries(progpu_native PRIVATE
     progpu_native_mil
     progpu_native_text
     progpu_native_geometry
+    Threads::Threads
     "${PROGPU_NATIVE_WEBGPU_LIBRARY}")
 progpu_native_enable_warnings(progpu_native)
 progpu_native_enable_sanitizers(progpu_native)
@@ -1377,7 +1390,8 @@ if(NOT EMSCRIPTEN AND PROGPU_NATIVE_DAWN_WEBGPU_INCLUDE_DIR)
     target_link_libraries(progpu_native_dawn PRIVATE
         progpu_native_mil
         progpu_native_text
-        progpu_native_geometry)
+        progpu_native_geometry
+        Threads::Threads)
     progpu_native_enable_warnings(progpu_native_dawn)
     progpu_native_enable_sanitizers(progpu_native_dawn)
     set_target_properties(progpu_native_dawn PROPERTIES
@@ -1612,6 +1626,11 @@ if(EMSCRIPTEN)
         progpu_native_browser_renderer_objects PRIVATE
         --use-port=emdawnwebgpu:cpp_bindings=false)
     progpu_native_enable_warnings(progpu_native_browser_renderer_objects)
+
+    # The renderer as an archive, for a host that links it into a module of its own (the Rust
+    # bindings on wasm32-unknown-emscripten). The host links the port of WebGPU.
+    add_library(progpu_native_browser STATIC
+        $<TARGET_OBJECTS:progpu_native_browser_renderer_objects>)
 
     # Reusable ES-module library: no gallery main, shell, global Module or
     # pre-run side effects. Each async factory owns an independent native host.
@@ -2184,6 +2203,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
         src/Backend/progpu_native_draw_state.hpp
         src/Backend/progpu_native_buffer_capacity.hpp
         src/Backend/progpu_native_glyph_outline_registry.hpp
+        src/Backend/progpu_native_range_upload.hpp
         src/Backend/progpu_native_glyph_raster_identity.hpp
         src/Backend/progpu_native_mask_uniform_slots.hpp
         src/Backend/progpu_native_path_dispatch.hpp
@@ -2629,6 +2649,25 @@ if(PROGPU_NATIVE_BUILD_SAMPLE AND NOT EMSCRIPTEN AND PROGPU_NATIVE_BUILD_WGPU_TA
     progpu_native_enable_warnings(progpu_native_sample)
     if(APPLE OR UNIX)
         set_target_properties(progpu_native_sample PROPERTIES
+            BUILD_RPATH "${webgpu_library_directory}")
+    endif()
+
+    # The frame cost of retained groups against the whole scene (#470).
+    add_executable(progpu_native_group_benchmark
+        samples/progpu_native_group_benchmark.cpp)
+    target_compile_features(progpu_native_group_benchmark PRIVATE cxx_std_20)
+    target_include_directories(progpu_native_group_benchmark PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ${PROGPU_NATIVE_INTERNAL_INCLUDE_DIRECTORIES})
+    target_include_directories(progpu_native_group_benchmark SYSTEM PRIVATE
+        "${PROGPU_NATIVE_WEBGPU_INCLUDE_DIR}")
+    target_link_libraries(progpu_native_group_benchmark PRIVATE
+        progpu_native
+        progpu_native_scene_builder
+        "${PROGPU_NATIVE_WEBGPU_LIBRARY}")
+    progpu_native_enable_warnings(progpu_native_group_benchmark)
+    if(APPLE OR UNIX)
+        set_target_properties(progpu_native_group_benchmark PROPERTIES
             BUILD_RPATH "${webgpu_library_directory}")
     endif()
 endif()

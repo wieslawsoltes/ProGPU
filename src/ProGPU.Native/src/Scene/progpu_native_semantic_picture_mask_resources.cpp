@@ -851,7 +851,7 @@ bool create_semantic_picture_image(
     constexpr std::uint64_t cache_budget = 64ULL * 1024U * 1024U;
     progpu_native_scene_header header{};
     std::memcpy(&header, nested_scene, sizeof(header));
-    auto& cache = engine.semantic_picture_cache;
+    auto& cache = engine.compiled->picture_cache;
     std::shared_ptr<semantic_picture_backing> previous;
     std::uint32_t first_command = 0U;
     const bool cache_eligible =

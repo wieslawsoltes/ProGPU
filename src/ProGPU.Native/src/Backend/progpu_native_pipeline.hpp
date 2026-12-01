@@ -80,9 +80,12 @@ bool ensure_text_style_buffer(
     progpu_native_engine& engine,
     std::uint64_t required_size);
 
+// `preserve_content` copies the tiles of the atlas into the larger one: in the
+// open scene encoder when there is one, after the raster work it holds.
 bool resize_path_atlas(
     progpu_native_engine& engine,
-    std::uint32_t requested_size);
+    std::uint32_t requested_size,
+    bool preserve_content);
 
 // `preserve_content` copies the coverage of the atlas into the larger one.
 bool resize_glyph_atlas(
@@ -91,6 +94,13 @@ bool resize_glyph_atlas(
     bool preserve_content);
 
 bool refresh_text_atlas_bind_group(progpu_native_engine& engine);
+// The text uniform bind group of the frame uniforms with a style buffer of the
+// caller's (the shared page of a tree of retained groups).
+WGPUBindGroup create_text_uniform_bind_group_for_buffer(
+    progpu_native_engine& engine,
+    WGPUBuffer style_buffer,
+    std::uint64_t style_buffer_size,
+    const char* label);
 
 WGPUBindGroup create_image_texture_bind_group(
     progpu_native_engine& engine,

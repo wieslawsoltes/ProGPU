@@ -407,9 +407,9 @@ bool encode_semantic_effect_chain(
     }
     if (operation.source_layer >= engine.semantic_layer_slots.size() ||
         operation.first_effect_dispatch >
-            engine.semantic_effect_dispatches.size() ||
+            engine.compiled->effect_dispatches.size() ||
         operation.effect_count >
-            engine.semantic_effect_dispatches.size() -
+            engine.compiled->effect_dispatches.size() -
                 operation.first_effect_dispatch) {
         return false;
     }
@@ -451,7 +451,7 @@ bool encode_semantic_effect_chain(
     for (std::uint32_t index = 0U;
          index < operation.effect_count;
          ++index) {
-        const auto& dispatch = engine.semantic_effect_dispatches[
+        const auto& dispatch = engine.compiled->effect_dispatches[
             operation.first_effect_dispatch + index];
         WGPUBindGroup horizontal =
             get_or_create_semantic_effect_blur_binding(
