@@ -2256,7 +2256,13 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained-brush GPU page could not be allocated.");
         }
-        if (compiled.analytic_material_owner_hash !=
+        if ((compiled.analytic_material_owner_hash !=
+                compiled.hashes.brush ||
+            compiled.analytic_material_owner_hash == 0U) &&
+            engine->semantic_compile_only) {
+            // A retained group's: written when its own buffers are drawn.
+            compiled.own_brushes_pending = true;
+        } else if (compiled.analytic_material_owner_hash !=
                 compiled.hashes.brush ||
             compiled.analytic_material_owner_hash == 0U) {
             wgpuQueueWriteBuffer(
@@ -2291,7 +2297,12 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained text-style GPU page could not be allocated.");
         }
-        if (compiled.text_style_owner_hash !=
+        if ((compiled.text_style_owner_hash !=
+                compiled.hashes.text_style ||
+            compiled.text_style_owner_hash == 0U) &&
+            engine->semantic_compile_only) {
+            compiled.own_styles_pending = true;
+        } else if (compiled.text_style_owner_hash !=
                 compiled.hashes.text_style ||
             compiled.text_style_owner_hash == 0U) {
             wgpuQueueWriteBuffer(
@@ -2745,6 +2756,9 @@ progpu_native_status render_scene(
                 wgpuQueueWriteBuffer(engine->queue, buffer, offset, data, size);
             };
         };
+        if (engine->semantic_compile_only) {
+            compiled.own_analytic_pending = true;
+        } else {
         semantic_analytic_vertex_upload_bytes = semantic_analytic_page.vertex_mirror.upload(
             std::as_bytes(std::span(compiled.vertices)),
             write_to(semantic_analytic_page.vertex_buffer),
@@ -2754,6 +2768,7 @@ progpu_native_status render_scene(
             write_to(semantic_analytic_page.index_buffer),
             engine->counted_uploads,
             progpu::native::range_upload_content::indices);
+        }
         semantic_analytic_page.draws = std::move(compiled_draws);
         semantic_analytic_page.vertex_bytes = compiled_vertex_bytes;
         semantic_analytic_page.index_bytes = compiled_index_bytes;
@@ -4458,11 +4473,14 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The semantic vector pipeline could not be created.");
         }
-        const bool uploaded = engine->upload_uniform_if_changed(
-            engine->analytic_uniform_buffer,
-            uniforms,
-            engine->cached_analytic_uniforms,
-            engine->analytic_uniform_cache_valid);
+        // A retained group's compile draws nothing: the root pass of its tree
+        // writes the frame uniforms it draws with.
+        const bool uploaded = !engine->semantic_compile_only &&
+            engine->upload_uniform_if_changed(
+                engine->analytic_uniform_buffer,
+                uniforms,
+                engine->cached_analytic_uniforms,
+                engine->analytic_uniform_cache_valid);
         uniform_upload_bytes += uploaded ? sizeof(gpu_uniforms) : 0U;
     }
     if (semantic_image_draw_count != 0U) {
@@ -7327,6 +7345,65 @@ progpu_native_status render_scene(
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+namespace {
+
+// Writes what a retained group's compile left out of its own buffers (step 20),
+// from the CPU copies its compile made: before the root pass draws the group from
+// those buffers rather than from the shared page. Returns the bytes written.
+std::uint64_t write_own_buffers(progpu_native_engine& engine, semantic_compiled_scene& scene) noexcept {
+    const auto write_to = [&engine](WGPUBuffer buffer) noexcept {
+        return [&engine, buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+            wgpuQueueWriteBuffer(engine.queue, buffer, offset, data, size);
+        };
+    };
+    std::uint64_t bytes = 0U;
+    if (scene.own_brushes_pending && scene.analytic_brush_buffer != nullptr &&
+        scene.analytic_gradient_buffer != nullptr) {
+        const auto& page = scene.brush_cache;
+        const std::uint64_t brush_bytes = page.brushes.size() * sizeof(progpu_native_scene_brush);
+        const std::uint64_t stop_bytes = page.gradient_stops.size() * sizeof(progpu_native_scene_gradient_stop);
+        wgpuQueueWriteBuffer(engine.queue, scene.analytic_brush_buffer, 0U, page.brushes.data(), brush_bytes);
+        wgpuQueueWriteBuffer(engine.queue, scene.analytic_gradient_buffer, 0U, page.gradient_stops.data(),
+            stop_bytes);
+        scene.analytic_material_owner_hash = scene.hashes.brush;
+        bytes += brush_bytes + stop_bytes;
+    }
+    if (scene.own_styles_pending && scene.text_style_buffer != nullptr) {
+        const auto& styles = scene.text_style_cache.styles;
+        const std::uint64_t style_bytes = styles.size() * sizeof(progpu_native_scene_text_style);
+        wgpuQueueWriteBuffer(engine.queue, scene.text_style_buffer, 0U, styles.data(), style_bytes);
+        scene.text_style_owner_hash = scene.hashes.text_style;
+        bytes += style_bytes;
+    }
+    auto& analytic = scene.analytic_cache;
+    if (scene.own_analytic_pending && analytic.vertex_buffer != nullptr && analytic.index_buffer != nullptr) {
+        bytes += analytic.vertex_mirror.upload(std::as_bytes(std::span(scene.vertices)),
+            write_to(analytic.vertex_buffer), engine.counted_uploads);
+        bytes += analytic.index_mirror.upload(std::as_bytes(std::span(scene.indices)),
+            write_to(analytic.index_buffer), engine.counted_uploads,
+            progpu::native::range_upload_content::indices);
+    }
+    if (scene.own_glyphs_pending && scene.text_vertex_buffer != nullptr) {
+        bytes += scene.text_vertex_mirror.upload(std::as_bytes(std::span(scene.glyph_instances)),
+            write_to(scene.text_vertex_buffer), engine.counted_uploads);
+    }
+    if (scene.own_paths_pending && scene.path_vertex_buffer != nullptr && scene.path_index_buffer != nullptr) {
+        bytes += scene.path_vertex_mirror.upload(std::as_bytes(std::span(scene.path_vertices)),
+            write_to(scene.path_vertex_buffer), engine.counted_uploads);
+        bytes += scene.path_index_mirror.upload(std::as_bytes(std::span(scene.path_indices)),
+            write_to(scene.path_index_buffer), engine.counted_uploads,
+            progpu::native::range_upload_content::indices);
+    }
+    scene.own_brushes_pending = false;
+    scene.own_styles_pending = false;
+    scene.own_analytic_pending = false;
+    scene.own_glyphs_pending = false;
+    scene.own_paths_pending = false;
+    return bytes;
+}
+
+} // namespace
+
 progpu_native_status replay_compiled_scenes(
     progpu_native_engine* engine,
     const progpu_native_scene_frame& frame,
@@ -7476,6 +7553,7 @@ progpu_native_status replay_compiled_scenes(
         return recorded;
     };
     bool replayed = true;
+    std::uint64_t own_upload_bytes = 0U;
     if (tree.page.valid) {
         // The groups from their shared page: a few draws for the whole tree.
         for (const auto& run : tree.page.runs) {
@@ -7488,6 +7566,15 @@ progpu_native_status replay_compiled_scenes(
             draw_calls += run.draw_calls;
         }
     } else try {
+        // The groups from their own buffers: what their compiles left out of them
+        // is written first (step 20).
+        for (auto* group : groups) {
+            auto& scene = group->scene;
+            if (scene.own_brushes_pending || scene.own_styles_pending || scene.own_analytic_pending ||
+                scene.own_glyphs_pending || scene.own_paths_pending) {
+                own_upload_bytes += write_own_buffers(*engine, scene);
+            }
+        }
         const std::size_t count = groups.size();
         const std::size_t chunk_groups = semantic_group_root_chunk_groups;
         const std::size_t chunk_count = (count + chunk_groups - 1U) / chunk_groups;
@@ -7558,6 +7645,7 @@ progpu_native_status replay_compiled_scenes(
         metrics->draw_call_count = draw_calls;
         metrics->submission_count = engine->submission_count - submission_start;
         metrics->uniform_upload_bytes += uniform_upload_bytes;
+        metrics->vertex_upload_bytes += own_upload_bytes;
     }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;

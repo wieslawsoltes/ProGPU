@@ -1563,7 +1563,7 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     const std::vector<std::uint32_t>* visited) {
     auto& page = tree.page;
     const auto& order = tree.order;
-    if (order.empty()) {
+    if (order.empty() || !engine.group_shared_page) {
         page.valid = false;
         return false;
     }

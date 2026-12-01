@@ -291,9 +291,11 @@ What the census shows:
   is the floor of a buffer's first size, made for a whole scene: 16 KB of brushes per group, 64 KB
   of glyph instances per glyph group, 64 KB of path vertices and 16 KB of path indices per path
   group. The groups use a few hundred bytes of each. The root pass over the shared page does not
-  draw from them at all (step 20).
+  draw from them at all. Step 20 sizes them to what they hold (7.8 MB) and writes them only when
+  they are drawn: the GPU total of the benchmark is 17.8 MB.
 - **A group's compiled scene is 27 KB of CPU memory**, of which 3.4 KB is its record and about
   18 KB the first reserve of its brush page (64 brushes and 64 stops); a group uses one or two.
+  Step 20 reserves by the commands: 9.5 KB per group, the CPU total 49.8 MB.
 - The glyph atlas of the benchmark holds 4 tiles (676 texels of its 1,048,576); its first size of
   1,024 by 1,024 texels is a floor. The transforms of the text gate sample the atlas with
   filtering, and their pixels depend on the atlas size (the `#shared-engine` defects of
@@ -353,7 +355,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 19 done)
+### Stage 2: compiled per group (route A, steps 1 to 20 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -1190,6 +1192,82 @@ The analytic group frames, with the benchmark of step 8 (no glyph tree):
    - The census costs nothing in a frame: the glyph atlas counters are four additions in a call
      with raster work.
 
+20. **A group's own buffers: written only when they are drawn, and sized to what they hold**
+    (done).
+   - The problem: a group's compile wrote every buffer of its compiled scene (the analytic page,
+     the brushes and stops, the text styles, the glyph instances, the path vertices and indices),
+     and the frame uniforms of the engine again for each family, about 1,960 of every 2,600
+     samples of `render_scene` in a profile of the many-changed frames. The root pass over the
+     shared page reads none of it: it draws the CPU copies the page is filled from. And each of
+     those buffers started at the first size of a whole scene's (16 KB of brushes, 64 KB of
+     glyph instances or path vertices, 16 KB of path indices): 200 MB for the 3,000 groups of
+     the benchmark (section Memory).
+   - A group's compile (`semantic_compile_only`) fills the CPU side only. Each family it leaves
+     out of the group's buffers is marked in its compiled scene (`own_brushes_pending` to
+     `own_paths_pending`), and the root pass of a tree drawn from its groups' own buffers (when
+     the page cannot hold the tree) writes them first from the CPU copies
+     (`write_own_buffers`), through the same mirrors, so a buffer receives the same bytes it
+     received before. The engine's frame uniforms are not written by a compile: the root pass
+     writes them before it draws.
+   - A group's buffers start at 256 bytes and grow as before (`first_buffer_size`); the
+     engine's own compiled scene keeps its first sizes. A brush or text style page reserves
+     no more entries than its commands (it reserved 64 brushes, 64 stops and 32 styles, 18 KB
+     per group).
+   - `PROGPU_NATIVE_GROUP_SHARED_PAGE=0`, read when an engine is made, draws every tree from
+     its groups' own buffers. `verify_group_compile_threads` draws its deltas (with the glyph
+     groups' contents replaced by analytic ones, as a tree whose glyph runs take a late
+     translation is flattened without the page) that way and from the page: the pixels are
+     the same. Without the writes of the root pass it fails.
+   - Memory, the census of the benchmark (step 19 / this step), MB:
+
+     | Owner | Trees built | After the frames | After the many-changed frames |
+     | --- | ---: | ---: | ---: |
+     | GPU group own buffers | 200.1 / 7.8 | 200.1 / 7.8 | 200.1 / 7.8 |
+     | GPU total | 210.1 / 17.8 | 212.5 / 20.2 | 210.1 / 17.8 |
+     | CPU group compiled scenes | 82.2 / 28.6 | 82.2 / 28.6 | 82.2 / 28.6 |
+     | CPU group mirrors | 3.5 / 0 | 3.5 / 0 | 3.5 / 0 |
+     | CPU total | 106.9 / 49.8 | 114.3 / 57.3 | 107.2 / 50.1 |
+     | Process heap in use | 156.2 / 88.9 | 155.9 / 95.7 | 149.0 / 88.4 |
+
+     The mirrors are empty: a group drawn from the page never writes its buffers.
+   - Many changed groups, medians over six interleaved rounds (the order of the builds rotated)
+     of the medians of 30 frames in `steady` mode, four threads, on an Apple M3 Pro: wall clock
+     in ms, and millions of cycles and instructions of the engine's thread (step 19 / this
+     step):
+
+     | Frame | Wall clock | Cycles | Instructions |
+     | --- | ---: | ---: | ---: |
+     | Analytic, 10 % | 2.16 / 1.08 | 7.83 / 3.84 | 17.1 / 8.3 |
+     | Analytic, 50 % | 7.16 / 2.81 | 25.90 / 10.14 | 63.5 / 27.5 |
+     | Analytic, 100 % | 9.21 / 3.84 | 33.31 / 13.84 | 85.6 / 40.8 |
+     | Glyph, 10 % | 2.63 / 1.62 | 9.51 / 5.85 | 24.5 / 14.8 |
+     | Glyph, 50 % | 8.48 / 3.93 | 30.34 / 14.11 | 81.1 / 38.5 |
+     | Glyph, 100 % | 11.03 / 5.29 | 39.83 / 19.01 | 109.8 / 54.8 |
+     | Path, 10 % | 3.22 / 1.59 | 11.64 / 5.67 | 29.4 / 14.5 |
+     | Path, 50 % | 10.77 / 3.93 | 38.85 / 14.21 | 102.4 / 40.1 |
+     | Path, 100 % | 13.76 / 5.35 | 50.12 / 19.35 | 135.3 / 57.6 |
+
+     A frame that replaces every content is 2.1 to 2.6 times faster.
+   - The frames of the earlier benchmark, medians over eight rounds, the order rotated, `steady`
+     mode (step 19 / this step):
+
+     | Frame | Wall clock, ms | Cycles, M | Instructions, M |
+     | --- | ---: | ---: | ---: |
+     | Whole, one changed | 4.018 / 4.037 | 11.24 / 11.24 | 46.36 / 46.40 |
+     | Whole, unchanged | 3.886 / 3.821 | 11.04 / 10.92 | 46.34 / 46.38 |
+     | Groups, one changed | 0.195 / 0.159 | 0.66 / 0.54 | 0.879 / 0.774 |
+     | Groups, no delta | 0.068 / 0.063 | 0.23 / 0.21 | 0.464 / 0.464 |
+     | Groups, one moved | 0.097 / 0.091 | 0.33 / 0.30 | 0.599 / 0.596 |
+     | Glyph groups, one changed | 0.363 / 0.316 | 1.28 / 1.09 | 3.337 / 3.232 |
+     | Glyph groups, no delta | 0.196 / 0.179 | 0.68 / 0.63 | 2.571 / 2.570 |
+     | Glyph groups, one moved | 0.252 / 0.230 | 0.88 / 0.80 | 3.008 / 2.999 |
+     | Path groups, one changed | 0.316 / 0.256 | 1.11 / 0.88 | 1.902 / 1.746 |
+     | Path groups, no delta | 0.112 / 0.101 | 0.38 / 0.35 | 1.158 / 1.157 |
+     | Path groups, one moved | 0.188 / 0.154 | 0.64 / 0.54 | 1.818 / 1.653 |
+
+     Every frame is the same or faster; the whole-scene frames, whose code did not change, are
+     within 2 %.
+
 Left to do:
 
 - **Levels on a move that changes them:** a move that changes a level makes the levels of every
@@ -1212,18 +1290,12 @@ Left to do:
 - **Shared pages, what is left of #471:**
   - the budget of #477 (drop the compiled form and the page place of the groups drawn longest
     ago);
-  - a compile that fills only the CPU side of a group's pages: the compile still writes the
-    group's own analytic buffers and slot, which the page path does not draw from (they are the
-    fallback's);
+  - the transform slot of a group drawn from the page is still written on a compile or a move
+    (one write of 224 bytes; the page path does not read it);
   - the counters of #463 for the page writes (the tests use the frame metrics for now).
-- **The compile still writes each group's own buffers:** `render_scene` writes the vertices,
-  indices, brushes and uniforms of a compiled group into buffers of its own, which the root pass
-  over the page does not read (they are the fallback's). For 1,000 changed analytic groups this is
-  about 22 million cycles, two thirds of a frame after step 18, and it stays on the engine's
-  thread. A compile that fills only the CPU side (above, under shared pages), with the group's own
-  buffers written when the fallback first needs them, leaves the compile CPU work that can move to
-  the worker threads as a whole: the family data, vertices and glyph and path lookups, with atlas
-  inserts in a serial step after.
+- **The compile on the worker threads:** a compile now fills the CPU side of a group only (step 20).
+  What it does (the family data, vertices and glyph and path lookups) could move to the worker
+  threads as a whole, with the atlas inserts and the buffers made in a serial step after.
 - **More on the worker threads:** a frame that changes the structure (adds, removes or moves a
   group) plans only when `check_tree` counts enough changed contents; the check of each changed
   content (`groups::compiled_alone`) in the walk of the named groups and in `check_tree` stays on

@@ -245,6 +245,17 @@ struct semantic_compiled_scene {
     // write the same skips the write (step 17).
     std::array<std::uint32_t, 5U> transform_slot_key{};
     bool transform_slot_valid = false;
+    // The writes of a retained group's own buffers that its compile leaves to the
+    // root pass drawn from those buffers (step 20): the root pass over the shared
+    // page reads the CPU copies above, never the buffers. Each names a family whose
+    // buffer may not hold its CPU copy: the brushes and stops, the text styles, the
+    // analytic page, the glyph instances, the path vertices and indices
+    // (`write_own_buffers`).
+    bool own_brushes_pending = false;
+    bool own_styles_pending = false;
+    bool own_analytic_pending = false;
+    bool own_glyphs_pending = false;
+    bool own_paths_pending = false;
 };
 
 // Where a group's analytic data sits in the shared page of its tree (#471), and
@@ -1232,6 +1243,14 @@ struct progpu_native_engine {
             }
         }
 #endif
+    }
+
+    // The first size of a buffer of the compiled scene: `floor` for the engine's own,
+    // whose sizes are made for whole scenes. A retained group's own buffers start at
+    // what they hold: the root pass over its shared page does not draw from them
+    // (step 20 of stage 2), and a group holds a few hundred bytes of each.
+    std::uint64_t first_buffer_size(std::uint64_t floor) const noexcept {
+        return compiled == &compiled_root ? floor : std::min<std::uint64_t>(floor, 256U);
     }
 
     bool upload_uniform_if_changed(
@@ -2885,7 +2904,7 @@ struct progpu_native_engine {
         if (!progpu::native::try_calculate_buffer_capacity(
                 compiled->vertex_buffer_size,
                 required_size,
-                initial_vertex_buffer_size,
+                first_buffer_size(initial_vertex_buffer_size),
                 max_buffer_size,
                 new_size)) {
             return false;
@@ -2919,7 +2938,7 @@ struct progpu_native_engine {
         if (!progpu::native::try_calculate_buffer_capacity(
                 compiled->index_buffer_size,
                 required_size,
-                initial_index_buffer_size,
+                first_buffer_size(initial_index_buffer_size),
                 max_buffer_size,
                 new_size)) {
             return false;
@@ -2953,7 +2972,7 @@ struct progpu_native_engine {
         if (!progpu::native::try_calculate_buffer_capacity(
                 compiled->path_vertex_buffer_size,
                 required_size,
-                initial_vertex_buffer_size,
+                first_buffer_size(initial_vertex_buffer_size),
                 max_buffer_size,
                 new_size)) {
             return false;
@@ -2987,7 +3006,7 @@ struct progpu_native_engine {
         if (!progpu::native::try_calculate_buffer_capacity(
                 compiled->path_index_buffer_size,
                 required_size,
-                initial_index_buffer_size,
+                first_buffer_size(initial_index_buffer_size),
                 max_buffer_size,
                 new_size)) {
             return false;
@@ -3021,7 +3040,7 @@ struct progpu_native_engine {
         if (!progpu::native::try_calculate_buffer_capacity(
                 compiled->text_vertex_buffer_size,
                 required_size,
-                initial_vertex_buffer_size,
+                first_buffer_size(initial_vertex_buffer_size),
                 max_buffer_size,
                 new_size)) {
             return false;
@@ -3112,4 +3131,12 @@ struct progpu_native_engine {
         std::uint64_t tiles_reused = 0U;
     };
     glyph_census_counters glyph_census;
+    // Whether a tree may be drawn from its shared page (#471). With
+    // PROGPU_NATIVE_GROUP_SHARED_PAGE=0, read when an engine is made, every tree is
+    // drawn from its groups' own buffers: for tests of that root pass.
+    static bool configured_group_shared_page() noexcept {
+        const char* value = std::getenv("PROGPU_NATIVE_GROUP_SHARED_PAGE");
+        return value == nullptr || std::strcmp(value, "0") != 0;
+    }
+    bool group_shared_page = configured_group_shared_page();
 };

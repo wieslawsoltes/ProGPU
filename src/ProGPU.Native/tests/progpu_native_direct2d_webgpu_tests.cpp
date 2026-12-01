@@ -1716,7 +1716,9 @@ void verify_group_pixels(const gpu_context& gpu)
             "glyph groups were compiled again on a frame with no delta");
 
         // A glyph group replaced by another for 2,000 frames: the shared page, the
-        // compiled scenes of the groups and their glyph buffers stay flat.
+        // compiled scenes of the groups and their glyph buffers stay flat. A group's
+        // own buffers are sized to its content (step 20), so the bytes may differ by
+        // what one group holds: a group left behind would add its buffers each frame.
         const auto snapshot = [&]() {
             progpu_native_gpu_memory_snapshot value{};
             value.struct_size = sizeof(value);
@@ -1747,7 +1749,7 @@ void verify_group_pixels(const gpu_context& gpu)
         }
         const auto last = snapshot();
         require(last.owned_buffer_count == settled.owned_buffer_count &&
-                last.owned_buffer_bytes == settled.owned_buffer_bytes,
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U,
             "the memory of replaced glyph groups grew");
 
         // Draws batched across groups (#470): glyph groups in a grid that do not
@@ -2106,8 +2108,10 @@ void verify_group_pixels(const gpu_context& gpu)
         const auto last = snapshot();
         // The staging buffers of a raster live until its submission is done: how
         // many are left at a snapshot depends on the GPU, never above the settled.
+        // A group's own buffers are sized to its content, which grows here by a
+        // few vertices (step 20): the bytes may differ by what one group holds.
         require(last.owned_buffer_count <= settled.owned_buffer_count &&
-                last.owned_buffer_bytes <= settled.owned_buffer_bytes &&
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U &&
                 last.owned_texture_count == settled.owned_texture_count &&
                 last.owned_texture_bytes == settled.owned_texture_bytes,
             "the memory of replaced path groups grew");
@@ -2162,8 +2166,9 @@ void verify_group_pixels(const gpu_context& gpu)
             }
         }
         const auto last = snapshot();
+        // As above: a group's own buffers are sized to its content (step 20).
         require(last.owned_buffer_count == settled.owned_buffer_count &&
-                last.owned_buffer_bytes == settled.owned_buffer_bytes,
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U,
             "the memory of added and removed groups grew");
     }
     wgpuTextureViewRelease(view);
@@ -2276,62 +2281,74 @@ void verify_group_compile_threads(const gpu_context& gpu)
             static_cast<float>(((id - 1U) / 16U) * 13U)};
         return properties;
     };
-    const auto family = [](std::uint64_t id) { return static_cast<std::size_t>(id % 3U); };
+    // Without glyph runs (the root pass from the groups' own buffers below: a tree
+    // whose glyph runs take a late translation is otherwise flattened), the glyph
+    // groups draw analytic contents.
+    bool with_glyphs = true;
+    const auto family = [&](std::uint64_t id) {
+        const auto value = static_cast<std::size_t>(id % 3U);
+        return value == 1U && !with_glyphs ? std::size_t{0U} : value;
+    };
     // The deltas: the tree; half and then all of the contents replaced; every group
     // moved by a fraction of a pixel (the path groups are compiled again); groups
     // removed and added with contents replaced (a change of the structure); a frame
     // with no delta; and a delta refused for a fragment in its middle.
     constexpr std::uint64_t scene = 0x9484U;
-    std::vector<std::vector<std::byte>> deltas;
-    {
-        groups::delta_writer delta;
-        for (std::uint64_t id = 1U; id <= count; ++id) {
-            delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id, 0.0F));
-            delta.content(id, contents[family(id)][0]);
+    std::size_t refused_index = 0U;
+    const auto build_deltas = [&]() {
+        std::vector<std::vector<std::byte>> deltas;
+        {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= count; ++id) {
+                delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id, 0.0F));
+                delta.content(id, contents[family(id)][0]);
+            }
+            deltas.push_back(delta.build(scene, 1U));
         }
-        deltas.push_back(delta.build(scene, 1U));
-    }
-    for (std::uint64_t stride = 2U; stride >= 1U; --stride) {
-        groups::delta_writer delta;
-        for (std::uint64_t id = 1U; id <= count; id += stride) {
-            delta.content(id, contents[family(id)][stride == 2U ? 1U : (id % 2U)]);
+        for (std::uint64_t stride = 2U; stride >= 1U; --stride) {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= count; id += stride) {
+                delta.content(id, contents[family(id)][stride == 2U ? 1U : (id % 2U)]);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
         }
-        deltas.push_back(delta.build(scene, deltas.size() + 1U));
-    }
-    {
-        groups::delta_writer delta;
-        for (std::uint64_t id = 1U; id <= count; ++id) {
-            auto moved = place(id, 0.375F);
-            moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
-            delta.properties(id, moved);
+        {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= count; ++id) {
+                auto moved = place(id, 0.375F);
+                moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+                delta.properties(id, moved);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
         }
-        deltas.push_back(delta.build(scene, deltas.size() + 1U));
-    }
-    {
-        groups::delta_writer delta;
-        for (std::uint64_t id = 1U; id <= 8U; ++id) {
-            delta.remove(id);
+        {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= 8U; ++id) {
+                delta.remove(id);
+            }
+            for (std::uint64_t id = count + 1U; id <= count + 8U; ++id) {
+                delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id - count, 0.0F));
+                delta.content(id, contents[family(id)][1]);
+            }
+            for (std::uint64_t id = 9U; id <= count; ++id) {
+                delta.content(id, contents[family(id)][(id + 1U) % 2U]);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
         }
-        for (std::uint64_t id = count + 1U; id <= count + 8U; ++id) {
-            delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id - count, 0.0F));
-            delta.content(id, contents[family(id)][1]);
+        deltas.push_back(groups::delta_writer{}.build(scene, deltas.size()));
+        refused_index = deltas.size();
+        {
+            groups::delta_writer delta;
+            auto broken = contents[0][0];
+            broken[8] = std::byte{0xFFU};
+            for (std::uint64_t id = 9U; id <= count; ++id) {
+                delta.content(id, id == count / 2U || id == count - 3U ? broken : contents[family(id)][id % 2U]);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
         }
-        for (std::uint64_t id = 9U; id <= count; ++id) {
-            delta.content(id, contents[family(id)][(id + 1U) % 2U]);
-        }
-        deltas.push_back(delta.build(scene, deltas.size() + 1U));
-    }
-    deltas.push_back(groups::delta_writer{}.build(scene, deltas.size()));
-    const std::size_t refused_index = deltas.size();
-    {
-        groups::delta_writer delta;
-        auto broken = contents[0][0];
-        broken[8] = std::byte{0xFFU};
-        for (std::uint64_t id = 9U; id <= count; ++id) {
-            delta.content(id, id == count / 2U || id == count - 3U ? broken : contents[family(id)][id % 2U]);
-        }
-        deltas.push_back(delta.build(scene, deltas.size() + 1U));
-    }
+        return deltas;
+    };
+    const auto deltas = build_deltas();
 
     WGPUTextureDescriptor descriptor{};
     descriptor.label = "ProGPU group thread target";
@@ -2351,17 +2368,23 @@ void verify_group_compile_threads(const gpu_context& gpu)
     frame.target_view = reinterpret_cast<std::uintptr_t>(view);
     frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
     // The engine reads its number of threads when it is made.
-    const auto engine_with_threads = [&](const char* threads) {
+    // With `page` false the trees are drawn from the groups' own buffers, which
+    // their compiles leave to that root pass to write (step 20).
+    const auto engine_with_threads = [&](const char* threads, bool page) {
 #if defined(_WIN32)
         _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", threads);
+        _putenv_s("PROGPU_NATIVE_GROUP_SHARED_PAGE", page ? "" : "0");
 #else
         setenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS", threads, 1);
+        if (!page) setenv("PROGPU_NATIVE_GROUP_SHARED_PAGE", "0", 1);
 #endif
         progpu_native_engine* value = create_engine(gpu);
 #if defined(_WIN32)
         _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", "");
+        _putenv_s("PROGPU_NATIVE_GROUP_SHARED_PAGE", "");
 #else
         unsetenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS");
+        unsetenv("PROGPU_NATIVE_GROUP_SHARED_PAGE");
 #endif
         return value;
     };
@@ -2371,18 +2394,18 @@ void verify_group_compile_threads(const gpu_context& gpu)
         progpu_native_scene_frame_metrics metrics{};
         progpu_native_group_delta_metrics delta{};
     };
-    const auto draw_all = [&](const char* threads) {
-        progpu_native_engine* engine = engine_with_threads(threads);
+    const auto draw_all = [&](const char* threads, bool page, const std::vector<std::vector<std::byte>>& frames) {
+        progpu_native_engine* engine = engine_with_threads(threads, page);
         std::vector<frame_result> results;
-        for (std::size_t index = 0U; index < deltas.size(); ++index) {
+        for (std::size_t index = 0U; index < frames.size(); ++index) {
             frame_result result{};
             result.metrics.struct_size = sizeof(result.metrics);
-            result.status = progpu_native_engine_submit_scene_stream(engine, &frame, deltas[index].data(),
-                deltas[index].size(), nullptr, &result.metrics);
+            result.status = progpu_native_engine_submit_scene_stream(engine, &frame, frames[index].data(),
+                frames[index].size(), nullptr, &result.metrics);
             if (index == refused_index) {
                 // The same delta, applied alone, names the record it refused.
                 result.delta.struct_size = sizeof(result.delta);
-                (void)progpu_native_engine_apply_group_delta(engine, deltas[index].data(), deltas[index].size(),
+                (void)progpu_native_engine_apply_group_delta(engine, frames[index].data(), frames[index].size(),
                     &result.delta);
             } else {
                 result.pixels = read_target(gpu, texture, extent);
@@ -2390,7 +2413,8 @@ void verify_group_compile_threads(const gpu_context& gpu)
             results.push_back(std::move(result));
         }
         // The memory census names every resource the snapshot counts, each once,
-        // and finds the tree, its shared pages and the glyph tiles.
+        // and finds the tree, its shared pages (when drawn from them) and the
+        // glyph tiles (when it draws glyph runs).
         progpu_native_memory_census census{};
         census.struct_size = sizeof(census);
         progpu_native_gpu_memory_snapshot snapshot{};
@@ -2404,15 +2428,19 @@ void verify_group_compile_threads(const gpu_context& gpu)
         }
         require(census.owner_count == PROGPU_NATIVE_MEMORY_OWNER_COUNT &&
                 gpu_objects == snapshot.owned_buffer_count + snapshot.owned_texture_count &&
-                census.bytes[PROGPU_NATIVE_MEMORY_GPU_GROUP_PAGES] != 0U &&
+                (census.bytes[PROGPU_NATIVE_MEMORY_GPU_GROUP_PAGES] != 0U) == page &&
                 census.objects[PROGPU_NATIVE_MEMORY_CPU_GROUP_TREES] == count &&
-                census.glyph_atlas_tiles != 0U && census.glyph_atlas_tile_texels != 0U,
+                (census.glyph_atlas_tiles != 0U && census.glyph_atlas_tile_texels != 0U) == with_glyphs,
             "group thread memory census owners");
         progpu_native_engine_destroy(engine);
         return results;
     };
-    const auto one = draw_all("1");
-    const auto four = draw_all("4");
+    const auto one = draw_all("1", true, deltas);
+    const auto four = draw_all("4", true, deltas);
+    with_glyphs = false;
+    const auto plain = build_deltas();
+    const auto plain_page = draw_all("4", true, plain);
+    const auto own = draw_all("4", false, plain);
     for (std::size_t index = 0U; index < deltas.size(); ++index) {
         const bool refused = index == refused_index;
         require(one[index].status == (refused ? PROGPU_NATIVE_STATUS_INVALID_ARGUMENT : PROGPU_NATIVE_STATUS_SUCCESS) &&
@@ -2420,6 +2448,8 @@ void verify_group_compile_threads(const gpu_context& gpu)
             "a delta drawn with one and with four threads did not succeed or fail alike");
         require(one[index].pixels == four[index].pixels,
             "the groups drawn with four threads drew other pixels than with one");
+        require(own[index].status == plain_page[index].status && own[index].pixels == plain_page[index].pixels,
+            "the groups drawn from their own buffers drew other pixels than from the shared page");
         require(one[index].metrics.draw_call_count == four[index].metrics.draw_call_count &&
                 one[index].metrics.command_count == four[index].metrics.command_count &&
                 one[index].metrics.vertex_upload_bytes == four[index].metrics.vertex_upload_bytes &&

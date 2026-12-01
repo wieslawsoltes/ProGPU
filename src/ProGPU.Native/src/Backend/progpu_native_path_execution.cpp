@@ -797,12 +797,20 @@ progpu_native_status render_paths(
         frame->height,
         frame->dpi_scale);
     if (vertex_bytes != 0U) {
-        uploaded_uniforms = engine->upload_uniform_if_changed(
-            engine->analytic_uniform_buffer,
-            uniforms,
-            engine->cached_analytic_uniforms,
-            engine->analytic_uniform_cache_valid);
-        if (upload_draw_payload) {
+        // A retained group's compile draws nothing: the root pass of its tree
+        // writes the frame uniforms, and its vertices and indices when it draws
+        // them from the group's own buffers (step 20).
+        uploaded_uniforms = !engine->semantic_compile_only &&
+            engine->upload_uniform_if_changed(
+                engine->analytic_uniform_buffer,
+                uniforms,
+                engine->cached_analytic_uniforms,
+                engine->analytic_uniform_cache_valid);
+        if (upload_draw_payload && engine->semantic_compile_only) {
+            engine->compiled->own_paths_pending = true;
+            engine->compiled->path_gpu_cache_valid = retain_compiled_payload;
+            engine->compiled->geometry_gpu_cache_valid = false;
+        } else if (upload_draw_payload) {
             const auto write_to = [engine](WGPUBuffer buffer) noexcept {
                 return [engine, buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
                     wgpuQueueWriteBuffer(engine->queue, buffer, offset, data, size);

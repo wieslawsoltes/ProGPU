@@ -268,7 +268,7 @@ bool ensure_analytic_material_buffers(
     std::uint64_t new_gradient_size = 0U;
     if (!grow_capacity(
             engine.compiled->analytic_brush_buffer_size,
-            initial_brush_buffer_size,
+            engine.first_buffer_size(initial_brush_buffer_size),
             required_brush_size,
             new_brush_size) ||
         !grow_capacity(

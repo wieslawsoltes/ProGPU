@@ -1614,12 +1614,19 @@ progpu_native_status render_glyphs(
                 static_cast<float>(frame->width),
                 static_cast<float>(frame->height));
         }
-        uploaded_uniforms = engine->upload_uniform_if_changed(
-            engine->analytic_uniform_buffer,
-            frame_uniforms,
-            engine->cached_analytic_uniforms,
-            engine->analytic_uniform_cache_valid);
-        if (upload_instances) {
+        // A retained group's compile draws nothing: the root pass of its tree
+        // writes the frame uniforms, and its instances when it draws them from
+        // the group's own buffer (step 20).
+        uploaded_uniforms = !engine->semantic_compile_only &&
+            engine->upload_uniform_if_changed(
+                engine->analytic_uniform_buffer,
+                frame_uniforms,
+                engine->cached_analytic_uniforms,
+                engine->analytic_uniform_cache_valid);
+        if (upload_instances && engine->semantic_compile_only) {
+            engine->compiled->own_glyphs_pending = true;
+            engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
+        } else if (upload_instances) {
             instance_upload_bytes = engine->compiled->text_vertex_mirror.upload(
                 std::span(reinterpret_cast<const std::byte*>(engine->compiled->glyph_instances.data()),
                     static_cast<std::size_t>(instance_bytes)),
