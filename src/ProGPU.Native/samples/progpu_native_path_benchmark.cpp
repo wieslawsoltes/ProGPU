@@ -12,7 +12,8 @@
 //       - Back to back: the same number of frames submitted without waiting,
 //         then one wait, per frame: the time of whichever of the CPU and the GPU
 //         is slower, so the GPU time of a scene whose GPU work is the longer;
-//       - Coverage: the bytes of path coverage the frame rasterized.
+//       - Coverage: the bytes of path coverage the frame rasterized;
+//       - Engine memory: the engine's census (CPU and GPU) after the scene.
 //   progpu_native_path_benchmark dump DIRECTORY
 //       renders the quality set and the first frame of each scene, and writes
 //       each image as DIRECTORY/NAME.rgba (two little-endian u32, width and
@@ -785,8 +786,8 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[arg], "only") == 0 && arg + 1 < argc) only = argv[++arg];
     }
     constexpr int warm_up = 10;
-    std::printf("| Scene | Frame, ms | Submit, ms | GPU wait, ms | Back to back, ms | Instructions, M | Cycles, M | Draws | Coverage, kB |\n");
-    std::printf("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    std::printf("| Scene | Frame, ms | Submit, ms | GPU wait, ms | Back to back, ms | Instructions, M | Cycles, M | Draws | Coverage, kB | Engine memory, MB |\n");
+    std::printf("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     std::uint64_t generation = 1U;
     for (const auto& s : scenes()) {
         if (only != nullptr && s.name.find(only) == std::string::npos) continue;
@@ -825,9 +826,18 @@ int main(int argc, char** argv) {
         wait_idle(g);
         const double back_to_back = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - first_start).count() / static_cast<double>(frames);
-        std::printf("| %s | %.3f | %.3f | %.3f | %.3f | %.3f | %.3f | %u | %.0f |\n", s.name.c_str(),
+        // The engine's own memory, CPU and GPU, by its census, after the scene.
+        progpu_native_memory_census census{};
+        census.struct_size = sizeof(census);
+        double memory = 0.0;
+        if (progpu_native_engine_get_memory_census(g.engine, &census) == PROGPU_NATIVE_STATUS_SUCCESS) {
+            for (std::uint32_t owner = 0U; owner < census.owner_count && owner < PROGPU_NATIVE_MEMORY_OWNER_COUNT; ++owner) {
+                memory += static_cast<double>(census.bytes[owner]);
+            }
+        }
+        std::printf("| %s | %.3f | %.3f | %.3f | %.3f | %.3f | %.3f | %u | %.0f | %.1f |\n", s.name.c_str(),
             median(frame_ms), median(submit_ms), median(wait_ms), back_to_back, median(first), median(second), draws,
-            median(coverage));
+            median(coverage), memory / 1048576.0);
         std::fflush(stdout);
     }
     progpu_native_engine_destroy(g.engine);
