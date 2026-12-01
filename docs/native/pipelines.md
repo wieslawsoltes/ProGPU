@@ -304,3 +304,50 @@ Decision: sharing goes into #466, not #465.
   - Warm, the gains are a few milliseconds.
   - These scenes need one lazy pipeline. An application's first frames need many; the catalog and
     hello world through FerroUI are measured with the FerroUI side (FerroUI #1544).
+
+## The driver's cache and shaders compiled when the host is built (#467)
+
+What the WebGPU implementations under the engine allow, read from their sources at the pinned
+revisions:
+
+| Platform | Pipeline cache of the driver | Shaders compiled ahead |
+| --- | --- | --- |
+| Metal, wgpu-native 30 fork (`progpu-native-sys`, FerroUI) | wgpu-hal's Metal `create_pipeline_cache` makes an empty object: no cache, no binary archive. The fork's C API passes `cache: None` to every pipeline. | wgpu-hal 30 takes a `metallib` or MSL source through `create_shader_module_passthrough` (feature `PASSTHROUGH_SHADERS`). The fork exposes only SPIR-V passthrough (`wgpuDeviceCreateShaderModuleSpirV`). |
+| Vulkan, the same fork | wgpu-hal makes a real `VkPipelineCache`, but the fork's C API has no `wgpuDeviceCreatePipelineCache` and passes no cache. | SPIR-V passthrough exists in the fork. |
+| Direct3D 12, the same fork | wgpu-hal's D3D12 pipeline cache is empty, as on Metal. | wgpu-hal 30 takes DXIL or HLSL through passthrough; the fork does not expose it. |
+| Pinned wgpu-native for C++ (wgpu 0.19) | None. | SPIR-V passthrough only, behind a feature flag. |
+| Browser WebGPU | None; only asynchronous creation. | None. |
+| Dawn through the engine's Dawn ABI | Dawn caches through a caching interface the host gives when it creates the device: a host matter, not the engine's. | Dawn takes WGSL or SPIR-V only. |
+
+What this means for the engine:
+
+- **The OS cache already does most of the work.** On Metal the system keeps compiled pipelines on
+  disk, per application. That is why a second start is warm: 0.1 to 6 ms per pipeline against 24
+  to 492 ms cold (the census). Nothing in the pinned stacks lets the engine fill that cache ahead
+  of a first start.
+- **Shaders compiled ahead would need four pieces.** Each one is a change to a pinned dependency or
+  to a host:
+  1. An entry point in the wgpu-native fork for generic passthrough: `metallib` and MSL on Metal,
+     DXIL on Direct3D 12, beside the existing SPIR-V one. This is the same kind of small extension
+     the fork already carries for native-object interop.
+  2. A build step that runs naga with the options wgpu-hal uses at pipeline creation. wgpu
+     generates MSL per pipeline from the pipeline layout's resource map and the vertex-buffer
+     mapping (`naga::back::msl::Options`, `PipelineOptions`), so a precompiled library must follow
+     the same binding map for each family and layout. The step then compiles with `xcrun metal` to
+     a `metallib` per family.
+  3. The host to request `PASSTHROUGH_SHADERS` when it creates its device; the engine does not
+     create devices.
+  4. Even then, Metal still makes the GPU binary from the library at pipeline creation. Skipping
+     that too would take a binary archive (`MTLBinaryArchive`), which wgpu-hal does not expose.
+- **A Vulkan pipeline cache would need two pieces:** a C API for `PipelineCache` in the fork (create
+  from bytes, get its data), and the cache passed to every pipeline. The engine would then store the
+  cache's bytes next to its record of #465. This is the one platform where the driver's cache
+  exists below wgpu.
+
+Decision: no code in #467 at these pins. The prewarm of #466 (the worker, the store per device,
+creation without pipelines) is what the engine can do itself, and it works on every platform.
+
+- The passthrough route is the next step if the measurements of the catalog through FerroUI show the
+  cold first start is still too slow. It needs the fork extension and a build step per family.
+- The Vulkan pipeline cache goes with the Linux and Android backends, when their first starts are
+  measured.
