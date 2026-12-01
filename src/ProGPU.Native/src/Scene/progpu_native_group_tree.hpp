@@ -953,11 +953,33 @@ inline std::vector<std::byte> write(const output& out, std::uint64_t scene_id, s
         }
         std::memcpy(bytes.data() + header.command_offset + index * sizeof(command), &command, sizeof(command));
     }
+    // An external image keeps the identity the host binds its texture by; the
+    // other resources are numbered around those identities.
+    const auto external = [](const progpu_native_scene_resource& resource) noexcept {
+        return resource.kind == PROGPU_NATIVE_SCENE_RESOURCE_IMAGE &&
+            (resource.flags & PROGPU_NATIVE_SCENE_EXTERNAL_IMAGE) != 0U;
+    };
+    std::vector<std::uint64_t> external_ids;
+    for (const auto& resource : out.resources) {
+        if (external(resource)) {
+            external_ids.push_back(resource.resource_id);
+        }
+    }
+    std::sort(external_ids.begin(), external_ids.end());
     std::uint64_t resource_id = 0U;
     identities.resize(out.resources.size());
     for (std::size_t index = 0U; index < out.resources.size(); ++index) {
         auto resource = out.resources[index];
-        resource.resource_id = ++resource_id;
+        if (external(resource)) {
+            if (resource.payload_size != 0U) resource.payload_offset += header.arena_offset;
+            if (resource.auxiliary_size != 0U) resource.auxiliary_offset += header.arena_offset;
+            std::memcpy(bytes.data() + header.resource_offset + index * sizeof(resource), &resource, sizeof(resource));
+            continue;
+        }
+        do {
+            ++resource_id;
+        } while (std::binary_search(external_ids.begin(), external_ids.end(), resource_id));
+        resource.resource_id = resource_id;
         std::uint64_t hash = content_hash(std::span(out.arena.data() + resource.payload_offset, resource.payload_size));
         hash = hash * 31U + content_hash(std::span(out.arena.data() + resource.auxiliary_offset, resource.auxiliary_size));
         hash = hash * 31U + resource.kind;
