@@ -805,13 +805,40 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
         return engine->fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
             "A submitted scene needs a frame and a stream with its header.");
     }
-    const progpu_native_status updated =
-        progpu::native::execution::update_scene(engine, stream, stream_size, scene_metrics);
-    if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
-        return updated;
-    }
     progpu_native_scene_header header{};
     std::memcpy(&header, stream, sizeof(header));
+    if (header.flags == PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA) {
+        // A frame of groups: the delta changes the tree, and the tree is drawn
+        // as the scene it flattens to. An unchanged tree keeps its stream, which
+        // the update takes as a snapshot hit.
+        progpu_native_group_delta_metrics delta_metrics{};
+        delta_metrics.struct_size = sizeof(delta_metrics);
+        const auto applied = progpu_native_engine_apply_group_delta(engine, stream, stream_size, &delta_metrics);
+        if (applied != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return applied;
+        }
+        try {
+            auto& flattened = engine->group_streams[header.scene_id];
+            if (flattened.empty() || delta_metrics.record_count > delta_metrics.contents_unchanged) {
+                flattened = progpu::native::groups::flatten(engine->group_trees.at(header.scene_id),
+                    header.scene_id, header.generation);
+            }
+            std::memcpy(&header, flattened.data(), sizeof(header));
+            const progpu_native_status updated = progpu::native::execution::update_scene(
+                engine, flattened.data(), flattened.size(), scene_metrics);
+            if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
+                return updated;
+            }
+        } catch (const std::bad_alloc&) {
+            return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The groups could not be flattened.");
+        }
+    } else {
+        const progpu_native_status updated =
+            progpu::native::execution::update_scene(engine, stream, stream_size, scene_metrics);
+        if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return updated;
+        }
+    }
     progpu_native_scene_frame target{};
     std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
     target.scene_id = header.scene_id;

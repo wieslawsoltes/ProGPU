@@ -83,6 +83,83 @@ inline bool valid_properties(const progpu_native_scene_group_properties& propert
     return true;
 }
 
+// Stage 1 of #470 flattens the tree into one scene: a group's transform must
+// keep axes axis-aligned there (scale and translation), so that its clips and
+// bounds stay rectangles. Per-group transforms on the GPU lift this.
+inline bool axis_aligned(const progpu_native_affine_2d& transform) noexcept {
+    return transform.m12 == 0.0F && transform.m21 == 0.0F;
+}
+
+template<class Record>
+inline Record read_at(std::span<const std::byte> bytes, std::size_t offset) noexcept {
+    Record record{};
+    std::memcpy(&record, bytes.data() + offset, sizeof(record));
+    return record;
+}
+
+// What a group's content may hold while groups are flattened: the commands
+// and resources a UI host writes (shapes, paths, strokes, glyph runs, images,
+// layers with rounded, chained or brush masks and effect chains).
+inline bool fragment_supported(std::span<const std::byte> fragment) noexcept {
+    const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
+    for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
+        const auto resource = read_at<progpu_native_scene_resource>(
+            fragment, header.resource_offset + static_cast<std::size_t>(index) * header.resource_stride);
+        switch (resource.kind) {
+            case PROGPU_NATIVE_SCENE_RESOURCE_ANALYTIC_BATCH:
+            case PROGPU_NATIVE_SCENE_RESOURCE_PATH_BATCH:
+            case PROGPU_NATIVE_SCENE_RESOURCE_GLYPH_RUN:
+            case PROGPU_NATIVE_SCENE_RESOURCE_IMAGE:
+            case PROGPU_NATIVE_SCENE_RESOURCE_EFFECT_CHAIN:
+            case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
+            case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
+            case PROGPU_NATIVE_SCENE_RESOURCE_STROKE_BATCH:
+                break;
+            case PROGPU_NATIVE_SCENE_RESOURCE_STATE: {
+                const auto state = read_at<progpu_native_scene_state>(fragment, resource.payload_offset);
+                if ((state.flags & PROGPU_NATIVE_SCENE_STATE_GUIDELINE_SET) != 0U) return false;
+                break;
+            }
+            case PROGPU_NATIVE_SCENE_RESOURCE_LAYER_MASK: {
+                const auto kind = read_at<std::uint32_t>(fragment, resource.payload_offset + sizeof(std::uint32_t));
+                if (kind != PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE &&
+                    kind != PROGPU_NATIVE_SCENE_LAYER_MASK_ANALYTIC_CHAIN &&
+                    kind != PROGPU_NATIVE_SCENE_LAYER_MASK_BRUSH) return false;
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    for (std::uint32_t index = 0U; index < header.command_count; ++index) {
+        const auto command = read_at<progpu_native_scene_command>(
+            fragment, header.command_offset + static_cast<std::size_t>(index) * header.command_stride);
+        switch (command.kind) {
+            case PROGPU_NATIVE_SCENE_COMMAND_SAVE:
+            case PROGPU_NATIVE_SCENE_COMMAND_RESTORE:
+            case PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_IMAGE:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_STROKE_BATCH:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_RGB_GLYPH_RUN:
+                break;
+            case PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER: {
+                const auto layer = read_at<progpu_native_scene_layer>(fragment, command.payload_offset);
+                constexpr std::uint32_t indexed = PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE |
+                    PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE | PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE |
+                    PROGPU_NATIVE_SCENE_LAYER_BACKDROP;
+                if ((layer.flags & indexed) != 0U) return false;
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 inline void merge_properties(
     progpu_native_scene_group_properties& target,
     const progpu_native_scene_group_properties& source,
@@ -242,6 +319,9 @@ private:
                         PROGPU_NATIVE_STATUS_SUCCESS) {
                     return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
                 }
+                if (!parsed.fragment.empty() && !fragment_supported(parsed.fragment)) {
+                    return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED, index);
+                }
             } else if (parsed.record.fragment_offset != 0U || parsed.record.fragment_size != 0U) {
                 return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
             }
@@ -255,6 +335,10 @@ private:
             }
             if (!valid_properties(parsed.record.properties, mask)) {
                 return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_RANGE, index);
+            }
+            if ((mask & PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM) != 0U &&
+                !axis_aligned(parsed.record.properties.transform)) {
+                return fail(result, PROGPU_NATIVE_SCENE_VALIDATION_UNSUPPORTED, index);
             }
             records.push_back(parsed);
         }
@@ -395,6 +479,300 @@ private:
 
     std::unordered_map<std::uint64_t, group> groups_;
 };
+
+// Stage 1 of #470: the tree as one scene stream, drawn by the engine as any
+// scene. Each group's fragment is copied with its resource indices and ids
+// moved past those of the groups before it; the group's full transform (its
+// own after its ancestors') is composed into its states and masks, and its
+// rectangles (clips, layer bounds, command bounds) are mapped. A group with a
+// transform wraps its commands in SAVE of a state of that transform, so draws
+// without a state of their own get it; a group with a clip or an opacity below
+// one wraps them and its children in a layer. An unchanged tree flattens to
+// the same bytes, which the engine takes as a snapshot hit.
+namespace flatten_detail {
+
+inline progpu_native_affine_2d compose(const progpu_native_affine_2d& a, const progpu_native_affine_2d& b) noexcept {
+    return {a.m11 * b.m11 + a.m12 * b.m21, a.m11 * b.m12 + a.m12 * b.m22,
+        a.m21 * b.m11 + a.m22 * b.m21, a.m21 * b.m12 + a.m22 * b.m22,
+        a.m31 * b.m11 + a.m32 * b.m21 + b.m31, a.m31 * b.m12 + a.m32 * b.m22 + b.m32};
+}
+
+inline bool identity(const progpu_native_affine_2d& t) noexcept {
+    return t.m11 == 1.0F && t.m12 == 0.0F && t.m21 == 0.0F && t.m22 == 1.0F && t.m31 == 0.0F && t.m32 == 0.0F;
+}
+
+// The rectangle under an axis-aligned transform.
+inline progpu_native_image_rect map(const progpu_native_image_rect& r, const progpu_native_affine_2d& t) noexcept {
+    const float x0 = r.x * t.m11 + t.m31;
+    const float x1 = (r.x + r.width) * t.m11 + t.m31;
+    const float y0 = r.y * t.m22 + t.m32;
+    const float y1 = (r.y + r.height) * t.m22 + t.m32;
+    return {std::min(x0, x1), std::min(y0, y1), std::abs(x1 - x0), std::abs(y1 - y0)};
+}
+
+struct output final {
+    std::vector<progpu_native_scene_resource> resources;
+    std::vector<progpu_native_scene_command> commands;
+    // Offsets of records are relative to the arena until the layout is known.
+    std::vector<std::byte> arena;
+
+    std::uint32_t append(const void* data, std::size_t size) {
+        const std::size_t at = (arena.size() + 15U) & ~std::size_t{15U};
+        arena.resize(at + size);
+        std::memcpy(arena.data() + at, data, size);
+        return static_cast<std::uint32_t>(at);
+    }
+
+    std::uint32_t add_resource(std::uint32_t kind, const void* payload, std::size_t size) {
+        progpu_native_scene_resource resource{};
+        resource.struct_size = sizeof(resource);
+        resource.kind = kind;
+        resource.flags = PROGPU_NATIVE_SCENE_RECORD_REQUIRED;
+        resource.generation = 1U;
+        resource.payload_offset = append(payload, size);
+        resource.payload_size = static_cast<std::uint32_t>(size);
+        resources.push_back(resource);
+        return static_cast<std::uint32_t>(resources.size() - 1U);
+    }
+
+    void add_command(std::uint32_t kind, std::uint32_t state, const void* payload, std::size_t size) {
+        progpu_native_scene_command command{};
+        command.struct_size = sizeof(command);
+        command.kind = kind;
+        command.flags = PROGPU_NATIVE_SCENE_RECORD_REQUIRED;
+        command.state_index = state;
+        command.resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        if (size != 0U) {
+            command.payload_offset = append(payload, size);
+            command.payload_size = static_cast<std::uint32_t>(size);
+        }
+        commands.push_back(command);
+    }
+};
+
+inline void remap_index(std::uint32_t& index, std::uint32_t base) noexcept {
+    if (index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+        index += base;
+    }
+}
+
+inline void copy_fragment(output& out, std::span<const std::byte> fragment, const progpu_native_affine_2d& transform) {
+    const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
+    const std::uint32_t base = static_cast<std::uint32_t>(out.resources.size());
+    // The fragment's arena as one block, so offsets inside payloads stay valid.
+    const std::size_t block = (out.arena.size() + 15U) & ~std::size_t{15U};
+    out.arena.resize(block + header.arena_size);
+    if (header.arena_size != 0U) {
+        std::memcpy(out.arena.data() + block, fragment.data() + header.arena_offset, header.arena_size);
+    }
+    const auto relocate = [&](std::uint32_t offset, std::uint32_t size) -> std::uint32_t {
+        return size == 0U ? 0U : static_cast<std::uint32_t>(block + (offset - header.arena_offset));
+    };
+    const bool moved = !identity(transform);
+    for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
+        auto resource = read_at<progpu_native_scene_resource>(
+            fragment, header.resource_offset + static_cast<std::size_t>(index) * header.resource_stride);
+        resource.struct_size = sizeof(resource);
+        resource.payload_offset = relocate(resource.payload_offset, resource.payload_size);
+        resource.auxiliary_offset = relocate(resource.auxiliary_offset, resource.auxiliary_size);
+        std::byte* payload = out.arena.data() + resource.payload_offset;
+        if (resource.kind == PROGPU_NATIVE_SCENE_RESOURCE_STATE) {
+            progpu_native_scene_state state{};
+            std::memcpy(&state, payload, sizeof(state));
+            if ((state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) != 0U) {
+                state.mask_resource_index += base;
+            }
+            if (moved) {
+                state.transform = compose(state.transform, transform);
+                if ((state.flags & PROGPU_NATIVE_SCENE_STATE_CLIP_RECT) != 0U) {
+                    state.clip_rect = map(state.clip_rect, transform);
+                }
+            }
+            std::memcpy(payload, &state, sizeof(state));
+        } else if (resource.kind == PROGPU_NATIVE_SCENE_RESOURCE_LAYER_MASK && moved) {
+            std::uint32_t kind = 0U;
+            std::memcpy(&kind, payload + sizeof(std::uint32_t), sizeof(kind));
+            if (kind == PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE) {
+                progpu_native_scene_layer_mask mask{};
+                std::memcpy(&mask, payload, sizeof(mask));
+                mask.transform = compose(mask.transform, transform);
+                std::memcpy(payload, &mask, sizeof(mask));
+            } else if (kind == PROGPU_NATIVE_SCENE_LAYER_MASK_ANALYTIC_CHAIN) {
+                progpu_native_scene_layer_mask_chain chain{};
+                std::memcpy(&chain, payload, sizeof(chain));
+                for (std::uint32_t mask = 0U; mask < chain.mask_count && mask < PROGPU_NATIVE_SCENE_MAX_ANALYTIC_MASKS; ++mask) {
+                    chain.masks[mask].transform = compose(chain.masks[mask].transform, transform);
+                }
+                std::memcpy(payload, &chain, sizeof(chain));
+            } else if (kind == PROGPU_NATIVE_SCENE_LAYER_MASK_BRUSH) {
+                progpu_native_scene_layer_brush_mask brush{};
+                std::memcpy(&brush, payload, sizeof(brush));
+                brush.transform = compose(brush.transform, transform);
+                std::memcpy(payload, &brush, sizeof(brush));
+            }
+        }
+        out.resources.push_back(resource);
+    }
+    for (std::uint32_t index = 0U; index < header.command_count; ++index) {
+        auto command = read_at<progpu_native_scene_command>(
+            fragment, header.command_offset + static_cast<std::size_t>(index) * header.command_stride);
+        command.struct_size = sizeof(command);
+        remap_index(command.state_index, base);
+        remap_index(command.resource_index, base);
+        command.payload_offset = relocate(command.payload_offset, command.payload_size);
+        std::byte* payload = out.arena.data() + command.payload_offset;
+        switch (command.kind) {
+            case PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER: {
+                progpu_native_scene_layer layer{};
+                std::memcpy(&layer, payload, sizeof(layer));
+                remap_index(layer.mask_resource_index, base);
+                remap_index(layer.effect_resource_index, base);
+                if (moved && (layer.flags & PROGPU_NATIVE_SCENE_LAYER_BOUNDS) != 0U) {
+                    layer.bounds = map(layer.bounds, transform);
+                }
+                std::memcpy(payload, &layer, sizeof(layer));
+                break;
+            }
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_STROKE_BATCH:
+                if (command.payload_size >= sizeof(progpu_native_scene_draw_brushes)) {
+                    progpu_native_scene_draw_brushes brushes{};
+                    std::memcpy(&brushes, payload, sizeof(brushes));
+                    remap_index(brushes.brush_resource_index, base);
+                    std::memcpy(payload, &brushes, sizeof(brushes));
+                }
+                break;
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN:
+                if ((command.flags & PROGPU_NATIVE_SCENE_GLYPH_STYLED) != 0U &&
+                    command.payload_size >= sizeof(progpu_native_scene_glyph_draw)) {
+                    progpu_native_scene_glyph_draw draw{};
+                    std::memcpy(&draw, payload, sizeof(draw));
+                    remap_index(draw.style_resource_index, base);
+                    std::memcpy(payload, &draw, sizeof(draw));
+                }
+                break;
+            default:
+                break;
+        }
+        if (moved) {
+            const auto bounds = map({command.bounds_x, command.bounds_y, command.bounds_width, command.bounds_height},
+                transform);
+            command.bounds_x = bounds.x;
+            command.bounds_y = bounds.y;
+            command.bounds_width = bounds.width;
+            command.bounds_height = bounds.height;
+        }
+        out.commands.push_back(command);
+    }
+}
+
+inline void flatten_group(output& out, const tree& groups, std::uint64_t id, const group& value,
+    const progpu_native_affine_2d& parent_transform) {
+    const auto transform = id == root_id ? parent_transform : compose(value.properties.transform, parent_transform);
+    const auto& properties = value.properties;
+    const bool clipped = id != root_id && properties.clip_kind != PROGPU_NATIVE_GROUP_CLIP_NONE;
+    const bool faded = id != root_id && properties.opacity < 1.0F;
+    const bool layered = clipped || faded;
+    if (layered) {
+        progpu_native_scene_layer layer{};
+        layer.struct_size = sizeof(layer);
+        layer.opacity = properties.opacity;
+        layer.blend_mode = PROGPU_NATIVE_BLEND_SRC_OVER;
+        layer.mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        layer.effect_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        if (clipped) {
+            layer.flags |= PROGPU_NATIVE_SCENE_LAYER_BOUNDS;
+            layer.bounds = map(properties.clip_rect, transform);
+        }
+        if (clipped && properties.clip_kind == PROGPU_NATIVE_GROUP_CLIP_ROUNDED_RECTANGLE &&
+            (properties.clip_radius_x > 0.0F || properties.clip_radius_y > 0.0F)) {
+            progpu_native_scene_layer_mask mask{};
+            mask.struct_size = sizeof(mask);
+            mask.kind = PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE;
+            mask.bounds = properties.clip_rect;
+            mask.transform = transform;
+            for (int corner = 0; corner < 4; ++corner) {
+                mask.corner_radii_x[corner] = properties.clip_radius_x;
+                mask.corner_radii_y[corner] = properties.clip_radius_y;
+            }
+            mask.opacity = 1.0F;
+            layer.mask_resource_index =
+                out.add_resource(PROGPU_NATIVE_SCENE_RESOURCE_LAYER_MASK, &mask, sizeof(mask));
+        }
+        out.add_command(PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER, PROGPU_NATIVE_SCENE_NO_INDEX, &layer, sizeof(layer));
+    }
+    const bool transformed = !identity(transform);
+    if (transformed) {
+        progpu_native_scene_state state{};
+        state.struct_size = sizeof(state);
+        state.transform = transform;
+        state.opacity = 1.0F;
+        const std::uint32_t index = out.add_resource(PROGPU_NATIVE_SCENE_RESOURCE_STATE, &state, sizeof(state));
+        out.add_command(PROGPU_NATIVE_SCENE_COMMAND_SAVE, index, nullptr, 0U);
+    }
+    if (!value.content.empty()) {
+        copy_fragment(out, value.content, transform);
+    }
+    for (const auto child : value.children) {
+        flatten_group(out, groups, child, *groups.find(child), transform);
+    }
+    if (transformed) {
+        out.add_command(PROGPU_NATIVE_SCENE_COMMAND_RESTORE, PROGPU_NATIVE_SCENE_NO_INDEX, nullptr, 0U);
+    }
+    if (layered) {
+        out.add_command(PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER, PROGPU_NATIVE_SCENE_NO_INDEX, nullptr, 0U);
+    }
+}
+
+} // namespace flatten_detail
+
+// The scene stream of the tree. Its resources and commands are numbered in
+// drawing order; its offsets are absolute.
+inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id, std::uint64_t generation) {
+    flatten_detail::output out;
+    const progpu_native_affine_2d identity{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};
+    flatten_detail::flatten_group(out, groups, root_id, *groups.find(root_id), identity);
+    progpu_native_scene_header header{};
+    header.struct_size = sizeof(header);
+    header.magic = PROGPU_NATIVE_SCENE_STREAM_MAGIC;
+    header.stream_version = PROGPU_NATIVE_SCENE_STREAM_VERSION;
+    header.endian_marker = PROGPU_NATIVE_SCENE_STREAM_ENDIAN_MARKER;
+    header.scene_id = scene_id;
+    header.generation = generation;
+    header.command_offset = sizeof(header);
+    header.command_count = static_cast<std::uint32_t>(out.commands.size());
+    header.command_stride = sizeof(progpu_native_scene_command);
+    header.resource_offset = header.command_offset + header.command_count * header.command_stride;
+    header.resource_count = static_cast<std::uint32_t>(out.resources.size());
+    header.resource_stride = sizeof(progpu_native_scene_resource);
+    header.arena_offset = (header.resource_offset + header.resource_count * header.resource_stride + 15U) & ~15U;
+    header.arena_size = static_cast<std::uint32_t>((out.arena.size() + 15U) & ~std::size_t{15U});
+    header.total_size = header.arena_offset + header.arena_size;
+    std::vector<std::byte> bytes(header.total_size);
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    std::uint64_t command_id = 0U;
+    for (std::size_t index = 0U; index < out.commands.size(); ++index) {
+        auto command = out.commands[index];
+        command.command_id = ++command_id;
+        if (command.payload_size != 0U) {
+            command.payload_offset += header.arena_offset;
+        }
+        std::memcpy(bytes.data() + header.command_offset + index * sizeof(command), &command, sizeof(command));
+    }
+    std::uint64_t resource_id = 0U;
+    for (std::size_t index = 0U; index < out.resources.size(); ++index) {
+        auto resource = out.resources[index];
+        resource.resource_id = ++resource_id;
+        if (resource.payload_size != 0U) resource.payload_offset += header.arena_offset;
+        if (resource.auxiliary_size != 0U) resource.auxiliary_offset += header.arena_offset;
+        std::memcpy(bytes.data() + header.resource_offset + index * sizeof(resource), &resource, sizeof(resource));
+    }
+    if (!out.arena.empty()) {
+        std::memcpy(bytes.data() + header.arena_offset, out.arena.data(), out.arena.size());
+    }
+    return bytes;
+}
 
 // Writes a delta: the records in order, their payloads and fragments in the
 // arena. For tests and C++ hosts; the Rust writer is #472.

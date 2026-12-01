@@ -7,6 +7,7 @@
 #include "progpu_native_direct2d_layer_clear_fixture.hpp"
 #include "progpu_native_direct2d_aa_clear_fixture.hpp"
 #include "progpu_native_scene_builder.hpp"
+#include "progpu_native_group_tree.hpp"
 #include "progpu_native_mil_visual_clip_fixture.hpp"
 #include "progpu_native_mil_image_brush_fixture.hpp"
 #include "progpu_native_mil_path_join_fixture.hpp"
@@ -1198,6 +1199,160 @@ void verify_scene_stream_submit(const gpu_context& gpu)
     wgpuTextureRelease(reference_texture);
     progpu_native_engine_destroy(engine);
     progpu_native_engine_destroy(reference_engine);
+}
+
+// Retained groups, flattened (#470 stage 1): a tree of groups draws the pixels
+// of the same scene written whole, and a frame with no delta reuses the scene.
+void verify_group_pixels(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    namespace groups = progpu::native::groups;
+    constexpr std::uint32_t extent = 64U;
+    const auto shape = [](std::uint32_t kind, float x, float y, float size) {
+        progpu_native_analytic_primitive value{};
+        value.kind = kind;
+        value.x = x;
+        value.y = y;
+        value.width = value.height = size;
+        value.corner_radius = 3.0F;
+        value.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        value.transform = semantic_scene_builder::identity_transform();
+        return value;
+    };
+    // The content of a group, in its own coordinates.
+    const auto content = [&](semantic_scene_builder& builder, std::uint32_t kind, progpu_native_color color,
+                             float size, std::uint32_t state) {
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush(color, 1.0F, brush), "group brush");
+        const auto first = shape(kind, 0.0F, 0.0F, size);
+        const auto second = shape(kind, size + 2.0F, 2.0F, size * 0.5F);
+        require(builder.draw_analytic({&first, 1U}, {&brush, 1U}, {0.0F, 0.0F, size, size}, state) &&
+                builder.draw_analytic({&second, 1U}, {&brush, 1U}, {size + 2.0F, 2.0F, size * 0.5F, size * 0.5F},
+                    state),
+            "group content");
+    };
+    const progpu_native_color red{0.9F, 0.2F, 0.1F, 1.0F};
+    const progpu_native_color green{0.1F, 0.8F, 0.3F, 1.0F};
+    const progpu_native_color blue{0.2F, 0.3F, 0.9F, 1.0F};
+    const auto translation = [](float x, float y) { return progpu_native_affine_2d{1.0F, 0.0F, 0.0F, 1.0F, x, y}; };
+
+    // The scene written whole.
+    semantic_scene_builder whole(0x9471U, 1U);
+    const auto state_of = [&](semantic_scene_builder& builder, const progpu_native_affine_2d& transform) {
+        auto state = semantic_scene_builder::identity_state();
+        state.transform = transform;
+        std::uint32_t index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_state(state, index), "group reference state");
+        return index;
+    };
+    require(whole.save(state_of(whole, translation(10.0F, 5.0F))), "reference save 1");
+    content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+    progpu_native_scene_layer faded{};
+    faded.struct_size = sizeof(faded);
+    faded.opacity = 0.5F;
+    faded.blend_mode = PROGPU_NATIVE_BLEND_SRC_OVER;
+    faded.mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    faded.effect_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    require(whole.push_layer(faded), "reference layer 2");
+    require(whole.save(state_of(whole, translation(14.0F, 25.0F))), "reference save 2");
+    content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+    require(whole.restore() && whole.pop_layer() && whole.restore(), "reference end 1");
+    auto clipped = faded;
+    clipped.opacity = 1.0F;
+    clipped.flags = PROGPU_NATIVE_SCENE_LAYER_BOUNDS;
+    clipped.bounds = {30.0F, 30.0F, 20.0F, 20.0F};
+    require(whole.push_layer(clipped), "reference layer 3");
+    require(whole.save(state_of(whole, translation(30.0F, 30.0F))), "reference save 3");
+    content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, blue, 24.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+    require(whole.restore() && whole.pop_layer(), "reference end 3");
+    std::vector<std::byte> whole_stream;
+    require(whole.build(whole_stream), "reference scene");
+
+    // The same as groups.
+    const auto fragment = [&](std::uint32_t kind, progpu_native_color color, float size) {
+        semantic_scene_builder builder(0x9472U, 1U);
+        content(builder, kind, color, size, PROGPU_NATIVE_SCENE_NO_INDEX);
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "group fragment");
+        return bytes;
+    };
+    auto properties = groups::default_properties();
+    groups::delta_writer delta;
+    properties.transform = translation(10.0F, 5.0F);
+    delta.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+    properties.transform = translation(4.0F, 20.0F);
+    properties.opacity = 0.5F;
+    delta.add(2U, 1U, PROGPU_NATIVE_GROUP_APPEND, properties);
+    properties = groups::default_properties();
+    properties.transform = translation(30.0F, 30.0F);
+    properties.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
+    properties.clip_rect = {0.0F, 0.0F, 20.0F, 20.0F};
+    delta.add(3U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+    delta.content(1U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F));
+    delta.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
+    delta.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, blue, 24.0F));
+    const auto first_delta = delta.build(0x9473U, 1U);
+
+    WGPUTextureDescriptor descriptor{};
+    descriptor.label = "ProGPU group target";
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {extent, extent, 1U};
+    descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    descriptor.mipLevelCount = 1U;
+    descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    require(texture != nullptr && view != nullptr, "group target");
+    progpu_native_scene_frame frame{};
+    frame.struct_size = sizeof(frame);
+    frame.width = frame.height = extent;
+    frame.dpi_scale = 1.0F;
+    frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+    frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+    progpu_native_scene_frame_metrics metrics{};
+    metrics.struct_size = sizeof(metrics);
+
+    progpu_native_engine* reference_engine = create_engine(gpu);
+    require(progpu_native_engine_submit_scene_stream(reference_engine, &frame, whole_stream.data(),
+                whole_stream.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "the whole scene did not render");
+    const auto expected = read_target(gpu, texture, extent);
+    progpu_native_engine_destroy(reference_engine);
+
+    progpu_native_engine* engine = create_engine(gpu);
+    progpu_native_scene_metrics scene_metrics{};
+    scene_metrics.struct_size = sizeof(scene_metrics);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, first_delta.data(), first_delta.size(),
+                &scene_metrics, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "the groups did not render");
+    require(read_target(gpu, texture, extent) == expected, "the groups drew other pixels than the whole scene");
+    progpu_native_group_info info{};
+    info.struct_size = sizeof(info);
+    require(progpu_native_engine_get_group(engine, 0x9473U, 2U, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            info.parent_id == 1U && info.properties.opacity == 0.5F && info.content_size != 0U,
+        "the group tree was not kept");
+
+    // A frame with no delta: the same scene, taken as a snapshot.
+    const auto empty_delta = groups::delta_writer{}.build(0x9473U, 2U);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, empty_delta.data(), empty_delta.size(),
+                &scene_metrics, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            (scene_metrics.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U &&
+            read_target(gpu, texture, extent) == expected,
+        "a frame with no delta was not a snapshot of the scene");
+
+    // A refused delta leaves the tree and the picture as they were.
+    groups::delta_writer refused;
+    refused.remove(42U);
+    const auto refused_delta = refused.build(0x9473U, 3U);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, refused_delta.data(), refused_delta.size(),
+                nullptr, &metrics) != PROGPU_NATIVE_STATUS_SUCCESS &&
+            progpu_native_engine_get_group(engine, 0x9473U, 3U, &info) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "a refused delta changed the tree");
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    progpu_native_engine_destroy(engine);
 }
 
 void verify_incremental_picture_backing(const gpu_context& gpu, progpu_native_engine* engine)
@@ -2476,6 +2631,7 @@ int main(int argc, char** argv)
     // pipelines alive across fixtures too: recreating them per image repeats
     // expensive cold D3D12 shader compilation, not rendering validation.
     verify_scene_stream_submit(gpu);
+    verify_group_pixels(gpu);
     progpu_native_engine* engine = create_engine(gpu);
     if (clear_software || (argc == 2 && std::strcmp(argv[1], "--target-clear-only") == 0)) {
         // Diagnostic entry only. The default corpus still executes every

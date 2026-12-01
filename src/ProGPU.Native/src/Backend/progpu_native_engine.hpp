@@ -119,6 +119,8 @@ struct progpu_native_engine {
     progpu::native::webgpu::dispatch webgpu_dispatch{};
     // The trees of retained groups, one per scene id (docs/native/retained-groups.md).
     std::unordered_map<std::uint64_t, progpu::native::groups::tree> group_trees;
+    // The scene stream of each tree as last flattened (stage 1 of #470).
+    std::unordered_map<std::uint64_t, std::vector<std::byte>> group_streams;
     WGPUInstance instance = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
