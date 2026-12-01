@@ -974,6 +974,40 @@ struct progpu_native_engine {
     std::unique_ptr<progpu_native_engine> semantic_picture_child_engine;
     std::vector<semantic_external_image_binding>
         semantic_external_image_bindings;
+    // The textures of the images a stream carries, by their content. A host that
+    // copies its bitmaps into every frame's stream, and draws one bitmap many
+    // times, gets one texture for each distinct image: it is made and written
+    // once and kept while frames use it. An image page holds views of these
+    // textures; the textures go when no page and no frame of the last few uses
+    // them (wgpu frees a texture with its last view).
+    struct semantic_image_texture_key {
+        std::uint64_t content_hash = 0U;
+        std::uint64_t upload_bytes = 0U;
+        std::uint32_t width = 0U;
+        std::uint32_t height = 0U;
+        std::uint32_t row_bytes = 0U;
+        std::uint32_t format = 0U;
+        bool operator==(const semantic_image_texture_key&) const = default;
+    };
+    struct semantic_image_texture_key_hash {
+        std::size_t operator()(const semantic_image_texture_key& key) const noexcept {
+            return static_cast<std::size_t>(key.content_hash ^ (key.upload_bytes * 0x9E3779B97F4A7C15ULL) ^
+                (static_cast<std::uint64_t>(key.width) << 32U) ^ key.height ^
+                (static_cast<std::uint64_t>(key.format) << 48U));
+        }
+    };
+    struct semantic_image_texture {
+        WGPUTexture texture = nullptr;
+        WGPUTextureView view = nullptr;
+        std::uint64_t last_frame = 0U;
+    };
+    std::unordered_map<semantic_image_texture_key, semantic_image_texture,
+        semantic_image_texture_key_hash> semantic_image_textures;
+    // Counts the frames a host renders (render_scene and submit_scene_stream calls),
+    // for the age of the image textures.
+    std::uint64_t semantic_image_frame = 0U;
+    // The frames an image texture no frame used is kept for.
+    static constexpr std::uint64_t semantic_image_texture_frames = 2U;
     WGPUShaderModule semantic_3d_shader = nullptr;
     WGPURenderPipeline semantic_line_3d_pipeline = nullptr;
     WGPURenderPipeline semantic_mesh_3d_pipeline = nullptr;
@@ -2227,6 +2261,31 @@ struct progpu_native_engine {
         page.cache_valid = false;
     }
 
+    // Releases the engine's references to the image textures; the views pages
+    // still hold keep a texture until they are released.
+    void release_semantic_image_textures() noexcept {
+        for (auto& [key, value] : semantic_image_textures) {
+            if (value.view != nullptr) wgpuTextureViewRelease(value.view);
+            if (value.texture != nullptr) wgpuTextureRelease(value.texture);
+        }
+        semantic_image_textures.clear();
+    }
+
+    // A new frame: the image textures no frame used for a while are released.
+    void begin_semantic_image_frame() noexcept {
+        ++semantic_image_frame;
+        if (semantic_image_textures.empty()) return;
+        for (auto entry = semantic_image_textures.begin(); entry != semantic_image_textures.end();) {
+            if (entry->second.last_frame + semantic_image_texture_frames < semantic_image_frame) {
+                if (entry->second.view != nullptr) wgpuTextureViewRelease(entry->second.view);
+                if (entry->second.texture != nullptr) wgpuTextureRelease(entry->second.texture);
+                entry = semantic_image_textures.erase(entry);
+            } else {
+                ++entry;
+            }
+        }
+    }
+
     void release_semantic_external_image_bindings() noexcept {
         for (auto& binding : semantic_external_image_bindings) {
             if (binding.view != nullptr) {
@@ -2443,6 +2502,7 @@ struct progpu_native_engine {
         release_compiled_scene();
         release_semantic_layer_resources();
         semantic_picture_mask_cache.clear();
+        release_semantic_image_textures();
         release_semantic_external_image_bindings();
         release_semantic_3d_resources();
         release_semantic_hit_test_resources();

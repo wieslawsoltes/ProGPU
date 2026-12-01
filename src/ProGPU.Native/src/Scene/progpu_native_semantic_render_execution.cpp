@@ -3811,12 +3811,61 @@ progpu_native_status render_scene(
                     draw.view = external_binding->view;
                     progpu::native::webgpu::texture_view_add_ref(draw.view);
                 } else {
-                    draw.texture = wgpuDeviceCreateTexture(
-                        engine->device,
-                        &texture_descriptor);
-                }
-                if (!external_image && !picture_image && draw.texture != nullptr) {
-                    draw.view = wgpuTextureCreateView(draw.texture, nullptr);
+                    // The texture of the image's content: made and written by the
+                    // first draw of these pixels, shared by every later one.
+                    const std::uint32_t bytes_per_pixel =
+                        (resource.flags & PROGPU_NATIVE_SCENE_IMAGE_R8) != 0U ? 1U : 4U;
+                    const std::uint64_t upload_bytes =
+                        static_cast<std::uint64_t>(image.row_bytes) *
+                            (image.image_height - 1U) +
+                        static_cast<std::uint64_t>(image.image_width) * bytes_per_pixel;
+                    const progpu_native_engine::semantic_image_texture_key key{
+                        scene_stream_hash(bytes + resource.payload_offset,
+                            static_cast<std::size_t>(upload_bytes)),
+                        upload_bytes, image.image_width, image.image_height, image.row_bytes,
+                        static_cast<std::uint32_t>(texture_descriptor.format)};
+                    auto found = engine->semantic_image_textures.find(key);
+                    if (found == engine->semantic_image_textures.end()) {
+                        progpu_native_engine::semantic_image_texture made{};
+                        made.texture = wgpuDeviceCreateTexture(
+                            engine->device,
+                            &texture_descriptor);
+                        made.view = made.texture == nullptr
+                            ? nullptr
+                            : wgpuTextureCreateView(made.texture, nullptr);
+                        if (made.view != nullptr) {
+                            progpu::native::webgpu::image_copy_texture destination{};
+                            destination.texture = made.texture;
+                            destination.aspect = WGPUTextureAspect_All;
+                            progpu::native::webgpu::texture_data_layout layout{};
+                            layout.bytesPerRow = image.row_bytes;
+                            layout.rowsPerImage = image.image_height;
+                            const WGPUExtent3D extent{
+                                image.image_width, image.image_height, 1U};
+                            wgpuQueueWriteTexture(
+                                engine->queue,
+                                &destination,
+                                bytes + resource.payload_offset,
+                                static_cast<std::size_t>(upload_bytes),
+                                &layout,
+                                &extent);
+                            semantic_image_texture_upload_bytes += upload_bytes;
+                            try {
+                                found = engine->semantic_image_textures.emplace(key, made).first;
+                            } catch (...) {
+                                wgpuTextureViewRelease(made.view);
+                                wgpuTextureRelease(made.texture);
+                                throw;
+                            }
+                        } else if (made.texture != nullptr) {
+                            wgpuTextureRelease(made.texture);
+                        }
+                    }
+                    if (found != engine->semantic_image_textures.end()) {
+                        found->second.last_frame = engine->semantic_image_frame;
+                        draw.view = found->second.view;
+                        progpu::native::webgpu::texture_view_add_ref(draw.view);
+                    }
                 }
                 const WGPUSampler image_sampler =
                     semantic::resolve_semantic_image_sampler(
@@ -3891,8 +3940,7 @@ progpu_native_status render_scene(
                 }
                 compiled_draws.push_back(draw);
                 auto& retained_draw = compiled_draws.back();
-                if ((!external_image && !picture_image && retained_draw.texture == nullptr) ||
-                    retained_draw.view == nullptr ||
+                if (retained_draw.view == nullptr ||
                     retained_draw.texture_bind_group == nullptr ||
                     (image_options.has_color_matrix &&
                         retained_draw.color_matrix_bind_group == nullptr) ||
@@ -3908,30 +3956,6 @@ progpu_native_status render_scene(
                 }
                 if (picture_image)
                     picture_views.emplace(command.resource_index, retained_draw.view);
-                if (!external_image && !picture_image) {
-                    progpu::native::webgpu::image_copy_texture destination{};
-                    destination.texture = retained_draw.texture;
-                    destination.aspect = WGPUTextureAspect_All;
-                    progpu::native::webgpu::texture_data_layout layout{};
-                    layout.bytesPerRow = image.row_bytes;
-                    layout.rowsPerImage = image.image_height;
-                    const std::uint32_t bytes_per_pixel =
-                        (resource.flags & PROGPU_NATIVE_SCENE_IMAGE_R8) != 0U ? 1U : 4U;
-                    const std::uint64_t upload_bytes =
-                        static_cast<std::uint64_t>(image.row_bytes) *
-                            (image.image_height - 1U) +
-                        static_cast<std::uint64_t>(image.image_width) * bytes_per_pixel;
-                    const WGPUExtent3D extent{
-                        image.image_width, image.image_height, 1U};
-                    wgpuQueueWriteTexture(
-                        engine->queue,
-                        &destination,
-                        bytes + resource.payload_offset,
-                        static_cast<std::size_t>(upload_bytes),
-                        &layout,
-                        &extent);
-                    semantic_image_texture_upload_bytes += upload_bytes;
-                }
                 semantic_image_color_uniform_upload_bytes +=
                     image_options.has_color_matrix
                     ? sizeof(progpu::native::gpu_mask_sampling_uniforms)

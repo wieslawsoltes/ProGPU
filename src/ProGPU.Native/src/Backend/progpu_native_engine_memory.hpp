@@ -157,6 +157,7 @@ inline void collect_engine_memory(
     for (const auto& picture : engine.semantic_picture_mask_cache)
         if (picture) inventory.texture(picture->texture);
     for (const auto& draw : engine.compiled->image_cache.draws) collect_memory(inventory, draw);
+    for (const auto& [key, image] : engine.semantic_image_textures) inventory.texture(image.texture);
     for (const auto& slot : engine.semantic_layer_slots) collect_memory(inventory, slot);
     collect_memory(inventory, engine.semantic_root_slot);
     collect_memory(inventory, engine.semantic_advanced_source_slot);
@@ -360,6 +361,11 @@ inline progpu_native_memory_census collect_census(progpu_native_engine& engine) 
         for (const auto buffer : inventory.buffers()) census.buffer(PROGPU_NATIVE_MEMORY_GPU_SCENE, buffer);
         for (const auto texture : inventory.textures()) census.texture(PROGPU_NATIVE_MEMORY_GPU_SCENE, texture);
     }
+    // The textures of the images the streams carry, shared by the image pages.
+    for (const auto& [key, image] : engine.semantic_image_textures) {
+        census.texture(PROGPU_NATIVE_MEMORY_GPU_SCENE, image.texture);
+    }
+    census.cpu(PROGPU_NATIVE_MEMORY_CPU_SCENE, hash_bytes(engine.semantic_image_textures), 0U);
     census.cpu(PROGPU_NATIVE_MEMORY_CPU_SCENE,
         compiled_scene_cpu_bytes(engine.compiled_root) + compiled_scene_mirror_bytes(engine.compiled_root) +
         vector_bytes(engine.semantic_scene_snapshot));

@@ -10,7 +10,7 @@
 // opacity layer. Every card scrolls, its numbers, bars and sparkline change and
 // its colors drift, so nearly every value of the stream changes on every frame.
 //
-//   progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [cards N]
+//   progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [cards N]
 //       medians over the frames of each stage of a frame, wall clock and the
 //       instructions and cycles of the thread (where the platform counts them):
 //       - write: the stream written by the scene builder;
@@ -32,6 +32,7 @@
 // - `capture` asks the engine for the times of its stages
 //   (PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES), which also makes it look for
 //   moved bytes in its uploads;
+// - `images` gives every image new pixels on every frame;
 // - `cards N` sets the number of cards (204 by default, about 8,000 draws).
 #include "progpu_native.h"
 #include "progpu_native_scene_builder.hpp"
@@ -641,7 +642,12 @@ int main(int argc, char** argv) {
     std::uint64_t generation = 0U;
     semantic_scene_builder builder(scene_id, 1U);
     std::vector<std::byte> stream;
+    bool new_images = false;
     const auto write = [&](int f, bool animate) {
+        if (new_images) {
+            // Every image gets new pixels on every frame.
+            for (auto& pixels : avatars) pixels[0] = static_cast<std::byte>(f & 255);
+        }
         need(builder.reset(scene_id, ++generation), "reset");
         card_writer(builder, avatars, f, animate).scene(cards);
         need(builder.build(stream), "build");
@@ -688,6 +694,7 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[arg], "static") == 0) still = true;
         if (std::strcmp(argv[arg], "submit") == 0) one_call = true;
         if (std::strcmp(argv[arg], "capture") == 0) frame.flags |= PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+        if (std::strcmp(argv[arg], "images") == 0) new_images = true;
     }
     constexpr int warm_up = 10;
     stage write_stage, update_stage, render_stage, wait_stage;
@@ -736,6 +743,10 @@ int main(int argc, char** argv) {
     if (progpu_native_engine_get_memory_census(g.engine, &census) == PROGPU_NATIVE_STATUS_SUCCESS) {
         for (std::uint32_t owner = 0U; owner < census.owner_count && owner < PROGPU_NATIVE_MEMORY_OWNER_COUNT; ++owner) {
             memory += static_cast<double>(census.bytes[owner]);
+            if (std::getenv("FRAME_BENCHMARK_CENSUS") != nullptr && census.bytes[owner] != 0U) {
+                std::printf("owner %u: %.2f MB, %llu objects\n", owner, static_cast<double>(census.bytes[owner]) / 1048576.0,
+                    static_cast<unsigned long long>(census.objects[owner]));
+            }
         }
     }
     std::printf("| Stage | ms | Instructions, M | Cycles, M |\n| --- | ---: | ---: | ---: |\n");
