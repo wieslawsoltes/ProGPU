@@ -1520,6 +1520,70 @@ struct progpu_native_engine {
         semantic_root_copy_vertex = 0U;
     }
 
+    // Releases what the compiled scene that `compiled` points at owns: its spans with
+    // their command lists and kept bundles, its family pages, and the GPU data of its
+    // families with the bind groups that name it. The structure can then compile again.
+    void release_compiled_scene() noexcept {
+        release_semantic_render_bundle();
+        compiled->span_bundles.clear();
+        release_semantic_image_page();
+        compiled->picture_cache.clear();
+        release_semantic_analytic_page();
+        release_semantic_3d_page();
+        const auto release_buffer = [](WGPUBuffer& buffer) noexcept {
+            if (buffer != nullptr) {
+                wgpuBufferDestroy(buffer);
+                wgpuBufferRelease(buffer);
+                buffer = nullptr;
+            }
+        };
+        const auto release_bind_group = [](WGPUBindGroup& group) noexcept {
+            if (group != nullptr) {
+                wgpuBindGroupRelease(group);
+                group = nullptr;
+            }
+        };
+        auto& scene = *compiled;
+        release_bind_group(scene.analytic_uniform_bind_group);
+        release_bind_group(scene.text_uniform_bind_group);
+        release_buffer(scene.analytic_brush_buffer);
+        release_buffer(scene.analytic_gradient_buffer);
+        release_buffer(scene.text_style_buffer);
+        release_buffer(scene.text_vertex_buffer);
+        release_buffer(scene.vertex_buffer);
+        release_buffer(scene.index_buffer);
+        release_buffer(scene.path_vertex_buffer);
+        release_buffer(scene.path_index_buffer);
+        scene.analytic_brush_buffer_size = 0U;
+        scene.analytic_gradient_buffer_size = 0U;
+        scene.analytic_material_owner_hash = 0U;
+        scene.text_style_buffer_size = 0U;
+        scene.text_style_owner_hash = 0U;
+        scene.text_vertex_buffer_size = 0U;
+        scene.vertex_buffer_size = 0U;
+        scene.index_buffer_size = 0U;
+        scene.path_vertex_buffer_size = 0U;
+        scene.path_index_buffer_size = 0U;
+        scene.text_vertex_mirror.invalidate();
+        scene.path_vertex_mirror.invalidate();
+        scene.path_index_mirror.invalidate();
+        scene.geometry_cache_valid = false;
+        scene.geometry_gpu_cache_valid = false;
+        scene.path_cache_valid = false;
+        scene.path_gpu_cache_valid = false;
+        scene.glyph_cache_valid = false;
+        scene.glyph_gpu_cache_valid = false;
+    }
+
+    // The same for a compiled scene the engine does not point at, such as a retained
+    // group's.
+    void release_compiled_scene(semantic_compiled_scene& scene) noexcept {
+        auto* const current = compiled;
+        compiled = &scene;
+        release_compiled_scene();
+        compiled = current;
+    }
+
     void release_semantic_layer_resources() noexcept {
         release_glyph_paint_uniform_bindings();
         if (semantic_layer_vertex_buffer != nullptr) {
@@ -1933,14 +1997,10 @@ struct progpu_native_engine {
             }
             retained_raster_resources.clear();
         }
-        release_semantic_render_bundle();
-        compiled->span_bundles.clear();
+        release_compiled_scene();
         release_semantic_layer_resources();
-        release_semantic_image_page();
-        compiled->picture_cache.clear();
         semantic_picture_mask_cache.clear();
         release_semantic_external_image_bindings();
-        release_semantic_analytic_page();
         release_semantic_3d_resources();
         release_semantic_hit_test_resources();
         release_effect_resources();
@@ -2190,10 +2250,6 @@ struct progpu_native_engine {
         if (image_shader != nullptr) {
             wgpuShaderModuleRelease(image_shader);
         }
-        if (compiled->text_vertex_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->text_vertex_buffer);
-            wgpuBufferRelease(compiled->text_vertex_buffer);
-        }
         if (text_atlas_bind_group != nullptr) {
             wgpuBindGroupRelease(text_atlas_bind_group);
         }
@@ -2213,13 +2269,6 @@ struct progpu_native_engine {
         }
         if (glyph_atlas_sampler != nullptr) {
             wgpuSamplerRelease(glyph_atlas_sampler);
-        }
-        if (compiled->text_uniform_bind_group != nullptr) {
-            wgpuBindGroupRelease(compiled->text_uniform_bind_group);
-        }
-        if (compiled->text_style_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->text_style_buffer);
-            wgpuBufferRelease(compiled->text_style_buffer);
         }
         if (text_uniform_layout != nullptr) {
             wgpuBindGroupLayoutRelease(text_uniform_layout);
@@ -2327,27 +2376,8 @@ struct progpu_native_engine {
         if (path_signed_winding_coverage_shader != nullptr) {
             wgpuShaderModuleRelease(path_signed_winding_coverage_shader);
         }
-        if (compiled->index_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->index_buffer);
-            wgpuBufferRelease(compiled->index_buffer);
-        }
-        if (compiled->vertex_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->vertex_buffer);
-            wgpuBufferRelease(compiled->vertex_buffer);
-        }
-        if (compiled->path_index_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->path_index_buffer);
-            wgpuBufferRelease(compiled->path_index_buffer);
-        }
-        if (compiled->path_vertex_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->path_vertex_buffer);
-            wgpuBufferRelease(compiled->path_vertex_buffer);
-        }
         if (uniform_bind_group != nullptr) {
             wgpuBindGroupRelease(uniform_bind_group);
-        }
-        if (compiled->analytic_uniform_bind_group != nullptr) {
-            wgpuBindGroupRelease(compiled->analytic_uniform_bind_group);
         }
         if (analytic_atlas_bind_group != nullptr) {
             wgpuBindGroupRelease(analytic_atlas_bind_group);
@@ -2361,14 +2391,6 @@ struct progpu_native_engine {
         }
         if (analytic_sentinel_sampler != nullptr) {
             wgpuSamplerRelease(analytic_sentinel_sampler);
-        }
-        if (compiled->analytic_gradient_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->analytic_gradient_buffer);
-            wgpuBufferRelease(compiled->analytic_gradient_buffer);
-        }
-        if (compiled->analytic_brush_buffer != nullptr) {
-            wgpuBufferDestroy(compiled->analytic_brush_buffer);
-            wgpuBufferRelease(compiled->analytic_brush_buffer);
         }
         if (analytic_uniform_buffer != nullptr) {
             wgpuBufferDestroy(analytic_uniform_buffer);
