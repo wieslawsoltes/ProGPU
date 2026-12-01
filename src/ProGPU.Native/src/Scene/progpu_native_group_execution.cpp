@@ -160,10 +160,33 @@ progpu_native_status compile_group(
     group.height = frame.height;
     group.dpi_scale = frame.dpi_scale;
     group.compile_serial = ++engine->group_compile_serial;
+    group.uses_glyph_atlas = !group.scene.glyph_instances.empty();
+    group.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
+    group.text_atlas_bind_group = engine->text_atlas_bind_group;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 namespace {
+
+// Whether a group's glyph instances or commands name an atlas the engine no
+// longer has: tiles of an earlier epoch of the atlas cache (cleared when full, at
+// another scale, or by a direct glyph frame), or an atlas texture since replaced
+// (grown, or its color atlas made again). Such a group is compiled again.
+bool glyph_atlas_changed(const progpu_native_engine& engine, const semantic_group_compiled& group) noexcept {
+    return group.uses_glyph_atlas && (group.glyph_atlas_epoch != engine.glyph_atlas_cache.epoch() ||
+        group.text_atlas_bind_group != engine.text_atlas_bind_group);
+}
+
+// Abandons the open scene encoder, with the raster work it holds for the atlas:
+// the tiles that work was to write are forgotten.
+void discard_scene_encoder(progpu_native_engine& engine) noexcept {
+    if (engine.semantic_encoder != nullptr) {
+        wgpuCommandEncoderRelease(engine.semantic_encoder);
+        engine.semantic_encoder = nullptr;
+    }
+    engine.glyph_atlas_cache.clear();
+    engine.glyph_raster_cache_valid = false;
+}
 
 bool same_transform(const progpu_native_affine_2d& a, const progpu_native_affine_2d& b) noexcept {
     return a.m11 == b.m11 && a.m12 == b.m12 && a.m21 == b.m21 && a.m22 == b.m22 && a.m31 == b.m31 &&
@@ -775,8 +798,17 @@ progpu_native_status render_group_tree(
         // What the compiles of this frame wrote and read.
         progpu_native_scene_frame_metrics uploads{};
         if (!compiled.current || compiled.width != frame.width || compiled.height != frame.height ||
-            compiled.dpi_scale != frame.dpi_scale) {
+            compiled.dpi_scale != frame.dpi_scale ||
+            (compiled.uses_glyph_atlas && (compiled.glyph_atlas_epoch != engine->glyph_atlas_cache.epoch() ||
+                compiled.text_atlas_bind_group != engine->text_atlas_bind_group))) {
+          // A compile that starts a new epoch of the glyph atlas (it was full) or
+          // replaces its texture leaves the glyph groups compiled before it in the
+          // frame naming the old one: a second walk compiles them again, and their
+          // glyphs are placed anew. Glyphs that do not fit the atlas together even
+          // then send the tree to the flattened path.
+          for (std::uint32_t walk = 0U;; ++walk) {
             compiled.current = false;
+            compiled.groups_reused = 0U;
             compiled.order.clear();
             compiled.order_serials.clear();
             compiled.order.reserve(compiled.groups.size());
@@ -803,16 +835,13 @@ progpu_native_status render_group_tree(
                         : transform;
                     if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
                         record.width != frame.width || record.height != frame.height ||
-                        record.dpi_scale != frame.dpi_scale) {
+                        record.dpi_scale != frame.dpi_scale || glyph_atlas_changed(*engine, record)) {
                         progpu_native_scene_frame_metrics compile_metrics{};
                         compile_metrics.struct_size = sizeof(compile_metrics);
                         const auto status = compile_group(engine, frame, scene_id, generation, value, composed,
                             record.late, transform.m31, transform.m32, record, &compile_metrics);
                         if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                            if (engine->semantic_encoder != nullptr) {
-                                wgpuCommandEncoderRelease(engine->semantic_encoder);
-                                engine->semantic_encoder = nullptr;
-                            }
+                            discard_scene_encoder(*engine);
                             compiled.order.clear();
                             compiled.order_serials.clear();
                             compiled.page.valid = false;
@@ -849,6 +878,32 @@ progpu_native_status render_group_tree(
                     pending.push_back({*child, transform});
                 }
             }
+            bool uses_glyph_atlas = false;
+            bool atlas_changed = false;
+            for (const auto* group : compiled.order) {
+                uses_glyph_atlas = uses_glyph_atlas || group->uses_glyph_atlas;
+                atlas_changed = atlas_changed || glyph_atlas_changed(*engine, *group);
+            }
+            compiled.uses_glyph_atlas = uses_glyph_atlas;
+            compiled.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
+            compiled.text_atlas_bind_group = engine->text_atlas_bind_group;
+            if (!atlas_changed) {
+                break;
+            }
+            if (walk != 0U) {
+                // The glyphs of the tree do not fit the atlas together.
+                discard_scene_encoder(*engine);
+                for (auto& entry : compiled.groups) {
+                    engine->release_compiled_scene(entry.second.scene);
+                    entry.second.content_hash = 0U;
+                }
+                progpu_native_engine::release_group_root_pass(compiled);
+                compiled.order.clear();
+                compiled.order_serials.clear();
+                compiled.alone = false;
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+          }
             // The shared page takes what this walk compiled and moved.
             const auto page_bytes = upload_bytes(uploads);
             if (update_group_page(*engine, compiled, uploads)) {

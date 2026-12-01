@@ -1597,6 +1597,123 @@ void verify_group_pixels(const gpu_context& gpu)
         progpu_native_engine_destroy(flattened);
     }
 
+    // Groups that draw glyph runs (#470): compiled on their own, with the pixels of
+    // the same tree on the flattened path, through a move, a changed run and a
+    // frame with no delta. Then glyphs large enough that a few fill the atlas at
+    // its largest size: a group whose new glyphs find it full starts a new epoch
+    // of the atlas, and the groups compiled before it are compiled again with
+    // their glyphs placed anew. The atlas also grows on the way, while the
+    // raster work of the groups compiled before in the frame is not submitted.
+    {
+        constexpr std::uint64_t scene = 0x947AU;
+        // A notched glyph outline of eight units, rasterized at `scale` and drawn
+        // eight pixels wide, after a background rectangle.
+        const auto glyph_fragment = [&](progpu_native_color color, float scale, std::uint32_t count, bool styled) {
+            semantic_scene_builder builder(0x947BU, 1U);
+            std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_solid_brush({0.3F, 0.3F, 0.3F, 1.0F}, 1.0F, brush), "glyph group brush");
+            const auto back = shape(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, 0.0F, 0.0F, 10.0F);
+            require(builder.draw_analytic({&back, 1U}, {&brush, 1U}, {0.0F, 0.0F, 10.0F, 10.0F}),
+                "glyph group background");
+            const std::array segments{
+                progpu_native_path_segment{{0.0F, 0.0F}, {8.0F, 0.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{8.0F, 0.0F}, {8.0F, 8.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{8.0F, 8.0F}, {3.0F, 5.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{3.0F, 5.0F}, {0.0F, 8.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{0.0F, 8.0F}, {0.0F, 0.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U}};
+            const progpu_native_scene_glyph_outline outline{0U, static_cast<std::uint32_t>(segments.size()), 0.0F, 0.0F,
+                8.0F, 8.0F, scale, 0.0F};
+            std::uint32_t glyph_resource = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_glyph_outlines({&outline, 1U}, segments, glyph_resource), "glyph group outlines");
+            std::uint32_t style = PROGPU_NATIVE_SCENE_NO_INDEX;
+            if (styled) {
+                progpu_native_scene_text_style value{};
+                value.color = color;
+                require(builder.add_text_style(value, style), "glyph group style");
+            }
+            std::vector<progpu_native_positioned_glyph> glyphs;
+            for (std::uint32_t index = 0U; index < count; ++index) {
+                glyphs.push_back({0U, 0U, {1.0F + static_cast<float>(index) * 9.0F, 9.0F}, {1.0F, 0.0F},
+                    {0.0F, 1.0F}, color, 1.0F / scale, 0.0F, 0.0F, 0.0F});
+            }
+            require(builder.draw_glyph_run(glyph_resource, glyphs,
+                        {1.0F, 1.0F, static_cast<float>(count) * 9.0F, 8.0F}, PROGPU_NATIVE_SCENE_NO_INDEX, style),
+                "glyph group run");
+            std::vector<std::byte> bytes;
+            require(builder.build(bytes), "glyph group fragment");
+            return bytes;
+        };
+        progpu_native_engine* flattened = create_engine(gpu);
+        progpu_native_engine* glyph_engine = create_engine(gpu);
+        progpu_native_scene_metrics reused{};
+        reused.struct_size = sizeof(reused);
+        const auto compare = [&](const std::vector<std::byte>& delta, const char* what) {
+            auto captured = frame;
+            captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+            require(progpu_native_engine_submit_scene_stream(flattened, &captured, delta.data(), delta.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the flattened glyph tree did not render");
+            const auto expected = read_target(gpu, texture, extent);
+            require(progpu_native_engine_submit_scene_stream(glyph_engine, &frame, delta.data(), delta.size(),
+                        &reused, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the compiled glyph groups did not render");
+            require(read_target(gpu, texture, extent) == expected, what);
+        };
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(2.0F, 3.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(5.0F, 22.0F);
+        build.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(3.0F, 14.0F);
+        build.add(3U, 2U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(30.5F, 44.0F);
+        build.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, glyph_fragment(red, 1.0F, 4U, false));
+        build.content(2U, glyph_fragment(green, 1.0F, 3U, true));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+        build.content(4U, glyph_fragment(blue, 2.0F, 2U, true));
+        compare(build.build(scene, 1U), "compiled glyph groups drew other pixels than the flattened tree");
+        // A frame with no delta compiles nothing: the groups are drawn from their
+        // compiles (the flattened path would replay its scene, a command list each).
+        compare(groups::delta_writer{}.build(scene, 2U), "compiled glyph groups with no delta drew other pixels");
+        require(metrics.command_count == 0U && metrics.draw_call_count != 0U &&
+                (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
+            "a frame of glyph groups with no delta compiled them again");
+        groups::delta_writer move;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(7.0F, 25.0F);
+        move.properties(2U, moved);
+        compare(move.build(scene, 3U), "a moved glyph group drew other pixels than the flattened tree");
+        groups::delta_writer change;
+        change.content(1U, glyph_fragment(green, 1.0F, 5U, true));
+        compare(change.build(scene, 4U), "a changed glyph group drew other pixels than the flattened tree");
+
+        // Large glyphs: each tile is about 1,290 texels wide, nine fill the atlas.
+        groups::delta_writer large;
+        large.content(1U, glyph_fragment(red, 160.0F, 1U, false));
+        large.content(4U, glyph_fragment(blue, 150.0F, 1U, true));
+        compare(large.build(scene, 5U), "large glyph groups drew other pixels than the flattened tree");
+        for (std::uint32_t turn = 0U; turn < 12U; ++turn) {
+            groups::delta_writer next;
+            next.content(4U, glyph_fragment(blue, 140.0F - static_cast<float>(turn), 1U, (turn % 2U) == 0U));
+            if ((turn % 3U) == 0U) {
+                auto placed = moved;
+                placed.transform = (turn % 2U) == 0U ? translation(5.0F, 22.0F) : translation(7.0F, 25.0F);
+                next.properties(2U, placed);
+            }
+            compare(next.build(scene, 6U + turn),
+                "glyph groups drew other pixels than the flattened tree after the atlas filled");
+        }
+        compare(groups::delta_writer{}.build(scene, 20U),
+            "glyph groups with no delta drew other pixels after the atlas filled");
+        require(metrics.command_count == 0U && (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
+            "glyph groups were compiled again on a frame with no delta");
+        progpu_native_engine_destroy(glyph_engine);
+        progpu_native_engine_destroy(flattened);
+    }
+
     // Groups added and removed for 10,000 frames (#471): the shared page is laid
     // out again every frame, and its memory, with that of the groups compiled on
     // their own, stays flat.

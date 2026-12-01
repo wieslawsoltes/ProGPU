@@ -154,8 +154,14 @@ struct glyph_atlas_key_hash {
 // outline never moves or re-rasterizes the others. The cache owns its keys.
 // It holds what was encoded for the atlas texture: whoever abandons such an
 // encoding, or replaces the texture without its content, clears the cache.
+//
+// Every clear starts a new epoch. Glyph instances compiled against the tiles of
+// one epoch (a retained group's, docs/native/retained-groups.md) are valid while
+// the epoch lasts: tiles are only added within it, never moved or overwritten.
 class glyph_atlas_cache {
 public:
+    std::uint64_t epoch() const noexcept { return epoch_; }
+
     const glyph_atlas_tile* find(const glyph_atlas_key& key) const noexcept {
         const auto entry = keyed_.find(key);
         return entry == keyed_.end() ? nullptr : &entry->second;
@@ -200,6 +206,7 @@ public:
         entries_.clear();
         keyed_.clear();
         cursor_ = {};
+        ++epoch_;
     }
 
     bool empty() const noexcept { return entries_.empty() && keyed_.empty(); }
@@ -218,6 +225,7 @@ private:
     std::unordered_multimap<std::uint64_t, entry> entries_;
     std::unordered_map<glyph_atlas_key, glyph_atlas_tile, glyph_atlas_key_hash> keyed_;
     glyph_atlas_cursor cursor_{};
+    std::uint64_t epoch_ = 1U;
 };
 
 } // namespace progpu::native

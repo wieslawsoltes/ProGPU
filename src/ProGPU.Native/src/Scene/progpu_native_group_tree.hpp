@@ -812,9 +812,12 @@ inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id
 // - Paths wait for a path atlas that keeps the placements of more than one
 //   compiled scene: the path vertices hold coordinates in the one atlas, which
 //   each compile packs again.
-// - Glyph runs wait for a glyph atlas whose tiles stay while another compiled
-//   scene fills it: a full atlas is cleared, and the instances of the groups
-//   compiled before would then sample other tiles.
+// - Glyph runs of outlines (carried or registered with the engine), styled or
+//   not. Their instances name tiles of the engine's glyph atlas, which keeps
+//   them for the epoch of its cache: a group compiled in an earlier epoch, or
+//   against an atlas texture since replaced, is compiled again before it is
+//   drawn (docs/native/retained-groups.md). Color glyphs, painted glyph runs
+//   and RGB glyph runs wait: their atlas and paint bindings are per scene.
 // - Images, strokes, layers and masks wait for their own steps.
 // A tree with any other content keeps the flattened path of stage 1.
 inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
@@ -825,6 +828,12 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
         switch (resource.kind) {
             case PROGPU_NATIVE_SCENE_RESOURCE_ANALYTIC_BATCH:
             case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
+            case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
+                break;
+            case PROGPU_NATIVE_SCENE_RESOURCE_GLYPH_RUN:
+                if ((resource.flags & PROGPU_NATIVE_SCENE_COLOR_GLYPH_BITMAPS) != 0U) {
+                    return false;
+                }
                 break;
             case PROGPU_NATIVE_SCENE_RESOURCE_STATE: {
                 const auto state = read_at<progpu_native_scene_state>(fragment, resource.payload_offset);
@@ -844,6 +853,7 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
             case PROGPU_NATIVE_SCENE_COMMAND_SAVE:
             case PROGPU_NATIVE_SCENE_COMMAND_RESTORE:
             case PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN:
                 break;
             default:
                 return false;
@@ -852,11 +862,30 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
     return true;
 }
 
+// Whether a group's content draws glyph runs.
+inline bool draws_glyphs(std::span<const std::byte> fragment) noexcept {
+    const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
+    for (std::uint32_t index = 0U; index < header.command_count; ++index) {
+        const auto command = read_at<progpu_native_scene_command>(
+            fragment, header.command_offset + static_cast<std::size_t>(index) * header.command_stride);
+        if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether a group's content can take its translation late, from a transform
 // slot read in the vertex stage (step 5 of #470): content that
 // `compiled_alone` accepts, with no clip in its states, since a clip becomes a
-// scissor in target pixels when the content is compiled.
+// scissor in target pixels when the content is compiled. Glyph runs take their
+// translation in their instances, which a move compiles again: the text vertex
+// stage reads no slot (its late transform would leave the certified glyph
+// coverage frame).
 inline bool translates_late(std::span<const std::byte> fragment) noexcept {
+    if (draws_glyphs(fragment)) {
+        return false;
+    }
     const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
     for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
         const auto resource = read_at<progpu_native_scene_resource>(

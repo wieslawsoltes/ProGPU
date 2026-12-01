@@ -946,8 +946,12 @@ progpu_native_status render_glyphs(
     const bool retain_compiled_payload =
         (frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD) != 0U;
+    // The instances of a compiled scene name tiles of the atlas epoch they were
+    // built in: another compiled scene (a retained group's) may have started a new
+    // epoch since, with the raster cache valid for its own payload.
     const bool compiled_payload_hit = retain_compiled_payload &&
         engine->compiled->glyph_cache_valid &&
+        engine->compiled->glyph_atlas_epoch == engine->glyph_atlas_cache.epoch() &&
         engine->glyph_raster_cache_valid &&
         engine->glyph_raster_generation == engine->glyph_atlas_generation &&
         engine->compiled->glyph_content_revision == frame->content_revision &&
@@ -2104,6 +2108,8 @@ progpu_native_status render_glyphs(
         }
     }
     engine->glyph_raster_generation = engine->glyph_atlas_generation;
+    engine->compiled->glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
+    engine->compiled->glyph_atlas_bind_group = engine->text_atlas_bind_group;
     engine->glyph_raster_dpi_scale = frame->dpi_scale;
     engine->glyph_raster_cache_valid = retain_compiled_payload;
     std::uint64_t payload_hash = 0U;

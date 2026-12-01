@@ -218,6 +218,10 @@ struct semantic_compiled_scene {
     std::uint64_t glyph_payload_hash = 0U;
     bool glyph_cache_valid = false;
     bool glyph_gpu_cache_valid = false;
+    // The epoch of the glyph atlas cache the instances were built in, and the
+    // atlas bind group then (compared, never bound).
+    std::uint64_t glyph_atlas_epoch = 0U;
+    WGPUBindGroup glyph_atlas_bind_group = nullptr;
     // The transform slot of a retained group compiled on its own (step 5 of #470):
     // the frame uniforms with the group's translation as their late transform,
     // which the bind group of the analytic family names in place of the frame's.
@@ -284,6 +288,13 @@ struct semantic_group_compiled {
     std::uint64_t compile_serial = 0U;
     // Its place in the shared page of its tree.
     semantic_group_placement placement;
+    // The glyph atlas its glyph instances and commands name, when it draws glyph
+    // runs: the epoch of the atlas cache whose tiles they sample and the atlas
+    // bind group its commands set. Either one changed, the group is compiled
+    // again before it is drawn.
+    bool uses_glyph_atlas = false;
+    std::uint64_t glyph_atlas_epoch = 0U;
+    WGPUBindGroup text_atlas_bind_group = nullptr;
 };
 
 // Commands of the root pass over the shared page under one scissor: words of the
@@ -365,8 +376,12 @@ struct semantic_group_tree_compiled {
     bool checked = false;
     bool alone = false;
     // Whether `order` and the compiled scenes are those of the tree as it is, for a
-    // target of this size and scale.
+    // target of this size and scale, and for the glyph atlas below when a group
+    // draws glyph runs.
     bool current = false;
+    bool uses_glyph_atlas = false;
+    std::uint64_t glyph_atlas_epoch = 0U;
+    WGPUBindGroup text_atlas_bind_group = nullptr;
     std::uint32_t width = 0U;
     std::uint32_t height = 0U;
     float dpi_scale = 0.0F;

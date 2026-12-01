@@ -556,34 +556,18 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
     return true;
 }
 
-bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster) {
-    if (!create_analytic_resources(engine) ||
-        (require_vector_raster && !create_vector_glyph_raster_resources(engine))) return false;
-    if (engine.text_pipeline != nullptr && engine.compiled->text_uniform_bind_group != nullptr &&
-        engine.text_atlas_bind_group != nullptr) return true;
-    if (engine.text_shader != nullptr || engine.text_pipeline != nullptr ||
-        engine.text_uniform_layout != nullptr || engine.text_atlas_layout != nullptr ||
-        engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
-        engine.glyph_atlas_sampler != nullptr || engine.glyph_atlas_texture != nullptr ||
-        engine.glyph_atlas_texture_view != nullptr || engine.text_atlas_bind_group != nullptr) return false;
+namespace {
 
-    progpu::native::webgpu::wgsl_source text_wgsl(
-        progpu::native::generated::text_wgsl,
-        progpu::native::generated::text_wgsl_size);
-    WGPUShaderModuleDescriptor text_shader_descriptor{};
-    text_shader_descriptor.nextInChain = text_wgsl.chain();
-    text_shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU shared Text.wgsl");
-    engine.text_shader = wgpuDeviceCreateShaderModule(
-        engine.device,
-        &text_shader_descriptor);
-    if (engine.text_shader == nullptr) {
+// The text style sentinel and the text uniform bind group of the compiled scene
+// the engine compiles into. Each compiled scene has its own (a retained group's
+// too), while the text pipeline and the atlas belong to the engine.
+bool create_compiled_text_bindings(progpu_native_engine& engine) {
+    if (engine.compiled->text_uniform_bind_group != nullptr) {
+        return true;
+    }
+    if (engine.compiled->text_style_buffer != nullptr) {
         return false;
     }
-
-    if (!create_text_pipeline(engine)) {
-        return false;
-    }
-
     WGPUBufferDescriptor style_descriptor{};
     style_descriptor.label = progpu::native::webgpu::string_view("ProGPU native text style sentinel");
     style_descriptor.usage = WGPUBufferUsage_Storage |
@@ -609,6 +593,43 @@ bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_ra
         engine.compiled->text_style_buffer_size,
         "ProGPU native text uniform bind group");
     if (engine.compiled->text_uniform_bind_group == nullptr) {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster) {
+    if (!create_analytic_resources(engine) ||
+        (require_vector_raster && !create_vector_glyph_raster_resources(engine))) return false;
+    if (engine.text_pipeline != nullptr && engine.text_atlas_bind_group != nullptr) {
+        return create_compiled_text_bindings(engine);
+    }
+    if (engine.text_shader != nullptr || engine.text_pipeline != nullptr ||
+        engine.text_uniform_layout != nullptr || engine.text_atlas_layout != nullptr ||
+        engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
+        engine.glyph_atlas_sampler != nullptr || engine.glyph_atlas_texture != nullptr ||
+        engine.glyph_atlas_texture_view != nullptr || engine.text_atlas_bind_group != nullptr) return false;
+
+    progpu::native::webgpu::wgsl_source text_wgsl(
+        progpu::native::generated::text_wgsl,
+        progpu::native::generated::text_wgsl_size);
+    WGPUShaderModuleDescriptor text_shader_descriptor{};
+    text_shader_descriptor.nextInChain = text_wgsl.chain();
+    text_shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU shared Text.wgsl");
+    engine.text_shader = wgpuDeviceCreateShaderModule(
+        engine.device,
+        &text_shader_descriptor);
+    if (engine.text_shader == nullptr) {
+        return false;
+    }
+
+    if (!create_text_pipeline(engine)) {
+        return false;
+    }
+
+    if (!create_compiled_text_bindings(engine)) {
         return false;
     }
 
@@ -820,7 +841,25 @@ bool resize_glyph_atlas(
     wgpuBindGroupRelease(engine.text_atlas_bind_group);
     engine.text_atlas_bind_group = group;
     bool preserved = false;
-    if (preserve_content && old_texture != nullptr) {
+    // An open scene encoder may hold raster work into the old atlas that is not
+    // submitted yet (the retained groups compiled before this one in a frame):
+    // the copy then goes into that encoder, after that work and before the work
+    // for the new atlas, and the old texture lives until the encoder is done.
+    const bool in_scene_encoder = preserve_content && old_texture != nullptr &&
+        engine.semantic_encoder != nullptr;
+    if (in_scene_encoder) {
+        progpu::native::webgpu::image_copy_texture source{};
+        source.texture = old_texture;
+        source.aspect = WGPUTextureAspect_All;
+        progpu::native::webgpu::image_copy_texture destination{};
+        destination.texture = texture;
+        destination.aspect = WGPUTextureAspect_All;
+        const WGPUExtent3D extent{
+            engine.glyph_atlas_size, engine.glyph_atlas_size, 1U};
+        wgpuCommandEncoderCopyTextureToTexture(
+            engine.semantic_encoder, &source, &destination, &extent);
+        preserved = true;
+    } else if (preserve_content && old_texture != nullptr) {
         // The copy is its own submission, ahead of whatever is encoded for the
         // new atlas afterwards.
         WGPUCommandEncoderDescriptor encoder_descriptor{};
@@ -857,7 +896,9 @@ bool resize_glyph_atlas(
         engine.glyph_atlas_cache.clear();
     }
     wgpuTextureViewRelease(old_view);
-    wgpuTextureDestroy(old_texture);
+    if (!in_scene_encoder) {
+        wgpuTextureDestroy(old_texture);
+    }
     wgpuTextureRelease(old_texture);
     engine.glyph_atlas_size = requested_size;
     ++engine.glyph_atlas_generation;

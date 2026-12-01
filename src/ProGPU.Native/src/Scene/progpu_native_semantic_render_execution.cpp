@@ -2326,7 +2326,15 @@ progpu_native_status render_scene(
             damage_identity.data(),
             sizeof(damage_identity));
     }
+    // The glyph instances name tiles of one epoch of the atlas cache, and the
+    // recorded commands the atlas bind group: another compiled scene (a retained
+    // group's, or one kept for another target) may have cleared the atlas or
+    // replaced its texture since this one was prepared.
+    const bool semantic_glyph_atlas_current = semantic_glyph_draw_count == 0U ||
+        (compiled.glyph_atlas_epoch == engine->glyph_atlas_cache.epoch() &&
+            compiled.glyph_atlas_bind_group == engine->text_atlas_bind_group);
     const bool semantic_render_bundle_hit =
+        semantic_glyph_atlas_current &&
         compiled.render_bundle_valid &&
         compiled.render_bundle_scene_hash ==
             semantic_bundle_replay_hash &&
@@ -4284,7 +4292,8 @@ progpu_native_status render_scene(
     }
 
     if (semantic_glyph_draw_count != 0U &&
-        (compiled.glyph_gpu_scene_hash !=
+        (!semantic_glyph_atlas_current ||
+            compiled.glyph_gpu_scene_hash !=
                 glyph_replay_hash ||
             !compiled.glyph_cache_valid ||
             !compiled.glyph_gpu_cache_valid)) {
@@ -7343,6 +7352,9 @@ progpu_native_status replay_compiled_scenes(
     const auto discard_encoder = [&]() noexcept {
         wgpuCommandEncoderRelease(engine->semantic_encoder);
         engine->semantic_encoder = nullptr;
+        // The encoder may hold the raster work of the groups compiled this frame.
+        engine->glyph_atlas_cache.clear();
+        engine->glyph_raster_cache_valid = false;
     };
     const bool has_flags = frame.struct_size >= offsetof(progpu_native_scene_frame, flags) + sizeof(frame.flags);
     const bool preserve = has_flags && (frame.flags & PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET) != 0U;
