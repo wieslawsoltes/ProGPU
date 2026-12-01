@@ -852,6 +852,24 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
     return true;
 }
 
+// Whether a group's content can take its translation late, from a transform
+// slot read in the vertex stage (step 5 of #470): content that
+// `compiled_alone` accepts, with no clip in its states, since a clip becomes a
+// scissor in target pixels when the content is compiled.
+inline bool translates_late(std::span<const std::byte> fragment) noexcept {
+    const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
+    for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
+        const auto resource = read_at<progpu_native_scene_resource>(
+            fragment, header.resource_offset + static_cast<std::size_t>(index) * header.resource_stride);
+        if (resource.kind == PROGPU_NATIVE_SCENE_RESOURCE_STATE &&
+            (read_at<progpu_native_scene_state>(fragment, resource.payload_offset).flags &
+                PROGPU_NATIVE_SCENE_STATE_CLIP_RECT) != 0U) {
+            return false;
+        }
+    }
+    return compiled_alone(fragment);
+}
+
 // Whether a group's own properties let it be drawn in the root pass with no
 // layer: a clip or an opacity below one keeps the flattened path until groups
 // have layers of their own.

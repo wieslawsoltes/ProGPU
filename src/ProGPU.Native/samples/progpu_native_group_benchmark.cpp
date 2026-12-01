@@ -9,7 +9,8 @@
 // - whole, one changed: the host writes the whole scene with one group changed;
 // - whole, rewritten unchanged: the host writes the whole scene again, unchanged;
 // - groups, one changed: a delta that replaces one group's content;
-// - groups, no delta: a delta with no records.
+// - groups, no delta: a delta with no records;
+// - groups, one moved: a delta that changes one group's translation.
 //
 // Each frame starts with an idle GPU, so its time is the CPU's: writing the
 // stream and the one submit.
@@ -133,7 +134,7 @@ int main(int argc, char** argv) {
         // A different scene id from the whole scene's.
         submit(delta.build(4800U, 1U));
     }
-    std::vector<double> whole_changed, groups_changed, groups_unchanged, whole_unchanged;
+    std::vector<double> whole_changed, groups_changed, groups_unchanged, whole_unchanged, groups_moved;
     std::uint64_t generation = 1U;
     const auto unchanged_whole = whole(1U, 0U, 0.2F);
     const bool only_groups = argc > 2 && std::strcmp(argv[2], "groups") == 0;
@@ -169,11 +170,24 @@ int main(int argc, char** argv) {
         submit(groups::delta_writer{}.build(4800U, generation));
         groups_unchanged.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
         (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        {
+            groups::delta_writer delta;
+            auto moved = groups::default_properties();
+            moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+            moved.transform = at(changed);
+            moved.transform.m32 += (f % 2) == 0 ? 3.0F : 0.0F;
+            delta.properties(changed + 1U, moved);
+            submit(delta.build(4800U, ++generation));
+        }
+        groups_moved.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
     }
     if (only_groups) return 0;
     std::printf("medians in ms: whole, one changed %.3f | whole, rewritten unchanged %.3f | "
-        "groups, one changed %.3f | groups, no delta %.3f\n",
-        median(whole_changed), median(whole_unchanged), median(groups_changed), median(groups_unchanged));
+        "groups, one changed %.3f | groups, no delta %.3f | groups, one moved %.3f\n",
+        median(whole_changed), median(whole_unchanged), median(groups_changed), median(groups_unchanged),
+        median(groups_moved));
     progpu_native_engine_destroy(engine);
     return 0;
 }

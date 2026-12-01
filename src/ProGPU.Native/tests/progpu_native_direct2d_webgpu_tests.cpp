@@ -1444,25 +1444,34 @@ void verify_group_pixels(const gpu_context& gpu)
                 metrics.draw_call_count != 0U,
             "a frame of compiled groups with no delta compiled or drew otherwise");
 
-        // A moved group with a child, a replaced content and an added group.
-        groups::delta_writer change;
+        // A moved group with a child: their translations are written to their
+        // transform slots and nothing is compiled.
+        groups::delta_writer move;
         auto moved = groups::default_properties();
         moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
         moved.transform = translation(12.0F, 6.0F);
+        move.properties(1U, moved);
+        const auto moved_expected = expected_of(plain_scene(12.0F, 6.0F, blue, false, 1U));
+        require(submit(move.build(scene, 3U), nullptr) == moved_expected && metrics.command_count == 0U &&
+                metrics.uniform_upload_bytes != 0U,
+            "a moved compiled group drew other pixels or was compiled again");
+
+        // A replaced content and an added group.
+        groups::delta_writer change;
         change.properties(1U, moved);
         change.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 24.0F));
         plain = groups::default_properties();
         plain.transform = translation(2.0F, 40.0F);
         change.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
         change.content(4U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 8.0F));
-        require(submit(change.build(scene, 3U), nullptr) == expected_of(plain_scene(12.0F, 6.0F, red, true, 1U)),
+        require(submit(change.build(scene, 4U), nullptr) == expected_of(plain_scene(12.0F, 6.0F, red, true, 1U)),
             "the changed compiled groups drew other pixels than the changed whole scene");
 
         // A removed group.
         groups::delta_writer removal;
         removal.remove(4U);
         const auto removed_expected = expected_of(plain_scene(12.0F, 6.0F, red, false, 1U));
-        require(submit(removal.build(scene, 4U), nullptr) == removed_expected,
+        require(submit(removal.build(scene, 5U), nullptr) == removed_expected,
             "a removed compiled group was still drawn");
 
         // A clip sends the tree to the flattened path, and taking it away brings it
@@ -1473,14 +1482,14 @@ void verify_group_pixels(const gpu_context& gpu)
         clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
         clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
         clip.properties(3U, clipped_group);
-        require(submit(clip.build(scene, 5U), nullptr) == removed_expected,
+        require(submit(clip.build(scene, 6U), nullptr) == removed_expected,
             "a clipped tree drew other pixels on the flattened path");
         groups::delta_writer unclip;
         clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_NONE;
         clipped_group.clip_rect = {};
         unclip.properties(3U, clipped_group);
         unclip.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
-        require(submit(unclip.build(scene, 6U), nullptr) == removed_expected,
+        require(submit(unclip.build(scene, 7U), nullptr) == removed_expected,
             "a tree back from the flattened path drew other pixels");
         // And to the flattened path again, after compiled frames that changed the tree.
         groups::delta_writer clip_again;
@@ -1488,8 +1497,8 @@ void verify_group_pixels(const gpu_context& gpu)
         clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
         clip_again.properties(3U, clipped_group);
         clip_again.properties(1U, moved);
-        require(submit(clip_again.build(scene, 7U), nullptr) == removed_expected &&
-                submit(groups::delta_writer{}.build(scene, 8U), nullptr) == removed_expected,
+        require(submit(clip_again.build(scene, 8U), nullptr) == removed_expected &&
+                submit(groups::delta_writer{}.build(scene, 9U), nullptr) == removed_expected,
             "the flattened path drew a stream of the tree from before the compiled frames");
     }
     wgpuTextureViewRelease(view);

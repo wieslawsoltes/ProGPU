@@ -319,10 +319,13 @@ bool ensure_analytic_material_buffers(
     WGPUBuffer selected_gradient = replace_gradient
         ? replacement_gradient
         : engine.compiled->analytic_gradient_buffer;
+    // A retained group's compiled scene names its transform slot (#470).
     WGPUBindGroup replacement_group =
         create_analytic_uniform_bind_group_for_buffer(
             engine,
-            engine.analytic_uniform_buffer,
+            engine.compiled->transform_uniform_buffer != nullptr
+                ? engine.compiled->transform_uniform_buffer
+                : engine.analytic_uniform_buffer,
             selected_brush,
             new_brush_size,
             selected_gradient,

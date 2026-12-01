@@ -2449,6 +2449,13 @@ progpu_native_status render_scene(
                                 "A preflighted semantic analytic payload could not be compiled.");
                         }
                     }
+                    if (compiled.late_translation) {
+                        // The vertex stage applies the group's translation from
+                        // its transform slot, as it applies a static buffer's.
+                        for (std::size_t vertex = vertex_start; vertex < compiled.vertices.size(); ++vertex) {
+                            compiled.vertices[vertex].shape_type += 200.0F;
+                        }
+                    }
                 } else if (command.kind ==
                     PROGPU_NATIVE_SCENE_COMMAND_DRAW_GEOMETRY) {
                     const std::size_t primitive_count = resource.payload_size /

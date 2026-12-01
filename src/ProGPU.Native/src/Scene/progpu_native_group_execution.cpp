@@ -1,4 +1,5 @@
 #include "progpu_native_frame_execution_common.hpp"
+#include "progpu_native_glyph_coverage_frame.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,36 @@ private:
     std::uint64_t scene_id_ = 0U;
 };
 
+// The bytes of the translation in a transform slot: the last column of the late
+// transform the vertex stage reads.
+constexpr std::size_t slot_translation_offset =
+    offsetof(gpu_uniforms, model_view_projection) + 12U * sizeof(float);
+
+// Writes a group's transform slot: the frame uniforms of the root pass, with the
+// group's translation as their late transform. Creates the slot the first time.
+bool write_transform_slot(progpu_native_engine& engine, semantic_compiled_scene& scene,
+    const progpu_native_scene_frame& frame, float translation_x, float translation_y,
+    std::uint64_t& upload_bytes) noexcept {
+    if (scene.transform_uniform_buffer == nullptr) {
+        WGPUBufferDescriptor descriptor{};
+        descriptor.label = progpu::native::webgpu::string_view("ProGPU native group transform slot");
+        descriptor.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        descriptor.size = sizeof(gpu_uniforms);
+        scene.transform_uniform_buffer = wgpuDeviceCreateBuffer(engine.device, &descriptor);
+        if (scene.transform_uniform_buffer == nullptr) {
+            return false;
+        }
+    }
+    gpu_uniforms uniforms = create_uniforms(frame.width, frame.height, frame.dpi_scale);
+    certify_root_glyph_coverage_frame(uniforms, frame.width, frame.height, 0.0F, 0.0F,
+        static_cast<float>(frame.width), static_cast<float>(frame.height));
+    uniforms.model_view_projection[12] = translation_x;
+    uniforms.model_view_projection[13] = translation_y;
+    wgpuQueueWriteBuffer(engine.queue, scene.transform_uniform_buffer, 0U, &uniforms, sizeof(uniforms));
+    upload_bytes += sizeof(uniforms);
+    return true;
+}
+
 } // namespace
 
 progpu_native_status compile_group(
@@ -58,6 +89,9 @@ progpu_native_status compile_group(
     std::uint64_t generation,
     const progpu::native::groups::group& value,
     const progpu_native_affine_2d& transform,
+    bool late,
+    float translation_x,
+    float translation_y,
     semantic_group_compiled& group,
     progpu_native_scene_frame_metrics* metrics) {
     try {
@@ -85,6 +119,13 @@ progpu_native_status compile_group(
         return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The hashes of a group could not be computed.");
     }
     group.scene.group_plan_applied = 0U;
+    group.scene.late_translation = late;
+    std::uint64_t slot_bytes = 0U;
+    if (!write_transform_slot(*engine, group.scene, frame, late ? translation_x : 0.0F,
+            late ? translation_y : 0.0F, slot_bytes)) {
+        group.content_hash = 0U;
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The transform slot of a group could not be created.");
+    }
 
     progpu_native_scene_frame target{};
     std::memcpy(&target, &frame, std::min<std::size_t>(frame.struct_size, sizeof(target)));
@@ -104,8 +145,14 @@ progpu_native_status compile_group(
         group.content_hash = 0U;
         return status;
     }
+    if (metrics != nullptr && metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics,
+            brush_upload_bytes)) {
+        metrics->uniform_upload_bytes += slot_bytes;
+    }
     group.content_hash = value.content_hash;
     group.transform = transform;
+    group.translation_x = late ? translation_x : 0.0F;
+    group.translation_y = late ? translation_y : 0.0F;
     group.width = frame.width;
     group.height = frame.height;
     group.dpi_scale = frame.dpi_scale;
@@ -142,6 +189,7 @@ bool check_tree(progpu_native_engine& engine, const progpu::native::groups::tree
             record.last_frame = clock;
             if (record.alone_hash != value->content_hash) {
                 record.alone = groups::compiled_alone(value->content);
+                record.late = record.alone && groups::translates_late(value->content);
                 record.alone_hash = value->content_hash;
             }
             alone = alone && record.alone;
@@ -200,6 +248,7 @@ progpu_native_status render_group_tree(
         compiled.groups_reencoded = 0U;
         compiled.groups_reused = 0U;
         compiled.groups_removed = 0U;
+        compiled.groups_moved = 0U;
         compiled.group_upload_bytes = 0U;
         if (tree_changed || !compiled.checked) {
             compiled.alone = check_tree(*engine, tree, compiled, ++engine->group_frame_clock);
@@ -249,13 +298,18 @@ progpu_native_status render_group_tree(
                     : groups::flatten_detail::compose(value.properties.transform, next.transform);
                 if (!value.content.empty()) {
                     auto& record = compiled.groups.at(next.id);
-                    if (record.content_hash != value.content_hash || !same_transform(record.transform, transform) ||
+                    // A group that takes its translation late is compiled with the
+                    // linear part of its transform only.
+                    const auto composed = record.late
+                        ? progpu_native_affine_2d{transform.m11, transform.m12, transform.m21, transform.m22, 0.0F, 0.0F}
+                        : transform;
+                    if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
                         record.width != frame.width || record.height != frame.height ||
                         record.dpi_scale != frame.dpi_scale) {
                         progpu_native_scene_frame_metrics compile_metrics{};
                         compile_metrics.struct_size = sizeof(compile_metrics);
-                        const auto status = compile_group(engine, frame, scene_id, generation, value, transform,
-                            record, &compile_metrics);
+                        const auto status = compile_group(engine, frame, scene_id, generation, value, composed,
+                            record.late, transform.m31, transform.m32, record, &compile_metrics);
                         if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
                             if (engine->semantic_encoder != nullptr) {
                                 wgpuCommandEncoderRelease(engine->semantic_encoder);
@@ -274,6 +328,18 @@ progpu_native_status render_group_tree(
                         uploads.gradient_stop_upload_bytes += compile_metrics.gradient_stop_upload_bytes;
                         uploads.command_count += compile_metrics.command_count;
                     } else {
+                        if (record.late &&
+                            (record.translation_x != transform.m31 || record.translation_y != transform.m32)) {
+                            // Only the translation moved: the slot is written, nothing is encoded.
+                            const float translation[2]{transform.m31, transform.m32};
+                            wgpuQueueWriteBuffer(engine->queue, record.scene.transform_uniform_buffer,
+                                slot_translation_offset, translation, sizeof(translation));
+                            record.translation_x = transform.m31;
+                            record.translation_y = transform.m32;
+                            uploads.uniform_upload_bytes += sizeof(translation);
+                            compiled.group_upload_bytes += sizeof(translation);
+                            ++compiled.groups_moved;
+                        }
                         ++compiled.groups_reused;
                     }
                     compiled.order.push_back(&record.scene);

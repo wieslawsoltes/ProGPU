@@ -218,6 +218,14 @@ struct semantic_compiled_scene {
     std::uint64_t glyph_payload_hash = 0U;
     bool glyph_cache_valid = false;
     bool glyph_gpu_cache_valid = false;
+    // The transform slot of a retained group compiled on its own (step 5 of #470):
+    // the frame uniforms with the group's translation as their late transform,
+    // which the bind group of the analytic family names in place of the frame's.
+    // Its analytic vertices are then marked to take that transform in the vertex
+    // stage, so that a translation of the group writes this buffer and encodes
+    // nothing. Null for the engine's own compiled scene.
+    WGPUBuffer transform_uniform_buffer = nullptr;
+    bool late_translation = false;
 };
 
 // A retained group compiled on its own (stage 2 of #470): the stream of its content
@@ -233,10 +241,14 @@ struct semantic_group_compiled {
     progpu_native_scene_metrics metrics{};
     // A resource keeps its generation while its content does not change.
     std::vector<progpu::native::groups::resource_identity> identities;
-    // What the stream was made from: the group's content and its full transform,
-    // and the target size and scale it was compiled for.
+    // What the stream was made from: the group's content and the transform composed
+    // into it (its full transform, or only the linear part of it when its
+    // translation is late), and the target size and scale it was compiled for.
     std::uint64_t content_hash = 0U;
     progpu_native_affine_2d transform{};
+    // The translation in the transform slot, when it is late.
+    float translation_x = 0.0F;
+    float translation_y = 0.0F;
     std::uint32_t width = 0U;
     std::uint32_t height = 0U;
     float dpi_scale = 0.0F;
@@ -244,6 +256,8 @@ struct semantic_group_compiled {
     // (`groups::compiled_alone`).
     std::uint64_t alone_hash = 0U;
     bool alone = false;
+    // Whether that content takes its translation late (`groups::translates_late`).
+    bool late = false;
     // The frame of the tree that last drew it, so that groups removed from the
     // tree are found.
     std::uint64_t last_frame = 0U;
@@ -267,6 +281,8 @@ struct semantic_group_tree_compiled {
     std::uint32_t groups_reencoded = 0U;
     std::uint32_t groups_reused = 0U;
     std::uint32_t groups_removed = 0U;
+    // Of the groups reused, those whose translation alone changed: their slot was written.
+    std::uint32_t groups_moved = 0U;
     std::uint64_t group_upload_bytes = 0U;
 };
 
@@ -1604,6 +1620,8 @@ struct progpu_native_engine {
         release_buffer(scene.index_buffer);
         release_buffer(scene.path_vertex_buffer);
         release_buffer(scene.path_index_buffer);
+        release_buffer(scene.transform_uniform_buffer);
+        scene.late_translation = false;
         scene.analytic_brush_buffer_size = 0U;
         scene.analytic_gradient_buffer_size = 0U;
         scene.analytic_material_owner_hash = 0U;

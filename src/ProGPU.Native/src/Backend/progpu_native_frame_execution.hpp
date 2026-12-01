@@ -83,9 +83,12 @@ progpu_native_status render_scene(
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
 
-// Compiles a retained group's content, with its full transform, into the group's own
-// compiled scene for `frame`, and stops before any pass (stage 2 of #470). The
-// encoder stays open with the compute work of the compile, for the root pass.
+// Compiles a retained group's content, with `transform` composed into it, into the
+// group's own compiled scene for `frame`, and stops before any pass (stage 2 of
+// #470). The encoder stays open with the compute work of the compile, for the root
+// pass. With `late`, the group's analytic vertices take the translation of its
+// transform slot in the vertex stage, and `transform` is the linear part of the
+// group's full transform.
 progpu_native_status compile_group(
     progpu_native_engine* engine,
     const progpu_native_scene_frame& frame,
@@ -93,6 +96,9 @@ progpu_native_status compile_group(
     std::uint64_t generation,
     const progpu::native::groups::group& value,
     const progpu_native_affine_2d& transform,
+    bool late,
+    float translation_x,
+    float translation_y,
     semantic_group_compiled& group,
     progpu_native_scene_frame_metrics* metrics);
 
