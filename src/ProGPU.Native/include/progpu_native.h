@@ -3736,6 +3736,25 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene(
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
 /*
+ * One call per frame: the scene stream a host wrote on its side (with the
+ * builder, or the Rust writer of progpu-native), installed and rendered. The
+ * stream is validated once, as progpu_native_engine_update_scene does: a stream
+ * equal to the one installed is not validated again, and a stream of a scene
+ * another target keeps only becomes active. The frame's scene_id and
+ * generation are taken from the stream's header; its other fields are those
+ * of progpu_native_engine_render_scene. Resources the stream names by identity
+ * (external images, registered glyph outlines) are registered before, with
+ * their own calls. scene_metrics may be null. On a failed update nothing is
+ * rendered and the scene installed before stays.
+ */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_submit_scene_stream(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics);
+/*
  * Begins one retained-scene GPU hit test and returns a monotonically
  * increasing request token. The query point, region_max, root_node_index,
  * flags, and low sixteen-bit result capacity are caller-owned. Retained array

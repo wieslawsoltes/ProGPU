@@ -6748,6 +6748,14 @@ unsafe extern "C" {
         frame: *const progpu_native_scene_frame,
         metrics: *mut progpu_native_scene_frame_metrics,
     ) -> progpu_native_status;
+    pub fn progpu_native_engine_submit_scene_stream(
+        engine: *mut progpu_native_engine,
+        frame: *const progpu_native_scene_frame,
+        stream: *const ::core::ffi::c_void,
+        stream_size: usize,
+        scene_metrics: *mut progpu_native_scene_metrics,
+        frame_metrics: *mut progpu_native_scene_frame_metrics,
+    ) -> progpu_native_status;
     pub fn progpu_native_engine_begin_hit_test(
         engine: *mut progpu_native_engine,
         query: *const progpu_native_hit_test_query,

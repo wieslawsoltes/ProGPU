@@ -714,6 +714,36 @@ progpu_native_status progpu_native_engine_render_scene(
         : status;
 }
 
+progpu_native_status progpu_native_engine_submit_scene_stream(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics) {
+    const progpu_native_status status = require_gpu_engine(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (frame == nullptr || frame->struct_size < offsetof(progpu_native_scene_frame, scene_id) ||
+        stream == nullptr || stream_size < sizeof(progpu_native_scene_header)) {
+        return engine->fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            "A submitted scene needs a frame and a stream with its header.");
+    }
+    const progpu_native_status updated =
+        progpu::native::execution::update_scene(engine, stream, stream_size, scene_metrics);
+    if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return updated;
+    }
+    progpu_native_scene_header header{};
+    std::memcpy(&header, stream, sizeof(header));
+    progpu_native_scene_frame target{};
+    std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+    target.scene_id = header.scene_id;
+    target.generation = header.generation;
+    return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+}
+
 progpu_native_status progpu_native_engine_get_last_submission(
     progpu_native_engine* engine,
     std::uint64_t* submission_index) {
