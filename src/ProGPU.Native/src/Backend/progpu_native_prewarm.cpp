@@ -26,8 +26,7 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
     const auto recipe = key.recipe;
     switch (static_cast<pipeline_family>(key.family)) {
         case pipeline_family::solid_rectangle:
-            // progpu_native_engine_create makes it.
-            return true;
+            return ensure_solid_pipeline(engine);
         case pipeline_family::analytic_primitive:
             return create_analytic_pipeline(engine);
         case pipeline_family::retained_image:

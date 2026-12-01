@@ -77,6 +77,9 @@ gpu_uniforms create_uniforms(
     return uniforms;
 }
 
+// The engine's eager resources: the vector shader, the frame uniform layout and
+// its binding. The solid rectangle pipeline is made on its first use
+// (ensure_solid_pipeline) or by the prewarm, so creation waits for no pipeline.
 bool create_pipeline(progpu_native_engine& engine) {
     progpu::native::webgpu::wgsl_source wgsl(
         progpu::native::generated::vector_wgsl,
@@ -91,6 +94,37 @@ bool create_pipeline(progpu_native_engine& engine) {
         return false;
     }
 
+    WGPUBindGroupLayoutEntry uniform_entry{};
+    uniform_entry.binding = 0U;
+    uniform_entry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    uniform_entry.buffer.type = WGPUBufferBindingType_Uniform;
+    uniform_entry.buffer.minBindingSize = sizeof(gpu_uniforms);
+    WGPUBindGroupLayoutDescriptor uniform_layout_descriptor{};
+    uniform_layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native frame uniform layout");
+    uniform_layout_descriptor.entryCount = 1U;
+    uniform_layout_descriptor.entries = &uniform_entry;
+    engine.uniform_layout = wgpuDeviceCreateBindGroupLayout(engine.device, &uniform_layout_descriptor);
+    if (engine.uniform_layout == nullptr) {
+        return false;
+    }
+    return create_frame_uniform_binding(engine);
+}
+
+bool ensure_solid_pipeline(progpu_native_engine& engine) {
+    if (engine.pipeline != nullptr) {
+        return true;
+    }
+    if (engine.shader == nullptr || engine.uniform_layout == nullptr) {
+        return false;
+    }
+    WGPUPipelineLayoutDescriptor layout_descriptor{};
+    layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native solid rectangle layout");
+    layout_descriptor.bindGroupLayoutCount = 1U;
+    layout_descriptor.bindGroupLayouts = &engine.uniform_layout;
+    WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(engine.device, &layout_descriptor);
+    if (pipeline_layout == nullptr) {
+        return false;
+    }
     const std::array<WGPUVertexAttribute, 8U> attributes{{
         progpu::native::webgpu::vertex_attribute(
             WGPUVertexFormat_Float32x2, 0U, 0U),
@@ -149,18 +183,13 @@ bool create_pipeline(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment_state;
+    pipeline_descriptor.layout = pipeline_layout;
     engine.pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::solid_rectangle, pipeline_descriptor);
-    if (engine.pipeline == nullptr) {
-        return false;
-    }
-
-    engine.uniform_layout = wgpuRenderPipelineGetBindGroupLayout(
-        engine.pipeline,
-        0U);
-    if (engine.uniform_layout == nullptr) {
-        return false;
-    }
-    return create_frame_uniform_binding(engine);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    // A nested picture engine that borrowed a parent without this pipeline
+    // owns the one it made.
+    engine.owns_solid_pipeline = engine.pipeline != nullptr;
+    return engine.pipeline != nullptr;
 }
 
 bool create_frame_uniform_binding(progpu_native_engine& engine) {

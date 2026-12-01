@@ -123,6 +123,7 @@ struct progpu_native_engine {
     // from their live parent. Their frame uniforms and every mutable scene
     // resource remain independently owned.
     bool borrows_shared_vector_pipeline = false;
+    bool owns_solid_pipeline = false;
     // The owning picture parent outlives this child. Its immutable analytic
     // pipeline and layouts may be borrowed; child resource readiness is separate.
     WGPURenderPipeline borrowed_analytic_pipeline = nullptr;
@@ -2347,7 +2348,7 @@ struct progpu_native_engine {
         if (semantic_mask_chain_layout != nullptr) {
             wgpuBindGroupLayoutRelease(semantic_mask_chain_layout);
         }
-        if (pipeline != nullptr && !borrows_shared_vector_pipeline) {
+        if (pipeline != nullptr && (!borrows_shared_vector_pipeline || owns_solid_pipeline)) {
             wgpuRenderPipelineRelease(pipeline);
         }
         if (shader != nullptr && !borrows_shared_vector_pipeline) {

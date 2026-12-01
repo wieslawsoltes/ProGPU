@@ -98,7 +98,6 @@ progpu_native_status create_engine(
                 shared_vector_pipeline->owner_thread != result->owner_thread ||
                 shared_vector_pipeline->device_lost ||
                 shared_vector_pipeline->shader == nullptr ||
-                shared_vector_pipeline->pipeline == nullptr ||
                 shared_vector_pipeline->uniform_layout == nullptr) {
                 return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
             }
