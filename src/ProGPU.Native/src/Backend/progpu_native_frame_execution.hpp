@@ -5,9 +5,11 @@
 #include "progpu_native.h"
 
 #include <cstddef>
+#include <span>
 
 struct progpu_native_engine;
 struct semantic_group_compiled;
+struct semantic_compiled_scene;
 
 namespace progpu::native::groups {
 struct group;
@@ -93,5 +95,27 @@ progpu_native_status compile_group(
     const progpu_native_affine_2d& transform,
     semantic_group_compiled& group,
     progpu_native_scene_frame_metrics* metrics);
+
+// The root pass of a tree of groups compiled on their own: the spans of each
+// compiled scene in order, in one pass into the frame's target, then the submit
+// of the encoder with the compute work of the compiles before it.
+progpu_native_status replay_compiled_scenes(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame& frame,
+    std::span<semantic_compiled_scene* const> scenes,
+    progpu_native_scene_frame_metrics* metrics);
+
+// Draws the tree of `scene_id` from its groups compiled on their own, when every
+// group can be (`drawn`); otherwise leaves the frame to the flattened path of
+// stage 1. `tree_changed` says that the delta of this frame had records.
+progpu_native_status render_group_tree(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame& frame,
+    std::uint64_t scene_id,
+    std::uint64_t generation,
+    bool tree_changed,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* metrics,
+    bool& drawn);
 
 } // namespace progpu::native::execution

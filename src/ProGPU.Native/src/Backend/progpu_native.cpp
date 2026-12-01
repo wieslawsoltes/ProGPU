@@ -749,6 +749,7 @@ progpu_native_status progpu_native_engine_apply_group_delta(
         }
         if (tree.size() == 0U && result.status != PROGPU_NATIVE_STATUS_SUCCESS) {
             engine->group_trees.erase(header.scene_id);
+            engine->release_group_compiled(header.scene_id);
         }
         if (result.status != PROGPU_NATIVE_STATUS_SUCCESS) {
             return engine->fail(result.status, "The group delta was refused; the tree is as it was.");
@@ -816,6 +817,19 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
         const auto applied = progpu_native_engine_apply_group_delta(engine, stream, stream_size, &delta_metrics);
         if (applied != PROGPU_NATIVE_STATUS_SUCCESS) {
             return applied;
+        }
+        // A tree whose groups can each be compiled on their own is drawn from them
+        // in one root pass (stage 2 of #470); any other is drawn flattened.
+        progpu_native_scene_frame target{};
+        std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+        bool drawn = false;
+        const progpu_native_status rendered = progpu::native::execution::render_group_tree(engine, target,
+            header.scene_id, header.generation, delta_metrics.record_count != 0U, scene_metrics, frame_metrics,
+            drawn);
+        if (rendered != PROGPU_NATIVE_STATUS_SUCCESS || drawn) {
+            // The flattened stream no longer follows the tree.
+            engine->group_streams.erase(header.scene_id);
+            return rendered;
         }
         try {
             auto& flattened = engine->group_streams[header.scene_id];

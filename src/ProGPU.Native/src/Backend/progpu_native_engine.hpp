@@ -249,6 +249,27 @@ struct semantic_group_compiled {
     std::uint64_t last_frame = 0U;
 };
 
+// The groups of one tree compiled on their own, and what its root pass draws.
+struct semantic_group_tree_compiled {
+    std::unordered_map<std::uint64_t, semantic_group_compiled> groups;
+    // The compiled scenes of the groups with content, in drawing order.
+    std::vector<semantic_compiled_scene*> order;
+    // Whether every group of the tree as it is can be drawn this way (`checked`).
+    bool checked = false;
+    bool alone = false;
+    // Whether `order` and the compiled scenes are those of the tree as it is, for a
+    // target of this size and scale.
+    bool current = false;
+    std::uint32_t width = 0U;
+    std::uint32_t height = 0U;
+    float dpi_scale = 0.0F;
+    // What the last frame did, for the frame counters of #463.
+    std::uint32_t groups_reencoded = 0U;
+    std::uint32_t groups_reused = 0U;
+    std::uint32_t groups_removed = 0U;
+    std::uint64_t group_upload_bytes = 0U;
+};
+
 struct progpu_native_engine {
     progpu::native::diagnostics::compute_trace compute_trace;
     progpu::native::gpu_memory_inventory memory_inventory;
@@ -1619,7 +1640,7 @@ struct progpu_native_engine {
         if (found == group_compiled.end()) {
             return;
         }
-        for (auto& entry : found->second) {
+        for (auto& entry : found->second.groups) {
             release_compiled_scene(entry.second.scene);
         }
         group_compiled.erase(found);
@@ -1627,7 +1648,7 @@ struct progpu_native_engine {
 
     void release_group_compiled() noexcept {
         for (auto& scene : group_compiled) {
-            for (auto& entry : scene.second) {
+            for (auto& entry : scene.second.groups) {
                 release_compiled_scene(entry.second.scene);
             }
         }
@@ -2679,7 +2700,7 @@ struct progpu_native_engine {
     semantic_compiled_scene compiled_root;
     semantic_compiled_scene* compiled = &compiled_root;
     // The groups compiled on their own, by scene id and group id (stage 2 of #470).
-    std::unordered_map<std::uint64_t, std::unordered_map<std::uint64_t, semantic_group_compiled>> group_compiled;
+    std::unordered_map<std::uint64_t, semantic_group_tree_compiled> group_compiled;
     std::uint64_t group_frame_clock = 0U;
     // Set while a group is compiled: render_scene stops after the compile phase.
     bool semantic_compile_only = false;

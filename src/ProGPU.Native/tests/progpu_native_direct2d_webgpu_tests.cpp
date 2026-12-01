@@ -1377,6 +1377,121 @@ void verify_group_pixels(const gpu_context& gpu)
                 nullptr, &metrics) != PROGPU_NATIVE_STATUS_SUCCESS &&
             progpu_native_engine_get_group(engine, 0x9473U, 3U, &info) == PROGPU_NATIVE_STATUS_SUCCESS,
         "a refused delta changed the tree");
+
+    // Groups compiled on their own (#470 stage 2): a tree of groups with no clip
+    // and no opacity is drawn from a compiled scene per group in one root pass,
+    // with the pixels of the same scene written whole, through changed contents,
+    // transforms, added and removed groups, and a change to the flattened path
+    // and back.
+    {
+        const auto plain_scene = [&](float x1, float y1, progpu_native_color third, bool fourth,
+                                     std::uint64_t generation) {
+            semantic_scene_builder whole(0x9475U, generation);
+            require(whole.save(state_of(whole, translation(x1, y1))), "plain save 1");
+            content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+            require(whole.save(state_of(whole, translation(x1 + 4.0F, y1 + 20.0F))), "plain save 2");
+            content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+            require(whole.restore() && whole.restore(), "plain end 1");
+            require(whole.save(state_of(whole, translation(30.0F, 30.0F))), "plain save 3");
+            content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, third, 24.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+            require(whole.restore(), "plain end 3");
+            if (fourth) {
+                require(whole.save(state_of(whole, translation(2.0F, 40.0F))), "plain save 4");
+                content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 8.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+                require(whole.restore(), "plain end 4");
+            }
+            std::vector<std::byte> bytes;
+            require(whole.build(bytes), "plain scene");
+            return bytes;
+        };
+        const auto expected_of = [&](const std::vector<std::byte>& stream) {
+            progpu_native_engine* reference = create_engine(gpu);
+            require(progpu_native_engine_submit_scene_stream(reference, &frame, stream.data(), stream.size(), nullptr,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the plain whole scene did not render");
+            const auto pixels = read_target(gpu, texture, extent);
+            progpu_native_engine_destroy(reference);
+            return pixels;
+        };
+        const auto submit = [&](const std::vector<std::byte>& stream, progpu_native_scene_metrics* reused) {
+            require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), stream.size(), reused,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the compiled groups did not render");
+            return read_target(gpu, texture, extent);
+        };
+        constexpr std::uint64_t scene = 0x9476U;
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(10.0F, 5.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(4.0F, 20.0F);
+        build.add(2U, 1U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(30.0F, 30.0F);
+        build.add(3U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F));
+        build.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, blue, 24.0F));
+        const auto first_expected = expected_of(plain_scene(10.0F, 5.0F, blue, false, 1U));
+        require(submit(build.build(scene, 1U), nullptr) == first_expected,
+            "the compiled groups drew other pixels than the whole scene");
+        require(metrics.draw_call_count != 0U, "the compiled groups drew nothing");
+
+        // No delta: nothing is compiled, the same pixels.
+        progpu_native_scene_metrics reused{};
+        reused.struct_size = sizeof(reused);
+        require(submit(groups::delta_writer{}.build(scene, 2U), &reused) == first_expected &&
+                (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U && metrics.command_count == 0U &&
+                metrics.draw_call_count != 0U,
+            "a frame of compiled groups with no delta compiled or drew otherwise");
+
+        // A moved group with a child, a replaced content and an added group.
+        groups::delta_writer change;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(12.0F, 6.0F);
+        change.properties(1U, moved);
+        change.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 24.0F));
+        plain = groups::default_properties();
+        plain.transform = translation(2.0F, 40.0F);
+        change.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        change.content(4U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 8.0F));
+        require(submit(change.build(scene, 3U), nullptr) == expected_of(plain_scene(12.0F, 6.0F, red, true, 1U)),
+            "the changed compiled groups drew other pixels than the changed whole scene");
+
+        // A removed group.
+        groups::delta_writer removal;
+        removal.remove(4U);
+        const auto removed_expected = expected_of(plain_scene(12.0F, 6.0F, red, false, 1U));
+        require(submit(removal.build(scene, 4U), nullptr) == removed_expected,
+            "a removed compiled group was still drawn");
+
+        // A clip sends the tree to the flattened path, and taking it away brings it
+        // back; the clip holds the whole content, so the pixels stay.
+        groups::delta_writer clip;
+        auto clipped_group = groups::default_properties();
+        clipped_group.mask = PROGPU_NATIVE_GROUP_PROPERTY_CLIP;
+        clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
+        clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
+        clip.properties(3U, clipped_group);
+        require(submit(clip.build(scene, 5U), nullptr) == removed_expected,
+            "a clipped tree drew other pixels on the flattened path");
+        groups::delta_writer unclip;
+        clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_NONE;
+        clipped_group.clip_rect = {};
+        unclip.properties(3U, clipped_group);
+        unclip.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
+        require(submit(unclip.build(scene, 6U), nullptr) == removed_expected,
+            "a tree back from the flattened path drew other pixels");
+        // And to the flattened path again, after compiled frames that changed the tree.
+        groups::delta_writer clip_again;
+        clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
+        clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
+        clip_again.properties(3U, clipped_group);
+        clip_again.properties(1U, moved);
+        require(submit(clip_again.build(scene, 7U), nullptr) == removed_expected &&
+                submit(groups::delta_writer{}.build(scene, 8U), nullptr) == removed_expected,
+            "the flattened path drew a stream of the tree from before the compiled frames");
+    }
     wgpuTextureViewRelease(view);
     wgpuTextureDestroy(texture);
     wgpuTextureRelease(texture);

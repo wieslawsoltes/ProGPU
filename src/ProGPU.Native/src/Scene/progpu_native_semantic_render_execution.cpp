@@ -7305,4 +7305,110 @@ progpu_native_status render_scene(
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+progpu_native_status replay_compiled_scenes(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame& frame,
+    std::span<semantic_compiled_scene* const> scenes,
+    progpu_native_scene_frame_metrics* metrics) {
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+    const std::uint64_t submission_start = engine->submission_count;
+    // The frame uniforms of the root pass, as render_scene writes them for a frame
+    // without destination sampling.
+    gpu_uniforms uniforms = create_uniforms(frame.width, frame.height, frame.dpi_scale);
+    certify_root_glyph_coverage_frame(uniforms, frame.width, frame.height, 0.0F, 0.0F,
+        static_cast<float>(frame.width), static_cast<float>(frame.height));
+    std::uint64_t uniform_upload_bytes = 0U;
+    if (engine->analytic_uniform_buffer != nullptr &&
+        engine->upload_uniform_if_changed(engine->analytic_uniform_buffer, uniforms,
+            engine->cached_analytic_uniforms, engine->analytic_uniform_cache_valid)) {
+        uniform_upload_bytes = sizeof(gpu_uniforms);
+    }
+    if (engine->semantic_encoder == nullptr) {
+        WGPUCommandEncoderDescriptor descriptor{};
+        descriptor.label = progpu::native::webgpu::string_view("ProGPU native semantic scene encoder");
+        engine->semantic_encoder = wgpuDeviceCreateCommandEncoder(engine->device, &descriptor);
+        if (engine->semantic_encoder == nullptr) {
+            return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The semantic scene command encoder could not be created.");
+        }
+    }
+    const auto discard_encoder = [&]() noexcept {
+        wgpuCommandEncoderRelease(engine->semantic_encoder);
+        engine->semantic_encoder = nullptr;
+    };
+    const bool has_flags = frame.struct_size >= offsetof(progpu_native_scene_frame, flags) + sizeof(frame.flags);
+    const bool preserve = has_flags && (frame.flags & PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET) != 0U;
+    WGPURenderPassColorAttachment color_attachment{};
+    progpu::native::webgpu::initialize_color_attachment(color_attachment);
+    color_attachment.view = reinterpret_cast<WGPUTextureView>(frame.target_view);
+    color_attachment.loadOp = preserve ? WGPULoadOp_Load : WGPULoadOp_Clear;
+    color_attachment.storeOp = WGPUStoreOp_Store;
+    color_attachment.clearValue = WGPUColor{
+        frame.clear_color.r, frame.clear_color.g, frame.clear_color.b, frame.clear_color.a};
+    WGPURenderPassDescriptor pass_descriptor{};
+    pass_descriptor.label = progpu::native::webgpu::string_view("ProGPU retained semantic 2D group replay pass");
+    pass_descriptor.colorAttachmentCount = 1U;
+    pass_descriptor.colorAttachments = &color_attachment;
+    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(engine->semantic_encoder, &pass_descriptor);
+    if (pass == nullptr) {
+        discard_encoder();
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "The group replay pass could not be created.");
+    }
+    if (uniforms.pad0 == -1.0F) {
+        wgpuRenderPassEncoderSetViewport(pass, 0.0F, 0.0F,
+            static_cast<float>(frame.width), static_cast<float>(frame.height), 0.0F, 1.0F);
+    }
+    // Each scene's spans in order, as render_scene replays the spans of one. A span's
+    // commands bind the scene's own buffers and bind groups.
+    progpu::native::span_commands::replay_state state{};
+    std::uint32_t draw_calls = 0U;
+    // The scissor of the pass, set again only when a span has another one.
+    std::array<std::uint32_t, 4U> scissor{0U, 0U, frame.width, frame.height};
+    for (const auto* scene : scenes) {
+        for (const auto& span : scene->render_bundle_spans) {
+            const std::array<std::uint32_t, 4U> clip{span.clip_x, span.clip_y, span.clip_width, span.clip_height};
+            if (clip != scissor) {
+                wgpuRenderPassEncoderSetScissorRect(pass, clip[0], clip[1], clip[2], clip[3]);
+                scissor = clip;
+            }
+            if (span.bundle != nullptr) {
+                wgpuRenderPassEncoderExecuteBundles(pass, 1U, &span.bundle);
+                state.reset();
+            } else if (!replay_semantic_span_commands(
+                    pass, scene->span_commands.data() + span.command_offset, span.command_count, state)) {
+                wgpuRenderPassEncoderEnd(pass);
+                wgpuRenderPassEncoderRelease(pass);
+                discard_encoder();
+                return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "The commands of a group's span could not be replayed.");
+            }
+            draw_calls += span.draw_call_count;
+        }
+    }
+    wgpuRenderPassEncoderEnd(pass);
+    wgpuRenderPassEncoderRelease(pass);
+    WGPUCommandEncoder encoder = engine->semantic_encoder;
+    engine->semantic_encoder = nullptr;
+    engine->semantic_vector_mask_uses_shared_clip_resources = false;
+    WGPUCommandBufferDescriptor descriptor{};
+    descriptor.label = progpu::native::webgpu::string_view("ProGPU native semantic scene commands");
+    WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &descriptor);
+    wgpuCommandEncoderRelease(encoder);
+    if (command == nullptr) {
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The semantic scene command buffer could not be finished.");
+    }
+    engine->submit(command);
+    wgpuCommandBufferRelease(command);
+    engine->last_layer_metrics = {};
+    engine->last_layer_metrics.struct_size = sizeof(progpu_native_layer_metrics);
+    if (metrics != nullptr && metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics, brush_upload_bytes)) {
+        metrics->draw_call_count = draw_calls;
+        metrics->submission_count = engine->submission_count - submission_start;
+        metrics->uniform_upload_bytes += uniform_upload_bytes;
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
 } // namespace progpu::native::execution
