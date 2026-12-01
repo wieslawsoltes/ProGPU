@@ -17,6 +17,7 @@
 #include "progpu_native_semantic_identity.hpp"
 #include "progpu_native_semantic_text_style.hpp"
 #include "progpu_webgpu_compat.hpp"
+#include "progpu_native_group_tree.hpp"
 #include "progpu_native_semantic_replay.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_submission_resources.hpp"
@@ -116,6 +117,8 @@ struct progpu_native_engine {
     progpu::native::gpu_memory_inventory memory_inventory;
     std::thread::id owner_thread;
     progpu::native::webgpu::dispatch webgpu_dispatch{};
+    // The trees of retained groups, one per scene id (docs/native/retained-groups.md).
+    std::unordered_map<std::uint64_t, progpu::native::groups::tree> group_trees;
     WGPUInstance instance = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;

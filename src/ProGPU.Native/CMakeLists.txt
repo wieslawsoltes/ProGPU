@@ -840,6 +840,7 @@ set(PROGPU_NATIVE_SCENE_SOURCES
     src/Backend/progpu_native_mask_uniform_slots.hpp
     src/Scene/progpu_native_semantic_group_pages.cpp
     src/Scene/progpu_native_semantic_group_pages.hpp
+    src/Scene/progpu_native_group_tree.hpp
     src/Scene/progpu_native_semantic_state.cpp
     src/Scene/progpu_native_semantic_state.hpp
     src/Scene/progpu_native_semantic_validation.cpp

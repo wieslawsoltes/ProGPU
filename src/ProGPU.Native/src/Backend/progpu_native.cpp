@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <memory>
 #include <new>
 #include <thread>
@@ -712,6 +713,80 @@ progpu_native_status progpu_native_engine_render_scene(
         ? progpu::native::execution::render_scene(
             engine, frame, metrics)
         : status;
+}
+
+progpu_native_status progpu_native_engine_apply_group_delta(
+    progpu_native_engine* engine,
+    const void* delta,
+    size_t delta_size,
+    progpu_native_group_delta_metrics* metrics) {
+    if (engine == nullptr || (delta == nullptr && delta_size != 0U) ||
+        (metrics != nullptr && metrics->struct_size < sizeof(progpu_native_group_delta_metrics))) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(PROGPU_NATIVE_STATUS_WRONG_THREAD, "Group deltas are owner-thread affine.");
+    }
+    const std::span bytes(static_cast<const std::byte*>(delta), delta_size);
+    progpu_native_scene_header header{};
+    if (delta_size >= sizeof(header)) {
+        std::memcpy(&header, delta, sizeof(header));
+    }
+    try {
+        auto& tree = engine->group_trees[header.scene_id];
+        const auto result = tree.apply(bytes);
+        if (metrics != nullptr) {
+            const std::uint32_t struct_size = metrics->struct_size;
+            *metrics = {};
+            metrics->struct_size = struct_size;
+            metrics->validation_error = result.validation_error;
+            metrics->error_record = result.error_record;
+            metrics->record_count = result.record_count;
+            metrics->group_count = tree.size();
+            metrics->content_bytes = tree.content_bytes();
+            metrics->contents_replaced = result.contents_replaced;
+            metrics->contents_unchanged = result.contents_unchanged;
+        }
+        if (tree.size() == 0U && result.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            engine->group_trees.erase(header.scene_id);
+        }
+        if (result.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return engine->fail(result.status, "The group delta was refused; the tree is as it was.");
+        }
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The group delta could not be applied.");
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_group(
+    progpu_native_engine* engine,
+    uint64_t scene_id,
+    uint64_t group_id,
+    progpu_native_group_info* info) {
+    if (engine == nullptr || info == nullptr || info->struct_size < sizeof(progpu_native_group_info)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(PROGPU_NATIVE_STATUS_WRONG_THREAD, "Groups are owner-thread affine.");
+    }
+    const auto tree = engine->group_trees.find(scene_id);
+    const auto* value = tree == engine->group_trees.end() ? nullptr : tree->second.find(group_id);
+    if (value == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const std::uint32_t struct_size = info->struct_size;
+    *info = {};
+    info->struct_size = struct_size;
+    info->index = tree->second.index_of(group_id);
+    info->parent_id = value->parent;
+    info->child_count = value->children.size();
+    info->content_size = value->content.size();
+    info->content_hash = value->content_hash;
+    info->properties = value->properties;
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 progpu_native_status progpu_native_engine_submit_scene_stream(

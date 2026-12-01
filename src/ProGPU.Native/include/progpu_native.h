@@ -3736,6 +3736,104 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene(
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
 /*
+ * Retained groups (docs/native/retained-groups.md). A group is a node of a
+ * tree the host owns and names by a nonzero id, with its own content: a
+ * complete scene stream in the group's coordinates. A frame of such a host is
+ * a delta: a scene stream whose header flags hold
+ * PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA, no resources, and one command per
+ * record. Each command's payload is a progpu_native_scene_group_record in the
+ * arena; a GROUP_CONTENT record names its fragment, a scene stream, by an
+ * absolute offset and size inside the delta. The records apply in order; the
+ * whole delta is checked first, and a delta that fails leaves the tree as it
+ * was. Group 0 is the root: it has no content and cannot be removed.
+ */
+#if defined(__cplusplus)
+enum : uint32_t {
+#else
+enum {
+#endif
+    PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA = 1U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_ADD = 64U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_REMOVE = 65U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_CONTENT = 66U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_PROPERTIES = 67U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_MOVE = 68U,
+    PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM = 1U,
+    PROGPU_NATIVE_GROUP_PROPERTY_CLIP = 2U,
+    PROGPU_NATIVE_GROUP_PROPERTY_OPACITY = 4U,
+    PROGPU_NATIVE_GROUP_CLIP_NONE = 0U,
+    PROGPU_NATIVE_GROUP_CLIP_RECTANGLE = 1U,
+    PROGPU_NATIVE_GROUP_CLIP_ROUNDED_RECTANGLE = 2U,
+    PROGPU_NATIVE_GROUP_APPEND = 0xFFFFFFFFU
+};
+
+/* What GROUP_ADD sets and GROUP_PROPERTIES changes (the fields mask names).
+ * The transform maps the group's coordinates to its parent's; the clip is in
+ * the group's coordinates; the opacity applies to the group as a whole. */
+typedef struct progpu_native_scene_group_properties {
+    uint32_t mask;
+    uint32_t clip_kind;
+    progpu_native_affine_2d transform;
+    progpu_native_image_rect clip_rect;
+    float clip_radius_x;
+    float clip_radius_y;
+    float opacity;
+    uint32_t reserved;
+} progpu_native_scene_group_properties;
+
+/* index: the place among the parent's children for GROUP_ADD and GROUP_MOVE,
+ * or PROGPU_NATIVE_GROUP_APPEND for the end. */
+typedef struct progpu_native_scene_group_record {
+    uint32_t struct_size;
+    uint32_t index;
+    uint64_t group_id;
+    uint64_t parent_id;
+    uint32_t fragment_offset;
+    uint32_t fragment_size;
+    progpu_native_scene_group_properties properties;
+} progpu_native_scene_group_record;
+
+typedef struct progpu_native_group_delta_metrics {
+    uint32_t struct_size;
+    /* PROGPU_CSHARP_TYPE: NativeSceneValidationError */
+    uint32_t validation_error;
+    uint32_t error_record;
+    uint32_t record_count;
+    uint64_t group_count;
+    uint64_t content_bytes;
+    uint64_t contents_replaced;
+    uint64_t contents_unchanged;
+} progpu_native_group_delta_metrics;
+
+typedef struct progpu_native_group_info {
+    uint32_t struct_size;
+    uint32_t index;
+    uint64_t parent_id;
+    uint64_t child_count;
+    uint64_t content_size;
+    uint64_t content_hash;
+    progpu_native_scene_group_properties properties;
+} progpu_native_group_info;
+
+/*
+ * apply_group_delta: checks a delta and applies it to the tree of its scene
+ * (the header's scene_id). Owner-thread affine. metrics may be null; on a
+ * refused delta it names the record and the error.
+ * get_group: the place, properties and content of one group of a scene;
+ * INVALID_ARGUMENT when the scene or the group does not exist.
+ */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_apply_group_delta(
+    progpu_native_engine* engine,
+    const void* delta,
+    size_t delta_size,
+    progpu_native_group_delta_metrics* metrics);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_group(
+    progpu_native_engine* engine,
+    uint64_t scene_id,
+    uint64_t group_id,
+    progpu_native_group_info* info);
+
+/*
  * One call per frame: the scene stream a host wrote on its side (with the
  * builder, or the Rust writer of progpu-native), installed and rendered. The
  * stream is validated once, as progpu_native_engine_update_scene does: a stream
