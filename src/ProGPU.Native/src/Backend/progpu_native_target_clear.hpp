@@ -19,4 +19,13 @@ progpu_native_status encode_target_clear(progpu_native_engine& engine,
     const semantic::scissor& scissor, const progpu_native_color& straight_color,
     bool ignores_alpha);
 
+// The same Clear drawn into the caller's open render pass of that attachment,
+// which stays open: the binary scissor is replaced (the caller sets its own
+// before its next draw) and the pass's pipeline and bind group 0 change. The
+// color's uniform binding is retained for later clears of the same color.
+progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,
+    WGPURenderPassEncoder pass, std::uint32_t width, std::uint32_t height,
+    const semantic::scissor& scissor, const progpu_native_color& straight_color,
+    bool ignores_alpha);
+
 } // namespace progpu::native::execution

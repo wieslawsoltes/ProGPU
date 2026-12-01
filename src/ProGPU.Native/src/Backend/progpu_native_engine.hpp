@@ -119,6 +119,9 @@ struct progpu_native_engine {
     WGPURenderPipeline borrowed_analytic_pipeline = nullptr;
     WGPURenderPipeline analytic_pipeline = nullptr;
     WGPURenderPipeline analytic_masked_pipeline = nullptr;
+    // The unmasked solid-box and opaque fill programs of semantic analytic draws.
+    WGPURenderPipeline analytic_solid_box_pipeline = nullptr;
+    WGPURenderPipeline analytic_opaque_pipeline = nullptr;
     WGPURenderPipeline analytic_mask_chain_pipeline = nullptr;
     WGPURenderPipeline analytic_brush_mask_pipeline = nullptr;
     WGPUBindGroupLayout uniform_layout = nullptr;
@@ -2328,6 +2331,12 @@ struct progpu_native_engine {
         }
         if (analytic_masked_pipeline != nullptr) {
             wgpuRenderPipelineRelease(analytic_masked_pipeline);
+        }
+        if (analytic_solid_box_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_solid_box_pipeline);
+        }
+        if (analytic_opaque_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(analytic_opaque_pipeline);
         }
         if (analytic_mask_chain_pipeline != nullptr) {
             wgpuRenderPipelineRelease(analytic_mask_chain_pipeline);

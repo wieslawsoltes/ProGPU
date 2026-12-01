@@ -5,11 +5,22 @@
 #include <cstdint>
 #include <limits>
 
+// The fragment program of an analytic draw: the general vector program, the
+// solid-box program (every primitive a solid-brush fill of a box or circular
+// rounded box), or the opaque program (every primitive an opaque solid
+// rectangle on framebuffer pixel boundaries, drawn without blending).
+enum class semantic_analytic_family : std::uint32_t {
+    general = 0U,
+    solid_box = 1U,
+    opaque = 2U,
+};
+
 struct semantic_analytic_draw {
     std::uint64_t vertex_offset_bytes = 0U;
     std::uint64_t index_offset_bytes = 0U;
     std::uint32_t vertex_count = 0U;
     std::uint32_t index_count = 0U;
+    semantic_analytic_family family = semantic_analytic_family::general;
 
     bool operator==(const semantic_analytic_draw&) const = default;
 };
@@ -20,7 +31,8 @@ inline bool try_merge_semantic_analytic_draw(
     constexpr std::uint64_t vertex_stride =
         sizeof(progpu::native::vector_vertex);
     constexpr std::uint64_t index_stride = sizeof(std::uint32_t);
-    if (retained.vertex_count == 0U || retained.index_count == 0U ||
+    if (retained.family != next.family ||
+        retained.vertex_count == 0U || retained.index_count == 0U ||
         next.vertex_count == 0U || next.index_count == 0U ||
         retained.vertex_count >
             std::numeric_limits<std::uint32_t>::max() - next.vertex_count ||

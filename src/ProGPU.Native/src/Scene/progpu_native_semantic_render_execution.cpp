@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 
+
 namespace progpu::native::execution {
 
 namespace {
@@ -2333,6 +2334,18 @@ progpu_native_status render_scene(
     if (semantic_analytic_draw_count != 0U &&
         !semantic_analytic_page_hit) {
         std::vector<semantic_analytic_draw> compiled_draws;
+        // A prepared analytic primitive of the command being compiled, with its
+        // pixel-aligned bounds when it is an opaque pixel-aligned rectangle.
+        struct analytic_family_rectangle {
+            progpu_native_analytic_primitive primitive{};
+            std::uint32_t brush_index = 0U;
+            bool aligned = false;
+            float left = 0.0F;
+            float top = 0.0F;
+            float right = 0.0F;
+            float bottom = 0.0F;
+        };
+        std::vector<analytic_family_rectangle> analytic_family_scratch;
         try {
             compiled_draws.reserve(semantic_analytic_draw_count);
             engine->vertices.clear();
@@ -2376,10 +2389,17 @@ progpu_native_status render_scene(
                 const auto resource = read_resource(command.resource_index);
                 const std::size_t vertex_start = engine->vertices.size();
                 const std::size_t index_start = engine->indices.size();
+                auto family = semantic_analytic_family::general;
                 if (command.kind ==
                     PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC) {
                     const std::size_t primitive_count = resource.payload_size /
                         sizeof(progpu_native_analytic_primitive);
+                    // The family of the draw: every primitive a solid-brush
+                    // fill of a box or circular rounded box (solid box), and
+                    // also an opaque pixel-aligned rectangle (opaque).
+                    bool solid_box = primitive_count != 0U;
+                    bool opaque = solid_box;
+                    analytic_family_scratch.clear();
                     for (std::size_t primitive_index = 0U;
                          primitive_index < primitive_count;
                          ++primitive_index) {
@@ -2406,6 +2426,65 @@ progpu_native_status render_scene(
                         } else {
                             apply_semantic_transform(primitive, state);
                             apply_analytic_material(primitive, *brush);
+                        }
+                        // The material the fragment program reads at the
+                        // primitive's brush index.
+                        const auto* material = brush != nullptr
+                            ? brush
+                            : try_get_packed_brush(
+                                semantic_brush_page,
+                                brush_index);
+                        const bool solid_fill = material != nullptr &&
+                            material->type == PROGPU_NATIVE_SCENE_BRUSH_SOLID &&
+                            primitive.stroke_thickness == 0.0F &&
+                            (primitive.kind == PROGPU_NATIVE_PRIMITIVE_RECTANGLE ||
+                                primitive.kind ==
+                                    PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE);
+                        analytic_family_rectangle bounds{};
+                        bounds.primitive = primitive;
+                        bounds.brush_index = brush_index;
+                        bounds.aligned = solid_fill &&
+                            material->opacity == 1.0F &&
+                            primitive.color.a == 1.0F &&
+                            progpu::native::try_get_pixel_aligned_rectangle(
+                                primitive,
+                                frame->dpi_scale,
+                                bounds.left,
+                                bounds.top,
+                                bounds.right,
+                                bounds.bottom);
+                        solid_box = solid_box && solid_fill;
+                        opaque = opaque && bounds.aligned;
+                        analytic_family_scratch.push_back(bounds);
+                    }
+                    if (opaque) {
+                        family = semantic_analytic_family::opaque;
+                    } else if (solid_box) {
+                        family = semantic_analytic_family::solid_box;
+                    }
+                    for (std::size_t primitive_index = 0U;
+                         primitive_index < primitive_count;
+                         ++primitive_index) {
+                        const auto& prepared =
+                            analytic_family_scratch[primitive_index];
+                        const auto& primitive = prepared.primitive;
+                        const std::uint32_t brush_index = prepared.brush_index;
+                        if (opaque) {
+                            if (!progpu::native::append_pixel_aligned_rectangle(
+                                    primitive,
+                                    frame->dpi_scale,
+                                    prepared.left,
+                                    prepared.top,
+                                    prepared.right,
+                                    prepared.bottom,
+                                    engine->vertices,
+                                    engine->indices,
+                                    static_cast<float>(brush_index))) {
+                                return engine->fail(
+                                    PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+                                    "A preflighted semantic analytic payload could not be compiled.");
+                            }
+                            continue;
                         }
                         float minimum_scale = 0.0F;
                         if (!progpu::native::try_get_minimum_scale(
@@ -2667,7 +2746,8 @@ progpu_native_status render_scene(
                         sizeof(progpu::native::vector_vertex),
                     index_start * sizeof(std::uint32_t),
                     static_cast<std::uint32_t>(vertex_count),
-                    static_cast<std::uint32_t>(index_count)});
+                    static_cast<std::uint32_t>(index_count),
+                    family});
             }
         } catch (const std::bad_alloc&) {
             return engine->fail(
@@ -6816,13 +6896,33 @@ progpu_native_status render_scene(
                 continue;
             }
             if (operation.kind == semantic_replay_kind::clear_target) {
-                finish_pass();
                 const bool root_target = operation.target_layer == PROGPU_NATIVE_SCENE_NO_INDEX;
                 if ((!root_target && operation.target_layer >= engine->semantic_layer_slots.size()) ||
                     operation.target_width != (root_target ? frame->width : engine->semantic_layer_slots[operation.target_layer].width) ||
                     operation.target_height != (root_target ? frame->height : engine->semantic_layer_slots[operation.target_layer].height) ||
-                    operation.target_ignores_alpha != (!root_target && layer_opaque_replay[operation.target_layer]))
+                    operation.target_ignores_alpha != (!root_target && layer_opaque_replay[operation.target_layer])) {
+                    finish_pass();
                     return fail_replay("A target Clear lost its actual attachment identity.");
+                }
+                // The open pass of the Clear's attachment draws it in place:
+                // the pass is not ended, so many clears do not each load and
+                // store the whole attachment.
+                if (pass != nullptr &&
+                    active_target_layer == operation.target_layer &&
+                    !active_pass_uses_depth) {
+                    const auto clear_status = encode_target_clear_in_pass(*engine, pass,
+                        operation.target_width, operation.target_height,
+                        {operation.clip_x, operation.clip_y, operation.clip_width, operation.clip_height, true},
+                        operation.clear_color, operation.target_ignores_alpha);
+                    if (clear_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        finish_pass();
+                        discard_encoder();
+                        return clear_status;
+                    }
+                    ++executed_draw_calls;
+                    continue;
+                }
+                finish_pass();
                 const auto clear_status = encode_target_clear(*engine, target_view(operation.target_layer),
                     operation.target_width, operation.target_height,
                     {operation.clip_x, operation.clip_y, operation.clip_width, operation.clip_height, true},

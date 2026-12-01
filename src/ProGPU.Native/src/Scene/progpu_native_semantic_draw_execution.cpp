@@ -303,8 +303,13 @@ progpu_native_status encode_semantic_analytic_draw(
     const bool masked = mask_bind_group != nullptr ||
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
+    // A masked draw keeps the general program: its mask multiplies the coverage
+    // of every family alike.
+    const bool family_program = !masked &&
+        draw.family != semantic_analytic_family::general;
     if ((!masked && engine.analytic_pipeline == nullptr &&
             !create_analytic_pipeline(engine)) ||
+        (family_program && !create_analytic_family_pipelines(engine)) ||
         (masked && !chained && engine.analytic_masked_pipeline == nullptr &&
             !create_analytic_masked_pipeline(engine)) ||
         (chained && engine.analytic_mask_chain_pipeline == nullptr &&
@@ -314,10 +319,16 @@ progpu_native_status encode_semantic_analytic_draw(
             "The semantic analytic WebGPU pipeline could not be created.");
     }
 
+    WGPURenderPipeline unmasked_pipeline = engine.analytic_pipeline;
+    if (family_program) {
+        unmasked_pipeline = draw.family == semantic_analytic_family::opaque
+            ? engine.analytic_opaque_pipeline
+            : engine.analytic_solid_box_pipeline;
+    }
     Commands::set_pipeline(
         encoder,
         chained ? engine.analytic_mask_chain_pipeline :
-        masked ? engine.analytic_masked_pipeline : engine.analytic_pipeline);
+        masked ? engine.analytic_masked_pipeline : unmasked_pipeline);
     Commands::set_bind_group(
         encoder, 0U, uniform_group);
     Commands::set_bind_group(

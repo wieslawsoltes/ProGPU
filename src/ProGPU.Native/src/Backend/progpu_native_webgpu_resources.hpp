@@ -35,11 +35,28 @@ struct target_clear_pipeline_resources final {
     WGPUBindGroupLayout binding_layout = nullptr;
     WGPUPipelineLayout pipeline_layout = nullptr;
     WGPURenderPipeline pipeline = nullptr;
+    // The uniform bindings of the colors of recent in-pass clears, replaced in
+    // turn: a clear of a recent color binds its retained, never rewritten buffer.
+    struct color_binding final {
+        float color[4] = {};
+        WGPUBuffer buffer = nullptr;
+        WGPUBindGroup bind_group = nullptr;
+    };
+    static constexpr unsigned color_binding_count = 16U;
+    color_binding colors[color_binding_count] = {};
+    unsigned next_color = 0U;
     target_clear_pipeline_resources() = default;
     target_clear_pipeline_resources(const target_clear_pipeline_resources&) = delete;
     target_clear_pipeline_resources& operator=(const target_clear_pipeline_resources&) = delete;
     ~target_clear_pipeline_resources() { reset(); }
+    void release_color(color_binding& binding) noexcept {
+        if (binding.bind_group != nullptr) wgpuBindGroupRelease(binding.bind_group);
+        if (binding.buffer != nullptr) wgpuBufferRelease(binding.buffer);
+        binding = color_binding{};
+    }
     void reset() noexcept {
+        for (auto& binding : colors) release_color(binding);
+        next_color = 0U;
         if (pipeline != nullptr) wgpuRenderPipelineRelease(pipeline);
         if (pipeline_layout != nullptr) wgpuPipelineLayoutRelease(pipeline_layout);
         if (binding_layout != nullptr) wgpuBindGroupLayoutRelease(binding_layout);
