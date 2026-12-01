@@ -227,8 +227,8 @@ WGPUBindGroup create_analytic_uniform_bind_group(
         engine.analytic_uniform_buffer,
         brush_buffer,
         brush_buffer_size,
-        engine.analytic_gradient_buffer,
-        engine.analytic_gradient_buffer_size,
+        engine.compiled->analytic_gradient_buffer,
+        engine.compiled->analytic_gradient_buffer_size,
         "ProGPU native analytic bind group");
 }
 
@@ -242,11 +242,11 @@ bool ensure_analytic_material_buffers(
     required_gradient_size = std::max<std::uint64_t>(
         required_gradient_size,
         sizeof(progpu_native_scene_gradient_stop));
-    if (required_brush_size <= engine.analytic_brush_buffer_size &&
-        required_gradient_size <= engine.analytic_gradient_buffer_size &&
-        engine.analytic_brush_buffer != nullptr &&
-        engine.analytic_gradient_buffer != nullptr &&
-        engine.analytic_uniform_bind_group != nullptr) {
+    if (required_brush_size <= engine.compiled->analytic_brush_buffer_size &&
+        required_gradient_size <= engine.compiled->analytic_gradient_buffer_size &&
+        engine.compiled->analytic_brush_buffer != nullptr &&
+        engine.compiled->analytic_gradient_buffer != nullptr &&
+        engine.compiled->analytic_uniform_bind_group != nullptr) {
         return true;
     }
 
@@ -267,22 +267,22 @@ bool ensure_analytic_material_buffers(
     std::uint64_t new_brush_size = 0U;
     std::uint64_t new_gradient_size = 0U;
     if (!grow_capacity(
-            engine.analytic_brush_buffer_size,
+            engine.compiled->analytic_brush_buffer_size,
             initial_brush_buffer_size,
             required_brush_size,
             new_brush_size) ||
         !grow_capacity(
-            engine.analytic_gradient_buffer_size,
+            engine.compiled->analytic_gradient_buffer_size,
             sizeof(progpu_native_scene_gradient_stop),
             required_gradient_size,
             new_gradient_size)) {
         return false;
     }
 
-    const bool replace_brush = engine.analytic_brush_buffer == nullptr ||
-        new_brush_size != engine.analytic_brush_buffer_size;
-    const bool replace_gradient = engine.analytic_gradient_buffer == nullptr ||
-        new_gradient_size != engine.analytic_gradient_buffer_size;
+    const bool replace_brush = engine.compiled->analytic_brush_buffer == nullptr ||
+        new_brush_size != engine.compiled->analytic_brush_buffer_size;
+    const bool replace_gradient = engine.compiled->analytic_gradient_buffer == nullptr ||
+        new_gradient_size != engine.compiled->analytic_gradient_buffer_size;
     WGPUBuffer replacement_brush = nullptr;
     WGPUBuffer replacement_gradient = nullptr;
     if (replace_brush) {
@@ -315,10 +315,10 @@ bool ensure_analytic_material_buffers(
     }
     WGPUBuffer selected_brush = replace_brush
         ? replacement_brush
-        : engine.analytic_brush_buffer;
+        : engine.compiled->analytic_brush_buffer;
     WGPUBuffer selected_gradient = replace_gradient
         ? replacement_gradient
-        : engine.analytic_gradient_buffer;
+        : engine.compiled->analytic_gradient_buffer;
     WGPUBindGroup replacement_group =
         create_analytic_uniform_bind_group_for_buffer(
             engine,
@@ -342,23 +342,23 @@ bool ensure_analytic_material_buffers(
 
     engine.release_semantic_layer_analytic_bindings();
     engine.release_glyph_paint_uniform_bindings();
-    if (engine.analytic_uniform_bind_group != nullptr) {
-        wgpuBindGroupRelease(engine.analytic_uniform_bind_group);
+    if (engine.compiled->analytic_uniform_bind_group != nullptr) {
+        wgpuBindGroupRelease(engine.compiled->analytic_uniform_bind_group);
     }
-    if (replace_brush && engine.analytic_brush_buffer != nullptr) {
-        wgpuBufferDestroy(engine.analytic_brush_buffer);
-        wgpuBufferRelease(engine.analytic_brush_buffer);
+    if (replace_brush && engine.compiled->analytic_brush_buffer != nullptr) {
+        wgpuBufferDestroy(engine.compiled->analytic_brush_buffer);
+        wgpuBufferRelease(engine.compiled->analytic_brush_buffer);
     }
-    if (replace_gradient && engine.analytic_gradient_buffer != nullptr) {
-        wgpuBufferDestroy(engine.analytic_gradient_buffer);
-        wgpuBufferRelease(engine.analytic_gradient_buffer);
+    if (replace_gradient && engine.compiled->analytic_gradient_buffer != nullptr) {
+        wgpuBufferDestroy(engine.compiled->analytic_gradient_buffer);
+        wgpuBufferRelease(engine.compiled->analytic_gradient_buffer);
     }
-    engine.analytic_brush_buffer = selected_brush;
-    engine.analytic_brush_buffer_size = new_brush_size;
-    engine.analytic_gradient_buffer = selected_gradient;
-    engine.analytic_gradient_buffer_size = new_gradient_size;
-    engine.analytic_uniform_bind_group = replacement_group;
-    engine.analytic_material_owner_hash = 0U;
+    engine.compiled->analytic_brush_buffer = selected_brush;
+    engine.compiled->analytic_brush_buffer_size = new_brush_size;
+    engine.compiled->analytic_gradient_buffer = selected_gradient;
+    engine.compiled->analytic_gradient_buffer_size = new_gradient_size;
+    engine.compiled->analytic_uniform_bind_group = replacement_group;
+    engine.compiled->analytic_material_owner_hash = 0U;
     return true;
 }
 
@@ -369,7 +369,7 @@ bool ensure_analytic_brush_buffer(
         engine,
         required_size,
         std::max<std::uint64_t>(
-            engine.analytic_gradient_buffer_size,
+            engine.compiled->analytic_gradient_buffer_size,
             sizeof(progpu_native_scene_gradient_stop)));
 }
 
@@ -482,7 +482,7 @@ bool create_analytic_pipeline(progpu_native_engine& engine) {
 bool create_analytic_resources(progpu_native_engine& engine) {
     if (engine.analytic_resources_ready) return true;
     if (!create_analytic_bind_group_layouts(engine) ||
-        engine.analytic_uniform_buffer != nullptr || engine.analytic_gradient_buffer != nullptr ||
+        engine.analytic_uniform_buffer != nullptr || engine.compiled->analytic_gradient_buffer != nullptr ||
         engine.analytic_sentinel_texture != nullptr || engine.analytic_sentinel_texture_view != nullptr ||
         engine.analytic_sentinel_sampler != nullptr || engine.analytic_atlas_bind_group != nullptr)
         return false;
@@ -499,15 +499,15 @@ bool create_analytic_resources(progpu_native_engine& engine) {
     gradient_descriptor.label = progpu::native::webgpu::string_view("ProGPU native analytic gradient sentinel");
     gradient_descriptor.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
     gradient_descriptor.size = 32U;
-    engine.analytic_gradient_buffer = wgpuDeviceCreateBuffer(
+    engine.compiled->analytic_gradient_buffer = wgpuDeviceCreateBuffer(
         engine.device,
         &gradient_descriptor);
 
     if (engine.analytic_uniform_buffer == nullptr ||
-        engine.analytic_gradient_buffer == nullptr) {
+        engine.compiled->analytic_gradient_buffer == nullptr) {
         return false;
     }
-    engine.analytic_gradient_buffer_size = 32U;
+    engine.compiled->analytic_gradient_buffer_size = 32U;
 
     WGPUTextureDescriptor texture_descriptor{};
     texture_descriptor.label = progpu::native::webgpu::string_view("ProGPU native analytic sentinel texture");
@@ -555,18 +555,18 @@ bool create_analytic_resources(progpu_native_engine& engine) {
     std::memcpy(solid_brush.data() + 4U, &opacity, sizeof(opacity));
     wgpuQueueWriteBuffer(
         engine.queue,
-        engine.analytic_brush_buffer,
+        engine.compiled->analytic_brush_buffer,
         0U,
         solid_brush.data(),
         solid_brush.size());
     std::array<std::byte, 32U> gradient_sentinel{};
     wgpuQueueWriteBuffer(
         engine.queue,
-        engine.analytic_gradient_buffer,
+        engine.compiled->analytic_gradient_buffer,
         0U,
         gradient_sentinel.data(),
         gradient_sentinel.size());
-    engine.analytic_material_owner_hash = 0U;
+    engine.compiled->analytic_material_owner_hash = 0U;
 
     const std::array<WGPUBindGroupEntry, 2U> atlas_entries{{
         {nullptr, 0U, nullptr, 0U, 0U,

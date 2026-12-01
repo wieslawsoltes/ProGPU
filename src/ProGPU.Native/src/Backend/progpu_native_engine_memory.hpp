@@ -60,15 +60,15 @@ inline void collect_engine_memory(
 #define T(field) inventory.texture(engine.field)
     B(uniform_buffer);
     B(analytic_uniform_buffer);
-    B(analytic_brush_buffer);
-    B(analytic_gradient_buffer);
-    B(text_style_buffer);
-    B(text_vertex_buffer);
+    B(compiled->analytic_brush_buffer);
+    B(compiled->analytic_gradient_buffer);
+    B(compiled->text_style_buffer);
+    B(compiled->text_vertex_buffer);
     B(glyph_paint_buffer);
-    B(vertex_buffer);
-    B(index_buffer);
-    B(path_vertex_buffer);
-    B(path_index_buffer);
+    B(compiled->vertex_buffer);
+    B(compiled->index_buffer);
+    B(compiled->path_vertex_buffer);
+    B(compiled->path_index_buffer);
     B(image_uniform_buffer);
     B(image_mask_uniform_buffer);
     B(image_vertex_buffer);

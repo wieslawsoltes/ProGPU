@@ -2256,22 +2256,22 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained-brush GPU page could not be allocated.");
         }
-        if (engine->analytic_material_owner_hash !=
+        if (compiled.analytic_material_owner_hash !=
                 compiled.hashes.brush ||
-            engine->analytic_material_owner_hash == 0U) {
+            compiled.analytic_material_owner_hash == 0U) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->analytic_brush_buffer,
+                compiled.analytic_brush_buffer,
                 0U,
                 semantic_brush_page.brushes.data(),
                 semantic_brush_bytes);
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->analytic_gradient_buffer,
+                compiled.analytic_gradient_buffer,
                 0U,
                 semantic_brush_page.gradient_stops.data(),
                 semantic_gradient_stop_bytes);
-            engine->analytic_material_owner_hash =
+            compiled.analytic_material_owner_hash =
                 compiled.hashes.brush;
             semantic_brush_upload_bytes = semantic_brush_bytes;
             semantic_gradient_stop_upload_bytes =
@@ -2291,16 +2291,16 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic retained text-style GPU page could not be allocated.");
         }
-        if (engine->text_style_owner_hash !=
+        if (compiled.text_style_owner_hash !=
                 compiled.hashes.text_style ||
-            engine->text_style_owner_hash == 0U) {
+            compiled.text_style_owner_hash == 0U) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->text_style_buffer,
+                compiled.text_style_buffer,
                 0U,
                 semantic_text_style_page.styles.data(),
                 semantic_text_style_bytes);
-            engine->text_style_owner_hash =
+            compiled.text_style_owner_hash =
                 compiled.hashes.text_style;
             semantic_text_style_upload_bytes = semantic_text_style_bytes;
         }
@@ -2361,16 +2361,16 @@ progpu_native_status render_scene(
         std::vector<semantic_analytic_draw> compiled_draws;
         try {
             compiled_draws.reserve(semantic_analytic_draw_count);
-            engine->vertices.clear();
-            engine->indices.clear();
-            engine->vertices.reserve(static_cast<std::size_t>(
+            compiled.vertices.clear();
+            compiled.indices.clear();
+            compiled.vertices.reserve(static_cast<std::size_t>(
                 semantic_analytic_vertex_bytes /
                     sizeof(progpu::native::vector_vertex)));
-            engine->indices.reserve(static_cast<std::size_t>(
+            compiled.indices.reserve(static_cast<std::size_t>(
                 semantic_analytic_index_bytes /
                     sizeof(std::uint32_t)));
-            engine->geometry_cache_valid = false;
-            engine->geometry_gpu_cache_valid = false;
+            compiled.geometry_cache_valid = false;
+            compiled.geometry_gpu_cache_valid = false;
 
             semantic_state_cursor state_cursor(
                 bytes, header, presentation.dpi_scale_x, presentation.dpi_scale_y);
@@ -2401,8 +2401,8 @@ progpu_native_status render_scene(
                     continue;
                 }
                 const auto resource = read_resource(command.resource_index);
-                const std::size_t vertex_start = engine->vertices.size();
-                const std::size_t index_start = engine->indices.size();
+                const std::size_t vertex_start = compiled.vertices.size();
+                const std::size_t index_start = compiled.indices.size();
                 if (command.kind ==
                     PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC) {
                     const std::size_t primitive_count = resource.payload_size /
@@ -2441,8 +2441,8 @@ progpu_native_status render_scene(
                             !progpu::native::append_analytic_primitive(
                                 primitive,
                                 antialias_padding_pixels / minimum_scale,
-                                engine->vertices,
-                                engine->indices,
+                                compiled.vertices,
+                                compiled.indices,
                                 static_cast<float>(brush_index))) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
@@ -2483,8 +2483,8 @@ progpu_native_status render_scene(
                         if (!progpu::native::append_geometry_primitive(
                                 primitive,
                                 static_cast<float>(brush_index),
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic geometry payload could not be compiled.");
@@ -2537,8 +2537,8 @@ progpu_native_status render_scene(
                                 point_count,
                                 static_cast<float>(brush_index),
                                 local_brush_coordinates,
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic point-batch payload could not be compiled.");
@@ -2595,7 +2595,7 @@ progpu_native_status render_scene(
                                     target_cursor.current_presentation(), source_x, source_y))
                                 return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "A preflighted source coverage frame changed during compilation.");
                             append_source_coverage(mesh, source_vertices, source_x, source_y, state.opacity,
-                                static_cast<float>(brush_index), engine->vertices, engine->indices);
+                                static_cast<float>(brush_index), compiled.vertices, compiled.indices);
                             continue;
                         }
                         apply_semantic_transform(mesh, state);
@@ -2607,8 +2607,8 @@ progpu_native_status render_scene(
                                 source_index_count,
                                 state.opacity,
                                 static_cast<float>(brush_index),
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic vertex-mesh payload could not be compiled.");
@@ -2669,8 +2669,8 @@ progpu_native_status render_scene(
                                 static_cast<float>(brush_index),
                                 engine->spline_sampled_points,
                                 engine->spline_work,
-                                engine->vertices,
-                                engine->indices)) {
+                                compiled.vertices,
+                                compiled.indices)) {
                             return engine->fail(
                                 PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                                 "A preflighted semantic stroke-batch payload could not be compiled.");
@@ -2678,9 +2678,9 @@ progpu_native_status render_scene(
                     }
                 }
                 const std::size_t vertex_count =
-                    engine->vertices.size() - vertex_start;
+                    compiled.vertices.size() - vertex_start;
                 const std::size_t index_count =
-                    engine->indices.size() - index_start;
+                    compiled.indices.size() - index_start;
                 if (vertex_count >
                         std::numeric_limits<std::uint32_t>::max() ||
                     index_count >
@@ -2703,10 +2703,10 @@ progpu_native_status render_scene(
         }
 
         const std::uint64_t compiled_vertex_bytes =
-            engine->vertices.size() *
+            compiled.vertices.size() *
                 sizeof(progpu::native::vector_vertex);
         const std::uint64_t compiled_index_bytes =
-            engine->indices.size() * sizeof(std::uint32_t);
+            compiled.indices.size() * sizeof(std::uint32_t);
         if (compiled_draws.size() != semantic_analytic_draw_count ||
             compiled_vertex_bytes > semantic_analytic_vertex_bytes ||
             compiled_index_bytes > semantic_analytic_index_bytes) {
@@ -2727,11 +2727,11 @@ progpu_native_status render_scene(
             };
         };
         semantic_analytic_vertex_upload_bytes = semantic_analytic_page.vertex_mirror.upload(
-            std::as_bytes(std::span(engine->vertices)),
+            std::as_bytes(std::span(compiled.vertices)),
             write_to(semantic_analytic_page.vertex_buffer),
             engine->counted_uploads);
         semantic_analytic_index_upload_bytes = semantic_analytic_page.index_mirror.upload(
-            std::as_bytes(std::span(engine->indices)),
+            std::as_bytes(std::span(compiled.indices)),
             write_to(semantic_analytic_page.index_buffer),
             engine->counted_uploads,
             progpu::native::range_upload_content::indices);
@@ -3011,8 +3011,8 @@ progpu_native_status render_scene(
     if (semantic_path_draw_count != 0U &&
         compiled.path_gpu_scene_hash !=
             path_replay_hash) {
-        engine->path_cache_valid = false;
-        engine->path_gpu_cache_valid = false;
+        compiled.path_cache_valid = false;
+        compiled.path_gpu_cache_valid = false;
     }
 
     auto& semantic_glyph_page = compiled.glyph_cache;
@@ -3404,8 +3404,8 @@ progpu_native_status render_scene(
     if (semantic_glyph_draw_count != 0U &&
         compiled.glyph_gpu_scene_hash !=
             glyph_replay_hash) {
-        engine->glyph_cache_valid = false;
-        engine->glyph_gpu_cache_valid = false;
+        compiled.glyph_cache_valid = false;
+        compiled.glyph_gpu_cache_valid = false;
     }
     if (semantic_glyph_draw_count != 0U &&
         !prepare_color_glyph_atlas(
@@ -4033,8 +4033,8 @@ progpu_native_status render_scene(
         // The atlas cache may hold tiles that encoder was to write.
         engine->glyph_atlas_cache.clear();
         engine->glyph_raster_cache_valid = false;
-        engine->glyph_cache_valid = false;
-        engine->glyph_gpu_cache_valid = false;
+        compiled.glyph_cache_valid = false;
+        compiled.glyph_gpu_cache_valid = false;
         if (engine->semantic_encoder != nullptr) {
             wgpuCommandEncoderRelease(engine->semantic_encoder);
             engine->semantic_encoder = nullptr;
@@ -4151,8 +4151,8 @@ progpu_native_status render_scene(
     if (semantic_path_draw_count != 0U &&
         (compiled.path_gpu_scene_hash !=
                 path_replay_hash ||
-            !engine->path_cache_valid ||
-            !engine->path_gpu_cache_valid)) {
+            !compiled.path_cache_valid ||
+            !compiled.path_gpu_cache_valid)) {
         progpu_native_path_frame family{};
         family.struct_size = sizeof(family);
         family.width = frame->width;
@@ -4279,8 +4279,8 @@ progpu_native_status render_scene(
     if (semantic_glyph_draw_count != 0U &&
         (compiled.glyph_gpu_scene_hash !=
                 glyph_replay_hash ||
-            !engine->glyph_cache_valid ||
-            !engine->glyph_gpu_cache_valid)) {
+            !compiled.glyph_cache_valid ||
+            !compiled.glyph_gpu_cache_valid)) {
         progpu_native_glyph_frame family{};
         family.struct_size = sizeof(family);
         family.width = frame->width;

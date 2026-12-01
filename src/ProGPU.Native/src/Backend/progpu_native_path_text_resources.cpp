@@ -559,11 +559,11 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
 bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster) {
     if (!create_analytic_resources(engine) ||
         (require_vector_raster && !create_vector_glyph_raster_resources(engine))) return false;
-    if (engine.text_pipeline != nullptr && engine.text_uniform_bind_group != nullptr &&
+    if (engine.text_pipeline != nullptr && engine.compiled->text_uniform_bind_group != nullptr &&
         engine.text_atlas_bind_group != nullptr) return true;
     if (engine.text_shader != nullptr || engine.text_pipeline != nullptr ||
         engine.text_uniform_layout != nullptr || engine.text_atlas_layout != nullptr ||
-        engine.text_style_buffer != nullptr || engine.text_uniform_bind_group != nullptr ||
+        engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
         engine.glyph_atlas_sampler != nullptr || engine.glyph_atlas_texture != nullptr ||
         engine.glyph_atlas_texture_view != nullptr || engine.text_atlas_bind_group != nullptr) return false;
 
@@ -589,26 +589,26 @@ bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_ra
     style_descriptor.usage = WGPUBufferUsage_Storage |
         WGPUBufferUsage_CopyDst;
     style_descriptor.size = 32U;
-    engine.text_style_buffer = wgpuDeviceCreateBuffer(
+    engine.compiled->text_style_buffer = wgpuDeviceCreateBuffer(
         engine.device,
         &style_descriptor);
-    if (engine.text_style_buffer == nullptr) {
+    if (engine.compiled->text_style_buffer == nullptr) {
         return false;
     }
-    engine.text_style_buffer_size = style_descriptor.size;
+    engine.compiled->text_style_buffer_size = style_descriptor.size;
     std::array<std::byte, 32U> style_bytes{};
     wgpuQueueWriteBuffer(
         engine.queue,
-        engine.text_style_buffer,
+        engine.compiled->text_style_buffer,
         0U,
         style_bytes.data(),
         style_bytes.size());
-    engine.text_uniform_bind_group = create_text_uniform_bind_group(
+    engine.compiled->text_uniform_bind_group = create_text_uniform_bind_group(
         engine,
-        engine.text_style_buffer,
-        engine.text_style_buffer_size,
+        engine.compiled->text_style_buffer,
+        engine.compiled->text_style_buffer_size,
         "ProGPU native text uniform bind group");
-    if (engine.text_uniform_bind_group == nullptr) {
+    if (engine.compiled->text_uniform_bind_group == nullptr) {
         return false;
     }
 
@@ -669,13 +669,13 @@ bool ensure_text_style_buffer(
         engine.analytic_uniform_buffer == nullptr) {
         return false;
     }
-    if (engine.text_style_buffer != nullptr &&
-        required_size <= engine.text_style_buffer_size) {
+    if (engine.compiled->text_style_buffer != nullptr &&
+        required_size <= engine.compiled->text_style_buffer_size) {
         return true;
     }
     std::uint64_t capacity = 0U;
     if (!progpu::native::try_calculate_buffer_capacity(
-            engine.text_style_buffer_size,
+            engine.compiled->text_style_buffer_size,
             required_size,
             32U,
             engine.max_buffer_size,
@@ -704,17 +704,17 @@ bool ensure_text_style_buffer(
         return false;
     }
     engine.release_semantic_layer_text_bindings();
-    if (engine.text_uniform_bind_group != nullptr) {
-        wgpuBindGroupRelease(engine.text_uniform_bind_group);
+    if (engine.compiled->text_uniform_bind_group != nullptr) {
+        wgpuBindGroupRelease(engine.compiled->text_uniform_bind_group);
     }
-    if (engine.text_style_buffer != nullptr) {
-        wgpuBufferDestroy(engine.text_style_buffer);
-        wgpuBufferRelease(engine.text_style_buffer);
+    if (engine.compiled->text_style_buffer != nullptr) {
+        wgpuBufferDestroy(engine.compiled->text_style_buffer);
+        wgpuBufferRelease(engine.compiled->text_style_buffer);
     }
-    engine.text_style_buffer = replacement;
-    engine.text_style_buffer_size = capacity;
-    engine.text_uniform_bind_group = replacement_group;
-    engine.text_style_owner_hash = 0U;
+    engine.compiled->text_style_buffer = replacement;
+    engine.compiled->text_style_buffer_size = capacity;
+    engine.compiled->text_uniform_bind_group = replacement_group;
+    engine.compiled->text_style_owner_hash = 0U;
     return true;
 }
 

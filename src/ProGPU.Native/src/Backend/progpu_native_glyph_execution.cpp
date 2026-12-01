@@ -947,11 +947,11 @@ progpu_native_status render_glyphs(
         (frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD) != 0U;
     const bool compiled_payload_hit = retain_compiled_payload &&
-        engine->glyph_cache_valid &&
+        engine->compiled->glyph_cache_valid &&
         engine->glyph_raster_cache_valid &&
         engine->glyph_raster_generation == engine->glyph_atlas_generation &&
-        engine->glyph_content_revision == frame->content_revision &&
-        engine->glyph_dpi_scale == frame->dpi_scale;
+        engine->compiled->glyph_content_revision == frame->content_revision &&
+        engine->compiled->glyph_dpi_scale == frame->dpi_scale;
     // A scene names the outlines registered with the engine by serial, one per
     // outline of its glyph page (zero: the page carries the outline). Such an
     // outline has no segments in the frame; the registry holds them.
@@ -1021,13 +1021,13 @@ progpu_native_status render_glyphs(
     glyph_atlas_cursor atlas_cursor{};
 
     if (!compiled_payload_hit) {
-        engine->glyph_cache_valid = false;
-        engine->glyph_gpu_cache_valid = false;
+        engine->compiled->glyph_cache_valid = false;
+        engine->compiled->glyph_gpu_cache_valid = false;
         try {
-            engine->glyph_instances.clear();
-            engine->glyph_instances.reserve(frame->glyph_count);
-            engine->glyph_source_alphas.clear();
-            engine->glyph_source_alphas.reserve(frame->glyph_count);
+            engine->compiled->glyph_instances.clear();
+            engine->compiled->glyph_instances.reserve(frame->glyph_count);
+            engine->compiled->glyph_source_alphas.clear();
+            engine->compiled->glyph_source_alphas.reserve(frame->glyph_count);
 
             if (rebuild_rasters) {
                 engine->glyph_raster_cache_valid = false;
@@ -1489,34 +1489,34 @@ progpu_native_status render_glyphs(
                         ? -1.0F : 16.0F * static_cast<float>(
                             engine->compiled->glyph_cache.paints[paint_index].coverage_transfer);
                 }
-                engine->glyph_instances.push_back(instance);
-                engine->glyph_source_alphas.push_back(glyph.color.a);
+                engine->compiled->glyph_instances.push_back(instance);
+                engine->compiled->glyph_source_alphas.push_back(glyph.color.a);
             }
 
             if (retain_compiled_payload) {
-                engine->glyph_content_revision = frame->content_revision;
-                engine->glyph_dpi_scale = frame->dpi_scale;
-                engine->glyph_opacity = draw_state.opacity;
-                engine->glyph_payload_hash = append_content_hash64(
+                engine->compiled->glyph_content_revision = frame->content_revision;
+                engine->compiled->glyph_dpi_scale = frame->dpi_scale;
+                engine->compiled->glyph_opacity = draw_state.opacity;
+                engine->compiled->glyph_payload_hash = append_content_hash64(
                     14695981039346656037ULL,
-                    engine->glyph_instances.data(),
-                    engine->glyph_instances.size() *
+                    engine->compiled->glyph_instances.data(),
+                    engine->compiled->glyph_instances.size() *
                         sizeof(gpu_glyph_instance));
-                engine->glyph_payload_hash = append_content_hash64(
-                    engine->glyph_payload_hash,
+                engine->compiled->glyph_payload_hash = append_content_hash64(
+                    engine->compiled->glyph_payload_hash,
                     frame->outlines,
                     frame->outline_count *
                         sizeof(progpu_native_glyph_outline));
-                engine->glyph_payload_hash = append_content_hash64(
-                    engine->glyph_payload_hash,
+                engine->compiled->glyph_payload_hash = append_content_hash64(
+                    engine->compiled->glyph_payload_hash,
                     frame->segments,
                     frame->segment_count *
                         sizeof(progpu_native_path_segment));
-                engine->glyph_payload_hash = append_content_hash64(
-                    engine->glyph_payload_hash,
+                engine->compiled->glyph_payload_hash = append_content_hash64(
+                    engine->compiled->glyph_payload_hash,
                     outline_entries,
                     outline_entry_count * sizeof(std::uint64_t));
-                engine->glyph_cache_valid = true;
+                engine->compiled->glyph_cache_valid = true;
             }
         } catch (const std::bad_alloc&) {
             return engine->fail(
@@ -1526,35 +1526,35 @@ progpu_native_status render_glyphs(
     }
 
     const bool opacity_changed = compiled_payload_hit &&
-        engine->glyph_opacity != draw_state.opacity;
+        engine->compiled->glyph_opacity != draw_state.opacity;
     if (opacity_changed) {
-        if (engine->glyph_source_alphas.size() !=
-            engine->glyph_instances.size()) {
+        if (engine->compiled->glyph_source_alphas.size() !=
+            engine->compiled->glyph_instances.size()) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The retained glyph opacity cache is inconsistent.");
         }
         for (std::size_t index = 0U;
-             index < engine->glyph_instances.size();
+             index < engine->compiled->glyph_instances.size();
              ++index) {
-            engine->glyph_instances[index].color[3] =
-                engine->glyph_source_alphas[index] * draw_state.opacity;
+            engine->compiled->glyph_instances[index].color[3] =
+                engine->compiled->glyph_source_alphas[index] * draw_state.opacity;
         }
-        engine->glyph_opacity = draw_state.opacity;
-        engine->glyph_payload_hash = append_content_hash64(
+        engine->compiled->glyph_opacity = draw_state.opacity;
+        engine->compiled->glyph_payload_hash = append_content_hash64(
             14695981039346656037ULL,
-            engine->glyph_instances.data(),
-            engine->glyph_instances.size() * sizeof(gpu_glyph_instance));
-        engine->glyph_payload_hash = append_content_hash64(
-            engine->glyph_payload_hash,
+            engine->compiled->glyph_instances.data(),
+            engine->compiled->glyph_instances.size() * sizeof(gpu_glyph_instance));
+        engine->compiled->glyph_payload_hash = append_content_hash64(
+            engine->compiled->glyph_payload_hash,
             frame->outlines,
             frame->outline_count * sizeof(progpu_native_glyph_outline));
-        engine->glyph_payload_hash = append_content_hash64(
-            engine->glyph_payload_hash,
+        engine->compiled->glyph_payload_hash = append_content_hash64(
+            engine->compiled->glyph_payload_hash,
             frame->segments,
             frame->segment_count * sizeof(progpu_native_path_segment));
-        engine->glyph_payload_hash = append_content_hash64(
-            engine->glyph_payload_hash,
+        engine->compiled->glyph_payload_hash = append_content_hash64(
+            engine->compiled->glyph_payload_hash,
             outline_entries,
             outline_entry_count * sizeof(std::uint64_t));
     }
@@ -1581,10 +1581,10 @@ progpu_native_status render_glyphs(
         engine->glyph_atlas_generation == atlas_generation_before) {
         ++engine->glyph_atlas_generation;
     }
-    const std::uint64_t instance_bytes = engine->glyph_instances.size() *
+    const std::uint64_t instance_bytes = engine->compiled->glyph_instances.size() *
         sizeof(gpu_glyph_instance);
     const bool upload_instances =
-        !compiled_payload_hit || !engine->glyph_gpu_cache_valid ||
+        !compiled_payload_hit || !engine->compiled->glyph_gpu_cache_valid ||
         opacity_changed;
     if (instance_bytes != 0U &&
         !engine->ensure_text_vertex_buffer(instance_bytes)) {
@@ -1615,14 +1615,14 @@ progpu_native_status render_glyphs(
             engine->cached_analytic_uniforms,
             engine->analytic_uniform_cache_valid);
         if (upload_instances) {
-            instance_upload_bytes = engine->text_vertex_mirror.upload(
-                std::span(reinterpret_cast<const std::byte*>(engine->glyph_instances.data()),
+            instance_upload_bytes = engine->compiled->text_vertex_mirror.upload(
+                std::span(reinterpret_cast<const std::byte*>(engine->compiled->glyph_instances.data()),
                     static_cast<std::size_t>(instance_bytes)),
                 [engine](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
-                    wgpuQueueWriteBuffer(engine->queue, engine->text_vertex_buffer, offset, data, size);
+                    wgpuQueueWriteBuffer(engine->queue, engine->compiled->text_vertex_buffer, offset, data, size);
                 },
                 engine->counted_uploads);
-            engine->glyph_gpu_cache_valid = retain_compiled_payload;
+            engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
         }
     }
     // A rebuild whose outlines are all in the atlas has no raster work.
@@ -1950,7 +1950,7 @@ progpu_native_status render_glyphs(
     const std::uint32_t selected_instance_count =
         engine->compiled->glyph_draw_active
         ? engine->compiled->glyph_instance_count
-        : static_cast<std::uint32_t>(engine->glyph_instances.size());
+        : static_cast<std::uint32_t>(engine->compiled->glyph_instances.size());
     if (!engine->semantic_prepare_only) {
     WGPURenderPassColorAttachment color_attachment{};
     progpu::native::webgpu::initialize_color_attachment(color_attachment);
@@ -1984,9 +1984,9 @@ progpu_native_status render_glyphs(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native positioned glyph render pass could not be created.");
     }
-    if (selected_first_instance > engine->glyph_instances.size() ||
+    if (selected_first_instance > engine->compiled->glyph_instances.size() ||
         selected_instance_count >
-            engine->glyph_instances.size() - selected_first_instance) {
+            engine->compiled->glyph_instances.size() - selected_first_instance) {
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
         if (owns_encoder) {
@@ -2010,13 +2010,13 @@ progpu_native_status render_glyphs(
         }
         wgpuRenderPassEncoderSetPipeline(pass, engine->text_pipeline);
         wgpuRenderPassEncoderSetBindGroup(
-            pass, 0U, engine->text_uniform_bind_group, 0U, nullptr);
+            pass, 0U, engine->compiled->text_uniform_bind_group, 0U, nullptr);
         wgpuRenderPassEncoderSetBindGroup(
             pass, 1U, engine->text_atlas_bind_group, 0U, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(
             pass,
             0U,
-            engine->text_vertex_buffer,
+            engine->compiled->text_vertex_buffer,
             0U,
             instance_bytes);
         wgpuRenderPassEncoderDraw(
@@ -2110,10 +2110,10 @@ progpu_native_status render_glyphs(
     if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U) {
         payload_hash = retain_compiled_payload
-            ? engine->glyph_payload_hash
+            ? engine->compiled->glyph_payload_hash
             : append_content_hash64(
                 14695981039346656037ULL,
-                engine->glyph_instances.data(),
+                engine->compiled->glyph_instances.data(),
                 instance_bytes);
     }
     engine->last_error.clear();

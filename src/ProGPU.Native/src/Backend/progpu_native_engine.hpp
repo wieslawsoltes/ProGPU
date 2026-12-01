@@ -159,6 +159,65 @@ struct semantic_compiled_scene {
     std::uint32_t glyph_first_instance = 0U;
     std::uint32_t glyph_instance_count = 0U;
     std::uint64_t glyph_gpu_scene_hash = 0U;
+    // The GPU data of the families, with what the CPU keeps of it: the materials of the
+    // analytic and path families and of the text styles, with the bind groups that name
+    // them; the vertices and indices of the vector and path families; the glyph
+    // instances. Each compiled scene owns its own, so that compiling one leaves the
+    // others' as they were (#471). The atlases and the pipelines stay with the engine.
+    WGPUBuffer analytic_brush_buffer = nullptr;
+    std::uint64_t analytic_brush_buffer_size = 0U;
+    WGPUBuffer analytic_gradient_buffer = nullptr;
+    std::uint64_t analytic_gradient_buffer_size = 0U;
+    std::uint64_t analytic_material_owner_hash = 0U;
+    WGPUBindGroup analytic_uniform_bind_group = nullptr;
+    WGPUBuffer text_style_buffer = nullptr;
+    std::uint64_t text_style_buffer_size = 0U;
+    std::uint64_t text_style_owner_hash = 0U;
+    WGPUBindGroup text_uniform_bind_group = nullptr;
+    WGPUBuffer text_vertex_buffer = nullptr;
+    // What the buffer holds, so that new instances write what changed.
+    progpu::native::range_upload_mirror text_vertex_mirror;
+    std::uint64_t text_vertex_buffer_size = 0U;
+    WGPUBuffer vertex_buffer = nullptr;
+    WGPUBuffer index_buffer = nullptr;
+    std::uint64_t vertex_buffer_size = 0U;
+    std::uint64_t index_buffer_size = 0U;
+    WGPUBuffer path_vertex_buffer = nullptr;
+    WGPUBuffer path_index_buffer = nullptr;
+    // What the two buffers hold, so that a new payload writes what changed.
+    progpu::native::range_upload_mirror path_vertex_mirror;
+    progpu::native::range_upload_mirror path_index_mirror;
+    std::uint64_t path_vertex_buffer_size = 0U;
+    std::uint64_t path_index_buffer_size = 0U;
+    std::vector<progpu::native::vector_vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> primitive_brush_indices;
+    std::vector<std::uint32_t> polyline_brush_indices;
+    std::vector<std::uint32_t> spline_brush_indices;
+    std::vector<std::size_t> spline_segment_counts;
+    std::vector<std::byte> brush_bytes;
+    std::uint32_t geometry_content_revision = 0U;
+    float geometry_opacity = 1.0F;
+    std::uint64_t geometry_payload_hash = 0U;
+    bool geometry_cache_valid = false;
+    bool geometry_gpu_cache_valid = false;
+    std::vector<progpu::native::vector_vertex> path_vertices;
+    std::vector<std::uint32_t> path_indices;
+    std::vector<std::byte> path_brush_bytes;
+    std::uint32_t path_content_revision = 0U;
+    float path_dpi_scale = 0.0F;
+    float path_opacity = 1.0F;
+    std::uint64_t path_payload_hash = 0U;
+    bool path_cache_valid = false;
+    bool path_gpu_cache_valid = false;
+    std::vector<gpu_glyph_instance> glyph_instances;
+    std::vector<float> glyph_source_alphas;
+    std::uint32_t glyph_content_revision = 0U;
+    float glyph_dpi_scale = 0.0F;
+    float glyph_opacity = 1.0F;
+    std::uint64_t glyph_payload_hash = 0U;
+    bool glyph_cache_valid = false;
+    bool glyph_gpu_cache_valid = false;
 };
 
 struct progpu_native_engine {
@@ -201,12 +260,6 @@ struct progpu_native_engine {
     bool uniform_cache_valid = false;
     bool analytic_uniform_cache_valid = false;
     bool analytic_resources_ready = false;
-    WGPUBuffer analytic_brush_buffer = nullptr;
-    std::uint64_t analytic_brush_buffer_size = 0;
-    WGPUBuffer analytic_gradient_buffer = nullptr;
-    std::uint64_t analytic_gradient_buffer_size = 0U;
-    std::uint64_t analytic_material_owner_hash = 0U;
-    WGPUBindGroup analytic_uniform_bind_group = nullptr;
     WGPUBindGroup analytic_atlas_bind_group = nullptr;
     WGPUSampler analytic_sentinel_sampler = nullptr;
     WGPUTexture analytic_sentinel_texture = nullptr;
@@ -250,10 +303,6 @@ struct progpu_native_engine {
     WGPURenderPipeline text_mask_chain_pipeline = nullptr;
     WGPUBindGroupLayout text_uniform_layout = nullptr;
     WGPUBindGroupLayout text_atlas_layout = nullptr;
-    WGPUBuffer text_style_buffer = nullptr;
-    std::uint64_t text_style_buffer_size = 0U;
-    std::uint64_t text_style_owner_hash = 0U;
-    WGPUBindGroup text_uniform_bind_group = nullptr;
     WGPUSampler glyph_atlas_sampler = nullptr;
     WGPUTexture glyph_atlas_texture = nullptr;
     WGPUTextureView glyph_atlas_texture_view = nullptr;
@@ -288,48 +337,10 @@ struct progpu_native_engine {
     // frame, which then pays nothing for it.
     progpu::native::range_upload_counters upload_counters;
     progpu::native::range_upload_counters* counted_uploads = nullptr;
-    WGPUBuffer text_vertex_buffer = nullptr;
-    // What the buffer holds, so that new instances write what changed.
-    progpu::native::range_upload_mirror text_vertex_mirror;
-    std::uint64_t text_vertex_buffer_size = 0U;
-    WGPUBuffer vertex_buffer = nullptr;
-    WGPUBuffer index_buffer = nullptr;
-    std::uint64_t vertex_buffer_size = 0;
-    std::uint64_t index_buffer_size = 0;
-    WGPUBuffer path_vertex_buffer = nullptr;
-    WGPUBuffer path_index_buffer = nullptr;
-    // What the two buffers hold, so that a new payload writes what changed.
-    progpu::native::range_upload_mirror path_vertex_mirror;
-    progpu::native::range_upload_mirror path_index_mirror;
-    std::uint64_t path_vertex_buffer_size = 0U;
-    std::uint64_t path_index_buffer_size = 0U;
-    std::vector<progpu::native::vector_vertex> vertices;
-    std::vector<std::uint32_t> indices;
-    std::vector<std::uint32_t> primitive_brush_indices;
-    std::vector<std::uint32_t> polyline_brush_indices;
-    std::vector<std::uint32_t> spline_brush_indices;
-    std::vector<std::size_t> spline_segment_counts;
     std::array<progpu_native_point, 101U> spline_sampled_points{};
     std::vector<progpu::native::spline_homogeneous_point> spline_work;
-    std::vector<std::byte> brush_bytes;
-    std::uint32_t geometry_content_revision = 0U;
-    float geometry_opacity = 1.0F;
-    std::uint64_t geometry_payload_hash = 0U;
-    bool geometry_cache_valid = false;
-    bool geometry_gpu_cache_valid = false;
-    std::vector<progpu::native::vector_vertex> path_vertices;
-    std::vector<std::uint32_t> path_indices;
-    std::vector<std::byte> path_brush_bytes;
     std::vector<native_path_raster> path_rasters;
-    std::uint32_t path_content_revision = 0U;
-    float path_dpi_scale = 0.0F;
-    float path_opacity = 1.0F;
-    std::uint64_t path_payload_hash = 0U;
-    bool path_cache_valid = false;
-    bool path_gpu_cache_valid = false;
     bool semantic_path_materials_active = false;
-    std::vector<gpu_glyph_instance> glyph_instances;
-    std::vector<float> glyph_source_alphas;
     std::vector<native_glyph_raster> glyph_rasters;
     // The coverage the scene path keeps in the atlas across raster rebuilds.
     progpu::native::glyph_atlas_cache glyph_atlas_cache;
@@ -346,12 +357,6 @@ struct progpu_native_engine {
     std::uint32_t glyph_raster_generation = 0U;
     float glyph_raster_dpi_scale = 0.0F;
     bool glyph_raster_cache_valid = false;
-    std::uint32_t glyph_content_revision = 0U;
-    float glyph_dpi_scale = 0.0F;
-    float glyph_opacity = 1.0F;
-    std::uint64_t glyph_payload_hash = 0U;
-    bool glyph_cache_valid = false;
-    bool glyph_gpu_cache_valid = false;
     WGPUShaderModule image_shader = nullptr;
     bool image_bindings_ready = false;
     WGPURenderPipeline image_pipeline = nullptr;
@@ -2185,9 +2190,9 @@ struct progpu_native_engine {
         if (image_shader != nullptr) {
             wgpuShaderModuleRelease(image_shader);
         }
-        if (text_vertex_buffer != nullptr) {
-            wgpuBufferDestroy(text_vertex_buffer);
-            wgpuBufferRelease(text_vertex_buffer);
+        if (compiled->text_vertex_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->text_vertex_buffer);
+            wgpuBufferRelease(compiled->text_vertex_buffer);
         }
         if (text_atlas_bind_group != nullptr) {
             wgpuBindGroupRelease(text_atlas_bind_group);
@@ -2209,12 +2214,12 @@ struct progpu_native_engine {
         if (glyph_atlas_sampler != nullptr) {
             wgpuSamplerRelease(glyph_atlas_sampler);
         }
-        if (text_uniform_bind_group != nullptr) {
-            wgpuBindGroupRelease(text_uniform_bind_group);
+        if (compiled->text_uniform_bind_group != nullptr) {
+            wgpuBindGroupRelease(compiled->text_uniform_bind_group);
         }
-        if (text_style_buffer != nullptr) {
-            wgpuBufferDestroy(text_style_buffer);
-            wgpuBufferRelease(text_style_buffer);
+        if (compiled->text_style_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->text_style_buffer);
+            wgpuBufferRelease(compiled->text_style_buffer);
         }
         if (text_uniform_layout != nullptr) {
             wgpuBindGroupLayoutRelease(text_uniform_layout);
@@ -2322,27 +2327,27 @@ struct progpu_native_engine {
         if (path_signed_winding_coverage_shader != nullptr) {
             wgpuShaderModuleRelease(path_signed_winding_coverage_shader);
         }
-        if (index_buffer != nullptr) {
-            wgpuBufferDestroy(index_buffer);
-            wgpuBufferRelease(index_buffer);
+        if (compiled->index_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->index_buffer);
+            wgpuBufferRelease(compiled->index_buffer);
         }
-        if (vertex_buffer != nullptr) {
-            wgpuBufferDestroy(vertex_buffer);
-            wgpuBufferRelease(vertex_buffer);
+        if (compiled->vertex_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->vertex_buffer);
+            wgpuBufferRelease(compiled->vertex_buffer);
         }
-        if (path_index_buffer != nullptr) {
-            wgpuBufferDestroy(path_index_buffer);
-            wgpuBufferRelease(path_index_buffer);
+        if (compiled->path_index_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->path_index_buffer);
+            wgpuBufferRelease(compiled->path_index_buffer);
         }
-        if (path_vertex_buffer != nullptr) {
-            wgpuBufferDestroy(path_vertex_buffer);
-            wgpuBufferRelease(path_vertex_buffer);
+        if (compiled->path_vertex_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->path_vertex_buffer);
+            wgpuBufferRelease(compiled->path_vertex_buffer);
         }
         if (uniform_bind_group != nullptr) {
             wgpuBindGroupRelease(uniform_bind_group);
         }
-        if (analytic_uniform_bind_group != nullptr) {
-            wgpuBindGroupRelease(analytic_uniform_bind_group);
+        if (compiled->analytic_uniform_bind_group != nullptr) {
+            wgpuBindGroupRelease(compiled->analytic_uniform_bind_group);
         }
         if (analytic_atlas_bind_group != nullptr) {
             wgpuBindGroupRelease(analytic_atlas_bind_group);
@@ -2357,13 +2362,13 @@ struct progpu_native_engine {
         if (analytic_sentinel_sampler != nullptr) {
             wgpuSamplerRelease(analytic_sentinel_sampler);
         }
-        if (analytic_gradient_buffer != nullptr) {
-            wgpuBufferDestroy(analytic_gradient_buffer);
-            wgpuBufferRelease(analytic_gradient_buffer);
+        if (compiled->analytic_gradient_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->analytic_gradient_buffer);
+            wgpuBufferRelease(compiled->analytic_gradient_buffer);
         }
-        if (analytic_brush_buffer != nullptr) {
-            wgpuBufferDestroy(analytic_brush_buffer);
-            wgpuBufferRelease(analytic_brush_buffer);
+        if (compiled->analytic_brush_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->analytic_brush_buffer);
+            wgpuBufferRelease(compiled->analytic_brush_buffer);
         }
         if (analytic_uniform_buffer != nullptr) {
             wgpuBufferDestroy(analytic_uniform_buffer);
@@ -2426,13 +2431,13 @@ struct progpu_native_engine {
     }
 
     bool ensure_vertex_buffer(std::uint64_t required_size) {
-        if (required_size <= vertex_buffer_size && vertex_buffer != nullptr) {
+        if (required_size <= compiled->vertex_buffer_size && compiled->vertex_buffer != nullptr) {
             return true;
         }
 
         std::uint64_t new_size = 0U;
         if (!progpu::native::try_calculate_buffer_capacity(
-                vertex_buffer_size,
+                compiled->vertex_buffer_size,
                 required_size,
                 initial_vertex_buffer_size,
                 max_buffer_size,
@@ -2449,24 +2454,24 @@ struct progpu_native_engine {
             return false;
         }
 
-        if (vertex_buffer != nullptr) {
-            wgpuBufferDestroy(vertex_buffer);
-            wgpuBufferRelease(vertex_buffer);
+        if (compiled->vertex_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->vertex_buffer);
+            wgpuBufferRelease(compiled->vertex_buffer);
         }
-        vertex_buffer = replacement;
-        vertex_buffer_size = new_size;
-        geometry_gpu_cache_valid = false;
+        compiled->vertex_buffer = replacement;
+        compiled->vertex_buffer_size = new_size;
+        compiled->geometry_gpu_cache_valid = false;
         return true;
     }
 
     bool ensure_index_buffer(std::uint64_t required_size) {
-        if (required_size <= index_buffer_size && index_buffer != nullptr) {
+        if (required_size <= compiled->index_buffer_size && compiled->index_buffer != nullptr) {
             return true;
         }
 
         std::uint64_t new_size = 0U;
         if (!progpu::native::try_calculate_buffer_capacity(
-                index_buffer_size,
+                compiled->index_buffer_size,
                 required_size,
                 initial_index_buffer_size,
                 max_buffer_size,
@@ -2483,24 +2488,24 @@ struct progpu_native_engine {
             return false;
         }
 
-        if (index_buffer != nullptr) {
-            wgpuBufferDestroy(index_buffer);
-            wgpuBufferRelease(index_buffer);
+        if (compiled->index_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->index_buffer);
+            wgpuBufferRelease(compiled->index_buffer);
         }
-        index_buffer = replacement;
-        index_buffer_size = new_size;
-        geometry_gpu_cache_valid = false;
+        compiled->index_buffer = replacement;
+        compiled->index_buffer_size = new_size;
+        compiled->geometry_gpu_cache_valid = false;
         return true;
     }
 
     bool ensure_path_vertex_buffer(std::uint64_t required_size) {
-        if (required_size <= path_vertex_buffer_size &&
-            path_vertex_buffer != nullptr) {
+        if (required_size <= compiled->path_vertex_buffer_size &&
+            compiled->path_vertex_buffer != nullptr) {
             return true;
         }
         std::uint64_t new_size = 0U;
         if (!progpu::native::try_calculate_buffer_capacity(
-                path_vertex_buffer_size,
+                compiled->path_vertex_buffer_size,
                 required_size,
                 initial_vertex_buffer_size,
                 max_buffer_size,
@@ -2516,25 +2521,25 @@ struct progpu_native_engine {
         if (replacement == nullptr) {
             return false;
         }
-        if (path_vertex_buffer != nullptr) {
-            wgpuBufferDestroy(path_vertex_buffer);
-            wgpuBufferRelease(path_vertex_buffer);
+        if (compiled->path_vertex_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->path_vertex_buffer);
+            wgpuBufferRelease(compiled->path_vertex_buffer);
         }
-        path_vertex_buffer = replacement;
-        path_vertex_mirror.invalidate();
-        path_vertex_buffer_size = new_size;
-        path_gpu_cache_valid = false;
+        compiled->path_vertex_buffer = replacement;
+        compiled->path_vertex_mirror.invalidate();
+        compiled->path_vertex_buffer_size = new_size;
+        compiled->path_gpu_cache_valid = false;
         return true;
     }
 
     bool ensure_path_index_buffer(std::uint64_t required_size) {
-        if (required_size <= path_index_buffer_size &&
-            path_index_buffer != nullptr) {
+        if (required_size <= compiled->path_index_buffer_size &&
+            compiled->path_index_buffer != nullptr) {
             return true;
         }
         std::uint64_t new_size = 0U;
         if (!progpu::native::try_calculate_buffer_capacity(
-                path_index_buffer_size,
+                compiled->path_index_buffer_size,
                 required_size,
                 initial_index_buffer_size,
                 max_buffer_size,
@@ -2550,25 +2555,25 @@ struct progpu_native_engine {
         if (replacement == nullptr) {
             return false;
         }
-        if (path_index_buffer != nullptr) {
-            wgpuBufferDestroy(path_index_buffer);
-            wgpuBufferRelease(path_index_buffer);
+        if (compiled->path_index_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->path_index_buffer);
+            wgpuBufferRelease(compiled->path_index_buffer);
         }
-        path_index_buffer = replacement;
-        path_index_mirror.invalidate();
-        path_index_buffer_size = new_size;
-        path_gpu_cache_valid = false;
+        compiled->path_index_buffer = replacement;
+        compiled->path_index_mirror.invalidate();
+        compiled->path_index_buffer_size = new_size;
+        compiled->path_gpu_cache_valid = false;
         return true;
     }
 
     bool ensure_text_vertex_buffer(std::uint64_t required_size) {
-        if (required_size <= text_vertex_buffer_size &&
-            text_vertex_buffer != nullptr) {
+        if (required_size <= compiled->text_vertex_buffer_size &&
+            compiled->text_vertex_buffer != nullptr) {
             return true;
         }
         std::uint64_t new_size = 0U;
         if (!progpu::native::try_calculate_buffer_capacity(
-                text_vertex_buffer_size,
+                compiled->text_vertex_buffer_size,
                 required_size,
                 initial_vertex_buffer_size,
                 max_buffer_size,
@@ -2583,14 +2588,14 @@ struct progpu_native_engine {
         if (replacement == nullptr) {
             return false;
         }
-        if (text_vertex_buffer != nullptr) {
-            wgpuBufferDestroy(text_vertex_buffer);
-            wgpuBufferRelease(text_vertex_buffer);
+        if (compiled->text_vertex_buffer != nullptr) {
+            wgpuBufferDestroy(compiled->text_vertex_buffer);
+            wgpuBufferRelease(compiled->text_vertex_buffer);
         }
-        text_vertex_buffer = replacement;
-        text_vertex_mirror.invalidate();
-        text_vertex_buffer_size = new_size;
-        glyph_gpu_cache_valid = false;
+        compiled->text_vertex_buffer = replacement;
+        compiled->text_vertex_mirror.invalidate();
+        compiled->text_vertex_buffer_size = new_size;
+        compiled->glyph_gpu_cache_valid = false;
         return true;
     }
 
