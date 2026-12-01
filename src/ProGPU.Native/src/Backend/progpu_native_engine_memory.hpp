@@ -99,18 +99,18 @@ inline void collect_engine_memory(
     B(semantic_layer_vertex_buffer);
     B(semantic_effect_uniform_buffer);
     B(semantic_advanced_blend_uniform_buffer);
-    B(semantic_analytic_cache.vertex_buffer);
-    B(semantic_analytic_cache.index_buffer);
-    B(semantic_image_cache.vertex_buffer);
-    B(semantic_3d_cache.camera_buffer);
-    B(semantic_3d_cache.line_buffer);
-    B(semantic_3d_cache.mesh_buffer);
-    B(semantic_3d_cache.vertex_buffer);
-    B(semantic_3d_cache.index_buffer);
-    B(semantic_3d_cache.edge_buffer);
-    B(semantic_3d_cache.light_buffer);
-    B(semantic_3d_cache.material_buffer);
-    B(semantic_3d_cache.material_gradient_stop_buffer);
+    B(compiled->analytic_cache.vertex_buffer);
+    B(compiled->analytic_cache.index_buffer);
+    B(compiled->image_cache.vertex_buffer);
+    B(compiled->scene_3d_cache.camera_buffer);
+    B(compiled->scene_3d_cache.line_buffer);
+    B(compiled->scene_3d_cache.mesh_buffer);
+    B(compiled->scene_3d_cache.vertex_buffer);
+    B(compiled->scene_3d_cache.index_buffer);
+    B(compiled->scene_3d_cache.edge_buffer);
+    B(compiled->scene_3d_cache.light_buffer);
+    B(compiled->scene_3d_cache.material_buffer);
+    B(compiled->scene_3d_cache.material_gradient_stop_buffer);
     T(analytic_sentinel_texture);
     T(path_atlas_texture);
     T(glyph_atlas_texture);
@@ -128,18 +128,18 @@ inline void collect_engine_memory(
     T(semantic_hit_test_readback_texture);
 #undef B
 #undef T
-    for (const auto& picture : engine.semantic_picture_cache)
+    for (const auto& picture : engine.compiled->picture_cache)
         if (picture) inventory.texture(picture->texture);
     for (const auto& picture : engine.semantic_picture_mask_cache)
         if (picture) inventory.texture(picture->texture);
-    for (const auto& draw : engine.semantic_image_cache.draws) collect_memory(inventory, draw);
+    for (const auto& draw : engine.compiled->image_cache.draws) collect_memory(inventory, draw);
     for (const auto& slot : engine.semantic_layer_slots) collect_memory(inventory, slot);
     collect_memory(inventory, engine.semantic_root_slot);
     collect_memory(inventory, engine.semantic_advanced_source_slot);
     collect_memory(inventory, engine.semantic_layer_coverage_slot);
     collect_memory(inventory, engine.semantic_advanced_output_slot);
     for (const auto page : engine.layer_mask_slot_pages) inventory.buffer(page);
-    for (const auto& span : engine.semantic_render_bundle_spans) {
+    for (const auto& span : engine.compiled->render_bundle_spans) {
         if (span.shader_effect) collect_memory(inventory, *span.shader_effect);
         inventory.buffer(span.mask_uniform_buffer);
         inventory.buffer(span.mask_chain_uniform_buffer);

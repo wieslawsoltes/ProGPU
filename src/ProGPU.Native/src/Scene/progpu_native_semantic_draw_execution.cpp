@@ -279,7 +279,7 @@ progpu_native_status encode_semantic_analytic_draw(
     if (draw.vertex_count == 0U && draw.index_count == 0U) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-    auto& page = engine.semantic_analytic_cache;
+    auto& page = engine.compiled->analytic_cache;
     WGPUBindGroup uniform_group =
         select_semantic_analytic_uniform_bind_group(
             engine,
@@ -356,7 +356,7 @@ progpu_native_status encode_semantic_path_draw(
         select_semantic_analytic_uniform_bind_group(
             engine,
             target_layer);
-    if (!engine.semantic_path_cache.cache_valid ||
+    if (!engine.compiled->path_cache.cache_valid ||
         !engine.path_cache_valid || !engine.path_gpu_cache_valid ||
         engine.path_vertex_buffer == nullptr ||
         engine.path_index_buffer == nullptr ||
@@ -421,7 +421,7 @@ progpu_native_status encode_semantic_glyph_draw(
     WGPUBindGroup uniform_group = painted
         ? semantic::glyph_paint_uniform_binding(engine, target_layer)
         : select_semantic_text_uniform_bind_group(engine, target_layer);
-    if (!engine.semantic_glyph_cache.cache_valid ||
+    if (!engine.compiled->glyph_cache.cache_valid ||
         !engine.glyph_cache_valid || !engine.glyph_gpu_cache_valid ||
         engine.text_vertex_buffer == nullptr ||
         engine.text_atlas_bind_group == nullptr ||
@@ -438,13 +438,13 @@ progpu_native_status encode_semantic_glyph_draw(
         mask_chain_bind_group != nullptr;
     const bool chained = mask_chain_bind_group != nullptr;
     if (painted) {
-        if (draw.paint_index >= engine.semantic_glyph_cache.paints.size() ||
+        if (draw.paint_index >= engine.compiled->glyph_cache.paints.size() ||
             draw.paint_index >= engine.glyph_paint_texture_bindings.size() ||
             engine.glyph_paint_texture_bindings[draw.paint_index].bind_group == nullptr)
             return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The original hinted glyph paint binding is incomplete.");
         const bool premultiplied_output = semantic::glyph_paint_premultiplied_output(
-            engine.semantic_glyph_cache.paints[draw.paint_index],
+            engine.compiled->glyph_cache.paints[draw.paint_index],
             engine.target_format == WGPUTextureFormat_R8Unorm);
         if (!semantic::ensure_glyph_paint_pipeline(engine, masked, chained, premultiplied_output))
             return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
@@ -459,7 +459,7 @@ progpu_native_status encode_semantic_glyph_draw(
         Commands::set_bind_group(encoder, 3U,
             engine.glyph_paint_texture_bindings[draw.paint_index].bind_group);
         Commands::set_vertex_buffer(encoder, engine.text_vertex_buffer, instance_bytes);
-        const auto& paint = engine.semantic_glyph_cache.paints[draw.paint_index];
+        const auto& paint = engine.compiled->glyph_cache.paints[draw.paint_index];
         const std::uint32_t vertex_count = paint.kind == PROGPU_NATIVE_SCENE_GLYPH_PAINT_TEXTURE &&
             (paint.flags & PROGPU_NATIVE_SCENE_GLYPH_PAINT_BOUNDED) != 0U ? 12U : 6U;
         Commands::draw(encoder, vertex_count, draw.instance_count, 0U, draw.first_instance);
@@ -505,7 +505,7 @@ progpu_native_status encode_semantic_image_draw(
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group) {
-    auto& page = engine.semantic_image_cache;
+    auto& page = engine.compiled->image_cache;
     WGPUBindGroup texture_group = draw.texture_bind_group;
     WGPUBindGroup uniform_group =
         select_semantic_image_uniform_bind_group(

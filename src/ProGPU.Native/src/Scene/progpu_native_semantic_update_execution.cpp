@@ -107,16 +107,16 @@ progpu_native_status bind_scene_external_images(
 }
 
 void apply_group_plan_hash(progpu_native_engine* engine, std::uint64_t plan_hash) noexcept {
-    const std::uint64_t change = engine->semantic_group_plan_applied ^ plan_hash;
+    const std::uint64_t change = engine->compiled->group_plan_applied ^ plan_hash;
     if (change == 0U) {
         return;
     }
-    auto& hashes = engine->semantic_hashes;
+    auto& hashes = engine->compiled->hashes;
     for (auto* hash : {&hashes.brush, &hashes.text_style, &hashes.analytic, &hashes.path, &hashes.glyph,
              &hashes.image, &hashes.three_d, &hashes.hit_test, &engine->semantic_scene_hash}) {
         *hash ^= change;
     }
-    engine->semantic_group_plan_applied = plan_hash;
+    engine->compiled->group_plan_applied = plan_hash;
 }
 
 namespace {
@@ -165,7 +165,7 @@ void park_active_scene(progpu_native_engine* engine) {
     scene.hash = engine->semantic_scene_hash;
     scene.resource_scope = engine->semantic_resource_scope;
     scene.last_use = ++engine->semantic_scene_clock;
-    scene.hashes = engine->semantic_hashes;
+    scene.hashes = engine->compiled->hashes;
     scene.header = engine->semantic_scene_header;
     scene.metrics = engine->semantic_scene_metrics;
     scene.snapshot = std::move(engine->semantic_scene_snapshot);
@@ -202,8 +202,8 @@ bool activate_parked_scene(progpu_native_engine* engine, std::uint64_t id) noexc
         engine->semantic_scene_id = next.id;
         engine->semantic_scene_generation = next.generation;
         engine->semantic_scene_hash = next.hash;
-        engine->semantic_hashes = hashes;
-        engine->semantic_group_plan_applied = 0U;
+        engine->compiled->hashes = hashes;
+        engine->compiled->group_plan_applied = 0U;
         engine->semantic_scene_header = next.header;
         engine->semantic_scene_metrics = next.metrics;
         return true;
@@ -363,8 +363,8 @@ progpu_native_status commit_scene(
         engine->semantic_scene_id = validation.header.scene_id;
         engine->semantic_scene_generation = validation.header.generation;
         engine->semantic_scene_hash = next_hash;
-        engine->semantic_hashes = next_content_hashes;
-        engine->semantic_group_plan_applied = 0U;
+        engine->compiled->hashes = next_content_hashes;
+        engine->compiled->group_plan_applied = 0U;
         engine->semantic_scene_header = validation.header;
         engine->semantic_scene_metrics = {};
         engine->semantic_scene_metrics.struct_size =

@@ -76,9 +76,9 @@ progpu_native_status render_paths(
             PROGPU_NATIVE_STATUS_WRONG_THREAD,
             "The native renderer must be used from its owner thread.");
     }
-    if (!engine->semantic_path_draw_active) {
+    if (!engine->compiled->path_draw_active) {
         engine->release_semantic_render_bundle();
-        engine->semantic_path_gpu_scene_hash = 0U;
+        engine->compiled->path_gpu_scene_hash = 0U;
     }
     reset_layer_metrics(*engine);
     if (frame->path_count > (1U << 20U) ||
@@ -92,8 +92,8 @@ progpu_native_status render_paths(
     const bool semantic_materials =
         engine->semantic_path_materials_active;
     if (semantic_materials &&
-        (engine->semantic_path_cache.brush_indices.size() != frame->path_count ||
-         engine->semantic_path_cache.source_frames.size() != frame->path_count)) {
+        (engine->compiled->path_cache.brush_indices.size() != frame->path_count ||
+         engine->compiled->path_cache.source_frames.size() != frame->path_count)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic path brush map does not match the retained path page.");
@@ -277,7 +277,7 @@ progpu_native_status render_paths(
                         "A path range, bound, transform, fill rule, or sample grid is invalid.");
                 }
                 expected_boolean_node_offset += path.boolean_node_count;
-                const auto source_frame = semantic_materials ? engine->semantic_path_cache.source_frames[index] : semantic_source_path{};
+                const auto source_frame = semantic_materials ? engine->compiled->path_cache.source_frames[index] : semantic_source_path{};
                 float maximum_scale = 0.0F;
                 float minimum_scale = 0.0F;
                 if (!progpu::native::try_get_stroke_scales(
@@ -564,7 +564,7 @@ progpu_native_status render_paths(
                 const std::uint32_t vertex_start = static_cast<std::uint32_t>(
                     engine->path_vertices.size());
                 const std::uint32_t brush_index = semantic_materials
-                    ? engine->semantic_path_cache.brush_indices[index]
+                    ? engine->compiled->path_cache.brush_indices[index]
                     : static_cast<std::uint32_t>(index + 1U);
                 std::array<progpu_native_point, 4U> device_points{};
                 for (std::size_t corner = 0U; corner < 4U; ++corner) {
@@ -1445,12 +1445,12 @@ progpu_native_status render_paths(
     }
 
     const std::uint32_t selected_first_index =
-        engine->semantic_path_draw_active
-        ? engine->semantic_path_first_index
+        engine->compiled->path_draw_active
+        ? engine->compiled->path_first_index
         : 0U;
     const std::uint32_t selected_index_count =
-        engine->semantic_path_draw_active
-        ? engine->semantic_path_index_count
+        engine->compiled->path_draw_active
+        ? engine->compiled->path_index_count
         : static_cast<std::uint32_t>(engine->path_indices.size());
     if (!engine->semantic_prepare_only) {
     WGPURenderPassColorAttachment color_attachment{};

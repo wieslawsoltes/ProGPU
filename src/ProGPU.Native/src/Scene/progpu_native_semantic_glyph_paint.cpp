@@ -187,7 +187,7 @@ bool ensure_glyph_paint_pipeline(progpu_native_engine& engine,
 bool prepare_glyph_paint_pipelines(progpu_native_engine& engine,
     bool masked, bool chained) {
     const bool alpha_mask_target = engine.target_format == WGPUTextureFormat_R8Unorm;
-    for (const auto& paint : engine.semantic_glyph_cache.paints) {
+    for (const auto& paint : engine.compiled->glyph_cache.paints) {
         if (!ensure_glyph_paint_pipeline(engine, masked, chained,
             glyph_paint_premultiplied_output(paint, alpha_mask_target))) return false;
     }
@@ -197,7 +197,7 @@ bool prepare_glyph_paint_pipelines(progpu_native_engine& engine,
 bool prepare_glyph_paints(progpu_native_engine& engine,
     std::uint64_t identity, std::uint64_t& upload_bytes) {
     upload_bytes = 0U;
-    const auto& page = engine.semantic_glyph_cache;
+    const auto& page = engine.compiled->glyph_cache;
     if (page.paints.empty()) return true;
     if (page.paints.size() != page.paint_resources.size() ||
         !prepare_glyph_paint_pipelines(engine, false, false)) return false;

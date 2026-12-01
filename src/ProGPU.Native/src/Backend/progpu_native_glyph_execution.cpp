@@ -907,9 +907,9 @@ progpu_native_status render_glyphs(
             PROGPU_NATIVE_STATUS_WRONG_THREAD,
             "The native renderer must be used from its owner thread.");
     }
-    if (!engine->semantic_glyph_draw_active) {
+    if (!engine->compiled->glyph_draw_active) {
         engine->release_semantic_render_bundle();
-        engine->semantic_glyph_gpu_scene_hash = 0U;
+        engine->compiled->glyph_gpu_scene_hash = 0U;
     }
     reset_layer_metrics(*engine);
     if (frame->outline_count > (1U << 20U) ||
@@ -956,15 +956,15 @@ progpu_native_status render_glyphs(
     // outline of its glyph page (zero: the page carries the outline). Such an
     // outline has no segments in the frame; the registry holds them.
     const std::uint64_t* outline_entries = nullptr;
-    if (engine->semantic_glyph_draw_active &&
-        !engine->semantic_glyph_cache.outline_entries.empty()) {
-        if (engine->semantic_glyph_cache.outline_entries.size() !=
+    if (engine->compiled->glyph_draw_active &&
+        !engine->compiled->glyph_cache.outline_entries.empty()) {
+        if (engine->compiled->glyph_cache.outline_entries.size() !=
                 frame->outline_count) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The registered outlines of a glyph page do not match its outlines.");
         }
-        outline_entries = engine->semantic_glyph_cache.outline_entries.data();
+        outline_entries = engine->compiled->glyph_cache.outline_entries.data();
     }
     const std::size_t outline_entry_count =
         outline_entries != nullptr ? frame->outline_count : 0U;
@@ -1003,7 +1003,7 @@ progpu_native_status render_glyphs(
     // rebuilds: an outline the atlas cache holds is not rasterized again and
     // keeps its tile. A direct glyph frame owns the atlas for its payload and
     // packs it from the origin, as before.
-    const bool persistent_atlas = engine->semantic_glyph_draw_active;
+    const bool persistent_atlas = engine->compiled->glyph_draw_active;
     // `hash` is the content hash of an outline the frame carries; an outline
     // registered with the engine is kept by `serial` instead.
     struct pending_atlas_tile {
@@ -1364,20 +1364,20 @@ progpu_native_status render_glyphs(
                  ++index) {
                 const auto& glyph = frame->glyphs[index];
                 const bool has_color_bitmap =
-                    engine->semantic_glyph_draw_active &&
-                    engine->semantic_glyph_cache.color_bitmap_indices.size() ==
+                    engine->compiled->glyph_draw_active &&
+                    engine->compiled->glyph_cache.color_bitmap_indices.size() ==
                         frame->glyph_count &&
-                    engine->semantic_glyph_cache.color_bitmap_indices[index] !=
+                    engine->compiled->glyph_cache.color_bitmap_indices[index] !=
                         PROGPU_NATIVE_SCENE_NO_INDEX;
                 const std::uint32_t color_bitmap_index = has_color_bitmap
-                    ? engine->semantic_glyph_cache.color_bitmap_indices[index]
+                    ? engine->compiled->glyph_cache.color_bitmap_indices[index]
                     : PROGPU_NATIVE_SCENE_NO_INDEX;
                 if ((!has_color_bitmap &&
                         glyph.outline_index >= frame->outline_count) ||
                     (has_color_bitmap &&
-                        (color_bitmap_index >= engine->semantic_glyph_cache
+                        (color_bitmap_index >= engine->compiled->glyph_cache
                                 .color_bitmaps.size() ||
-                            color_bitmap_index >= engine->semantic_glyph_cache
+                            color_bitmap_index >= engine->compiled->glyph_cache
                                 .color_rasters.size())) ||
                     glyph.reserved != 0U || glyph.reserved2 != 0.0F ||
                     !progpu::native::is_finite(glyph.position) ||
@@ -1406,9 +1406,9 @@ progpu_native_status render_glyphs(
                     &glyph.basis_y,
                     sizeof(glyph.basis_y));
                 if (has_color_bitmap) {
-                    const auto& bitmap = engine->semantic_glyph_cache
+                    const auto& bitmap = engine->compiled->glyph_cache
                         .color_bitmaps[color_bitmap_index];
-                    const auto& raster = engine->semantic_glyph_cache
+                    const auto& raster = engine->compiled->glyph_cache
                         .color_rasters[color_bitmap_index];
                     instance.bear_size[0] = bitmap.bear_x;
                     instance.bear_size[1] = bitmap.bear_y;
@@ -1454,40 +1454,40 @@ progpu_native_status render_glyphs(
                 instance.scale_bold_italic_flags[3] =
                     has_color_bitmap ? 8.0F : 0.0F;
                 const bool has_semantic_style =
-                    engine->semantic_glyph_draw_active &&
-                    engine->semantic_glyph_cache.style_indices.size() ==
+                    engine->compiled->glyph_draw_active &&
+                    engine->compiled->glyph_cache.style_indices.size() ==
                         frame->glyph_count &&
-                    engine->semantic_glyph_cache.style_indices[index] !=
+                    engine->compiled->glyph_cache.style_indices[index] !=
                         PROGPU_NATIVE_SCENE_NO_INDEX;
                 if (has_semantic_style) {
                     const auto style_index =
-                        engine->semantic_glyph_cache.style_indices[index];
+                        engine->compiled->glyph_cache.style_indices[index];
                     if (style_index >=
-                        engine->semantic_text_style_cache.styles.size()) {
+                        engine->compiled->text_style_cache.styles.size()) {
                         return engine->fail(
                             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                             "A retained semantic text style index is invalid.");
                     }
                     instance.brush_index = static_cast<float>(style_index);
                     instance.scale_bold_italic_flags[3] += 16.0F * static_cast<float>(
-                        engine->semantic_text_style_cache.styles[style_index].coverage_transfer);
+                        engine->compiled->text_style_cache.styles[style_index].coverage_transfer);
                 } else {
                     instance.brush_index = -1.0F;
                 }
-                if (engine->semantic_glyph_draw_active &&
-                    engine->semantic_glyph_cache.paint_indices.size() == frame->glyph_count &&
-                    engine->semantic_glyph_cache.paint_indices[index] != PROGPU_NATIVE_SCENE_NO_INDEX) {
-                    const auto paint_index = engine->semantic_glyph_cache.paint_indices[index];
-                    if (paint_index >= engine->semantic_glyph_cache.paints.size() ||
-                        engine->semantic_glyph_cache.rendering_modes.size() != frame->glyph_count ||
-                        engine->semantic_glyph_cache.rendering_modes[index] > PROGPU_NATIVE_SCENE_TEXT_ALIASED)
+                if (engine->compiled->glyph_draw_active &&
+                    engine->compiled->glyph_cache.paint_indices.size() == frame->glyph_count &&
+                    engine->compiled->glyph_cache.paint_indices[index] != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                    const auto paint_index = engine->compiled->glyph_cache.paint_indices[index];
+                    if (paint_index >= engine->compiled->glyph_cache.paints.size() ||
+                        engine->compiled->glyph_cache.rendering_modes.size() != frame->glyph_count ||
+                        engine->compiled->glyph_cache.rendering_modes[index] > PROGPU_NATIVE_SCENE_TEXT_ALIASED)
                         return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                             "An original hinted glyph paint occurrence is incomplete.");
                     instance.padding = std::bit_cast<float>(paint_index);
                     instance.scale_bold_italic_flags[3] =
-                        engine->semantic_glyph_cache.rendering_modes[index] == PROGPU_NATIVE_SCENE_TEXT_ALIASED
+                        engine->compiled->glyph_cache.rendering_modes[index] == PROGPU_NATIVE_SCENE_TEXT_ALIASED
                         ? -1.0F : 16.0F * static_cast<float>(
-                            engine->semantic_glyph_cache.paints[paint_index].coverage_transfer);
+                            engine->compiled->glyph_cache.paints[paint_index].coverage_transfer);
                 }
                 engine->glyph_instances.push_back(instance);
                 engine->glyph_source_alphas.push_back(glyph.color.a);
@@ -1603,7 +1603,7 @@ progpu_native_status render_glyphs(
         // This owned pass explicitly encodes the frame's physical viewport.
         // Semantic preparation/layer paths bind their own actual-pass uniforms.
         if (!engine->semantic_prepare_only &&
-            !engine->semantic_glyph_draw_active && !use_group_layer) {
+            !engine->compiled->glyph_draw_active && !use_group_layer) {
             canonical_glyph_coverage_frame = certify_root_glyph_coverage_frame(frame_uniforms,
                 frame->width, frame->height, 0.0F, 0.0F,
                 static_cast<float>(frame->width),
@@ -1944,12 +1944,12 @@ progpu_native_status render_glyphs(
     }
 
     const std::uint32_t selected_first_instance =
-        engine->semantic_glyph_draw_active
-        ? engine->semantic_glyph_first_instance
+        engine->compiled->glyph_draw_active
+        ? engine->compiled->glyph_first_instance
         : 0U;
     const std::uint32_t selected_instance_count =
-        engine->semantic_glyph_draw_active
-        ? engine->semantic_glyph_instance_count
+        engine->compiled->glyph_draw_active
+        ? engine->compiled->glyph_instance_count
         : static_cast<std::uint32_t>(engine->glyph_instances.size());
     if (!engine->semantic_prepare_only) {
     WGPURenderPassColorAttachment color_attachment{};

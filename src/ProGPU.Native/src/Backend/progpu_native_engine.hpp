@@ -112,6 +112,55 @@ struct semantic_retained_scene {
     progpu_native_scene_metrics metrics{};
 };
 
+// What render_scene compiles from a scene: the family pages, the spans of the root pass
+// with their command lists and bundles, and the draw ranges of the path and glyph pages.
+// The engine reaches it through `progpu_native_engine::compiled`, which points at the
+// engine's own instance; a retained group compiled on its own will own one of its own
+// (docs/native/retained-groups.md, stage 2 of #470).
+struct semantic_compiled_scene {
+    // The content hashes of the scene the pages were compiled from.
+    progpu::native::semantic::semantic_content_hashes hashes{};
+    // The pages of the groups of this frame, and the plan hash mixed into the content
+    // hashes above, as the compiled family pages depend on where their groups are.
+    progpu::native::semantic::group_page_plan group_plan;
+    std::uint64_t group_plan_applied = 0U;
+    progpu::native::semantic::semantic_brush_page brush_cache;
+    progpu::native::semantic::semantic_text_style_page text_style_cache;
+    semantic_analytic_page analytic_cache;
+    semantic_path_page path_cache;
+    semantic_glyph_page glyph_cache;
+    semantic_glyph_key_frame glyph_keys;
+    semantic_image_page image_cache;
+    // Small FIFO bounded independently of page-owned picture snapshots.
+    std::vector<std::shared_ptr<semantic_picture_backing>> picture_cache;
+    semantic_3d_page scene_3d_cache;
+    std::vector<semantic_render_bundle_span> render_bundle_spans;
+    // The command lists of the spans above that have no bundle, and the
+    // bundles kept across scene updates for the lists that repeat.
+    semantic_span_command_store span_commands;
+    semantic_span_bundle_cache span_bundles;
+    // True until the compiled spans were drawn again unchanged once: that
+    // frame turns the lists worth a bundle into bundles.
+    bool span_promotion_pending = false;
+    std::vector<semantic_effect_dispatch> effect_dispatches;
+    bool render_bundle_valid = false;
+    std::uint64_t render_bundle_scene_hash = 0U;
+    float render_bundle_dpi_scale = 0.0F;
+    std::uint32_t render_bundle_width = 0U;
+    std::uint32_t render_bundle_height = 0U;
+    std::uint32_t render_bundle_draw_call_count = 0U;
+    std::uint32_t render_bundle_family_switch_count = 0U;
+    // The ranges of the path and glyph pages that the spans draw.
+    bool path_draw_active = false;
+    std::uint32_t path_first_index = 0U;
+    std::uint32_t path_index_count = 0U;
+    std::uint64_t path_gpu_scene_hash = 0U;
+    bool glyph_draw_active = false;
+    std::uint32_t glyph_first_instance = 0U;
+    std::uint32_t glyph_instance_count = 0U;
+    std::uint64_t glyph_gpu_scene_hash = 0U;
+};
+
 struct progpu_native_engine {
     progpu::native::diagnostics::compute_trace compute_trace;
     progpu::native::gpu_memory_inventory memory_inventory;
@@ -549,10 +598,6 @@ struct progpu_native_engine {
     std::uint64_t semantic_parked_scene_bytes = 0U;
     std::uint64_t semantic_scene_budget = 0U;
     std::uint64_t semantic_scene_clock = 0U;
-    // The pages of the groups of this frame, and the plan hash mixed into the content
-    // hashes above, as the compiled family pages depend on where their groups are.
-    progpu::native::semantic::group_page_plan semantic_group_plan;
-    std::uint64_t semantic_group_plan_applied = 0U;
     std::vector<std::byte> semantic_scene_snapshot;
     std::uint64_t semantic_scene_id = 0U;
     std::uint64_t semantic_scene_generation = 0U;
@@ -560,20 +605,8 @@ struct progpu_native_engine {
     // scene resource generations remain authoritative and are never rewritten.
     std::uint64_t semantic_resource_scope = 0U;
     std::uint64_t semantic_scene_hash = 0U;
-    progpu::native::semantic::semantic_content_hashes
-        semantic_hashes{};
     progpu_native_scene_header semantic_scene_header{};
     progpu_native_scene_metrics semantic_scene_metrics{};
-    progpu::native::semantic::semantic_brush_page semantic_brush_cache;
-    progpu::native::semantic::semantic_text_style_page
-        semantic_text_style_cache;
-    semantic_analytic_page semantic_analytic_cache;
-    semantic_path_page semantic_path_cache;
-    semantic_glyph_page semantic_glyph_cache;
-    semantic_glyph_key_frame semantic_glyph_keys;
-    semantic_image_page semantic_image_cache;
-    // Small FIFO bounded independently of page-owned picture snapshots.
-    std::vector<std::shared_ptr<semantic_picture_backing>> semantic_picture_cache;
     // Immutable picture-mask rasters have different identity and replacement
     // rules from append-only picture images. Keep their working set separate so
     // an image update cannot evict every mask that happens to share a scene id.
@@ -585,7 +618,6 @@ struct progpu_native_engine {
     std::unique_ptr<progpu_native_engine> semantic_picture_child_engine;
     std::vector<semantic_external_image_binding>
         semantic_external_image_bindings;
-    semantic_3d_page semantic_3d_cache;
     WGPUShaderModule semantic_3d_shader = nullptr;
     WGPURenderPipeline semantic_line_3d_pipeline = nullptr;
     WGPURenderPipeline semantic_mesh_3d_pipeline = nullptr;
@@ -638,15 +670,6 @@ struct progpu_native_engine {
     std::uint32_t semantic_hit_test_primitive_index_count = 0U;
     std::uint32_t semantic_hit_test_path_segment_count = 0U;
     std::uint32_t semantic_hit_test_requested_result_count = 0U;
-    std::vector<semantic_render_bundle_span> semantic_render_bundle_spans;
-    // The command lists of the spans above that have no bundle, and the
-    // bundles kept across scene updates for the lists that repeat.
-    semantic_span_command_store semantic_span_commands;
-    semantic_span_bundle_cache semantic_span_bundles;
-    // True until the compiled spans were drawn again unchanged once: that
-    // frame turns the lists worth a bundle into bundles.
-    bool semantic_span_promotion_pending = false;
-    std::vector<semantic_effect_dispatch> semantic_effect_dispatches;
     std::array<semantic_layer_slot,
         progpu::native::semantic::layer_slot_count> semantic_layer_slots{};
     std::array<std::uint64_t,
@@ -671,25 +694,10 @@ struct progpu_native_engine {
     std::uint64_t semantic_advanced_blend_uniform_buffer_size = 0U;
     bool semantic_destination_sampling_active = false;
     std::uint32_t semantic_root_copy_vertex = 0U;
-    bool semantic_render_bundle_valid = false;
-    std::uint64_t semantic_render_bundle_scene_hash = 0U;
-    float semantic_render_bundle_dpi_scale = 0.0F;
-    std::uint32_t semantic_render_bundle_width = 0U;
-    std::uint32_t semantic_render_bundle_height = 0U;
-    std::uint32_t semantic_render_bundle_draw_call_count = 0U;
-    std::uint32_t semantic_render_bundle_family_switch_count = 0U;
     WGPUCommandEncoder semantic_encoder = nullptr;
     bool semantic_vector_mask_uses_shared_clip_resources = false;
     bool semantic_load_target = false;
     bool semantic_prepare_only = false;
-    bool semantic_path_draw_active = false;
-    std::uint32_t semantic_path_first_index = 0U;
-    std::uint32_t semantic_path_index_count = 0U;
-    std::uint64_t semantic_path_gpu_scene_hash = 0U;
-    bool semantic_glyph_draw_active = false;
-    std::uint32_t semantic_glyph_first_instance = 0U;
-    std::uint32_t semantic_glyph_instance_count = 0U;
-    std::uint64_t semantic_glyph_gpu_scene_hash = 0U;
     std::string last_error;
     std::uint64_t submission_count = 0;
     std::uint64_t last_submission_index = 0U;
@@ -1149,7 +1157,7 @@ struct progpu_native_engine {
     }
 
     void release_semantic_analytic_page() noexcept {
-        auto& page = semantic_analytic_cache;
+        auto& page = compiled->analytic_cache;
         if (page.index_buffer != nullptr) {
             wgpuBufferDestroy(page.index_buffer);
             wgpuBufferRelease(page.index_buffer);
@@ -1175,7 +1183,7 @@ struct progpu_native_engine {
     }
 
     void release_semantic_3d_resources() noexcept {
-        auto& page = semantic_3d_cache;
+        auto& page = compiled->scene_3d_cache;
         for (auto& binding : page.material_bind_groups) {
             if (binding != nullptr) {
                 wgpuBindGroupRelease(binding);
@@ -1284,7 +1292,7 @@ struct progpu_native_engine {
     }
 
     void release_semantic_3d_page() noexcept {
-        auto& page = semantic_3d_cache;
+        auto& page = compiled->scene_3d_cache;
         for (auto& binding : page.material_bind_groups) {
             if (binding != nullptr) {
                 wgpuBindGroupRelease(binding);
@@ -1452,7 +1460,7 @@ struct progpu_native_engine {
     }
 
     void release_semantic_render_bundle() noexcept {
-        for (auto& span : semantic_render_bundle_spans) {
+        for (auto& span : compiled->render_bundle_spans) {
             if (span.advanced_blend_bind_group != nullptr) {
                 wgpuBindGroupRelease(span.advanced_blend_bind_group);
                 span.advanced_blend_bind_group = nullptr;
@@ -1492,17 +1500,17 @@ struct progpu_native_engine {
                 span.bundle = nullptr;
             }
         }
-        semantic_render_bundle_spans.clear();
-        semantic_span_commands.clear();
-        semantic_span_promotion_pending = false;
-        semantic_effect_dispatches.clear();
-        semantic_render_bundle_valid = false;
-        semantic_render_bundle_scene_hash = 0U;
-        semantic_render_bundle_dpi_scale = 0.0F;
-        semantic_render_bundle_width = 0U;
-        semantic_render_bundle_height = 0U;
-        semantic_render_bundle_draw_call_count = 0U;
-        semantic_render_bundle_family_switch_count = 0U;
+        compiled->render_bundle_spans.clear();
+        compiled->span_commands.clear();
+        compiled->span_promotion_pending = false;
+        compiled->effect_dispatches.clear();
+        compiled->render_bundle_valid = false;
+        compiled->render_bundle_scene_hash = 0U;
+        compiled->render_bundle_dpi_scale = 0.0F;
+        compiled->render_bundle_width = 0U;
+        compiled->render_bundle_height = 0U;
+        compiled->render_bundle_draw_call_count = 0U;
+        compiled->render_bundle_family_switch_count = 0U;
         semantic_destination_sampling_active = false;
         semantic_root_copy_vertex = 0U;
     }
@@ -1627,7 +1635,7 @@ struct progpu_native_engine {
     }
 
     void release_semantic_image_page() noexcept {
-        auto& page = semantic_image_cache;
+        auto& page = compiled->image_cache;
         for (auto& draw : page.draws) {
             if (draw.blur_vertical_bind_group != nullptr) {
                 wgpuBindGroupRelease(draw.blur_vertical_bind_group);
@@ -1786,7 +1794,7 @@ struct progpu_native_engine {
     bool ensure_semantic_analytic_page_buffers(
         std::uint64_t required_vertex_bytes,
         std::uint64_t required_index_bytes) noexcept {
-        auto& page = semantic_analytic_cache;
+        auto& page = compiled->analytic_cache;
         const bool grow_vertex = page.vertex_buffer == nullptr ||
             required_vertex_bytes > page.vertex_buffer_size;
         const bool grow_index = page.index_buffer == nullptr ||
@@ -1881,6 +1889,11 @@ struct progpu_native_engine {
         glyph_paint_texture_bindings.clear();
     }
 
+    progpu_native_engine() = default;
+    // `compiled` points into the engine itself.
+    progpu_native_engine(const progpu_native_engine&) = delete;
+    progpu_native_engine& operator=(const progpu_native_engine&) = delete;
+
     ~progpu_native_engine() {
         const progpu::native::webgpu::dispatch_scope dispatch_scope(
             &webgpu_dispatch);
@@ -1916,10 +1929,10 @@ struct progpu_native_engine {
             retained_raster_resources.clear();
         }
         release_semantic_render_bundle();
-        semantic_span_bundles.clear();
+        compiled->span_bundles.clear();
         release_semantic_layer_resources();
         release_semantic_image_page();
-        semantic_picture_cache.clear();
+        compiled->picture_cache.clear();
         semantic_picture_mask_cache.clear();
         release_semantic_external_image_bindings();
         release_semantic_analytic_page();
@@ -2580,4 +2593,10 @@ struct progpu_native_engine {
         glyph_gpu_cache_valid = false;
         return true;
     }
+
+    // The compiled scene the engine renders. It points at `compiled_root` unless a
+    // group is being compiled into a structure of its own. Kept last: between the
+    // other fields it moves their offsets, which cost about 1 % of a frame.
+    semantic_compiled_scene compiled_root;
+    semantic_compiled_scene* compiled = &compiled_root;
 };
