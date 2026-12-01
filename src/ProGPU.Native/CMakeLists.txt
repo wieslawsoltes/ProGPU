@@ -758,6 +758,7 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_pipeline_record.cpp
     src/Backend/progpu_native_pipeline_record.hpp
     src/Backend/progpu_native_pipeline_cache.hpp
+    src/Backend/progpu_native_pipeline_key.hpp
     src/Backend/progpu_native_child_engine.hpp
     src/Backend/progpu_native_draw_state.cpp
     src/Backend/progpu_native_draw_state.hpp
@@ -2193,6 +2194,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
         src/Backend/progpu_native_mask_uniform_slots.hpp
         src/Backend/progpu_native_frame_counters.hpp
         src/Backend/progpu_native_pipeline_trace.hpp
+        src/Backend/progpu_native_pipeline_key.hpp
         src/Backend/progpu_native_path_dispatch.hpp
         src/Backend/progpu_native_effect_plan.cpp
         src/Backend/progpu_native_effect_plan.hpp

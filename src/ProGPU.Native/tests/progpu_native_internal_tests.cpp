@@ -24,7 +24,7 @@
 #include "progpu_native_semantic_image_tests.hpp"
 #include "progpu_native_mask_uniform_slots.hpp"
 #include "progpu_native_pipeline_trace.hpp"
-#include "progpu_native_pipeline_cache.hpp"
+#include "progpu_native_pipeline_key.hpp"
 #include "progpu_native_semantic_layer_mask_tests.hpp"
 #include "progpu_native_semantic_draw_merge.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
