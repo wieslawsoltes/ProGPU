@@ -166,6 +166,9 @@ progpu_native_status compile_group(
     group.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
     group.text_atlas_bind_group = engine->text_atlas_bind_group;
     group.uses_path_atlas = !group.scene.path_vertices.empty();
+    group.own = {group.scene.analytic_uniform_bind_group, group.scene.analytic_cache.vertex_buffer,
+        group.scene.analytic_cache.index_buffer, group.scene.text_uniform_bind_group,
+        group.scene.text_vertex_buffer, group.scene.path_vertex_buffer, group.scene.path_index_buffer};
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
@@ -325,10 +328,11 @@ bool page_eligible(const semantic_group_compiled& group) noexcept {
 // a compile with the same signature leaves the page's commands as they are.
 std::uint64_t command_signature(const semantic_group_compiled& group) noexcept {
     const auto& scene = group.scene;
-    const std::array<span_handle, 7U> own{handle_of(scene.analytic_uniform_bind_group),
-        handle_of(scene.analytic_cache.vertex_buffer), handle_of(scene.analytic_cache.index_buffer),
-        handle_of(scene.text_uniform_bind_group), handle_of(scene.text_vertex_buffer),
-        handle_of(scene.path_vertex_buffer), handle_of(scene.path_index_buffer)};
+    const auto& handles = group.own;
+    const std::array<span_handle, 7U> own{handle_of(handles.analytic_bind_group),
+        handle_of(handles.analytic_vertex_buffer), handle_of(handles.analytic_index_buffer),
+        handle_of(handles.text_bind_group), handle_of(handles.text_vertex_buffer),
+        handle_of(handles.path_vertex_buffer), handle_of(handles.path_index_buffer)};
     std::uint64_t hash = 14695981039346656037ULL;
     const auto add = [&](std::uint64_t word) noexcept {
         hash ^= word;
@@ -842,7 +846,8 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
             struct visitor_type final {
                 std::vector<page_draw>& draws;
                 const semantic_group_page& page;
-                const semantic_compiled_scene& scene;
+                // A copy: the draws written do not make the compiler read it again.
+                const semantic_group_own_handles own;
                 std::array<std::uint32_t, 4U> clip;
                 std::uint32_t group;
                 std::uint32_t index_base;
@@ -860,18 +865,18 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                     state.pipeline = handle;
                 }
                 void set_bind_group(std::uint32_t slot, span_handle handle) {
-                    if (handle == handle_of(scene.analytic_uniform_bind_group)) {
+                    if (handle == handle_of(own.analytic_bind_group)) {
                         handle = handle_of(page.bind_group);
-                    } else if (scene.text_uniform_bind_group != nullptr &&
-                        handle == handle_of(scene.text_uniform_bind_group)) {
+                    } else if (own.text_bind_group != nullptr &&
+                        handle == handle_of(own.text_bind_group)) {
                         handle = handle_of(page.text_bind_group);
                     }
                     state.bind_groups[slot] = handle;
                 }
                 void set_vertex_buffer(span_handle handle, std::uint64_t size) {
-                    page_glyphs = scene.text_vertex_buffer != nullptr && handle == handle_of(scene.text_vertex_buffer);
-                    if (handle == handle_of(scene.analytic_cache.vertex_buffer) ||
-                        (scene.path_vertex_buffer != nullptr && handle == handle_of(scene.path_vertex_buffer))) {
+                    page_glyphs = own.text_vertex_buffer != nullptr && handle == handle_of(own.text_vertex_buffer);
+                    if (handle == handle_of(own.analytic_vertex_buffer) ||
+                        (own.path_vertex_buffer != nullptr && handle == handle_of(own.path_vertex_buffer))) {
                         handle = handle_of(page.vertex_buffer);
                         size = vertex_bytes;
                     } else if (page_glyphs) {
@@ -882,9 +887,10 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                     state.vertex_size = size;
                 }
                 void set_index_buffer(span_handle handle, std::uint64_t size) {
-                    page_path_indices =
-                        scene.path_index_buffer != nullptr && handle == handle_of(scene.path_index_buffer);
-                    page_indices = page_path_indices || handle == handle_of(scene.analytic_cache.index_buffer);
+                    const bool analytic_indices = handle == handle_of(own.analytic_index_buffer);
+                    page_path_indices = !analytic_indices && own.path_index_buffer != nullptr &&
+                        handle == handle_of(own.path_index_buffer);
+                    page_indices = analytic_indices || page_path_indices;
                     if (page_indices) {
                         handle = handle_of(page.index_buffer);
                         size = index_bytes;
@@ -926,7 +932,7 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
             };
             if (!progpu::native::span_commands::visit(scene.span_commands.data() + span.command_offset,
                     span.command_count,
-                    visitor_type{draws, page, scene, {span.clip_x, span.clip_y, span.clip_width, span.clip_height},
+                    visitor_type{draws, page, group.own, {span.clip_x, span.clip_y, span.clip_width, span.clip_height},
                         static_cast<std::uint32_t>(group_index), group.placement.index_base,
                         group.placement.glyph_base, vertex_bytes, index_bytes, glyph_bytes,
                         group.placement.index_base + group.placement.index_count})) {

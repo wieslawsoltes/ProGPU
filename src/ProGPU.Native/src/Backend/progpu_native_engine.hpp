@@ -267,11 +267,78 @@ struct semantic_group_placement {
     std::uint32_t path_index_count = 0U;
 };
 
+// The handles of a group's own resources that its commands name and the root pass
+// over the shared page replaces with the page's, as its last compile left them.
+// The per-tree loops of a frame read these instead of the compiled scene, whose
+// fields span many cache lines: a frame with records walks every group of the tree.
+struct semantic_group_own_handles {
+    WGPUBindGroup analytic_bind_group = nullptr;
+    WGPUBuffer analytic_vertex_buffer = nullptr;
+    WGPUBuffer analytic_index_buffer = nullptr;
+    WGPUBindGroup text_bind_group = nullptr;
+    WGPUBuffer text_vertex_buffer = nullptr;
+    WGPUBuffer path_vertex_buffer = nullptr;
+    WGPUBuffer path_index_buffer = nullptr;
+};
+
 // A retained group compiled on its own (stage 2 of #470): the stream of its content
 // with its full transform, what render_scene reads of that stream, and the compiled
 // scene it compiles into. The engine keeps one per group with content, by scene id
 // and group id, while its tree is drawn by the root pass of its groups.
-struct semantic_group_compiled {
+//
+// A frame with records visits every group of the tree in `check_tree`, the walk of
+// `render_group_tree`, `update_group_page` and `walk_page_draws`, and the records
+// are far apart (each holds its compiled scene): such a frame costs about one cache
+// miss per group for each cache line of a record it reads. The fields those visits
+// read therefore come first, on cache lines of their own (the record is aligned to
+// them), in the order the visits read them: 232 bytes, four lines, with the
+// compiled scene read only for the groups a frame compiles (and the command lists
+// of its spans by `walk_page_draws`). A field read by those visits belongs here,
+// not after them.
+struct alignas(64) semantic_group_compiled {
+    // The first line holds what `check_tree` reads (`alone_hash`, `alone`,
+    // `last_frame`); the walk reads up to `dpi_scale`.
+    // Whether the content of `alone_hash` can be compiled on its own
+    // (`groups::compiled_alone`).
+    std::uint64_t alone_hash = 0U;
+    // The frame of the tree that last drew it, so that groups removed from the
+    // tree are found.
+    std::uint64_t last_frame = 0U;
+    // What the stream was made from: the group's content and the transform composed
+    // into it (its full transform, or only the linear part of it when its
+    // translation is late), and the target size and scale it was compiled for.
+    std::uint64_t content_hash = 0U;
+    // Names this compile of the group: no other compile of any group in the engine
+    // has it. The root pass knows by it that the group's commands are unchanged.
+    std::uint64_t compile_serial = 0U;
+    progpu_native_affine_2d transform{};
+    // Whether it draws glyph runs or paths: their atlas is then checked (the epoch
+    // and bind group of the glyph atlas below, those of the path atlas in its
+    // compiled scene, `path_atlas_epoch` and `path_atlas_bind_group`). Either one
+    // changed, the group is compiled again before it is drawn.
+    bool uses_glyph_atlas = false;
+    bool uses_path_atlas = false;
+    bool alone = false;
+    // Whether that content takes its translation late (`groups::translates_late`).
+    bool late = false;
+    // The translation in the transform slot, when it is late.
+    float translation_x = 0.0F;
+    float translation_y = 0.0F;
+    std::uint32_t width = 0U;
+    std::uint32_t height = 0U;
+    float dpi_scale = 0.0F;
+    // Its place in the shared page of its tree (`update_group_page`, and
+    // `walk_page_draws` for its bases).
+    semantic_group_placement placement;
+    // The handles its last compile left in its compiled scene, which
+    // `walk_page_draws` replaces with the page's.
+    semantic_group_own_handles own;
+    // The glyph atlas its glyph instances and commands name, when it draws glyph
+    // runs: the epoch of the atlas cache whose tiles they sample and the atlas
+    // bind group its commands set.
+    std::uint64_t glyph_atlas_epoch = 0U;
+    WGPUBindGroup text_atlas_bind_group = nullptr;
+
     semantic_compiled_scene scene;
     std::vector<std::byte> stream;
     std::uint64_t generation = 0U;
@@ -280,41 +347,6 @@ struct semantic_group_compiled {
     progpu_native_scene_metrics metrics{};
     // A resource keeps its generation while its content does not change.
     std::vector<progpu::native::groups::resource_identity> identities;
-    // What the stream was made from: the group's content and the transform composed
-    // into it (its full transform, or only the linear part of it when its
-    // translation is late), and the target size and scale it was compiled for.
-    std::uint64_t content_hash = 0U;
-    progpu_native_affine_2d transform{};
-    // The translation in the transform slot, when it is late.
-    float translation_x = 0.0F;
-    float translation_y = 0.0F;
-    std::uint32_t width = 0U;
-    std::uint32_t height = 0U;
-    float dpi_scale = 0.0F;
-    // The glyph atlas its glyph instances and commands name, when it draws glyph
-    // runs: the epoch of the atlas cache whose tiles they sample and the atlas
-    // bind group its commands set. Either one changed, the group is compiled
-    // again before it is drawn. Next to the fields the walk of the tree reads.
-    // The same for the path atlas, when it draws paths: its compiled scene records
-    // the epoch and the bind group (`path_atlas_epoch`, `path_atlas_bind_group`).
-    bool uses_glyph_atlas = false;
-    bool uses_path_atlas = false;
-    std::uint64_t glyph_atlas_epoch = 0U;
-    WGPUBindGroup text_atlas_bind_group = nullptr;
-    // Whether the content of `alone_hash` can be compiled on its own
-    // (`groups::compiled_alone`).
-    std::uint64_t alone_hash = 0U;
-    bool alone = false;
-    // Whether that content takes its translation late (`groups::translates_late`).
-    bool late = false;
-    // The frame of the tree that last drew it, so that groups removed from the
-    // tree are found.
-    std::uint64_t last_frame = 0U;
-    // Names this compile of the group: no other compile of any group in the engine
-    // has it. The root pass knows by it that the group's commands are unchanged.
-    std::uint64_t compile_serial = 0U;
-    // Its place in the shared page of its tree.
-    semantic_group_placement placement;
 };
 
 // Commands of the root pass over the shared page under one scissor: words of the
