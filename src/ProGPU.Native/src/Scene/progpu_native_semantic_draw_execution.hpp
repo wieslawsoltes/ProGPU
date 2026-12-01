@@ -44,7 +44,9 @@ progpu_native_status record_semantic_analytic_draw(
     const semantic_analytic_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group);
+    WGPUBindGroup mask_chain_bind_group,
+    // The buffer of the span's batched indices the draw reads, or the page's.
+    WGPUBuffer batched_index_buffer = nullptr);
 
 progpu_native_status record_semantic_path_draw(
     progpu_native_engine& engine,
@@ -52,7 +54,9 @@ progpu_native_status record_semantic_path_draw(
     const semantic_path_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group);
+    WGPUBindGroup mask_chain_bind_group,
+    // The buffer of the span's batched indices the draw reads, or the page's.
+    WGPUBuffer batched_index_buffer = nullptr);
 
 progpu_native_status record_semantic_glyph_draw(
     progpu_native_engine& engine,
@@ -60,7 +64,9 @@ progpu_native_status record_semantic_glyph_draw(
     const semantic_glyph_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group);
+    WGPUBindGroup mask_chain_bind_group,
+    // The buffer of the span's batched instances the draw reads, or the page's.
+    WGPUBuffer batched_instance_buffer = nullptr);
 
 progpu_native_status record_semantic_image_draw(
     progpu_native_engine& engine,

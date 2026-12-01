@@ -206,6 +206,20 @@ struct semantic_compiled_scene {
     bool geometry_gpu_cache_valid = false;
     std::vector<progpu::native::vector_vertex> path_vertices;
     std::vector<std::uint32_t> path_indices;
+    // The indices of the analytic and path draws the spans batch out of drawing
+    // order (each batch's draws gathered in the order they are drawn), with the
+    // buffers the spans' command lists read them from. Each holds at most the
+    // indices of its family's page.
+    std::vector<std::uint32_t> batched_analytic_indices;
+    std::vector<std::uint32_t> batched_path_indices;
+    WGPUBuffer batched_analytic_index_buffer = nullptr;
+    WGPUBuffer batched_path_index_buffer = nullptr;
+    std::uint64_t batched_analytic_index_capacity = 0U;
+    std::uint64_t batched_path_index_capacity = 0U;
+    // The same for the instances of glyph draws (each instance is one glyph).
+    std::vector<gpu_glyph_instance> batched_glyph_instances;
+    WGPUBuffer batched_glyph_buffer = nullptr;
+    std::uint64_t batched_glyph_capacity = 0U;
     std::vector<std::byte> path_brush_bytes;
     std::uint32_t path_content_revision = 0U;
     float path_dpi_scale = 0.0F;
@@ -1958,6 +1972,12 @@ struct progpu_native_engine {
         release_buffer(scene.index_buffer);
         release_buffer(scene.path_vertex_buffer);
         release_buffer(scene.path_index_buffer);
+        release_buffer(scene.batched_analytic_index_buffer);
+        release_buffer(scene.batched_path_index_buffer);
+        scene.batched_analytic_index_capacity = 0U;
+        scene.batched_path_index_capacity = 0U;
+        release_buffer(scene.batched_glyph_buffer);
+        scene.batched_glyph_capacity = 0U;
         release_buffer(scene.transform_uniform_buffer);
         scene.transform_slot_valid = false;
         path_atlas_cache.release(scene.path_atlas_epoch, scene.path_atlas_area);

@@ -64,6 +64,9 @@ inline void collect_memory(gpu_memory_inventory& inventory, const semantic_compi
     inventory.buffer(value.index_buffer);
     inventory.buffer(value.path_vertex_buffer);
     inventory.buffer(value.path_index_buffer);
+    inventory.buffer(value.batched_analytic_index_buffer);
+    inventory.buffer(value.batched_path_index_buffer);
+    inventory.buffer(value.batched_glyph_buffer);
     inventory.buffer(value.transform_uniform_buffer);
     inventory.buffer(value.analytic_cache.vertex_buffer);
     inventory.buffer(value.analytic_cache.index_buffer);
@@ -264,7 +267,9 @@ inline std::uint64_t compiled_scene_cpu_bytes(const semantic_compiled_scene& val
         vector_bytes(value.spline_brush_indices) + vector_bytes(value.spline_segment_counts) +
         vector_bytes(value.brush_bytes) + vector_bytes(value.path_vertices) +
         vector_bytes(value.path_indices) + vector_bytes(value.path_brush_bytes) +
-        vector_bytes(value.glyph_instances) + vector_bytes(value.glyph_source_alphas);
+        vector_bytes(value.glyph_instances) + vector_bytes(value.glyph_source_alphas) +
+        vector_bytes(value.batched_analytic_indices) + vector_bytes(value.batched_path_indices) +
+        vector_bytes(value.batched_glyph_instances);
     return total;
 }
 

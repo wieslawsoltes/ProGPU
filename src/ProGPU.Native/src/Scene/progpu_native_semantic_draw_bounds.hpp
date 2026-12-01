@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <vector>
 
 namespace progpu::native::draw_bounds {
 
@@ -175,5 +176,110 @@ inline bool glyphs(std::span<const gpu_glyph_instance> instances, std::uint32_t 
     }
     return bounds.pixels(dpi_scale, out);
 }
+
+// The levels of the draws placed so far, by cells of the target: for each cell,
+// the draws that touch it with their bounds, level and key.
+class level_grid final {
+public:
+    level_grid(std::uint32_t width, std::uint32_t height)
+        : columns_(cells(width)), rows_(cells(height)),
+          highest_(static_cast<std::size_t>(columns_) * static_cast<std::size_t>(rows_), 0U),
+          heads_(highest_.size(), -1) {}
+
+    // The lowest level a draw of `key` with these bounds (none: it may touch any
+    // pixel) can take after the draws placed: above every draw of another key it
+    // touches, and not below one of its key.
+    std::uint32_t level_of(const pixel_bounds* bounds, std::uint32_t key) const noexcept {
+        std::uint32_t level = 0U;
+        if (has_barrier_) {
+            level = barrier_level_ + (barrier_key_ != key ? 1U : 0U);
+        }
+        if (bounds == nullptr) {
+            return std::max(level, placed_ ? highest_level_ + 1U : 0U);
+        }
+        constexpr std::uint32_t search_limit = 256U;
+        const auto range = cell_range(*bounds);
+        for (std::int32_t row = range.y0; row <= range.y1; ++row) {
+            for (std::int32_t column = range.x0; column <= range.x1; ++column) {
+                const std::size_t cell = static_cast<std::size_t>(row) * columns_ + static_cast<std::size_t>(column);
+                if (heads_[cell] < 0 || highest_[cell] + 1U <= level) {
+                    continue;
+                }
+                std::uint32_t searched = 0U;
+                for (std::int32_t entry = heads_[cell]; entry >= 0; entry = entries_[entry].next) {
+                    const auto& value = entries_[static_cast<std::size_t>(entry)];
+                    if (++searched > search_limit) {
+                        // A crowded cell: as if every draw in it were touched.
+                        level = std::max(level, highest_[cell] + 1U);
+                        break;
+                    }
+                    if (overlaps(value.bounds, *bounds)) {
+                        level = std::max(level, value.level + (value.key != key ? 1U : 0U));
+                    }
+                }
+            }
+        }
+        return level;
+    }
+
+    void add(const pixel_bounds* bounds, std::uint32_t level, std::uint32_t key) {
+        highest_level_ = placed_ ? std::max(highest_level_, level) : level;
+        placed_ = true;
+        if (bounds == nullptr) {
+            // Every draw after it is ordered after it: the newest such draw is the
+            // highest, as it was placed above all before it.
+            has_barrier_ = true;
+            barrier_level_ = level;
+            barrier_key_ = key;
+            return;
+        }
+        const auto range = cell_range(*bounds);
+        for (std::int32_t row = range.y0; row <= range.y1; ++row) {
+            for (std::int32_t column = range.x0; column <= range.x1; ++column) {
+                const std::size_t cell = static_cast<std::size_t>(row) * columns_ + static_cast<std::size_t>(column);
+                highest_[cell] = std::max(highest_[cell], level);
+                entries_.push_back({*bounds, level, key, heads_[cell]});
+                heads_[cell] = static_cast<std::int32_t>(entries_.size() - 1U);
+            }
+        }
+    }
+
+private:
+    static constexpr std::int32_t cell_size = 32;
+
+    struct entry final {
+        pixel_bounds bounds;
+        std::uint32_t level;
+        std::uint32_t key;
+        std::int32_t next;
+    };
+
+    static std::int32_t cells(std::uint32_t extent) noexcept {
+        return static_cast<std::int32_t>(std::clamp<std::uint32_t>(
+            extent / static_cast<std::uint32_t>(cell_size) + 1U, 1U, 1024U));
+    }
+
+    // The cells of the bounds, those outside the target in its edge cells: two
+    // bounds that overlap share a cell.
+    pixel_bounds cell_range(const pixel_bounds& bounds) const noexcept {
+        const auto cell_of = [](std::int32_t value, std::int32_t count) noexcept {
+            const std::int32_t cell = value >= 0 ? value / cell_size : -1;
+            return std::clamp(cell, 0, count - 1);
+        };
+        return {cell_of(bounds.x0, columns_), cell_of(bounds.y0, rows_), cell_of(bounds.x1 - 1, columns_),
+            cell_of(bounds.y1 - 1, rows_)};
+    }
+
+    std::int32_t columns_;
+    std::int32_t rows_;
+    std::vector<std::uint32_t> highest_;
+    std::vector<std::int32_t> heads_;
+    std::vector<entry> entries_;
+    bool placed_ = false;
+    std::uint32_t highest_level_ = 0U;
+    bool has_barrier_ = false;
+    std::uint32_t barrier_level_ = 0U;
+    std::uint32_t barrier_key_ = 0U;
+};
 
 } // namespace progpu::native::draw_bounds

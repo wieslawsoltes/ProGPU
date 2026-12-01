@@ -10,7 +10,7 @@
 // opacity layer. Every card scrolls, its numbers, bars and sparkline change and
 // its colors drift, so nearly every value of the stream changes on every frame.
 //
-//   progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [cards N]
+//   progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [plain] [cards N]
 //       medians over the frames of each stage of a frame, wall clock and the
 //       instructions and cycles of the thread (where the platform counts them):
 //       - write: the stream written by the scene builder;
@@ -21,7 +21,8 @@
 //       `submit` sends the frame through progpu_native_engine_submit_scene_stream
 //       instead (update and render then count as one).
 //   progpu_native_frame_benchmark dump DIRECTORY
-//       renders frames 0, 1 and 7 and writes each image as DIRECTORY/frame-N.rgba
+//       renders frames 0, 1 and 7, and the same `plain`, and writes each image as
+//       DIRECTORY/frame-N.rgba or DIRECTORY/plain-N.rgba
 //       (two little-endian u32, width and height, then the RGBA rows), to compare
 //       builds pixel by pixel, and each stream as DIRECTORY/frame-N.stream
 //
@@ -33,6 +34,7 @@
 //   (PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES), which also makes it look for
 //   moved bytes in its uploads;
 // - `images` gives every image new pixels on every frame;
+// - `plain` leaves out the rounded clips and the opacity layers;
 // - `cards N` sets the number of cards (204 by default, about 8,000 draws).
 #include "progpu_native.h"
 #include "progpu_native_scene_builder.hpp"
@@ -175,8 +177,8 @@ progpu_native_affine_2d translate(float x, float y) {
 class card_writer {
 public:
     card_writer(semantic_scene_builder& b, const std::vector<std::vector<std::byte>>& avatars, int frame,
-        bool animate)
-        : b_(b), avatars_(avatars), frame_(animate ? frame : 0), animate_(animate) {}
+        bool animate, bool plain)
+        : b_(b), avatars_(avatars), frame_(animate ? frame : 0), animate_(animate), plain_(plain) {}
 
     void scene(std::uint32_t cards) {
         need(b_.clear_target({0.06F, 0.07F, 0.09F, 1.0F}), "clear");
@@ -382,7 +384,7 @@ private:
 
     void image(std::uint32_t card, float x, float y, std::uint32_t at) {
         std::uint32_t image_state = at;
-        if (card % 8U == 0U) {
+        if (!plain_ && card % 8U == 0U) {
             progpu_native_scene_layer_mask mask{};
             mask.struct_size = sizeof(mask);
             mask.kind = PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE;
@@ -469,7 +471,7 @@ private:
         const float c = std::cos(angle), s = std::sin(angle);
         const float bx = x + 60.0F, by = y + 2.0F;
         const std::uint32_t tilted = state({c, s, -s, c, bx, by});
-        const bool layered = card % 4U == 1U;
+        const bool layered = !plain_ && card % 4U == 1U;
         if (layered) {
             progpu_native_scene_layer layer{};
             layer.struct_size = sizeof(layer);
@@ -491,6 +493,7 @@ private:
     const std::vector<std::vector<std::byte>>& avatars_;
     int frame_;
     bool animate_;
+    bool plain_;
     std::uint32_t identity_state_ = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::array<std::uint32_t, avatar_count> images_{};
     std::vector<progpu_native_scene_glyph_key> keys_;
@@ -643,13 +646,14 @@ int main(int argc, char** argv) {
     semantic_scene_builder builder(scene_id, 1U);
     std::vector<std::byte> stream;
     bool new_images = false;
+    bool plain = false;
     const auto write = [&](int f, bool animate) {
         if (new_images) {
             // Every image gets new pixels on every frame.
             for (auto& pixels : avatars) pixels[0] = static_cast<std::byte>(f & 255);
         }
         need(builder.reset(scene_id, ++generation), "reset");
-        card_writer(builder, avatars, f, animate).scene(cards);
+        card_writer(builder, avatars, f, animate, plain).scene(cards);
         need(builder.build(stream), "build");
     };
     const auto update = [&]() {
@@ -672,15 +676,19 @@ int main(int argc, char** argv) {
     };
     if (argc > 2 && std::strcmp(argv[1], "dump") == 0) {
         const std::string directory = argv[2];
-        for (const int f : {0, 1, 7}) {
-            write(f, true);
-            update();
-            render();
-            wait_idle(g);
-            need(dump(g, directory + "/frame-" + std::to_string(f) + ".rgba"), "dump");
-            std::FILE* file = std::fopen((directory + "/frame-" + std::to_string(f) + ".stream").c_str(), "wb");
-            need(file != nullptr && std::fwrite(stream.data(), 1U, stream.size(), file) == stream.size(), "stream");
-            std::fclose(file);
+        for (const bool variant : {false, true}) {
+            plain = variant;
+            for (const int f : {0, 1, 7}) {
+                write(f, true);
+                update();
+                render();
+                wait_idle(g);
+                const std::string name = directory + (variant ? "/plain-" : "/frame-") + std::to_string(f);
+                need(dump(g, name + ".rgba"), "dump");
+                std::FILE* file = std::fopen((name + ".stream").c_str(), "wb");
+                need(file != nullptr && std::fwrite(stream.data(), 1U, stream.size(), file) == stream.size(), "stream");
+                std::fclose(file);
+            }
         }
         progpu_native_engine_destroy(g.engine);
         return 0;
@@ -695,6 +703,7 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[arg], "submit") == 0) one_call = true;
         if (std::strcmp(argv[arg], "capture") == 0) frame.flags |= PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
         if (std::strcmp(argv[arg], "images") == 0) new_images = true;
+        if (std::strcmp(argv[arg], "plain") == 0) plain = true;
     }
     constexpr int warm_up = 10;
     stage write_stage, update_stage, render_stage, wait_stage;
