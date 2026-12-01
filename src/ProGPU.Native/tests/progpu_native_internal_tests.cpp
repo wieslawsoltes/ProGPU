@@ -24,6 +24,7 @@
 #include "progpu_native_semantic_image_tests.hpp"
 #include "progpu_native_mask_uniform_slots.hpp"
 #include "progpu_native_pipeline_trace.hpp"
+#include "progpu_native_pipeline_cache.hpp"
 #include "progpu_native_semantic_layer_mask_tests.hpp"
 #include "progpu_native_semantic_draw_merge.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
@@ -3172,7 +3173,51 @@ void frame_counters_publish_and_pipeline_census_lines() {
 }
 
 
+// The record of pipeline keys: a round trip, and records that are ignored.
+void pipeline_record_round_trip_and_ignored_records() {
+    using namespace progpu::native;
+    pipeline_record::header identity{};
+    identity.build = 0x1234U;
+    identity.adapter = 0x5678U;
+    identity.target_format = 18U;
+    std::vector<pipeline_key> keys(3U);
+    keys[0].family = static_cast<std::uint16_t>(pipeline_family::solid_rectangle);
+    keys[0].variant = 7U;
+    keys[1].family = static_cast<std::uint16_t>(pipeline_family::fixed_group_blend);
+    keys[1].variant = 9U;
+    keys[1].color_format = 18U;
+    keys[2].family = static_cast<std::uint16_t>(pipeline_family::shader_effect);
+    keys[2].program = 0xABCDEFU;
+    const std::size_t size = pipeline_record::write({}, identity, keys);
+    require(size == sizeof(pipeline_record::header) + 3U * sizeof(pipeline_key));
+    std::vector<std::byte> bytes(size);
+    require(pipeline_record::write(bytes, identity, keys) == size);
+    require(pipeline_record::read(bytes, identity) == keys);
+    for (int change = 0; change < 3; ++change) {
+        auto other = identity;
+        if (change == 0) other.build ^= 1U;
+        if (change == 1) other.adapter ^= 1U;
+        if (change == 2) other.target_format = 23U;
+        require(pipeline_record::read(bytes, other).empty());
+    }
+    auto truncated = bytes;
+    truncated.pop_back();
+    require(pipeline_record::read(truncated, identity).empty());
+    require(pipeline_record::read(std::span(bytes.data(), 8U), identity).empty());
+    auto wrong_layout = bytes;
+    wrong_layout[6] = std::byte{0xFF};
+    require(pipeline_record::read(wrong_layout, identity).empty());
+    auto unknown = keys;
+    unknown[1].family = 0x7FFFU;
+    std::vector<std::byte> unknown_bytes(size);
+    (void)pipeline_record::write(unknown_bytes, identity, unknown);
+    const auto skipped = pipeline_record::read(unknown_bytes, identity);
+    require(skipped.size() == 2U && skipped[0] == keys[0] && skipped[1] == keys[2]);
+    require(pipeline_record::read({}, identity).empty());
+}
+
 int main() {
+    pipeline_record_round_trip_and_ignored_records();
     frame_counters_publish_and_pipeline_census_lines();
     require(progpu::native::tests::miter_or_bevel_join_triangles_and_masks());
     require(progpu::native::tests::miter_or_bevel_semantic_resources());

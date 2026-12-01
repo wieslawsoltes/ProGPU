@@ -1169,6 +1169,41 @@ void verify_frame_counters(const gpu_context& gpu)
         second.groups_reencoded == 0U &&
         second.draw_call_count + second.render_bundles_replayed != 0U,
         "the unchanged frame created pipelines or uploaded what did not change");
+    // The record of the keys this engine used, read back by a second engine.
+    progpu_native_pipeline_record_info info{};
+    info.struct_size = sizeof(info);
+    require(progpu_native_engine_get_pipeline_record_info(engine, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        info.used_keys >= 2U && info.stored_keys == 0U && info.key_mismatches == 0U,
+        "the engine noted no pipeline keys or a key named two pipelines");
+    std::size_t record_size = 0U;
+    require(progpu_native_engine_write_pipeline_record(engine, nullptr, 0U, &record_size) ==
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT && record_size == 32U + 24U * info.used_keys,
+        "the pipeline record size is not its header and keys");
+    std::vector<std::byte> record(record_size);
+    require(progpu_native_engine_write_pipeline_record(engine, record.data(), record.size(), &record_size) ==
+            PROGPU_NATIVE_STATUS_SUCCESS && record_size == record.size(),
+        "the pipeline record was not written");
+    progpu_native_engine* reader = create_engine(gpu);
+    progpu_native_pipeline_record_info read_info{};
+    read_info.struct_size = sizeof(read_info);
+    require(progpu_native_engine_read_pipeline_record(reader, record.data(), record.size()) ==
+            PROGPU_NATIVE_STATUS_SUCCESS &&
+        progpu_native_engine_get_pipeline_record_info(reader, &read_info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        read_info.stored_keys == info.used_keys,
+        "a record of the same build, adapter and format was not stored");
+    auto foreign = record;
+    foreign[8] ^= std::byte{1};
+    require(progpu_native_engine_read_pipeline_record(reader, foreign.data(), foreign.size()) ==
+            PROGPU_NATIVE_STATUS_SUCCESS &&
+        progpu_native_engine_get_pipeline_record_info(reader, &read_info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        read_info.stored_keys == 0U,
+        "a record of another build was not ignored");
+    require(progpu_native_engine_read_pipeline_record(reader, record.data(), record.size() - 1U) ==
+            PROGPU_NATIVE_STATUS_SUCCESS &&
+        progpu_native_engine_get_pipeline_record_info(reader, &read_info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        read_info.stored_keys == 0U,
+        "a truncated record was not ignored");
+    progpu_native_engine_destroy(reader);
     wgpuTextureViewRelease(view);
     wgpuTextureDestroy(texture);
     wgpuTextureRelease(texture);
@@ -3111,6 +3146,16 @@ int main(int argc, char** argv)
     phase("MIL oversized cache effects passed");
     verify_mil_viewport_clips(gpu, engine);
     phase("MIL Viewport3D geometry clips passed");
+    // Every pipeline the suite made on this engine went through its key: no
+    // key named two different pipelines.
+    progpu_native_pipeline_record_info suite_record{};
+    suite_record.struct_size = sizeof(suite_record);
+    require(progpu_native_engine_get_pipeline_record_info(engine, &suite_record) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        suite_record.used_keys != 0U && suite_record.key_mismatches == 0U,
+        "a pipeline key of the suite named two different pipelines");
+    std::fprintf(stderr, "Pipeline keys of the suite engine: used=%llu reused=%llu\n",
+        static_cast<unsigned long long>(suite_record.used_keys),
+        static_cast<unsigned long long>(suite_record.reused_pipelines));
     const char* adapter_name = gpu.properties.name == nullptr
         ? "unknown"
         : gpu.properties.name;
