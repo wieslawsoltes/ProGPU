@@ -211,6 +211,10 @@ struct semantic_compiled_scene {
     float path_dpi_scale = 0.0F;
     float path_opacity = 1.0F;
     std::uint64_t path_payload_hash = 0U;
+    // The payload hashes are diagnostics (a frame that asks for them): a compile
+    // marks them stale, and the frame that asks computes them.
+    bool path_payload_hash_stale = false;
+    bool path_payload_hash_brushes = false;
     bool path_cache_valid = false;
     bool path_gpu_cache_valid = false;
     std::vector<gpu_glyph_instance> glyph_instances;
@@ -219,6 +223,7 @@ struct semantic_compiled_scene {
     float glyph_dpi_scale = 0.0F;
     float glyph_opacity = 1.0F;
     std::uint64_t glyph_payload_hash = 0U;
+    bool glyph_payload_hash_stale = false;
     bool glyph_cache_valid = false;
     bool glyph_gpu_cache_valid = false;
     // The epoch of the glyph atlas cache the instances were built in, and the

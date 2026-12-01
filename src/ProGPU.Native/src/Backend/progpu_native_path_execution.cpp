@@ -704,22 +704,8 @@ progpu_native_status render_paths(
                 engine->compiled->path_content_revision = frame->content_revision;
                 engine->compiled->path_dpi_scale = frame->dpi_scale;
                 engine->compiled->path_opacity = draw_state.opacity;
-                engine->compiled->path_payload_hash = 14695981039346656037ULL;
-                engine->compiled->path_payload_hash = append_content_hash64(
-                    engine->compiled->path_payload_hash,
-                    engine->compiled->path_vertices.data(),
-                    engine->compiled->path_vertices.size() *
-                        sizeof(progpu::native::vector_vertex));
-                engine->compiled->path_payload_hash = append_content_hash64(
-                    engine->compiled->path_payload_hash,
-                    engine->compiled->path_indices.data(),
-                    engine->compiled->path_indices.size() * sizeof(std::uint32_t));
-                if (!semantic_materials) {
-                    engine->compiled->path_payload_hash = append_content_hash64(
-                        engine->compiled->path_payload_hash,
-                        engine->compiled->path_brush_bytes.data(),
-                        engine->compiled->path_brush_bytes.size());
-                }
+                engine->compiled->path_payload_hash_stale = true;
+                engine->compiled->path_payload_hash_brushes = !semantic_materials;
                 engine->compiled->path_cache_valid = true;
             }
         } catch (const std::bad_alloc&) {
@@ -735,20 +721,8 @@ progpu_native_status render_paths(
     if (opacity_changed) {
         set_brush_opacity(engine->compiled->path_brush_bytes, draw_state.opacity);
         engine->compiled->path_opacity = draw_state.opacity;
-        engine->compiled->path_payload_hash = 14695981039346656037ULL;
-        engine->compiled->path_payload_hash = append_content_hash64(
-            engine->compiled->path_payload_hash,
-            engine->compiled->path_vertices.data(),
-            engine->compiled->path_vertices.size() *
-                sizeof(progpu::native::vector_vertex));
-        engine->compiled->path_payload_hash = append_content_hash64(
-            engine->compiled->path_payload_hash,
-            engine->compiled->path_indices.data(),
-            engine->compiled->path_indices.size() * sizeof(std::uint32_t));
-        engine->compiled->path_payload_hash = append_content_hash64(
-            engine->compiled->path_payload_hash,
-            engine->compiled->path_brush_bytes.data(),
-            engine->compiled->path_brush_bytes.size());
+        engine->compiled->path_payload_hash_stale = true;
+        engine->compiled->path_payload_hash_brushes = true;
     }
 
     const std::uint32_t atlas_generation_before =
@@ -1686,6 +1660,20 @@ progpu_native_status render_paths(
     std::uint64_t payload_hash = 0U;
     if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U) {
+        if (retain_compiled_payload && engine->compiled->path_payload_hash_stale) {
+            auto hash = append_content_hash64(
+                14695981039346656037ULL,
+                engine->compiled->path_vertices.data(),
+                engine->compiled->path_vertices.size() * sizeof(progpu::native::vector_vertex));
+            hash = append_content_hash64(hash, engine->compiled->path_indices.data(),
+                engine->compiled->path_indices.size() * sizeof(std::uint32_t));
+            if (engine->compiled->path_payload_hash_brushes) {
+                hash = append_content_hash64(hash, engine->compiled->path_brush_bytes.data(),
+                    engine->compiled->path_brush_bytes.size());
+            }
+            engine->compiled->path_payload_hash = hash;
+            engine->compiled->path_payload_hash_stale = false;
+        }
         payload_hash = retain_compiled_payload
             ? engine->compiled->path_payload_hash
             : append_content_hash64(
