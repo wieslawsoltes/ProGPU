@@ -9,6 +9,7 @@
 #include "progpu_native_geometry_spline.hpp"
 #include "progpu_native_glyph_outline_registry.hpp"
 #include "progpu_native_glyph_raster_identity.hpp"
+#include "progpu_native_path_atlas_cache.hpp"
 #include "progpu_native_gpu_records.hpp"
 #include "progpu_native_mask_uniform_slots.hpp"
 #include "progpu_native_semantic_effect_cache.hpp"
@@ -222,6 +223,12 @@ struct semantic_compiled_scene {
     // atlas bind group then (compared, never bound).
     std::uint64_t glyph_atlas_epoch = 0U;
     WGPUBindGroup glyph_atlas_bind_group = nullptr;
+    // The same for the path vertices, which name tiles of the path atlas cache, with
+    // the texels those tiles cover (counted once per path) for the cache's count of
+    // what its epoch still uses.
+    std::uint64_t path_atlas_epoch = 0U;
+    WGPUBindGroup path_atlas_bind_group = nullptr;
+    std::uint64_t path_atlas_area = 0U;
     // The transform slot of a retained group compiled on its own (step 5 of #470):
     // the frame uniforms with the group's translation as their late transform,
     // which the bind group of the analytic family names in place of the frame's.
@@ -285,6 +292,10 @@ struct semantic_group_compiled {
     bool uses_glyph_atlas = false;
     std::uint64_t glyph_atlas_epoch = 0U;
     WGPUBindGroup text_atlas_bind_group = nullptr;
+    // The same for the path atlas, when it draws paths.
+    bool uses_path_atlas = false;
+    std::uint64_t path_atlas_epoch = 0U;
+    WGPUBindGroup path_atlas_bind_group = nullptr;
     // Whether the content of `alone_hash` can be compiled on its own
     // (`groups::compiled_alone`).
     std::uint64_t alone_hash = 0U;
@@ -453,6 +464,9 @@ struct semantic_group_tree_compiled {
     bool uses_glyph_atlas = false;
     std::uint64_t glyph_atlas_epoch = 0U;
     WGPUBindGroup text_atlas_bind_group = nullptr;
+    bool uses_path_atlas = false;
+    std::uint64_t path_atlas_epoch = 0U;
+    WGPUBindGroup path_atlas_bind_group = nullptr;
     std::uint32_t width = 0U;
     std::uint32_t height = 0U;
     float dpi_scale = 0.0F;
@@ -1800,6 +1814,10 @@ struct progpu_native_engine {
         release_buffer(scene.path_vertex_buffer);
         release_buffer(scene.path_index_buffer);
         release_buffer(scene.transform_uniform_buffer);
+        path_atlas_cache.release(scene.path_atlas_epoch, scene.path_atlas_area);
+        scene.path_atlas_epoch = 0U;
+        scene.path_atlas_bind_group = nullptr;
+        scene.path_atlas_area = 0U;
         scene.late_translation = false;
         scene.analytic_brush_buffer_size = 0U;
         scene.analytic_gradient_buffer_size = 0U;
@@ -2958,4 +2976,6 @@ struct progpu_native_engine {
     std::uint64_t group_compile_serial = 0U;
     // Set while a group is compiled: render_scene stops after the compile phase.
     bool semantic_compile_only = false;
+    // The tiles of the path atlas the scene path keeps across compiles.
+    progpu::native::path_atlas_cache path_atlas_cache;
 };

@@ -809,9 +809,9 @@ inline std::vector<std::byte> flatten(const tree& groups, std::uint64_t scene_id
 // Stage 2 of #470: what a group's content may hold to be compiled on its own,
 // into a compiled scene of its own, and drawn in the root pass with the others.
 // - Analytic shapes, in states without a mask.
-// - Paths wait for a path atlas that keeps the placements of more than one
-//   compiled scene: the path vertices hold coordinates in the one atlas, which
-//   each compile packs again.
+// - Path fills (not source paths). Their vertices name tiles of the engine's
+//   path atlas, which keeps them for the epoch of its cache, as the glyph atlas
+//   does below.
 // - Glyph runs of outlines (carried or registered with the engine), styled or
 //   not. Their instances name tiles of the engine's glyph atlas, which keeps
 //   them for the epoch of its cache: a group compiled in an earlier epoch, or
@@ -827,6 +827,7 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
             fragment, header.resource_offset + static_cast<std::size_t>(index) * header.resource_stride);
         switch (resource.kind) {
             case PROGPU_NATIVE_SCENE_RESOURCE_ANALYTIC_BATCH:
+            case PROGPU_NATIVE_SCENE_RESOURCE_PATH_BATCH:
             case PROGPU_NATIVE_SCENE_RESOURCE_BRUSH_TABLE:
             case PROGPU_NATIVE_SCENE_RESOURCE_TEXT_STYLE_TABLE:
                 break;
@@ -853,6 +854,7 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
             case PROGPU_NATIVE_SCENE_COMMAND_SAVE:
             case PROGPU_NATIVE_SCENE_COMMAND_RESTORE:
             case PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC:
+            case PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH:
             case PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN:
                 break;
             default:
@@ -868,9 +870,20 @@ inline bool compiled_alone(std::span<const std::byte> fragment) noexcept {
 // scissor in target pixels when the content is compiled. Glyph runs take it in
 // the shared page of the tree, added to their instance positions: the text vertex
 // stage reads no slot (its late transform would leave the certified glyph
-// coverage frame), so a tree with such a group needs its page.
+// coverage frame), so a tree with such a group needs its page. Paths do not
+// take it late: the subpixel phase of their coverage and the exact pixel mapping
+// of their quads are made from the full transform, so a move compiles the group
+// again (its tiles are found in the atlas, nothing is rasterized for a move by
+// whole pixels).
 inline bool translates_late(std::span<const std::byte> fragment) noexcept {
     const auto header = read_at<progpu_native_scene_header>(fragment, 0U);
+    for (std::uint32_t index = 0U; index < header.command_count; ++index) {
+        const auto command = read_at<progpu_native_scene_command>(
+            fragment, header.command_offset + static_cast<std::size_t>(index) * header.command_stride);
+        if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH) {
+            return false;
+        }
+    }
     for (std::uint32_t index = 0U; index < header.resource_count; ++index) {
         const auto resource = read_at<progpu_native_scene_resource>(
             fragment, header.resource_offset + static_cast<std::size_t>(index) * header.resource_stride);

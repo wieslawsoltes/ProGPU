@@ -125,10 +125,30 @@ progpu_native_status render_paths(
     const bool retain_compiled_payload =
         (frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD) != 0U;
+    // The vertices of a compiled scene name tiles of the path atlas epoch they were
+    // built in: another compiled scene (a retained group's, or one kept for another
+    // target) may have started a new epoch since.
+    auto& atlas_cache = engine->path_atlas_cache;
     const bool compiled_payload_hit = retain_compiled_payload &&
         engine->compiled->path_cache_valid &&
+        engine->compiled->path_atlas_epoch == atlas_cache.epoch() &&
         engine->compiled->path_content_revision == frame->content_revision &&
         engine->compiled->path_dpi_scale == frame->dpi_scale;
+    // Tiles this compile adds to the cache are rasterized by the work it encodes:
+    // a compile that fails before that work is encoded forgets them.
+    struct atlas_cache_guard final {
+        progpu::native::path_atlas_cache& cache;
+        bool armed = false;
+        ~atlas_cache_guard() {
+            if (armed) {
+                cache.clear();
+            }
+        }
+    } atlas_guard{atlas_cache};
+    // The texels of the tiles this compile's paths use, and whether the atlas
+    // holds tiles of earlier compiles that a growth must keep.
+    std::uint64_t compile_area = 0U;
+    bool preserve_atlas = false;
     std::uint64_t coverage_staging_bytes = 0U;
     std::uint64_t path_upload_bytes = 0U;
     std::uint32_t rasterized_path_count = 0U;
@@ -171,15 +191,7 @@ progpu_native_status render_paths(
                     draw_state.opacity);
             }
 
-            std::uint32_t atlas_x = 2U;
-            std::uint32_t atlas_y = 2U;
-            std::uint32_t row_height = 0U;
             std::uint32_t output_offset = 0U;
-            std::unordered_map<
-                native_path_cache_key,
-                std::size_t,
-                native_path_cache_key_hash> retained_tiles;
-            retained_tiles.reserve(frame->path_count);
             for (std::size_t segment_index = 0U;
                  segment_index < frame->segment_count;
                  ++segment_index) {
@@ -246,6 +258,22 @@ progpu_native_status render_paths(
                         "A path segment kind, point, arc, rational weight, or reserved field is invalid.");
                 }
             }
+            // Direct path frames pack their atlas from the origin, as they always
+            // did: they start a new epoch. The scene path keeps the tiles.
+            if (!semantic_materials) {
+                atlas_cache.clear();
+            }
+            std::vector<std::byte> path_content;
+            // A compile that starts a new epoch places its paths again from the
+            // origin: at most once.
+          for (std::uint32_t attempt = 0U;; ++attempt) {
+            preserve_atlas = !atlas_cache.empty();
+            // The texels the tiles of this compiled scene's last compile cover, when
+            // they are of this epoch: they are counted in the cache's `live`.
+            const std::uint64_t own_live = engine->compiled->path_atlas_epoch == atlas_cache.epoch()
+                ? engine->compiled->path_atlas_area
+                : 0U;
+            bool restart = false;
             std::size_t expected_boolean_node_offset = 0U;
             for (std::size_t index = 0U;
                  index < frame->path_count;
@@ -302,22 +330,19 @@ progpu_native_status render_paths(
                     path.transform.m31 * frame->dpi_scale);
                 const float subpixel_y = source_frame.physical ? 0.F : quantize_subpixel_phase(
                     path.transform.m32 * frame->dpi_scale);
-                native_path_cache_key cache_key{};
-                cache_key.segment_offset = path.segment_offset;
-                cache_key.segment_count = path.segment_count;
-                cache_key.boolean_node_offset = path.boolean_node_offset;
-                cache_key.boolean_node_count = path.boolean_node_count;
-                cache_key.min_x = std::bit_cast<std::uint32_t>(path.min_x);
-                cache_key.min_y = std::bit_cast<std::uint32_t>(path.min_y);
-                cache_key.max_x = std::bit_cast<std::uint32_t>(path.max_x);
-                cache_key.max_y = std::bit_cast<std::uint32_t>(path.max_y);
-                cache_key.scale = std::bit_cast<std::uint32_t>(raster_scale);
-                cache_key.subpixel_x =
-                    std::bit_cast<std::uint32_t>(subpixel_x);
-                cache_key.subpixel_y =
-                    std::bit_cast<std::uint32_t>(subpixel_y);
-                cache_key.fill_rule = path.fill_rule;
-                cache_key.sample_grid = path.sample_grid;
+                // A tile is found by the path's content, not by its place in
+                // the frame: the same path in another compile keeps its tile.
+                const progpu::native::path_raster_bits raster_bits{
+                    std::bit_cast<std::uint32_t>(path.min_x),
+                    std::bit_cast<std::uint32_t>(path.min_y),
+                    std::bit_cast<std::uint32_t>(path.max_x),
+                    std::bit_cast<std::uint32_t>(path.max_y),
+                    std::bit_cast<std::uint32_t>(raster_scale),
+                    std::bit_cast<std::uint32_t>(subpixel_x),
+                    std::bit_cast<std::uint32_t>(subpixel_y),
+                    path.fill_rule,
+                    path.sample_grid,
+                    staged_signed_winding ? 1U : 0U};
                 const float raster_min_x =
                     std::floor(path.min_x * raster_scale) - path_padding;
                 const float raster_min_y =
@@ -337,33 +362,65 @@ progpu_native_status render_paths(
                         PROGPU_NATIVE_STATUS_UNSUPPORTED,
                         "A transformed path exceeds the bounded native atlas tile size.");
                 }
-                std::size_t raster_index = 0U;
-                const auto retained_tile = retained_tiles.find(cache_key);
-                if (retained_tile != retained_tiles.end()) {
-                    raster_index = retained_tile->second;
+                progpu::native::write_path_content(
+                    path,
+                    boolean_nodes,
+                    std::span<const progpu_native_path_segment>(
+                        frame->segments,
+                        frame->segment_count),
+                    path_content);
+                const std::uint64_t content_hash =
+                    progpu::native::path_content_hash(raster_bits, path_content);
+                progpu::native::path_atlas_tile tile{};
+                if (const auto* found = atlas_cache.find(
+                        content_hash, raster_bits, path_content)) {
+                    tile = *found;
                 } else {
                     const auto width =
                         static_cast<std::uint32_t>(raster_width);
                     const auto height =
                         static_cast<std::uint32_t>(raster_height);
-                    while (width + 4U > required_atlas_size &&
-                           required_atlas_size < native_max_path_atlas_size) {
-                        required_atlas_size *= 2U;
+                    std::uint32_t atlas_x = atlas_cache.x();
+                    std::uint32_t atlas_y = atlas_cache.y();
+                    std::uint32_t row_height = atlas_cache.row_height();
+                    std::uint32_t atlas_size = required_atlas_size;
+                    while (width + 4U > atlas_size &&
+                           atlas_size < native_max_path_atlas_size) {
+                        atlas_size *= 2U;
                     }
-                    if (atlas_x + width + 2U > required_atlas_size) {
+                    if (atlas_x + width + 2U > atlas_size) {
                         atlas_x = 2U;
                         atlas_y += row_height + 2U;
                         row_height = 0U;
                     }
-                    while (atlas_y + height + 2U > required_atlas_size &&
-                           required_atlas_size < native_max_path_atlas_size) {
-                        required_atlas_size *= 2U;
+                    while (atlas_y + height + 2U > atlas_size &&
+                           atlas_size < native_max_path_atlas_size) {
+                        atlas_size *= 2U;
                     }
-                    if (atlas_y + height + 2U > required_atlas_size) {
-                        return engine->fail(
-                            PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                            "The retained native path set does not fit the bounded atlas.");
+                    // A tile that does not fit the atlas at its largest, or that
+                    // would grow an atlas whose epoch placed more than twice the
+                    // texels the compiled scenes use, starts a new epoch: the
+                    // cache is cleared and this compile places its paths again
+                    // from the origin. The tiles no compiled scene uses go, and
+                    // the atlas keeps its size.
+                    const std::uint64_t needed =
+                        atlas_cache.live() - std::min(atlas_cache.live(), own_live) +
+                        compile_area +
+                        progpu::native::path_atlas_cache::area({0U, 0U, width, height});
+                    if (atlas_y + height + 2U > atlas_size ||
+                        (attempt == 0U && atlas_size > engine->path_atlas_size &&
+                            atlas_cache.placed() > 2U * needed)) {
+                        if (attempt != 0U) {
+                            return engine->fail(
+                                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                                "The retained native path set does not fit the bounded atlas.");
+                        }
+                        atlas_cache.clear();
+                        restart = true;
+                        break;
                     }
+                    required_atlas_size = atlas_size;
+                    tile = {atlas_x, atlas_y, width, height};
                     const std::uint32_t output_bytes_per_row = align_up(
                         width,
                         webgpu_copy_row_alignment);
@@ -387,7 +444,6 @@ progpu_native_status render_paths(
                             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                             "The path coverage staging batch exceeds 4 GiB.");
                     }
-                    raster_index = engine->path_rasters.size();
                     engine->path_rasters.push_back({
                         atlas_x,
                         atlas_y,
@@ -539,11 +595,14 @@ progpu_native_status render_paths(
                         });
                         output_offset = static_cast<std::uint32_t>(next_output);
                     }
-                    retained_tiles.emplace(cache_key, raster_index);
-                    atlas_x += width + 2U;
-                    row_height = std::max(row_height, height);
+                    atlas_cache.insert(content_hash, raster_bits, path_content, tile);
+                    atlas_guard.armed = true;
+                    atlas_cache.set_cursor(
+                        atlas_x + width + 2U,
+                        atlas_y,
+                        std::max(row_height, height));
                 }
-                const auto& raster = engine->path_rasters[raster_index];
+                compile_area += progpu::native::path_atlas_cache::area(tile);
 
                 const float local_min_x = raster_min_x / raster_scale;
                 const float local_min_y = raster_min_y / raster_scale;
@@ -556,10 +615,10 @@ progpu_native_status render_paths(
                     {local_min_x, local_max_y}
                 }};
                 const std::array<progpu_native_point, 4U> atlas_points{{
-                    {raster.atlas_x + subpixel_x, raster.atlas_y + subpixel_y},
-                    {raster.atlas_x + raster.width + subpixel_x, raster.atlas_y + subpixel_y},
-                    {raster.atlas_x + raster.width + subpixel_x, raster.atlas_y + raster.height + subpixel_y},
-                    {raster.atlas_x + subpixel_x, raster.atlas_y + raster.height + subpixel_y}
+                    {tile.atlas_x + subpixel_x, tile.atlas_y + subpixel_y},
+                    {tile.atlas_x + tile.width + subpixel_x, tile.atlas_y + subpixel_y},
+                    {tile.atlas_x + tile.width + subpixel_x, tile.atlas_y + tile.height + subpixel_y},
+                    {tile.atlas_x + subpixel_x, tile.atlas_y + tile.height + subpixel_y}
                 }};
                 const std::uint32_t vertex_start = static_cast<std::uint32_t>(
                     engine->compiled->path_vertices.size());
@@ -615,11 +674,29 @@ progpu_native_status render_paths(
                 }
 
             }
+            if (restart) {
+                path_uniforms.clear();
+                split_leaf_uniforms.clear();
+                split_signed_leaf_uniforms.clear();
+                path_records.clear();
+                coverage_combine_uniforms.clear();
+                signed_coverage_combine_uniforms.clear();
+                engine->compiled->path_vertices.clear();
+                engine->compiled->path_indices.clear();
+                engine->path_rasters.clear();
+                output_offset = 0U;
+                has_inline_signed_winding = false;
+                has_inline_path_operation = false;
+                compile_area = 0U;
+                continue;
+            }
             if (expected_boolean_node_offset != boolean_node_count) {
                 return engine->fail(
                     PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                     "Every path boolean-program node must have one owner.");
             }
+            break;
+          }
             coverage_staging_bytes = output_offset;
             rasterized_path_count = static_cast<std::uint32_t>(
                 engine->path_rasters.size());
@@ -684,7 +761,7 @@ progpu_native_status render_paths(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path atlas WebGPU resources could not be created.");
     }
-    if (!resize_path_atlas(*engine, required_atlas_size)) {
+    if (!resize_path_atlas(*engine, required_atlas_size, preserve_atlas)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path atlas WebGPU resources could not be created.");
@@ -755,8 +832,10 @@ progpu_native_status render_paths(
             engine->compiled->analytic_material_owner_hash = 0U;
         }
     }
+    // Only paths whose tiles the cache did not hold are rasterized.
+    const bool rasterizes = !compiled_payload_hit && !engine->path_rasters.empty();
     progpu_native_engine::raster_resource_lease temporary_lease(
-        *engine, !compiled_payload_hit && frame->path_count != 0U);
+        *engine, rasterizes);
     auto& temporary = temporary_lease.get();
     WGPUBuffer& path_uniform_buffer = temporary.uniforms;
     auto& split_leaf_uniform_buffers = temporary.split_leaf_uniforms;
@@ -797,7 +876,7 @@ progpu_native_status render_paths(
         descriptor.usage = usage;
         return wgpuDeviceCreateBuffer(engine->device, &descriptor);
     };
-    if (!compiled_payload_hit && frame->path_count != 0U) {
+    if (rasterizes) {
         path_uniform_buffer = create_buffer(
             "ProGPU native path uniforms",
             std::max<std::uint64_t>(uniform_bytes, sizeof(gpu_path_uniforms)),
@@ -1582,6 +1661,19 @@ progpu_native_status render_paths(
             frame->dpi_scale,
             draw_state);
     }
+
+    // The vertices name tiles of this epoch, and the commands that draw them
+    // (the scene path records them) the atlas bind group of now.
+    if (!compiled_payload_hit) {
+        atlas_cache.retain(
+            engine->compiled->path_atlas_epoch,
+            engine->compiled->path_atlas_area,
+            compile_area);
+        engine->compiled->path_atlas_area = compile_area;
+    }
+    engine->compiled->path_atlas_epoch = atlas_cache.epoch();
+    engine->compiled->path_atlas_bind_group = engine->path_atlas_bind_group;
+    atlas_guard.armed = false;
 
     std::uint64_t payload_hash = 0U;
     if ((frame->flags &

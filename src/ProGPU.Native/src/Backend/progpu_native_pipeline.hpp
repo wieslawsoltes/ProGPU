@@ -79,9 +79,12 @@ bool ensure_text_style_buffer(
     progpu_native_engine& engine,
     std::uint64_t required_size);
 
+// `preserve_content` copies the tiles of the atlas into the larger one: in the
+// open scene encoder when there is one, after the raster work it holds.
 bool resize_path_atlas(
     progpu_native_engine& engine,
-    std::uint32_t requested_size);
+    std::uint32_t requested_size,
+    bool preserve_content);
 
 // `preserve_content` copies the coverage of the atlas into the larger one.
 bool resize_glyph_atlas(

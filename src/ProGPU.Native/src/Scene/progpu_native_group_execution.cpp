@@ -165,6 +165,9 @@ progpu_native_status compile_group(
     group.uses_glyph_atlas = !group.scene.glyph_instances.empty();
     group.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
     group.text_atlas_bind_group = engine->text_atlas_bind_group;
+    group.uses_path_atlas = !group.scene.path_vertices.empty();
+    group.path_atlas_epoch = engine->path_atlas_cache.epoch();
+    group.path_atlas_bind_group = engine->path_atlas_bind_group;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
@@ -179,6 +182,18 @@ bool glyph_atlas_changed(const progpu_native_engine& engine, const semantic_grou
         group.text_atlas_bind_group != engine.text_atlas_bind_group);
 }
 
+// The same for the path atlas: a group whose path vertices name tiles of an
+// earlier epoch of the path atlas cache (cleared when full, or by a direct path
+// frame), or whose commands bind an atlas texture since replaced (grown).
+bool path_atlas_changed(const progpu_native_engine& engine, const semantic_group_compiled& group) noexcept {
+    return group.uses_path_atlas && (group.path_atlas_epoch != engine.path_atlas_cache.epoch() ||
+        group.path_atlas_bind_group != engine.path_atlas_bind_group);
+}
+
+bool atlas_changed(const progpu_native_engine& engine, const semantic_group_compiled& group) noexcept {
+    return glyph_atlas_changed(engine, group) || path_atlas_changed(engine, group);
+}
+
 // Abandons the open scene encoder, with the raster work it holds for the atlas:
 // the tiles that work was to write are forgotten.
 void discard_scene_encoder(progpu_native_engine& engine) noexcept {
@@ -188,6 +203,7 @@ void discard_scene_encoder(progpu_native_engine& engine) noexcept {
     }
     engine.glyph_atlas_cache.clear();
     engine.glyph_raster_cache_valid = false;
+    engine.path_atlas_cache.clear();
 }
 
 bool same_transform(const progpu_native_affine_2d& a, const progpu_native_affine_2d& b) noexcept {
@@ -278,6 +294,12 @@ bool page_eligible(const semantic_group_compiled& group) noexcept {
             scene.text_style_cache.styles.size() > std::numeric_limits<std::uint32_t>::max())) {
         return false;
     }
+    // Path vertices, when the group draws paths, are what its own path buffers hold.
+    if (!scene.path_vertices.empty() &&
+        (!scene.path_cache_valid || !scene.path_gpu_cache_valid || scene.path_vertex_buffer == nullptr ||
+            scene.path_index_buffer == nullptr)) {
+        return false;
+    }
     const auto& analytic = scene.analytic_cache;
     if (scene.render_bundle_spans.empty() || !analytic.cache_valid) {
         return scene.vertices.empty() && scene.indices.empty();
@@ -319,6 +341,12 @@ std::uint64_t command_signature(const semantic_group_compiled& group) noexcept {
             }
             add(token);
         }
+    }
+    if (!scene.path_vertices.empty()) {
+        // Path draws keep the group's analytic bind group and its path buffers.
+        add(handle_of(scene.analytic_uniform_bind_group));
+        add(handle_of(scene.path_vertex_buffer));
+        add(handle_of(scene.path_index_buffer));
     }
     return hash;
 }
@@ -808,11 +836,15 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                 replay_state state{};
                 bool page_indices = false;
                 bool page_glyphs = false;
+                span_handle own_bind_group = 0U;
 
                 void set_pipeline(span_handle handle) {
                     state.pipeline = handle;
                 }
                 void set_bind_group(std::uint32_t slot, span_handle handle) {
+                    if (slot == 0U) {
+                        own_bind_group = handle;
+                    }
                     if (handle == handle_of(scene.analytic_uniform_bind_group)) {
                         handle = handle_of(page.bind_group);
                     } else if (scene.text_uniform_bind_group != nullptr &&
@@ -861,6 +893,12 @@ bool walk_page_draws(semantic_group_page& page, std::span<semantic_group_compile
                 void draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t base_vertex) {
                     page_draw value{};
                     value.state = state;
+                    if (scene.path_vertex_buffer != nullptr &&
+                        state.vertex_buffer == handle_of(scene.path_vertex_buffer)) {
+                        // A path draw reads the group's own buffers, whose brush
+                        // indices name the group's own brushes.
+                        value.state.bind_groups[0] = own_bind_group;
+                    }
                     value.clip = clip;
                     value.group = group;
                     value.indexed = true;
@@ -1541,17 +1579,23 @@ progpu_native_status render_group_tree(
         if (!compiled.current || compiled.width != frame.width || compiled.height != frame.height ||
             compiled.dpi_scale != frame.dpi_scale ||
             (compiled.uses_glyph_atlas && (compiled.glyph_atlas_epoch != engine->glyph_atlas_cache.epoch() ||
-                compiled.text_atlas_bind_group != engine->text_atlas_bind_group))) {
-          // A compile that starts a new epoch of the glyph atlas (it was full) or
-          // replaces its texture leaves the glyph groups compiled before it in the
-          // frame naming the old one: a second walk compiles them again, and their
-          // glyphs are placed anew. Glyphs that do not fit the atlas together even
-          // then send the tree to the flattened path.
+                compiled.text_atlas_bind_group != engine->text_atlas_bind_group)) ||
+            (compiled.uses_path_atlas && (compiled.path_atlas_epoch != engine->path_atlas_cache.epoch() ||
+                compiled.path_atlas_bind_group != engine->path_atlas_bind_group))) {
+          // A compile that starts a new epoch of the glyph or path atlas (it was
+          // full) or replaces its texture leaves the groups compiled before it in
+          // the frame that use it naming the old one: a second walk compiles them
+          // again, and their glyphs and paths are placed anew. Glyphs or paths that
+          // do not fit their atlas together even then send the tree to the
+          // flattened path.
           for (std::uint32_t walk = 0U;; ++walk) {
             // The atlas as the walk starts: a group the walk reuses was current then.
             const std::uint64_t epoch_before = engine->glyph_atlas_cache.epoch();
             const WGPUBindGroup atlas_before = engine->text_atlas_bind_group;
+            const std::uint64_t path_epoch_before = engine->path_atlas_cache.epoch();
+            const WGPUBindGroup path_atlas_before = engine->path_atlas_bind_group;
             bool uses_glyph_atlas = false;
+            bool uses_path_atlas = false;
             compiled.current = false;
             compiled.groups_reused = 0U;
             compiled.order.clear();
@@ -1580,7 +1624,7 @@ progpu_native_status render_group_tree(
                         : transform;
                     if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
                         record.width != frame.width || record.height != frame.height ||
-                        record.dpi_scale != frame.dpi_scale || glyph_atlas_changed(*engine, record)) {
+                        record.dpi_scale != frame.dpi_scale || atlas_changed(*engine, record)) {
                         progpu_native_scene_frame_metrics compile_metrics{};
                         compile_metrics.struct_size = sizeof(compile_metrics);
                         const auto status = compile_group(engine, frame, scene_id, generation, value, composed,
@@ -1601,6 +1645,7 @@ progpu_native_status render_group_tree(
                         uploads.brush_upload_bytes += compile_metrics.brush_upload_bytes;
                         uploads.gradient_stop_upload_bytes += compile_metrics.gradient_stop_upload_bytes;
                         uploads.command_count += compile_metrics.command_count;
+                        uploads.coverage_staging_bytes += compile_metrics.coverage_staging_bytes;
                     } else {
                         if (record.late &&
                             (record.translation_x != transform.m31 || record.translation_y != transform.m32)) {
@@ -1617,6 +1662,7 @@ progpu_native_status render_group_tree(
                         ++compiled.groups_reused;
                     }
                     uses_glyph_atlas = uses_glyph_atlas || record.uses_glyph_atlas;
+                    uses_path_atlas = uses_path_atlas || record.uses_path_atlas;
                     compiled.order.push_back(&record);
                     compiled.order_serials.push_back(record.compile_serial);
                 }
@@ -1626,21 +1672,26 @@ progpu_native_status render_group_tree(
             }
             // Only a walk during which the atlas changed can leave a group naming the
             // old one: the groups are looked into then only.
-            bool atlas_changed = false;
-            if (uses_glyph_atlas && (engine->glyph_atlas_cache.epoch() != epoch_before ||
-                                        engine->text_atlas_bind_group != atlas_before)) {
+            bool changed = false;
+            if ((uses_glyph_atlas && (engine->glyph_atlas_cache.epoch() != epoch_before ||
+                                         engine->text_atlas_bind_group != atlas_before)) ||
+                (uses_path_atlas && (engine->path_atlas_cache.epoch() != path_epoch_before ||
+                                        engine->path_atlas_bind_group != path_atlas_before))) {
                 for (const auto* group : compiled.order) {
-                    atlas_changed = atlas_changed || glyph_atlas_changed(*engine, *group);
+                    changed = changed || atlas_changed(*engine, *group);
                 }
             }
             compiled.uses_glyph_atlas = uses_glyph_atlas;
             compiled.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
             compiled.text_atlas_bind_group = engine->text_atlas_bind_group;
-            if (!atlas_changed) {
+            compiled.uses_path_atlas = uses_path_atlas;
+            compiled.path_atlas_epoch = engine->path_atlas_cache.epoch();
+            compiled.path_atlas_bind_group = engine->path_atlas_bind_group;
+            if (!changed) {
                 break;
             }
             if (walk != 0U) {
-                // The glyphs of the tree do not fit the atlas together.
+                // The glyphs or paths of the tree do not fit their atlas together.
                 to_flattened();
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             }
@@ -1676,6 +1727,7 @@ progpu_native_status render_group_tree(
             metrics->index_upload_bytes = uploads.index_upload_bytes;
             metrics->texture_upload_bytes = uploads.texture_upload_bytes;
             metrics->uniform_upload_bytes += uploads.uniform_upload_bytes;
+            metrics->coverage_staging_bytes = uploads.coverage_staging_bytes;
             if (metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics, gradient_stop_upload_bytes) +
                     sizeof(std::uint64_t)) {
                 metrics->brush_upload_bytes = uploads.brush_upload_bytes;

@@ -2333,8 +2333,12 @@ progpu_native_status render_scene(
     const bool semantic_glyph_atlas_current = semantic_glyph_draw_count == 0U ||
         (compiled.glyph_atlas_epoch == engine->glyph_atlas_cache.epoch() &&
             compiled.glyph_atlas_bind_group == engine->text_atlas_bind_group);
+    // The same for the path vertices and the path atlas.
+    const bool semantic_path_atlas_current = semantic_path_draw_count == 0U ||
+        (compiled.path_atlas_epoch == engine->path_atlas_cache.epoch() &&
+            compiled.path_atlas_bind_group == engine->path_atlas_bind_group);
     const bool semantic_render_bundle_hit =
-        semantic_glyph_atlas_current &&
+        semantic_glyph_atlas_current && semantic_path_atlas_current &&
         compiled.render_bundle_valid &&
         compiled.render_bundle_scene_hash ==
             semantic_bundle_replay_hash &&
@@ -4048,6 +4052,7 @@ progpu_native_status render_scene(
         // The atlas cache may hold tiles that encoder was to write.
         engine->glyph_atlas_cache.clear();
         engine->glyph_raster_cache_valid = false;
+        engine->path_atlas_cache.clear();
         compiled.glyph_cache_valid = false;
         compiled.glyph_gpu_cache_valid = false;
         if (engine->semantic_encoder != nullptr) {
@@ -4164,7 +4169,8 @@ progpu_native_status render_scene(
     }
 
     if (semantic_path_draw_count != 0U &&
-        (compiled.path_gpu_scene_hash !=
+        (!semantic_path_atlas_current ||
+            compiled.path_gpu_scene_hash !=
                 path_replay_hash ||
             !compiled.path_cache_valid ||
             !compiled.path_gpu_cache_valid)) {
@@ -7355,6 +7361,7 @@ progpu_native_status replay_compiled_scenes(
         // The encoder may hold the raster work of the groups compiled this frame.
         engine->glyph_atlas_cache.clear();
         engine->glyph_raster_cache_valid = false;
+        engine->path_atlas_cache.clear();
     };
     const bool has_flags = frame.struct_size >= offsetof(progpu_native_scene_frame, flags) + sizeof(frame.flags);
     const bool preserve = has_flags && (frame.flags & PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET) != 0U;

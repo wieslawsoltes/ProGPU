@@ -189,8 +189,9 @@ bool create_path_resources(progpu_native_engine& engine) {
 
     WGPUTextureDescriptor texture_descriptor{};
     texture_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
+    // Copied from when it grows, so that the tiles the cache keeps stay.
     texture_descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_CopyDst;
+        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
     texture_descriptor.dimension = WGPUTextureDimension_2D;
     texture_descriptor.size = {
         engine.path_atlas_size,
@@ -741,14 +742,15 @@ bool ensure_text_style_buffer(
 
 bool resize_path_atlas(
     progpu_native_engine& engine,
-    std::uint32_t requested_size) {
+    std::uint32_t requested_size,
+    bool preserve_content) {
     if (requested_size <= engine.path_atlas_size) {
         return true;
     }
     WGPUTextureDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
     descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_CopyDst;
+        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {requested_size, requested_size, 1U};
     descriptor.format = WGPUTextureFormat_R8Unorm;
@@ -784,16 +786,63 @@ bool resize_path_atlas(
         return false;
     }
 
+    // The tiles the cache keeps are copied into the larger atlas. An open scene
+    // encoder may hold raster work into the old atlas that is not submitted yet
+    // (the compiles before this one in a frame): the copy then goes into that
+    // encoder, after that work and before the work for the new atlas, and the old
+    // texture lives until the encoder is done.
+    WGPUTexture old_texture = engine.path_atlas_texture;
+    const bool in_scene_encoder = preserve_content && engine.semantic_encoder != nullptr;
+    bool preserved = false;
+    const auto copy_into = [&](WGPUCommandEncoder encoder) noexcept {
+        progpu::native::webgpu::image_copy_texture source{};
+        source.texture = old_texture;
+        source.aspect = WGPUTextureAspect_All;
+        progpu::native::webgpu::image_copy_texture destination{};
+        destination.texture = texture;
+        destination.aspect = WGPUTextureAspect_All;
+        const WGPUExtent3D extent{engine.path_atlas_size, engine.path_atlas_size, 1U};
+        wgpuCommandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
+    };
+    if (in_scene_encoder) {
+        copy_into(engine.semantic_encoder);
+        preserved = true;
+    } else if (preserve_content) {
+        // The copy is its own submission, ahead of whatever is encoded for the new
+        // atlas afterwards.
+        WGPUCommandEncoderDescriptor encoder_descriptor{};
+        encoder_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path atlas growth encoder");
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(engine.device, &encoder_descriptor);
+        if (encoder != nullptr) {
+            copy_into(encoder);
+            WGPUCommandBufferDescriptor command_descriptor{};
+            command_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path atlas growth commands");
+            WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &command_descriptor);
+            wgpuCommandEncoderRelease(encoder);
+            if (command != nullptr) {
+                engine.submit(command);
+                wgpuCommandBufferRelease(command);
+                preserved = true;
+            }
+        }
+    }
+    if (preserve_content && !preserved) {
+        // The larger atlas starts empty: nothing the cache holds is in it.
+        engine.path_atlas_cache.clear();
+    }
     wgpuBindGroupRelease(engine.path_atlas_bind_group);
     wgpuTextureViewRelease(engine.path_atlas_texture_view);
-    wgpuTextureDestroy(engine.path_atlas_texture);
-    wgpuTextureRelease(engine.path_atlas_texture);
+    if (!in_scene_encoder) {
+        wgpuTextureDestroy(old_texture);
+    }
+    wgpuTextureRelease(old_texture);
     engine.path_atlas_bind_group = group;
     engine.path_atlas_texture_view = view;
     engine.path_atlas_texture = texture;
     engine.path_atlas_size = requested_size;
     ++engine.path_atlas_generation;
-    return true;
+    // A caller that placed tiles next to the kept ones cannot go on without them.
+    return preserved || !preserve_content;
 }
 
 bool resize_glyph_atlas(

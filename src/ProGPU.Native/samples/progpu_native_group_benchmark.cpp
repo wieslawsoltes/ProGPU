@@ -19,7 +19,9 @@
 // - groups, no delta: a delta with no records;
 // - groups, one moved: a delta that changes one group's translation;
 // - glyph groups, the same three frames for a second tree of 1,000 groups, each a
-//   rectangle and a styled run of eight glyphs of four outlines.
+//   rectangle and a styled run of eight glyphs of four outlines;
+// - path groups, the same three frames for a third tree of 1,000 groups, each a
+//   rectangle and three path fills (two stars and a rounded shape of cubics).
 //
 // Each frame starts with an idle GPU, so its time is the CPU's: writing the
 // stream and the one submit.
@@ -31,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -94,6 +97,60 @@ std::vector<std::byte> glyph_fragment(float tint) {
         "glyph run");
     std::vector<std::byte> bytes;
     need(b.build(bytes), "glyph fragment");
+    return bytes;
+}
+
+// Three path fills over a rectangle: two stars of lines and a shape of cubics.
+std::vector<std::byte> path_fragment(float tint) {
+    semantic_scene_builder b(5001U, 1U);
+    std::uint32_t back_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    need(b.add_solid_brush({0.2F, 0.25F, 0.2F, 1.0F}, 1.0F, back_brush) &&
+            b.add_solid_brush({tint, 0.8F, 0.4F, 1.0F}, 1.0F, brush),
+        "path brushes");
+    progpu_native_analytic_primitive back{};
+    back.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+    back.width = 18.0F;
+    back.height = 10.0F;
+    back.color = {1.0F, 1.0F, 1.0F, 1.0F};
+    back.transform = semantic_scene_builder::identity_transform();
+    need(b.draw_analytic({&back, 1U}, {&back_brush, 1U}, {0.0F, 0.0F, 18.0F, 10.0F}), "path back");
+    std::vector<progpu_native_path_segment> segments;
+    std::vector<progpu_native_scene_path_fill> paths;
+    const auto identity = semantic_scene_builder::identity_transform();
+    for (std::uint32_t s = 0U; s < 2U; ++s) {
+        const float cx = 3.5F + static_cast<float>(s) * 6.0F;
+        const auto first = static_cast<std::uint64_t>(segments.size());
+        std::array<progpu_native_point, 10U> corners{};
+        for (std::uint32_t c = 0U; c < corners.size(); ++c) {
+            const float angle = 3.14159265F * static_cast<float>(c) / 5.0F;
+            const float r = (c % 2U) == 0U ? 3.0F : 1.3F;
+            corners[c] = {cx + r * std::sin(angle), 5.0F - r * std::cos(angle)};
+        }
+        for (std::size_t c = 0U; c < corners.size(); ++c) {
+            segments.push_back({corners[c], corners[(c + 1U) % corners.size()], {}, {},
+                PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+        }
+        paths.push_back({first, segments.size() - first, 0U, 0U, cx - 3.0F, 2.0F, cx + 3.0F, 8.0F,
+            {1.0F, 1.0F, 1.0F, 1.0F}, identity, PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U});
+    }
+    {
+        const auto first = static_cast<std::uint64_t>(segments.size());
+        const std::array<progpu_native_point, 4U> p{{{13.0F, 2.5F}, {17.0F, 3.5F}, {16.0F, 7.5F}, {12.5F, 7.0F}}};
+        for (std::size_t c = 0U; c < p.size(); ++c) {
+            const auto a = p[c];
+            const auto d = p[(c + 1U) % p.size()];
+            segments.push_back({a, {a.x + (d.x - a.x) * 0.3F + 0.8F, a.y + (d.y - a.y) * 0.3F},
+                {a.x + (d.x - a.x) * 0.7F + 0.8F, a.y + (d.y - a.y) * 0.7F}, d, PROGPU_NATIVE_PATH_SEGMENT_CUBIC, 0U, 0U,
+                0U});
+        }
+        paths.push_back({first, segments.size() - first, 0U, 0U, 12.0F, 2.0F, 18.0F, 8.0F,
+            {1.0F, 1.0F, 1.0F, 1.0F}, identity, PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U});
+    }
+    const std::array<std::uint32_t, 3U> brushes{brush, brush, brush};
+    need(b.draw_paths(paths, segments, brushes, {0.0F, 0.0F, 18.0F, 10.0F}), "paths");
+    std::vector<std::byte> bytes;
+    need(b.build(bytes), "path fragment");
     return bytes;
 }
 
@@ -190,9 +247,20 @@ int main(int argc, char** argv) {
             glyph_delta.content(g + 1U, glyph_fragment(0.2F));
         }
         submit(glyph_delta.build(4900U, 1U));
+        groups::delta_writer path_delta;
+        for (std::uint32_t g = 0U; g < group_count; ++g) {
+            properties.transform = at(g);
+            path_delta.add(g + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+            path_delta.content(g + 1U, path_fragment(0.2F));
+        }
+        submit(path_delta.build(5000U, 1U));
     }
     std::vector<double> whole_changed, groups_changed, groups_unchanged, whole_unchanged, groups_moved;
     std::vector<double> glyphs_changed, glyphs_unchanged, glyphs_moved;
+    std::vector<double> paths_changed, paths_unchanged, paths_moved;
+    const auto paths_light = path_fragment(0.9F);
+    const auto paths_dark = path_fragment(0.5F);
+    std::uint64_t path_generation = 1U;
     // The fragments the glyph frames replace a group's content with, written before.
     const auto glyphs_light = glyph_fragment(0.9F);
     const auto glyphs_dark = glyph_fragment(0.5F);
@@ -271,6 +339,30 @@ int main(int argc, char** argv) {
         }
         glyphs_moved.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
         (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        {
+            groups::delta_writer delta;
+            delta.content(changed + 1U, (f % 2) == 0 ? paths_light : paths_dark);
+            submit(delta.build(5000U, ++path_generation));
+        }
+        paths_changed.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        submit(groups::delta_writer{}.build(5000U, path_generation));
+        paths_unchanged.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
+        t = std::chrono::steady_clock::now();
+        {
+            groups::delta_writer delta;
+            auto moved = groups::default_properties();
+            moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+            moved.transform = at(changed);
+            moved.transform.m32 += (f % 2) == 0 ? 3.0F : 0.0F;
+            delta.properties(changed + 1U, moved);
+            submit(delta.build(5000U, ++path_generation));
+        }
+        paths_moved.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        (void)wgpuDevicePoll(device, true, nullptr);
         if (steady) {
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6);
             volatile std::uint64_t spins = 0U;
@@ -282,9 +374,11 @@ int main(int argc, char** argv) {
     if (only_groups) return 0;
     std::printf("medians in ms: whole, one changed %.3f | whole, rewritten unchanged %.3f | "
         "groups, one changed %.3f | groups, no delta %.3f | groups, one moved %.3f | "
-        "glyph groups, one changed %.3f | glyph groups, no delta %.3f | glyph groups, one moved %.3f\n",
+        "glyph groups, one changed %.3f | glyph groups, no delta %.3f | glyph groups, one moved %.3f | "
+        "path groups, one changed %.3f | path groups, no delta %.3f | path groups, one moved %.3f\n",
         median(whole_changed), median(whole_unchanged), median(groups_changed), median(groups_unchanged),
-        median(groups_moved), median(glyphs_changed), median(glyphs_unchanged), median(glyphs_moved));
+        median(groups_moved), median(glyphs_changed), median(glyphs_unchanged), median(glyphs_moved),
+        median(paths_changed), median(paths_unchanged), median(paths_moved));
     progpu_native_engine_destroy(engine);
     return 0;
 }
