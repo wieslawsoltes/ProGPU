@@ -28,6 +28,7 @@
 #include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_scene.hpp"
 #include "progpu_native_group_tree.hpp"
+#include "progpu_native_scene_builder.hpp"
 #include "progpu_native_scene_builder_tests.hpp"
 #include "progpu_native_semantic_state.hpp"
 #include "progpu_native_semantic_identity.hpp"
