@@ -142,6 +142,12 @@ progpu_native_status create_engine(
                 "The shared vector shader or native WebGPU pipeline could not be created.";
             return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
         }
+        // What creation made stays in the totals; the first frame counts
+        // from here.
+        if (shared_vector_pipeline == nullptr && prewarm_store == nullptr) {
+            result->frame_counters.current = {};
+            result->frame_counters.encoding = false;
+        }
         *engine = result.release();
         return PROGPU_NATIVE_STATUS_SUCCESS;
     } catch (const std::bad_alloc&) {

@@ -1316,6 +1316,12 @@ void verify_prewarm()
             "the prewarm made nothing of the record");
         const counted_scene scene(gpu);
         const auto first = scene.render(engine, 0x9466U);
+        progpu_native_pipeline_record_info prewarm_info{};
+        prewarm_info.struct_size = sizeof(prewarm_info);
+        (void)progpu_native_engine_get_pipeline_record_info(engine, &prewarm_info);
+        std::fprintf(stderr, "Prewarm keys: reused=%llu mismatches=%llu\n",
+            static_cast<unsigned long long>(prewarm_info.reused_pipelines),
+            static_cast<unsigned long long>(prewarm_info.key_mismatches));
         std::fprintf(stderr, "Prewarm: queued=%llu made=%llu skipped=%llu %.2f ms; first frame pipelines=%llu waits=%llu\n",
             static_cast<unsigned long long>(status.queued), static_cast<unsigned long long>(status.made),
             static_cast<unsigned long long>(status.skipped), static_cast<double>(status.nanoseconds) / 1.0e6,
