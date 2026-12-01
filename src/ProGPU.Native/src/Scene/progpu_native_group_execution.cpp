@@ -967,6 +967,10 @@ progpu_native_status render_group_tree(
           // glyphs are placed anew. Glyphs that do not fit the atlas together even
           // then send the tree to the flattened path.
           for (std::uint32_t walk = 0U;; ++walk) {
+            // The atlas as the walk starts: a group the walk reuses was current then.
+            const std::uint64_t epoch_before = engine->glyph_atlas_cache.epoch();
+            const WGPUBindGroup atlas_before = engine->text_atlas_bind_group;
+            bool uses_glyph_atlas = false;
             compiled.current = false;
             compiled.groups_reused = 0U;
             compiled.order.clear();
@@ -1031,6 +1035,7 @@ progpu_native_status render_group_tree(
                         }
                         ++compiled.groups_reused;
                     }
+                    uses_glyph_atlas = uses_glyph_atlas || record.uses_glyph_atlas;
                     compiled.order.push_back(&record);
                     compiled.order_serials.push_back(record.compile_serial);
                 }
@@ -1038,11 +1043,14 @@ progpu_native_status render_group_tree(
                     pending.push_back({*child, transform});
                 }
             }
-            bool uses_glyph_atlas = false;
+            // Only a walk during which the atlas changed can leave a group naming the
+            // old one: the groups are looked into then only.
             bool atlas_changed = false;
-            for (const auto* group : compiled.order) {
-                uses_glyph_atlas = uses_glyph_atlas || group->uses_glyph_atlas;
-                atlas_changed = atlas_changed || glyph_atlas_changed(*engine, *group);
+            if (uses_glyph_atlas && (engine->glyph_atlas_cache.epoch() != epoch_before ||
+                                        engine->text_atlas_bind_group != atlas_before)) {
+                for (const auto* group : compiled.order) {
+                    atlas_changed = atlas_changed || glyph_atlas_changed(*engine, *group);
+                }
             }
             compiled.uses_glyph_atlas = uses_glyph_atlas;
             compiled.glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();

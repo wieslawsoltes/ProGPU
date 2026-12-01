@@ -278,6 +278,13 @@ struct semantic_group_compiled {
     std::uint32_t width = 0U;
     std::uint32_t height = 0U;
     float dpi_scale = 0.0F;
+    // The glyph atlas its glyph instances and commands name, when it draws glyph
+    // runs: the epoch of the atlas cache whose tiles they sample and the atlas
+    // bind group its commands set. Either one changed, the group is compiled
+    // again before it is drawn. Next to the fields the walk of the tree reads.
+    bool uses_glyph_atlas = false;
+    std::uint64_t glyph_atlas_epoch = 0U;
+    WGPUBindGroup text_atlas_bind_group = nullptr;
     // Whether the content of `alone_hash` can be compiled on its own
     // (`groups::compiled_alone`).
     std::uint64_t alone_hash = 0U;
@@ -292,13 +299,6 @@ struct semantic_group_compiled {
     std::uint64_t compile_serial = 0U;
     // Its place in the shared page of its tree.
     semantic_group_placement placement;
-    // The glyph atlas its glyph instances and commands name, when it draws glyph
-    // runs: the epoch of the atlas cache whose tiles they sample and the atlas
-    // bind group its commands set. Either one changed, the group is compiled
-    // again before it is drawn.
-    bool uses_glyph_atlas = false;
-    std::uint64_t glyph_atlas_epoch = 0U;
-    WGPUBindGroup text_atlas_bind_group = nullptr;
 };
 
 // Commands of the root pass over the shared page under one scissor: words of the

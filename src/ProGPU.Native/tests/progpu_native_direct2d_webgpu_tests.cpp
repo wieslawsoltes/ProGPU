@@ -1714,6 +1714,41 @@ void verify_group_pixels(const gpu_context& gpu)
             "glyph groups with no delta drew other pixels after the atlas filled");
         require(metrics.command_count == 0U && (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
             "glyph groups were compiled again on a frame with no delta");
+
+        // A glyph group replaced by another for 2,000 frames: the shared page, the
+        // compiled scenes of the groups and their glyph buffers stay flat.
+        const auto snapshot = [&]() {
+            progpu_native_gpu_memory_snapshot value{};
+            value.struct_size = sizeof(value);
+            require(progpu_native_engine_get_gpu_memory_snapshot(glyph_engine, &value) ==
+                    PROGPU_NATIVE_STATUS_SUCCESS,
+                "the memory of the glyph engine could not be read");
+            return value;
+        };
+        progpu_native_gpu_memory_snapshot settled{};
+        for (std::uint64_t index = 0U; index < 2000U; ++index) {
+            groups::delta_writer turn;
+            const std::uint64_t id = 100U + index;
+            if (index != 0U) {
+                turn.remove(id - 1U);
+            }
+            auto value = groups::default_properties();
+            value.transform = translation(static_cast<float>(index % 7U) * 5.0F, 50.0F);
+            turn.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
+            turn.content(id, glyph_fragment((index % 2U) == 0U ? red : green, 1.0F,
+                1U + static_cast<std::uint32_t>(index % 4U), (index % 3U) == 0U));
+            const auto bytes = turn.build(scene, 21U + index);
+            require(progpu_native_engine_submit_scene_stream(glyph_engine, &frame, bytes.data(), bytes.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "a frame of replaced glyph groups did not render");
+            if (index == 100U) {
+                settled = snapshot();
+            }
+        }
+        const auto last = snapshot();
+        require(last.owned_buffer_count == settled.owned_buffer_count &&
+                last.owned_buffer_bytes == settled.owned_buffer_bytes,
+            "the memory of replaced glyph groups grew");
         progpu_native_engine_destroy(glyph_engine);
         progpu_native_engine_destroy(flattened);
     }
