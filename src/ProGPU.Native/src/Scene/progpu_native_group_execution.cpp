@@ -1757,6 +1757,9 @@ progpu_native_status render_group_tree(
                 progpu_native_affine_2d transform;
             };
             std::vector<pending_group> pending{{groups::root_id, {1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F}}};
+            // Whether the atlases are those of the tree's last walk: only a compile
+            // changes them, so this is looked at again after each one, not per group.
+            bool atlases_current = atlases_of_tree(*engine, compiled);
             while (!pending.empty()) {
                 const auto next = pending.back();
                 pending.pop_back();
@@ -1774,11 +1777,12 @@ progpu_native_status render_group_tree(
                     if (record.content_hash != value.content_hash || !same_transform(record.transform, composed) ||
                         record.width != frame.width || record.height != frame.height ||
                         record.dpi_scale != frame.dpi_scale ||
-                        (!atlases_of_tree(*engine, compiled) && atlas_changed(*engine, record))) {
+                        (!atlases_current && atlas_changed(*engine, record))) {
                         progpu_native_scene_frame_metrics compile_metrics{};
                         compile_metrics.struct_size = sizeof(compile_metrics);
                         const auto status = compile_group(engine, frame, scene_id, generation, value, composed,
                             record.late, transform.m31, transform.m32, record, &compile_metrics);
+                        atlases_current = atlases_of_tree(*engine, compiled);
                         if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
                             discard_scene_encoder(*engine);
                             compiled.order.clear();
