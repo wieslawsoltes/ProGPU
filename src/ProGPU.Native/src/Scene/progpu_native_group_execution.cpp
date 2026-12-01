@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <limits>
 #include <memory>
 #include <span>
@@ -61,10 +62,17 @@ constexpr std::size_t slot_translation_offset =
     offsetof(gpu_uniforms, model_view_projection) + 12U * sizeof(float);
 
 // Writes a group's transform slot: the frame uniforms of the root pass, with the
-// group's translation as their late transform. Creates the slot the first time.
+// group's translation as their late transform. Creates the slot the first time,
+// and writes nothing when it holds these already: a group compiled again for a new
+// content keeps its target and translation (step 17).
 bool write_transform_slot(progpu_native_engine& engine, semantic_compiled_scene& scene,
     const progpu_native_scene_frame& frame, float translation_x, float translation_y,
     std::uint64_t& upload_bytes) noexcept {
+    const std::array<std::uint32_t, 5U> key{frame.width, frame.height, std::bit_cast<std::uint32_t>(frame.dpi_scale),
+        std::bit_cast<std::uint32_t>(translation_x), std::bit_cast<std::uint32_t>(translation_y)};
+    if (scene.transform_uniform_buffer != nullptr && scene.transform_slot_valid && scene.transform_slot_key == key) {
+        return true;
+    }
     if (scene.transform_uniform_buffer == nullptr) {
         WGPUBufferDescriptor descriptor{};
         descriptor.label = progpu::native::webgpu::string_view("ProGPU native group transform slot");
@@ -82,6 +90,8 @@ bool write_transform_slot(progpu_native_engine& engine, semantic_compiled_scene&
     uniforms.model_view_projection[13] = translation_y;
     wgpuQueueWriteBuffer(engine.queue, scene.transform_uniform_buffer, 0U, &uniforms, sizeof(uniforms));
     upload_bytes += sizeof(uniforms);
+    scene.transform_slot_key = key;
+    scene.transform_slot_valid = true;
     return true;
 }
 
@@ -435,6 +445,35 @@ std::uint64_t write_range(progpu_native_engine& engine, WGPUBuffer buffer, const
     }
     const std::uint64_t bytes = count * sizeof(Value);
     wgpuQueueWriteBuffer(engine.queue, buffer, first * sizeof(Value), values.data() + first, bytes);
+    return bytes;
+}
+
+// The bytes a write of the page also writes between two ranges rather than write
+// them on their own (step 17): each write of the queue stages its bytes in a
+// buffer of its own, which costs more than a few kilobytes copied. The page's
+// arrays hold what its buffers hold, so the bytes between are those there.
+constexpr std::size_t page_write_gap_bytes = 16U * 1024U;
+
+// Writes the ranges [first, end) of `values` in `ranges`, joined where they
+// overlap, touch or lie closer than `page_write_gap_bytes`, and empties them.
+template<typename Value>
+std::uint64_t write_ranges(progpu_native_engine& engine, WGPUBuffer buffer, const std::vector<Value>& values,
+    std::vector<std::pair<std::uint32_t, std::uint32_t>>& ranges) noexcept {
+    if (ranges.size() > 1U && !std::is_sorted(ranges.begin(), ranges.end())) {
+        std::sort(ranges.begin(), ranges.end());
+    }
+    constexpr auto gap = static_cast<std::uint32_t>(std::max<std::size_t>(page_write_gap_bytes / sizeof(Value), 1U));
+    std::uint64_t bytes = 0U;
+    std::size_t index = 0U;
+    while (index < ranges.size()) {
+        const std::uint32_t first = ranges[index].first;
+        std::uint32_t end = ranges[index].second;
+        while (++index < ranges.size() && ranges[index].first <= end + gap) {
+            end = std::max(end, ranges[index].second);
+        }
+        bytes += write_range(engine, buffer, values, first, end - first);
+    }
+    ranges.clear();
     return bytes;
 }
 
@@ -1280,7 +1319,10 @@ bool levels_hold(const progpu_native_engine& engine, semantic_group_page& page,
             changed.push_back({index, stored(index), bounds});
         }
     }
-    if (changed.empty()) {
+    // Each draw whose level may change is checked against every draw before it:
+    // with more than a sixteenth of the draws moved, making the levels again
+    // (`batch_page_draws`, which finds the draws a draw touches in a grid) costs less.
+    if (changed.empty() || changed.size() * 16U > draws.size()) {
         return false;
     }
     std::vector<std::uint8_t> is_moved(draws.size(), 0U);
@@ -1378,7 +1420,7 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
     std::vector<Value>& batched, page_family family, const semantic_group_page& page,
     const std::vector<semantic_group_page_draw>& previous, bool was_permuted, bool whole,
     const std::vector<std::pair<std::uint32_t, std::uint8_t>>& touched, std::uint8_t rank,
-    std::span<semantic_group_compiled* const> groups) {
+    std::span<semantic_group_compiled* const> groups, std::vector<std::pair<std::uint32_t, std::uint32_t>>& ranges) {
     if (source.empty()) {
         return 0U;
     }
@@ -1386,23 +1428,25 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
         if (whole || was_permuted) {
             return write_range(engine, buffer, source, 0U, source.size());
         }
-        std::uint64_t bytes = 0U;
         for (const auto& [index, kind] : touched) {
             if (kind < rank) {
                 continue;
             }
             const auto& placement = groups[index]->placement;
-            bytes += family == page_family::indices
-                ? write_range(engine, buffer, source, placement.index_base,
-                      placement.index_count + placement.path_index_count)
-                : write_range(engine, buffer, source, placement.glyph_base, placement.glyph_count);
+            const std::uint32_t first = family == page_family::indices ? placement.index_base : placement.glyph_base;
+            const std::uint32_t count = family == page_family::indices
+                ? placement.index_count + placement.path_index_count
+                : placement.glyph_count;
+            if (count != 0U) {
+                ranges.emplace_back(first, first + count);
+            }
         }
-        return bytes;
+        return write_ranges(engine, buffer, source, ranges);
     }
     const bool all = whole || !was_permuted || previous.size() != page.draw_map.size() ||
         batched.size() != source.size();
     batched.resize(source.size());
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+    ranges.clear();
     std::vector<std::uint8_t> touched_groups;
     if (!all && !touched.empty()) {
         touched_groups.assign(groups.size(), 0U);
@@ -1430,18 +1474,7 @@ std::uint64_t write_family(progpu_native_engine& engine, WGPUBuffer buffer, cons
     if (all) {
         return write_range(engine, buffer, batched, 0U, batched.size());
     }
-    std::sort(ranges.begin(), ranges.end());
-    std::uint64_t bytes = 0U;
-    std::size_t index = 0U;
-    while (index < ranges.size()) {
-        const std::uint32_t begin = ranges[index].first;
-        std::uint32_t end = ranges[index].second;
-        while (++index < ranges.size() && ranges[index].first <= end) {
-            end = std::max(end, ranges[index].second);
-        }
-        bytes += write_range(engine, buffer, batched, begin, end - begin);
-    }
-    return bytes;
+    return write_ranges(engine, buffer, batched, ranges);
 }
 
 } // namespace
@@ -1684,34 +1717,47 @@ bool update_group_page(progpu_native_engine& engine, semantic_group_tree_compile
     if (!page.styles.empty() && (relayout || remade_styles)) {
         uploads.brush_upload_bytes += write_range(engine, page.style_buffer, page.styles, 0U, page.styles.size());
     }
-    for (const auto& [index, kind] : touched) {
-        const auto& placement = order[index]->placement;
-        if (!remade_vertices) {
-            uploads.vertex_upload_bytes += write_range(engine, page.vertex_buffer, page.vertices,
-                placement.vertex_base, placement.vertex_count + placement.path_vertex_count);
+    // The ranges of the groups touched, each buffer's written together where they
+    // lie close (`write_ranges`).
+    auto& ranges = page.write_ranges;
+    const auto write_touched = [&](auto& buffer, const auto& values, bool remade, std::uint8_t rank,
+                                   auto&& range) -> std::uint64_t {
+        if (remade) {
+            return 0U;
         }
-        if (kind != 2U) {
-            continue;
+        for (const auto& [index, kind] : touched) {
+            if (kind < rank) {
+                continue;
+            }
+            const auto [first, count] = range(order[index]->placement);
+            if (count != 0U) {
+                ranges.emplace_back(first, first + count);
+            }
         }
-        if (!remade_brushes) {
-            uploads.brush_upload_bytes += write_range(engine, page.brush_buffer, page.brushes,
-                placement.brush_base, placement.brush_count);
-        }
-        if (!remade_stops) {
-            uploads.gradient_stop_upload_bytes += write_range(engine, page.stop_buffer, page.stops,
-                placement.stop_base, placement.stop_count);
-        }
-        if (!remade_styles && placement.style_count != 0U) {
-            uploads.brush_upload_bytes += write_range(engine, page.style_buffer, page.styles,
-                placement.style_base, placement.style_count);
-        }
-    }
+        return write_ranges(engine, buffer, values, ranges);
+    };
+    uploads.vertex_upload_bytes += write_touched(page.vertex_buffer, page.vertices, remade_vertices, 1U,
+        [](const semantic_group_placement& placement) {
+            return std::pair{placement.vertex_base, placement.vertex_count + placement.path_vertex_count};
+        });
+    uploads.brush_upload_bytes += write_touched(page.brush_buffer, page.brushes, remade_brushes, 2U,
+        [](const semantic_group_placement& placement) {
+            return std::pair{placement.brush_base, placement.brush_count};
+        });
+    uploads.gradient_stop_upload_bytes += write_touched(page.stop_buffer, page.stops, remade_stops, 2U,
+        [](const semantic_group_placement& placement) {
+            return std::pair{placement.stop_base, placement.stop_count};
+        });
+    uploads.brush_upload_bytes += write_touched(page.style_buffer, page.styles, remade_styles, 2U,
+        [](const semantic_group_placement& placement) {
+            return std::pair{placement.style_base, placement.style_count};
+        });
     // The indices and glyph instances in the order the batches draw them.
     uploads.index_upload_bytes += write_family(engine, page.index_buffer, page.indices, page.batched_indices,
-        page_family::indices, page, before, was_permuted, relayout || remade_indices, touched, 2U, order);
+        page_family::indices, page, before, was_permuted, relayout || remade_indices, touched, 2U, order, ranges);
     if (!page.glyphs.empty()) {
         uploads.vertex_upload_bytes += write_family(engine, page.glyph_buffer, page.glyphs, page.batched_glyphs,
-            page_family::glyphs, page, before, was_permuted, relayout || remade_glyphs, touched, 1U, order);
+            page_family::glyphs, page, before, was_permuted, relayout || remade_glyphs, touched, 1U, order, ranges);
     }
     page.valid = true;
     return true;
@@ -1876,6 +1922,8 @@ progpu_native_status render_group_tree(
                     const float translation[2]{transform.m31, transform.m32};
                     wgpuQueueWriteBuffer(engine->queue, record.scene.transform_uniform_buffer, slot_translation_offset,
                         translation, sizeof(translation));
+                    record.scene.transform_slot_key[3] = std::bit_cast<std::uint32_t>(transform.m31);
+                    record.scene.transform_slot_key[4] = std::bit_cast<std::uint32_t>(transform.m32);
                     record.translation_x = transform.m31;
                     record.translation_y = transform.m32;
                     uploads.uniform_upload_bytes += sizeof(translation);

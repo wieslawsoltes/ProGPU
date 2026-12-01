@@ -238,6 +238,11 @@ struct semantic_compiled_scene {
     std::uint64_t path_atlas_epoch = 0U;
     WGPUBindGroup path_atlas_bind_group = nullptr;
     std::uint64_t path_atlas_area = 0U;
+    // What the transform slot holds, when `transform_slot_valid`: the target's
+    // width, height and scale and the translation, as bits. A compile that would
+    // write the same skips the write (step 17).
+    std::array<std::uint32_t, 5U> transform_slot_key{};
+    bool transform_slot_valid = false;
 };
 
 // Where a group's analytic data sits in the shared page of its tree (#471), and
@@ -460,6 +465,8 @@ struct semantic_group_page {
     std::vector<std::uint32_t> draw_levels;
     std::vector<std::array<std::int32_t, 4U>> draw_bounds;
     std::vector<std::uint8_t> draw_bounded;
+    // Ranges of one buffer a frame writes, kept for their memory.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> write_ranges;
     // Whether the root pass draws from the page.
     bool valid = false;
 };
@@ -1861,6 +1868,7 @@ struct progpu_native_engine {
         release_buffer(scene.path_vertex_buffer);
         release_buffer(scene.path_index_buffer);
         release_buffer(scene.transform_uniform_buffer);
+        scene.transform_slot_valid = false;
         path_atlas_cache.release(scene.path_atlas_epoch, scene.path_atlas_area);
         scene.path_atlas_epoch = 0U;
         scene.path_atlas_bind_group = nullptr;
