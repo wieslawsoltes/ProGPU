@@ -399,6 +399,30 @@ the base (step 8) that tree takes the flattened path. Means of interleaved runs,
   next to the faster glyph frames, and so do the whole-scene frames, whose code did not change:
   the clock effect described above.
 
+Step 11, draws batched across groups, against step 10 with the benchmark of step 9. Means of
+five interleaved rounds, default mode (left) and `steady` mode (right), in ms. This machine was
+busier than for the tables above (the whole-scene frames measure 4.2 to 5.1 ms), so only the
+columns of one table compare:
+
+| Build | Glyph groups, one changed | Glyph groups, no delta | Glyph groups, one moved |
+| --- | ---: | ---: | ---: |
+| Step 10 | 2.23 / 1.85 | 1.54 / 1.26 | 1.69 / 1.42 |
+| Step 11 | 1.20 / 1.03 | 0.23 / 0.19 | 0.82 / 0.66 |
+
+| Build | Groups, one changed | Groups, no delta | Groups, one moved |
+| --- | ---: | ---: | ---: |
+| Step 10 | 0.586 / 0.464 | 0.073 / 0.061 | 0.197 / 0.178 |
+| Step 11 | 0.594 / 0.383 | 0.075 / 0.059 | 0.197 / 0.154 |
+
+- The glyph groups of the benchmark overlap: each run of eight glyphs reaches past its 18-unit
+  rectangle into the next group, 20 units on, and the glyph quads reach 1 unit into the next row.
+  Every group's rectangle must follow the glyphs of its left neighbour, so no order draws each
+  family in one draw: the levels give 206 draws for the 2,000 of step 10 (the longest chain of
+  overlapping draws across the 25 by 40 grid). A frame with no delta is 6.7 times faster, and
+  well below the flattened path's 1.51 ms.
+- A changed or moved glyph group writes the root pass again (its bounds changed): about 0.3 ms
+  of the moved frame. The analytic tree has one key, looks at no bounds and measures the same.
+
 1. **The compiled scene as a structure** (pure refactor, done).
    - `semantic_compiled_scene` (`src/Backend/progpu_native_engine.hpp`) holds what `render_scene`
      compiles: the content hashes, the group page plan, the family pages (brush, text style,
@@ -651,14 +675,11 @@ the base (step 8) that tree takes the flattened path. Means of interleaved runs,
 
 Left to do:
 
-- **Draws of different families across groups.** A tree whose groups each draw a rectangle and
-  a glyph run alternates pipelines in the root pass over the page: two draws and about ten
-  commands per group, where a tree of analytic groups is one draw. The next step is batching by
-  bounds: a draw joins the last batch with its state when it does not overlap any draw emitted
-  after that batch, which keeps the pixels (draws that touch no common pixel commute). The
-  bounds must be conservative and taken from what the GPU rasterizes (the analytic quads and the
-  glyph quads as the vertex stages expand them), and they change with a move, so the order is
-  made again on moves as well; it pays where groups do not overlap, as in lists and grids.
+- **Batches on a move without the whole root pass.** A move of a group in a tree whose order
+  relies on bounds writes the root pass again (step 11): the levels of every draw, about 0.3 ms
+  for 2,000 draws. Only the draws whose bounds meet the moved group's old or new bounds can
+  change level; a move that changes no level could keep the commands and write the group's
+  ranges at their places.
 - **Paths compiled per group.** The path vertices hold coordinates in the path atlas, which each
   compile packs again from the origin (`path_rasters` keeps the placements of the last compile
   only). They need what the glyph atlas has: a cache of placements by path content kept across
