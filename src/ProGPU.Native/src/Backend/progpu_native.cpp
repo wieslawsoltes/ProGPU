@@ -831,6 +831,10 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
         progpu_native_scene_frame target{};
         std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
         bool drawn = false;
+        // The groups are compiled and drawn here, not through an entry point: the
+        // WebGPU procedures of the engine are those of its dispatch (a provider
+        // resolves them at run time).
+        const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
         const progpu_native_status rendered = progpu::native::execution::render_group_tree(engine, target,
             header.scene_id, header.generation, delta_metrics.record_count != 0U, scene_metrics, frame_metrics,
             drawn);
