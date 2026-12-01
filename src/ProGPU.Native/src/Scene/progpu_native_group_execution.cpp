@@ -1,5 +1,6 @@
 #include "progpu_native_frame_execution_common.hpp"
 #include "progpu_native_glyph_coverage_frame.hpp"
+#include "progpu_native_semantic_draw_bounds.hpp"
 
 #include <algorithm>
 #include <array>
@@ -546,61 +547,8 @@ std::uint64_t write_ranges(progpu_native_engine& engine, WGPUBuffer buffer, cons
     return bytes;
 }
 
-// The pixels a draw can touch: [x0, x1) by [y0, y1) in target pixels.
-struct pixel_bounds final {
-    std::int32_t x0 = 0;
-    std::int32_t y0 = 0;
-    std::int32_t x1 = 0;
-    std::int32_t y1 = 0;
-};
-
-bool overlaps(const pixel_bounds& a, const pixel_bounds& b) noexcept {
-    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-}
-
-// The corners of what a draw rasterizes, in DIPs, as pixel bounds.
-class bounds_accumulator final {
-public:
-    void add(float x, float y) noexcept {
-        if (!std::isfinite(x) || !std::isfinite(y)) {
-            finite_ = false;
-            return;
-        }
-        min_x_ = std::min(min_x_, x);
-        min_y_ = std::min(min_y_, y);
-        max_x_ = std::max(max_x_, x);
-        max_y_ = std::max(max_y_, y);
-    }
-
-    // The projection of the root pass maps a DIP to `dpi_scale` pixels
-    // (create_uniforms). A pixel is touched only when one of its samples lies in a
-    // triangle of the draw, so it lies in [floor(min), ceil(max)) of the device
-    // coordinates; a sixteenth of a pixel more on each side covers the rounding of
-    // the GPU's arithmetic against the CPU's and the snapping of the rasterizer.
-    bool pixels(float dpi_scale, pixel_bounds& out) const noexcept {
-        if (!finite_ || !(min_x_ <= max_x_) || !(min_y_ <= max_y_)) {
-            return false;
-        }
-        constexpr double margin = 1.0 / 16.0;
-        static constexpr double limit = 1073741824.0;
-        const double scale = dpi_scale;
-        const auto clamp = [](double value) noexcept {
-            return static_cast<std::int32_t>(std::clamp(value, -limit, limit));
-        };
-        out.x0 = clamp(std::floor(min_x_ * scale - margin));
-        out.y0 = clamp(std::floor(min_y_ * scale - margin));
-        out.x1 = clamp(std::ceil(max_x_ * scale + margin));
-        out.y1 = clamp(std::ceil(max_y_ * scale + margin));
-        return true;
-    }
-
-private:
-    float min_x_ = std::numeric_limits<float>::infinity();
-    float min_y_ = std::numeric_limits<float>::infinity();
-    float max_x_ = -std::numeric_limits<float>::infinity();
-    float max_y_ = -std::numeric_limits<float>::infinity();
-    bool finite_ = true;
-};
+using draw_bounds::pixel_bounds;
+using draw_bounds::overlaps;
 
 using page_family = semantic_group_page_family;
 using page_draw = semantic_group_page_source_draw;
@@ -613,23 +561,9 @@ std::uint32_t count_of(const page_draw& draw) noexcept {
     return draw.indexed ? draw.a : draw.b;
 }
 
-// The bounds of the draws of the page that the GPU rasterizes, derived from the
-// vertex stages of the two families the page holds, as the root pass runs them:
-// its frame uniforms are create_uniforms' (replay_compiled_scenes), whose `mvp`
-// and `view` are the identity.
-//
-// - Analytic draws (Vector.wgsl `vs_main`): the device position of a vertex is
-//   `projection * worldPos`, and `worldPos` is the vertex position, with `mvp` or
-//   `view` applied for the static and GPU-transformed kinds, for every shape kind
-//   but those the vertex stage moves itself: strokes and hairline lines (3, 5, 6,
-//   19, 20), arcs (12), the hairline caps and joins (22, 23), 3D (8) and source
-//   coverage (26, 27). The late-transform padding of hairline SDF and polygon SDF
-//   shapes is `r / sigma - r` for the smallest singular value sigma of `mvp`, zero
-//   for the identity. A draw of a kind left out has no bounds.
-// - Glyph draws (TextGlyphGeometryCommon.wgsl `text_glyph_vertex`): the four
-//   corners of an instance's quad, from its bearing and size over the DPI scale,
-//   its scale ratio, bold offset and italic skew, along its basis; `mvp` is the
-//   identity, so the use of it changes nothing.
+// The bounds of the draws of the page that the GPU rasterizes, by the rules of
+// progpu_native_semantic_draw_bounds.hpp, as the root pass runs them: its frame
+// uniforms are create_uniforms' (replay_compiled_scenes).
 //
 // Any other draw (another pipeline, its own buffers, a bind group not the page's)
 // has no bounds: it keeps its place against every draw.
@@ -663,80 +597,11 @@ public:
 
 private:
     bool analytic(std::uint32_t first, std::uint32_t count, std::int32_t base_vertex, pixel_bounds& out) const noexcept {
-        if (count == 0U || first > page_.indices.size() || count > page_.indices.size() - first) {
-            return false;
-        }
-        bounds_accumulator bounds;
-        for (std::uint32_t index = first; index < first + count; ++index) {
-            const std::int64_t vertex_index = static_cast<std::int64_t>(page_.indices[index]) + base_vertex;
-            if (vertex_index < 0 || static_cast<std::uint64_t>(vertex_index) >= page_.vertices.size()) {
-                return false;
-            }
-            const auto& vertex = page_.vertices[static_cast<std::size_t>(vertex_index)];
-            // The shape kind as the vertex stage decodes it.
-            float encoded = vertex.shape_type;
-            if (!std::isfinite(encoded)) {
-                return false;
-            }
-            if (encoded >= 1000.0F) {
-                encoded -= 1000.0F;
-            }
-            if (encoded >= 195.0F) {
-                encoded -= 200.0F;
-            } else if (encoded >= 95.0F) {
-                encoded -= 100.0F;
-            }
-            const float rounded = std::round(encoded);
-            if (rounded < 0.0F) {
-                return false;
-            }
-            switch (static_cast<std::uint32_t>(rounded)) {
-                case 3U:
-                case 5U:
-                case 6U:
-                case 8U:
-                case 12U:
-                case 19U:
-                case 20U:
-                case 22U:
-                case 23U:
-                case 26U:
-                case 27U:
-                    return false;
-                default:
-                    break;
-            }
-            bounds.add(vertex.position[0], vertex.position[1]);
-        }
-        return bounds.pixels(dpi_scale_, out);
+        return draw_bounds::analytic(page_.vertices, page_.indices, first, count, base_vertex, dpi_scale_, out);
     }
 
     bool glyphs(std::uint32_t first, std::uint32_t count, pixel_bounds& out) const noexcept {
-        if (count == 0U || first > page_.glyphs.size() || count > page_.glyphs.size() - first) {
-            return false;
-        }
-        bounds_accumulator bounds;
-        for (std::uint32_t index = first; index < first + count; ++index) {
-            const auto& glyph = page_.glyphs[index];
-            const float scale = glyph.scale_bold_italic_flags[0];
-            const float bold = glyph.scale_bold_italic_flags[1];
-            const float italic = glyph.scale_bold_italic_flags[2];
-            const float bear_x = glyph.bear_size[0] / dpi_scale_;
-            const float bear_y = glyph.bear_size[1] / dpi_scale_;
-            const float size_x = glyph.bear_size[2] / dpi_scale_;
-            const float size_y = glyph.bear_size[3] / dpi_scale_;
-            const float lx0 = bear_x * scale + bold;
-            const float ly0 = bear_y * scale;
-            const float lx1 = lx0 + size_x * scale;
-            const float ly1 = ly0 + size_y * scale;
-            const std::array<std::array<float, 2U>, 4U> corners{{{lx0 - ly0 * italic, ly0},
-                {lx1 - ly0 * italic, ly0}, {lx1 - ly1 * italic, ly1}, {lx0 - ly1 * italic, ly1}}};
-            for (const auto& corner : corners) {
-                bounds.add(glyph.snapped_logical_position[0] + corner[0] * glyph.basis_x[0] + corner[1] * glyph.basis_y[0],
-                    glyph.snapped_logical_position[1] + corner[0] * glyph.basis_x[1] + corner[1] * glyph.basis_y[1]);
-            }
-        }
-        return bounds.pixels(dpi_scale_, out);
+        return draw_bounds::glyphs(page_.glyphs, first, count, dpi_scale_, out);
     }
 
     const progpu_native_engine& engine_;
