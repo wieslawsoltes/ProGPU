@@ -365,6 +365,8 @@ bool apply_fraction_lookup(
             false,
             &context_match_end,
             tracks_fallback_mark_metadata(options)};
+        apply_options.mark_unsafe_to_concat = (static_cast<std::uint8_t>(options.buffer_flags) &
+            static_cast<std::uint8_t>(shaping_buffer_flags::produce_unsafe_to_concat)) != 0U;
         apply_options.track_substitution_provenance = true;
         if (!try_apply_open_type_gsub_lookup_at(
                 gsub,
@@ -411,6 +413,8 @@ bool apply_gsub_lookup_with_feature_values(
             false,
             nullptr,
             tracks_fallback_mark_metadata(options)};
+        apply_options.mark_unsafe_to_concat = (static_cast<std::uint8_t>(options.buffer_flags) &
+            static_cast<std::uint8_t>(shaping_buffer_flags::produce_unsafe_to_concat)) != 0U;
         apply_options.lookup_digest = lookup_digest;
         apply_options.lookup_coverage = lookup_coverage;
         apply_options.lookup_context_subtables = lookup_context_subtables;
@@ -443,6 +447,8 @@ bool apply_gsub_lookup_with_feature_values(
             false,
             nullptr,
             tracks_fallback_mark_metadata(options)};
+        apply_options.mark_unsafe_to_concat = (static_cast<std::uint8_t>(options.buffer_flags) &
+            static_cast<std::uint8_t>(shaping_buffer_flags::produce_unsafe_to_concat)) != 0U;
         apply_options.lookup_digest = lookup_digest;
         apply_options.lookup_coverage = lookup_coverage;
         apply_options.lookup_context_subtables = lookup_context_subtables;
@@ -494,6 +500,8 @@ bool apply_gsub_lookup_with_feature_values(
             false,
             &context_match_end,
             tracks_fallback_mark_metadata(options)};
+        apply_options.mark_unsafe_to_concat = (static_cast<std::uint8_t>(options.buffer_flags) &
+            static_cast<std::uint8_t>(shaping_buffer_flags::produce_unsafe_to_concat)) != 0U;
         apply_options.lookup_coverage = lookup_coverage;
         apply_options.lookup_context_subtables = lookup_context_subtables;
         apply_options.lookup_context_coverages = lookup_context_coverages;
