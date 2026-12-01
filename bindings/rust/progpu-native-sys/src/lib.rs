@@ -20,6 +20,12 @@ pub mod progpu {
     include!("progpu_native.rs");
 }
 
+/// The retained groups of the C ABI (`progpu_native.h`, "Retained groups"), written by hand until
+/// the bindings are regenerated.
+pub mod groups {
+    include!("groups.rs");
+}
+
 /// The C ABI over the retained scene builder (`native/progpu_native_scene_builder_c.h`), linked
 /// statically with the builder.
 pub mod scene_builder {
