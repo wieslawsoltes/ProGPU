@@ -1749,6 +1749,137 @@ void verify_group_pixels(const gpu_context& gpu)
         require(last.owned_buffer_count == settled.owned_buffer_count &&
                 last.owned_buffer_bytes == settled.owned_buffer_bytes,
             "the memory of replaced glyph groups grew");
+
+        // Draws batched across groups (#470): glyph groups in a grid that do not
+        // overlap draw their backgrounds in one draw and their glyphs in another,
+        // with the pixels of the flattened tree. Groups moved over others, glyph
+        // runs that reach into the next group and groups without glyphs among them
+        // keep drawing order where they overlap; the batches follow the moves.
+        {
+            constexpr std::uint64_t grid_scene = 0x947CU;
+            progpu_native_engine* grid_flattened = create_engine(gpu);
+            progpu_native_engine* grid_engine = create_engine(gpu);
+            const auto grid_compare = [&](const std::vector<std::byte>& delta, const char* what) {
+                auto captured = frame;
+                captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+                require(progpu_native_engine_submit_scene_stream(grid_flattened, &captured, delta.data(),
+                            delta.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                    "the flattened grid of glyph groups did not render");
+                const auto expected = read_target(gpu, texture, extent);
+                require(progpu_native_engine_submit_scene_stream(grid_engine, &frame, delta.data(), delta.size(),
+                            &reused, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                    "the batched grid of glyph groups did not render");
+                require(read_target(gpu, texture, extent) == expected, what);
+            };
+            const auto cell = [&](std::uint32_t index) {
+                return translation(2.0F + static_cast<float>(index % 4U) * 16.0F,
+                    2.0F + static_cast<float>(index / 4U) * 16.0F);
+            };
+            groups::delta_writer build;
+            for (std::uint32_t index = 0U; index < 16U; ++index) {
+                auto value = groups::default_properties();
+                value.transform = cell(index);
+                build.add(index + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
+                build.content(index + 1U,
+                    glyph_fragment((index % 2U) == 0U ? red : green, 1.0F, 1U, (index % 3U) == 0U));
+            }
+            std::uint64_t generation = 1U;
+            grid_compare(build.build(grid_scene, generation++),
+                "glyph groups in a grid drew other pixels than the flattened tree");
+            grid_compare(groups::delta_writer{}.build(grid_scene, generation++),
+                "glyph groups in a grid with no delta drew other pixels");
+            require(metrics.draw_call_count == 2U, "glyph groups that do not overlap were not drawn in two draws");
+
+            auto moved_to = groups::default_properties();
+            moved_to.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+            // A later group over an earlier one, then an earlier one over a later one.
+            {
+                groups::delta_writer over;
+                moved_to.transform = translation(8.0F, 5.0F);
+                over.properties(2U, moved_to);
+                grid_compare(over.build(grid_scene, generation++),
+                    "a glyph group moved over an earlier one drew other pixels");
+                require(metrics.draw_call_count > 2U, "overlapping glyph groups were drawn out of order");
+            }
+            {
+                groups::delta_writer over;
+                moved_to.transform = translation(22.0F, 20.0F);
+                over.properties(1U, moved_to);
+                moved_to.transform = cell(1U);
+                over.properties(2U, moved_to);
+                grid_compare(over.build(grid_scene, generation++),
+                    "a glyph group moved over a later one drew other pixels");
+            }
+            {
+                groups::delta_writer back;
+                moved_to.transform = cell(0U);
+                back.properties(1U, moved_to);
+                grid_compare(back.build(grid_scene, generation++),
+                    "glyph groups moved back drew other pixels");
+                grid_compare(groups::delta_writer{}.build(grid_scene, generation++),
+                    "glyph groups moved back drew other pixels with no delta");
+                require(metrics.draw_call_count == 2U, "glyph groups moved apart were not drawn in two draws");
+            }
+            // Runs that reach into the next group, a group without glyphs, a group
+            // removed and a child added.
+            {
+                groups::delta_writer change;
+                change.content(5U, glyph_fragment(blue, 1.0F, 3U, true));
+                change.content(10U, glyph_fragment(red, 1.0F, 2U, false));
+                change.content(7U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+                change.remove(3U);
+                auto child = groups::default_properties();
+                child.transform = translation(6.0F, 6.0F);
+                change.add(17U, 12U, PROGPU_NATIVE_GROUP_APPEND, child);
+                change.content(17U, glyph_fragment(green, 1.0F, 2U, true));
+                grid_compare(change.build(grid_scene, generation++),
+                    "overlapping glyph runs and a group without glyphs drew other pixels");
+            }
+            // Many frames of moves and changes over each other: the pixels stay those
+            // of the flattened tree and the memory stays flat.
+            const auto grid_snapshot = [&]() {
+                progpu_native_gpu_memory_snapshot value{};
+                value.struct_size = sizeof(value);
+                require(progpu_native_engine_get_gpu_memory_snapshot(grid_engine, &value) ==
+                        PROGPU_NATIVE_STATUS_SUCCESS,
+                    "the memory of the batched grid could not be read");
+                return value;
+            };
+            progpu_native_gpu_memory_snapshot grid_settled{};
+            for (std::uint32_t turn = 0U; turn < 600U; ++turn) {
+                groups::delta_writer next;
+                const std::uint32_t id = 1U + (turn * 7U) % 16U;
+                if (id != 3U) {
+                    moved_to.transform = (turn % 3U) == 0U ? cell(id - 1U)
+                                                           : translation(static_cast<float>((turn * 5U) % 48U),
+                                                                 static_cast<float>((turn * 11U) % 48U));
+                    next.properties(id, moved_to);
+                }
+                if ((turn % 4U) == 1U) {
+                    next.content(1U + (turn * 3U) % 16U == 3U ? 4U : 1U + (turn * 3U) % 16U,
+                        glyph_fragment((turn % 2U) == 0U ? red : blue, 1.0F, 1U + turn % 3U, (turn % 5U) == 0U));
+                }
+                const auto bytes = next.build(grid_scene, generation++);
+                if ((turn % 50U) == 0U || turn + 1U == 600U) {
+                    grid_compare(bytes, "glyph groups moved and changed over each other drew other pixels");
+                } else {
+                    require(progpu_native_engine_submit_scene_stream(grid_engine, &frame, bytes.data(), bytes.size(),
+                                nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS &&
+                            progpu_native_engine_submit_scene_stream(grid_flattened, &frame, bytes.data(),
+                                bytes.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                        "a frame of glyph groups moved over each other did not render");
+                }
+                if (turn == 100U) {
+                    grid_settled = grid_snapshot();
+                }
+            }
+            const auto grid_last = grid_snapshot();
+            require(grid_last.owned_buffer_count == grid_settled.owned_buffer_count &&
+                    grid_last.owned_buffer_bytes == grid_settled.owned_buffer_bytes,
+                "the memory of batched glyph groups grew");
+            progpu_native_engine_destroy(grid_engine);
+            progpu_native_engine_destroy(grid_flattened);
+        }
         progpu_native_engine_destroy(glyph_engine);
         progpu_native_engine_destroy(flattened);
     }

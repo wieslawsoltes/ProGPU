@@ -310,6 +310,18 @@ struct semantic_group_page_run {
     std::uint32_t draw_calls = 0U;
 };
 
+// Where a draw of the root pass over the shared page reads its range of the
+// page's analytic indices or glyph instances (`family` 1 or 2; 0 for a draw from
+// buffers of its own), and where that range sits in the GPU buffer, which holds
+// the ranges in the order the batches draw them.
+struct semantic_group_page_draw {
+    std::uint32_t group = 0U;
+    std::uint8_t family = 0U;
+    std::uint32_t source = 0U;
+    std::uint32_t count = 0U;
+    std::uint32_t target = 0U;
+};
+
 // The analytic data of the groups of one tree in pages they share (#471): the
 // vertices, indices, brushes and gradient stops of every group in drawing order,
 // with each group's indices, brush indices and stop offsets moved past those
@@ -343,9 +355,21 @@ struct semantic_group_page {
     WGPUBindGroup text_bind_group = nullptr;
     // The groups the page was laid out for, in drawing order.
     std::vector<const semantic_group_compiled*> layout;
-    // The root pass over the page.
+    // The root pass over the page, its draws made into batches by state where the
+    // groups do not overlap (`build_page_commands`).
     semantic_span_command_store commands;
     std::vector<semantic_group_page_run> runs;
+    // Where each draw of the root pass reads its range of the analytic indices or
+    // glyph instances, in the order the batches draw them.
+    std::vector<semantic_group_page_draw> draw_map;
+    // Whether those GPU buffers hold the batches' order rather than the page's:
+    // then they hold these copies.
+    bool permuted = false;
+    std::vector<std::uint32_t> batched_indices;
+    std::vector<gpu_glyph_instance> batched_glyphs;
+    // Whether a draw is drawn before an earlier draw of another batch because
+    // their bounds do not overlap: a group that moves then writes it again.
+    bool reordered = false;
     // Whether the root pass draws from the page.
     bool valid = false;
 };

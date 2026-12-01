@@ -291,7 +291,7 @@ This section records how far #470 has come, so that the work can be picked up wh
   | Nothing changed | 3.6 to 3.8 ms | 0.33 ms |
   | One group changed | 3.8 to 4.0 ms | 4.1 to 4.3 ms |
 
-### Stage 2: compiled per group (route A, steps 1 to 10 done)
+### Stage 2: compiled per group (route A, steps 1 to 11 done)
 
 Each step is committed on its own. After every step the full native suite and the group benchmark
 must give identical pixels, and the same time for steps that change no behaviour.
@@ -610,6 +610,44 @@ the base (step 8) that tree takes the flattened path. Means of interleaved runs,
      glyph group therefore takes the flattened path when its page cannot be made.
    - `verify_group_pixels` checks that a moved glyph group writes its instances and compiles
      nothing, and replaces a glyph group by another for 2,000 frames with the memory flat.
+11. **Draws batched across groups** (done).
+   - The problem: the root pass over the page draws the groups in drawing order, so a tree whose
+     groups each draw a rectangle and a glyph run alternates two pipelines: two draws per group.
+   - Levels (`build_page_commands`): each draw of the root pass gets the lowest level above
+     every earlier draw of another key it touches a pixel of, and not below an earlier draw of
+     its key it touches. A key is the state, the scissor and the fixed parameters of a draw (base
+     vertex; vertex count and first vertex of instanced draws). Draws of one key and level are
+     one batch, drawn in drawing order, and the batches are drawn by level. Two draws that touch a
+     common pixel are then drawn in drawing order; draws that touch none commute. Groups that do
+     not overlap draw each family in one draw; groups that do draw as many as the longest chain
+     of overlapping draws of alternating families.
+   - Bounds (`page_bounds`) are taken from the vertex stages as the root pass runs them, with
+     the frame uniforms of `create_uniforms` (`mvp` and `view` the identity):
+     - analytic draws (`Vector.wgsl` `vs_main`): the vertex positions, for every shape kind but
+       those the vertex stage moves itself (strokes and hairline lines 3, 5, 6, 19, 20, arcs 12,
+       hairline caps and joins 22, 23, 3D 8, source coverage 26, 27); the late-transform padding
+       of hairline and polygon SDF shapes is zero for the identity;
+     - glyph draws (`TextGlyphGeometryCommon.wgsl` `text_glyph_vertex`): the four corners of each
+       instance's quad, from its bearing and size over the DPI scale, scale ratio, bold offset and
+       italic skew, along its basis.
+     A draw's pixels are `[floor(min), ceil(max))` of its device coordinates, a sixteenth of a
+     pixel wider on each side. Any other draw (another pipeline, its own buffers, a shape kind left
+     out) has no bounds and is ordered after everything before it.
+   - The page keeps the analytic indices and glyph instances in group order. A batch draws the
+     ranges of its draws together, so the GPU buffers of those two hold the ranges in the order
+     of the batches (`draw_map`, `permuted`, `batched_indices`, `batched_glyphs`); vertices,
+     brushes, stops and styles keep the page's order. A write copies each draw's range to its place
+     when the place is new or its group was touched, and writes the merged places.
+   - The bounds are looked at only once a draw of a second key comes, so a tree of one key (the
+     analytic benchmark) costs what it did. A tree whose draws do not read disjoint ranges in
+     drawing order keeps drawing order.
+   - A move changes bounds: when the order relies on them (`reordered`), the root pass is written
+     again on a move; the moved group's ranges are written at their places.
+   - `verify_group_pixels` checks 16 glyph groups in a grid that do not overlap (two draws, pixels
+     of the flattened tree), groups moved over earlier and later ones and back (two draws again),
+     glyph runs that reach into the next group, a group without glyphs among them, a removed group
+     and an added child, and 600 frames of moves and changes over each other, with the pixels
+     compared every 50 frames and the memory flat.
 
 Left to do:
 
