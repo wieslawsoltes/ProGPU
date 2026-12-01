@@ -948,6 +948,10 @@ apply_result apply_pair(
         mark_filtering_set,
         options.base.gdef);
     if (second >= glyphs.size()) {
+        // HarfBuzz parity: text appended after the glyph may give it a pair.
+        if (options.base.mark_unsafe_to_concat) {
+            detail::mark_gpos_concat_dependency(glyphs, position, glyphs.size() - 1U);
+        }
         return apply_result::no_match;
     }
     const std::size_t value_size1 = value_record_size(value_format1);
@@ -990,6 +994,10 @@ apply_result apply_pair(
             }
         }
         if (value1_offset == 0U) {
+            // The pair was looked up with the second glyph and not found.
+            if (options.base.mark_unsafe_to_concat) {
+                detail::mark_gpos_concat_dependency(glyphs, position, second);
+            }
             return apply_result::no_match;
         }
         value_parent = pair_set;
@@ -1019,6 +1027,9 @@ apply_result apply_pair(
             return apply_result::malformed;
         }
         if (first_class >= class1_count || second_class >= class2_count) {
+            if (options.base.mark_unsafe_to_concat) {
+                detail::mark_gpos_concat_dependency(glyphs, position, second);
+            }
             return apply_result::no_match;
         }
         const std::size_t stride = value_size1 + value_size2;

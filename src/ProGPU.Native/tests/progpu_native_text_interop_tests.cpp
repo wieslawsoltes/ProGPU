@@ -7,6 +7,7 @@
 #include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -1017,10 +1018,150 @@ void bulk_shape_is_deterministic_and_caller_owned() {
     progpu_native_text_context_destroy(context);
 }
 
+std::vector<progpu_native_text_scalar> utf32_scalars(std::u32string_view text) {
+    std::vector<progpu_native_text_scalar> result;
+    result.reserve(text.size());
+    for (std::uint32_t index = 0U; index < text.size(); ++index) {
+        result.push_back(progpu_native_text_scalar{
+            static_cast<std::uint32_t>(text[index]), index, 1U, 0U, 0U, 0U});
+    }
+    return result;
+}
+
+std::vector<progpu_native_text_shaping_glyph> shape_with_concat_flags(
+    const std::vector<std::uint8_t>& font,
+    std::u32string_view text) {
+    const auto input = utf32_scalars(text);
+    progpu_native_text_shape_request request{};
+    request.struct_size = sizeof(request);
+    request.abi_version = PROGPU_NATIVE_ABI_VERSION;
+    request.font_data = font.data();
+    request.font_size = font.size();
+    request.input = input.data();
+    request.input_count = static_cast<std::uint32_t>(input.size());
+    request.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+    request.cluster_level = PROGPU_NATIVE_TEXT_CLUSTER_MONOTONE_GRAPHEMES;
+    request.buffer_flags = PROGPU_NATIVE_TEXT_BUFFER_PRODUCE_UNSAFE_TO_CONCAT;
+    request.alternate_value = 1U;
+    progpu_native_text_shape_requirements requirements{};
+    requirements.struct_size = sizeof(requirements);
+    require(progpu_native_text_get_shape_requirements(
+                &request, &requirements) == PROGPU_NATIVE_STATUS_SUCCESS);
+    std::vector<progpu_native_text_shaping_glyph> glyphs(
+        requirements.glyph_capacity);
+    std::vector<std::uint8_t> scratch(
+        static_cast<std::size_t>(requirements.scratch_bytes));
+    progpu_native_text_shape_result result{};
+    result.struct_size = sizeof(result);
+    require(progpu_native_text_shape(
+                &request,
+                glyphs.data(),
+                static_cast<std::uint32_t>(glyphs.size()),
+                scratch.data(),
+                scratch.size(),
+                &result) == PROGPU_NATIVE_STATUS_SUCCESS);
+    glyphs.resize(result.glyph_count);
+    return glyphs;
+}
+
+bool same_glyph(
+    const progpu_native_text_shaping_glyph& left,
+    const progpu_native_text_shaping_glyph& right,
+    std::int32_t cluster_shift) {
+    return left.glyph_id == right.glyph_id &&
+        left.cluster + cluster_shift == right.cluster &&
+        left.advance_x == right.advance_x &&
+        left.advance_y == right.advance_y &&
+        left.offset_x == right.offset_x &&
+        left.offset_y == right.offset_y;
+}
+
+bool is_clear_junction(
+    const std::vector<progpu_native_text_shaping_glyph>& glyphs,
+    std::size_t index) {
+    // The glyph flags of the C ABI: unsafe to break (1), unsafe to concat (2).
+    constexpr std::uint32_t unsafe = 0x01U | 0x02U;
+    return index == glyphs.size() ||
+        ((index == 0U || glyphs[index - 1U].cluster != glyphs[index].cluster) &&
+            (glyphs[index].flags & unsafe) == 0U);
+}
+
+// An edit that deletes [first, last) of `old_text` keeps, as a text shaper
+// reusing an earlier shaping does, the old glyphs before the last clear
+// junction at or before `first` and from the first clear junction at or after
+// `last`. They must be the glyphs of the edited text shaped whole: a glyph
+// whose form depends on context it no longer has must not be clear.
+void require_edit_reuses_only_safe_glyphs(
+    const std::vector<std::uint8_t>& font,
+    std::u32string_view old_text,
+    std::size_t first,
+    std::size_t last) {
+    std::u32string new_text(old_text.substr(0U, first));
+    new_text += old_text.substr(last);
+    const auto old_glyphs = shape_with_concat_flags(font, old_text);
+    const auto new_glyphs = shape_with_concat_flags(font, new_text);
+    const auto shift = -static_cast<std::int32_t>(last - first);
+    std::size_t head = 0U;
+    for (std::size_t index = 0U; index <= old_glyphs.size(); ++index) {
+        const std::size_t position = index < old_glyphs.size()
+            ? static_cast<std::size_t>(old_glyphs[index].cluster)
+            : old_text.size();
+        if (position > first) break;
+        if (is_clear_junction(old_glyphs, index)) head = index;
+    }
+    for (std::size_t index = 0U; index < head; ++index) {
+        require(index < new_glyphs.size() &&
+            same_glyph(old_glyphs[index], new_glyphs[index], 0));
+    }
+    std::size_t tail = old_glyphs.size();
+    for (std::size_t index = 0U; index < old_glyphs.size(); ++index) {
+        if (old_glyphs[index].cluster >= static_cast<std::int32_t>(last) &&
+            is_clear_junction(old_glyphs, index)) {
+            tail = index;
+            break;
+        }
+    }
+    const std::size_t kept = old_glyphs.size() - tail;
+    require(kept <= new_glyphs.size());
+    for (std::size_t index = 0U; index < kept; ++index) {
+        require(same_glyph(
+            old_glyphs[tail + index],
+            new_glyphs[new_glyphs.size() - kept + index],
+            shift));
+    }
+}
+
+void unsafe_to_concat_covers_contexts_that_did_not_match() {
+    const auto font = read_font();
+    // The em dash takes another form between capitals ('AVATAR — A') than
+    // after lowercase letters: the context was examined in 'first — A' and
+    // did not match, so the dash must not be clear when the text before it
+    // changes.
+    const auto between_capitals = shape_with_concat_flags(font, U"AVATAR — A");
+    const auto after_lowercase = shape_with_concat_flags(font, U"first — A");
+    require(between_capitals.size() == 10U && after_lowercase.size() == 9U &&
+        between_capitals[7].glyph_id != after_lowercase[6].glyph_id);
+    require_edit_reuses_only_safe_glyphs(
+        font, U"Ta Ta Today AVATAR first — A", 19U, 25U);
+    // Every word of a text of kerning pairs, ligatures, fractions and
+    // contextual forms deleted in turn.
+    const std::u32string_view text =
+        U"fjord 1234 Yo efficient Kerning first AVATAR — Today 1/2 WAVE "
+        U"office -> LT tt flow — x Ta (A) a:b A — B";
+    std::size_t start = 0U;
+    while (start < text.size()) {
+        std::size_t end = text.find(U' ', start);
+        end = end == std::u32string_view::npos ? text.size() : end + 1U;
+        require_edit_reuses_only_safe_glyphs(font, text, start, end);
+        start = end;
+    }
+}
+
 } // namespace
 
 int main() {
     language_tags_use_the_native_open_type_resolver();
     bulk_shape_is_deterministic_and_caller_owned();
+    unsafe_to_concat_covers_contexts_that_did_not_match();
     return 0;
 }
