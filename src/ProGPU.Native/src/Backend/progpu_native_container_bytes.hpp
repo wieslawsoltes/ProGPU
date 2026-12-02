@@ -11,8 +11,8 @@ namespace progpu::native {
 // what it uses. A hash container is estimated as its buckets plus one node per
 // element (the value and two words); the allocator's own overhead is not
 // counted.
-template<class T>
-inline std::uint64_t vector_bytes(const std::vector<T>& value) noexcept {
+template<class T, class Alloc>
+inline std::uint64_t vector_bytes(const std::vector<T, Alloc>& value) noexcept {
     return static_cast<std::uint64_t>(value.capacity()) * sizeof(T);
 }
 

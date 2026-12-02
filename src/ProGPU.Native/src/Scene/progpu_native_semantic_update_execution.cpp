@@ -382,7 +382,7 @@ progpu_native_status commit_scene(
     // for its target.
     const bool same_scene = validation.header.scene_id == engine->semantic_scene_id;
     const auto* kept_scene = same_scene ? nullptr : parked_scene(engine, validation.header.scene_id);
-    if (same_scene || kept_scene != nullptr) {
+    if ((same_scene && !engine->semantic_scene_snapshot.empty()) || kept_scene != nullptr) {
         const std::uint64_t base_generation =
             same_scene ? engine->semantic_scene_generation : kept_scene->generation;
         const std::byte* base_snapshot =

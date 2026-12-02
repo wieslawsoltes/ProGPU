@@ -270,14 +270,25 @@ inline std::uint64_t compiled_scene_cpu_bytes(const semantic_compiled_scene& val
         vector_bytes(value.path_indices) + vector_bytes(value.path_brush_bytes) +
         vector_bytes(value.glyph_instances) + vector_bytes(value.glyph_source_alphas) +
         vector_bytes(value.batched_analytic_indices) + vector_bytes(value.batched_path_indices) +
-        vector_bytes(value.batched_glyph_instances);
+        vector_bytes(value.batched_glyph_instances) +
+        vector_bytes(value.upright_glyph_instances) +
+        vector_bytes(value.batched_upright_glyph_instances) +
+        vector_bytes(value.inline_analytic_clips) +
+        vector_bytes(value.solid_box_instances) +
+        vector_bytes(value.batched_solid_box_instances) +
+        vector_bytes(value.stroke_instances) +
+        vector_bytes(value.batched_stroke_instances);
     return total;
 }
 
 inline std::uint64_t compiled_scene_mirror_bytes(const semantic_compiled_scene& value) noexcept {
     return value.text_vertex_mirror.memory_bytes() + value.path_vertex_mirror.memory_bytes() +
         value.path_index_mirror.memory_bytes() + value.analytic_cache.vertex_mirror.memory_bytes() +
-        value.analytic_cache.index_mirror.memory_bytes() + value.image_cache.vertex_mirror.memory_bytes();
+        value.analytic_cache.index_mirror.memory_bytes() + value.image_cache.vertex_mirror.memory_bytes() +
+        value.batched_upright_glyph_mirror.memory_bytes() +
+        value.inline_analytic_clip_mirror.memory_bytes() +
+        value.batched_solid_box_mirror.memory_bytes() +
+        value.batched_stroke_mirror.memory_bytes();
 }
 
 // The GPU buffers and bind groups of a compiled scene, under `owner`, with its

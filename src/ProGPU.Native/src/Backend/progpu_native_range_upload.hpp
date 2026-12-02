@@ -173,20 +173,38 @@ inline std::uint64_t count_shifted_bytes(
 }
 
 // What a GPU buffer holds from offset zero.
+// For small buffers (<= 64 KB) or when upload shift counters are active, keeps an exact
+// byte copy for byte-granular diffing. For large uncounted buffers (> 64 KB), switches to
+// 2 KB page hashes (256x lower CPU RAM and zero shadow memcpy) while preserving exact
+// unchanged-page elision and coalesced dirty-page uploads.
 class range_upload_mirror final {
 public:
+    static constexpr std::size_t exact_mirror_limit_bytes = 65536U;
+    static constexpr std::size_t page_hash_chunk_bytes = 2048U;
+
     // The buffer was replaced or destroyed: the next upload writes everything.
     void invalidate() noexcept {
         valid_ = false;
+        hash_mode_ = false;
+    }
+
+    // Releases CPU heap memory held by the mirror and invalidates its state.
+    void trim() noexcept {
+        valid_ = false;
+        hash_mode_ = false;
+        hashed_byte_size_ = 0U;
+        std::vector<std::byte>().swap(bytes_);
+        std::vector<std::uint64_t>().swap(page_hashes_);
     }
 
     bool valid() const noexcept {
         return valid_;
     }
 
-    // The heap bytes of the copy of the buffer the mirror keeps.
+    // The heap bytes of the copy/hashes the mirror keeps.
     std::uint64_t memory_bytes() const noexcept {
-        return static_cast<std::uint64_t>(bytes_.capacity());
+        return static_cast<std::uint64_t>(
+            bytes_.capacity() + page_hashes_.capacity() * sizeof(std::uint64_t));
     }
 
     // Makes the buffer hold `bytes` from offset zero through
@@ -199,6 +217,9 @@ public:
         range_upload_counters* counters = nullptr,
         range_upload_content content = range_upload_content::records) {
         if (counters == nullptr) {
+            if (bytes.size() > exact_mirror_limit_bytes) {
+                return write_page_hashed(bytes, write);
+            }
             return write_page(bytes, write);
         }
         using clock = std::chrono::steady_clock;
@@ -207,7 +228,7 @@ public:
                 std::chrono::duration_cast<std::chrono::nanoseconds>(time).count());
         };
         const auto counting = clock::now();
-        const std::uint64_t moved = valid_
+        const std::uint64_t moved = (valid_ && !hash_mode_)
             ? count_shifted_bytes(std::span<const std::byte>(bytes_), bytes, content)
             : 0U;
         const auto writing = clock::now();
@@ -228,23 +249,120 @@ public:
 
     // The CPU memory the mirror holds.
     std::size_t capacity_bytes() const noexcept {
-        return bytes_.capacity();
+        return bytes_.capacity() + page_hashes_.capacity() * sizeof(std::uint64_t);
     }
 
 private:
+    static std::uint64_t hash_chunk(const std::byte* data, std::size_t size) noexcept {
+        std::uint64_t h0 = 0x9E3779B97F4A7C15ULL ^ static_cast<std::uint64_t>(size);
+        std::uint64_t h1 = 0xBF58476D1CE4E5B9ULL;
+        std::size_t i = 0U;
+        while (i + 16U <= size) {
+            std::uint64_t w0 = 0U;
+            std::uint64_t w1 = 0U;
+            std::memcpy(&w0, data + i, sizeof(w0));
+            std::memcpy(&w1, data + i + 8U, sizeof(w1));
+            h0 = (h0 ^ w0) * 0x94D049BB133111EBULL;
+            h1 = (h1 ^ w1) * 0xBF58476D1CE4E5B9ULL;
+            i += 16U;
+        }
+        while (i + 8U <= size) {
+            std::uint64_t w = 0U;
+            std::memcpy(&w, data + i, sizeof(w));
+            h0 = (h0 ^ w) * 0x94D049BB133111EBULL;
+            i += 8U;
+        }
+        if (i < size) {
+            std::uint64_t tail = 0U;
+            std::memcpy(&tail, data + i, size - i);
+            h1 = (h1 ^ tail) * 0xBF58476D1CE4E5B9ULL;
+        }
+        std::uint64_t h = h0 ^ (h1 >> 31U) ^ (h1 << 33U);
+        h ^= h >> 33U;
+        h *= 0xFF51AFD7ED558CCDULL;
+        h ^= h >> 33U;
+        h *= 0xC4CEB9FE1A85EC53ULL;
+        h ^= h >> 33U;
+        return h;
+    }
+
+    template<typename Write>
+    std::uint64_t write_page_hashed(std::span<const std::byte> bytes, Write& write) {
+        if (!bytes_.empty() || bytes_.capacity() != 0U) {
+            std::vector<std::byte>().swap(bytes_);
+        }
+        const std::size_t page_count =
+            (bytes.size() + page_hash_chunk_bytes - 1U) / page_hash_chunk_bytes;
+        const bool had_hashes = valid_ && hash_mode_;
+        const std::size_t old_page_count = had_hashes ? page_hashes_.size() : 0U;
+        const std::size_t old_size = had_hashes ? hashed_byte_size_ : 0U;
+        try {
+            if (page_hashes_.size() < page_count) {
+                page_hashes_.resize(page_count, 0U);
+            }
+        } catch (const std::bad_alloc&) {
+            valid_ = false;
+            hash_mode_ = false;
+            if (!bytes.empty()) {
+                write(std::size_t{0U}, bytes.data(), bytes.size());
+            }
+            return bytes.size();
+        }
+        std::uint64_t uploaded = 0U;
+        std::size_t dirty_begin = 0U;
+        bool in_dirty = false;
+        for (std::size_t page = 0U; page < page_count; ++page) {
+            const std::size_t offset = page * page_hash_chunk_bytes;
+            const std::size_t chunk_len = std::min(page_hash_chunk_bytes, bytes.size() - offset);
+            const std::uint64_t h = hash_chunk(bytes.data() + offset, chunk_len);
+            const bool old_full_match = had_hashes && page < old_page_count &&
+                (offset + chunk_len <= old_size) &&
+                (page + 1U < old_page_count || offset + chunk_len == old_size) &&
+                page_hashes_[page] == h;
+            page_hashes_[page] = h;
+            if (!old_full_match) {
+                if (!in_dirty) {
+                    dirty_begin = offset;
+                    in_dirty = true;
+                }
+            } else if (in_dirty) {
+                const std::size_t span_bytes = offset - dirty_begin;
+                write(dirty_begin, bytes.data() + dirty_begin, span_bytes);
+                uploaded += span_bytes;
+                in_dirty = false;
+            }
+        }
+        if (in_dirty) {
+            const std::size_t span_bytes = bytes.size() - dirty_begin;
+            write(dirty_begin, bytes.data() + dirty_begin, span_bytes);
+            uploaded += span_bytes;
+        }
+        page_hashes_.resize(page_count);
+        hashed_byte_size_ = bytes.size();
+        valid_ = true;
+        hash_mode_ = true;
+        return uploaded;
+    }
+
     template<typename Write>
     std::uint64_t write_page(std::span<const std::byte> bytes, Write& write) {
-        const std::size_t common = valid_ ? std::min(bytes_.size(), bytes.size()) : 0U;
+        if (!page_hashes_.empty() || page_hashes_.capacity() != 0U) {
+            std::vector<std::uint64_t>().swap(page_hashes_);
+        }
+        const std::size_t common = (valid_ && !hash_mode_) ? std::min(bytes_.size(), bytes.size()) : 0U;
         try {
             bytes_.resize(bytes.size());
         } catch (const std::bad_alloc&) {
             valid_ = false;
+            hash_mode_ = false;
             if (!bytes.empty()) {
                 write(std::size_t{0U}, bytes.data(), bytes.size());
             }
             return bytes.size();
         }
         valid_ = true;
+        hash_mode_ = false;
+        hashed_byte_size_ = 0U;
         return write_changed_ranges(
             std::span<const std::byte>(bytes_.data(), common),
             bytes,
@@ -255,7 +373,10 @@ private:
     }
 
     std::vector<std::byte> bytes_;
+    std::vector<std::uint64_t> page_hashes_;
+    std::size_t hashed_byte_size_ = 0U;
     bool valid_ = false;
+    bool hash_mode_ = false;
 };
 
 } // namespace progpu::native

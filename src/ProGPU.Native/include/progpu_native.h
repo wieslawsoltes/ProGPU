@@ -3742,6 +3742,19 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene(
     progpu_native_engine* engine,
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
+/* Renders a scene stream directly from caller-owned memory for the duration of the call
+ * without copying or retaining the stream bytes inside the engine. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene_borrowed(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics);
+/* Releases retained scene snapshots, compiled staging vectors, upload mirrors, and
+ * per-scene GPU buffers while keeping the device, pipelines, and atlases ready for reuse. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_trim_memory(
+    progpu_native_engine* engine);
 /* Schedules a full-frame texture-to-texture copy on the same command encoder as the next
  * progpu_native_engine_render_scene call (consumed once), eliminating a second queue submit
  * when presenting from a retained backing texture to a swapchain drawable. */

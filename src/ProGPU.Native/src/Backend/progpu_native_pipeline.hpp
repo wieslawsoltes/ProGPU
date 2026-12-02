@@ -17,6 +17,7 @@ progpu::native::gpu_uniforms create_uniforms(
     std::uint32_t height,
     float dpi_scale) noexcept;
 
+bool ensure_vector_shader(progpu_native_engine& engine);
 bool create_pipeline(progpu_native_engine& engine);
 bool create_frame_uniform_binding(progpu_native_engine& engine);
 

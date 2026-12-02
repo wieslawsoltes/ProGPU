@@ -156,7 +156,7 @@ progpu_native_status render_scene(
     select_retained_scene(engine, frame->scene_id);
     if (frame->scene_id != engine->semantic_scene_id ||
         frame->generation != engine->semantic_scene_generation ||
-        engine->semantic_scene_snapshot.empty()) {
+        !engine->has_active_scene_bytes()) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
             "The requested immutable semantic scene generation is not installed.");
@@ -228,7 +228,7 @@ progpu_native_status render_scene(
         std::fflush(stderr);
     };
 
-    const auto* bytes = engine->semantic_scene_snapshot.data();
+    const auto* bytes = engine->active_scene_data();
     const auto& header = engine->semantic_scene_header;
     const auto read_command = [&](std::uint32_t index) noexcept {
         progpu_native_scene_command command{};
@@ -3957,24 +3957,28 @@ progpu_native_status render_scene(
             compiled.own_analytic_indices_pending = !compiled.indices.empty();
         }
         if (!compiled.solid_box_instances.empty()) {
-            const std::uint64_t box_bytes =
-                compiled.solid_box_instances.size() * sizeof(gpu_solid_box_instance);
-            if (!ensure_solid_box_buffer(*engine, box_bytes)) {
-                return engine->fail(
-                    PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                    "The native instanced solid-box GPU buffer could not be allocated.");
+            if (engine->semantic_compile_only || compiled.late_translation) {
+                const std::uint64_t box_bytes =
+                    compiled.solid_box_instances.size() * sizeof(gpu_solid_box_instance);
+                if (!ensure_solid_box_buffer(*engine, box_bytes)) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                        "The native instanced solid-box GPU buffer could not be allocated.");
+                }
             }
             compiled.own_solid_box_pending = true;
         } else {
             compiled.own_solid_box_pending = false;
         }
         if (!compiled.stroke_instances.empty()) {
-            const std::uint64_t stroke_bytes =
-                compiled.stroke_instances.size() * sizeof(gpu_stroke_instance);
-            if (!ensure_stroke_buffer(*engine, stroke_bytes)) {
-                return engine->fail(
-                    PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                    "The native instanced stroke GPU buffer could not be allocated.");
+            if (engine->semantic_compile_only || compiled.late_translation) {
+                const std::uint64_t stroke_bytes =
+                    compiled.stroke_instances.size() * sizeof(gpu_stroke_instance);
+                if (!ensure_stroke_buffer(*engine, stroke_bytes)) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                        "The native instanced stroke GPU buffer could not be allocated.");
+                }
             }
             compiled.own_stroke_pending = true;
         } else {
@@ -5962,7 +5966,7 @@ progpu_native_status render_scene(
         std::vector<progpu::native::vector_vertex>
             semantic_layer_vertices;
         try {
-            compiled_spans.reserve(header.command_count);
+            compiled_spans.reserve(std::min<std::size_t>(header.command_count, 512U));
             compiled_effect_dispatches.reserve(semantic_effect_node_count);
             semantic_effect_uniform_data.resize(
                 static_cast<std::size_t>(semantic_effect_uniform_bytes));
@@ -6140,8 +6144,10 @@ progpu_native_status render_scene(
         if (compiled.stroke_instances.size() > compiled.batched_stroke_instances.capacity()) {
             compiled.batched_stroke_instances.reserve(compiled.stroke_instances.size());
         }
-        if (semantic_draw_count > span_draws.capacity()) {
-            span_draws.reserve(semantic_draw_count);
+        const std::size_t initial_span_draws_reserve =
+            std::min<std::size_t>(semantic_draw_count, 2048U);
+        if (initial_span_draws_reserve > span_draws.capacity()) {
+            span_draws.reserve(initial_span_draws_reserve);
         }
         struct saved_page_span {
             bool active = false;
@@ -6475,6 +6481,13 @@ progpu_native_status render_scene(
                 case pending_draw_kind::solid_box:
                     if (!recording_span || !batch.batched) {
                         used_raw_solid_box = true;
+                        if (!compiled.solid_box_instances.empty() &&
+                            !ensure_solid_box_buffer(
+                                *engine,
+                                compiled.solid_box_instances.size() * sizeof(gpu_solid_box_instance))) {
+                            status = PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+                            break;
+                        }
                     }
                     status = recording_span
                         ? record_semantic_solid_box_draw(
@@ -6492,6 +6505,13 @@ progpu_native_status render_scene(
                 case pending_draw_kind::stroke:
                     if (!recording_span || !batch.batched) {
                         used_raw_stroke = true;
+                        if (!compiled.stroke_instances.empty() &&
+                            !ensure_stroke_buffer(
+                                *engine,
+                                compiled.stroke_instances.size() * sizeof(gpu_stroke_instance))) {
+                            status = PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+                            break;
+                        }
                     }
                     status = recording_span
                         ? record_semantic_stroke_draw(

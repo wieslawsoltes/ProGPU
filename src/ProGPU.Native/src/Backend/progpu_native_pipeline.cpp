@@ -77,7 +77,10 @@ gpu_uniforms create_uniforms(
     return uniforms;
 }
 
-bool create_pipeline(progpu_native_engine& engine) {
+bool ensure_vector_shader(progpu_native_engine& engine) {
+    if (engine.shader != nullptr) {
+        return true;
+    }
     progpu::native::webgpu::wgsl_source wgsl(
         progpu::native::generated::vector_wgsl,
         progpu::native::generated::vector_wgsl_size);
@@ -87,7 +90,20 @@ bool create_pipeline(progpu_native_engine& engine) {
     engine.shader = wgpuDeviceCreateShaderModule(
         engine.device,
         &shader_descriptor);
-    if (engine.shader == nullptr) {
+    return engine.shader != nullptr;
+}
+
+bool create_pipeline(progpu_native_engine& engine) {
+    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
+    if (WGPURenderPipeline cached = cache.get(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::solid_rect)) {
+        engine.pipeline = cached;
+        engine.uniform_layout = wgpuRenderPipelineGetBindGroupLayout(
+            engine.pipeline, 0U);
+        return engine.uniform_layout != nullptr;
+    }
+    if (!ensure_vector_shader(engine)) {
         return false;
     }
 
@@ -155,6 +171,10 @@ bool create_pipeline(progpu_native_engine& engine) {
     if (engine.pipeline == nullptr) {
         return false;
     }
+    cache.put(
+        engine.device, engine.target_format,
+        progpu::native::shared_pipeline_kind::solid_rect,
+        engine.pipeline);
 
     engine.uniform_layout = wgpuRenderPipelineGetBindGroupLayout(
         engine.pipeline,
@@ -405,68 +425,82 @@ bool create_analytic_pipeline(progpu_native_engine& engine) {
     if (pipeline_layout == nullptr) {
         return false;
     }
-    const std::array<WGPUVertexAttribute, 8U> attributes{{
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32x2, 0U, 0U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32x4, 8U, 1U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32x2, 24U, 2U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32, 32U, 3U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32x2, 36U, 4U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32, 44U, 5U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32, 48U, 6U),
-        progpu::native::webgpu::vertex_attribute(
-            WGPUVertexFormat_Float32, 52U, 7U)
-    }};
-    WGPUVertexBufferLayout vertex_buffer_layout{};
-    vertex_buffer_layout.arrayStride = sizeof(progpu::native::vector_vertex);
-    vertex_buffer_layout.stepMode = WGPUVertexStepMode_Vertex;
-    vertex_buffer_layout.attributeCount = attributes.size();
-    vertex_buffer_layout.attributes = attributes.data();
+    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
+    WGPURenderPipeline pipeline = cache.get(
+        engine.device, engine.target_format,
+        progpu::native::shared_pipeline_kind::analytic);
+    if (pipeline == nullptr) {
+        if (!ensure_vector_shader(engine)) {
+            wgpuPipelineLayoutRelease(pipeline_layout);
+            return false;
+        }
+        const std::array<WGPUVertexAttribute, 8U> attributes{{
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32x2, 0U, 0U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32x4, 8U, 1U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32x2, 24U, 2U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32, 32U, 3U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32x2, 36U, 4U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32, 44U, 5U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32, 48U, 6U),
+            progpu::native::webgpu::vertex_attribute(
+                WGPUVertexFormat_Float32, 52U, 7U)
+        }};
+        WGPUVertexBufferLayout vertex_buffer_layout{};
+        vertex_buffer_layout.arrayStride = sizeof(progpu::native::vector_vertex);
+        vertex_buffer_layout.stepMode = WGPUVertexStepMode_Vertex;
+        vertex_buffer_layout.attributeCount = attributes.size();
+        vertex_buffer_layout.attributes = attributes.data();
 
-    WGPUVertexState vertex_state{};
-    vertex_state.module = engine.shader;
-    vertex_state.entryPoint = progpu::native::webgpu::string_view("vs_main");
-    vertex_state.bufferCount = 1U;
-    vertex_state.buffers = &vertex_buffer_layout;
+        WGPUVertexState vertex_state{};
+        vertex_state.module = engine.shader;
+        vertex_state.entryPoint = progpu::native::webgpu::string_view("vs_main");
+        vertex_state.bufferCount = 1U;
+        vertex_state.buffers = &vertex_buffer_layout;
 
-    WGPUBlendState blend{};
-    blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
-    blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
-    blend.color.operation = WGPUBlendOperation_Add;
-    blend.alpha.srcFactor = WGPUBlendFactor_One;
-    blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
-    blend.alpha.operation = WGPUBlendOperation_Add;
+        WGPUBlendState blend{};
+        blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+        blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blend.color.operation = WGPUBlendOperation_Add;
+        blend.alpha.srcFactor = WGPUBlendFactor_One;
+        blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blend.alpha.operation = WGPUBlendOperation_Add;
 
-    WGPUColorTargetState color_target{};
-    color_target.format = engine.target_format;
-    color_target.blend = &blend;
-    color_target.writeMask = WGPUColorWriteMask_All;
+        WGPUColorTargetState color_target{};
+        color_target.format = engine.target_format;
+        color_target.blend = &blend;
+        color_target.writeMask = WGPUColorWriteMask_All;
 
-    WGPUFragmentState fragment_state{};
-    fragment_state.module = engine.shader;
-    fragment_state.entryPoint = progpu::native::webgpu::string_view("fs_main_unmasked");
-    fragment_state.targetCount = 1U;
-    fragment_state.targets = &color_target;
+        WGPUFragmentState fragment_state{};
+        fragment_state.module = engine.shader;
+        fragment_state.entryPoint = progpu::native::webgpu::string_view("fs_main_unmasked");
+        fragment_state.targetCount = 1U;
+        fragment_state.targets = &color_target;
 
-    WGPURenderPipelineDescriptor pipeline_descriptor{};
-    pipeline_descriptor.label = progpu::native::webgpu::string_view("ProGPU native analytic primitive pipeline");
-    pipeline_descriptor.layout = pipeline_layout;
-    pipeline_descriptor.vertex = vertex_state;
-    pipeline_descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    pipeline_descriptor.primitive.frontFace = WGPUFrontFace_CCW;
-    pipeline_descriptor.primitive.cullMode = WGPUCullMode_None;
-    pipeline_descriptor.multisample.count = 1U;
-    pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
-    pipeline_descriptor.fragment = &fragment_state;
-    const auto pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+        WGPURenderPipelineDescriptor pipeline_descriptor{};
+        pipeline_descriptor.label = progpu::native::webgpu::string_view("ProGPU native analytic primitive pipeline");
+        pipeline_descriptor.layout = pipeline_layout;
+        pipeline_descriptor.vertex = vertex_state;
+        pipeline_descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipeline_descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+        pipeline_descriptor.primitive.cullMode = WGPUCullMode_None;
+        pipeline_descriptor.multisample.count = 1U;
+        pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
+        pipeline_descriptor.fragment = &fragment_state;
+        pipeline = wgpuDeviceCreateRenderPipeline(
+            engine.device,
+            &pipeline_descriptor);
+        cache.put(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::analytic,
+            pipeline);
+    }
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (pipeline == nullptr) {
         return false;

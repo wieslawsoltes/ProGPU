@@ -74,7 +74,8 @@ bool create_analytic_masked_pipeline(progpu_native_engine& engine) {
     if ((engine.analytic_pipeline == nullptr &&
             !create_analytic_pipeline(engine)) ||
         !create_analytic_bind_group_layouts(engine) ||
-        !create_layer_mask_binding_resources(engine)) {
+        !create_layer_mask_binding_resources(engine) ||
+        !ensure_vector_shader(engine)) {
         return false;
     }
 
@@ -273,7 +274,7 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
     if ((engine.analytic_pipeline == nullptr &&
             !create_analytic_pipeline(engine)) ||
         !create_analytic_bind_group_layouts(engine) ||
-        engine.shader == nullptr) {
+        !ensure_vector_shader(engine)) {
         return false;
     }
     if (engine.analytic_solid_box_pipeline == nullptr) {

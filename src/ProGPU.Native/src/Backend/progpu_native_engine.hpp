@@ -24,6 +24,7 @@
 #include "progpu_native_submission_resources.hpp"
 #include "progpu_native_webgpu_resources.hpp"
 #include "progpu_native_memory_inventory.hpp"
+#include "progpu_native_shared_pipeline_cache.hpp"
 #include "progpu_native_worker_pool.hpp"
 
 #include <algorithm>
@@ -122,7 +123,7 @@ struct semantic_retained_scene {
 // engine's own instance; a retained group compiled on its own will own one of its own
 // (docs/native/retained-groups.md, stage 2 of #470).
 template<typename T>
-struct no_init_allocator final : std::allocator<T> {
+struct no_init_allocator : std::allocator<T> {
     using std::allocator<T>::allocator;
     template<typename U>
     struct rebind { using other = no_init_allocator<U>; };
@@ -1045,6 +1046,120 @@ struct progpu_native_engine {
     std::uint64_t semantic_scene_budget = 0U;
     std::uint64_t semantic_scene_clock = 0U;
     std::vector<std::byte> semantic_scene_snapshot;
+    const std::byte* borrowed_scene_bytes = nullptr;
+    std::size_t borrowed_scene_size = 0U;
+    bool registered_shared_pipeline_cache = false;
+
+    const std::byte* active_scene_data() const noexcept {
+        return borrowed_scene_bytes != nullptr
+            ? borrowed_scene_bytes
+            : semantic_scene_snapshot.data();
+    }
+    std::size_t active_scene_size() const noexcept {
+        return borrowed_scene_bytes != nullptr
+            ? borrowed_scene_size
+            : semantic_scene_snapshot.size();
+    }
+    bool has_active_scene_bytes() const noexcept {
+        return active_scene_size() != 0U;
+    }
+
+    // Releases CPU scene snapshot, compiled staging vectors, upload mirrors, and
+    // per-scene GPU buffers while keeping the WGPUDevice, pipelines, and atlases
+    // intact for immediate reuse.
+    void trim_memory() noexcept {
+        if (device_lost) {
+            return;
+        }
+        const progpu::native::webgpu::dispatch_scope dispatch_scope(&webgpu_dispatch);
+        std::vector<std::byte>().swap(semantic_scene_snapshot);
+        semantic_parked_scenes.clear();
+        semantic_parked_scenes.shrink_to_fit();
+        semantic_parked_scene_bytes = 0U;
+        semantic_scene_id = 0U;
+        semantic_scene_generation = 0U;
+        semantic_scene_hash = 0U;
+        semantic_scene_header = {};
+        semantic_scene_metrics = {};
+
+        release_compiled_scene(compiled_root);
+        auto& scene = compiled_root;
+        auto free_vec = [](auto& vec) noexcept {
+            using Vec = std::remove_reference_t<decltype(vec)>;
+            Vec().swap(vec);
+        };
+        free_vec(scene.vertices);
+        free_vec(scene.indices);
+        free_vec(scene.primitive_brush_indices);
+        free_vec(scene.polyline_brush_indices);
+        free_vec(scene.spline_brush_indices);
+        free_vec(scene.spline_segment_counts);
+        free_vec(scene.brush_bytes);
+        free_vec(scene.path_vertices);
+        free_vec(scene.path_indices);
+        free_vec(scene.path_brush_bytes);
+        free_vec(scene.batched_analytic_indices);
+        free_vec(scene.batched_path_indices);
+        free_vec(scene.batched_glyph_instances);
+        free_vec(scene.upright_glyph_instances);
+        free_vec(scene.batched_upright_glyph_instances);
+        free_vec(scene.inline_analytic_clips);
+        free_vec(scene.solid_box_instances);
+        free_vec(scene.batched_solid_box_instances);
+        free_vec(scene.stroke_instances);
+        free_vec(scene.batched_stroke_instances);
+        free_vec(scene.glyph_instances);
+        free_vec(scene.glyph_source_alphas);
+        free_vec(scene.render_bundle_spans);
+        free_vec(scene.effect_dispatches);
+        free_vec(scene.brush_cache.brushes);
+        free_vec(scene.brush_cache.gradient_stops);
+        free_vec(scene.brush_cache.remapped_indices);
+        free_vec(scene.brush_cache.command_draws);
+        scene.brush_cache.cache_valid = false;
+        free_vec(scene.text_style_cache.styles);
+        free_vec(scene.text_style_cache.command_style_indices);
+        scene.text_style_cache.cache_valid = false;
+        free_vec(scene.analytic_cache.draws);
+        free_vec(scene.analytic_cache.draw_fast_kind);
+        free_vec(scene.analytic_cache.draw_fast_index);
+        free_vec(scene.analytic_cache.solid_box_draws);
+        free_vec(scene.analytic_cache.stroke_draws);
+        scene.analytic_cache.cache_valid = false;
+        free_vec(scene.path_cache.paths);
+        free_vec(scene.path_cache.source_frames);
+        free_vec(scene.path_cache.segments);
+        free_vec(scene.path_cache.boolean_nodes);
+        free_vec(scene.path_cache.brush_indices);
+        free_vec(scene.path_cache.draws);
+        scene.path_cache.cache_valid = false;
+        free_vec(scene.glyph_cache.outlines);
+        free_vec(scene.glyph_cache.outline_entries);
+        free_vec(scene.glyph_cache.segments);
+        free_vec(scene.glyph_cache.glyphs);
+        free_vec(scene.glyph_cache.style_indices);
+        free_vec(scene.glyph_cache.paint_indices);
+        free_vec(scene.glyph_cache.rendering_modes);
+        free_vec(scene.glyph_cache.paints);
+        free_vec(scene.glyph_cache.paint_resources);
+        free_vec(scene.glyph_cache.color_bitmaps);
+        free_vec(scene.glyph_cache.color_pixels);
+        free_vec(scene.glyph_cache.color_bitmap_indices);
+        free_vec(scene.glyph_cache.color_rasters);
+        free_vec(scene.glyph_cache.draws);
+        scene.glyph_cache.cache_valid = false;
+        scene.text_vertex_mirror.trim();
+        scene.path_vertex_mirror.trim();
+        scene.path_index_mirror.trim();
+        scene.batched_upright_glyph_mirror.trim();
+        scene.inline_analytic_clip_mirror.trim();
+        scene.batched_solid_box_mirror.trim();
+        scene.batched_stroke_mirror.trim();
+        scene.analytic_cache.vertex_mirror.trim();
+        scene.analytic_cache.index_mirror.trim();
+        scene.image_cache.vertex_mirror.trim();
+        scene.hashes = {};
+    }
     std::uint64_t semantic_scene_id = 0U;
     std::uint64_t semantic_scene_generation = 0U;
     // Only private picture capture replacement advances this namespace. Public
@@ -3238,6 +3353,10 @@ struct progpu_native_engine {
         }
         if (shader != nullptr && !borrows_shared_vector_pipeline) {
             wgpuShaderModuleRelease(shader);
+        }
+        if (registered_shared_pipeline_cache && device != nullptr) {
+            progpu::native::shared_device_pipeline_cache::instance().unregister_engine(device);
+            registered_shared_pipeline_cache = false;
         }
         if (queue != nullptr) {
             wgpuQueueRelease(queue);
