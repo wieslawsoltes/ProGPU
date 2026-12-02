@@ -2,23 +2,35 @@ use super::*;
 use crate::native_scene::{NativeSceneCompositeMask, NativeSceneSaveOptions};
 use bitmap::BitmapPaint;
 
+/// Source initialization policy for a retained layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direct2dLayerOptions {
+    /// Use the ordinary transparent layer initialization.
     #[default]
     Default,
+    /// Request original ClearType initialization, which returns `NotImplemented` on the
+    /// portable target.
     InitializeForClearType,
     /// Original Options1 bits: initialize-from-background and ignore-alpha.
     Version1(u32),
 }
 
+/// Bounds, masks, and composite policy captured by a layer push.
 #[derive(Clone, Copy, Debug)]
 pub struct Direct2dLayerParameters<'a> {
+    /// Source content bounds in the current drawing frame.
     pub bounds: Direct2dRect,
+    /// Optional retained geometry used as the layer mask.
     pub geometric_mask: Option<&'a Direct2dGeometry>,
+    /// Coverage policy for the geometric mask.
     pub mask_antialias: Direct2dAntialiasMode,
+    /// Additional transform applied to the geometric mask.
     pub mask_transform: Affine,
+    /// Opacity applied to the layer at composition.
     pub opacity: f32,
+    /// Optional brush that contributes alpha to the layer.
     pub opacity_brush: Option<&'a Direct2dBrush>,
+    /// Source initialization policy for this push.
     pub options: Direct2dLayerOptions,
 }
 
@@ -42,6 +54,7 @@ struct LayerState {
     active: bool,
 }
 
+/// Reusable layer owner with one active use at a time.
 #[derive(Clone, Debug)]
 pub struct Direct2dLayer {
     factory: Direct2dFactory,
@@ -61,6 +74,7 @@ impl Drop for LayerLease {
 }
 
 impl Direct2dLayer {
+    /// Return the current logical size reserved by this layer.
     pub fn size(&self) -> Direct2dResult<[f32; 2]> {
         Ok(locked(&self.state)?.size)
     }
@@ -98,6 +112,7 @@ pub(super) enum Scope {
 }
 
 impl Direct2dRenderTarget {
+    /// Create a reusable layer with an optional initial logical size.
     pub fn create_layer(&self, size: Option<[f32; 2]>) -> Direct2dResult<Direct2dLayer> {
         let size = size.unwrap_or_default();
         if size
@@ -115,6 +130,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Push a target-space clip derived from the transformed source rectangle.
     pub fn push_axis_aligned_clip(
         &self,
         rectangle: Direct2dRect,
@@ -123,6 +139,7 @@ impl Direct2dRenderTarget {
         self.draw(|recorder| recorder.push_clip(rectangle, antialias))
     }
 
+    /// Close the most recent axis-aligned clip scope.
     pub fn pop_axis_aligned_clip(&self) -> Direct2dResult<()> {
         self.draw(|recorder| {
             let Some(Scope::Clip { antialiased, .. }) = recorder.scopes.last() else {
@@ -139,6 +156,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Push a layer with the supplied masks and composite policy.
     pub fn push_layer(
         &self,
         parameters: Direct2dLayerParameters<'_>,
@@ -147,6 +165,7 @@ impl Direct2dRenderTarget {
         self.draw(|recorder| recorder.push_source_layer(parameters, layer, &self.factory, None))
     }
 
+    /// Push a layer whose opacity additionally comes from a sampled bitmap brush.
     pub fn push_layer_with_bitmap_opacity(
         &self,
         parameters: Direct2dLayerParameters<'_>,
@@ -166,6 +185,7 @@ impl Direct2dRenderTarget {
         )
     }
 
+    /// Close the most recent layer and record its composition into the parent.
     pub fn pop_layer(&self) -> Direct2dResult<()> {
         self.draw(|recorder| {
             if !matches!(recorder.scopes.last(), Some(Scope::Layer { .. })) {
@@ -177,6 +197,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Record a target-storage clear in the current clip and layer scope.
     pub fn clear(&self, color: Option<wire::Color>) -> Direct2dResult<()> {
         self.draw(|recorder| recorder.clear(color.unwrap_or_default()))
     }

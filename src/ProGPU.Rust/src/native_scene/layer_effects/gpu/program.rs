@@ -15,10 +15,12 @@ pub struct NativeLayerEffectProgram {
 }
 
 impl NativeLayerEffectProgram {
+    /// Number of bytes expected in the program's caller uniform block.
     pub fn uniform_size(&self) -> u32 {
         self.uniform_size
     }
 
+    /// Number of external texture bindings following the content input.
     pub fn image_count(&self) -> usize {
         self.image_count
     }

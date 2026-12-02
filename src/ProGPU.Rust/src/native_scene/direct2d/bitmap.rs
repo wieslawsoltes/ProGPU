@@ -10,15 +10,21 @@ pub use brush_source::*;
 pub use lock_storage::Direct2dBitmapLock;
 pub use stroke::*;
 
+/// Integer bitmap rectangle expressed as pixel edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dPixelRect {
+    /// Inclusive left pixel edge.
     pub left: u32,
+    /// Inclusive top pixel edge.
     pub top: u32,
+    /// Exclusive right pixel edge.
     pub right: u32,
+    /// Exclusive bottom pixel edge.
     pub bottom: u32,
 }
 
 impl Direct2dPixelRect {
+    /// Construct a rectangle from its left, top, right, and bottom edges.
     pub const fn new(left: u32, top: u32, right: u32, bottom: u32) -> Self {
         Self {
             left,
@@ -53,32 +59,45 @@ impl Direct2dPixelRect {
     }
 }
 
+/// Pixel representation and resolution of a Direct2D bitmap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Direct2dBitmapProperties {
+    /// Pixel channel layout and alpha interpretation.
     pub format: Direct2dPixelFormat,
+    /// Horizontal and vertical resolution in dots per inch.
     pub dpi: [f32; 2],
 }
 
+/// Dimensions and properties of an owned bitmap.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Direct2dBitmapDescriptor {
+    /// Width and height in pixels.
     pub pixel_size: [u32; 2],
+    /// Pixel representation and resolution.
     pub properties: Direct2dBitmapProperties,
 }
 
+/// Sampling selection for bitmap draws and brushes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Direct2dBitmapInterpolation {
+    /// Choose a nearest source texel.
     NearestNeighbor = 0,
+    /// Interpolate adjacent source texels linearly.
     #[default]
     Linear = 1,
 }
 
+/// Original Direct2D content selector for an aliased opacity-mask fill.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Direct2dOpacityMaskContent {
+    /// Mask carries graphics coverage.
     #[default]
     Graphics = 0,
+    /// Mask carries natural text coverage.
     TextNatural = 1,
+    /// Mask carries GDI-compatible text coverage.
     TextGdiCompatible = 2,
 }
 
@@ -93,35 +112,50 @@ impl Direct2dBitmapInterpolation {
 
 /// A safe interface-query result retains any supplied owner until classified.
 pub struct Direct2dBitmapQuery<T> {
+    /// Original HRESULT returned by the interface query.
     pub hresult: i32,
+    /// Interface returned by the provider, if any, including on failure.
     pub interface: Option<T>,
 }
 
 /// Typed replacement for the portable private bitmap and scene-source queries.
 pub trait Direct2dSharedBitmapSource {
+    /// Return the factory associated with this source's resource domain.
     fn factory(&self) -> &Direct2dFactory;
+    /// Query for the native bitmap backing interface.
     fn query_bitmap_resource(&self) -> Direct2dBitmapQuery<Direct2dBitmap>;
+    /// Query for a retained scene backing after the original no-interface result.
     fn query_scene_source(&self) -> Direct2dBitmapQuery<Direct2dRenderTarget>;
+    /// Return the advertised bitmap dimensions and format.
     fn descriptor(&self) -> Direct2dResult<Direct2dBitmapDescriptor>;
 }
 
 /// Formats supported by the original decoded bitmap source route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direct2dSourcePixelFormat {
+    /// Eight-bit alpha coverage.
     Alpha8,
+    /// BGRA bytes with premultiplied alpha.
     PremultipliedBgra8,
+    /// RGBA bytes with premultiplied alpha.
     PremultipliedRgba8,
+    /// BGRA bytes with straight alpha.
     StraightBgra8,
+    /// RGBA bytes with straight alpha.
     StraightRgba8,
 }
 
 /// Caller-owned decoder with the portable bitmap-source contract.
 pub trait Direct2dBitmapPixelSource {
+    /// Return the current source width and height in pixels.
     fn pixel_size(&self) -> Direct2dResult<[u32; 2]>;
+    /// Return the source channel encoding and alpha interpretation.
     fn pixel_format(&self) -> Direct2dResult<Direct2dSourcePixelFormat>;
+    /// Copy the requested source pixels into caller-owned rows at the supplied pitch.
     fn copy_pixels(&self, row_bytes: u32, destination: &mut [u8]) -> Direct2dResult<()>;
 }
 
+/// Owned bitmap with a stable resource domain and immutable published generations.
 #[derive(Clone, Debug)]
 pub struct Direct2dBitmap {
     factory: Direct2dFactory,
@@ -259,6 +293,7 @@ impl Snapshot {
 }
 
 impl Direct2dRenderTarget {
+    /// Create an owned bitmap and copy the supplied initial rows when present.
     pub fn create_bitmap(
         &self,
         pixel_size: [u32; 2],
@@ -301,6 +336,7 @@ impl Direct2dRenderTarget {
         ))
     }
 
+    /// Realize a bitmap by copying the provider's source pixels.
     pub fn create_bitmap_from_source(
         &self,
         query: Direct2dBitmapQuery<&dyn Direct2dBitmapPixelSource>,
@@ -363,6 +399,7 @@ impl Direct2dRenderTarget {
         ))
     }
 
+    /// Return a bitmap alias of a compatible target's backing resource.
     pub fn bitmap(&self) -> Direct2dResult<Direct2dBitmap> {
         let recorder = locked(&self.recorder)?;
         if !recorder.compatible {
@@ -385,6 +422,7 @@ impl Direct2dRenderTarget {
         }
     }
 
+    /// Create a shared bitmap using the provider's original backing query result.
     pub fn create_shared_bitmap(
         &self,
         source: &impl Direct2dSharedBitmapSource,
@@ -450,6 +488,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Record a sampled bitmap draw and retain the selected source generation.
     pub fn draw_bitmap(
         &self,
         bitmap: &Direct2dBitmap,
@@ -485,6 +524,7 @@ impl Direct2dRenderTarget {
             .or_else(|error| recorder.latch(error))
     }
 
+    /// Record an aliased opacity-mask fill using a material brush.
     pub fn fill_opacity_mask(
         &self,
         mask: &Direct2dBitmap,
@@ -523,6 +563,7 @@ impl Direct2dRenderTarget {
         result.or_else(|error| recorder.latch(error))
     }
 
+    /// Record an aliased opacity-mask fill using a retained bitmap brush.
     pub fn fill_opacity_mask_with_bitmap_brush(
         &self,
         mask: &Direct2dBitmap,
@@ -561,6 +602,7 @@ impl Direct2dRenderTarget {
         )
     }
 
+    /// Copy caller-owned rows into the target's bitmap backing.
     pub fn copy_from_memory(
         &self,
         destination: Option<Direct2dPixelRect>,
@@ -596,6 +638,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Copy a bitmap rectangle into the target's backing at the destination origin.
     pub fn copy_from_bitmap(
         &self,
         destination: Option<[u32; 2]>,
@@ -636,6 +679,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Copy a render-target rectangle into this target's bitmap backing.
     pub fn copy_from_render_target(
         &self,
         destination: Option<[u32; 2]>,
@@ -727,14 +771,17 @@ impl Direct2dBitmap {
         }
     }
 
+    /// Borrow the factory that owns this bitmap's resource domain.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
 
+    /// Return the bitmap's pixel dimensions and properties.
     pub fn descriptor(&self) -> Direct2dBitmapDescriptor {
         self.descriptor
     }
 
+    /// Return the bitmap's width and height in device-independent units.
     pub fn size(&self) -> [f32; 2] {
         let desc = self.descriptor;
         std::array::from_fn(|axis| desc.pixel_size[axis] as f32 * 96.0 / desc.properties.dpi[axis])
@@ -792,6 +839,7 @@ impl Direct2dBitmap {
         })
     }
 
+    /// Copy the current bitmap generation's pixel rows into an owned buffer.
     pub fn copy_pixels(
         &self,
         rectangle: Option<Direct2dPixelRect>,
@@ -804,6 +852,7 @@ impl Direct2dBitmap {
         capture.copy_pixels(rectangle, destination, row_bytes)
     }
 
+    /// Copy caller-owned rows into this bitmap and publish the resulting generation.
     pub fn copy_from_memory(
         &self,
         destination: Option<Direct2dPixelRect>,
@@ -817,6 +866,7 @@ impl Direct2dBitmap {
         }
     }
 
+    /// Copy a region of another bitmap into this bitmap's backing.
     pub fn copy_from_bitmap(
         &self,
         destination: Option<[u32; 2]>,
@@ -847,6 +897,7 @@ impl Direct2dBitmap {
         memory.write_capture(source.capture_for_copy()?, destination, region)
     }
 
+    /// Copy a render-target region into this bitmap's backing.
     pub fn copy_from_render_target(
         &self,
         destination: Option<[u32; 2]>,

@@ -11,12 +11,16 @@ use std::sync::Mutex;
 
 const MAXIMUM_POINTS: usize = 1 << 20;
 
+/// Reference from one original glyph occurrence to its prepared outline segments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dPreparedGlyphOccurrence {
+    /// Starting index in the prepared run's segment inventory.
     pub first_segment: u32,
+    /// Number of segments for this occurrence, including zero for an inkless glyph.
     pub segment_count: u32,
 }
 
+/// Original immutable request and its ordered prepared outline inventory.
 #[derive(Debug)]
 pub struct Direct2dPreparedGlyphRun {
     request: Arc<Direct2dOriginalGlyphRequest>,
@@ -25,14 +29,17 @@ pub struct Direct2dPreparedGlyphRun {
 }
 
 impl Direct2dPreparedGlyphRun {
+    /// Borrow the original request retained by this prepared generation.
     pub fn request(&self) -> &Arc<Direct2dOriginalGlyphRequest> {
         &self.request
     }
 
+    /// Borrow the prepared outline segments in source occurrence order.
     pub fn segments(&self) -> &[Segment] {
         &self.segments
     }
 
+    /// Borrow all source occurrence descriptors, including inkless glyph slots.
     pub fn occurrences(&self) -> &[Direct2dPreparedGlyphOccurrence] {
         &self.occurrences
     }
@@ -96,6 +103,7 @@ pub struct Direct2dPreparedFont {
 }
 
 impl Direct2dPreparedFont {
+    /// Validate the selected original face and prepare its reusable outline state.
     pub fn new(source: Arc<Direct2dOriginalFont>) -> Direct2dResult<Arc<Self>> {
         let face = source.selected_sfnt()?;
         let glyph_count = source.metadata().glyph_count;
@@ -175,10 +183,12 @@ impl Direct2dPreparedFont {
         }))
     }
 
+    /// Borrow the original font generation held by this prepared face.
     pub fn source(&self) -> &Arc<Direct2dOriginalFont> {
         &self.source
     }
 
+    /// Return the number of currently retained prepared glyph cache entries.
     pub fn cached_glyph_count(&self) -> Direct2dResult<usize> {
         Ok(self.cache.lock().map_err(|_| D::Failure)?.glyphs.len())
     }

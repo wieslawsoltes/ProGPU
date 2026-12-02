@@ -25,21 +25,28 @@ const BUILTIN_COUNT: usize = 6;
 /// Original entry-point status, including the independent thread and loss gates.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeLayerEffectError {
+    /// The renderer belongs to a different owner thread.
     #[error("layer effects must run on their owner thread")]
     WrongThread,
+    /// The render host marked the device lost.
     #[error("the layer-effect device was lost")]
     DeviceLost,
+    /// A target, descriptor, or texture input failed admission.
     #[error("invalid layer-effect target or parameters")]
     InvalidInput,
+    /// A supplied owner belongs to another device or renderer.
     #[error("the layer-effect resource belongs to another device or renderer")]
     ResourceDomain,
+    /// The program requirements exceed the device or original contract limits.
     #[error("layer-effect resource capacity exceeded")]
     Capacity,
+    /// WebGPU rejected a layer-effect resource or operation.
     #[error("WebGPU rejected the layer effect: {0}")]
     Gpu(#[from] wgpu::Error),
 }
 
 impl NativeLayerEffectError {
+    /// Convert this error into the corresponding original native status.
     pub fn status(&self) -> u32 {
         match self {
             Self::WrongThread => STATUS_WRONG_THREAD,
@@ -57,17 +64,24 @@ impl NativeLayerEffectError {
 /// pass coordinates and coverage using the unchanged host pass block.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeLayerEffectTarget<'a> {
+    /// Width and height of the top-left effect region, in physical pixels.
     pub area: [u32; 2],
+    /// Actual single-sample render attachment receiving the effect.
     pub output: &'a NativeRenderAttachment,
+    /// First source texture, required by content-dependent operations.
     pub first: Option<&'a NativeImageTexture>,
+    /// Second source texture, required by two-input built-in operations.
     pub second: Option<&'a NativeImageTexture>,
 }
 
 /// Receipt for one actual graphics pass and the parameter bytes written for it.
 #[derive(Clone, Debug)]
 pub struct NativeLayerEffectSubmission {
+    /// Submission index on the actual device queue.
     pub index: wgpu::SubmissionIndex,
+    /// Total number of uniform bytes written for this pass.
     pub uniform_upload_bytes: u64,
+    /// Whether this pass created the built-in pipeline it used.
     pub pipeline_created: bool,
 }
 
@@ -158,6 +172,7 @@ impl NativeLayerEffectRenderer {
         Ok(())
     }
 
+    /// Report whether the owner marked this renderer's device lost.
     pub fn is_device_lost(&self) -> bool {
         self.lost
     }

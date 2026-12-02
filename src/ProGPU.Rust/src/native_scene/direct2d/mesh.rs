@@ -2,6 +2,7 @@ use super::*;
 use drawing::WHITE;
 use std::sync::Weak;
 
+/// Triangle with three vertices in source order.
 pub type Direct2dTriangle = [wire::Point; 3];
 
 #[derive(Debug)]
@@ -11,6 +12,7 @@ enum MeshState {
     Closed(Arc<[Direct2dTriangle]>),
 }
 
+/// Owned mesh whose triangle inventory is published by a tessellation sink.
 #[derive(Clone, Debug)]
 pub struct Direct2dMesh {
     factory: Direct2dFactory,
@@ -27,6 +29,7 @@ pub struct Direct2dTessellationSink {
 }
 
 impl Direct2dMesh {
+    /// Open the uninitialized mesh for recording a triangle inventory.
     pub fn open(&self) -> Direct2dResult<Direct2dTessellationSink> {
         let mut state = locked(&self.state)?;
         if !matches!(*state, MeshState::New) {
@@ -55,6 +58,7 @@ impl Direct2dMesh {
 }
 
 impl Direct2dTessellationSink {
+    /// Append triangles to the unpublished mesh inventory.
     pub fn add_triangles(&mut self, triangles: &[Direct2dTriangle]) -> Direct2dResult<()> {
         if self.mesh.is_none() {
             return Err(D::WrongState);
@@ -83,6 +87,7 @@ impl Direct2dTessellationSink {
         Ok(())
     }
 
+    /// Close the sink and publish the completed triangle inventory.
     pub fn close(&mut self) -> Direct2dResult<()> {
         let mesh = self.mesh.take().ok_or(D::WrongState)?;
         let mut state = locked(&mesh.state)?;
@@ -100,6 +105,7 @@ impl Direct2dTessellationSink {
 }
 
 impl Direct2dRenderTarget {
+    /// Create an empty mesh in this target's resource domain.
     pub fn create_mesh(&self) -> Direct2dMesh {
         Direct2dMesh {
             factory: self.factory.clone(),
@@ -108,6 +114,7 @@ impl Direct2dRenderTarget {
         }
     }
 
+    /// Fill the published mesh triangles using a material brush.
     pub fn fill_mesh(&self, mesh: &Direct2dMesh, brush: &Direct2dBrush) -> Direct2dResult<()> {
         self.draw(|recorder| {
             let state = recorder.state.description;
@@ -179,6 +186,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Fill the published mesh triangles using a sampled bitmap brush.
     pub fn fill_mesh_with_bitmap_brush(
         &self,
         mesh: &Direct2dMesh,

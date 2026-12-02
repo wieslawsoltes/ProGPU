@@ -6,7 +6,9 @@ const MAXIMUM_TEXT_LENGTH: usize = 1 << 24;
 /// Original code units are carried to the selected provider without transcoding.
 #[derive(Clone, Copy, Debug)]
 pub enum Direct2dWideText<'a> {
+    /// Original 16-bit code units.
     Utf16(&'a [u16]),
+    /// Original 32-bit code units.
     Utf32(&'a [u32]),
 }
 
@@ -19,14 +21,20 @@ impl Direct2dWideText<'_> {
     }
 }
 
+/// Original DrawText option bits, validated at target recording.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dDrawTextOptions(pub u32);
 
 impl Direct2dDrawTextOptions {
+    /// Use the default text options.
     pub const NONE: Self = Self(0);
+    /// Request that the layout provider disable pixel snapping.
     pub const NO_SNAP: Self = Self(1);
+    /// Clip the replay to the layout's reported maximum dimensions.
     pub const CLIP: Self = Self(2);
+    /// Request color-font drawing, which returns `NotImplemented` on the portable target.
     pub const ENABLE_COLOR_FONT: Self = Self(4);
+    /// Supply the original disable-color-bitmap-snapping option bit.
     pub const DISABLE_COLOR_BITMAP_SNAPPING: Self = Self(8);
 
     fn contains(self, option: Self) -> bool {
@@ -36,10 +44,13 @@ impl Direct2dDrawTextOptions {
 
 /// The additive portable layout factory selected by the original text format.
 pub trait Direct2dTextFormat: Send + Sync {
+    /// Query the original portable factory that can build layouts for this format.
     fn query_layout_factory(&self) -> Direct2dSourceInterface<dyn Direct2dTextLayoutFactory>;
 }
 
+/// Provider that creates an original text layout from an admitted source format.
 pub trait Direct2dTextLayoutFactory: Send + Sync {
+    /// Create a layout from the original code units, measuring selection, and requested size.
     fn create_text_layout(
         &self,
         text: Direct2dWideText<'_>,
@@ -52,23 +63,33 @@ pub trait Direct2dTextLayoutFactory: Send + Sync {
 /// An actual selected layout producer. Draw synchronously emits the driver's
 /// ordered glyphs, decorations and inline objects.
 pub trait Direct2dTextLayout: Send + Sync {
+    /// Return the original maximum layout width if the provider exposes it.
     fn maximum_width(&self) -> Option<f32>;
+    /// Return the original maximum layout height if the provider exposes it.
     fn maximum_height(&self) -> Option<f32>;
 
+    /// Emit the original sequence of drawing callbacks at the supplied origin.
     fn draw(&self, renderer: &Direct2dTextRenderer<'_>, origin: [f32; 2]) -> Direct2dResult<()>;
 }
 
+/// Brush selected for glyphs and decorations during a layout callback.
 #[derive(Clone, Debug)]
 pub enum Direct2dTextBrush {
+    /// Use a solid or gradient material brush.
     Brush(Direct2dBrush),
+    /// Use a sampled bitmap brush.
     Bitmap(Direct2dBitmapBrush),
 }
 
+/// Provider drawing effect that may supply a brush for part of a layout.
 pub trait Direct2dTextDrawingEffect: Send + Sync {
+    /// Query the effect's original brush interface.
     fn query_brush(&self) -> Direct2dSourceInterface<Direct2dTextBrush>;
 }
 
+/// Provider of an inline object's drawing callback.
 pub trait Direct2dTextInlineObject: Send + Sync {
+    /// Draw the inline object synchronously through the current layout renderer.
     fn draw(
         &self,
         renderer: &Direct2dTextRenderer<'_>,
@@ -79,10 +100,14 @@ pub trait Direct2dTextInlineObject: Send + Sync {
     ) -> Direct2dResult<()>;
 }
 
+/// Geometry of a source underline or strikethrough relative to its baseline.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Direct2dTextDecoration {
+    /// Length of the decoration along the baseline.
     pub width: f32,
+    /// Thickness of the decoration.
     pub thickness: f32,
+    /// Signed perpendicular offset from the baseline.
     pub offset: f32,
 }
 
@@ -95,10 +120,12 @@ pub struct Direct2dTextRenderer<'a> {
 }
 
 impl Direct2dTextRenderer<'_> {
+    /// Report the layout request's original pixel snapping selection.
     pub fn is_pixel_snapping_disabled(&self) -> bool {
         self.disable_pixel_snapping
     }
 
+    /// Query the live drawing transform of the receiving target.
     pub fn current_transform(&self) -> Direct2dResult<Affine> {
         let transform = self.target.drawing_state()?.transform;
         finite_transform(transform)
@@ -106,6 +133,7 @@ impl Direct2dTextRenderer<'_> {
             .ok_or(D::InvalidArgument)
     }
 
+    /// Query the target's horizontal physical scale in pixels per device-independent unit.
     pub fn pixels_per_dip(&self) -> Direct2dResult<f32> {
         let dpi = self.target.dpi()?;
         if !valid_dpi(dpi) {
@@ -114,6 +142,7 @@ impl Direct2dTextRenderer<'_> {
         Ok(dpi[0] / 96.0)
     }
 
+    /// Record a glyph run at the supplied baseline using the selected effect brush.
     pub fn draw_glyph_run(
         &self,
         baseline: [f32; 2],
@@ -133,6 +162,7 @@ impl Direct2dTextRenderer<'_> {
         })
     }
 
+    /// Record the supplied underline at the original baseline.
     pub fn draw_underline(
         &self,
         baseline: [f32; 2],
@@ -142,6 +172,7 @@ impl Direct2dTextRenderer<'_> {
         self.draw_decoration(baseline, line, effect)
     }
 
+    /// Record the supplied strikethrough at the original baseline.
     pub fn draw_strikethrough(
         &self,
         baseline: [f32; 2],
@@ -151,6 +182,7 @@ impl Direct2dTextRenderer<'_> {
         self.draw_decoration(baseline, line, effect)
     }
 
+    /// Execute an inline object's draw callback with its original placement and direction.
     pub fn draw_inline_object(
         &self,
         origin: [f32; 2],

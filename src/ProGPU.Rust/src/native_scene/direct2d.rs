@@ -26,35 +26,47 @@ pub use state::*;
 pub use text::*;
 pub use text_layout::*;
 
+/// The portable provider result type with original HRESULT identities.
 pub type Direct2dResult<T> = Result<T, Direct2dError>;
 
 /// HRESULT identities used by the original portable provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[repr(i32)]
 pub enum Direct2dError {
+    /// The request contains an invalid source value.
     #[error("invalid Direct2D argument")]
     InvalidArgument = -2147024809,
+    /// The operation is unavailable in the current drawing or recording phase.
     #[error("invalid Direct2D drawing state")]
     WrongState = -2003238911,
+    /// A source resource belongs to another factory owner.
     #[error("the Direct2D resource belongs to another factory")]
     WrongFactory = -2003238894,
+    /// The target has a layer or clip that prevents the requested operation.
     #[error("the render target has an active layer or clip")]
     TargetHasLayerOrClip = -2003238889,
+    /// The original portable provider rejects this capability.
     #[error("the selected Direct2D route is unsupported")]
     NotImplemented = -2147467263,
+    /// The allocation or retained resource capacity was exhausted.
     #[error("Direct2D allocation failed")]
     OutOfMemory = -2147024882,
+    /// A provider reported that the selected interface is absent.
     #[error("the Direct2D provider has no selected interface")]
     NoInterface = -2147467262,
+    /// The original provider reported an invalid input or output pointer.
     #[error("the Direct2D provider received an invalid pointer")]
     Pointer = -2147467261,
+    /// A source operation failed without a more specific status.
     #[error("the Direct2D operation failed")]
     Failure = -2147467259,
+    /// Preserve an external provider's exact HRESULT.
     #[error("Direct2D provider HRESULT {0:#010x}")]
     Provider(i32) = 1,
 }
 
 impl Direct2dError {
+    /// Return the original signed HRESULT value.
     pub fn hresult(self) -> i32 {
         match self {
             Self::InvalidArgument => -2147024809,
@@ -85,15 +97,21 @@ fn builder_error(error: super::NativeSceneBuildError) -> Direct2dError {
     }
 }
 
+/// Direct2D rectangle in independent edge coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Direct2dRect {
+    /// The minimum horizontal edge.
     pub left: f32,
+    /// The minimum vertical edge.
     pub top: f32,
+    /// The maximum horizontal edge.
     pub right: f32,
+    /// The maximum vertical edge.
     pub bottom: f32,
 }
 
 impl Direct2dRect {
+    /// The original unbounded layer sentinel.
     pub const FULL_TARGET: Self = Self {
         left: -f32::MAX,
         top: -f32::MAX,
@@ -101,6 +119,7 @@ impl Direct2dRect {
         bottom: f32::MAX,
     };
 
+    /// Construct a rectangle from its four source edges.
     pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
         Self {
             left,
@@ -211,26 +230,36 @@ fn valid_image_size(size: [u32; 2]) -> bool {
     size.into_iter().all(|value| (1..=16384).contains(&value))
 }
 
+/// Original Direct2D alpha interpretation for target and bitmap formats.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Direct2dAlphaMode {
+    /// Use the default interpretation selected by the creation route.
     #[default]
     Unknown = 0,
+    /// Color channels already contain their alpha factor.
     Premultiplied = 1,
+    /// Color and alpha are stored independently.
     Straight = 2,
+    /// Treat all source samples as opaque.
     Ignore = 3,
 }
 
+/// Original DXGI format selector paired with the Direct2D alpha mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dPixelFormat {
     /// Original DXGI wire value. Zero requests the caller-specific default.
     pub format: u32,
+    /// How rendering and sampling interpret the stored alpha channel.
     pub alpha: Direct2dAlphaMode,
 }
 
 impl Direct2dPixelFormat {
+    /// The DXGI RGBA8 unorm format value.
     pub const RGBA8_UNORM: u32 = 28;
+    /// The DXGI single-channel alpha8 unorm format value.
     pub const A8_UNORM: u32 = 65;
+    /// The DXGI BGRA8 unorm format value.
     pub const BGRA8_UNORM: u32 = 87;
     const FORMATLESS: Self = Self {
         format: 0,
@@ -260,35 +289,51 @@ impl Direct2dPixelFormat {
     }
 }
 
+/// The actual geometry frame and stream identity of a retained target.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Direct2dTargetProperties {
+    /// Physical target extent in pixels.
     pub pixel_size: [u32; 2],
+    /// Independent target DPI values in pixels per inch.
     pub dpi: [f32; 2],
+    /// The scene identity carried into retained stream publication.
     pub scene_id: u64,
+    /// Initial generation of the scene identity.
     pub generation: u64,
 }
 
+/// Sizing, format and compatibility selection for an owned bitmap target.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Direct2dCompatibleTargetOptions {
+    /// Optional target size in device-independent units.
     pub logical_size: Option<[f32; 2]>,
+    /// Optional target size in physical pixels.
     pub pixel_size: Option<[u32; 2]>,
+    /// Optional format override for the resolved compatible target.
     pub pixel_format: Option<Direct2dPixelFormat>,
     /// Original compatibility flags, including GDI-compatible bit 0.
     pub flags: u32,
 }
 
+/// Original properties checked by the portable target support probe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dTargetSupport {
+    /// The source target-type selector.
     pub target_type: u32,
+    /// The requested storage format and alpha interpretation.
     pub pixel_format: Direct2dPixelFormat,
+    /// The original target usage flags.
     pub usage: u32,
+    /// The requested minimum feature level.
     pub minimum_level: u32,
 }
 
+/// One portable Direct2D resource domain. Clones share factory identity.
 #[derive(Clone, Debug, Default)]
 pub struct Direct2dFactory(Arc<()>);
 
 impl Direct2dFactory {
+    /// Create an independent resource domain.
     pub fn new() -> Self {
         Self::default()
     }
@@ -297,6 +342,7 @@ impl Direct2dFactory {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Create a formatless retained target for the specified frame.
     pub fn create_scene_target(
         &self,
         properties: Direct2dTargetProperties,
@@ -309,6 +355,7 @@ impl Direct2dFactory {
         )
     }
 
+    /// Create a retained target with an explicit supported attachment format.
     pub fn create_formatted_scene_target(
         &self,
         properties: Direct2dTargetProperties,
@@ -365,13 +412,17 @@ struct Recorder {
     glyph_prepared: bool,
 }
 
+/// Reported state of a draw, including its original diagnostic tags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Direct2dDrawReport {
+    /// The draw result or the first failure latched by the recording.
     pub status: Direct2dResult<()>,
+    /// The tag pair recorded on the target.
     pub tags: [u64; 2],
 }
 
 impl Direct2dDrawReport {
+    /// Return the draw status as its original HRESULT.
     pub fn hresult(self) -> i32 {
         self.status.map_or_else(Direct2dError::hresult, |()| 0)
     }
@@ -387,22 +438,27 @@ pub struct Direct2dScene {
 }
 
 impl Direct2dScene {
+    /// The exact retained scene generation published by this target.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
 
+    /// The actual logical-to-physical frame for this scene generation.
     pub fn frame(&self) -> NativeSceneFrame {
         self.frame
     }
 
+    /// The published attachment clear color, when specified.
     pub fn clear_color(&self) -> Option<wire::Color> {
         self.leading_clear
     }
 
+    /// The resolved storage format used by the published target.
     pub fn pixel_format(&self) -> Direct2dPixelFormat {
         self.format
     }
 
+    /// Render this immutable generation through the selected device and attachment.
     #[cfg(feature = "gpu")]
     pub async fn render(
         &self,
@@ -479,10 +535,12 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// The factory owner shared by this target and its resources.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
 
+    /// Create an owned compatible bitmap target using the source size and DPI rules.
     pub fn create_compatible_target(
         &self,
         options: Direct2dCompatibleTargetOptions,
@@ -541,10 +599,12 @@ impl Direct2dRenderTarget {
         )
     }
 
+    /// Return both target DPI values in pixels per inch.
     pub fn dpi(&self) -> Direct2dResult<[f32; 2]> {
         Ok(locked(&self.recorder)?.dpi)
     }
 
+    /// Update the target DPI and apply the original compatible-history policy.
     pub fn set_dpi(&self, mut dpi: [f32; 2]) -> Direct2dResult<()> {
         let mut recorder = locked(&self.recorder)?;
         recorder.reject_glyph_mutation()?;
@@ -564,22 +624,27 @@ impl Direct2dRenderTarget {
         Ok(())
     }
 
+    /// Query the physical target extent in pixels.
     pub fn pixel_size(&self) -> Direct2dResult<[u32; 2]> {
         Ok(locked(&self.recorder)?.pixel_size)
     }
 
+    /// Query the target extent in device-independent units.
     pub fn size(&self) -> Direct2dResult<[f32; 2]> {
         Ok(locked(&self.recorder)?.logical_size())
     }
 
+    /// Query the target's actual pixel format and alpha interpretation.
     pub fn pixel_format(&self) -> Direct2dResult<Direct2dPixelFormat> {
         Ok(locked(&self.recorder)?.pixel_format)
     }
 
+    /// Return the original portable maximum bitmap-size report.
     pub const fn maximum_bitmap_size(&self) -> u32 {
         u32::MAX
     }
 
+    /// Check whether this target admits the requested original properties.
     pub fn is_supported(&self, properties: Direct2dTargetSupport) -> Direct2dResult<bool> {
         let format = locked(&self.recorder)?.pixel_format.format;
         Ok(format != 0
@@ -592,14 +657,17 @@ impl Direct2dRenderTarget {
                 .supported_target())
     }
 
+    /// Open a draw generation and preserve compatible target history when admitted.
     pub fn begin_draw(&self) -> Direct2dResult<()> {
         locked(&self.recorder)?.begin()
     }
 
+    /// Report the current draw status and tags while leaving the recording open.
     pub fn flush(&self) -> Direct2dResult<Direct2dDrawReport> {
         Ok(locked(&self.recorder)?.report(None))
     }
 
+    /// Close the current generation and report its latched status and tags.
     pub fn end_draw(&self) -> Direct2dResult<Direct2dDrawReport> {
         let mut recorder = locked(&self.recorder)?;
         if recorder.reject_glyph_mutation().is_err() {
@@ -618,6 +686,7 @@ impl Direct2dRenderTarget {
         Ok(recorder.report(None))
     }
 
+    /// Obtain the complete immutable scene after a successful draw.
     pub fn scene(&self) -> Direct2dResult<Direct2dScene> {
         locked(&self.recorder)?.completed_scene()
     }

@@ -1,8 +1,11 @@
 use super::*;
 
+/// Opacity and coordinate transform shared by the material brush types.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Direct2dBrushProperties {
+    /// Opacity applied when this brush is captured for a draw.
     pub opacity: f32,
+    /// Maps brush coordinates to the source drawing frame.
     pub transform: Affine,
 }
 
@@ -21,29 +24,40 @@ impl Direct2dBrushProperties {
     }
 }
 
+/// Policy for samples outside a gradient or bitmap brush domain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Direct2dExtendMode {
+    /// Extend the nearest boundary color.
     #[default]
     Clamp = 0,
+    /// Repeat the brush domain on each axis.
     Wrap = 1,
+    /// Repeat with the direction reversed on alternating tiles.
     Mirror = 2,
 }
 
+/// Color interpolation space for a gradient stop collection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Direct2dGamma {
+    /// Interpolate in the gamma 2.2 color space.
     #[default]
     Gamma2_2 = 0,
+    /// Interpolate in linear light.
     Gamma1_0 = 1,
 }
 
+/// One source entry in a gradient stop collection.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Direct2dGradientStop {
+    /// Position on the gradient parameter axis.
     pub position: f32,
+    /// Straight color at this position.
     pub color: wire::Color,
 }
 
+/// Immutable gradient stop collection with its original ordering and sampling policy.
 #[derive(Clone, Debug)]
 pub struct Direct2dGradientStops {
     factory: Direct2dFactory,
@@ -54,14 +68,17 @@ pub struct Direct2dGradientStops {
 }
 
 impl Direct2dGradientStops {
+    /// Borrow the original stops in provider order.
     pub fn stops(&self) -> &[Direct2dGradientStop] {
         &self.original
     }
 
+    /// Return the gradient color interpolation space.
     pub fn gamma(&self) -> Direct2dGamma {
         self.gamma
     }
 
+    /// Return the sampling policy beyond the gradient domain.
     pub fn extend_mode(&self) -> Direct2dExtendMode {
         self.extend
     }
@@ -97,6 +114,7 @@ pub struct Direct2dBrush {
 }
 
 impl Direct2dRenderTarget {
+    /// Create a solid-color brush in this target's resource domain.
     pub fn create_solid_color_brush(
         &self,
         color: wire::Color,
@@ -105,6 +123,7 @@ impl Direct2dRenderTarget {
         self.factory.create_solid_color_brush(color, properties)
     }
 
+    /// Copy a gradient stop collection and preserve the order of coincident stops.
     pub fn create_gradient_stops(
         &self,
         stops: &[Direct2dGradientStop],
@@ -149,6 +168,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Create a linear gradient defined by its source start and end points.
     pub fn create_linear_gradient_brush(
         &self,
         start: wire::Point,
@@ -173,6 +193,7 @@ impl Direct2dRenderTarget {
         ))
     }
 
+    /// Create a radial gradient defined by its center, focal offset, and axis radii.
     pub fn create_radial_gradient_brush(
         &self,
         center: wire::Point,
@@ -201,6 +222,7 @@ impl Direct2dRenderTarget {
 }
 
 impl Direct2dFactory {
+    /// Create a solid-color brush in this factory's resource domain.
     pub fn create_solid_color_brush(
         &self,
         color: wire::Color,
@@ -225,14 +247,17 @@ impl Direct2dBrush {
         }
     }
 
+    /// Borrow the factory that owns this brush's resource domain.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
 
+    /// Return the current brush opacity and transform.
     pub fn properties(&self) -> Direct2dResult<Direct2dBrushProperties> {
         Ok(locked(&self.state)?.properties)
     }
 
+    /// Replace the opacity and transform used by subsequent snapshots.
     pub fn set_properties(&self, properties: Direct2dBrushProperties) -> Direct2dResult<()> {
         if !properties.valid() {
             return Err(D::InvalidArgument);
@@ -241,6 +266,7 @@ impl Direct2dBrush {
         Ok(())
     }
 
+    /// Replace the color of a solid brush.
     pub fn set_color(&self, color: wire::Color) -> Direct2dResult<()> {
         if !finite_color(color) {
             return Err(D::InvalidArgument);
@@ -253,6 +279,7 @@ impl Direct2dBrush {
         Ok(())
     }
 
+    /// Replace the source endpoints of a linear gradient brush.
     pub fn set_linear_points(
         &self,
         start_point: wire::Point,
@@ -270,6 +297,7 @@ impl Direct2dBrush {
         Ok(())
     }
 
+    /// Replace the center, focal offset, and radii of a radial gradient brush.
     pub fn set_radial_geometry(
         &self,
         point: wire::Point,

@@ -5,10 +5,15 @@ use crate::native_geometry::append;
 /// Point, unit tangent and public segment identity from a recorded path.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativePathPointDescription {
+    /// The position at the requested distance in the selected query frame.
     pub point: Point,
+    /// The unit tangent of the selected flattened edge.
     pub unit_tangent: Point,
+    /// The original public segment index at the end of the selected interval.
     pub end_segment: u32,
+    /// The index of the source figure containing that segment.
     pub end_figure: u32,
+    /// Path distance through the end of the selected source segment.
     pub length_to_end_segment: f32,
 }
 

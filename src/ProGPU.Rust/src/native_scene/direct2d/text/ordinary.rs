@@ -9,16 +9,23 @@ use crate::native_geometry::{
 /// array snapshot, the raw sideways value and the derived right-to-left bit.
 #[derive(Clone, Copy, Debug)]
 pub struct Direct2dSourceOutlineGlyphs<'a> {
+    /// Source glyph em size in drawing units.
     pub em_size: f32,
+    /// Source glyph indices in drawing order.
     pub indices: &'a [u16],
+    /// Original explicit advances, when supplied.
     pub advances: Option<&'a [f32]>,
+    /// Original explicit offsets, when supplied.
     pub offsets: Option<&'a [Direct2dGlyphOffset]>,
+    /// Original integer selector for sideways orientation.
     pub sideways: i32,
+    /// Direction derived from the parity of the original bidirectional level.
     pub right_to_left: bool,
 }
 
 /// Original simplified geometry sink, including the single close transition.
 pub trait Direct2dSourceOutlineSink: NativeSimplifiedGeometrySink {
+    /// Finish the outline transcript and publish the completed geometry.
     fn close(&mut self) -> Direct2dResult<()>;
 }
 

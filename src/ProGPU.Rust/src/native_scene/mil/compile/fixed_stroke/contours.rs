@@ -45,21 +45,6 @@ pub(super) fn ellipse_arc([x, y]: Vertex, [rx, ry]: Vertex) -> wire::PathSegment
     arc(first, first, [x, y], [rx, ry], 0.0, TAU)
 }
 
-pub(super) fn ellipse_quarters([x, y]: Vertex, [rx, ry]: Vertex) -> [wire::PathSegment; 4] {
-    let points = [[x + rx, y], [x, y + ry], [x - rx, y], [x, y - ry]];
-    let angles = [0.0, FRAC_PI_2, PI, PI + FRAC_PI_2];
-    std::array::from_fn(|index| {
-        arc(
-            points[index],
-            points[(index + 1) % 4],
-            [x, y],
-            [rx, ry],
-            angles[index],
-            FRAC_PI_2,
-        )
-    })
-}
-
 pub(super) fn arc(
     first: Vertex,
     last: Vertex,

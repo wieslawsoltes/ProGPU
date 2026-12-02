@@ -56,7 +56,7 @@ struct Figure {
 
 pub(super) fn decode(
     packet: MilPathPacket<'_>,
-    cache: Option<stroke::Cache>,
+    cache: stroke::Cache,
 ) -> Result<Arc<MilPathGeometry>> {
     if packet.fill_rule > 1 || packet.figures.len() < 48 {
         return Err(MALFORMED);
@@ -99,7 +99,7 @@ pub(super) fn decode(
         per_point_segments: Vec::new(),
         contours: Vec::new(),
         per_point_supported: true,
-        cache,
+        cache: Some(cache),
     };
     let mut any_per_point_arc = false;
     let mut offset = 48;

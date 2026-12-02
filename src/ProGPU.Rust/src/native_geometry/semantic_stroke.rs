@@ -18,16 +18,27 @@ const WHITE: Color = Color {
 /// Style and frame of an original retained path-stroke primitive run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeSemanticStrokeStyle {
+    /// Maps source centerline coordinates into the destination draw frame.
     pub transform: Affine2d,
+    /// Pen width in the source coordinate frame.
     pub thickness: f32,
+    /// Limit for the selected miter join policy.
     pub miter_limit: f32,
+    /// Offset into the dash sequence in source pen units.
     pub dash_offset: f64,
+    /// Cap used at the original start of an open figure.
     pub start_cap: u32,
+    /// Cap used at the original end of an open figure.
     pub end_cap: u32,
+    /// Cap used on interior dash boundaries and stroke gaps.
     pub dash_cap: u32,
+    /// Source line join selection.
     pub line_join: u32,
+    /// Source primitive flags carried to the admitted stroke records.
     pub primitive_flags: u32,
+    /// Select clipped miter geometry at the miter limit for the supported miter join.
     pub clip_miter_at_limit: bool,
+    /// Apply the original source WPF join and reversal policy.
     pub wpf_join_semantics: bool,
 }
 

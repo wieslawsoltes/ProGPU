@@ -4,33 +4,53 @@ use crate::{font::SfntFace, path::Segment};
 
 pub(super) const OUTLINE_TAGS: [[u8; 4]; 4] = [*b"glyf", *b"loca", *b"CFF ", *b"CFF2"];
 
+/// Provenance of a vertical glyph origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direct2dVerticalOriginKind {
+    /// The source admits no vertical origin for this glyph.
     #[default]
     Unavailable,
+    /// Origin derived from the TrueType glyph bounds and signed bearing.
     TrueTypeBounds,
+    /// Origin selected from the original CFF vertical-origin table.
     CffVorg,
+    /// Origin derived from the exact CFF contour bounds.
     CffContour,
+    /// Origin derived from the original DirectWrite CFF control-point policy.
     CffDirectWriteControls,
 }
 
+/// Original vertical metrics and integer origin of one font glyph.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dVerticalGlyphMetrics {
+    /// Original vertical advance, in font design units.
     pub advance_height: u16,
+    /// Original signed top side bearing, in font design units.
     pub top_side_bearing: i16,
+    /// Upper vertical origin, when the origin is present.
     pub top_origin: i32,
+    /// Lower vertical origin, when the origin is present.
     pub bottom_origin: i32,
+    /// Indicates whether the origin fields are available.
     pub has_origin: bool,
+    /// Original source used to select the origin.
     pub origin_kind: Direct2dVerticalOriginKind,
 }
 
+/// Vertical metrics with outline-derived origin coordinates where available.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Direct2dVerticalOutlineMetrics {
+    /// Upper vertical origin in font design units.
     pub top_origin: f64,
+    /// Lower vertical origin in font design units.
     pub bottom_origin: f64,
+    /// Original vertical advance in font design units.
     pub advance_height: u16,
+    /// Original signed top side bearing in font design units.
     pub top_side_bearing: i16,
+    /// Indicates whether the outline origin fields are available.
     pub has_origin: bool,
+    /// Source policy used to select the outline origin.
     pub origin_kind: Direct2dVerticalOriginKind,
 }
 
@@ -139,6 +159,7 @@ pub struct Direct2dRetainedVerticalMetrics {
 }
 
 impl Direct2dRetainedVerticalMetrics {
+    /// Validate and retain the original vertical table inventory of the selected face.
     pub fn new(source: Arc<Direct2dOriginalFont>) -> Direct2dResult<Arc<Self>> {
         let face = source.selected_sfnt()?;
         let glyph_count = source.metadata().glyph_count;
@@ -218,14 +239,17 @@ impl Direct2dRetainedVerticalMetrics {
         }))
     }
 
+    /// Borrow the exact original font generation used for these metrics.
     pub fn source(&self) -> &Arc<Direct2dOriginalFont> {
         &self.source
     }
 
+    /// Report whether the face supplies original vertical metrics.
     pub fn has_metrics(&self) -> bool {
         self.vmtx.is_some()
     }
 
+    /// Read the base metrics and any table-proven origin of the selected glyph.
     pub fn read_base(&self, glyph: u16) -> Direct2dResult<Direct2dVerticalGlyphMetrics> {
         if glyph >= self.source.metadata().glyph_count {
             return Err(D::InvalidArgument);

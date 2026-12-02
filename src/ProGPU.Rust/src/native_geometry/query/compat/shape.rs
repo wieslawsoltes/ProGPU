@@ -101,6 +101,7 @@ impl NativeDirect2dGeometry {
         })))
     }
 
+    /// Inspect the source edges when this object is a rectangle.
     pub fn rectangle_source(&self) -> Option<NativeGeometryRect> {
         match self.0.as_ref() {
             Geometry::Rectangle(rect) => Some(*rect),
@@ -108,6 +109,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Inspect the center and radii when this object is an ellipse.
     pub fn ellipse_source(&self) -> Option<(Point, [f32; 2])> {
         match self.0.as_ref() {
             Geometry::Ellipse(value, _) => Some((value.center, value.radii)),
@@ -115,6 +117,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Inspect the source edges and radii when this object is a rounded rectangle.
     pub fn rounded_rectangle_source(&self) -> Option<(NativeGeometryRect, [f32; 2])> {
         match self.0.as_ref() {
             Geometry::Rounded(value, _) => Some((value.rect, value.radii)),
@@ -122,6 +125,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Borrow the original child and intrinsic transform of a transformed geometry.
     pub fn transform_source(&self) -> Option<(&Self, Affine2d)> {
         match self.0.as_ref() {
             Geometry::Transformed { source, intrinsic } => Some((source, *intrinsic)),
@@ -129,6 +133,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Borrow the children in source order along with the group fill rule.
     pub fn group_sources(&self) -> Option<(NativeFillMode, &[Self])> {
         match self.0.as_ref() {
             Geometry::Group { fill, sources, .. } => Some((*fill, sources)),
@@ -154,6 +159,7 @@ impl NativeDirect2dGeometry {
         .map_err(geometry_error)
     }
 
+    /// Return the geometry bounds after the optional caller transform.
     pub fn get_bounds(&self, world: Option<Affine2d>) -> Result<NativeGeometryRect, E> {
         let (geometry, world) = self.resolve(world)?;
         match geometry {
@@ -162,6 +168,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Test whether the transformed fill includes the point at the requested tolerance.
     pub fn fill_contains(
         &self,
         point: Point,
@@ -177,6 +184,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Measure the filled area under the requested transform and tolerance.
     pub fn compute_area(&self, tolerance: f32, world: Option<Affine2d>) -> Result<f32, E> {
         let (geometry, world) = self.resolve(world)?;
         match geometry {
@@ -185,6 +193,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Measure the boundary length after the optional transform.
     pub fn compute_length(&self, tolerance: f32, world: Option<Affine2d>) -> Result<f32, E> {
         let (geometry, world) = self.resolve(world)?;
         match geometry {
@@ -193,6 +202,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Find the position and unit tangent at the requested boundary length.
     pub fn compute_point_at_length(
         &self,
         length: f32,
@@ -210,6 +220,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Stream the simplified source edges and fill rule to the sink.
     pub fn simplify_into(
         &self,
         option: NativePathSimplification,
@@ -226,6 +237,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Return a recorded path containing the simplified source edges.
     pub fn simplify(
         &self,
         option: NativePathSimplification,
@@ -237,6 +249,7 @@ impl NativeDirect2dGeometry {
         sink.finish()
     }
 
+    /// Stream the outline of the filled region to the simplified geometry sink.
     pub fn outline_into(
         &self,
         tolerance: f32,
@@ -250,6 +263,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Return a recorded path containing the outline of the filled region.
     pub fn outline(
         &self,
         tolerance: f32,
@@ -260,6 +274,7 @@ impl NativeDirect2dGeometry {
         sink.finish()
     }
 
+    /// Produce triangles covering the transformed fill at the requested tolerance.
     pub fn tessellate(
         &self,
         tolerance: f32,
@@ -280,6 +295,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Stream the fill tessellation triangles to the sink in producer order.
     pub fn tessellate_into(
         &self,
         tolerance: f32,
@@ -305,6 +321,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Compute the bounds of the expanded pen in the optional world frame.
     pub fn get_widened_bounds(
         &self,
         width: f32,
@@ -323,6 +340,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Test whether the expanded pen covers a point in the optional world frame.
     pub fn stroke_contains_point(
         &self,
         point: Point,
@@ -347,6 +365,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Stream the expanded pen outline to the sink at the requested tolerance.
     pub fn widen_into(
         &self,
         width: f32,
@@ -370,6 +389,7 @@ impl NativeDirect2dGeometry {
         }
     }
 
+    /// Return the expanded pen outline as a recorded path.
     pub fn widen(
         &self,
         width: f32,
@@ -382,6 +402,7 @@ impl NativeDirect2dGeometry {
         sink.finish()
     }
 
+    /// Compare the filled region to a second geometry in its supplied frame.
     pub fn compare(
         &self,
         candidate: &Self,
@@ -412,6 +433,7 @@ impl NativeDirect2dGeometry {
         arrangement::compare_contours(&first, &second)
     }
 
+    /// Stream the requested Boolean combination of the two filled regions.
     pub fn combine_into(
         &self,
         candidate: &Self,
@@ -457,6 +479,7 @@ impl NativeDirect2dGeometry {
         replay_contours(contours.iter().map(Vec::as_slice), true, sink)
     }
 
+    /// Return a recorded path for the requested Boolean combination.
     pub fn combine(
         &self,
         candidate: &Self,

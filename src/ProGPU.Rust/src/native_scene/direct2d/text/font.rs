@@ -8,35 +8,50 @@ const MAXIMUM_KEY_BYTES: usize = 65_536;
 const MAXIMUM_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const MAXIMUM_AXES: usize = 65_535 + 5;
 
+/// Original metadata of the font face selected by the provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Direct2dOriginalFontMetadata {
+    /// Original source face type value.
     pub face_type: u32,
+    /// Index of the selected face within the source collection.
     pub face_index: u32,
+    /// Original font simulation flags.
     pub simulations: u32,
+    /// Original integer symbol-font selector.
     pub symbol_font: i32,
+    /// Number of glyphs in the selected face.
     pub glyph_count: u16,
 }
 
+/// One original variation-axis coordinate of the selected face.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Direct2dOriginalAxisValue {
     /// DirectWrite's little-endian tag word, retained in source order.
     pub tag: u32,
+    /// Current coordinate in the source axis design units.
     pub value: f32,
 }
 
 /// Preserve the original interface-query HRESULT alongside its returned owner.
 pub struct Direct2dSourceInterface<T: ?Sized> {
+    /// Original HRESULT, including successful or failed provider queries.
     pub status: i32,
+    /// Interface retained under its returned owner, when present.
     pub value: Option<Arc<T>>,
 }
 
 /// Explicit adapter over the selected source face. A Windows provider can
 /// implement this using original DirectWrite interfaces and their own leases.
 pub trait Direct2dSourceFontFace: Send + Sync {
+    /// Return the stable canonical identity of the selected face.
     fn identity(&self) -> Direct2dResult<Arc<()>>;
+    /// Query the selected face's original axis-value interface.
     fn query_axes(&self) -> Direct2dSourceInterface<dyn Direct2dSourceFontAxes>;
+    /// Read metadata reported by the selected face.
     fn metadata(&self) -> Direct2dOriginalFontMetadata;
+    /// Report the number of source files owned by the selected face.
     fn file_count(&self) -> Direct2dResult<usize>;
+    /// Write the source file owners in provider order and return the reported count.
     fn files(
         &self,
         output: &mut [Option<Arc<dyn Direct2dSourceFontFile>>],
@@ -53,24 +68,35 @@ pub trait Direct2dSourceFontFace: Send + Sync {
     }
 }
 
+/// Provider interface for the selected face's original variation state.
 pub trait Direct2dSourceFontAxes: Send + Sync {
+    /// Return the canonical identity associated with this axis interface.
     fn identity(&self) -> Direct2dResult<Arc<()>>;
+    /// Report the size of the original axis-value inventory.
     fn value_count(&self) -> usize;
+    /// Report the provider's original variation flag.
     fn has_variations(&self) -> bool;
     /// Return the original status. The capture checks exact success and count.
     fn read_values(&self, output: &mut [Direct2dOriginalAxisValue]) -> i32;
 }
 
+/// Provider-selected font file with its reference key and loader.
 pub trait Direct2dSourceFontFile: Send + Sync {
+    /// Borrow the original key identifying this file to its loader.
     fn reference_key(&self) -> Direct2dResult<&[u8]>;
+    /// Acquire the loader associated with this source file.
     fn loader(&self) -> Direct2dResult<Arc<dyn Direct2dSourceFontLoader>>;
 }
 
+/// Provider that opens font streams from the original file reference key.
 pub trait Direct2dSourceFontLoader: Send + Sync {
+    /// Open the stream associated with the selected source key.
     fn open(&self, key: &[u8]) -> Direct2dResult<Arc<dyn Direct2dSourceFontStream>>;
 }
 
+/// Provider of original font file bytes.
 pub trait Direct2dSourceFontStream: Send + Sync {
+    /// Return the complete byte extent of the original file stream.
     fn byte_len(&self) -> Direct2dResult<u64>;
     /// Snapshot the original offset-zero fragment of exactly this extent.
     /// The provider releases its fragment lease before returning.
@@ -83,6 +109,7 @@ struct AxisValues {
     values: Vec<Direct2dOriginalAxisValue>,
 }
 
+/// Owned snapshot of the selected provider face, axis state, and original file bytes.
 pub struct Direct2dOriginalFont {
     face: Arc<dyn Direct2dSourceFontFace>,
     metadata: Direct2dOriginalFontMetadata,
@@ -242,22 +269,27 @@ impl Direct2dOriginalFont {
         }))
     }
 
+    /// Borrow the original provider face retained by this snapshot.
     pub fn face(&self) -> &Arc<dyn Direct2dSourceFontFace> {
         &self.face
     }
 
+    /// Return the face metadata recorded at capture.
     pub fn metadata(&self) -> Direct2dOriginalFontMetadata {
         self.metadata
     }
 
+    /// Borrow the original ordered axis values when the provider exposes them.
     pub fn axis_values(&self) -> Option<&[Direct2dOriginalAxisValue]> {
         self.axes.as_ref().map(|value| value.values.as_slice())
     }
 
+    /// Report the captured variation flag of the selected face.
     pub fn has_variations(&self) -> bool {
         self.axes.as_ref().is_some_and(|value| value.has_variations)
     }
 
+    /// Borrow the captured font file storage in provider order.
     pub fn files(&self) -> &[Arc<[u8]>] {
         &self.files
     }

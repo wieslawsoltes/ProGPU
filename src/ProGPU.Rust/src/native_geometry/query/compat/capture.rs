@@ -18,8 +18,10 @@ const SOURCE_TOLERANCE: f32 = 0.25;
 /// allocation and geometry failures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeGeometryCaptureError {
+    /// The complete source capture exceeds the retained geometry budget.
     #[error("native draw geometry capacity exceeded")]
     Capacity,
+    /// The original geometry producer rejected the operation.
     #[error(transparent)]
     Geometry(#[from] NativeGeometryError),
 }
@@ -36,6 +38,7 @@ pub struct NativeCapturedFill {
 }
 
 impl NativeCapturedFill {
+    /// Borrow the canonical filled contour segments in source order.
     pub fn segments(&self) -> &[PathSegment] {
         &self.segments
     }
@@ -45,6 +48,7 @@ impl NativeCapturedFill {
         self.segments
     }
 
+    /// The native scene wire fill rule for these segments.
     pub fn fill_rule(&self) -> u32 {
         self.fill.fill_rule()
     }
@@ -53,11 +57,15 @@ impl NativeCapturedFill {
 /// Actual source geometry figure boundary in the captured stroke stream.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeCapturedStrokeFigure {
+    /// The original anchor, including move-only figures.
     pub start: Point,
+    /// The first segment in the complete captured inventory.
     pub first_segment: u32,
+    /// The number of explicit segments before the closing edge.
     pub segment_count: u32,
     /// Original force-unstroked and force-round flag bits at figure end.
     pub closing_flags: u8,
+    /// Whether the source figure carried a closed end.
     pub closed: bool,
 }
 
@@ -77,6 +85,7 @@ pub struct NativeCapturedStroke {
 }
 
 impl NativeCapturedStroke {
+    /// Borrow the actual captured centerline segments.
     pub fn segments(&self) -> &[PathSegment] {
         &self.segments
     }
@@ -86,6 +95,7 @@ impl NativeCapturedStroke {
         &self.flags
     }
 
+    /// Borrow source figures with their original anchors and closing flags.
     pub fn figures(&self) -> &[NativeCapturedStrokeFigure] {
         &self.figures
     }
@@ -212,11 +222,17 @@ impl NativeCapturedStroke {
 /// One drawable source stroke run, with its outgoing smooth-join inventory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeCapturedStrokeRun {
+    /// Offset of the first centerline record for this run.
     pub first_segment: u32,
+    /// Number of contiguous records in the run.
     pub segment_count: u32,
+    /// Offset of the first outgoing join flag for the run.
     pub first_smooth_join: u32,
+    /// Whether this uninterrupted run owns the original closing join.
     pub closed: bool,
+    /// Whether a source stroke gap selects the dash cap at the start.
     pub start_uses_dash_cap: bool,
+    /// Whether a source stroke gap selects the dash cap at the end.
     pub end_uses_dash_cap: bool,
 }
 
@@ -229,14 +245,17 @@ pub struct NativeCapturedStrokeRuns {
 }
 
 impl NativeCapturedStrokeRuns {
+    /// Borrow the contiguous run segments in replay order.
     pub fn segments(&self) -> &[PathSegment] {
         &self.segments
     }
 
+    /// Borrow the outgoing smooth-join flags paired with the segments.
     pub fn smooth_joins(&self) -> &[u8] {
         &self.smooth_joins
     }
 
+    /// Borrow the ordered source runs and their respective ranges.
     pub fn runs(&self) -> &[NativeCapturedStrokeRun] {
         &self.runs
     }

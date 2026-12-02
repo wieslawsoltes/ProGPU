@@ -2,9 +2,12 @@ use super::*;
 use crate::native_geometry::NativeDirect2dGeometry;
 use crate::native_scene::NativeSceneCompositeMask;
 
+/// Sampling properties of a retained bitmap brush.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dBitmapBrushProperties {
+    /// Horizontal and vertical extend modes.
     pub extend: [Direct2dExtendMode; 2],
+    /// Texel interpolation for painting with this brush.
     pub interpolation: Direct2dBitmapInterpolation,
 }
 
@@ -15,6 +18,7 @@ struct BitmapBrushState {
     brush: Direct2dBrushProperties,
 }
 
+/// Owned bitmap brush that snapshots its source and brush properties per draw.
 #[derive(Clone, Debug)]
 pub struct Direct2dBitmapBrush {
     factory: Direct2dFactory,
@@ -27,23 +31,35 @@ pub(in crate::native_scene::direct2d) struct BitmapPaint {
     snapshot: Snapshot,
 }
 
+/// Accepted source shapes for a bitmap-brush fill.
 #[derive(Clone, Copy, Debug)]
 pub enum Direct2dBitmapBrushShape<'a> {
+    /// Rectangle with the original source edges.
     Rectangle(Direct2dRect),
+    /// Rounded rectangle with separate horizontal and vertical radii.
     RoundedRectangle {
+        /// Unrounded source rectangle edges.
         rectangle: Direct2dRect,
+        /// Horizontal and vertical corner radii.
         radii: [f32; 2],
     },
+    /// Ellipse specified by center and axis radii.
     Ellipse {
+        /// Center in source coordinates.
         center: wire::Point,
+        /// Horizontal and vertical radii.
         radii: [f32; 2],
     },
+    /// Retained geometry supplied by reference.
     Geometry(&'a Direct2dGeometry),
 }
 
+/// Brush used to derive alpha coverage for a bitmap-brush fill.
 #[derive(Clone, Copy, Debug)]
 pub enum Direct2dOpacityBrush<'a> {
+    /// Alpha from a solid or gradient material brush.
     Material(&'a Direct2dBrush),
+    /// Alpha sampled from a retained bitmap brush.
     Bitmap(&'a Direct2dBitmapBrush),
 }
 
@@ -53,10 +69,12 @@ enum OpacityPaint<'a> {
 }
 
 impl Direct2dBitmapBrush {
+    /// Return the bitmap currently selected by the brush.
     pub fn bitmap(&self) -> Direct2dResult<Option<Direct2dBitmap>> {
         Ok(locked(&self.state)?.bitmap.clone())
     }
 
+    /// Select the bitmap used by subsequent brush snapshots.
     pub fn set_bitmap(&self, bitmap: Option<&Direct2dBitmap>) -> Direct2dResult<()> {
         if bitmap.is_some_and(|bitmap| !bitmap.factory.same(&self.factory)) {
             return Err(D::WrongFactory);
@@ -65,6 +83,7 @@ impl Direct2dBitmapBrush {
         Ok(())
     }
 
+    /// Replace the bitmap sampling properties used by subsequent snapshots.
     pub fn set_properties(
         &self,
         image: Direct2dBitmapBrushProperties,
@@ -100,6 +119,7 @@ impl Direct2dBitmapBrush {
 }
 
 impl Direct2dRenderTarget {
+    /// Create an owned bitmap brush attached to this factory's resource domain.
     pub fn create_bitmap_brush(
         &self,
         bitmap: Option<&Direct2dBitmap>,
@@ -135,6 +155,7 @@ impl Direct2dRenderTarget {
         )
     }
 
+    /// Fill retained geometry with a material brush and sampled bitmap opacity.
     pub fn fill_geometry_with_bitmap_opacity(
         &self,
         geometry: &Direct2dGeometry,
@@ -178,6 +199,7 @@ impl Direct2dRenderTarget {
         )
     }
 
+    /// Fill retained geometry with a bitmap brush and optional opacity brush.
     pub fn fill_geometry_with_bitmap_brush(
         &self,
         geometry: &Direct2dGeometry,

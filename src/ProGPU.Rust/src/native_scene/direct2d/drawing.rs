@@ -11,6 +11,7 @@ pub(super) const WHITE: wire::Color = wire::Color {
     a: 1.0,
 };
 
+/// Immutable geometry in a Direct2D factory's resource domain.
 #[derive(Clone, Debug)]
 pub struct Direct2dGeometry {
     factory: Direct2dFactory,
@@ -18,16 +19,19 @@ pub struct Direct2dGeometry {
 }
 
 impl Direct2dGeometry {
+    /// Borrow the original typed geometry.
     pub fn geometry(&self) -> &NativeDirect2dGeometry {
         &self.geometry
     }
 
+    /// Borrow the factory that owns the geometry's resource domain.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
 }
 
 impl Direct2dFactory {
+    /// Attach a typed native geometry to this factory's resource domain.
     pub fn own_geometry(&self, geometry: NativeDirect2dGeometry) -> Direct2dGeometry {
         Direct2dGeometry {
             factory: self.clone(),
@@ -35,6 +39,7 @@ impl Direct2dFactory {
         }
     }
 
+    /// Create an owned pen style and copy its custom dash intervals.
     pub fn create_stroke_style(
         &self,
         properties: NativeStrokeProperties,
@@ -48,6 +53,7 @@ impl Direct2dFactory {
     }
 }
 
+/// Owned stroke style and dash sequence in a Direct2D factory's resource domain.
 #[derive(Clone, Debug)]
 pub struct Direct2dStrokeStyle {
     factory: Direct2dFactory,
@@ -55,10 +61,12 @@ pub struct Direct2dStrokeStyle {
 }
 
 impl Direct2dStrokeStyle {
+    /// Borrow the underlying native stroke properties and dash values.
     pub fn style(&self) -> &NativeStrokeStyle {
         &self.style
     }
 
+    /// Borrow the factory that owns the stroke style's resource domain.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
@@ -205,6 +213,7 @@ fn sample_grid(antialias: Direct2dAntialiasMode) -> u32 {
 }
 
 impl Direct2dRenderTarget {
+    /// Fill a rectangle with the current brush snapshot.
     pub fn fill_rectangle(
         &self,
         rectangle: Direct2dRect,
@@ -213,6 +222,7 @@ impl Direct2dRenderTarget {
         self.draw(|recorder| recorder.rectangle(rectangle, None, brush, &self.factory))
     }
 
+    /// Stroke a rectangle using the default pen style.
     pub fn draw_rectangle(
         &self,
         rectangle: Direct2dRect,
@@ -222,6 +232,7 @@ impl Direct2dRenderTarget {
         self.draw(|recorder| recorder.rectangle(rectangle, Some(width), brush, &self.factory))
     }
 
+    /// Stroke a rectangle using the selected pen style.
     pub fn draw_rectangle_styled(
         &self,
         rectangle: Direct2dRect,
@@ -236,6 +247,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Fill a rounded rectangle with the supplied axis radii.
     pub fn fill_rounded_rectangle(
         &self,
         rectangle: Direct2dRect,
@@ -265,6 +277,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Fill an ellipse with the current brush snapshot.
     pub fn fill_ellipse(
         &self,
         center: wire::Point,
@@ -274,6 +287,7 @@ impl Direct2dRenderTarget {
         self.draw(|recorder| recorder.ellipse(center, radii, None, brush, &self.factory))
     }
 
+    /// Stroke a rounded rectangle using the selected pen style.
     pub fn draw_rounded_rectangle(
         &self,
         rectangle: Direct2dRect,
@@ -307,6 +321,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Stroke an ellipse using the default pen style.
     pub fn draw_ellipse(
         &self,
         center: wire::Point,
@@ -317,6 +332,7 @@ impl Direct2dRenderTarget {
         self.draw(|recorder| recorder.ellipse(center, radii, Some(width), brush, &self.factory))
     }
 
+    /// Stroke an ellipse using the selected pen style.
     pub fn draw_ellipse_styled(
         &self,
         center: wire::Point,
@@ -331,6 +347,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Stroke a directed line using the default pen style.
     pub fn draw_line(
         &self,
         start: wire::Point,
@@ -380,6 +397,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Fill a retained geometry using the current brush snapshot.
     pub fn fill_geometry(
         &self,
         geometry: &Direct2dGeometry,
@@ -394,6 +412,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Stroke a directed line using the selected pen style.
     pub fn draw_line_styled(
         &self,
         start: wire::Point,
@@ -416,6 +435,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Stroke a retained geometry using the selected pen style.
     pub fn draw_geometry(
         &self,
         geometry: &Direct2dGeometry,

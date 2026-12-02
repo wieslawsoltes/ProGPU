@@ -18,20 +18,29 @@ pub enum NativeRetainedStroke {
     Empty,
     /// All runs admit the shared native polyline batch.
     Polylines {
+        /// Ordered retained polyline descriptors.
         strokes: Vec<Stroke>,
+        /// Centerline point storage indexed by the polyline descriptors.
         points: Vec<Point>,
+        /// Original dash values shared by the polyline descriptors.
         dash_intervals: Vec<f64>,
+        /// Destination draw bounds for the polyline inventory.
         bounds: ImageRect,
     },
     /// At least one run needs analytic body, cap or join primitives.
     Primitives {
+        /// Ordered analytic body, cap, and join primitives.
         primitives: Vec<GeometryPrimitive>,
+        /// Destination draw bounds enclosing the emitted primitives.
         bounds: ImageRect,
     },
     /// The portable source geometry produced an owned target-space widened fill.
     WidenedFill {
+        /// Winding fill retained for the widened outline.
         fill: NativeCapturedFill,
+        /// Destination draw bounds for the widened fill.
         bounds: ImageRect,
+        /// Exact destination rectangle edges used for brush and raster framing.
         edges: NativeGeometryRect,
     },
 }

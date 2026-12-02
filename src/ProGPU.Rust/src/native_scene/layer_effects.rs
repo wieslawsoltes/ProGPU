@@ -21,11 +21,17 @@ pub use gpu::{
 /// Built-in operations implemented by the canonical LayerEffects shader.
 #[derive(Clone, Copy, Debug)]
 pub enum NativeLayerEffect<'a> {
+    /// Apply the five source color transform rows to the sampled content.
     ColorMatrix(&'a LayerColorMatrix),
+    /// Convolve the sampled content with the source kernel and edge policy.
     Convolution(&'a LayerConvolution),
+    /// Composite two content inputs with the original operation and grid.
     Composite(&'a LayerComposite),
+    /// Evaluate the source lights and optionally modulate the sampled content.
     Lighting(&'a LayerLighting),
+    /// Multiply content by a second input's factors in the source unit frame.
     FactorMultiply(&'a LayerFactorMultiply),
+    /// Produce material noise from the supplied color, opacity, and origin.
     MaterialNoise(&'a LayerMaterialNoise),
 }
 
@@ -36,15 +42,19 @@ pub struct NativeLayerEffectParameters {
 }
 
 impl NativeLayerEffectParameters {
+    /// Number of four-component vectors in the built-in shader uniform.
     pub const VECTOR_COUNT: usize = PARAMETER_VECTORS;
+    /// Size in bytes of the uniform buffer binding.
     pub const BYTE_SIZE: usize = Self::VECTOR_COUNT * 16;
     const LIGHT_START: usize = 6;
     const LIGHT_VECTORS: usize = 10;
 
+    /// Borrow the packed vectors in their shader binding order.
     pub fn vectors(&self) -> &[[f32; 4]; Self::VECTOR_COUNT] {
         &self.vectors
     }
 
+    /// Encode the exact uniform bytes in little-endian component order.
     pub fn to_bytes(&self) -> [u8; Self::BYTE_SIZE] {
         let mut bytes = [0; Self::BYTE_SIZE];
         for (destination, value) in bytes.chunks_exact_mut(4).zip(self.vectors.iter().flatten()) {

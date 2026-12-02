@@ -25,6 +25,7 @@ enum PathPhase {
 }
 
 impl Direct2dPathGeometry {
+    /// Borrow the factory associated with this path geometry.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
@@ -53,10 +54,12 @@ impl Direct2dPathGeometry {
         }
     }
 
+    /// Return the number of segments in the published path.
     pub fn segment_count(&self) -> Direct2dResult<u32> {
         self.with_recorded(NativeRecordedPath::segment_count)
     }
 
+    /// Return the number of figures in the published path.
     pub fn figure_count(&self) -> Direct2dResult<u32> {
         let count = self.with_recorded(|path| path.geometry().figure_count())?;
         u32::try_from(count).map_err(|_| D::OutOfMemory)
@@ -82,22 +85,27 @@ pub struct Direct2dPathSink {
 }
 
 impl Direct2dPathSink {
+    /// Set the fill mode for the path being recorded.
     pub fn set_fill_mode(&mut self, mode: NativeFillMode) -> Direct2dResult<()> {
         self.write(|writer| writer.set_fill_mode(mode))
     }
 
+    /// Set the original source flags for subsequent edges.
     pub fn set_segment_flags(&mut self, flags: u32) -> Direct2dResult<()> {
         self.write(|writer| writer.set_segment_flags(flags))
     }
 
+    /// Begin a figure with a source start point and fill selection.
     pub fn begin_figure(&mut self, start: wire::Point, filled: bool) -> Direct2dResult<()> {
         self.write(|writer| writer.begin_figure(start, filled))
     }
 
+    /// Append source path edges in their supplied order.
     pub fn add_edges(&mut self, edges: &[NativePathEdge]) -> Direct2dResult<()> {
         self.write(|writer| writer.add_edges(edges))
     }
 
+    /// End the figure with the supplied closure selection.
     pub fn end_figure(&mut self, closed: bool) -> Direct2dResult<()> {
         self.write(|writer| writer.end_figure(closed))
     }
@@ -258,10 +266,12 @@ impl From<&Direct2dGeometrySource> for Direct2dGeometrySource {
 }
 
 impl Direct2dGeometrySource {
+    /// Borrow the factory associated with this geometry object.
     pub fn factory(&self) -> &Direct2dFactory {
         &self.factory
     }
 
+    /// Borrow the original child and intrinsic transform, when present.
     pub fn transformed_source(&self) -> Option<(&Self, Affine)> {
         match &*self.object {
             GeometryObject::Transformed {
@@ -271,6 +281,7 @@ impl Direct2dGeometrySource {
         }
     }
 
+    /// Borrow the original ordered group children and fill mode, when present.
     pub fn group_sources(&self) -> Option<(NativeFillMode, &[Self])> {
         match &*self.object {
             GeometryObject::Group { fill, sources, .. } => Some((*fill, sources)),
@@ -288,6 +299,7 @@ impl Direct2dGeometrySource {
         Ok(count)
     }
 
+    /// Acquire immutable geometry for the current closed source generation.
     pub fn snapshot(&self) -> Direct2dResult<Direct2dGeometry> {
         // Deferred transforms may reference an unfinished path. Traverse the
         // actual chain and publish cached immutable wrappers only on success.
@@ -353,6 +365,7 @@ impl Direct2dGeometrySource {
 }
 
 impl Direct2dFactory {
+    /// Allocate an empty path geometry that can be opened for recording.
     pub fn create_path_geometry(&self) -> Direct2dPathGeometry {
         Direct2dPathGeometry {
             factory: self.clone(),
@@ -360,6 +373,7 @@ impl Direct2dFactory {
         }
     }
 
+    /// Create an owned geometry from the original rectangle edges.
     pub fn create_rectangle_geometry(
         &self,
         rect: Direct2dRect,
@@ -369,6 +383,7 @@ impl Direct2dFactory {
         Ok(self.own_geometry(geometry))
     }
 
+    /// Create an owned rounded rectangle from its source edges and radii.
     pub fn create_rounded_rectangle_geometry(
         &self,
         rect: Direct2dRect,
@@ -379,6 +394,7 @@ impl Direct2dFactory {
         Ok(self.own_geometry(geometry))
     }
 
+    /// Create an owned ellipse from its center and axis radii.
     pub fn create_ellipse_geometry(
         &self,
         center: wire::Point,
@@ -388,6 +404,7 @@ impl Direct2dFactory {
         Ok(self.own_geometry(geometry))
     }
 
+    /// Create a transformed geometry that retains the original child.
     pub fn create_transformed_geometry(
         &self,
         source: impl Into<Direct2dGeometrySource>,
@@ -410,6 +427,7 @@ impl Direct2dFactory {
         })
     }
 
+    /// Create a geometry group that owns the ordered children and fill selection.
     pub fn create_geometry_group(
         &self,
         fill: NativeFillMode,
@@ -452,6 +470,7 @@ impl Direct2dFactory {
 }
 
 impl Direct2dRenderTarget {
+    /// Acquire and fill the source geometry using the current brush snapshot.
     pub fn fill_geometry_source(
         &self,
         source: &Direct2dGeometrySource,
@@ -467,6 +486,7 @@ impl Direct2dRenderTarget {
         })
     }
 
+    /// Acquire and stroke the source geometry using the selected pen style.
     pub fn draw_geometry_source(
         &self,
         source: &Direct2dGeometrySource,

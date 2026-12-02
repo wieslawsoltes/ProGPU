@@ -28,19 +28,38 @@ impl NativeFillMode {
 /// cubics. Zero radii have the original line-equivalent interpretation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeEndpointArc {
+    /// The endpoint relative to the preceding position on the figure.
     pub end: Point,
+    /// The original endpoint-arc radii. Zero admits the line-equivalent route.
     pub radii: [f32; 2],
+    /// Ellipse-axis rotation in degrees.
     pub rotation_degrees: f32,
+    /// Whether the arc follows the clockwise sweep.
     pub clockwise: bool,
+    /// Whether the request selects the large arc.
     pub large: bool,
 }
 
 /// Segment input relative to the preceding position on the active figure.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NativePathEdge {
+    /// A straight edge ending at the supplied point.
     Line(Point),
-    Quadratic { control: Point, end: Point },
-    Cubic { controls: [Point; 2], end: Point },
+    /// A quadratic edge with one control and an endpoint.
+    Quadratic {
+        /// Control point of the quadratic Bézier.
+        control: Point,
+        /// Endpoint of the edge.
+        end: Point,
+    },
+    /// A cubic edge with two ordered controls and an endpoint.
+    Cubic {
+        /// Bézier controls in source order.
+        controls: [Point; 2],
+        /// Endpoint of the edge.
+        end: Point,
+    },
+    /// An endpoint arc with the original radius, sweep and size selection.
     Arc(NativeEndpointArc),
 }
 

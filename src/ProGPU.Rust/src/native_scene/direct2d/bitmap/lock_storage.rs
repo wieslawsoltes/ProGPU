@@ -72,18 +72,22 @@ impl Direct2dBitmapLock {
         })))
     }
 
+    /// Return the width and height of this lock-backed bitmap in pixels.
     pub fn pixel_size(&self) -> [u32; 2] {
         self.0.size
     }
 
+    /// Return the byte stride of the backing rows, including provider padding.
     pub fn row_bytes(&self) -> u32 {
         self.0.row_bytes
     }
 
+    /// Return the source byte encoding of the backing store.
     pub fn pixel_format(&self) -> Direct2dSourcePixelFormat {
         self.0.source_format
     }
 
+    /// Return the revision of the current immutable pixel generation.
     pub fn generation(&self) -> Direct2dResult<u64> {
         Ok(locked(&self.0.data)?.generation)
     }

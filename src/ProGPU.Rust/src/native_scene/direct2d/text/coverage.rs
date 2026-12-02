@@ -22,18 +22,27 @@ use std::{
 const MAXIMUM_VERTICES: usize = 1 << 20;
 const PHYSICAL_LIMIT: f32 = 16_384.0;
 
+/// Convex glyph coverage meshes prepared in the captured target frame.
 #[derive(Clone, Debug)]
 pub struct Direct2dPreparedGlyphCoverage {
+    /// Ordered mesh records indexing the prepared vertices.
     pub meshes: Vec<wire::VertexMesh>,
+    /// Coverage vertices in the frozen source frame referenced by the meshes.
     pub vertices: Vec<wire::MeshVertex>,
+    /// Destination draw bounds enclosing the prepared coverage.
     pub bounds: wire::ImageRect,
+    /// Physical source frame used by the coverage shader.
     pub frame: wire::SourceCoverageFrame,
 }
 
+/// General glyph coverage path prepared in its captured physical frame.
 #[derive(Clone, Debug)]
 pub struct Direct2dPreparedPathCoverage {
+    /// Physical source path edges in producer order.
     pub segments: Vec<wire::PathSegment>,
+    /// Winding path fill referencing the prepared edges.
     pub path: wire::PathFill,
+    /// Physical source frame used for the path coverage draw.
     pub frame: wire::SourceCoverageFrame,
 }
 

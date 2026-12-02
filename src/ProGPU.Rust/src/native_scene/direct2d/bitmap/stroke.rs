@@ -1,25 +1,38 @@
 use super::*;
 use crate::native_geometry::{NativeDirect2dGeometry, NativeRecordedPath, NativeRetainedStroke};
 
+/// Accepted source centerlines for a bitmap-brush stroke.
 #[derive(Clone, Copy, Debug)]
 pub enum Direct2dBitmapStroke<'a> {
+    /// Directed line segment in source coordinates.
     Line {
+        /// Original start point, which owns the start cap.
         start: wire::Point,
+        /// Original end point, which owns the end cap.
         end: wire::Point,
     },
+    /// Rectangle with the original source edges.
     Rectangle(Direct2dRect),
+    /// Ellipse specified by center and axis radii.
     Ellipse {
+        /// Center in source coordinates.
         center: wire::Point,
+        /// Horizontal and vertical radii.
         radii: [f32; 2],
     },
+    /// Rounded rectangle with separate horizontal and vertical radii.
     RoundedRectangle {
+        /// Unrounded source rectangle edges.
         rectangle: Direct2dRect,
+        /// Horizontal and vertical corner radii.
         radii: [f32; 2],
     },
+    /// Retained geometry supplied by reference.
     Geometry(&'a Direct2dGeometry),
 }
 
 impl Direct2dRenderTarget {
+    /// Stroke a supported source shape using the current bitmap brush snapshot.
     pub fn stroke_bitmap_brush(
         &self,
         shape: Direct2dBitmapStroke<'_>,

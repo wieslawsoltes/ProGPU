@@ -12,9 +12,7 @@ mod bounds;
 mod decode;
 mod stroke;
 
-pub(super) use stroke::{
-    MilPathPen, MilPathStrokeDraw, point_stroke_draw, transformed_line_stroke_bounds,
-};
+pub(super) use stroke::{MilPathPen, point_stroke_draw, transformed_line_stroke_bounds};
 
 const MAX_PATH_RECORDS: usize = 1 << 20;
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -52,15 +50,11 @@ impl<'a> MilPathPacket<'a> {
         })
     }
 
-    pub fn decode(self) -> Result<Arc<MilPathGeometry>> {
-        decode::decode(self, None)
-    }
-
     pub fn decode_with_budget(
         self,
         budget: &Arc<NativeResidencyBudget>,
     ) -> Result<Arc<MilPathGeometry>> {
-        decode::decode(self, Some(stroke::Cache::new(budget.clone())))
+        decode::decode(self, stroke::Cache::new(budget.clone()))
     }
 }
 

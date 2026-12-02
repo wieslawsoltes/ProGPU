@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::native_scene::mil::path_geometry::{
-    self, MilPathGeometry, MilPathPen, MilPathStrokeContour, point_stroke_draw,
+    MilPathGeometry, MilPathPen, MilPathStrokeContour, point_stroke_draw,
     transformed_line_stroke_bounds,
 };
 
@@ -373,66 +373,6 @@ pub(super) fn fixed_fill_segments(
         }
         Shape::Rectangle(rect, radii) => contours::arc_rectangle(rect, radii),
     }
-}
-
-/// Source-order fill leaves for actual composed (group/clip) shapes.
-pub(super) fn fixed_shallow_fill_segments(
-    shape: Shape,
-    placement: Affine,
-) -> Result<Vec<wire::PathSegment>> {
-    let shape = admit_shape(shape)?;
-    if placement.collapsed() || degenerate(shape) {
-        return Ok(Vec::new());
-    }
-    let segments = match shape {
-        Shape::Ellipse(center, radii) => {
-            contours::items(contours::ellipse_quarters(center, radii))?
-        }
-        Shape::Rectangle([x, y, w, h], radii) if rounded(radii) => {
-            contours::arc_rectangle_edges([x, y, x + w, y + h], radii)?
-        }
-        Shape::Rectangle(rect, _) => {
-            let points = contours::rectangle_vertices(rect).map(|p| placement.map(p));
-            if !points.iter().all(|p| finite_f32(p)) {
-                return Err(UNSUPPORTED);
-            }
-            return contours::lines(points);
-        }
-    };
-    let mut mapped = Vec::new();
-    mapped
-        .try_reserve_exact(segments.len())
-        .map_err(|_| CAPACITY)?;
-    // Rounded fixed straight endpoints are the source's double coordinates.
-    // The affine arc records themselves use their original f32 endpoints.
-    let rounded_lines = match shape {
-        Shape::Rectangle(rect, radii) if rounded(radii) => {
-            Some(contours::rounded_cubics(rect, radii))
-        }
-        _ => None,
-    };
-    for (index, segment) in segments.into_iter().enumerate() {
-        let mapped_segment = if segment.kind == PATH_SEGMENT_ARC {
-            path_geometry::transform_fill_arc(segment, placement.0).ok_or(UNSUPPORTED)?
-        } else {
-            let [a, _, _, b] = rounded_lines
-                .as_ref()
-                .map(|lines| lines[index])
-                .unwrap_or_else(|| {
-                    let a = [f64::from(segment.p0.x), f64::from(segment.p0.y)];
-                    let b = [f64::from(segment.p1.x), f64::from(segment.p1.y)];
-                    [a, a, b, b]
-                });
-            let a = placement.map(a);
-            let b = placement.map(b);
-            if !finite_f32(&a) || !finite_f32(&b) {
-                return Err(UNSUPPORTED);
-            }
-            contours::line(a, b)
-        };
-        mapped.push(mapped_segment);
-    }
-    Ok(mapped)
 }
 
 fn fixed_stroke_path(shape: Shape) -> Result<MilPathGeometry> {
