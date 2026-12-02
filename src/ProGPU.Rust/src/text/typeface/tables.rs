@@ -3,6 +3,7 @@ use super::Typeface;
 use crate::font::Tag;
 use std::{collections::HashSet, sync::Arc};
 impl Typeface {
+    /// Borrow unique valid directory tags in first-insertion order.
     pub fn table_tags(&self) -> &[Tag] {
         self.0.tables.get_or_init(|| {
             if self.is_empty() {
@@ -28,13 +29,16 @@ impl Typeface {
             tags.into()
         })
     }
+    /// Borrow the tag inventory when it contains at least one entry.
     pub fn try_table_tags(&self) -> Option<&[Tag]> {
         let tags = self.table_tags();
         (!tags.is_empty()).then_some(tags)
     }
+    /// Number of unique valid tags in the selected face directory.
     pub fn table_count(&self) -> usize {
         self.table_tags().len()
     }
+    /// Length of the selected table payload in bytes, or zero if it is unavailable.
     pub fn table_size(&self, tag: Tag) -> usize {
         if self.is_empty() {
             0
@@ -45,6 +49,7 @@ impl Typeface {
                 .map_or(0, |table| table.bytes.len())
         }
     }
+    /// Copy the complete selected table payload from the font source.
     pub fn table_data(&self, tag: Tag) -> Option<Vec<u8>> {
         if self.is_empty() {
             None

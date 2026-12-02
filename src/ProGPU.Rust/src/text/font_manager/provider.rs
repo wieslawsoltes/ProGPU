@@ -8,13 +8,19 @@ use std::{
 /// Selected host family policy. A policy value does not establish OS font access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontPlatform {
+    /// macOS family preferences and filesystem layout.
     MacOs,
+    /// Windows family preferences and filesystem layout.
     Windows,
+    /// Linux family preferences and filesystem layout.
     Linux,
+    /// Browser policy with explicitly supplied font sources.
     Browser,
+    /// Generic host policy.
     Other,
 }
 impl FontPlatform {
+    /// Select the policy for the current compilation target.
     pub const fn current() -> Self {
         if cfg!(target_arch = "wasm32") {
             Self::Browser
@@ -31,15 +37,19 @@ impl FontPlatform {
 }
 /// Discovery produces a frozen metadata inventory, independently of font loading.
 pub trait FontCatalogProvider {
+    /// Policy used to order family matching and fallback.
     fn platform(&self) -> FontPlatform;
+    /// Return the immutable metadata inventory with its original source owners.
     fn faces(&self) -> FontManagerResult<Arc<[FontCatalogFace]>>;
 }
+/// Frozen catalog composed of caller-provided face records.
 #[derive(Clone, Debug)]
 pub struct OwnedFontCatalog {
     platform: FontPlatform,
     faces: Arc<[FontCatalogFace]>,
 }
 impl OwnedFontCatalog {
+    /// Retain the supplied catalog records with the selected matching policy.
     pub fn new(platform: FontPlatform, faces: impl Into<Arc<[FontCatalogFace]>>) -> Self {
         Self {
             platform,
@@ -75,6 +85,7 @@ pub struct FileFontSource {
     cmap: OnceLock<Result<Option<MetadataCharacterMap>, FontSourceError>>,
 }
 impl FileFontSource {
+    /// Capture the path and face index for deferred metadata and font loads.
     pub fn new(path: impl Into<Arc<PathBuf>>, face_index: u32) -> Self {
         Self {
             path: path.into(),
@@ -82,9 +93,11 @@ impl FileFontSource {
             cmap: OnceLock::new(),
         }
     }
+    /// Original filesystem path of the selected source.
     pub fn path(&self) -> &Path {
         &self.path
     }
+    /// Selected face index within the source container.
     pub fn face_index(&self) -> u32 {
         self.face_index
     }
@@ -124,6 +137,7 @@ pub struct NativeFontCatalog {
     faces: Arc<[FontCatalogFace]>,
 }
 impl NativeFontCatalog {
+    /// List platform font directories using the supplied home and Windows roots when needed.
     pub fn directories(
         platform: FontPlatform,
         home: Option<&Path>,
@@ -160,10 +174,12 @@ impl NativeFontCatalog {
         }
         result
     }
+    /// Scan the current target's supported font directories.
     pub fn discover(home: Option<&Path>, windows: Option<&Path>) -> FontManagerResult<Self> {
         let platform = FontPlatform::current();
         Self::scan(platform, &Self::directories(platform, home, windows))
     }
+    /// Walk the supplied roots and retain the metadata and file owners of discovered faces.
     pub fn scan(platform: FontPlatform, directories: &[PathBuf]) -> FontManagerResult<Self> {
         if cfg!(target_arch = "wasm32") || platform == FontPlatform::Browser {
             return Err(FontManagerError::UnsupportedProvider);

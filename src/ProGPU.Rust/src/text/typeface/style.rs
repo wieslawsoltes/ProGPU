@@ -6,53 +6,84 @@ use std::hash::{Hash, Hasher};
 /// style-set matching retains their distinction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FontSlant {
+    /// Upright face.
     #[default]
     Upright,
+    /// Italic face.
     Italic,
+    /// Oblique face.
     Oblique,
 }
 /// Original named weight values; raw styles may retain other integer values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum FontWeight {
+    /// Weight zero, used for an invisible face.
     Invisible = 0,
+    /// Thin weight, 100.
     Thin = 100,
+    /// Extra-light weight, 200.
     ExtraLight = 200,
+    /// Light weight, 300.
     Light = 300,
+    /// Regular weight, 400.
     Normal = 400,
+    /// Medium weight, 500.
     Medium = 500,
+    /// Semibold weight, 600.
     SemiBold = 600,
+    /// Bold weight, 700.
     Bold = 700,
+    /// Extra-bold weight, 800.
     ExtraBold = 800,
+    /// Black weight, 900.
     Black = 900,
+    /// Extra-black weight, 1000.
     ExtraBlack = 1000,
 }
 /// Original named width classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum FontWidth {
+    /// Width class 1, the narrowest standard class.
     UltraCondensed = 1,
+    /// Width class 2.
     ExtraCondensed = 2,
+    /// Width class 3.
     Condensed = 3,
+    /// Width class 4.
     SemiCondensed = 4,
+    /// Standard width, class 5.
     Normal = 5,
+    /// Width class 6.
     SemiExpanded = 6,
+    /// Width class 7.
     Expanded = 7,
+    /// Width class 8.
     ExtraExpanded = 8,
+    /// Width class 9, the widest standard class.
     UltraExpanded = 9,
 }
 /// Immutable raw public style; construction does not silently normalize values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontStyle {
+    /// Raw weight value.
     pub weight: i32,
+    /// Raw width class.
     pub width: i32,
+    /// Face slant.
     pub slant: FontSlant,
 }
 impl FontStyle {
+    /// Regular upright style at standard width.
     pub const NORMAL: Self = Self::new(400, 5, FontSlant::Upright);
+    /// Bold upright style at standard width.
     pub const BOLD: Self = Self::new(700, 5, FontSlant::Upright);
+    /// Regular italic style at standard width.
     pub const ITALIC: Self = Self::new(400, 5, FontSlant::Italic);
+    /// Bold italic style at standard width.
     pub const BOLD_ITALIC: Self = Self::new(700, 5, FontSlant::Italic);
+    /// Preserve the supplied raw weight, width and slant.
     pub const fn new(weight: i32, width: i32, slant: FontSlant) -> Self {
         Self {
             weight,
@@ -60,6 +91,7 @@ impl FontStyle {
             slant,
         }
     }
+    /// Form a catalog request with an unspecified optical size.
     pub fn request(self) -> FontStyleRequest {
         FontStyleRequest {
             weight: self.weight,
@@ -78,18 +110,24 @@ impl Default for FontStyle {
 /// boundary; positive finite optical size selects the original opsz axis.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FontStyleRequest {
+    /// Requested weight before matching normalization.
     pub weight: i32,
+    /// Requested width class before matching normalization.
     pub width: i32,
+    /// Requested face slant.
     pub slant: FontSlant,
+    /// Positive optical size in axis units, or zero to leave the axis unselected.
     pub optical_size: f32,
 }
 impl FontStyleRequest {
+    /// Regular upright request at standard width with no optical size selected.
     pub const NORMAL: Self = Self {
         weight: 400,
         width: 5,
         slant: FontSlant::Upright,
         optical_size: 0.0,
     };
+    /// Resolve the default base style and constrain numeric values for catalog matching.
     pub fn normalized(self) -> Self {
         let unspecified = self.weight == 0 && self.width == 0 && self.slant == FontSlant::Upright;
         Self {
@@ -111,6 +149,7 @@ impl FontStyleRequest {
             },
         }
     }
+    /// Read intrinsic style and the selected instance's positive optical size, if present.
     pub fn from_font(font: &ManagedFont) -> Self {
         let m = font.metadata();
         let mut result = Self {
@@ -142,6 +181,7 @@ impl FontStyleRequest {
         }
         result
     }
+    /// Copy the raw weight, width and slant into a style record.
     pub fn style(self) -> FontStyle {
         FontStyle::new(self.weight, self.width, self.slant)
     }

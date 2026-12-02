@@ -1,5 +1,8 @@
 //! Original complete interval inventory, anchor sizing and ordered obstacle retries.
 use super::*;
+/// Subtract overlapping exclusions from the band and write the remaining intervals.
+/// Returns the used output count and the earliest relevant exclusion bottom,
+/// or the original band top if the band meets no exclusions.
 pub fn native_resolve_text_intervals_into(
     band: NativeExclusionRectangle,
     exclusions: &[NativeExclusionRectangle],
@@ -57,6 +60,7 @@ pub fn native_resolve_text_intervals_into(
     }
     Ok((count, if used == 0 { band.top } else { next }))
 }
+/// Resolve the content and outer widths from the selected sizing policy and measurement.
 pub fn native_resolve_anchor_width(
     available: f32,
     insets: f32,
@@ -189,6 +193,8 @@ pub(super) fn place(
     }
     Err(FontError::VerificationFailed)
 }
+/// Place an anchor inside the reference rectangle and outside the supplied exclusions.
+/// The delay policy controls retries below a blocking exclusion.
 pub fn native_place_text_anchor(
     reference: NativeExclusionRectangle,
     width: f32,
@@ -214,6 +220,7 @@ pub fn native_place_text_anchor(
     )
     .map(|r| r.0)
 }
+/// Resolve a floating element against the reference rectangle and existing exclusions.
 pub fn native_place_text_floater(
     reference: NativeExclusionRectangle,
     width: f32,

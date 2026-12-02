@@ -27,33 +27,46 @@ use source::SourceOwner;
 pub use source::{CallbackFontSource, FontSource, FontSourceError, OwnedFontSource};
 pub use style_set::FontStyleSet;
 
+/// Failure during font registration, discovery or matching.
 #[derive(Debug, thiserror::Error)]
 pub enum FontManagerError {
+    /// The selected source could not supply its font or metadata.
     #[error(transparent)]
     Source(#[from] FontSourceError),
+    /// Font parsing or variation selection failed.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// Typeface creation or its default selection failed.
     #[error(transparent)]
     Typeface(#[from] TypefaceError),
+    /// The argument falls outside the catalog operation's accepted range.
     #[error("invalid font manager argument")]
     InvalidArgument,
+    /// The selected host does not provide this source operation.
     #[error("this font provider is unavailable on the selected target")]
     UnsupportedProvider,
 }
+/// Result of a font manager operation.
 pub type FontManagerResult<T> = Result<T, FontManagerError>;
 /// Immutable catalog metadata plus actual selected provider identity. Multiple
 /// records may share a source; metadata is never a substitute for a loaded font.
 #[derive(Clone, Debug)]
 pub struct FontCatalogFace {
+    /// Family name used in matching.
     pub family: Arc<str>,
+    /// Catalog face name used in matching.
     pub name: Arc<str>,
+    /// Style metadata associated with this catalog entry.
     pub style: FontStyleRequest,
+    /// Original path when discovery identified a file-backed source.
     pub file_path: Option<Arc<PathBuf>>,
+    /// Collection face index associated with this catalog entry.
     pub face_index: u32,
     owner: Arc<SourceOwner>,
     typeface_owner: Arc<SourceOwner>,
 }
 impl FontCatalogFace {
+    /// Pair caller-supplied catalog metadata with a lazily loaded source.
     pub fn new(
         family: impl Into<Arc<str>>,
         name: impl Into<Arc<str>>,
@@ -70,6 +83,7 @@ impl FontCatalogFace {
             typeface_owner: SourceOwner::new(source, true),
         }
     }
+    /// Capture metadata and retain an already selected immutable font instance.
     pub fn from_owned(font: ManagedFont) -> Self {
         let m = font.metadata();
         Self::new(
@@ -100,12 +114,15 @@ impl FontCatalogFace {
             typeface_owner: SourceOwner::new(Arc::new(FileFontSource::new(path, face_index)), true),
         }
     }
+    /// Obtain the actual selected source generation, reusing a successful load.
     pub fn load(&self) -> Result<ManagedFont, FontSourceError> {
         self.owner.load()
     }
+    /// Query the source's nominal coverage using its metadata capability.
     pub fn metadata_glyph(&self, codepoint: u32) -> Result<u16, FontSourceError> {
         self.owner.source.metadata_glyph(codepoint)
     }
+    /// Whether both entries share the same catalog source owner.
     pub fn same_source(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.owner, &other.owner)
     }
@@ -129,9 +146,12 @@ struct RegisteredFace {
     fallback: bool,
     owner: Arc<SourceOwner>,
 }
+/// Actual font instance and corresponding glyph selected for one character.
 #[derive(Clone, Debug)]
 pub struct CharacterMatch {
+    /// Retained font instance that supplies the glyph.
     pub font: ManagedFont,
+    /// Glyph index in that font instance.
     pub glyph_index: u16,
 }
 #[derive(Clone, Debug)]
@@ -217,6 +237,7 @@ impl std::fmt::Debug for FontManager {
     }
 }
 impl FontManager {
+    /// Create a manager with the given matching policy and immutable system inventory.
     pub fn new(platform: FontPlatform, faces: impl Into<Arc<[FontCatalogFace]>>) -> Self {
         Self {
             system: faces.into(),
@@ -224,18 +245,23 @@ impl FontManager {
             state: Arc::new(Mutex::new(CatalogState::default())),
         }
     }
+    /// Read the provider's catalog snapshot and retain its original source owners.
     pub fn from_provider(provider: &impl FontCatalogProvider) -> FontManagerResult<Self> {
         Ok(Self::new(provider.platform(), provider.faces()?))
     }
+    /// Create an empty browser catalog for explicit registration of host-provided fonts.
     pub fn browser() -> Self {
         Self::new(FontPlatform::Browser, Arc::<[FontCatalogFace]>::from([]))
     }
+    /// Borrow the immutable inventory originally supplied to the manager.
     pub fn system_faces(&self) -> &[FontCatalogFace] {
         &self.system
     }
+    /// Platform policy used for matching and fallback order.
     pub fn platform(&self) -> FontPlatform {
         self.platform
     }
+    /// Current registration generation shared by all clones of this manager.
     pub fn catalog_version(&self) -> u64 {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).version
     }
@@ -246,6 +272,7 @@ impl FontManager {
             .registered
             .clone()
     }
+    /// Register the actual font instance by family and optionally include it in fallback.
     pub fn register_font(&self, font: ManagedFont, fallback: bool) -> FontManagerResult<()> {
         let m = font.metadata();
         let family = if m.family.trim().is_empty() {
@@ -264,6 +291,7 @@ impl FontManager {
         });
         Ok(())
     }
+    /// Parse owned container bytes, register the selected face and return its instance.
     pub fn register_data(
         &self,
         data: impl Into<Arc<[u8]>>,
@@ -274,6 +302,7 @@ impl FontManager {
         self.register_font(font.clone(), fallback)?;
         Ok(font)
     }
+    /// Register a selected face that retains the supplied immutable font storage.
     pub fn register_storage(
         &self,
         data: crate::font::FontData,
@@ -294,6 +323,7 @@ impl FontManager {
             owner: SourceOwner::new(source, false),
         });
     }
+    /// Register a lazy source under a nonempty family with normalized matching metadata.
     pub fn register_named_source(
         &self,
         family: &str,
@@ -346,6 +376,7 @@ impl FontManager {
             .get_or_insert(font);
         Ok(())
     }
+    /// Return the first explicitly registered platform fallback instance.
     pub fn platform_fallback(&self) -> Option<ManagedFont> {
         self.state
             .lock()
@@ -353,6 +384,7 @@ impl FontManager {
             .platform_fallback
             .clone()
     }
+    /// Collect unique current family names in ordinal case-insensitive order.
     pub fn families(&self) -> Vec<Arc<str>> {
         let mut seen = HashSet::new();
         let mut output = Vec::new();
@@ -369,9 +401,11 @@ impl FontManager {
         output.sort_by_cached_key(|name| name_key(name).encode_utf16().collect::<Vec<_>>());
         output
     }
+    /// Number of unique current registered and system families.
     pub fn family_count(&self) -> usize {
         self.families().len()
     }
+    /// Load the nearest requested family/style, giving registered family entries priority.
     pub fn match_family(
         &self,
         family: Option<&str>,
@@ -456,6 +490,7 @@ impl FontManager {
             .variations
             .insert(key, value, 256))
     }
+    /// Match a style from an existing instance using supported axes and catalog faces.
     pub fn match_font(
         &self,
         font: &ManagedFont,
@@ -500,6 +535,7 @@ impl FontManager {
             .styles
             .insert(key, value, 256))
     }
+    /// Match a font instance and expose the requested style on its typeface facade.
     pub fn match_typeface(&self, face: &Typeface, style: FontStyle) -> FontManagerResult<Typeface> {
         Ok(Typeface::with_requested_style(
             self.match_font(face.font(), style.request())?,

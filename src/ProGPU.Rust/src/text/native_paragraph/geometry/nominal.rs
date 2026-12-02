@@ -3,45 +3,70 @@ use super::*;
 use crate::text::{hinted_replay::HintedReplayDraw, paint::TextPaintContext};
 mod frame;
 mod run;
+/// Static horizontal metrics captured for one positioned occurrence.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeNominalGlyphMetrics {
+    /// Index in the original positioned glyph inventory.
     pub positioned_index: u32,
+    /// Actual selected font index in the paragraph resource.
     pub font_index: u32,
+    /// Glyph identifier in the selected font.
     pub glyph_id: u32,
+    /// Original nominal horizontal advance in font design units.
     pub advance_width_design_units: u32,
 }
+/// Source coordinate or offset in double-precision layout units.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceGlyphOffset {
+    /// Horizontal component.
     pub x: f64,
+    /// Vertical component in the corresponding source frame.
     pub y: f64,
 }
 /// Original float positioned-resource source frame, with independent source rebase.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceGlyphFrame {
+    /// Index of the original positioned line.
     pub line_index: u32,
+    /// Exact selected font index in the paragraph resource.
     pub font_index: u32,
+    /// Original resolved level shared by the selected occurrences.
     pub bidi_level: i8,
+    /// Baseline of the original line in layout units.
     pub original_baseline_y: f32,
+    /// Caller-supplied baseline for the replayed glyphs.
     pub source_baseline: [f32; 2],
+    /// Translation applied to the original positioned geometry.
     pub raster_translation: [f32; 2],
+    /// Translation from the original line to the source baseline origin.
     pub source_rebase: [f32; 2],
 }
 /// Original double source-run frame. The physical draw translation must be exact f32.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceRunFrame {
+    /// Index of the line in the original double-precision source inventory.
     pub line_index: u32,
+    /// Exact selected font index in the paragraph resource.
     pub font_index: u32,
+    /// Original resolved bidi level of the selected source run.
     pub bidi_level: i8,
+    /// Original line baseline in source layout units.
     pub original_baseline_y: f64,
+    /// Caller-supplied baseline for the replayed glyphs.
     pub source_baseline: NativeSourceGlyphOffset,
+    /// Source-baseline translation relative to the original positioned geometry.
     pub source_translation: NativeSourceGlyphOffset,
+    /// Exactly representable single-precision draw translation.
     pub raster_translation: [f32; 2],
 }
+/// The admitted placement frame retained alongside the selected glyphs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NativeNominalFrame {
+    /// Frame verified against single-precision positioned records.
     Positioned(NativeSourceGlyphFrame),
+    /// Frame verified against an original double-precision source run.
     Source(NativeSourceRunFrame),
 }
 /// Optional nominal capture retains actual font/run owners. Flat imports are not
@@ -120,6 +145,7 @@ impl NativeNominalParagraph {
         }
         Ok(Arc::new(Self { geometry, metrics }))
     }
+    /// Exact owned paragraph geometry and producing font generations.
     pub fn geometry(&self) -> &Arc<NativeParagraphGeometry> {
         &self.geometry
     }
@@ -158,6 +184,8 @@ impl NativeNominalParagraph {
         let frame = self.admit_source_frame(indices, em, baseline, advances, offsets)?;
         self.selected(indices, NativeNominalFrame::Positioned(frame))
     }
+    /// Verify double-precision advances, offsets, em size and DPI for one actual source run.
+    /// Retain the selected occurrences in their supplied order, including duplicates.
     pub fn admit_source_replay(
         self: &Arc<Self>,
         indices: &[u32],
@@ -181,24 +209,30 @@ pub struct NativeNominalReplay {
     frame: NativeNominalFrame,
 }
 impl NativeNominalReplay {
+    /// Original nominal-metric generation backing this selection.
     pub fn source(&self) -> &Arc<NativeNominalParagraph> {
         &self.source
     }
+    /// Indexes into the original positioned inventory, in caller-supplied order.
     pub fn positioned_indices(&self) -> &[u32] {
         &self.indices
     }
+    /// Captured geometry view for exactly the selected occurrences.
     pub fn geometry(&self) -> &Arc<FontReplayGeometry> {
         &self.geometry
     }
+    /// Complete verified source frame for this selection.
     pub fn frame(&self) -> NativeNominalFrame {
         self.frame
     }
+    /// Exact translation from the captured glyph positions to the replay target.
     pub fn draw_position(&self) -> [f32; 2] {
         match self.frame {
             NativeNominalFrame::Positioned(f) => f.raster_translation,
             NativeNominalFrame::Source(f) => f.raster_translation,
         }
     }
+    /// Prepare draws using the selected source frame and original occurrence style identities.
     pub fn prepare_draws(
         &self,
         paints: &[NativeParagraphPaint],

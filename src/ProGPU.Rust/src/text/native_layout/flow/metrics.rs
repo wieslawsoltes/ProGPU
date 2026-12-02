@@ -1,5 +1,6 @@
 //! Original fragment frame measurement, with full row ordering admission.
 use super::*;
+/// Measure positioned line fragments after validating the row and interval order.
 pub fn native_measure_fragment_lines(
     lines: &[NativePositionedTextLine],
     placements: &[NativeFragmentPlacement],

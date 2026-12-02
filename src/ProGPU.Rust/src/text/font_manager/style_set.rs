@@ -6,26 +6,33 @@ struct Entry {
     name: Arc<str>,
     owner: Arc<SourceOwner>,
 }
+/// Ordered style inventory retaining each face's lazy font source.
 #[derive(Clone, Debug, Default)]
 pub struct FontStyleSet {
     entries: Arc<[Entry]>,
 }
 impl FontStyleSet {
+    /// Number of retained style entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+    /// Whether the set contains zero styles.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+    /// Style metadata at the supplied zero-based index.
     pub fn style(&self, index: usize) -> Option<FontStyle> {
         self.entries.get(index).map(|entry| entry.style)
     }
+    /// Style label at the supplied zero-based index.
     pub fn style_name(&self, index: usize) -> Option<&str> {
         self.entries.get(index).map(|entry| entry.name.as_ref())
     }
+    /// Iterate over the style records in retained order.
     pub fn styles(&self) -> impl ExactSizeIterator<Item = FontStyle> + '_ {
         self.entries.iter().map(|entry| entry.style)
     }
+    /// Load the source of the indexed style and create its typeface when available.
     pub fn create_typeface(&self, index: usize) -> FontManagerResult<Option<Typeface>> {
         let entry = self
             .entries
@@ -51,12 +58,14 @@ impl FontStyleSet {
     }
 }
 impl FontManager {
+    /// Read the name at a zero-based index in the current sorted family inventory.
     pub fn get_family_name(&self, index: usize) -> FontManagerResult<Arc<str>> {
         self.families()
             .get(index)
             .cloned()
             .ok_or(FontManagerError::InvalidArgument)
     }
+    /// Capture styles for a current family index, yielding an empty set for an invalid index.
     pub fn styles_at(&self, index: usize) -> FontStyleSet {
         self.families()
             .get(index)
@@ -64,6 +73,7 @@ impl FontManager {
                 self.font_styles(Some(family))
             })
     }
+    /// Capture the catalog's available styles and selected sources for a family.
     pub fn font_styles(&self, family: Option<&str>) -> FontStyleSet {
         let Some(family) = family else {
             return FontStyleSet::default();
@@ -148,6 +158,7 @@ impl FontManager {
             entries: entries.into(),
         }
     }
+    /// Select a typeface that supplies the requested character with the given matching hints.
     pub fn match_character_typeface(
         &self,
         family: Option<&str>,

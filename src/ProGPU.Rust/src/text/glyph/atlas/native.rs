@@ -81,6 +81,8 @@ impl GlyphAtlas {
         guard.committed = true;
         Ok(info)
     }
+    /// Resolve an atlas entry for an owned native color bitmap, uploading the
+    /// selected source rows only when its batch and bitmap index are absent.
     pub async fn get_or_create_native_color_glyph(
         &mut self,
         source: &Arc<NativeColorGlyphBatch>,

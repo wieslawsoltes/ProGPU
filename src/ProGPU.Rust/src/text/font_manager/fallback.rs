@@ -134,13 +134,18 @@ pub fn fallback_family_preferences(
     }
     output
 }
+/// Generic family with an ordered platform-specific preference list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenericFontFamily {
+    /// Generic sans-serif family.
     SansSerif,
+    /// Generic serif family.
     Serif,
+    /// Generic monospace family.
     Monospace,
 }
 impl GenericFontFamily {
+    /// Parse supported generic family names and UI aliases, ignoring case and outer whitespace.
     pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "sans-serif" | "system-ui" | "ui-sans-serif" => Some(Self::SansSerif),
@@ -149,6 +154,7 @@ impl GenericFontFamily {
             _ => None,
         }
     }
+    /// Ordered catalog family names for the selected platform and generic family.
     pub fn preferences(self, platform: FontPlatform) -> &'static [&'static str] {
         match (platform, self) {
             (FontPlatform::MacOs, Self::SansSerif) => &["Helvetica", "Arial"],

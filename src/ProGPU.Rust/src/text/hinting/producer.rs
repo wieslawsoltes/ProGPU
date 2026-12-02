@@ -5,11 +5,17 @@ use super::*;
 /// 32-bit and unsupported OS/architecture combinations independently of rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeHintedTarget {
+    /// Windows x86-64.
     WindowsX64,
+    /// Windows AArch64.
     WindowsArm64,
+    /// macOS x86-64.
     MacOsX64,
+    /// macOS AArch64.
     MacOsArm64,
+    /// Linux x86-64.
     LinuxX64,
+    /// Linux AArch64.
     LinuxArm64,
 }
 impl NativeHintedTarget {

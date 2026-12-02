@@ -4,17 +4,25 @@ use super::*;
 /// null-face selection semantics and never become a fabricated font.
 #[derive(Clone, Debug)]
 pub struct NativeFallbackCandidate {
+    /// Exact face to probe, if this slot contains a face.
     pub font: Option<SfntFace>,
+    /// Caller-provided opaque source identity.
     pub identity: u64,
 }
 /// Original contiguous same-font/same-missing selection over complete graphemes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeFallbackRun {
+    /// Index of the first scalar in the original input inventory.
     pub scalar_index: u32,
+    /// Number of consecutive scalars covered by this run.
     pub scalar_count: u32,
+    /// First source code-unit position.
     pub input_index: u32,
+    /// Number of source code units covered by this run.
     pub input_length: u32,
+    /// Selected index in the caller's candidate inventory.
     pub font_index: u32,
+    /// Whether none of the candidates covered the complete grapheme.
     pub missing: bool,
 }
 fn supports(font: &SfntFace, input: &[UnicodeScalar], g: GraphemeCluster) -> bool {

@@ -6,22 +6,34 @@ use std::{
     hash::{Hash, Hasher},
     sync::Arc,
 };
+/// Replacement color for one entry of the selected font palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontPaletteOverride {
+    /// Zero-based palette entry index.
     pub index: u16,
+    /// Packed ARGB replacement color.
     pub color: u32,
 }
+/// Original variation axis metadata in design-space units.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FontVariationAxis {
+    /// Four-byte OpenType axis tag.
     pub tag: Tag,
+    /// Minimum design-space axis value.
     pub minimum: f32,
+    /// Default design-space axis value.
     pub default: f32,
+    /// Maximum design-space axis value.
     pub maximum: f32,
+    /// Whether the source face flags the axis as hidden.
     pub hidden: bool,
 }
+/// Design-space coordinate for a selected OpenType variation axis.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FontVariationCoordinate {
+    /// Four-byte OpenType axis tag.
     pub axis: Tag,
+    /// Axis coordinate in its design-space units.
     pub value: f32,
 }
 impl PartialEq for FontVariationCoordinate {
@@ -59,12 +71,17 @@ impl Hash for FontVariationAxis {
 /// copies all retained coordinate/palette data before returning.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FontArguments<'a> {
+    /// Index of the selected face in the original font container.
     pub collection_index: i32,
+    /// Requested design-space coordinates, in caller order.
     pub variation_position: &'a [FontVariationCoordinate],
+    /// Requested color palette index, defaulting to zero.
     pub palette_index: i32,
+    /// Palette entry colors to apply after selection.
     pub palette_overrides: &'a [FontPaletteOverride],
 }
 impl Typeface {
+    /// Number of variation axes in the selected nonempty face.
     pub fn variation_parameter_count(&self) -> TypefaceResult<usize> {
         Ok(if self.is_empty() {
             0
@@ -72,6 +89,7 @@ impl Typeface {
             self.font().variation_axes()?.len()
         })
     }
+    /// Write axis records in source order up to the supplied capacity.
     pub fn write_variation_parameters(
         &self,
         output: &mut [FontVariationAxis],
@@ -92,11 +110,13 @@ impl Typeface {
         }
         Ok(count)
     }
+    /// Read the complete source variation axis inventory.
     pub fn variation_parameters(&self) -> TypefaceResult<Vec<FontVariationAxis>> {
         let mut result = vec![FontVariationAxis::default(); self.variation_parameter_count()?];
         self.write_variation_parameters(&mut result)?;
         Ok(result)
     }
+    /// Write selected design-space coordinates in axis order up to the supplied capacity.
     pub fn write_variation_position(
         &self,
         output: &mut [FontVariationCoordinate],
@@ -119,6 +139,7 @@ impl Typeface {
         }
         Ok(count)
     }
+    /// Read all selected variation coordinates, using source defaults when unspecified.
     pub fn variation_position(&self) -> TypefaceResult<Vec<FontVariationCoordinate>> {
         let mut result =
             vec![FontVariationCoordinate::default(); self.variation_parameter_count()?];
@@ -139,6 +160,7 @@ impl Typeface {
         }
         Ok(varied)
     }
+    /// Create a facade for the same face with the requested design-space coordinates.
     pub fn clone_position(&self, position: &[FontVariationCoordinate]) -> TypefaceResult<Self> {
         if self.is_empty() || self.font().variation_axes()?.is_empty() {
             return Ok(Self::with_options(self.font().clone(), self.options()));
@@ -162,6 +184,7 @@ impl Typeface {
             ..Default::default()
         })
     }
+    /// Select a collection face, variation instance and palette in an owned facade.
     pub fn clone_arguments(&self, args: FontArguments<'_>) -> TypefaceResult<Self> {
         let index =
             u32::try_from(args.collection_index).map_err(|_| TypefaceError::InvalidArgument)?;

@@ -13,11 +13,17 @@ use crate::{
 /// brush/image mapping and source ink bounds; neither is inferred from glyph IDs.
 #[derive(Clone, Debug)]
 pub struct NativeParagraphPaint {
+    /// Retained vector brush for the style, when supplied.
     pub brush: Option<Arc<Brush>>,
+    /// Retained image brush for the style, when supplied.
     pub image_brush: Option<Arc<ImageBrush>>,
+    /// Original source ink bounds used for brush mapping.
     pub source_ink_bounds: [f32; 4],
+    /// Requested glyph coverage rendering mode.
     pub rendering_mode: TextRenderingMode,
+    /// Requested replay hinting mode.
     pub hinting_mode: TextHintingMode,
+    /// Explicit coverage-transfer policy for drawing this style.
     pub coverage_transfer: GlyphCoverageTransfer,
 }
 impl NativeParagraphPaint {

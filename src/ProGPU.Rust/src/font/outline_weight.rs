@@ -9,9 +9,13 @@ use crate::native_scene::wire::{
 /// edges inward. Independent sides preserve the original shift of the outline.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OutlineGrowth {
+    /// Growth of the left-facing edges in source outline units.
     pub left: f32,
+    /// Growth of the bottom-facing edges in source outline units.
     pub bottom: f32,
+    /// Growth of the right-facing edges in source outline units.
     pub right: f32,
+    /// Growth of the top-facing edges in source outline units.
     pub top: f32,
 }
 

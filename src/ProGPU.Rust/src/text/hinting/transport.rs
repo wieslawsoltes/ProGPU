@@ -90,8 +90,11 @@ pub enum NativeHintedTransportPolicy {
 /// Automatic uses the original long64 bulk route, including on Windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeHintedTransportPath {
+    /// Bulk copy of the canonical long64 point storage.
     BulkCopy,
+    /// Original architecture-admitted SIMD copy.
     IntrinsicSimd,
+    /// Exact fieldwise reference copy.
     ScalarReference,
 }
 /// Original fixed-width batch copy error domain.

@@ -15,17 +15,24 @@ use std::{
 /// result. No provider error is relabeled as missing native execution support.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum FontSourceError {
+    /// Parsing or font metadata operation failed.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// Source I/O failed.
     #[error("font source IO ({kind:?}): {message}")]
     Io {
+        /// Original I/O error kind.
         kind: std::io::ErrorKind,
+        /// Retained source error message.
         message: Arc<str>,
     },
+    /// Error message issued by the selected provider.
     #[error("font source provider: {0}")]
     Provider(Arc<str>),
+    /// The same lazy source was entered again while loading on the current thread.
     #[error("recursive font source load")]
     RecursiveLoad,
+    /// The source provides no standalone metadata coverage query.
     #[error("this lazy source has no standalone metadata coverage query")]
     MetadataUnavailable,
 }
@@ -41,7 +48,9 @@ impl From<std::io::Error> for FontSourceError {
 /// Coverage performs metadata-only nominal lookup; it must not shape or load
 /// outlines. Browser hosts can implement this over their immutable owned bytes.
 pub trait FontSource: Send + Sync {
+    /// Materialize or return the exact selected immutable font instance.
     fn load(&self) -> Result<ManagedFont, FontSourceError>;
+    /// Look up a nominal glyph index from source metadata, with zero for no mapping.
     fn metadata_glyph(&self, codepoint: u32) -> Result<u16, FontSourceError>;
 }
 /// An already materialized original face, retaining its exact instance identity.
@@ -69,6 +78,7 @@ impl CallbackFontSource {
     ) -> Self {
         Self::new(load, |_| Err(FontSourceError::MetadataUnavailable))
     }
+    /// Retain independent callbacks for full font loading and nominal metadata coverage.
     pub fn new(
         load: impl Fn() -> Result<ManagedFont, FontSourceError> + Send + Sync + 'static,
         metadata_glyph: impl Fn(u32) -> Result<u16, FontSourceError> + Send + Sync + 'static,

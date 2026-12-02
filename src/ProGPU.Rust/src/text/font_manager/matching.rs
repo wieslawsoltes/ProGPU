@@ -1,6 +1,8 @@
 //! Ordered original family/style/language fallback and source-renderability gates.
 use super::*;
 impl FontManager {
+    /// Match a usable glyph using the requested family, style and ordered language hints.
+    /// The optional excluded instance is skipped when choosing fallback.
     pub fn match_character(
         &self,
         family: Option<&str>,
@@ -42,6 +44,7 @@ impl FontManager {
         }
         Ok(value)
     }
+    /// Search for a usable glyph without selecting the original font instance.
     pub fn resolve_platform_fallback(
         &self,
         requested: &ManagedFont,
@@ -253,6 +256,7 @@ impl FontManager {
         }
         Err(TypefaceError::NoDefaultFont.into())
     }
+    /// Obtain the manager's shared empty facade, retaining its selected backing default font.
     pub fn empty_typeface(&self) -> FontManagerResult<Typeface> {
         if let Some(face) = self
             .state
@@ -272,6 +276,7 @@ impl FontManager {
             .get_or_insert(candidate)
             .clone())
     }
+    /// Resolve a named family and expose the requested style on the selected typeface.
     pub fn match_family_name(
         &self,
         family: Option<&str>,
@@ -296,6 +301,7 @@ impl FontManager {
             .intrinsic_system(family, style)?
             .map(|font| Typeface::with_requested_style(font, style)))
     }
+    /// Select a typeface for the requested family or apply the platform's default-face policy.
     pub fn typeface_from_family(
         &self,
         family: Option<&str>,

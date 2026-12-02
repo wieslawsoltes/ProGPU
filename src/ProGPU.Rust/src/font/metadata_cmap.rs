@@ -10,6 +10,7 @@ pub struct MetadataCharacterMap {
     ordered: bool,
 }
 impl MetadataCharacterMap {
+    /// Retain the supplied cmap payload and select its supported subtables.
     pub fn new(data: impl Into<Arc<[u8]>>) -> Result<Self, FontError> {
         let data = data.into();
         if data.len() > i32::MAX as usize {
@@ -58,9 +59,11 @@ impl MetadataCharacterMap {
             ordered,
         })
     }
+    /// Borrow the complete original cmap payload.
     pub fn data(&self) -> &[u8] {
         &self.data
     }
+    /// Resolve a nominal glyph from the selected subtables, returning zero for no mapping.
     pub fn glyph_index(&self, codepoint: u32) -> Result<u16, FontError> {
         for (index, constant) in [(1, false), (2, true)] {
             if self.selected[index].length != 0 {
