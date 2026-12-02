@@ -188,7 +188,8 @@ impl NativeSceneBuilder {
 }
 
 fn finite_primitive(p: &wire::AnalyticPrimitive) -> bool {
-    p.kind <= PRIMITIVE_ROUNDED_RECTANGLE
+    p.kind <= PRIMITIVE_SHADOW
+        && (p.kind != PRIMITIVE_SHADOW || (p.flags == 0 && p.stroke_thickness > 0.0))
         && p.flags
             & !(PRIMITIVE_FLAG_EDGE_ALIASED
                 | PRIMITIVE_FLAG_HAIRLINE

@@ -68,9 +68,13 @@ pub(crate) fn analytic(primitive: &wire::AnalyticPrimitive) -> bool {
     let Some((_, minimum)) = stroke_scales(&primitive.transform) else {
         return false;
     };
-    let padding = 1.5 / minimum;
-    primitive.kind <= PRIMITIVE_ROUNDED_RECTANGLE
+    analytic_primitive(primitive, 1.5 / minimum)
+}
+pub(crate) fn analytic_primitive(primitive: &wire::AnalyticPrimitive, padding: f32) -> bool {
+    primitive.kind <= PRIMITIVE_SHADOW
         && primitive.flags & !PRIMITIVE_FLAG_EDGE_ALIASED == 0
+        && (primitive.kind != PRIMITIVE_SHADOW
+            || (primitive.flags == 0 && primitive.stroke_thickness > 0.0))
         && [
             primitive.x,
             primitive.y,

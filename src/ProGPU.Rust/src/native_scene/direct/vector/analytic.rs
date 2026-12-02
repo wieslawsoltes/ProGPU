@@ -1,5 +1,5 @@
 use super::*;
-use crate::geometry::Affine;
+use crate::{geometry::Affine, native_scene::engine_resources::vector::analytic_vertices};
 fn color(c: wire::Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
@@ -89,69 +89,8 @@ pub(super) fn analytic(
         let t = p.transform;
         let transform = Affine([t.m11, t.m12, t.m21, t.m22, t.m31, t.m32]);
         let padding = 1.5 / transform.scales()?[1];
-        if p.kind > PRIMITIVE_ROUNDED_RECTANGLE
-            || p.flags & !PRIMITIVE_FLAG_EDGE_ALIASED != 0
-            || ![p.x, p.y, p.width, p.height]
-                .into_iter()
-                .chain(color(p.color))
-                .all(f32::is_finite)
-            || p.width < 0.0
-            || p.height < 0.0
-            || !p.corner_radius.is_finite()
-            || !p.stroke_thickness.is_finite()
-            || p.stroke_thickness < 0.0
-            || !padding.is_finite()
-            || padding <= 0.0
-        {
-            return Err(Error::InvalidInput);
-        }
-        let min = |a: f32, b: f32| if b < a { b } else { a };
-        let radius = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE {
-            min(p.corner_radius.abs(), min(p.width, p.height) * 0.5)
-        } else {
-            0.0
-        };
-        let padding = if p.kind == PRIMITIVE_RECTANGLE
-            && p.stroke_thickness == 0.0
-            && p.flags & PRIMITIVE_FLAG_EDGE_ALIASED != 0
-        {
-            0.0
-        } else {
-            padding + p.stroke_thickness * 0.5
-        };
-        let half_width = p.width * 0.5;
-        let half_height = p.height * 0.5;
-        let left = p.x - padding;
-        let top = p.y - padding;
-        let right = p.x + p.width + padding;
-        let bottom = p.y + p.height + padding;
-        let local_left = -half_width - padding;
-        let local_top = -half_height - padding;
-        let local_right = half_width + padding;
-        let local_bottom = half_height + padding;
-        let make = |position, uv| VectorVertex {
-            corner_radius: radius,
-            stroke_thickness: p.stroke_thickness,
-            shape_type: p.kind as f32
-                + if p.flags & PRIMITIVE_FLAG_EDGE_ALIASED != 0 {
-                    1000.0
-                } else {
-                    0.0
-                },
-            ..vertex(
-                transform.transform_point(position),
-                uv,
-                [p.width, p.height],
-                color(p.color),
-            )
-        };
         let base = vertices.len() as u32;
-        vertices.extend_from_slice(&[
-            make([left, top], [local_left, local_top]),
-            make([right, top], [local_right, local_top]),
-            make([right, bottom], [local_right, local_bottom]),
-            make([left, bottom], [local_left, local_bottom]),
-        ]);
+        vertices.extend_from_slice(&analytic_vertices(p, padding, 0.0)?);
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     alpha(&mut vertices, opacity, execution);

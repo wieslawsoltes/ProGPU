@@ -217,30 +217,19 @@ pub(super) fn compile_command(
                 } else {
                     apply_analytic_state(&mut p, state);
                 }
-                if !values::analytic(&p) {
+                if !values::analytic(&p)
+                    || (p.kind == PRIMITIVE_SHADOW
+                        && b.is_some_and(|(_, brush)| brush.kind != SCENE_BRUSH_SOLID))
+                {
                     return Err(Error::InvalidInput);
                 }
                 add(&mut total, (4, 6))?;
                 if let Some(out) = output.as_deref_mut() {
-                    let primitive = AnalyticPrimitive {
-                        shape: match p.kind {
-                            PRIMITIVE_RECTANGLE => Shape::Rectangle,
-                            PRIMITIVE_ELLIPSE => Shape::Ellipse,
-                            _ => Shape::RoundedRectangle,
-                        },
-                        bounds: [p.x, p.y, p.width, p.height],
-                        color: color(p.color),
-                        transform: affine(p.transform),
-                        corner_radius: p.corner_radius,
-                        stroke_thickness: p.stroke_thickness,
-                        aliased: p.flags & PRIMITIVE_FLAG_EDGE_ALIASED != 0,
-                    };
-                    let mut vertices =
-                        primitive.vertices(padding / primitive.transform.scales()?[1])?;
-                    for v in &mut vertices {
-                        v.brush_index = b.map_or(0, |v| v.0) as f32;
-                    }
-                    out.quad(vertices)?;
+                    out.quad(analytic_vertices(
+                        &p,
+                        padding / affine(p.transform).scales()?[1],
+                        b.map_or(0, |v| v.0) as f32,
+                    )?)?;
                 }
             }
         }

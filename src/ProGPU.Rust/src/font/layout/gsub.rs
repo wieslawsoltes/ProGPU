@@ -10,7 +10,15 @@ use crate::text::{
 };
 use std::ops::Range;
 mod context;
-type Applied = Result<bool, FontError>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    NoMatch,
+    Applied,
+    /// The first contextual rule matched without applying a substitution.
+    Matched,
+}
+type Applied = Result<Outcome, FontError>;
 
 /// Explicit original native GSUB execution policy. This does not select scripts,
 /// features, font policies or managed shaping defaults.
@@ -119,7 +127,8 @@ impl LayoutTable<'_> {
             }
             let before = executor.count();
             let syllable = executor.syllable(position);
-            executor.state.applied = executor.lookup(lookup_index, position, syllable, 0)?;
+            executor.state.applied =
+                executor.lookup(lookup_index, position, syllable, 0)? == Outcome::Applied;
             if executor.state.applied {
                 executor.publish_context(before);
             }
@@ -160,18 +169,26 @@ impl LayoutTable<'_> {
                 if !executor.may_start(lookup, i, position) {
                     continue;
                 }
-                if executor.subtable(lookup.lookup_type(), lookup.subtable_offset(i)?, frame)? {
-                    executor.state.applied = true;
-                    let end = executor.adjusted_end(before);
-                    if executor.count() > before {
-                        iteration += executor.count() - before;
+                match executor.subtable(lookup.lookup_type(), lookup.subtable_offset(i)?, frame)? {
+                    Outcome::NoMatch => continue,
+                    Outcome::Matched => {
+                        if !reverse && executor.context_end > iteration {
+                            iteration = executor.context_end.min(executor.count());
+                        }
                     }
-                    if !reverse && end > iteration {
-                        iteration = end;
+                    Outcome::Applied => {
+                        executor.state.applied = true;
+                        let end = executor.adjusted_end(before);
+                        if executor.count() > before {
+                            iteration += executor.count() - before;
+                        }
+                        if !reverse && end > iteration {
+                            iteration = end;
+                        }
+                        executor.publish_context(before);
                     }
-                    executor.publish_context(before);
-                    break;
                 }
+                break;
             }
         }
         Ok(())
@@ -422,7 +439,7 @@ impl Executor<'_, '_, '_> {
             self.storage[p + i] = glyph;
         }
         self.state.glyph_count = next as u32;
-        Ok(true)
+        Ok(Outcome::Applied)
     }
     fn ligature(&mut self, offset: usize, frame: Frame) -> Applied {
         self.check(offset, 4)?;
@@ -438,7 +455,7 @@ impl Executor<'_, '_, '_> {
                 || self.storage[candidate].glyph_id
                     != u32::from(self.word(offset + 4 + (component - 1) * 2))
             {
-                return Ok(false);
+                return Ok(Outcome::NoMatch);
             }
         }
         let mut start = p;
@@ -485,7 +502,7 @@ impl Executor<'_, '_, '_> {
             }
         }
         self.state.glyph_count = write as u32;
-        Ok(true)
+        Ok(Outcome::Applied)
     }
     fn strict_coverage(&self, parent: usize) -> Result<Coverage<'_>, FontError> {
         Coverage::parse(
@@ -505,7 +522,7 @@ impl Executor<'_, '_, '_> {
     }
     fn lookup(&mut self, index: u16, position: usize, syllable: u8, depth: u32) -> Applied {
         if depth >= 64 || position >= self.count() {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         }
         let lookup = self
             .table
@@ -513,17 +530,18 @@ impl Executor<'_, '_, '_> {
             .map_err(|_| FontError::InvalidFace)?;
         let frame = Frame::new(lookup, position, syllable, depth);
         if !self.eligible(position, frame) {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         }
         for i in 0..lookup.subtable_count() {
             if depth == 0 && !self.may_start(lookup, i, position) {
                 continue;
             }
-            if self.subtable(lookup.lookup_type(), lookup.subtable_offset(i)?, frame)? {
-                return Ok(true);
+            let result = self.subtable(lookup.lookup_type(), lookup.subtable_offset(i)?, frame)?;
+            if result != Outcome::NoMatch {
+                return Ok(result);
             }
         }
-        Ok(false)
+        Ok(Outcome::NoMatch)
     }
     fn subtable(&mut self, mut kind: u16, mut s: usize, frame: Frame) -> Applied {
         if kind == 7 {
@@ -553,19 +571,19 @@ impl Executor<'_, '_, '_> {
             .strict_coverage(s)?
             .find(self.storage[p].glyph_id as u16)
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         if kind == 1 && format == 1 {
             let id = (self.storage[p].glyph_id as u16).wrapping_add(self.word(s + 4));
             self.replace(p, id);
-            return Ok(true);
+            return Ok(Outcome::Applied);
         }
         if kind == 1 && format == 2 {
             let count = self.word(s + 4);
             require(index < count)?;
             self.check(s + 6, usize::from(count) * 2)?;
             self.replace(p, self.word(s + 6 + usize::from(index) * 2));
-            return Ok(true);
+            return Ok(Outcome::Applied);
         }
         require((2..=4).contains(&kind) && format == 1)?;
         let count = self.word(s + 4);
@@ -580,7 +598,7 @@ impl Executor<'_, '_, '_> {
         self.check(set + 2, count * 2)?;
         if kind == 3 {
             if count == 0 || self.options.alternate_value == 0 {
-                return Ok(false);
+                return Ok(Outcome::NoMatch);
             }
             let mut selected = (self.options.alternate_value.min(count as u32) - 1) as usize;
             if frame.depth == 0
@@ -593,14 +611,14 @@ impl Executor<'_, '_, '_> {
                 selected = *random as usize % count;
             }
             self.replace(p, self.word(set + 2 + selected * 2));
-            return Ok(true);
+            return Ok(Outcome::Applied);
         }
         for i in 0..count {
             let ligature = relative(set, u32::from(self.word(set + 2 + i * 2)))?;
-            if self.ligature(ligature, frame)? {
-                return Ok(true);
+            if self.ligature(ligature, frame)? == Outcome::Applied {
+                return Ok(Outcome::Applied);
             }
         }
-        Ok(false)
+        Ok(Outcome::NoMatch)
     }
 }

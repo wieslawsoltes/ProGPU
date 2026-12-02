@@ -520,6 +520,9 @@ impl Capture<'_> {
         if kind == SCENE_COMMAND_DRAW_ANALYTIC {
             for i in 0..resource.payload.len() / wire::AnalyticPrimitive::WIRE_SIZE {
                 let s: wire::AnalyticPrimitive = record(&resource.payload, i)?;
+                if s.kind == PRIMITIVE_SHADOW {
+                    continue;
+                }
                 if s.flags & !PRIMITIVE_FLAG_EDGE_ALIASED != 0 || s.width <= 0.0 || s.height <= 0.0
                 {
                     return Err(B::UnsupportedHitTest);

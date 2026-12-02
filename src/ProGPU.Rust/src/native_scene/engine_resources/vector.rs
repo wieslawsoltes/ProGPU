@@ -1,6 +1,6 @@
 //! Native vector page producers, preserving original source payload encodings.
 use super::*;
-use crate::geometry::{Affine, AnalyticPrimitive, Shape};
+use crate::geometry::Affine;
 use crate::native_scene::{
     draw::NativeAnalyticDraw, engine_materials::NativeBrushPage, execution::*, semantic::values,
 };
@@ -16,6 +16,60 @@ mod points;
 mod spline;
 mod stroke;
 pub use page::{NativeVectorDrawRange, NativeVectorPage, NativeVectorPageMetrics};
+
+/// Shared native quad writer. The source wire kind and shader kind differ for
+/// shadows, whose thickness field carries the local Gaussian deviation.
+pub(crate) fn analytic_vertices(
+    primitive: &wire::AnalyticPrimitive,
+    local_padding: f32,
+    brush_index: f32,
+) -> Result<[VectorVertex; 4], Error> {
+    if !values::analytic_primitive(primitive, local_padding) {
+        return Err(Error::InvalidInput);
+    }
+    let p = primitive;
+    let shadow = p.kind == PRIMITIVE_SHADOW;
+    let radius = if shadow || p.kind == PRIMITIVE_ROUNDED_RECTANGLE {
+        ordered_min(p.corner_radius.abs(), ordered_min(p.width, p.height) * 0.5)
+    } else {
+        0.0
+    };
+    let stroke_padding = p.stroke_thickness * if shadow { 3.0 } else { 0.5 };
+    let aliased = p.flags & PRIMITIVE_FLAG_EDGE_ALIASED != 0;
+    let padding = if p.kind == PRIMITIVE_RECTANGLE && p.stroke_thickness == 0.0 && aliased {
+        0.0
+    } else {
+        local_padding + stroke_padding
+    };
+    let shape_type = if shadow { 28.0 } else { p.kind as f32 } + if aliased { 1000.0 } else { 0.0 };
+    let half_width = p.width * 0.5;
+    let half_height = p.height * 0.5;
+    let left = p.x - padding;
+    let top = p.y - padding;
+    let right = p.x + p.width + padding;
+    let bottom = p.y + p.height + padding;
+    let local_left = -half_width - padding;
+    let local_top = -half_height - padding;
+    let local_right = half_width + padding;
+    let local_bottom = half_height + padding;
+    let transform = affine(p.transform);
+    let make = |position, texture_coordinate| VectorVertex {
+        position: transform.transform_point(position),
+        color: color(p.color),
+        texture_coordinate,
+        brush_index,
+        shape_size: [p.width, p.height],
+        corner_radius: radius,
+        stroke_thickness: p.stroke_thickness,
+        shape_type,
+    };
+    Ok([
+        make([left, top], [local_left, local_top]),
+        make([right, top], [local_right, local_top]),
+        make([right, bottom], [local_right, local_bottom]),
+        make([left, bottom], [local_left, local_bottom]),
+    ])
+}
 
 /// Original count-only command route; no output vertex or index page is emitted.
 pub(crate) fn preflight_command(

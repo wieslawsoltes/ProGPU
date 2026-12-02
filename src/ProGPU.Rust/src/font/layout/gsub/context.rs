@@ -111,14 +111,18 @@ impl Executor<'_, '_, '_> {
                     break;
                 }
             }
-            // Original source reports no match here even after previous records
-            // changed the buffer. Do not replace this with `changed`.
+            // Earlier substitutions may remove a later record's target.
             if target >= self.count() {
-                return Ok(false);
+                continue;
             }
-            changed |= self.lookup(lookup, target, frame.syllable, frame.depth + 1)?;
+            changed |=
+                self.lookup(lookup, target, frame.syllable, frame.depth + 1)? == Outcome::Applied;
         }
-        Ok(changed)
+        Ok(if changed {
+            Outcome::Applied
+        } else {
+            Outcome::Matched
+        })
     }
     pub(super) fn context_coverages(&mut self, s: usize, chain: bool, frame: Frame) -> Applied {
         let p = frame.position;
@@ -147,16 +151,16 @@ impl Executor<'_, '_, '_> {
         };
         let input_count = input.len() / 2;
         let Some(start) = self.match_sequence(frame, p, back, matcher, Direction::Back)? else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         let Some(input_end) =
             self.match_sequence(frame, p, input, matcher, Direction::IncludeFirst)?
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         let Some(end) = self.match_sequence(frame, input_end, look, matcher, Direction::Forward)?
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         self.dependency(start, end);
         self.record_end(input_end + 1);
@@ -181,7 +185,7 @@ impl Executor<'_, '_, '_> {
             .strict_coverage(s)?
             .find(self.storage[frame.position].glyph_id as u16)
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         let mut back_matcher = Matcher::Glyph;
         let mut input_matcher = Matcher::Glyph;
@@ -216,11 +220,11 @@ impl Executor<'_, '_, '_> {
         let offsets = s + header;
         self.check(offsets, count * 2)?;
         if set_index >= count {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         }
         let rel = self.word(offsets + set_index * 2);
         if rel == 0 {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         }
         let set = relative(s, u32::from(rel))?;
         self.check(set, 2)?;
@@ -273,7 +277,7 @@ impl Executor<'_, '_, '_> {
             self.record_end(input_end + 1);
             return self.records(records, record_count, input_count, frame);
         }
-        Ok(false)
+        Ok(Outcome::NoMatch)
     }
     pub(super) fn reverse(&mut self, s: usize, frame: Frame) -> Applied {
         self.check(s, 6)?;
@@ -282,7 +286,7 @@ impl Executor<'_, '_, '_> {
             .strict_coverage(s)?
             .find(self.storage[frame.position].glyph_id as u16)
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         let mut cursor = s + 4;
         let back = self.array(&mut cursor, false)?;
@@ -296,15 +300,15 @@ impl Executor<'_, '_, '_> {
         let Some(start) =
             self.match_sequence(frame, frame.position, back, matcher, Direction::Back)?
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         let Some(end) =
             self.match_sequence(frame, frame.position, look, matcher, Direction::Forward)?
         else {
-            return Ok(false);
+            return Ok(Outcome::NoMatch);
         };
         self.replace(frame.position, self.word(cursor + usize::from(index) * 2));
         self.dependency(start, end);
-        Ok(true)
+        Ok(Outcome::Applied)
     }
 }
