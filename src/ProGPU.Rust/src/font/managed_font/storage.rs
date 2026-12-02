@@ -18,9 +18,11 @@ impl ManagedFont {
             face_index,
         )?)
     }
+    /// Select a collection face from a static embedded font container.
     pub fn from_embedded(data: &'static [u8], face_index: u32) -> Result<Self, FontError> {
         Self::from_storage(FontData::embedded(data), face_index)
     }
+    /// Select a face from the admitted byte slice of an existing storage owner.
     pub fn from_embedded_slice(
         data: FontData,
         offset: i32,
@@ -32,6 +34,7 @@ impl ManagedFont {
             face_index,
         )?)
     }
+    /// Select a face from the exact named font resource.
     pub fn from_resource(
         provider: &impl crate::font::FontResourceProvider,
         name: &str,
@@ -42,6 +45,7 @@ impl ManagedFont {
             face_index,
         )?)
     }
+    /// Select a face from the specified range of one named resource.
     pub fn from_resource_slice(
         provider: &impl crate::font::FontResourceProvider,
         name: &str,
@@ -60,6 +64,7 @@ impl ManagedFont {
             .ok_or_else(|| FontStorageError::MissingResource(name.into()))?;
         Self::from_embedded_slice(data, offset, length, face_index)
     }
+    /// Read the exact stream slice into an independent owner and select its face.
     pub fn from_reader_slice(
         reader: &mut (impl Read + Seek),
         offset: i32,
@@ -71,6 +76,7 @@ impl ManagedFont {
             face_index,
         )?)
     }
+    /// Load the original file under an explicit storage policy and select its face.
     pub fn from_file(
         path: impl AsRef<Path>,
         face_index: u32,
@@ -81,9 +87,11 @@ impl ManagedFont {
             face_index,
         )?)
     }
+    /// Report the actual retained storage kind of the root face.
     pub fn storage_kind(&self) -> FontStorageKind {
         self.source().storage().kind()
     }
+    /// Whether this font retains embedded bytes or a caller-owned source lease.
     pub fn uses_external_storage(&self) -> bool {
         self.storage_kind() != FontStorageKind::Owned
     }
@@ -91,24 +99,30 @@ impl ManagedFont {
     pub fn uses_mapped_file_storage(&self) -> bool {
         false
     }
+    /// Original glyph selected for the resident bitmap generation, when present.
     pub fn resident_glyph_index(&self) -> Option<u16> {
         self.root.resident.as_ref().map(|value| value.glyph)
     }
+    /// Original collection face index of the resident font's source.
     pub fn resident_source_face_index(&self) -> Option<u32> {
         self.root
             .resident
             .as_ref()
             .map(|value| value.source_face_index)
     }
+    /// Original extraction accounting for the retained resident generation.
     pub fn resident_metrics(&self) -> Option<ResidentFontMetrics> {
         self.root.resident.as_ref().map(|value| value.metrics)
     }
+    /// Number of original bitmap bytes currently retained by the resident cache.
     pub fn glyph_resident_bitmap_cache_bytes(&self) -> u64 {
         self.root
             .resident
             .as_ref()
             .map_or(0, |value| value.source.cached_bytes())
     }
+    /// Prefer the original one-glyph resident file, retaining the source for
+    /// later strike reads. Unavailable resident extraction loads the full face.
     pub fn load_glyph_resident_file(
         path: impl AsRef<Path>,
         face_index: u32,

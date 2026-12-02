@@ -1,21 +1,35 @@
 //! Original all-or-nothing ordered anchor sizing and collision placement batches.
 use super::*;
+/// One source anchor width request with its optional measured child width.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeDocumentAnchorWidthRequest {
+    /// Available outer width in DIPs.
     pub available_width: f32,
+    /// Combined left and right insets in DIPs.
     pub horizontal_insets: f32,
+    /// Requested width interpreted according to the selected mode.
     pub specified_width: f32,
+    /// Caller-provided child width when a measurement exists.
     pub measured_width: f32,
+    /// Width policy used by the anchor.
     pub mode: NativeAnchorWidthMode,
+    /// Whether the measured child width is available to the policy.
     pub has_measurement: bool,
 }
+/// One ordered anchor placement request against the accumulated exclusions.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeDocumentAnchorRequest {
+    /// Reference rectangle within which the anchor is initially aligned.
     pub reference: NativeExclusionRectangle,
+    /// Resolved anchor width in DIPs.
     pub width: f32,
+    /// Resolved anchor height in DIPs.
     pub height: f32,
+    /// Horizontal position within the selected free interval.
     pub alignment: NativeAnchorAlignment,
+    /// Whether placement may advance below intersecting exclusions.
     pub allow_delay: bool,
+    /// Bound on the number of placement attempts.
     pub maximum_attempts: u32,
 }
 /// Original two-pass allocation-free sizing. No later bad request can publish

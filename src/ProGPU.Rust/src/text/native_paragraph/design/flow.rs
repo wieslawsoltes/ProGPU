@@ -5,21 +5,33 @@ const LIMIT: usize = 1 << 20;
 /// Original source event between scalar positions, independent of inline objects.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeFloatingSourceItem {
+    /// Original source scalar boundary, including the paragraph end.
     pub scalar_index: u32,
+    /// Logical width of the float.
     pub width: f32,
+    /// Logical height of the float.
     pub height: f32,
+    /// Original horizontal placement alignment.
     pub alignment: NativeAnchorAlignment,
 }
+/// Original floating events and empty-row metrics for the flow writer.
 #[derive(Clone, Debug, Default)]
 pub struct NativeFloatingSourceFlow {
+    /// Original text metrics used for an empty row.
     pub empty_metrics: NativeTextItemMetrics,
+    /// Original float events ordered by source scalar boundary.
     pub items: Vec<NativeFloatingSourceItem>,
 }
+/// Caller-selected exclusion and floating geometry for paragraph placement.
 #[derive(Clone, Debug)]
 pub struct NativeParagraphFlow {
+    /// Original logical top from which row prefixes are measured.
     pub origin_y: f64,
+    /// Maximum admitted number of band attempts for this flow.
     pub maximum_attempts: u32,
+    /// Original fixed obstacle rectangles in logical units.
     pub exclusions: Vec<NativeExclusionRectangle>,
+    /// Original ordered floating items when floating flow is requested.
     pub floating: Option<NativeFloatingSourceFlow>,
 }
 impl Default for NativeParagraphFlow {
@@ -372,6 +384,7 @@ impl NativeFragmentParagraph {
             intrinsic,
         }))
     }
+    /// Fit new flow geometry using the same actual source shaping generation.
     pub fn reflow(
         &self,
         options: NativeDesignOptions,
@@ -379,6 +392,7 @@ impl NativeFragmentParagraph {
     ) -> Result<Arc<Self>, NativeParagraphError> {
         Self::from_source(self.source.clone(), options, flow)
     }
+    /// Borrow the complete original design source retained by this placement.
     pub fn source(&self) -> &Arc<NativeDesignSource> {
         &self.source
     }
@@ -393,42 +407,55 @@ impl NativeFragmentParagraph {
     ) -> Result<Arc<NativeFragmentInteraction>, NativeParagraphError> {
         NativeFragmentInteraction::new(self.clone(), cluster_ends, bidi_levels, coordinates)
     }
+    /// Original options used to produce this immutable placement.
     pub fn options(&self) -> NativeDesignOptions {
         self.options
     }
+    /// Borrow the original frozen exclusion and floating inputs.
     pub fn flow(&self) -> &NativeParagraphFlow {
         &self.flow
     }
+    /// Borrow the original float events mapped to logical glyph boundaries.
     pub fn floating_items(&self) -> &[NativeFloatingItem] {
         &self.float_items
     }
+    /// Borrow the positioned glyph inventory in original fragment order.
     pub fn glyphs(&self) -> &[NativeParagraphPositionedRecord] {
         &self.glyphs
     }
+    /// Borrow the actual glyph or nonfont owner in positioned order.
     pub fn owners(&self) -> &[NativeDesignOccurrence] {
         &self.owners
     }
+    /// Borrow one original positioned line record per fragment.
     pub fn lines(&self) -> &[NativePositionedTextLine] {
         &self.lines
     }
+    /// Borrow original receiving frames in positioned fragment order.
     pub fn placements(&self) -> &[NativeFragmentPlacement] {
         &self.placements
     }
+    /// Borrow resolved original float placements in event order.
     pub fn floating_placements(&self) -> &[NativeFloatingPlacement] {
         &self.floats
     }
+    /// Original positioned text and continuation accounting.
     pub fn result(&self) -> NativeExclusionFlowResult {
         self.result
     }
+    /// Combined flow accounting when floating placement was requested.
     pub fn floating_result(&self) -> Option<NativeFloatingFlowResult> {
         self.floating_result
     }
+    /// Aggregate layout metrics for this placement.
     pub fn metrics(&self) -> NativeTextLayoutMetrics {
         self.metrics
     }
+    /// Intrinsic widths when requested and admitted by the flow.
     pub fn intrinsic_widths(&self) -> Option<NativeTextIntrinsicWidths> {
         self.intrinsic
     }
+    /// Copy the complete original outputs after validating all capacities.
     pub fn copy_into(
         &self,
         glyphs: &mut [NativeParagraphPositionedRecord],

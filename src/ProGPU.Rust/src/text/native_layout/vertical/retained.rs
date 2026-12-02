@@ -141,42 +141,55 @@ impl NativeVerticalText {
     pub fn reflow(&self, options: NativeTextLayoutOptions) -> Result<Arc<Self>, FontError> {
         Self::place(self.source.clone(), options)
     }
+    /// Retained shaped run and its exact selected font generation.
     pub fn run(&self) -> &Arc<NativeRun> {
         &self.source.run
     }
+    /// Break inventory for every original glyph occurrence, including clipped columns.
     pub fn breaks_after(&self) -> &[LineBreakKind] {
         &self.source.breaks
     }
+    /// Exclusive source cluster bounds for every original glyph occurrence.
     pub fn cluster_ends(&self) -> &[i32] {
         &self.source.cluster_ends
     }
+    /// Original resolved bidirectional level of each glyph occurrence.
     pub fn bidi_levels(&self) -> &[i8] {
         &self.source.levels
     }
+    /// Frozen options used to produce the retained columns and interaction records.
     pub fn options(&self) -> NativeTextLayoutOptions {
         self.options
     }
+    /// Visible glyph occurrences in column order with projected positions and advances.
     pub fn glyphs(&self) -> &[NativePositionedTextGlyph] {
         &self.glyphs
     }
+    /// Placed columns and their ranges in the positioned glyph output.
     pub fn columns(&self) -> &[NativePositionedTextColumn] {
         &self.columns
     }
+    /// Measured advance boxes for the clusters in the placed columns.
     pub fn cluster_boxes(&self) -> &[NativeVerticalClusterBox] {
         &self.boxes
     }
+    /// Distinct caret stops in visual traversal order.
     pub fn caret_stops(&self) -> &[NativeVerticalCaretStop] {
         &self.carets
     }
+    /// Aggregate layout metrics for this positioned generation.
     pub fn metrics(&self) -> NativeTextLayoutMetrics {
         self.metrics
     }
+    /// Resolve a point in layout coordinates to a cluster boundary and affinity.
     pub fn hit_test(&self, position: [f32; 2]) -> Result<NativeVerticalHit, FontError> {
         native_hit_test_vertical_text(&self.boxes, position)
     }
+    /// Resolve a source position and preferred affinity to the nearest retained caret.
     pub fn caret(&self, input: i32, trailing: bool) -> Result<NativeVerticalCaretStop, FontError> {
         native_vertical_caret(&self.carets, input, trailing)
     }
+    /// Move one stop in the signed visual direction, staying within the retained stops.
     pub fn move_caret(
         &self,
         input: i32,
@@ -185,6 +198,7 @@ impl NativeVerticalText {
     ) -> Result<NativeVerticalCaretStop, FontError> {
         native_move_vertical_caret(&self.carets, input, trailing, direction)
     }
+    /// Write measured selection boxes for the half-open source range.
     pub fn selection_into(
         &self,
         start: i32,

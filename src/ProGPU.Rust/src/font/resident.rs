@@ -9,10 +9,13 @@ pub(crate) use source::GlyphBitmapSource;
 /// CPU container production policy, independent from GPU glyph rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResidentFontExecution {
+    /// Original independent byte and checksum lanes use available CPU SIMD.
     CpuSimd,
+    /// Original scalar extraction and checksum path.
     ScalarReference,
 }
 impl ResidentFontExecution {
+    /// Resolve the requested route using this target's actual CPU features.
     pub fn from_preference(preference: ExecutionPreference) -> Result<Self, FontStorageError> {
         let available = cfg!(any(
             target_feature = "sse2",
@@ -34,11 +37,17 @@ impl ResidentFontExecution {
 /// Actual authored extraction work; this does not claim performance qualification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResidentFontMetrics {
+    /// Selected execution route.
     pub execution: ResidentFontExecution,
+    /// Actual bytes read from the original stream.
     pub source_bytes_read: u64,
+    /// Number of original source directory tables inspected.
     pub source_tables: u32,
+    /// Number of original bitmap strikes inspected.
     pub source_strikes: u32,
+    /// Total produced byte count.
     pub output_bytes: u64,
+    /// Number of output bytes visited by checksum work.
     pub checksum_bytes: u64,
 }
 impl ResidentFontMetrics {
@@ -57,16 +66,25 @@ impl ResidentFontMetrics {
 /// the first sbix payload is replaced by its selected-glyph strike records.
 #[derive(Clone, Debug)]
 pub struct GlyphResidentFontData {
+    /// Complete independent standalone font bytes.
     pub data: FontData,
+    /// Zero-based index of the selected face in the original container.
     pub source_face_index: u32,
+    /// Original glyph whose strike records were retained.
     pub glyph_index: u16,
+    /// Complete original glyph inventory size.
     pub glyph_count: u16,
+    /// Actual extraction accounting for this font generation.
     pub metrics: ResidentFontMetrics,
 }
+/// Complete rewritten SBIX table retaining the original strike and glyph slots.
 #[derive(Clone, Debug)]
 pub struct GlyphResidentSbix {
+    /// Owned bytes for the rewritten SBIX table.
     pub data: FontData,
+    /// Complete original glyph inventory size.
     pub glyph_count: u16,
+    /// Actual extraction accounting for this table generation.
     pub metrics: ResidentFontMetrics,
 }
 /// Original TryCreateGlyphResidentFont nullable admission over a caller-owned

@@ -15,14 +15,20 @@ pub(super) enum Policy {
 const fn tag(value: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*value)
 }
+/// Caller output capacities for one complete selected SFNT subset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSfntSubsetRequirements {
+    /// Required byte count of the standalone font.
     pub font_bytes: usize,
+    /// Number of remap records. The glyph-ID-preserving route uses zero.
     pub glyph_map_count: usize,
 }
+/// Correspondence between an original glyph and its compact subset identifier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSfntGlyphRemap {
+    /// Original glyph identifier within the selected face.
     pub source_glyph_id: u16,
+    /// New glyph identifier in the compact font.
     pub subset_glyph_id: u16,
 }
 /// Complete immutable output, including the original ascending compact map.
@@ -33,12 +39,15 @@ pub struct NativeSfntSubset {
     glyph_map: Vec<NativeSfntGlyphRemap>,
 }
 impl NativeSfntSubset {
+    /// Borrow the complete prepared standalone font.
     pub fn font_bytes(&self) -> &[u8] {
         &self.font
     }
+    /// Borrow the compact remap in ascending original glyph order.
     pub fn glyph_map(&self) -> &[NativeSfntGlyphRemap] {
         &self.glyph_map
     }
+    /// Return the capacities needed to copy both complete outputs.
     pub fn requirements(&self) -> NativeSfntSubsetRequirements {
         NativeSfntSubsetRequirements {
             font_bytes: self.font.len(),
@@ -58,6 +67,7 @@ impl NativeSfntSubset {
         glyph_map[..self.glyph_map.len()].copy_from_slice(&self.glyph_map);
         Ok(self.requirements())
     }
+    /// Transfer the two owned output allocations to the caller.
     pub fn into_parts(self) -> (Vec<u8>, Vec<NativeSfntGlyphRemap>) {
         (self.font, self.glyph_map)
     }
@@ -103,6 +113,7 @@ pub(super) fn managed_subset(
         })
     }
 }
+/// Prepare the original glyph-ID-preserving candidate and report its byte count.
 pub fn native_glyph_id_preserving_subset_requirements(
     data: &[u8],
     directory_offset: usize,
@@ -110,6 +121,7 @@ pub fn native_glyph_id_preserving_subset_requirements(
 ) -> Result<NativeSfntSubsetRequirements> {
     Ok(native_glyph_id_preserving_subset(data, directory_offset, glyphs)?.requirements())
 }
+/// Prepare and atomically copy a glyph-ID-preserving subset into caller storage.
 pub fn native_glyph_id_preserving_subset_into(
     data: &[u8],
     directory_offset: usize,
@@ -118,6 +130,7 @@ pub fn native_glyph_id_preserving_subset_into(
 ) -> Result<NativeSfntSubsetRequirements> {
     native_glyph_id_preserving_subset(data, directory_offset, glyphs)?.write_into(output, &mut [])
 }
+/// Prepare a compact candidate and report both its byte and remap capacities.
 pub fn native_compact_sfnt_subset_requirements(
     data: &[u8],
     directory_offset: usize,
@@ -125,6 +138,7 @@ pub fn native_compact_sfnt_subset_requirements(
 ) -> Result<NativeSfntSubsetRequirements> {
     Ok(native_compact_sfnt_subset(data, directory_offset, glyphs)?.requirements())
 }
+/// Prepare and atomically copy the compact font and its complete ordered remap.
 pub fn native_compact_sfnt_subset_into(
     data: &[u8],
     directory_offset: usize,
@@ -139,6 +153,7 @@ impl SfntFace {
     pub fn native_glyph_id_preserving_subset(&self, glyphs: &[u16]) -> Result<NativeSfntSubset> {
         native_glyph_id_preserving_subset(self.data(), self.face_offset() as usize, glyphs)
     }
+    /// Compact this actual selected face from its original container.
     pub fn native_compact_subset(&self, glyphs: &[u16]) -> Result<NativeSfntSubset> {
         native_compact_sfnt_subset(self.data(), self.face_offset() as usize, glyphs)
     }

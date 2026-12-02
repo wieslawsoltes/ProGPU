@@ -8,27 +8,44 @@ mod retained;
 pub use interaction::*;
 pub use projection::{NativeProjectedGlyph, native_project_open_type_into};
 pub use retained::NativeVerticalText;
+/// One positioned column and its contiguous slice of the source glyph stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativePositionedTextColumn {
+    /// First glyph occurrence in the positioned output.
     pub glyph_start: u32,
+    /// Number of glyph occurrences placed in this column.
     pub glyph_count: u32,
+    /// Source cluster of the first glyph.
     pub input_start: i32,
+    /// Exclusive source boundary derived from the next cluster or end of input.
     pub input_end: i32,
+    /// Absolute sum of the vertical advances in layout units.
     pub height: f32,
+    /// Left edge after horizontal alignment.
     pub x: f32,
+    /// Horizontal column extent in layout units.
     pub width: f32,
+    /// Whether the column limit left subsequent input unplaced.
     pub clipped: bool,
 }
+/// Output capacities after mandatory breaks and the requested column limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeVerticalRequirements {
+    /// Number of glyph occurrences written to the output prefix.
     pub glyph_capacity: usize,
+    /// Number of column records written to the output prefix.
     pub column_capacity: usize,
 }
+/// Projected advance and placement offset in the native Y-down layout frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeVerticalMetrics {
+    /// Horizontal pen advance in layout units.
     pub advance_x: f32,
+    /// Vertical pen advance in layout units.
     pub advance_y: f32,
+    /// Horizontal placement relative to the column baseline.
     pub offset_x: f32,
+    /// Vertical placement relative to the pen origin.
     pub offset_y: f32,
 }
 fn vertical(d: GposDirection) -> bool {

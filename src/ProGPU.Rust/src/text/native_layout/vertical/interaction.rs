@@ -1,43 +1,72 @@
 //! Original vertical advance-box, caret, hit and selection algorithms. No outline
 //! ink, horizontal bidi heuristics or invented empty-column carets are used.
 use super::*;
+/// Axis-aligned rectangle in the Y-down vertical layout frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeVerticalRectangle {
+    /// Left coordinate in layout units.
     pub x: f32,
+    /// Top coordinate in layout units.
     pub y: f32,
+    /// Horizontal extent.
     pub width: f32,
+    /// Vertical extent.
     pub height: f32,
 }
+/// Measured advance box with its original source cluster and column identity.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeVerticalClusterBox {
+    /// Inclusive source cluster boundary.
     pub input_start: i32,
+    /// Exclusive source cluster boundary.
     pub input_end: i32,
+    /// Zero-based index of the positioned column.
     pub column_index: u32,
+    /// Original resolved bidirectional level.
     pub bidi_level: i8,
+    /// Whether the trailing boundary is above the leading boundary.
     pub bottom_to_top: bool,
+    /// Measured bounds in layout coordinates.
     pub bounds: NativeVerticalRectangle,
 }
+/// One source boundary available for caret placement in a vertical column.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeVerticalCaretStop {
+    /// Source boundary represented by this stop.
     pub input_position: i32,
+    /// Zero-based index of the positioned column.
     pub column_index: u32,
+    /// Layout coordinates of the left endpoint of the horizontal caret.
     pub position: [f32; 2],
+    /// Horizontal length of the caret.
     pub width: f32,
+    /// Original resolved bidirectional level.
     pub bidi_level: i8,
+    /// Whether the stop represents the cluster's trailing boundary.
     pub trailing: bool,
 }
+/// Hit result retaining the selected cluster's measured geometry and source boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeVerticalHit {
+    /// Source position of the selected cluster boundary.
     pub input_position: i32,
+    /// Zero-based index of the selected column.
     pub column_index: u32,
+    /// Measured bounds of the selected cluster.
     pub bounds: NativeVerticalRectangle,
+    /// Original resolved bidirectional level.
     pub bidi_level: i8,
+    /// Whether the point selected the trailing cluster boundary.
     pub trailing: bool,
+    /// Whether the point lies inside the measured cluster rectangle.
     pub inside: bool,
 }
+/// Required output capacities before duplicate caret stops are removed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeVerticalInteractionRequirements {
+    /// One advance box per consecutive source cluster in each column.
     pub cluster_capacity: usize,
+    /// Space for both boundary stops of each cluster.
     pub caret_capacity: usize,
 }
 fn valid_box(b: NativeVerticalClusterBox) -> bool {
@@ -202,6 +231,7 @@ pub fn native_build_vertical_interaction_into(
     }
     Ok([box_count, caret_count])
 }
+/// Find the containing or nearest measured cluster and resolve its leading or trailing half.
 pub fn native_hit_test_vertical_text(
     boxes: &[NativeVerticalClusterBox],
     position: [f32; 2],
@@ -254,6 +284,7 @@ pub fn native_hit_test_vertical_text(
         inside,
     })
 }
+/// Find the closest source boundary, using the requested affinity for equal distances.
 pub fn native_vertical_caret(
     carets: &[NativeVerticalCaretStop],
     input: i32,
@@ -280,6 +311,7 @@ pub fn native_vertical_caret(
     }
     Ok(carets[best])
 }
+/// Move at most one stop in the signed direction of the visual caret inventory.
 pub fn native_move_vertical_caret(
     carets: &[NativeVerticalCaretStop],
     input: i32,

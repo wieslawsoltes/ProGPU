@@ -1,15 +1,24 @@
 //! Original OpenTypeTextShaper.Shape projection arithmetic, including the
 //! independent rounded vertical base metrics and unrounded shaping deltas.
 use super::*;
+/// One shaped glyph projected into layout units with a downward Y axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeProjectedGlyph {
+    /// Glyph identifier in the selected font face.
     pub glyph_id: u32,
+    /// Original code-point metadata from shaping.
     pub code_point: u32,
+    /// Original source cluster identifier.
     pub cluster: i32,
+    /// Original shaping flags.
     pub flags: u32,
+    /// Horizontal pen advance.
     pub advance_x: f32,
+    /// Vertical pen advance.
     pub advance_y: f32,
+    /// Horizontal offset from the pen origin.
     pub offset_x: f32,
+    /// Vertical offset from the pen origin.
     pub offset_y: f32,
 }
 fn direction(d: GposDirection) -> bool {

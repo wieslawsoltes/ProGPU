@@ -6,12 +6,17 @@ use super::*;
 /// remain in the selected paragraph. No shaping record is reconstructed here.
 #[derive(Clone, Debug)]
 pub enum NativeDocumentParagraphOwner {
+    /// Retained design-space paragraph.
     Design(Arc<NativeDesignParagraph>),
+    /// Retained design paragraph placed around text exclusions.
     Fragments(Arc<NativeFragmentParagraph>),
+    /// Retained paragraph placed using its selected hinted font data.
     Hinted(Arc<NativeHintedParagraph>),
+    /// Retained source-policy paragraph with its original measured dimensions.
     Source(Arc<NativeSourceParagraph>),
 }
 impl NativeDocumentParagraphOwner {
+    /// Number of actual lines in the selected formatted generation.
     pub fn line_count(&self) -> usize {
         match self {
             Self::Design(p) => p.lines().len(),
@@ -20,6 +25,7 @@ impl NativeDocumentParagraphOwner {
             Self::Source(p) => p.lines().len(),
         }
     }
+    /// Read the measured dimensions of a line in the selected generation.
     pub fn line(&self, index: usize) -> Option<NativeDocumentLine> {
         let line = match self {
             Self::Design(p) => p.lines().get(index),
@@ -43,9 +49,12 @@ impl NativeDocumentParagraphOwner {
 /// the original native arranger consumes source-resolved positions, not glyphs.
 #[derive(Clone, Debug)]
 pub struct NativeDocumentParagraphBinding {
+    /// Source block whose line range belongs to this paragraph.
     pub block_index: u32,
+    /// Exact formatted paragraph generation used by the source block.
     pub paragraph: NativeDocumentParagraphOwner,
 }
+/// Immutable source records shared by arrangements and their paragraph owners.
 #[derive(Debug)]
 pub struct NativeDocumentSource {
     blocks: Vec<NativeDocumentBlock>,
@@ -59,6 +68,7 @@ pub struct NativeDocumentSource {
     bindings: Vec<NativeDocumentParagraphBinding>,
 }
 impl NativeDocumentSource {
+    /// Borrow the source preorder forest and table tracks independently of placement.
     pub fn structure(&self) -> NativeDocumentStructure<'_> {
         NativeDocumentStructure {
             blocks: &self.blocks,
@@ -67,6 +77,7 @@ impl NativeDocumentSource {
             cells: &self.cells,
         }
     }
+    /// Borrow the complete original input for arrangement at the supplied width.
     pub fn input(&self, width: f64) -> NativeDocumentInput<'_> {
         NativeDocumentInput {
             structure: self.structure(),
@@ -77,18 +88,23 @@ impl NativeDocumentSource {
             local_positions: &self.local_positions,
         }
     }
+    /// Complete original line measurements in source order.
     pub fn lines(&self) -> &[NativeDocumentLine] {
         &self.lines
     }
+    /// Original block object measurements.
     pub fn objects(&self) -> &[NativeDocumentObject] {
         &self.objects
     }
+    /// Original paragraph placement extents keyed by the source block.
     pub fn paragraphs(&self) -> &[NativeDocumentPositionedParagraph] {
         &self.paragraphs
     }
+    /// Original paragraph-local origins for the positioned line inventory.
     pub fn local_positions(&self) -> &[NativeDocumentPosition] {
         &self.local_positions
     }
+    /// Actual formatted paragraph owners retained for the bound source blocks.
     pub fn bindings(&self) -> &[NativeDocumentParagraphBinding] {
         &self.bindings
     }
@@ -120,6 +136,7 @@ pub struct NativeDocumentLayout {
     result: NativeDocumentResult,
 }
 impl NativeDocumentLayout {
+    /// Arrange the supplied records and retain verified paragraph bindings in one generation.
     pub fn capture(
         input: NativeDocumentInput<'_>,
         bindings: &[NativeDocumentParagraphBinding],
@@ -147,18 +164,23 @@ impl NativeDocumentLayout {
             result,
         }))
     }
+    /// Shared original records and actual formatted paragraph owners.
     pub fn source(&self) -> &Arc<NativeDocumentSource> {
         &self.source
     }
+    /// Root-level width constraint used for this arrangement.
     pub fn width(&self) -> f64 {
         self.width
     }
+    /// Document-relative content rectangles indexed by source block.
     pub fn boxes(&self) -> &[NativeDocumentBox] {
         &self.boxes
     }
+    /// Document-relative origins indexed by original line.
     pub fn positions(&self) -> &[NativeDocumentPosition] {
         &self.positions
     }
+    /// Counts and extent totals of this arrangement.
     pub fn result(&self) -> NativeDocumentResult {
         self.result
     }
@@ -172,6 +194,7 @@ impl NativeDocumentLayout {
         let range = b.line_start as usize..(b.line_start + b.line_count) as usize;
         Some((&self.source.lines[range.clone()], &self.positions[range]))
     }
+    /// Exact output capacities for copying this complete source and result.
     pub fn requirements(&self) -> NativeDocumentRequirements {
         NativeDocumentRequirements {
             blocks: self.source.blocks.len(),
@@ -254,32 +277,53 @@ impl NativeDocumentLayout {
         }))
     }
 }
+/// Number of entries needed for each retained document output inventory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeDocumentRequirements {
+    /// Number of source blocks and positioned content boxes.
     pub blocks: usize,
+    /// Number of source table rows.
     pub rows: usize,
+    /// Number of shared column track widths.
     pub columns: usize,
+    /// Number of source table cells.
     pub cells: usize,
+    /// Number of measured lines and document-relative line origins.
     pub lines: usize,
+    /// Number of measured block objects.
     pub objects: usize,
+    /// Number of already positioned paragraph extents.
     pub paragraphs: usize,
+    /// Number of original paragraph-local line origins.
     pub local_positions: usize,
+    /// Number of owned paragraph bindings.
     pub bindings: usize,
 }
 /// The complete flat document source/result inventory. Optional slots allow
 /// callers to allocate lease output without inventing a placeholder paragraph.
 #[derive(Debug)]
 pub struct NativeDocumentBuffers<'a> {
+    /// Destination for the complete preorder block inventory.
     pub blocks: &'a mut [NativeDocumentBlock],
+    /// Destination for arranged boxes indexed by block.
     pub boxes: &'a mut [NativeDocumentBox],
+    /// Destination for source table row records.
     pub rows: &'a mut [NativeDocumentRow],
+    /// Destination for fixed column track widths.
     pub columns: &'a mut [f64],
+    /// Destination for source table cell records.
     pub cells: &'a mut [NativeDocumentCell],
+    /// Destination for original line measurements.
     pub lines: &'a mut [NativeDocumentLine],
+    /// Destination for document-relative line origins.
     pub positions: &'a mut [NativeDocumentPosition],
+    /// Destination for original block object measurements.
     pub objects: &'a mut [NativeDocumentObject],
+    /// Destination for original positioned paragraph extents.
     pub paragraphs: &'a mut [NativeDocumentPositionedParagraph],
+    /// Destination for original paragraph-local line origins.
     pub local_positions: &'a mut [NativeDocumentPosition],
+    /// Destination for cloned leases to the original paragraph generations.
     pub bindings: &'a mut [Option<NativeDocumentParagraphBinding>],
 }
 fn admit_bindings(
