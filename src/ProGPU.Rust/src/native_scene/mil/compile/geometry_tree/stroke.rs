@@ -444,8 +444,8 @@ fn collect<'a>(
             )
         }
         Source::Path(path) => {
-            if frame.guidelines {
-                path.fill_segments(true)?;
+            if frame.guidelines && !path.supports_per_point_guidelines() {
+                return Err(MilStatus::UnsupportedCommand);
             }
             (
                 Body::Path(path),

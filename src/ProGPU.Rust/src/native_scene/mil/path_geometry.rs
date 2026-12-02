@@ -108,6 +108,10 @@ impl MilPathGeometry {
         !self.segments.is_empty()
     }
 
+    pub fn supports_per_point_guidelines(&self) -> bool {
+        self.per_point_supported
+    }
+
     pub fn fill_segments(&self, per_point_guidelines: bool) -> Result<&[PathSegment]> {
         if self.segments.is_empty() {
             return Ok(&self.segments);

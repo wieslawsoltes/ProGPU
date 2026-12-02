@@ -8,4 +8,6 @@ Ordinary fixed fills use the original local brush domain. The retained coverage 
 
 Variable 3D commands now validate their complete payload framing before owner lookup. Typed material and camera dependencies retain the original admission order before numeric checks.
 
+Explicit DrawGeometry rejects a zero geometry handle. Retained GeometryDrawing keeps its affirmative empty geometry case. Replay resolves the actual owner and geometry frame even when neither paint is selected. Retained path fills keep the original local brush domain, and their per-point guideline route checks the original contour admission before drawing fill or stroke.
+
 The implementation phase used source formatting only. Backend pixels, original source applications and performance remain validation gates.

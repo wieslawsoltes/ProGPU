@@ -250,12 +250,12 @@ impl Compiler<'_> {
             Source::Combined(combined) => combined.transform,
             _ => return Err(MilStatus::InvalidGraph),
         };
+        let local = self.graph.transform(transform_handle)?;
         let pen = if pen_handle == 0 {
             None
         } else {
             self.pen(pen_handle)?
         };
-        let local = self.graph.transform(transform_handle)?;
         let effective = local.compose(scope.transform);
         if zero_area(scope.transform) {
             return Ok(());

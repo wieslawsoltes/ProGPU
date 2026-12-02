@@ -163,7 +163,11 @@ impl Compiler<'_> {
                 }
                 DrawGeometry => {
                     check_padding(view, 16)?;
-                    self.geometry(view.word(12)?, view.word(4)?, view.word(8)?, current)?;
+                    let handle = view.word(12)?;
+                    if handle == 0 {
+                        return Err(MilStatus::MalformedBatch);
+                    }
+                    self.geometry(handle, view.word(4)?, view.word(8)?, current)?;
                 }
                 DrawGlyphRun => {
                     self.paint_glyph_run(MilGlyphRunDrawing::from_draw(view)?, current)?
@@ -420,8 +424,13 @@ impl Compiler<'_> {
     }
 
     fn geometry(&mut self, handle: u32, brush: u32, pen: u32, scope: Scope) -> Result<()> {
-        if brush == 0 && pen == 0 || handle == 0 {
+        // A retained GeometryDrawing may select an empty geometry owner.
+        // Explicit DrawGeometry rejects that sentinel at packet admission.
+        if handle == 0 {
             return Ok(());
+        }
+        if brush != 0 {
+            self.graph.typed_record(brush, is_brush)?;
         }
         let resource = self
             .graph
@@ -439,17 +448,23 @@ impl Compiler<'_> {
         let view = source.view();
         match view.kind {
             MilCommand::LineGeometry => {
-                if pen == 0 {
-                    return Ok(());
-                }
                 let x = self
                     .graph
                     .animated_point(view.doubles(8)?, view.word(44)?)?;
                 let y = self
                     .graph
                     .animated_point(view.doubles(24)?, view.word(48)?)?;
+                if !finite_f32(&x) || !finite_f32(&y) {
+                    return Err(MilStatus::InvalidGraph);
+                }
                 let local = self.graph.transform(view.word(40)?)?;
-                self.line(local.map(x), local.map(y), pen, scope)
+                if pen == 0 {
+                    return Ok(());
+                }
+                let Some(pen) = self.pen(pen)? else {
+                    return Ok(());
+                };
+                self.paint_line(local.map(x), local.map(y), pen, scope)
             }
             MilCommand::RectangleGeometry => {
                 let (rect, radii, local) = self.fixed_rectangle(view)?;
@@ -472,7 +487,8 @@ impl Compiler<'_> {
                     self.graph
                         .animated_double(view.double(16)?, view.word(48)?)?,
                 ];
-                if radii.into_iter().any(|r| r < 0.0) {
+                if !finite_f32(&center) || !finite_f32(&radii) || radii.into_iter().any(|r| r < 0.0)
+                {
                     return Err(MilStatus::InvalidGraph);
                 }
                 let local = self.graph.transform(view.word(40)?)?;
@@ -498,8 +514,16 @@ impl Compiler<'_> {
     ) -> Result<()> {
         let intrinsic = self.graph.transform(path.transform_handle())?;
         let effective = intrinsic.compose(scope.transform);
+        if scope.transform.collapsed() {
+            if pen_handle != 0 {
+                self.graph.record(pen_handle, TYPE_PEN)?;
+            }
+            return Ok(());
+        }
+        if scope.per_point_guidelines && !path.supports_per_point_guidelines() {
+            return Err(MilStatus::UnsupportedCommand);
+        }
         if brush != 0 {
-            self.graph.typed_record(brush, is_brush)?;
             if let Some(fill) = path.fill(
                 scope.per_point_guidelines,
                 intrinsic.0,
@@ -518,7 +542,7 @@ impl Compiler<'_> {
                         fill.path.fill_rule,
                     )?;
                 } else {
-                    let brush = self.material_brush(brush, area, effective)?;
+                    let brush = self.material_brush(brush, area, Affine::default())?;
                     fill.append(&mut self.builder, brush)?;
                 }
             }
@@ -752,11 +776,15 @@ impl Compiler<'_> {
         let Some(pen) = self.pen(handle)? else {
             return Ok(());
         };
-        if scope.transform.collapsed() {
-            return Ok(());
-        }
+        self.paint_line(a, b, pen, scope)
+    }
+
+    fn paint_line(&mut self, a: [f64; 2], b: [f64; 2], pen: Pen, scope: Scope) -> Result<()> {
         if !finite_f32(&a) || !finite_f32(&b) {
             return Err(MilStatus::InvalidGraph);
+        }
+        if scope.transform.collapsed() {
+            return Ok(());
         }
         if a == b {
             return self.degenerate_line(a, pen, scope);
