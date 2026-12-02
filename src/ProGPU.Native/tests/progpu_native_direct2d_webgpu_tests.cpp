@@ -1778,16 +1778,16 @@ void verify_group_pixels(const gpu_context& gpu)
                 return translation(2.0F + static_cast<float>(index % 4U) * 16.0F,
                     2.0F + static_cast<float>(index / 4U) * 16.0F);
             };
-            groups::delta_writer build;
+            groups::delta_writer grid_build;
             for (std::uint32_t index = 0U; index < 16U; ++index) {
                 auto value = groups::default_properties();
                 value.transform = cell(index);
-                build.add(index + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
-                build.content(index + 1U,
+                grid_build.add(index + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
+                grid_build.content(index + 1U,
                     glyph_fragment((index % 2U) == 0U ? red : green, 1.0F, 1U, (index % 3U) == 0U));
             }
             std::uint64_t generation = 1U;
-            grid_compare(build.build(grid_scene, generation++),
+            grid_compare(grid_build.build(grid_scene, generation++),
                 "glyph groups in a grid drew other pixels than the flattened tree");
             grid_compare(groups::delta_writer{}.build(grid_scene, generation++),
                 "glyph groups in a grid with no delta drew other pixels");
@@ -1826,16 +1826,16 @@ void verify_group_pixels(const gpu_context& gpu)
             // Runs that reach into the next group, a group without glyphs, a group
             // removed and a child added.
             {
-                groups::delta_writer change;
-                change.content(5U, glyph_fragment(blue, 1.0F, 3U, true));
-                change.content(10U, glyph_fragment(red, 1.0F, 2U, false));
-                change.content(7U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
-                change.remove(3U);
+                groups::delta_writer grid_change;
+                grid_change.content(5U, glyph_fragment(blue, 1.0F, 3U, true));
+                grid_change.content(10U, glyph_fragment(red, 1.0F, 2U, false));
+                grid_change.content(7U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+                grid_change.remove(3U);
                 auto child = groups::default_properties();
                 child.transform = translation(6.0F, 6.0F);
-                change.add(17U, 12U, PROGPU_NATIVE_GROUP_APPEND, child);
-                change.content(17U, glyph_fragment(green, 1.0F, 2U, true));
-                grid_compare(change.build(grid_scene, generation++),
+                grid_change.add(17U, 12U, PROGPU_NATIVE_GROUP_APPEND, child);
+                grid_change.content(17U, glyph_fragment(green, 1.0F, 2U, true));
+                grid_compare(grid_change.build(grid_scene, generation++),
                     "overlapping glyph runs and a group without glyphs drew other pixels");
             }
             // Many frames of moves and changes over each other: the pixels stay those

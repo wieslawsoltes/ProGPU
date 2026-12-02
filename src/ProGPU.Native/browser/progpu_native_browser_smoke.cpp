@@ -720,6 +720,7 @@ bool render_browser_frame(double, void*) {
     // (solid-box fast path), a line geometry primitive (vector path), an undashed
     // polyline stroke (stroke fast path), a boolean path fill (coverage), an image,
     // a grayscale glyph run, and a color glyph run.
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-render1"; });
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
@@ -767,6 +768,7 @@ bool render_browser_frame(double, void*) {
     }
     builder_frame_metrics = {};
     builder_frame_metrics.struct_size = sizeof(builder_frame_metrics);
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-render1-stable"; });
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
@@ -780,6 +782,8 @@ bool render_browser_frame(double, void*) {
         builder_frame_metrics.coverage_staging_bytes != 0U) {
         fail_engine("The stable browser native C++ scene was rebuilt.");
     }
+
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-update2"; });
 
     constexpr std::array<std::byte, 16U> updated_builder_image_pixels{
         std::byte{0xff}, std::byte{0xd0}, std::byte{0x20}, std::byte{0xff},
@@ -819,6 +823,7 @@ bool render_browser_frame(double, void*) {
     semantic_frame.generation = native_builder.generation();
     builder_frame_metrics = {};
     builder_frame_metrics.struct_size = sizeof(builder_frame_metrics);
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-render2"; });
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
@@ -851,6 +856,7 @@ bool render_browser_frame(double, void*) {
     }
     builder_frame_metrics = {};
     builder_frame_metrics.struct_size = sizeof(builder_frame_metrics);
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-render2-stable"; });
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,

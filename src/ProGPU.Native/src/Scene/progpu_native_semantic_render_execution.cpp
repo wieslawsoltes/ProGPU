@@ -6367,7 +6367,7 @@ progpu_native_status render_scene(
                 ++profile_span_direct_count;
             }
             semantic_scissor effective_scissor = state.scissor;
-            if (out_tight_scissor_valid) {
+            if (out_tight_scissor_valid && !engine->semantic_compile_only) {
                 const semantic_scissor tight = intersect_semantic_scissors(
                     state.scissor, out_tight_scissor);
                 if (tight.drawable) {
@@ -8484,7 +8484,8 @@ progpu_native_status render_scene(
                         semantic_frame_damage);
                 }
             }
-            active_command_scissor = (!compiled.late_translation && orig_draw_scissor.drawable)
+            active_command_scissor = (!engine->semantic_compile_only &&
+                !compiled.late_translation && orig_draw_scissor.drawable)
                 ? orig_draw_scissor
                 : scissor;
             const bool command_uses_depth =
