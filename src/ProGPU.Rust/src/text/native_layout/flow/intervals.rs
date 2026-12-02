@@ -96,18 +96,30 @@ pub fn native_resolve_anchor_width(
         requires_remeasure: content != initial,
     })
 }
+pub(super) struct PlaceRequest {
+    pub(super) reference: NativeExclusionRectangle,
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) alignment: NativeAnchorAlignment,
+    pub(super) allow_delay: bool,
+    pub(super) floating: bool,
+    pub(super) maximum_attempts: u32,
+}
 pub(super) fn place(
-    reference: NativeExclusionRectangle,
-    width: f32,
-    height: f32,
-    alignment: NativeAnchorAlignment,
-    allow_delay: bool,
-    floating: bool,
+    request: PlaceRequest,
     exclusions: &[NativeExclusionRectangle],
     scratch: &mut [NativeLineInterval],
     intervals: &mut [NativeLineInterval],
-    maximum_attempts: u32,
 ) -> Result<(NativeExclusionRectangle, u32), FontError> {
+    let PlaceRequest {
+        reference,
+        width,
+        height,
+        alignment,
+        allow_delay,
+        floating,
+        maximum_attempts,
+    } = request;
     if !width.is_finite()
         || !height.is_finite()
         || width <= 0.0
@@ -195,6 +207,10 @@ pub(super) fn place(
 }
 /// Place an anchor inside the reference rectangle and outside the supplied exclusions.
 /// The delay policy controls retries below a blocking exclusion.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the original anchor admission parameters and independent caller scratch slices"
+)]
 pub fn native_place_text_anchor(
     reference: NativeExclusionRectangle,
     width: f32,
@@ -207,20 +223,26 @@ pub fn native_place_text_anchor(
     maximum_attempts: u32,
 ) -> Result<NativeExclusionRectangle, FontError> {
     place(
-        reference,
-        width,
-        height,
-        alignment,
-        allow_delay,
-        false,
+        PlaceRequest {
+            reference,
+            width,
+            height,
+            alignment,
+            allow_delay,
+            floating: false,
+            maximum_attempts,
+        },
         exclusions,
         scratch,
         intervals,
-        maximum_attempts,
     )
     .map(|r| r.0)
 }
 /// Resolve a floating element against the reference rectangle and existing exclusions.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the original float admission parameters and independent caller scratch slices"
+)]
 pub fn native_place_text_floater(
     reference: NativeExclusionRectangle,
     width: f32,
@@ -233,16 +255,18 @@ pub fn native_place_text_floater(
     maximum_attempts: u32,
 ) -> Result<NativeExclusionRectangle, FontError> {
     place(
-        reference,
-        width,
-        height,
-        alignment,
-        allow_delay,
-        true,
+        PlaceRequest {
+            reference,
+            width,
+            height,
+            alignment,
+            allow_delay,
+            floating: true,
+            maximum_attempts,
+        },
         exclusions,
         scratch,
         intervals,
-        maximum_attempts,
     )
     .map(|r| r.0)
 }

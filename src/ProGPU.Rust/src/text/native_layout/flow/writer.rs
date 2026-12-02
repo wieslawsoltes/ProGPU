@@ -25,9 +25,6 @@ impl Obstacles<'_> {
     fn place_row(
         &mut self,
         total: usize,
-        next: usize,
-        row: u32,
-        bottom: f64,
         width: f32,
         result: &mut NativeExclusionFlowResult,
         maximum_attempts: u32,
@@ -36,6 +33,9 @@ impl Obstacles<'_> {
         let Self::Floating(f) = self else {
             return Ok(());
         };
+        let next = result.next_glyph as usize;
+        let row = result.row_count - 1;
+        let bottom = result.height;
         while f.count < f.items.len() {
             let item = f.items[f.count];
             if item.glyph_index as usize >= next && next != total {
@@ -45,21 +45,23 @@ impl Obstacles<'_> {
                 return Err(FontError::VerificationFailed);
             }
             let (bounds, used) = intervals::place(
-                NativeExclusionRectangle {
-                    left: 0.0,
-                    top: bottom as f32,
-                    right: width,
-                    bottom: f32::MAX,
+                intervals::PlaceRequest {
+                    reference: NativeExclusionRectangle {
+                        left: 0.0,
+                        top: bottom as f32,
+                        right: width,
+                        bottom: f32::MAX,
+                    },
+                    width: item.width,
+                    height: item.height,
+                    alignment: item.alignment,
+                    allow_delay: true,
+                    floating: true,
+                    maximum_attempts: maximum_attempts - result.attempts,
                 },
-                item.width,
-                item.height,
-                item.alignment,
-                true,
-                true,
                 &f.collisions[..f.initial + f.count],
                 scratch.obstacles,
                 scratch.intervals,
-                maximum_attempts - result.attempts,
             )?;
             result.attempts += used;
             f.placements[f.count] = NativeFloatingPlacement {
@@ -129,8 +131,11 @@ fn core(
             },
             obstacles.rectangles(),
             scratch,
-            output.glyphs,
-            output.lines,
+            NativeMeasuredOutput {
+                glyphs: &mut *output.glyphs,
+                lines: &mut *output.lines,
+                retained: None,
+            },
             false,
         )?;
         result.height = origin_y;
@@ -191,12 +196,8 @@ fn core(
                 result.fragment_count = 1;
                 result.row_count = 1;
                 result.height = top + f64::from(height);
-                let bottom = result.height;
                 obstacles.place_row(
                     0,
-                    0,
-                    0,
-                    bottom,
                     options.maximum_width,
                     &mut result,
                     maximum_attempts,
@@ -232,8 +233,11 @@ fn core(
             },
             obstacles.rectangles(),
             scratch,
-            &mut output.glyphs[result.glyph_count as usize..],
-            &mut output.lines[result.fragment_count as usize..],
+            NativeMeasuredOutput {
+                glyphs: &mut output.glyphs[result.glyph_count as usize..],
+                lines: &mut output.lines[result.fragment_count as usize..],
+                retained: None,
+            },
             validated,
         )?;
         validated = true;
@@ -271,9 +275,6 @@ fn core(
         result.height = top;
         obstacles.place_row(
             glyphs.len(),
-            result.next_glyph as usize,
-            result.row_count - 1,
-            top,
             options.maximum_width,
             &mut result,
             maximum_attempts,
@@ -319,6 +320,10 @@ pub fn native_layout_excluded_into(
 }
 /// Original floating events retain source order, actual cluster boundaries and
 /// cumulative collisions. No event is represented by an invented font glyph.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The original floating writer admits its exclusions, collision scratch and placement buffers separately"
+)]
 pub fn native_layout_floating_into(
     input: NativeMeasuredInput<'_>,
     origin_y: f64,

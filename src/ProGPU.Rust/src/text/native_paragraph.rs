@@ -585,6 +585,10 @@ impl NativeHintedParagraph {
     }
     /// Complete independent copies, after preflighting every output capacity.
     /// The immutable owner is retained by `self`; unused caller tails survive.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The original paragraph copy preflights every caller-provided inventory independently"
+    )]
     pub fn copy_into(
         &self,
         glyphs: &mut [NativePositionedTextGlyph],

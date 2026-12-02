@@ -179,13 +179,13 @@ pub(super) fn policy(kind: NativeComplexKind) -> GraphemePolicy {
 pub(super) fn map(
     font: &SfntFace,
     input: &[UnicodeScalar],
-    policy: (NativeComplexKind, NativeClusterLevel),
+    cluster_policy: (NativeComplexKind, NativeClusterLevel),
     normalization: Option<NormalizationData<'_>>,
     clusters: &mut [GraphemeCluster],
     joining: Option<(&[u8], &[u32])>,
     b: &mut Buffer<'_>,
 ) -> Result<(), FontError> {
-    let (kind, level) = policy;
+    let (kind, level) = cluster_policy;
     let count =
         grapheme::segment_into(input, policy(kind), clusters).map_err(unicode_error)? as usize;
     let mut mapped = 0;

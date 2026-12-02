@@ -1,5 +1,5 @@
 //! Original signed-64 device mark geometry and atomic signed-32 publication.
-use super::super::fallback_marks::{self, Extents, Policy};
+use super::super::fallback_marks::{self, Extents, MarkPlacement, Policy};
 use super::*;
 fn checked(value: i64) -> Result<i32, FontError> {
     i32::try_from(value).map_err(|_| FontError::InvalidFace)
@@ -119,13 +119,15 @@ impl Policy for DevicePolicy<'_> {
         &mut self,
         glyph: &mut ShapingGlyph,
         index: usize,
-        c: i32,
         base: &mut Extents,
-        direction: GposDirection,
-        _units: i32,
-        x: i64,
-        y: i64,
+        placement: MarkPlacement,
     ) -> Result<(), FontError> {
+        let MarkPlacement {
+            class: c,
+            direction,
+            pen_offset: [x, y],
+            ..
+        } = placement;
         let mark = self.captured(index, glyph.glyph_id)?;
         let mut offset_x = i64::from(glyph.offset_x);
         let mut offset_y = i64::from(glyph.offset_y);

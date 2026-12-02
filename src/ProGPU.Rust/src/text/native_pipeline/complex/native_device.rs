@@ -554,8 +554,7 @@ impl NativeShaper {
             &input,
             scratch,
             self.flags,
-            &self.pre_context,
-            &self.post_context,
+            [&self.pre_context, &self.post_context],
             capacity,
             Some(&mut owner),
         ) {
@@ -621,8 +620,7 @@ impl NativeDeviceFragmentSource for DeviceOwner<'_> {
             input,
             &mut scratch,
             context.flags,
-            context.pre_context,
-            context.post_context,
+            [context.pre_context, context.post_context],
             output.len(),
             Some(&mut child),
         );

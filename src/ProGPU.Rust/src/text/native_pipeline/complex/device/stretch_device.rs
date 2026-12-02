@@ -36,6 +36,10 @@ fn source_index(index: usize, count: usize, rtl: bool) -> usize {
 /// Expand native Arabic stretch glyphs with exact retained descriptor identity.
 /// All advance callbacks finish before original output reversal/mutation. Every
 /// signed-32 offset is preflighted; on failure the original live count is retained.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The original stretch API preflights separate glyph, descriptor, association and scratch buffers"
+)]
 pub fn apply_native_device_arabic_stretch(
     font: &SfntFace,
     coordinates: &[i16],

@@ -215,6 +215,10 @@ pub struct NativeSourceParagraph {
 impl NativeSourceParagraph {
     /// Full native font-to-source paragraph route. Explicit old raster shadows
     /// must match the selected original source em/DPI/metric policies exactly.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The source route requires independent font, raster and line metric policies before capture"
+    )]
     pub fn shape(
         fonts: &[SfntFace],
         input: &[UnicodeScalar],

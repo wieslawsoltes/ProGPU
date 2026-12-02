@@ -7,20 +7,38 @@ fn valid_scales(glyphs: &[ShapingGlyph], scales: &[f32]) -> bool {
                 s.is_finite() && s > 0.0 && scale_metrics(g, s).into_iter().all(f32::is_finite)
             })
 }
-pub(super) fn fit(
-    glyphs: &[ShapingGlyph],
-    breaks: &[LineBreakKind],
-    scales: &[f32],
-    start: usize,
+struct FittingInput<'a> {
+    glyphs: &'a [ShapingGlyph],
+    breaks: &'a [LineBreakKind],
+    scales: &'a [f32],
     options: NativeTextLayoutOptions,
     tabs: NativeTextTabs,
+}
+struct FittingScratch<'a> {
+    obstacles: &'a mut [NativeLineInterval],
+    intervals: &'a mut [NativeLineInterval],
+    fragments: &'a mut [NativeLineFragment],
+}
+fn fit(
+    input: FittingInput<'_>,
+    start: usize,
     band: NativeExclusionRectangle,
     exclusions: &[NativeExclusionRectangle],
-    scratch: &mut [NativeLineInterval],
-    intervals: &mut [NativeLineInterval],
-    fragments: &mut [NativeLineFragment],
+    scratch: FittingScratch<'_>,
     validated: bool,
 ) -> Result<(usize, usize, f32), FontError> {
+    let FittingInput {
+        glyphs,
+        breaks,
+        scales,
+        options,
+        tabs,
+    } = input;
+    let FittingScratch {
+        obstacles,
+        intervals,
+        fragments,
+    } = scratch;
     validate_options(options)?;
     if glyphs.len() > u32::MAX as usize
         || start > glyphs.len()
@@ -37,7 +55,8 @@ pub(super) fn fit(
     if exclusions.len() >= fragments.len() {
         return Err(FontError::Capacity);
     }
-    let (count, retry) = native_resolve_text_intervals_into(band, exclusions, scratch, intervals)?;
+    let (count, retry) =
+        native_resolve_text_intervals_into(band, exclusions, obstacles, intervals)?;
     let rtl = options.direction == GposDirection::RightToLeft;
     let mut next = start;
     let mut written = 0;
@@ -82,6 +101,10 @@ pub(super) fn fit(
 }
 /// Fit only: caller must resolve the actual metric envelope before accepting a
 /// band. Returned retry Y is an obstacle bottom, never a replacement row height.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The original caller-buffer fit API admits each source, scratch and output range independently"
+)]
 pub fn native_fit_exclusion_band_into(
     glyphs: &[ShapingGlyph],
     breaks: &[LineBreakKind],
@@ -96,17 +119,21 @@ pub fn native_fit_exclusion_band_into(
     fragments: &mut [NativeLineFragment],
 ) -> Result<(usize, u32, f32), FontError> {
     fit(
-        glyphs,
-        breaks,
-        scales,
+        FittingInput {
+            glyphs,
+            breaks,
+            scales,
+            options,
+            tabs,
+        },
         start as usize,
-        options,
-        tabs,
         band,
         exclusions,
-        scratch,
-        intervals,
-        fragments,
+        FittingScratch {
+            obstacles: scratch,
+            intervals,
+            fragments,
+        },
         false,
     )
     .map(|(n, g, y)| (n, g as u32, y))
@@ -117,10 +144,14 @@ pub(super) fn layout(
     band: NativeExclusionRectangle,
     exclusions: &[NativeExclusionRectangle],
     scratch: &mut NativeExclusionScratch<'_>,
-    output: &mut [NativePositionedTextGlyph],
-    lines: &mut [NativePositionedTextLine],
+    output: NativeMeasuredOutput<'_>,
     validated: bool,
 ) -> Result<NativeExclusionBandResult, FontError> {
+    let NativeMeasuredOutput {
+        glyphs: output,
+        lines,
+        ..
+    } = output;
     let NativeMeasuredInput {
         glyphs,
         breaks,
@@ -163,17 +194,21 @@ pub(super) fn layout(
         GposDirection::RightToLeft
     };
     let (count, next, retry) = fit(
-        glyphs,
-        breaks,
-        scales,
+        FittingInput {
+            glyphs,
+            breaks,
+            scales,
+            options: fitting,
+            tabs,
+        },
         start,
-        fitting,
-        tabs,
         band,
         exclusions,
-        scratch.obstacles,
-        scratch.intervals,
-        scratch.fragments,
+        FittingScratch {
+            obstacles: &mut *scratch.obstacles,
+            intervals: &mut *scratch.intervals,
+            fragments: &mut *scratch.fragments,
+        },
         validated,
     )?;
     let mut result = NativeExclusionBandResult {
@@ -290,8 +325,11 @@ pub fn native_layout_exclusion_band_into(
         band,
         exclusions,
         scratch,
-        output,
-        lines,
+        NativeMeasuredOutput {
+            glyphs: output,
+            lines,
+            retained: None,
+        },
         false,
     )
 }

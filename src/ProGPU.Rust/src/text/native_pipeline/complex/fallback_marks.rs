@@ -203,6 +203,12 @@ fn position(
     glyph.offset_y = clamped(i64::from(y));
     Ok(())
 }
+pub(super) struct MarkPlacement {
+    pub(super) class: i32,
+    pub(super) direction: GposDirection,
+    pub(super) units: i32,
+    pub(super) pen_offset: [i64; 2],
+}
 pub(super) trait Policy {
     fn base(&mut self, index: usize, glyph: u16) -> Result<Option<(Extents, i32)>, FontError>;
     fn prepare_base(
@@ -229,12 +235,8 @@ pub(super) trait Policy {
         &mut self,
         glyph: &mut ShapingGlyph,
         index: usize,
-        class: i32,
         base: &mut Extents,
-        direction: GposDirection,
-        units: i32,
-        x: i64,
-        y: i64,
+        placement: MarkPlacement,
     ) -> Result<(), FontError>;
 }
 impl Policy for Source<'_> {
@@ -293,13 +295,15 @@ impl Policy for Source<'_> {
         &mut self,
         glyph: &mut ShapingGlyph,
         _index: usize,
-        class: i32,
         base: &mut Extents,
-        direction: GposDirection,
-        units: i32,
-        x: i64,
-        y: i64,
+        placement: MarkPlacement,
     ) -> Result<(), FontError> {
+        let MarkPlacement {
+            class,
+            direction,
+            units,
+            pen_offset: [x, y],
+        } = placement;
         position(self, glyph, class, base, direction, units)?;
         glyph.advance_x = 0;
         glyph.advance_y = 0;
@@ -375,12 +379,13 @@ fn base_marks(
         source.position(
             &mut g[index],
             index,
-            c,
             &mut class_extents,
-            direction,
-            units,
-            x,
-            y,
+            MarkPlacement {
+                class: c,
+                direction,
+                units,
+                pen_offset: [x, y],
+            },
         )?;
     }
     Ok(())
@@ -392,9 +397,9 @@ pub(super) fn apply(
     direction: GposDirection,
     metadata: &[GposAttachment],
     policy: NativeFallbackBounds,
-    cache: &mut [Cached],
-    generation: u64,
+    bounds_cache: (&mut [Cached], u64),
 ) -> Result<(), FontError> {
+    let (cache, generation) = bounds_cache;
     let mut source = Source {
         font,
         advance,

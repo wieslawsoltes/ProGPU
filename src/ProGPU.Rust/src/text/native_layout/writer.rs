@@ -163,7 +163,13 @@ pub fn native_layout_measured_into(
                 || final_allowed && line.end < glyphs.len());
         let (visible_end, content_width) = if should_trim {
             scan::trim(
-                glyphs, breaks, scales, options, tabs, start..line.end, line.width,
+                glyphs,
+                breaks,
+                scales,
+                options,
+                tabs,
+                start..line.end,
+                line.width,
             )
         } else {
             (line.end, line.width)

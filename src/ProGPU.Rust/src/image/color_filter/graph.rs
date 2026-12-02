@@ -1,6 +1,7 @@
 //! Original retained factory identities, immutable tables and ordered composition.
 use super::*;
 use crate::scene::LayerBlend;
+use std::rc::Rc;
 const IDENTITY: [u8; 256] = {
     let mut table = [0; 256];
     let mut i = 0;
@@ -196,29 +197,21 @@ struct Node {
 }
 /// Shared immutable original color-filter generation. Factories do no GPU work.
 #[derive(Clone, Debug)]
-pub struct ColorFilter(Arc<Node>);
+pub struct ColorFilter(Rc<Node>);
 impl ColorFilter {
     pub(crate) fn from_runtime_instance(
         instance: crate::runtime_effect::RuntimeEffectInstance,
     ) -> Self {
         Self::leaf(ColorFilterKind::Runtime(instance))
     }
-    #[expect(
-        clippy::arc_with_non_send_sync,
-        reason = "The retained filter graph shares source node identity with thread-confined runtime effects"
-    )]
     fn node(kind: ColorFilterKind, depth: u16) -> Result<Self, Error> {
         if depth > 256 {
             return Err(Error::Capacity);
         }
-        Ok(Self(Arc::new(Node { kind, depth })))
+        Ok(Self(Rc::new(Node { kind, depth })))
     }
-    #[expect(
-        clippy::arc_with_non_send_sync,
-        reason = "Leaf nodes use the same retained identity as composite filter nodes"
-    )]
     fn leaf(kind: ColorFilterKind) -> Self {
-        Self(Arc::new(Node { kind, depth: 1 }))
+        Self(Rc::new(Node { kind, depth: 1 }))
     }
     /// Original node content and source-owner identities.
     pub fn kind(&self) -> &ColorFilterKind {
@@ -232,7 +225,7 @@ impl ColorFilter {
         }
     }
     pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        Rc::as_ptr(&self.0) as usize
     }
     /// Original matrix factory; rejects nonfinite values, copies exactly 20 floats.
     pub fn matrix(values: [f32; 20]) -> Result<Self, Error> {
@@ -319,7 +312,7 @@ impl ColorFilter {
         if weight.is_nan() {
             return Err(Error::InvalidInput);
         }
-        if Arc::ptr_eq(&filter0.0, &filter1.0) || weight <= 0.0 {
+        if Rc::ptr_eq(&filter0.0, &filter1.0) || weight <= 0.0 {
             return Ok(filter0);
         }
         if weight >= 1.0 {

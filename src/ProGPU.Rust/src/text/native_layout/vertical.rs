@@ -183,6 +183,10 @@ pub fn native_layout_vertical_into(
 /// Original font-aware Y-up to Y-down vertical producer. Every used metric is
 /// admitted into caller scratch before output writing. Existing font variation
 /// access owns its internal phantom scratch; this route is not allocation-free.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The original vertical producer admits separate source, metric scratch, glyph and column slices"
+)]
 pub fn native_layout_vertical_open_type_into(
     font: &SfntFace,
     coordinates: &[i16],

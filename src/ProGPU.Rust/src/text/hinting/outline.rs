@@ -503,16 +503,24 @@ fn capacity(
     }
     Ok(())
 }
+struct BatchOutput<'a> {
+    outlines: &'a mut [NativeHintedOutline],
+    segments: &'a mut [Segment],
+    source_indices: &'a mut [u32],
+}
 fn write_batch(
     batch: &NativeHintedBatch,
     required: NativeHintedOutlineRequirements,
     mut scratch: NativeHintedOutlineScratch<'_>,
-    outlines: &mut [NativeHintedOutline],
-    segments: &mut [Segment],
-    source_indices: &mut [u32],
+    output: BatchOutput<'_>,
     simd: bool,
     coverage: NativeHintedCoverage,
 ) {
+    let BatchOutput {
+        outlines,
+        segments,
+        source_indices,
+    } = output;
     let mut outline = 0;
     let mut offset = 0;
     for (index, glyph) in batch.glyphs()[..required.source_slots].iter().enumerate() {
@@ -560,9 +568,11 @@ pub fn write_native_hinted_batch_outlines(
         batch,
         required,
         scratch,
-        outlines,
-        segments,
-        source_indices,
+        BatchOutput {
+            outlines,
+            segments,
+            source_indices,
+        },
         simd,
         coverage,
     );
@@ -571,6 +581,10 @@ pub fn write_native_hinted_batch_outlines(
 /// Write the original run prefix and original final occurrence mapping atomically.
 /// Auxiliary descriptors never become source outlines; repeat/reversal preserves
 /// the retained descriptor identity. Monochrome remains batch-only.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The original run writer validates independent source and final occurrence output capacities"
+)]
 pub fn write_native_hinted_run_outlines(
     run: &NativeDeviceRun,
     scratch: NativeHintedOutlineScratch<'_>,
@@ -598,9 +612,11 @@ pub fn write_native_hinted_run_outlines(
         run.batch(),
         required,
         scratch,
-        outlines,
-        segments,
-        source_indices,
+        BatchOutput {
+            outlines,
+            segments,
+            source_indices: &mut *source_indices,
+        },
         simd,
         coverage,
     );
