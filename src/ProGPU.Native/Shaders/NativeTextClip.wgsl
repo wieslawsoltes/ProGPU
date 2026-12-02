@@ -73,68 +73,8 @@ fn native_text_fs(input: VertexOutput) -> vec4<f32> {
     let texCoord = text_glyph_coverage_tex_coord(input.texCoord, input.position.xy,
         input.texelBounds, input.physicalGlyphFrame, input.physicalGlyphInverseRow, input.canonicalPhysicalFrame);
     let maskAlpha = sample_inline_analytic_clip_alpha(input.position.xy, uniforms.renderOrigin, input.clipPacked);
-
-    // Exact integer texel load when canonical 1:1 physical upright grayscale/aliased glyph:
-    // completely invariant to atlas growth (#shared-engine) and bit-exact with v0.1.0-preview.70.
-    let atlasMin = input.texelBounds.xy - vec2<f32>(0.5);
-    let atlasSpan = input.texelBounds.zw + vec2<f32>(0.5) - atlasMin;
-    let exactOneToOne = input.canonicalPhysicalFrame == 1u &&
-        input.textMode < 1.5 &&
-        all(abs(input.physicalGlyphFrame.zw - atlasSpan) < vec2<f32>(0.0005)) &&
-        all(abs(input.physicalGlyphFrame.xy - round(input.physicalGlyphFrame.xy)) < vec2<f32>(0.0005));
-
-    // Evaluate filtered derivatives in uniform control flow before branching.
-    let coverageDims = textureDimensions(atlasTexture);
-    let colorDims = textureDimensions(colorAtlasTexture);
-    let selectedDims = select(coverageDims, colorDims, input.textMode > 2.5);
-    let selectedSize = vec2<f32>(f32(selectedDims.x), f32(selectedDims.y));
-    let atlasCoord = clamp(texCoord, input.texelBounds.xy, input.texelBounds.zw) / selectedSize;
-    let atlasCoordDx = dpdx(atlasCoord);
-    let atlasCoordDy = dpdy(atlasCoord);
-
-    if (maskAlpha <= 0.0) {
-        discard;
-    }
-
-    if (exactOneToOne) {
-        let texel = vec2<i32>(floor(clamp(texCoord, input.texelBounds.xy, input.texelBounds.zw)));
-        let alpha = textureLoad(atlasTexture, texel, 0).r;
-        let aliasedText = input.cornerRadius < 0.0;
-        let gamma = abs(input.cornerRadius);
-        let grayscaleAlpha = text_coverage_to_alpha(alpha, input.strokeThickness, gamma, aliasedText);
-        return vec4<f32>(input.color.rgb, input.color.a * grayscaleAlpha * maskAlpha);
-    }
-
-    if (input.textMode > 2.5) {
-        let atlasColor = textureSampleGrad(colorAtlasTexture, atlasSampler, atlasCoord, atlasCoordDx, atlasCoordDy);
-        return vec4<f32>(atlasColor.rgb, atlasColor.a * input.color.a * maskAlpha);
-    }
-
-    let atlasColor = textureSampleGrad(atlasTexture, atlasSampler, atlasCoord, atlasCoordDx, atlasCoordDy);
-    let alpha = atlasColor.r;
-    let aliasedText = input.cornerRadius < 0.0;
-    let gamma = abs(input.cornerRadius);
-    let grayscaleAlpha = text_coverage_to_alpha(alpha, input.strokeThickness, gamma, aliasedText);
-
-    if (input.textMode > 1.5) {
-        let atlasSize = vec2<f32>(f32(coverageDims.x), f32(coverageDims.y));
-        let subpixelOffset = vec2<f32>(1.0 / max(atlasSize.x * 3.0, 1.0), 0.0);
-        let atlasMinUv = input.texelBounds.xy / atlasSize;
-        let atlasMaxUv = input.texelBounds.zw / atlasSize;
-        let redCov = textureSampleGrad(atlasTexture, atlasSampler, clamp(atlasCoord - subpixelOffset, atlasMinUv, atlasMaxUv), atlasCoordDx, atlasCoordDy).r;
-        let blueCov = textureSampleGrad(atlasTexture, atlasSampler, clamp(atlasCoord + subpixelOffset, atlasMinUv, atlasMaxUv), atlasCoordDx, atlasCoordDy).r;
-        let rgbCov = vec3<f32>(
-            text_coverage_to_alpha(redCov, input.strokeThickness, gamma, false),
-            text_coverage_to_alpha(alpha, input.strokeThickness, gamma, false),
-            text_coverage_to_alpha(blueCov, input.strokeThickness, gamma, false)) * input.color.a * maskAlpha;
-        let finalAlpha = max(max(rgbCov.r, rgbCov.g), rgbCov.b);
-        if (finalAlpha <= 0.0001) {
-            return vec4<f32>(0.0);
-        }
-        return vec4<f32>(input.color.rgb * (rgbCov / finalAlpha), finalAlpha);
-    }
-
-    return vec4<f32>(input.color.rgb, input.color.a * grayscaleAlpha * maskAlpha);
+    return text_glyph_color_with_mask_alpha(input.color, texCoord, input.texelBounds,
+        input.textMode, input.cornerRadius, input.strokeThickness, maskAlpha);
 }
 
 @fragment

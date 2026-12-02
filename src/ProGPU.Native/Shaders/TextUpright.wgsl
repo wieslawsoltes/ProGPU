@@ -77,9 +77,6 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     let q2 = q0 + logicalSize;
     let physicalFrame = vec4<f32>(q0 * uniforms.dpiScale, (q2 - q0) * uniforms.dpiScale);
     let canonical = select(0u, 1u, uniforms.pad0 == -1.0 && all(physicalFrame.zw > vec2<f32>(0.0)));
-    let exactOneToOne = canonical == 1u &&
-        all(abs(physicalFrame.zw - atlasSizePx) < vec2<f32>(0.0005)) &&
-        all(abs(physicalFrame.xy - round(physicalFrame.xy)) < vec2<f32>(0.0005));
 
     var output: VertexOutput;
     output.position = uniforms.projection * vec4<f32>(finalPosLogical, 0.0, 1.0);
@@ -91,14 +88,13 @@ fn vs_main(input: VertexInput) -> VertexOutput {
         select(1.15, -coverageTransfer, coverageTransfer > 0.0),
         select(1.43, -1.43, aliasedText));
     output.clipPacked = input.clipPacked;
-    output.canonicalAndExact = canonical | select(0u, 2u, exactOneToOne);
+    output.canonicalAndExact = canonical;
     return output;
 }
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let canonical = input.canonicalAndExact & 1u;
-    let exactOneToOne = (input.canonicalAndExact & 2u) != 0u;
     let atlasMin = input.texelBounds.xy - vec2<f32>(0.5);
     let atlasSpan = input.texelBounds.zw + vec2<f32>(0.5) - atlasMin;
     let texCoord = select(
@@ -117,13 +113,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
-    var alpha: f32;
-    if (exactOneToOne) {
-        let texel = vec2<i32>(floor(clamp(texCoord, input.texelBounds.xy, input.texelBounds.zw)));
-        alpha = textureLoad(atlasTexture, texel, 0).r;
-    } else {
-        alpha = textureSampleGrad(atlasTexture, atlasSampler, atlasCoord, atlasCoordDx, atlasCoordDy).r;
-    }
+    let alpha = textureSampleGrad(atlasTexture, atlasSampler, atlasCoord, atlasCoordDx, atlasCoordDy).r;
 
     let aliasedText = input.strokeAndGamma.y < 0.0;
     let gamma = abs(input.strokeAndGamma.y);

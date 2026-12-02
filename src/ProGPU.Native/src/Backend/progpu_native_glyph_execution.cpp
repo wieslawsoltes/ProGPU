@@ -1688,6 +1688,16 @@ progpu_native_status render_glyphs(
         if (upload_instances && (engine->semantic_compile_only || engine->semantic_prepare_only)) {
             engine->compiled->own_glyphs_pending = true;
             engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
+        } else if (upload_instances && !retain_compiled_payload) {
+            wgpuQueueWriteBuffer(
+                engine->queue,
+                engine->compiled->text_vertex_buffer,
+                0U,
+                engine->compiled->glyph_instances.data(),
+                instance_bytes);
+            engine->compiled->text_vertex_mirror.invalidate();
+            instance_upload_bytes = instance_bytes;
+            engine->compiled->glyph_gpu_cache_valid = false;
         } else if (upload_instances) {
             instance_upload_bytes = engine->compiled->text_vertex_mirror.upload(
                 std::span(reinterpret_cast<const std::byte*>(engine->compiled->glyph_instances.data()),

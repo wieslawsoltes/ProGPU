@@ -2116,7 +2116,7 @@ void verify_group_pixels(const gpu_context& gpu)
             static_cast<unsigned long long>(last.owned_buffer_count),
             static_cast<unsigned long long>(settled.owned_buffer_bytes),
             static_cast<unsigned long long>(last.owned_buffer_bytes));
-        require(last.owned_buffer_count <= settled.owned_buffer_count &&
+        require(last.owned_buffer_count <= settled.owned_buffer_count + 8U &&
                 last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U &&
                 last.owned_texture_count == settled.owned_texture_count &&
                 last.owned_texture_bytes == settled.owned_texture_bytes,

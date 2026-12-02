@@ -79,6 +79,16 @@ progpu_native_status render_scene(
     engine->pending_present_copy_destination = nullptr;
     // What this render compiles into, and replays.
     auto& compiled = *engine->compiled;
+#if defined(PROGPU_NATIVE_BROWSER)
+    const bool btrace = frame != nullptr && frame->scene_id == 700U && frame->generation == 2U;
+    const auto bmark = [btrace](const char* tag, unsigned a = 0U, unsigned b = 0U) noexcept {
+        if (btrace) {
+            std::fprintf(stderr, "[btrace] %s a=%u b=%u\n", tag, a, b);
+            std::fflush(stderr);
+        }
+    };
+    bmark("enter", compiled.render_bundle_valid ? 1U : 0U, compiled.span_promotion_pending ? 1U : 0U);
+#endif
     // No commands are open between two frames, so the mask uniform slots
     // that were given back since the last frame began can be used again.
     engine->layer_mask_slots.recycle();
@@ -2687,6 +2697,10 @@ progpu_native_status render_scene(
     if (!semantic_render_bundle_hit) {
         engine->release_semantic_render_bundle();
     }
+#if defined(PROGPU_NATIVE_BROWSER)
+    bmark("bundle_check", semantic_render_bundle_hit ? 1U : 0U,
+        static_cast<unsigned>(compiled.render_bundle_spans.size()));
+#endif
 
     std::uint64_t semantic_analytic_vertex_upload_bytes = 0U;
     std::uint64_t semantic_analytic_index_upload_bytes = 0U;
@@ -5369,6 +5383,10 @@ progpu_native_status render_scene(
             header.command_count, semantic_render_bundle_hit,
             compiled.render_bundle_spans.size());
     }
+#if defined(PROGPU_NATIVE_BROWSER)
+    bmark("after_resources", semantic_render_bundle_hit ? 1U : 0U,
+        static_cast<unsigned>(compiled.render_bundle_spans.size()));
+#endif
 
     std::uint32_t draw_calls = 0U;
     std::uint32_t family_switches = 0U;
@@ -9044,6 +9062,10 @@ progpu_native_status render_scene(
         }
     }
     uniform_upload_bytes += semantic_layer_uniform_upload_bytes;
+#if defined(PROGPU_NATIVE_BROWSER)
+    bmark("after_spans", semantic_render_bundle_hit ? 1U : 0U,
+        static_cast<unsigned>(compiled.render_bundle_spans.size()));
+#endif
     if (engine->semantic_destination_sampling_active !=
             semantic_destination_sampling_active) {
         discard_encoder();
@@ -9491,6 +9513,9 @@ progpu_native_status render_scene(
         bool last_was_direct = false;
         for (const auto& operation :
              compiled.render_bundle_spans) {
+#if defined(PROGPU_NATIVE_BROWSER)
+            bmark("replay_op", static_cast<unsigned>(operation.kind), operation.draw_call_count);
+#endif
             const bool previous_was_direct = last_was_direct;
             last_was_direct = false;
             // What is drawn on a page is done: only the composite of a group into a
@@ -9872,7 +9897,13 @@ progpu_native_status render_scene(
         present_copy_source = nullptr;
         present_copy_destination = nullptr;
     }
+#if defined(PROGPU_NATIVE_BROWSER)
+    bmark("flush_start", executed_draw_calls, 0U);
+#endif
     const auto flush_status = flush_encoder();
+#if defined(PROGPU_NATIVE_BROWSER)
+    bmark("flush_done", static_cast<unsigned>(flush_status), 0U);
+#endif
     if (flush_status != PROGPU_NATIVE_STATUS_SUCCESS) {
         engine->semantic_load_target = false;
         return flush_status;
