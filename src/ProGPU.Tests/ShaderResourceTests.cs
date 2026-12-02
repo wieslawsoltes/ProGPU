@@ -513,14 +513,16 @@ public class ShaderResourceTests
         int shapeControlIndex = Shaders.VectorShader.IndexOf(shapeControlStart, StringComparison.Ordinal);
         Assert.True(shapeControlIndex >= 0);
 
-        int fragmentEntryPointIndex = Shaders.VectorShader.IndexOf(
-            "\n@fragment",
+        // The shape branches end with the function that holds them: a closing
+        // brace at the start of a line ends a top-level WGSL function.
+        int functionEndIndex = Shaders.VectorShader.IndexOf(
+            "\n}\n",
             shapeControlIndex,
             StringComparison.Ordinal);
 
-        Assert.True(fragmentEntryPointIndex > shapeControlIndex);
+        Assert.True(functionEndIndex > shapeControlIndex);
 
-        string shapeControlFlow = Shaders.VectorShader[shapeControlIndex..fragmentEntryPointIndex];
+        string shapeControlFlow = Shaders.VectorShader[shapeControlIndex..functionEndIndex];
         Assert.DoesNotContain("dpdx(", shapeControlFlow, StringComparison.Ordinal);
         Assert.DoesNotContain("dpdy(", shapeControlFlow, StringComparison.Ordinal);
         Assert.DoesNotContain("fwidth(", shapeControlFlow, StringComparison.Ordinal);
