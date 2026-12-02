@@ -37,8 +37,14 @@ requests use explicit host actions and GPU packets hold immutable cameras.
 The winit Mesh3D gallery routes native events to the selected viewport and
 reuses its retained scene and texture owners on camera updates. Winit button
 events use the window event stream's current cursor position. Camera revisions
-prepare on the next redraw. Windows source callback/event qualification and
-original browser input controls remain independent.
+prepare on the next redraw. The browser gallery uses the same viewport and
+camera controller with CSS logical coordinates. It acquires actual DOM pointer
+capture during the press, tracks chorded buttons and cancels on capture loss or
+blur. The canvas owns keyboard focus, and wheel events use the captured or
+hovered viewport. Its synchronous input handle can receive events while a
+WebGPU preparation is pending. A newer camera revision remains ready for the
+next frame after preparation or resize. Windows source callback/event and
+browser input qualification remain pending.
 
 Independent XYZ and cofactor lanes use safe SIMD. Dependent reductions and
 controller transitions preserve order. The input buffer is allocated once and

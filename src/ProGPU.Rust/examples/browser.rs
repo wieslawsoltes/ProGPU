@@ -9,6 +9,9 @@ mod archive_sample;
 mod axis_clip_sample;
 #[path = "support/backdrop_blend_scene.rs"]
 mod backdrop_blend_sample;
+#[cfg(target_arch = "wasm32")]
+#[path = "support/browser_mesh3d_input.rs"]
+mod browser_mesh3d_input;
 #[path = "support/cached_picture_scene.rs"]
 mod cached_picture_sample;
 #[cfg(target_arch = "wasm32")]
@@ -117,7 +120,7 @@ mod managed_variation_replay;
 mod name_replay;
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::sample;
+    use super::{browser_mesh3d_input::BrowserMeshInput, sample};
     use js_sys::{
         Array, Float32Array, Int32Array, Object, Promise, Reflect, Uint8Array, Uint16Array,
         Uint32Array,
@@ -1761,6 +1764,8 @@ mod web {
         path_effect_scene: bool,
         mesh_scene: bool,
         mesh3d_scene: bool,
+        mesh3d_input: Option<BrowserMeshInput>,
+        mesh3d_frame: Option<Frame>,
         native_direct: bool,
         direct_gallery: Option<super::native_direct_sample::NativeDirectGallery>,
         native_scene: bool,
@@ -1866,6 +1871,8 @@ mod web {
             path_effect_scene: false,
             mesh_scene: false,
             mesh3d_scene: false,
+            mesh3d_input: None,
+            mesh3d_frame: None,
             native_direct: false,
             direct_gallery: None,
             native_scene: false,
@@ -2412,6 +2419,39 @@ mod web {
         pub fn select_mesh3d_scene(&mut self, enabled: bool) -> Result<(), JsValue> {
             self.select_materialized_mask_scene(false)?;
             self.mesh3d_scene = enabled;
+            if enabled {
+                self.mesh3d_input.get_or_insert_with(BrowserMeshInput::new);
+            }
+            Ok(())
+        }
+        /// Share the actual gallery controller with synchronous DOM event handlers.
+        pub fn mesh3d_input(&self) -> Result<BrowserMeshInput, JsValue> {
+            self.mesh3d_input
+                .clone()
+                .ok_or_else(|| error("the Mesh3D gallery has not been selected"))
+        }
+        /// Prepare a changed camera generation for the gallery's current surface.
+        pub async fn render_mesh3d_scene(&mut self) -> Result<(), JsValue> {
+            self.ensure_live()?;
+            let (Some(frame), Some(input)) = (self.mesh3d_frame, self.mesh3d_input.as_ref()) else {
+                return Ok(());
+            };
+            let Some((source, revision)) = input.redraw_source() else {
+                return Ok(());
+            };
+            let host_frame = u64::from(self.frames);
+            self.renderer
+                .begin_image_effect_frame(host_frame)
+                .map_err(error)?;
+            self.renderer.begin_mesh3d_frame(host_frame);
+            let scene = self
+                .renderer
+                .prepare_scene(&source, frame)
+                .await
+                .map_err(error)?;
+            self.ensure_live()?;
+            self.scene = Some(scene.into());
+            input.prepared(revision);
             Ok(())
         }
         /// Select original meshes, adaptive Coons patches and fixed draw blends.
@@ -2445,6 +2485,12 @@ mod web {
             self.renderer
                 .begin_image_effect_frame(u64::from(self.frames))
                 .map_err(error)?;
+            if !self.mesh3d_scene || width == 0 || height == 0 {
+                self.mesh3d_frame = None;
+                if let Some(input) = &self.mesh3d_input {
+                    input.suspend();
+                }
+            }
             if width == 0 || height == 0 {
                 self.scene = None;
                 return Ok(());
@@ -2554,6 +2600,7 @@ mod web {
             }
             self.materialized_mask_sources = Default::default();
             let mut axis_clip_metrics = Default::default();
+            let mut mesh3d_stage = None;
             let (source, effect_metrics) = if self.axis_clip_scene {
                 let (source, metrics) = super::axis_clip_sample::axis_clip_scene(
                     &mut self.renderer,
@@ -2635,11 +2682,13 @@ mod web {
                     Default::default(),
                 )
             } else if self.mesh3d_scene {
-                (
-                    super::mesh3d_sample::mesh3d_scene(&self.device, &self.queue, dpi)
-                        .map_err(error)?,
-                    Default::default(),
-                )
+                let mut source = super::mesh3d_sample::mesh3d_scene(&self.device, &self.queue, dpi)
+                    .map_err(error)?;
+                let input = self.mesh3d_input()?;
+                let revision = input.stage_scene(&mut source).map_err(error)?;
+                mesh3d_stage = Some((input, revision));
+                self.renderer.begin_mesh3d_frame(u64::from(self.frames));
+                (source, Default::default())
             } else if self.mesh_scene {
                 (
                     super::mesh_sample::mesh_scene().map_err(error)?,
@@ -2710,19 +2759,21 @@ mod web {
             } else {
                 (self.record_scene().map_err(error)?, Default::default())
             };
+            let frame = Frame {
+                width,
+                height,
+                dpi_scale: dpi,
+            };
             let scene = self
                 .renderer
-                .prepare_scene(
-                    &source,
-                    Frame {
-                        width,
-                        height,
-                        dpi_scale: dpi,
-                    },
-                )
+                .prepare_scene(&source, frame)
                 .await
                 .map_err(error)?;
             self.ensure_live()?;
+            if let Some((input, revision)) = mesh3d_stage {
+                input.publish_scene(source, revision).map_err(error)?;
+                self.mesh3d_frame = Some(frame);
+            }
             self.config.width = width;
             self.config.height = height;
             self.canvas.set_width(width);
