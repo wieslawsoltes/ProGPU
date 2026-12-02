@@ -166,6 +166,7 @@ struct ResourceGraph {
     point_rectangles: HashMap<u32, MilPointHitRectangle>,
     drawing_group_bounds: HashMap<u32, [f64; 4]>,
     cache_brush_sidebands: HashMap<u32, tiles::CacheBrushSideband>,
+    external_image_handles: HashMap<u32, ()>,
     three_d: three_d::Graph,
     stroke_preparation_budget: Arc<super::execution::budget::NativeResidencyBudget>,
 }
@@ -178,6 +179,7 @@ impl Default for ResourceGraph {
             point_rectangles: HashMap::new(),
             drawing_group_bounds: HashMap::new(),
             cache_brush_sidebands: HashMap::new(),
+            external_image_handles: HashMap::new(),
             three_d: Default::default(),
             stroke_preparation_budget: Arc::new(
                 super::execution::budget::NativeResidencyBudget::new(8 * 1024 * 1024),
@@ -241,6 +243,7 @@ impl ResourceGraph {
             point_rectangles: clone_table(&self.point_rectangles)?,
             drawing_group_bounds: clone_table(&self.drawing_group_bounds)?,
             cache_brush_sidebands: clone_table(&self.cache_brush_sidebands)?,
+            external_image_handles: clone_table(&self.external_image_handles)?,
             three_d: self.three_d.candidate()?,
             stroke_preparation_budget: self.stroke_preparation_budget.clone(),
         })
@@ -365,6 +368,7 @@ impl ResourceGraph {
                 self.point_rectangles.remove(&handle);
                 self.drawing_group_bounds.remove(&handle);
                 self.cache_brush_sidebands.remove(&handle);
+                self.external_image_handles.remove(&handle);
                 self.three_d.remove(handle);
                 metrics.deleted_resource_count += 1;
                 return Ok(());

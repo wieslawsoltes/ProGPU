@@ -9,17 +9,11 @@ use crate::native_scene::{
 impl Compiler<'_> {
     pub(super) fn declare_external_images(&mut self) -> Result<Vec<MilExternalImageRequirement>> {
         let mut sources = Vec::new();
-        for (&handle, resource) in &self.graph.resources {
-            if let Body::Image(source) = &resource.body {
-                if let Some((metadata, version)) = source.external() {
-                    sources
-                        .try_reserve(1)
-                        .map_err(|_| MilStatus::CapacityExceeded)?;
-                    sources.push((handle, metadata.size, version, resource.generation));
-                }
-            }
-        }
-        sources.sort_unstable_by_key(|entry| entry.0);
+        sources
+            .try_reserve_exact(self.graph.external_image_handles.len())
+            .map_err(|_| MilStatus::CapacityExceeded)?;
+        sources.extend(self.graph.external_image_handles.keys().copied());
+        sources.sort_unstable();
         let mut requirements = Vec::new();
         requirements
             .try_reserve_exact(sources.len())
@@ -27,7 +21,13 @@ impl Compiler<'_> {
         self.images
             .try_reserve(sources.len())
             .map_err(|_| MilStatus::CapacityExceeded)?;
-        for (handle, [width, height], content_version, source_generation) in sources {
+        for handle in sources {
+            let resource = &self.graph.resources[&handle];
+            let Body::Image(source) = &resource.body else {
+                return Err(MilStatus::InvalidGraph);
+            };
+            let (metadata, content_version) = source.external().ok_or(MilStatus::InvalidGraph)?;
+            let [width, height] = metadata.size;
             let index = self
                 .builder
                 .add_external_image(width, height)
@@ -35,7 +35,7 @@ impl Compiler<'_> {
             self.images.insert(handle, index);
             requirements.push(MilExternalImageRequirement {
                 handle,
-                source_generation,
+                source_generation: resource.generation,
                 content_version,
                 image: NativeExternalImageInfo {
                     size: [width, height],

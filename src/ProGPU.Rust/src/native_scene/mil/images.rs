@@ -332,7 +332,19 @@ impl MilChannel {
     }
 
     fn publish_image(&mut self, handle: u32, body: Body) -> Result<()> {
+        let external = matches!(&body, Body::Image(source) if source.external().is_some());
+        if external {
+            self.graph
+                .external_image_handles
+                .try_reserve(1)
+                .map_err(|_| MilStatus::CapacityExceeded)?;
+        }
         self.graph.update(handle, body)?;
+        if external {
+            self.graph.external_image_handles.insert(handle, ());
+        } else {
+            self.graph.external_image_handles.remove(&handle);
+        }
         self.build_cache = None;
         Ok(())
     }
