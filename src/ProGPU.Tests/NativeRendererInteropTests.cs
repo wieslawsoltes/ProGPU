@@ -7435,7 +7435,7 @@ public class NativeRendererInteropTests
             canvasDevice,
             StringComparison.Ordinal);
         Assert.Contains(
-            "semantic_preserve_target_active\n" +
+            "(semantic_preserve_target_active || band_cull_active)\n" +
             "                    ? WGPULoadOp_Load",
             semanticRenderer,
             StringComparison.Ordinal);
