@@ -25,6 +25,7 @@ mod envelope;
 pub mod execution;
 mod hit;
 pub mod layer_effects;
+pub mod mil;
 mod registered_glyphs;
 pub use registered_glyphs::{NativeGlyphOutlineRegistry, NativeGlyphRegistrationError};
 pub(crate) mod semantic;

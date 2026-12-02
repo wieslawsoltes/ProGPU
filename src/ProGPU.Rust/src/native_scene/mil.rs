@@ -1,0 +1,440 @@
+//! Owned native MIL command channel and retained scene lowering.
+//!
+//! The pointer-free source protocol keeps command framing, handle lifetimes,
+//! renderer admission and scene compilation independent. An apply transaction
+//! publishes the complete candidate graph only after every item succeeds.
+use super::{NativeScene, NativeSceneBuilder, wire};
+use std::{collections::HashMap, sync::Arc};
+
+mod protocol;
+pub use protocol::{MilBatchReader, MilCommand, MilCommandView};
+mod compile;
+mod resources;
+mod visuals;
+pub use compile::{
+    HIT_TEST_INDEX, MilSceneBuild, MilSceneBuildRequest, MilSceneMetrics, VISUAL_BRUSH,
+};
+pub use visuals::{
+    MilPointHitRectangle, MilTargetSnapshot, MilVisualSnapshot, MilVisualVisibility,
+    MilWindowTargetState,
+};
+
+pub type Result<T> = std::result::Result<T, MilStatus>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[repr(u32)]
+pub enum MilStatus {
+    #[error("end of MIL batch")]
+    EndOfBatch = 1,
+    #[error("invalid MIL argument")]
+    InvalidArgument = 2,
+    #[error("malformed MIL batch")]
+    MalformedBatch = 3,
+    #[error("unknown MIL command")]
+    UnknownCommand = 4,
+    #[error("unsupported MIL command or source policy")]
+    UnsupportedCommand = 5,
+    #[error("duplicate MIL resource handle")]
+    DuplicateHandle = 6,
+    #[error("invalid MIL resource handle")]
+    InvalidHandle = 7,
+    #[error("invalid MIL resource type")]
+    InvalidResourceType = 8,
+    #[error("MIL resource type mismatch")]
+    ResourceTypeMismatch = 9,
+    #[error("invalid MIL resource graph")]
+    InvalidGraph = 10,
+    #[error("MIL resource capacity exceeded")]
+    CapacityExceeded = 11,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MilBatchMetrics {
+    pub command_count: u32,
+    pub supported_command_count: u32,
+    pub unsupported_command_count: u32,
+    pub created_resource_count: u32,
+    pub deleted_resource_count: u32,
+    pub updated_resource_count: u32,
+    pub total_bytes: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("MIL batch at byte {offset}: {status}")]
+pub struct MilBatchError {
+    pub status: MilStatus,
+    pub offset: u32,
+    pub metrics: MilBatchMetrics,
+}
+
+const TYPE_VISUAL: u32 = 39;
+const TYPE_VIEWPORT_3D_VISUAL: u32 = 40;
+const TYPE_RENDER_DATA: u32 = 43;
+const TYPE_RENDER_TARGET: u32 = 45;
+const TYPE_HWND_RENDER_TARGET: u32 = 46;
+const TYPE_GENERIC_RENDER_TARGET: u32 = 47;
+const TYPE_DOUBLE: u32 = 49;
+const TYPE_COLOR: u32 = 50;
+const TYPE_POINT: u32 = 51;
+const TYPE_RECT: u32 = 52;
+const TYPE_SIZE: u32 = 53;
+const TYPE_MATRIX: u32 = 54;
+const TYPE_POINT_3D: u32 = 55;
+const TYPE_VECTOR_3D: u32 = 56;
+const TYPE_QUATERNION: u32 = 57;
+const TYPE_TRANSFORM_GROUP: u32 = 61;
+const TYPE_TRANSLATE_TRANSFORM: u32 = 62;
+const TYPE_SCALE_TRANSFORM: u32 = 63;
+const TYPE_SKEW_TRANSFORM: u32 = 64;
+const TYPE_ROTATE_TRANSFORM: u32 = 65;
+const TYPE_MATRIX_TRANSFORM: u32 = 66;
+const TYPE_RECTANGLE_GEOMETRY: u32 = 69;
+const TYPE_ELLIPSE_GEOMETRY: u32 = 70;
+const TYPE_GEOMETRY_GROUP: u32 = 71;
+const TYPE_COMBINED_GEOMETRY: u32 = 72;
+const TYPE_PATH_GEOMETRY: u32 = 73;
+const TYPE_SOLID_BRUSH: u32 = 75;
+const TYPE_DASH_STYLE: u32 = 84;
+const TYPE_PEN: u32 = 85;
+const TYPE_GEOMETRY_DRAWING: u32 = 87;
+const TYPE_DRAWING_GROUP: u32 = 91;
+const TYPE_GUIDELINE_SET: u32 = 92;
+const TYPE_BITMAP_CACHE: u32 = 94;
+const TYPE_LAST: u32 = 98;
+const MAX_VISUAL_DEPTH: usize = 256;
+const MAX_PATH_RECORDS: usize = 1 << 20;
+
+#[derive(Clone, Default)]
+enum Body {
+    #[default]
+    Empty,
+    Visual(Arc<visuals::Visual>),
+    Target(visuals::Target),
+    Record(resources::Record),
+    RenderData(Arc<[u8]>),
+}
+
+#[derive(Clone)]
+struct Resource {
+    kind: u32,
+    generation: u64,
+    body: Body,
+}
+
+#[derive(Default)]
+struct ResourceGraph {
+    resources: HashMap<u32, Resource>,
+    visibilities: HashMap<u32, MilVisualVisibility>,
+    point_rectangles: HashMap<u32, MilPointHitRectangle>,
+}
+
+/// Exclusive, reusable original MIL channel. Published scenes own their packed
+/// bytes and remain usable after graph updates and resource retirement.
+#[derive(Default)]
+pub struct MilChannel {
+    graph: ResourceGraph,
+    build_cache: Option<compile::BuildCache>,
+}
+
+impl MilChannel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn resource_count(&self) -> usize {
+        self.graph.resources.len()
+    }
+    pub fn resource_type(&self, handle: u32) -> Option<u32> {
+        self.graph.resources.get(&handle).map(|r| r.kind)
+    }
+    pub fn resource_generation(&self, handle: u32) -> Option<u64> {
+        self.graph.resources.get(&handle).map(|r| r.generation)
+    }
+    pub fn render_data(&self, handle: u32) -> Result<&[u8]> {
+        self.graph.render_data(handle)
+    }
+
+    /// Apply original ordered native packets as one transaction. Failure returns
+    /// the work observed up to the failing item and retains the prior graph.
+    pub fn apply(&mut self, bytes: &[u8]) -> std::result::Result<MilBatchMetrics, MilBatchError> {
+        let mut metrics = MilBatchMetrics {
+            total_bytes: bytes.len().min(u32::MAX as usize) as u32,
+            ..Default::default()
+        };
+        let mut reader = MilBatchReader::new(bytes);
+        let mut next = self.graph.candidate().map_err(|status| MilBatchError {
+            status,
+            offset: 0,
+            metrics,
+        })?;
+        loop {
+            let item = reader.next_command().map_err(|status| MilBatchError {
+                status,
+                offset: reader.offset(),
+                metrics,
+            })?;
+            let Some(item) = item else { break };
+            metrics.command_count += 1;
+            if let Err(status) = next.apply(item, &mut metrics) {
+                return Err(MilBatchError {
+                    status,
+                    offset: item.offset,
+                    metrics,
+                });
+            }
+            metrics.supported_command_count += 1;
+        }
+        self.graph = next;
+        self.build_cache = None;
+        Ok(metrics)
+    }
+}
+
+impl ResourceGraph {
+    fn candidate(&self) -> Result<Self> {
+        Ok(Self {
+            resources: clone_table(&self.resources)?,
+            visibilities: clone_table(&self.visibilities)?,
+            point_rectangles: clone_table(&self.point_rectangles)?,
+        })
+    }
+
+    fn require(&self, handle: u32, kind: u32) -> Result<&Resource> {
+        self.resources
+            .get(&handle)
+            .filter(|r| r.kind == kind)
+            .ok_or(MilStatus::InvalidHandle)
+    }
+
+    fn require_optional(&self, handle: u32, predicate: impl FnOnce(u32) -> bool) -> Result<()> {
+        if handle == 0
+            || self
+                .resources
+                .get(&handle)
+                .is_some_and(|entry| predicate(entry.kind))
+        {
+            Ok(())
+        } else {
+            Err(MilStatus::InvalidHandle)
+        }
+    }
+
+    fn update(&mut self, handle: u32, body: Body) -> Result<()> {
+        let resource = self
+            .resources
+            .get_mut(&handle)
+            .ok_or(MilStatus::InvalidHandle)?;
+        resource.body = body;
+        resource.generation = resource.generation.saturating_add(1);
+        Ok(())
+    }
+
+    fn render_data(&self, handle: u32) -> Result<&[u8]> {
+        match &self.require(handle, TYPE_RENDER_DATA)?.body {
+            Body::RenderData(data) => Ok(data),
+            Body::Empty => Ok(&[]),
+            _ => Err(MilStatus::InvalidGraph),
+        }
+    }
+
+    fn apply(&mut self, view: MilCommandView<'_>, metrics: &mut MilBatchMetrics) -> Result<()> {
+        use MilCommand::*;
+        match view.kind {
+            TransportSyncFlush => {
+                view.exact()?;
+                return Ok(());
+            }
+            TransportDestroyResourcesOnChannel => {
+                view.exact()?;
+                let count =
+                    u32::try_from(self.resources.len()).map_err(|_| MilStatus::CapacityExceeded)?;
+                metrics.deleted_resource_count = metrics
+                    .deleted_resource_count
+                    .checked_add(count)
+                    .ok_or(MilStatus::CapacityExceeded)?;
+                *self = Self::default();
+                return Ok(());
+            }
+            ChannelCreateResource => {
+                let view = view.exact()?;
+                let handle = view.word(4)?;
+                let kind = view.word(8)?;
+                if handle == 0 {
+                    return Err(MilStatus::MalformedBatch);
+                }
+                if !(1..TYPE_LAST).contains(&kind) {
+                    return Err(MilStatus::InvalidResourceType);
+                }
+                if self.resources.contains_key(&handle) {
+                    return Err(MilStatus::DuplicateHandle);
+                }
+                self.resources
+                    .try_reserve(1)
+                    .map_err(|_| MilStatus::InvalidArgument)?;
+                self.resources.insert(
+                    handle,
+                    Resource {
+                        kind,
+                        generation: 1,
+                        body: Body::Empty,
+                    },
+                );
+                metrics.created_resource_count += 1;
+                return Ok(());
+            }
+            ChannelDeleteResource => {
+                let view = view.exact()?;
+                let handle = view.word(4)?;
+                let kind = view.word(8)?;
+                let record = self
+                    .resources
+                    .get(&handle)
+                    .ok_or(MilStatus::InvalidHandle)?;
+                if record.kind != kind {
+                    return Err(MilStatus::ResourceTypeMismatch);
+                }
+                self.admit_delete(handle)?;
+                self.resources.remove(&handle);
+                self.visibilities.remove(&handle);
+                self.point_rectangles.remove(&handle);
+                metrics.deleted_resource_count += 1;
+                return Ok(());
+            }
+            RenderData => {
+                let header = view.kind.fixed_header_size();
+                let handle = view.word(4)?;
+                let bytes = view.word(8)? as usize;
+                let data = view.packet.get(header..).ok_or(MilStatus::MalformedBatch)?;
+                if bytes > data.len() || data.len() - bytes > 3 {
+                    return Err(MilStatus::MalformedBatch);
+                }
+                self.require(handle, TYPE_RENDER_DATA)?;
+                self.update(handle, Body::RenderData(owned(&data[..bytes])?))?;
+            }
+            VisualCreate
+            | VisualSetOffset
+            | VisualSetTransform
+            | VisualSetEffect
+            | VisualSetCacheMode
+            | VisualSetClip
+            | VisualSetAlpha
+            | VisualSetRenderOptions
+            | VisualSetContent
+            | VisualSetAlphaMask
+            | VisualSetGuidelineCollection
+            | VisualSetScrollableAreaClip
+            | VisualRemoveAllChildren
+            | VisualRemoveChild
+            | VisualInsertChildAt => self.apply_visual(view)?,
+            HwndTargetCreate
+            | HwndTargetSuppressLayered
+            | HwndTargetDpiChanged
+            | TargetUpdateWindowSettings
+            | GenericTargetCreate
+            | TargetSetRoot
+            | TargetSetClearColor
+            | TargetInvalidate
+            | TargetSetFlags => {
+                if !self.apply_target(view)? {
+                    return Ok(());
+                }
+            }
+            _ => {
+                if !self.apply_record(view)? {
+                    metrics.unsupported_command_count += 1;
+                    return Err(MilStatus::UnsupportedCommand);
+                }
+            }
+        }
+        metrics.updated_resource_count += 1;
+        Ok(())
+    }
+
+    fn admit_delete(&self, handle: u32) -> Result<()> {
+        // Detached RenderData is still an owner. Use original framed packet
+        // dependencies before consulting the other typed owner fields.
+        for (&owner, resource) in &self.resources {
+            if owner == handle {
+                continue;
+            }
+            if let Body::RenderData(data) = &resource.body {
+                let mut reader = MilBatchReader::new(data);
+                while let Some(item) = reader.next_command()? {
+                    resources::visit_render_dependencies(item, |dependency| {
+                        if dependency == handle {
+                            Err(MilStatus::InvalidGraph)
+                        } else {
+                            Ok(())
+                        }
+                    })?;
+                }
+            }
+        }
+        for (&owner, resource) in &self.resources {
+            if owner == handle {
+                continue;
+            }
+            let retained = match &resource.body {
+                Body::Visual(visual) => visual.references(handle),
+                Body::Target(target) => target.root == handle,
+                Body::Record(record) => record.dependencies.contains(&handle),
+                Body::Empty | Body::RenderData(_) => false,
+            };
+            if retained {
+                return Err(MilStatus::InvalidGraph);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn clone_table<T: Clone>(source: &HashMap<u32, T>) -> Result<HashMap<u32, T>> {
+    let mut copy = HashMap::new();
+    copy.try_reserve(source.len())
+        .map_err(|_| MilStatus::InvalidArgument)?;
+    copy.extend(
+        source
+            .iter()
+            .map(|(&handle, value)| (handle, value.clone())),
+    );
+    Ok(copy)
+}
+
+fn is_visual(kind: u32) -> bool {
+    matches!(kind, TYPE_VISUAL | TYPE_VIEWPORT_3D_VISUAL)
+}
+fn is_target(kind: u32) -> bool {
+    matches!(
+        kind,
+        TYPE_RENDER_TARGET | TYPE_HWND_RENDER_TARGET | TYPE_GENERIC_RENDER_TARGET
+    )
+}
+fn is_transform(kind: u32) -> bool {
+    (TYPE_TRANSFORM_GROUP..=TYPE_MATRIX_TRANSFORM).contains(&kind)
+}
+fn is_geometry(kind: u32) -> bool {
+    (68..=TYPE_PATH_GEOMETRY).contains(&kind)
+}
+fn is_brush(kind: u32) -> bool {
+    matches!(kind, TYPE_SOLID_BRUSH | 77 | 78 | 80..=83)
+}
+fn owned(data: &[u8]) -> Result<Arc<[u8]>> {
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(data.len())
+        .map_err(|_| MilStatus::CapacityExceeded)?;
+    owned.extend_from_slice(data);
+    Ok(owned.into())
+}
+fn finite(values: &[f64]) -> bool {
+    values.iter().all(|value| value.is_finite())
+}
+fn finite_f32(values: &[f64]) -> bool {
+    let maximum = f64::from(f32::MAX);
+    values
+        .iter()
+        .all(|value| (-maximum..=maximum).contains(value))
+}
+fn color(values: [f32; 4]) -> wire::Color {
+    let [r, g, b, a] = values;
+    wire::Color { r, g, b, a }
+}

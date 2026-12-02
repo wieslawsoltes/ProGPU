@@ -1,0 +1,909 @@
+//! Ordinary retained MIL drawing packets and nested drawing owners.
+use super::*;
+
+const WHITE: wire::Color = wire::Color {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 1.0,
+};
+const MAX_SCOPE: usize = SCENE_MAX_STACK_DEPTH as usize;
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Rectangle([f64; 4], [f64; 2]),
+    Ellipse([f64; 2], [f64; 2]),
+}
+impl Shape {
+    fn rectangle(self) -> [f64; 4] {
+        match self {
+            Self::Rectangle(rect, _) => rect,
+            Self::Ellipse([x, y], [rx, ry]) => [x - rx, y - ry, rx * 2.0, ry * 2.0],
+        }
+    }
+}
+
+impl Compiler<'_> {
+    pub(super) fn append_render_data(&mut self, data: &[u8], mut current: Scope) -> Result<()> {
+        use MilCommand::*;
+        let mut reader = MilBatchReader::new(data);
+        let mut stack: Vec<(Scope, bool)> = Vec::new();
+        while let Some(view) = reader.next_command()? {
+            resources::visit_render_dependencies(view, |_| Ok(()))?;
+            let pushes = matches!(
+                view.kind,
+                PushClip
+                    | PushOpacityMask
+                    | PushOpacity
+                    | PushOpacityAnimate
+                    | PushTransform
+                    | PushGuidelineSet
+                    | PushEffect
+                    | PushGuidelineY1
+                    | PushGuidelineY2
+            );
+            if pushes {
+                if stack.len() >= MAX_SCOPE {
+                    return Err(MilStatus::InvalidGraph);
+                }
+                stack
+                    .try_reserve(1)
+                    .map_err(|_| MilStatus::CapacityExceeded)?;
+            }
+            match view.kind {
+                PushOpacity | PushOpacityAnimate => {
+                    let opacity = view.double(4)?;
+                    if !(0.0..=1.0).contains(&opacity) {
+                        return Err(MilStatus::MalformedBatch);
+                    }
+                    let opacity = if view.kind == PushOpacityAnimate {
+                        check_padding(view, 16)?;
+                        self.graph.animated_double(opacity, view.word(12)?)?
+                    } else {
+                        opacity
+                    };
+                    self.push_opacity(None, admit_opacity(opacity)?, false)?;
+                    stack.push((current, true));
+                }
+                PushOpacityMask => {
+                    check_padding(view, 24)?;
+                    let bounds = view.floats::<4>(4)?.map(f64::from);
+                    let handle = view.word(20)?;
+                    if handle == 0
+                        || !finite(&bounds)
+                        || bounds[2] < bounds[0]
+                        || bounds[3] < bounds[1]
+                    {
+                        return Err(MilStatus::MalformedBatch);
+                    }
+                    let [x, y, r, b] = bounds;
+                    let bounds = current.transform.bounds([x, y, r - x, b - y])?;
+                    let alpha = self.uniform_mask(handle)?;
+                    self.push_opacity(Some(bounds), alpha, true)?;
+                    stack.push((current, true));
+                }
+                PushTransform | PushClip | PushGuidelineSet | PushEffect => {
+                    let mut next = current;
+                    if view.kind != PushEffect {
+                        check_padding(view, 8)?;
+                        let handle = view.word(4)?;
+                        match view.kind {
+                            PushTransform => {
+                                next.transform =
+                                    self.graph.transform(handle)?.compose(current.transform)
+                            }
+                            PushClip => self.clip_geometry(&mut next, handle)?,
+                            PushGuidelineSet => self.guideline_resource(&mut next, handle)?,
+                            _ => unreachable!("checked scope command"),
+                        }
+                    }
+                    self.save_scope(next, Default::default())?;
+                    stack.push((current, false));
+                    current = next;
+                }
+                Pop => {
+                    let (saved, layer) = stack.pop().ok_or(MilStatus::InvalidGraph)?;
+                    if layer {
+                        self.builder.pop_layer().map_err(builder_error)?;
+                    } else {
+                        self.builder.restore().map_err(builder_error)?;
+                    }
+                    current = saved;
+                }
+                DrawLine | DrawLineAnimate => {
+                    let mut a = view.doubles(4)?;
+                    let mut b = view.doubles(20)?;
+                    let pen = view.word(36)?;
+                    if !finite_f32(&a) || !finite_f32(&b) {
+                        return Err(MilStatus::MalformedBatch);
+                    }
+                    if view.kind == DrawLineAnimate {
+                        check_padding(view, 48)?;
+                        a = self.graph.animated_point(a, view.word(40)?)?;
+                        b = self.graph.animated_point(b, view.word(44)?)?;
+                    } else {
+                        check_padding(view, 40)?;
+                    }
+                    self.line(a, b, pen, current)?;
+                }
+                DrawRectangle
+                | DrawRectangleAnimate
+                | DrawRoundedRectangle
+                | DrawRoundedRectangleAnimate
+                | DrawEllipse
+                | DrawEllipseAnimate => {
+                    let (shape, brush, pen) = self.shape_command(view)?;
+                    self.paint_shape(shape, Affine::default(), brush, pen, current)?;
+                }
+                DrawGeometry => {
+                    check_padding(view, 16)?;
+                    self.geometry(view.word(12)?, view.word(4)?, view.word(8)?, current)?;
+                }
+                DrawDrawing => {
+                    check_padding(view, 8)?;
+                    self.drawing(view.word(4)?, current, 0)?;
+                }
+                _ => return Err(MilStatus::UnsupportedCommand),
+            }
+        }
+        if stack.is_empty() {
+            Ok(())
+        } else {
+            Err(MilStatus::InvalidGraph)
+        }
+    }
+
+    fn push_opacity(
+        &mut self,
+        bounds: Option<wire::ImageRect>,
+        alpha: f64,
+        source_mask: bool,
+    ) -> Result<()> {
+        let layer = wire::Layer {
+            flags: if alpha != 1.0 {
+                SCENE_LAYER_FORCE_ISOLATION
+            } else {
+                0
+            } | if bounds.is_some() {
+                SCENE_LAYER_BOUNDS
+            } else {
+                0
+            },
+            opacity: alpha as f32,
+            bounds: bounds.unwrap_or_default(),
+            blend_mode: BLEND_SRC_OVER,
+            mask_resource_index: SCENE_NO_INDEX,
+            effect_resource_index: SCENE_NO_INDEX,
+            ..Default::default()
+        };
+        let input = match (self.hit_owners, source_mask) {
+            (false, _) => NativeSceneLayerHitTestMode::Unspecified,
+            (true, false) => NativeSceneLayerHitTestMode::SourceOpacity,
+            (true, true) => NativeSceneLayerHitTestMode::SourceOpacityMask,
+        };
+        self.builder
+            .push_layer_with_source(layer, input, None)
+            .map_err(builder_error)
+    }
+
+    fn guideline_resource(&mut self, scope: &mut Scope, handle: u32) -> Result<()> {
+        if handle == 0 {
+            scope.guidelines = None;
+            scope.per_point_guidelines = false;
+            return Ok(());
+        }
+        let source = self.graph.record(handle, TYPE_GUIDELINE_SET)?.view();
+        if source.word(16)? != 0 {
+            return Err(MilStatus::UnsupportedCommand);
+        }
+        let mut offset = source.kind.fixed_header_size();
+        let counts = [source.word(8)? as usize / 8, source.word(12)? as usize / 8];
+        let mut axes = [Vec::new(), Vec::new()];
+        for (axis, count) in axes.iter_mut().zip(counts) {
+            axis.try_reserve_exact(count)
+                .map_err(|_| MilStatus::CapacityExceeded)?;
+            for _ in 0..count {
+                axis.push(source.double(offset)?);
+                offset += 8;
+            }
+            axis.sort_by(|a, b| a.partial_cmp(b).expect("guideline NaNs are rejected"));
+        }
+        self.static_guidelines(scope, [&axes[0], &axes[1]])
+    }
+
+    fn brush(&mut self, handle: u32) -> Result<u32> {
+        if let Some(&existing) = self.brushes.get(&handle) {
+            return Ok(existing);
+        }
+        let (rgba, opacity) = self.graph.solid_brush(handle)?;
+        self.brushes
+            .try_reserve(1)
+            .map_err(|_| MilStatus::CapacityExceeded)?;
+        let index = self
+            .builder
+            .add_solid_brush(rgba, opacity as f32)
+            .map_err(builder_error)?;
+        self.brushes.insert(handle, index);
+        Ok(index)
+    }
+
+    fn shape_command(&self, view: MilCommandView<'_>) -> Result<(Shape, u32, u32)> {
+        use MilCommand::*;
+        let mut initial: [f64; 4] = view.doubles(4)?;
+        if !finite_f32(&initial) {
+            return Err(MilStatus::MalformedBatch);
+        }
+        let (shape, brush, pen) = match view.kind {
+            DrawRectangle | DrawRectangleAnimate => {
+                if view.kind == DrawRectangleAnimate {
+                    check_padding(view, 48)?;
+                    initial = self.graph.animated_rect(initial, view.word(44)?)?;
+                }
+                (
+                    Shape::Rectangle(initial, [0.0; 2]),
+                    view.word(36)?,
+                    view.word(40)?,
+                )
+            }
+            DrawRoundedRectangle | DrawRoundedRectangleAnimate => {
+                let mut radii: [f64; 2] = view.doubles(36)?;
+                if !finite(&radii) {
+                    return Err(MilStatus::MalformedBatch);
+                }
+                if view.kind == DrawRoundedRectangleAnimate {
+                    check_padding(view, 72)?;
+                    initial = self.graph.animated_rect(initial, view.word(60)?)?;
+                    radii[0] = self.graph.animated_double(radii[0], view.word(64)?)?;
+                    radii[1] = self.graph.animated_double(radii[1], view.word(68)?)?;
+                }
+                if !finite(&radii) || initial[2] < 0.0 || initial[3] < 0.0 {
+                    return Err(MilStatus::MalformedBatch);
+                }
+                radii = [
+                    radii[0].clamp(0.0, initial[2] * 0.5),
+                    radii[1].clamp(0.0, initial[3] * 0.5),
+                ];
+                (
+                    Shape::Rectangle(initial, radii),
+                    view.word(52)?,
+                    view.word(56)?,
+                )
+            }
+            DrawEllipse | DrawEllipseAnimate => {
+                let [x, y, rx, ry] = initial;
+                let (mut center, mut radii) = ([x, y], [rx, ry]);
+                if view.kind == DrawEllipseAnimate {
+                    check_padding(view, 56)?;
+                    center = self.graph.animated_point(center, view.word(44)?)?;
+                    radii[0] = self.graph.animated_double(radii[0], view.word(48)?)?;
+                    radii[1] = self.graph.animated_double(radii[1], view.word(52)?)?;
+                }
+                if !finite_f32(&center) || !finite_f32(&radii) || radii.into_iter().any(|r| r < 0.0)
+                {
+                    return Err(MilStatus::MalformedBatch);
+                }
+                (
+                    Shape::Ellipse(center, radii),
+                    view.word(36)?,
+                    view.word(40)?,
+                )
+            }
+            _ => return Err(MilStatus::UnsupportedCommand),
+        };
+        rect(shape.rectangle())?;
+        Ok((shape, brush, pen))
+    }
+
+    pub(super) fn fixed_rectangle(
+        &self,
+        view: MilCommandView<'_>,
+    ) -> Result<([f64; 4], [f64; 2], Affine)> {
+        let rectangle = self
+            .graph
+            .animated_rect(view.doubles(24)?, view.word(68)?)?;
+        rect(rectangle)?;
+        let rx = self
+            .graph
+            .animated_double(view.double(8)?, view.word(60)?)?;
+        let ry = self
+            .graph
+            .animated_double(view.double(16)?, view.word(64)?)?;
+        if !finite_f32(&[rx, ry]) || rx < 0.0 || ry < 0.0 {
+            return Err(MilStatus::InvalidGraph);
+        }
+        Ok((
+            rectangle,
+            [rx.min(rectangle[2] * 0.5), ry.min(rectangle[3] * 0.5)],
+            self.graph.transform(view.word(56)?)?,
+        ))
+    }
+
+    fn geometry(&mut self, handle: u32, brush: u32, pen: u32, scope: Scope) -> Result<()> {
+        if brush == 0 && pen == 0 || handle == 0 {
+            return Ok(());
+        }
+        let source = self.graph.typed_record(handle, is_geometry)?.clone();
+        let view = source.view();
+        match view.kind {
+            MilCommand::LineGeometry => {
+                if pen == 0 {
+                    return Ok(());
+                }
+                let x = self
+                    .graph
+                    .animated_point(view.doubles(8)?, view.word(44)?)?;
+                let y = self
+                    .graph
+                    .animated_point(view.doubles(24)?, view.word(48)?)?;
+                let local = self.graph.transform(view.word(40)?)?;
+                self.line(local.map(x), local.map(y), pen, scope)
+            }
+            MilCommand::RectangleGeometry => {
+                let (rect, radii, local) = self.fixed_rectangle(view)?;
+                self.paint_shape(Shape::Rectangle(rect, radii), local, brush, pen, scope)
+            }
+            MilCommand::EllipseGeometry => {
+                let center = self
+                    .graph
+                    .animated_point(view.doubles(24)?, view.word(52)?)?;
+                let radii = [
+                    self.graph
+                        .animated_double(view.double(8)?, view.word(44)?)?,
+                    self.graph
+                        .animated_double(view.double(16)?, view.word(48)?)?,
+                ];
+                if radii.into_iter().any(|r| r < 0.0) {
+                    return Err(MilStatus::InvalidGraph);
+                }
+                let local = self.graph.transform(view.word(40)?)?;
+                self.paint_shape(Shape::Ellipse(center, radii), local, brush, pen, scope)
+            }
+            _ => Err(MilStatus::UnsupportedCommand),
+        }
+    }
+
+    fn drawing(&mut self, handle: u32, scope: Scope, depth: usize) -> Result<()> {
+        if handle == 0 {
+            return Ok(());
+        }
+        if depth >= MAX_VISUAL_DEPTH || self.active_drawings.contains(&handle) {
+            return Err(MilStatus::InvalidGraph);
+        }
+        self.active_drawings
+            .try_reserve(1)
+            .map_err(|_| MilStatus::CapacityExceeded)?;
+        self.active_drawings.insert(handle);
+        let source = self
+            .graph
+            .typed_record(handle, |kind| {
+                (TYPE_GEOMETRY_DRAWING..=TYPE_DRAWING_GROUP).contains(&kind)
+            })?
+            .clone();
+        let view = source.view();
+        let result = match view.kind {
+            MilCommand::GeometryDrawing => {
+                self.geometry(view.word(16)?, view.word(8)?, view.word(12)?, scope)
+            }
+            MilCommand::DrawingGroup => self.drawing_group(view, scope, depth),
+            _ => Err(MilStatus::UnsupportedCommand),
+        };
+        self.active_drawings.remove(&handle);
+        result
+    }
+
+    fn drawing_group(
+        &mut self,
+        view: MilCommandView<'_>,
+        mut scope: Scope,
+        depth: usize,
+    ) -> Result<()> {
+        let opacity = admit_opacity(
+            self.graph
+                .animated_double(view.double(8)?, view.word(24)?)?
+                * self.uniform_mask(view.word(28)?)?,
+        )?;
+        scope.transform = self
+            .graph
+            .transform(view.word(32)?)?
+            .compose(scope.transform);
+        scope.aliased |= view.word(40)? != 0;
+        scope.clear_type |= view.word(48)? != 0;
+        match view.word(44)? {
+            0 => {}
+            2 => scope.sampling = IMAGE_SAMPLING_FANT,
+            3 => scope.sampling = IMAGE_SAMPLING_NEAREST,
+            _ => scope.sampling = IMAGE_SAMPLING_LINEAR,
+        }
+        if view.word(36)? != 0 {
+            self.guideline_resource(&mut scope, view.word(36)?)?;
+        }
+        self.clip_geometry(&mut scope, view.word(20)?)?;
+        self.save_scope(scope, Default::default())?;
+        if opacity != 1.0 {
+            self.push_opacity(None, opacity, false)?;
+        }
+        for offset in (view.kind.fixed_header_size()..view.packet.len()).step_by(4) {
+            self.drawing(view.word(offset)?, scope, depth + 1)?;
+        }
+        if opacity != 1.0 {
+            self.builder.pop_layer().map_err(builder_error)?;
+        }
+        self.builder.restore().map_err(builder_error)
+    }
+
+    fn paint_shape(
+        &mut self,
+        shape: Shape,
+        local: Affine,
+        brush: u32,
+        pen: u32,
+        scope: Scope,
+    ) -> Result<()> {
+        if brush != 0 {
+            self.graph.typed_record(brush, is_brush)?;
+        }
+        if pen != 0 {
+            self.graph.record(pen, TYPE_PEN)?;
+        }
+        if brush == 0 && pen == 0 || scope.transform.collapsed() {
+            return Ok(());
+        }
+        let rectangle = shape.rectangle();
+        let local_rect = rect(rectangle)?;
+        let effective = local.compose(scope.transform);
+        let bounds = effective.bounds(rectangle)?;
+        if brush != 0 && !effective.collapsed() && rectangle[2] > 0.0 && rectangle[3] > 0.0 {
+            let brush = self.brush(brush)?;
+            let transform = local.wire()?;
+            if scope.per_point_guidelines {
+                return Err(MilStatus::UnsupportedCommand);
+            }
+            match shape {
+                Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 && rx != ry => {
+                    let path = rounded_path(rectangle, [rx, ry]);
+                    let record = wire::PathFill {
+                        segment_count: path.len() as u64,
+                        min_x: local_rect.x,
+                        min_y: local_rect.y,
+                        max_x: (rectangle[0] + rectangle[2]) as f32,
+                        max_y: (rectangle[1] + rectangle[3]) as f32,
+                        transform,
+                        color: WHITE,
+                        fill_rule: FILL_RULE_NON_ZERO,
+                        sample_grid: if scope.aliased { 1 } else { 8 },
+                        ..Default::default()
+                    };
+                    self.builder
+                        .draw_paths(&[record], &path, &[brush], bounds, SCENE_NO_INDEX, &[])
+                        .map_err(builder_error)?;
+                }
+                _ => {
+                    let (kind, radius) = match shape {
+                        Shape::Ellipse(..) => (PRIMITIVE_ELLIPSE, 0.0),
+                        Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 => {
+                            (PRIMITIVE_ROUNDED_RECTANGLE, rx as f32)
+                        }
+                        _ => (PRIMITIVE_RECTANGLE, 0.0),
+                    };
+                    let primitive = wire::AnalyticPrimitive {
+                        kind,
+                        flags: if scope.aliased {
+                            PRIMITIVE_FLAG_EDGE_ALIASED
+                        } else {
+                            0
+                        },
+                        x: local_rect.x,
+                        y: local_rect.y,
+                        width: local_rect.width,
+                        height: local_rect.height,
+                        corner_radius: radius,
+                        color: WHITE,
+                        transform,
+                        ..Default::default()
+                    };
+                    self.builder
+                        .draw_analytic(&[primitive], &[brush], bounds, SCENE_NO_INDEX)
+                        .map_err(builder_error)?;
+                }
+            }
+        }
+        if pen != 0 {
+            self.paint_fixed_stroke(shape, local, pen, scope)?;
+        }
+        match shape {
+            Shape::Ellipse(..) => self.metrics.ellipse_count += 1,
+            Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 => {
+                self.metrics.rounded_rectangle_count += 1
+            }
+            _ => self.metrics.rectangle_count += 1,
+        }
+        Ok(())
+    }
+
+    pub(super) fn pen(&self, handle: u32) -> Result<Option<Pen>> {
+        let view = self.graph.record(handle, TYPE_PEN)?.view();
+        let brush = view.word(24)?;
+        let thickness = self
+            .graph
+            .animated_double(view.double(8)?, view.word(28)?)?;
+        let miter_limit = view.double(16)?.max(1.0);
+        if !finite_f32(&[thickness, miter_limit]) || thickness < 0.0 {
+            return Err(MilStatus::InvalidGraph);
+        }
+        if brush == 0 || thickness == 0.0 {
+            return Ok(None);
+        }
+        let dash = view.word(48)?;
+        let mut intervals = Vec::new();
+        let mut offset = 0.0;
+        if dash != 0 {
+            let style = self.graph.record(dash, TYPE_DASH_STYLE)?.view();
+            offset = self
+                .graph
+                .animated_double(style.double(8)?, style.word(16)?)?;
+            if !finite_f32(&[offset]) {
+                return Err(MilStatus::InvalidGraph);
+            }
+            let start = style.kind.fixed_header_size();
+            intervals
+                .try_reserve_exact((style.packet.len() - start) / 8)
+                .map_err(|_| MilStatus::CapacityExceeded)?;
+            for position in (start..style.packet.len()).step_by(8) {
+                intervals.push(style.double(position)?);
+            }
+        }
+        Ok(Some(Pen {
+            brush,
+            thickness,
+            miter_limit,
+            dash: dash != 0,
+            intervals,
+            offset,
+            start: view.word(32)?,
+            end: view.word(36)?,
+            dash_cap: view.word(40)?,
+            join: view.word(44)?,
+        }))
+    }
+
+    fn line(&mut self, a: [f64; 2], b: [f64; 2], handle: u32, scope: Scope) -> Result<()> {
+        if handle == 0 {
+            return Ok(());
+        }
+        let Some(pen) = self.pen(handle)? else {
+            return Ok(());
+        };
+        if scope.transform.collapsed() {
+            return Ok(());
+        }
+        if !finite_f32(&a) || !finite_f32(&b) {
+            return Err(MilStatus::InvalidGraph);
+        }
+        if a == b {
+            return self.degenerate_line(a, pen, scope);
+        }
+        if scope.per_point_guidelines {
+            return Err(MilStatus::UnsupportedCommand);
+        }
+        let bounds = line_stroke_bounds(a, b, &pen)?;
+        let brush = self.brush(pen.brush)?;
+        let transformed = scope.transform.bounds(bounds)?;
+        let transform = NativeSceneBuilder::identity_transform();
+        if pen.dash {
+            let stroke = wire::Stroke {
+                struct_size: wire::Stroke::WIRE_SIZE as u32,
+                kind: SCENE_STROKE_POLYLINE,
+                flags: POLYLINE_FLAG_WPF_JOIN_SEMANTICS
+                    | if scope.aliased {
+                        POLYLINE_FLAG_EDGE_ALIASED
+                    } else {
+                        0
+                    },
+                point_count: 2,
+                dash_interval_count: pen.intervals.len() as u64,
+                color: WHITE,
+                transform,
+                stroke_thickness: pen.thickness as f32,
+                miter_limit: pen.miter_limit as f32,
+                dash_offset: pen.offset,
+                start_cap: pen.start,
+                end_cap: pen.end,
+                line_join: pen.join,
+                dash_cap: pen.dash_cap,
+                ..Default::default()
+            };
+            self.builder
+                .draw_strokes(
+                    &[stroke],
+                    &[point(a), point(b)],
+                    &pen.intervals,
+                    &[brush],
+                    transformed,
+                    SCENE_NO_INDEX,
+                )
+                .map_err(builder_error)?;
+        } else {
+            let primitive = wire::GeometryPrimitive {
+                kind: GEOMETRY_LINE,
+                flags: (if scope.aliased {
+                    PRIMITIVE_FLAG_EDGE_ALIASED
+                } else {
+                    0
+                }) | (pen.start << PRIMITIVE_START_CAP_SHIFT)
+                    | (pen.end << PRIMITIVE_END_CAP_SHIFT),
+                p0: point(a),
+                p1: point(b),
+                stroke_thickness: pen.thickness as f32,
+                color: WHITE,
+                transform,
+                ..Default::default()
+            };
+            self.builder
+                .draw_geometry(&[primitive], &[brush], transformed, SCENE_NO_INDEX)
+                .map_err(builder_error)?;
+        }
+        self.metrics.line_count += 1;
+        Ok(())
+    }
+
+    fn degenerate_line(&mut self, [x, y]: [f64; 2], pen: Pen, scope: Scope) -> Result<()> {
+        if pen.start == STROKE_CAP_FLAT && pen.end == STROKE_CAP_FLAT {
+            return Ok(());
+        }
+        let half = pen.thickness * 0.5;
+        let left = x - if pen.start == STROKE_CAP_FLAT {
+            0.0
+        } else {
+            half
+        };
+        let right = x + if pen.end == STROKE_CAP_FLAT {
+            0.0
+        } else {
+            half
+        };
+        let bounds = [left, y - half, right - left, pen.thickness];
+        if bounds[2] <= 0.0 || bounds[3] <= 0.0 || !finite_f32(&bounds) {
+            return Err(MilStatus::InvalidGraph);
+        }
+        let brush = self.brush(pen.brush)?;
+        if !degenerate_dash_visible(&pen.intervals, pen.offset)? {
+            return Ok(());
+        }
+        let mut primitives = [wire::GeometryPrimitive::default(); 2];
+        let mut count = 0;
+        for (start, cap) in [(true, pen.start), (false, pen.end)] {
+            if cap == STROKE_CAP_FLAT {
+                continue;
+            }
+            primitives[count] = wire::GeometryPrimitive {
+                kind: GEOMETRY_PATH_CAP,
+                flags: (if scope.aliased {
+                    PRIMITIVE_FLAG_EDGE_ALIASED
+                } else {
+                    0
+                }) | (cap << PRIMITIVE_START_CAP_SHIFT),
+                p0: point([x, y]),
+                p1: point([1.0, 0.0]),
+                p2: point([if start { 1.0 } else { 0.0 }, 0.0]),
+                stroke_thickness: pen.thickness as f32,
+                color: WHITE,
+                transform: NativeSceneBuilder::identity_transform(),
+                ..Default::default()
+            };
+            count += 1;
+        }
+        self.builder
+            .draw_geometry(
+                &primitives[..count],
+                &[brush; 2][..count],
+                scope.transform.bounds(bounds)?,
+                SCENE_NO_INDEX,
+            )
+            .map_err(builder_error)?;
+        self.metrics.line_count += 1;
+        Ok(())
+    }
+
+    fn paint_fixed_stroke(
+        &mut self,
+        _shape: Shape,
+        _local: Affine,
+        handle: u32,
+        _scope: Scope,
+    ) -> Result<()> {
+        if self.pen(handle)?.is_none() {
+            return Ok(());
+        }
+        Err(MilStatus::UnsupportedCommand)
+    }
+}
+
+pub(super) struct Pen {
+    pub brush: u32,
+    pub thickness: f64,
+    pub miter_limit: f64,
+    pub dash: bool,
+    pub intervals: Vec<f64>,
+    pub offset: f64,
+    pub start: u32,
+    pub end: u32,
+    pub dash_cap: u32,
+    pub join: u32,
+}
+
+fn degenerate_dash_visible(intervals: &[f64], mut offset: f64) -> Result<bool> {
+    if intervals.is_empty() {
+        return Ok(true);
+    }
+    let count = if intervals.len() & 1 == 0 {
+        intervals.len()
+    } else {
+        intervals
+            .len()
+            .checked_mul(2)
+            .ok_or(MilStatus::UnsupportedCommand)?
+    };
+    let mut length = 0.0;
+    for index in 0..count {
+        let interval = intervals[index % intervals.len()];
+        if length > f64::MAX - interval {
+            return Err(MilStatus::UnsupportedCommand);
+        }
+        length += interval;
+    }
+    if !length.is_finite() || length <= 0.0 {
+        return Err(MilStatus::UnsupportedCommand);
+    }
+    offset %= length;
+    if !offset.is_finite() {
+        return Err(MilStatus::UnsupportedCommand);
+    }
+    if offset < 0.0 {
+        offset += length;
+    }
+    let mut index = 0;
+    let mut end = intervals[0];
+    while index + 1 < count && end < offset {
+        index += 1;
+        end += intervals[index % intervals.len()];
+    }
+    Ok(index & 1 == 0)
+}
+fn line_stroke_bounds(a: [f64; 2], b: [f64; 2], pen: &Pen) -> Result<[f64; 4]> {
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    let length = dx.hypot(dy);
+    if !length.is_finite() || length <= 0.0 {
+        return Err(MilStatus::InvalidGraph);
+    }
+    let half = pen.thickness * 0.5;
+    let [ux, uy] = [dx / length, dy / length];
+    let [nx, ny] = [-uy * half, ux * half];
+    let [mut left, mut top, mut right, mut bottom] = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut include = |x: f64, y: f64| {
+        if x < left {
+            left = x;
+        }
+        if y < top {
+            top = y;
+        }
+        if x > right {
+            right = x;
+        }
+        if y > bottom {
+            bottom = y;
+        }
+    };
+    for [x, y] in [a, b] {
+        include(x - nx, y - ny);
+        include(x + nx, y + ny);
+    }
+    for ([x, y], out, cap) in [(a, -1.0, pen.start), (b, 1.0, pen.end)] {
+        match cap {
+            STROKE_CAP_ROUND => {
+                include(x - half, y - half);
+                include(x + half, y + half);
+            }
+            STROKE_CAP_SQUARE => {
+                let [x, y] = [x + out * ux * half, y + out * uy * half];
+                include(x - nx, y - ny);
+                include(x + nx, y + ny);
+            }
+            STROKE_CAP_TRIANGLE => include(x + out * ux * half, y + out * uy * half),
+            _ => {}
+        }
+    }
+    let bounds = [left, top, right - left, bottom - top];
+    if !finite_f32(&bounds) || bounds[2] < 0.0 || bounds[3] < 0.0 {
+        return Err(MilStatus::InvalidGraph);
+    }
+    Ok(bounds)
+}
+
+fn check_padding(view: MilCommandView<'_>, offset: usize) -> Result<()> {
+    if view.word(offset)? == 0 {
+        Ok(())
+    } else {
+        Err(MilStatus::MalformedBatch)
+    }
+}
+fn point([x, y]: [f64; 2]) -> wire::Point {
+    wire::Point {
+        x: x as f32,
+        y: y as f32,
+    }
+}
+fn line_segment(a: [f64; 2], b: [f64; 2]) -> wire::PathSegment {
+    wire::PathSegment {
+        p0: point(a),
+        p1: point(b),
+        kind: PATH_SEGMENT_LINE,
+        ..Default::default()
+    }
+}
+fn arc_segment(
+    a: [f64; 2],
+    b: [f64; 2],
+    center: [f64; 2],
+    radii: [f64; 2],
+    start: f32,
+) -> wire::PathSegment {
+    wire::PathSegment {
+        p0: point(a),
+        p1: point(b),
+        p2: point(center),
+        p3: point(radii),
+        kind: PATH_SEGMENT_ARC,
+        pad0: start.to_bits(),
+        pad1: (std::f32::consts::PI * 0.5_f32).to_bits(),
+        pad2: 0,
+    }
+}
+fn rounded_path([left, top, w, h]: [f64; 4], [rx, ry]: [f64; 2]) -> [wire::PathSegment; 8] {
+    let (right, bottom) = (left + w, top + h);
+    let r = [
+        rx.clamp(0.0, (right - left) * 0.5),
+        ry.clamp(0.0, (bottom - top) * 0.5),
+    ];
+    let [rx, ry] = r;
+    let pi = std::f32::consts::PI;
+    let half = pi * 0.5;
+    [
+        arc_segment(
+            [left, top + ry],
+            [left + rx, top],
+            [left + rx, top + ry],
+            r,
+            pi,
+        ),
+        line_segment([left + rx, top], [right - rx, top]),
+        arc_segment(
+            [right - rx, top],
+            [right, top + ry],
+            [right - rx, top + ry],
+            r,
+            pi + half,
+        ),
+        line_segment([right, top + ry], [right, bottom - ry]),
+        arc_segment(
+            [right, bottom - ry],
+            [right - rx, bottom],
+            [right - rx, bottom - ry],
+            r,
+            0.0,
+        ),
+        line_segment([right - rx, bottom], [left + rx, bottom]),
+        arc_segment(
+            [left + rx, bottom],
+            [left, bottom - ry],
+            [left + rx, bottom - ry],
+            r,
+            half,
+        ),
+        line_segment([left, bottom - ry], [left, top + ry]),
+    ]
+}

@@ -32,6 +32,7 @@ Current implementation checkpoint (2026-12-02):
 | Native warm replay and hosts | Independent material/vector/path/glyph/image GPU reuse, persistent glyph tiles, compact spans and bundle promotion, fresh RGB and live blur, plus a shared winit and browser gallery | Original source, runtime, browser and performance qualification |
 | Native direct-frame APIs | Six owned render families, geometric buffer reuse, deferred uploads, independently retained clip planes and effect pools, fixed and advanced blends, original layer counters and a shared winit and browser gallery | Original byte, pixel, lifetime and performance qualification |
 | Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation, portable Direct2D shape capture, and retained stroke lowering with analytic curve dashes | Portable Direct2D draw-state and glyph adapters, original source and geometry qualification |
+| Native MIL channel | Canonical packet framing, transactional typed handle graph, target and visual ownership, solid shape and line drawing, and retained scene publication | Path, text, 3D and resource-specific source lowering in progress. Original source and application gates remain open |
 | Managed path atlas | Persistent R8 physical tiles, exact keys, staged cold raster work, retained-pixel growth and compaction, replacement-device recovery and compiled fill/hit caches | Original pixel, residency and performance qualification |
 | Latest `main` native additions | Layer effects and host programs, native PNG/JPEG writers and JPEG/GIF/BMP readers, pooled analytic mask uniforms, keyed outlines, LCD coverage, analytic shadows, outline weight, owner handoff and contextual GSUB matching | Original source, pixel, browser and package qualification |
 | Native document flow | Nested blocks, shared table tracks/cells, exact width/anchor/collision passes, page/column breaks, retained paragraph generations and atomic import/copy/reflow | Original source/error/lifetime/browser/performance controls |
@@ -68,8 +69,8 @@ Current implementation checkpoint (2026-12-02):
 
 | Completion measure | Estimate |
 | --- | ---: |
-| Overall goal | 77% |
-| Implementation | 95% |
+| Overall goal | 78% |
+| Implementation | 96% |
 | Validation and qualification | 20% |
 
 These estimates use `main` at `8ba5a217d` as the source baseline. Builds and
