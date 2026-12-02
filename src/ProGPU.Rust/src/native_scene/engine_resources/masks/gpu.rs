@@ -1,7 +1,8 @@
 //! Immutable original GPU mask work; providers run only before encoding.
 use super::*;
 use crate::native_scene::engine_gpu::{
-    NativeGpuUniforms, NativeMaskBinding, NativePipelineCache, NativeRenderPipeline,
+    MaskUniformSlots, NativeGpuUniforms, NativeMaskBinding, NativePipelineCache,
+    NativeRenderPipeline,
 };
 use std::{future::Future, pin::Pin};
 use wgpu::util::DeviceExt;
@@ -118,6 +119,7 @@ pub struct NativeMaskEngine {
     pictures: picture_cache::PictureCache,
     clips: Option<clip::Cache>,
     clip_atlas_size: u32,
+    analytic_slots: MaskUniformSlots,
 }
 impl NativeMaskEngine {
     pub fn new(
@@ -150,6 +152,7 @@ impl NativeMaskEngine {
             pictures: Default::default(),
             clips: None,
             clip_atlas_size: 1024,
+            analytic_slots: MaskUniformSlots::default(),
         })
     }
     pub fn preflight(
@@ -220,10 +223,33 @@ impl NativeMaskEngine {
         request: Arc<NativeMaskRequest>,
         resolver: &mut dyn NativePictureMaskResolver,
     ) -> Result<PreparedNativeMask, Error> {
+        self.prepare_mask(request, resolver, false).await
+    }
+    pub(crate) fn recycle_analytic_slots(&mut self) {
+        self.analytic_slots.recycle();
+    }
+    pub(crate) fn flush_analytic_slots(&mut self) -> (u64, u64) {
+        self.analytic_slots.flush(&self.queue)
+    }
+    pub(crate) async fn prepare_for_replay(
+        &mut self,
+        request: Arc<NativeMaskRequest>,
+        resolver: &mut dyn NativePictureMaskResolver,
+    ) -> Result<PreparedNativeMask, Error> {
+        self.prepare_mask(request, resolver, true).await
+    }
+    async fn prepare_mask(
+        &mut self,
+        request: Arc<NativeMaskRequest>,
+        resolver: &mut dyn NativePictureMaskResolver,
+        pooled: bool,
+    ) -> Result<PreparedNativeMask, Error> {
         self.preflight(&request, resolver)?;
         let cold = self.dummy.is_none();
         self.initialize().await?;
-        let node = self.prepare_node(&request.node, &request, resolver).await?;
+        let node = self
+            .prepare_node(&request.node, &request, resolver, pooled)
+            .await?;
         let mut metrics = node.metrics;
         if cold {
             metrics.add(NativeMaskMetrics {
@@ -245,6 +271,7 @@ impl NativeMaskEngine {
         node: &'a MaskNode,
         request: &'a NativeMaskRequest,
         resolver: &'a mut dyn NativePictureMaskResolver,
+        pooled: bool,
     ) -> Pin<Box<dyn Future<Output = Result<PreparedNode, Error>> + 'a>> {
         Box::pin(async move {
             let mut metrics = NativeMaskMetrics::default();
@@ -450,7 +477,7 @@ impl NativeMaskEngine {
                 MaskNode::Composite { opacity, children } => {
                     let mut prepared = allocate(children.len())?;
                     for child in children.iter() {
-                        prepared.push(self.prepare_node(child, request, resolver).await?);
+                        prepared.push(self.prepare_node(child, request, resolver, pooled).await?);
                     }
                     metrics.texture_bytes = u64::from(request.target.size()[0])
                         * u64::from(request.target.size()[1])
@@ -479,10 +506,23 @@ impl NativeMaskEngine {
             let pipelines = self.pipelines.as_ref().ok_or(Error::ResourceDomain)?;
             let sampler = &self.samplers.as_ref().ok_or(Error::ResourceDomain)?
                 [usize::from(sampling == MaskSampling::Linear)];
-            let binding = Arc::new(
+            let binding = if pooled && matches!(node, MaskNode::Analytic(_)) {
+                let (binding, page, slot) = NativeMaskBinding::prepare_pooled_analytic(
+                    pipelines,
+                    texture.clone(),
+                    sampler,
+                    uniforms,
+                    &mut self.analytic_slots,
+                )
+                .await?;
+                metrics.analytic_uniform_pages += u64::from(page);
+                metrics.analytic_slot_bindings += u64::from(slot);
+                binding
+            } else {
                 NativeMaskBinding::prepare(pipelines, texture.clone(), sampler, uniforms, chain)
-                    .await?,
-            );
+                    .await?
+            };
+            let binding = Arc::new(binding);
             metrics.uniform_upload_bytes += binding.upload_bytes();
             Ok(PreparedNode {
                 texture,

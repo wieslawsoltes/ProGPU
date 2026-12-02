@@ -40,6 +40,7 @@ mod pipeline;
 pub use commands::PreparedNativeDraw;
 pub use frame::{NativeFrameBindings, NativeGpuUniforms};
 pub use layout::NativeRenderLayouts;
+pub(crate) use mask::MaskUniformSlots;
 pub use mask::NativeMaskBinding;
 pub use material::{NativeMaterialGpuMetrics, PreparedNativeMaterials};
 pub use pages::{NativeGlyphFrameBindings, NativeGlyphRenderPage};

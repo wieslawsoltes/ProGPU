@@ -117,12 +117,15 @@ impl NativeSceneGpuContext {
             ))
         };
         let mut masks = Vec::new();
+        self.masks.recycle_analytic_slots();
         masks
             .try_reserve_exact(candidate.masks.len())
             .map_err(|_| Error::Capacity)?;
         for request in &candidate.masks {
             masks.push(Arc::new(
-                self.masks.prepare(request.clone(), pictures).await?,
+                self.masks
+                    .prepare_for_replay(request.clone(), pictures)
+                    .await?,
             ));
         }
         let mask_at = |index: usize| -> Option<Arc<PreparedNativeMask>> {
@@ -410,6 +413,9 @@ impl NativeSceneGpuContext {
             self.clear.as_ref(),
             rgb,
         )?;
+        let (analytic_bytes, analytic_writes) = self.masks.flush_analytic_slots();
+        result.masks.analytic_uniform_write_bytes = analytic_bytes;
+        result.masks.analytic_uniform_writes = analytic_writes;
         let execution = encoded.submit(&self.queue, &mut pool)?;
         // Only successful submission makes this candidate the engine's current
         // target/cache generation. Every previous owner survives its consumers.

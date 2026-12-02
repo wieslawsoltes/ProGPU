@@ -135,6 +135,13 @@ pub struct NativeMaskMetrics {
     pub submission_count: u64,
     pub texture_upload_bytes: u64,
     pub uniform_upload_bytes: u64,
+    /// Allocations of original 256-slot analytic uniform pages.
+    pub analytic_uniform_pages: u64,
+    /// New bindings at unique offsets in the pooled pages.
+    pub analytic_slot_bindings: u64,
+    /// Physical queue writes, including the original zero-padded slots and gaps.
+    pub analytic_uniform_write_bytes: u64,
+    pub analytic_uniform_writes: u64,
     pub geometry_upload_bytes: u64,
     pub render_passes: u32,
     pub path_rasters: u32,
@@ -157,6 +164,10 @@ impl NativeMaskMetrics {
         add!(submission_count);
         add!(texture_upload_bytes);
         add!(uniform_upload_bytes);
+        add!(analytic_uniform_pages);
+        add!(analytic_slot_bindings);
+        add!(analytic_uniform_write_bytes);
+        add!(analytic_uniform_writes);
         add!(geometry_upload_bytes);
         add!(render_passes);
         add!(path_rasters);

@@ -1,6 +1,8 @@
 use super::*;
 use crate::{mask::MaskUniforms, native_scene::engine_resources::NativeImageTexture};
 use wgpu::util::DeviceExt;
+mod slots;
+pub(crate) use slots::MaskUniformSlots;
 
 /// The already resolved original sampled/analytic mask and optional three-record
 /// chain. This binding preserves actual source views and uniform bytes; source
@@ -12,6 +14,7 @@ pub struct NativeMaskBinding {
     source: NativeImageTexture,
     primary: wgpu::Buffer,
     chain: Option<wgpu::Buffer>,
+    slot: Option<slots::SlotLease>,
 }
 impl NativeMaskBinding {
     pub fn device(&self) -> &wgpu::Device {
@@ -32,6 +35,10 @@ impl NativeMaskBinding {
     }
     pub fn uniform_buffers(&self) -> (&wgpu::Buffer, Option<&wgpu::Buffer>) {
         (&self.primary, self.chain.as_ref())
+    }
+    /// Byte offset of the primary record in its backing uniform buffer.
+    pub fn primary_uniform_offset(&self) -> u64 {
+        self.slot.as_ref().map_or(0, slots::SlotLease::offset)
     }
     pub fn upload_bytes(&self) -> u64 {
         if self.chained { 384 } else { 96 }
@@ -97,7 +104,43 @@ impl NativeMaskBinding {
             source,
             primary,
             chain,
+            slot: None,
         })
+    }
+
+    pub(crate) async fn prepare_pooled_analytic(
+        pipelines: &NativePipelineCache,
+        source: NativeImageTexture,
+        sampler: &wgpu::Sampler,
+        primary: MaskUniforms,
+        pool: &mut MaskUniformSlots,
+    ) -> Result<(Self, bool, bool), Error> {
+        let device = pipelines.device();
+        if device != source.device() {
+            return Err(Error::ResourceDomain);
+        }
+        let prepared = pool
+            .prepare(
+                device,
+                &pipelines.layouts().image.mask,
+                &source,
+                sampler,
+                &mask_bytes(primary),
+            )
+            .await?;
+        Ok((
+            Self {
+                device: device.clone(),
+                binding: prepared.binding,
+                chained: false,
+                source,
+                primary: prepared.buffer,
+                chain: None,
+                slot: Some(prepared.lease),
+            },
+            prepared.new_page,
+            prepared.new_binding,
+        ))
     }
 }
 fn mask_bytes(record: MaskUniforms) -> [u8; 96] {
