@@ -6,7 +6,7 @@ use std::collections::HashSet;
 #[derive(Clone)]
 pub(super) struct Record {
     pub kind: MilCommand,
-    bytes: Arc<[u8]>,
+    pub(super) bytes: Arc<[u8]>,
     pub dependencies: Arc<[u32]>,
 }
 impl Record {
@@ -189,6 +189,7 @@ impl ResourceGraph {
             DashStyle => TYPE_DASH_STYLE,
             Pen => TYPE_PEN,
             GeometryDrawing => TYPE_GEOMETRY_DRAWING,
+            GlyphRunDrawing => TYPE_GLYPH_RUN_DRAWING,
             DrawingImage => 59,
             ImageDrawing => 89,
             DrawingGroup => TYPE_DRAWING_GROUP,
@@ -388,6 +389,11 @@ impl ResourceGraph {
             GeometryDrawing => self.append_dependencies(
                 view,
                 &[(8, Brush), (12, Exact(TYPE_PEN)), (16, Geometry)],
+                &mut dependencies,
+            )?,
+            GlyphRunDrawing => self.append_dependencies(
+                view,
+                &[(8, Exact(TYPE_GLYPH_RUN)), (12, Brush)],
                 &mut dependencies,
             )?,
             DrawingImage => self.append_dependencies(view, &[(8, Drawing)], &mut dependencies)?,

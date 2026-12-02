@@ -139,6 +139,9 @@ impl Compiler<'_> {
                     check_padding(view, 16)?;
                     self.geometry(view.word(12)?, view.word(4)?, view.word(8)?, current)?;
                 }
+                DrawGlyphRun => {
+                    self.paint_glyph_run(MilGlyphRunDrawing::from_draw(view)?, current)?
+                }
                 DrawDrawing => {
                     check_padding(view, 8)?;
                     self.drawing(view.word(4)?, current, 0)?;
@@ -225,6 +228,151 @@ impl Compiler<'_> {
             .map_err(builder_error)?;
         self.brushes.insert(handle, index);
         Ok(index)
+    }
+
+    pub(super) fn material_brush(
+        &mut self,
+        handle: u32,
+        bounds: [f64; 4],
+        effective: Affine,
+    ) -> Result<u32> {
+        let record = self.graph.typed_record(handle, is_brush)?;
+        if matches!(
+            record.kind,
+            MilCommand::LinearGradientBrush | MilCommand::RadialGradientBrush
+        ) {
+            let (brush, stops) = self.graph.gradient_brush(handle, bounds, effective.0)?;
+            return self.builder.add_brush(brush, &stops).map_err(builder_error);
+        }
+        self.brush(handle)
+    }
+
+    fn paint_glyph_run(&mut self, source: MilGlyphRunDrawing, mut scope: Scope) -> Result<()> {
+        if source.glyph_run == 0 {
+            return Ok(());
+        }
+        let run = self.graph.glyph_run(source.glyph_run);
+        let mut glyph_scope = glyphs::GlyphScope {
+            transform: scope.transform.0,
+            dpi: self.dpi,
+            text_rendering: scope.text_rendering,
+            text_hinting: scope.text_hinting,
+            preserve_baseline: false,
+            has_guidelines: scope.guidelines.is_some(),
+            clear_type_enabled: scope.clear_type,
+            subpixel_text_disabled: false,
+        };
+        if let Ok(run) = &run {
+            run.admit_hinted_scope(glyph_scope)?;
+        }
+        if source.foreground_brush == 0 {
+            return Ok(());
+        }
+        let run = run?;
+        if self.dpi[0] != self.dpi[1] {
+            return Err(MilStatus::UnsupportedCommand);
+        }
+        let saved = if let Some(guidelines) = scope.guidelines {
+            let y = scope.transform.map(run.origin().map(f64::from))[1] as f32;
+            let offset = self
+                .builder
+                .glyph_guideline_offset(guidelines, y, self.dpi[1] as f32)
+                .ok_or(MilStatus::InvalidGraph)?;
+            scope.guidelines = Some(
+                self.builder
+                    .add_guideline_set_with_offsets(
+                        &[],
+                        &[f64::from(y)],
+                        &[],
+                        &[f64::from(offset)],
+                        false,
+                        false,
+                    )
+                    .map_err(builder_error)?,
+            );
+            scope.per_point_guidelines = false;
+            glyph_scope.preserve_baseline = true;
+            self.save_scope(scope, Default::default())?;
+            true
+        } else {
+            false
+        };
+        let brush = self.graph.typed_record(source.foreground_brush, is_brush)?;
+        match brush.kind {
+            MilCommand::SolidColorBrush => {
+                let (color, opacity) = self.graph.solid_brush(source.foreground_brush)?;
+                self.glyphs.append(
+                    &mut self.builder,
+                    run,
+                    source.glyph_run,
+                    glyph_scope,
+                    color,
+                    opacity,
+                )?;
+            }
+            MilCommand::LinearGradientBrush | MilCommand::RadialGradientBrush => {
+                self.paint_gradient_glyphs(source, run, scope, glyph_scope)?;
+            }
+            _ => return Err(MilStatus::UnsupportedCommand),
+        }
+        if saved {
+            self.builder.restore().map_err(builder_error)?;
+        }
+        Ok(())
+    }
+
+    fn paint_gradient_glyphs(
+        &mut self,
+        source: MilGlyphRunDrawing,
+        run: &MilGlyphRun,
+        mut scope: Scope,
+        mut glyph_scope: glyphs::GlyphScope,
+    ) -> Result<()> {
+        if let Some(guidelines) = scope.guidelines {
+            if !self.has_request {
+                return Err(MilStatus::UnsupportedCommand);
+            }
+            let offset = self
+                .builder
+                .uniform_guideline_translation(guidelines, self.dpi[0] as f32)
+                .ok_or(MilStatus::UnsupportedCommand)?;
+            scope.transform.0[4] = f64::from(scope.transform.0[4] as f32 + offset.x);
+            scope.transform.0[5] = f64::from(scope.transform.0[5] as f32 + offset.y);
+            scope.guidelines = None;
+            glyph_scope.transform = scope.transform.0;
+            glyph_scope.has_guidelines = false;
+        }
+        let Some(layer) = glyphs::prepare_spatial_glyph_mask(
+            &mut self.builder,
+            run,
+            source.glyph_run,
+            glyph_scope,
+            scope.transform.0,
+        )?
+        else {
+            return Ok(());
+        };
+        let brush = self.material_brush(source.foreground_brush, run.bounds(), scope.transform)?;
+        scope.transform = Affine::default();
+        self.save_scope(scope, Default::default())?;
+        self.builder.push_layer(layer).map_err(builder_error)?;
+        let bounds = layer.bounds;
+        let primitive = wire::AnalyticPrimitive {
+            kind: PRIMITIVE_RECTANGLE,
+            flags: PRIMITIVE_FLAG_EDGE_ALIASED,
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            color: WHITE,
+            transform: NativeSceneBuilder::identity_transform(),
+            ..Default::default()
+        };
+        self.builder
+            .draw_analytic(&[primitive], &[brush], bounds, SCENE_NO_INDEX)
+            .map_err(builder_error)?;
+        self.builder.pop_layer().map_err(builder_error)?;
+        self.builder.restore().map_err(builder_error)
     }
 
     fn shape_command(&self, view: MilCommandView<'_>) -> Result<(Shape, u32, u32)> {
@@ -384,6 +532,9 @@ impl Compiler<'_> {
             MilCommand::GeometryDrawing => {
                 self.geometry(view.word(16)?, view.word(8)?, view.word(12)?, scope)
             }
+            MilCommand::GlyphRunDrawing => {
+                self.paint_glyph_run(MilGlyphRunDrawing::from_drawing(view)?, scope)
+            }
             MilCommand::DrawingGroup => self.drawing_group(view, scope, depth),
             _ => Err(MilStatus::UnsupportedCommand),
         };
@@ -453,7 +604,7 @@ impl Compiler<'_> {
         let effective = local.compose(scope.transform);
         let bounds = effective.bounds(rectangle)?;
         if brush != 0 && !effective.collapsed() && rectangle[2] > 0.0 && rectangle[3] > 0.0 {
-            let brush = self.brush(brush)?;
+            let brush = self.material_brush(brush, rectangle, effective)?;
             let transform = local.wire()?;
             if scope.per_point_guidelines {
                 return Err(MilStatus::UnsupportedCommand);
@@ -586,7 +737,7 @@ impl Compiler<'_> {
             return Err(MilStatus::UnsupportedCommand);
         }
         let bounds = line_stroke_bounds(a, b, &pen)?;
-        let brush = self.brush(pen.brush)?;
+        let brush = self.material_brush(pen.brush, bounds, scope.transform)?;
         let transformed = scope.transform.bounds(bounds)?;
         let transform = NativeSceneBuilder::identity_transform();
         if pen.dash {
@@ -665,7 +816,7 @@ impl Compiler<'_> {
         if bounds[2] <= 0.0 || bounds[3] <= 0.0 || !finite_f32(&bounds) {
             return Err(MilStatus::InvalidGraph);
         }
-        let brush = self.brush(pen.brush)?;
+        let brush = self.material_brush(pen.brush, bounds, scope.transform)?;
         if !degenerate_dash_visible(&pen.intervals, pen.offset)? {
             return Ok(());
         }

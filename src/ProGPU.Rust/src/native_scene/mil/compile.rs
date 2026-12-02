@@ -160,10 +160,13 @@ impl MilChannel {
             builder: NativeSceneBuilder::new(request.scene_id, request.generation)
                 .map_err(builder_error)?,
             brushes: HashMap::new(),
+            glyphs: glyphs::GlyphSceneCache::default(),
             metrics: MilSceneMetrics::default(),
             active_visuals: HashSet::new(),
             active_drawings: HashSet::new(),
             hit_owners: request.flags & HIT_TEST_INDEX != 0,
+            dpi: request.dpi_scale,
+            has_request: request.request_serial != 0,
         };
         if target.root != 0
             && (!target.window.has_window_surface || target.window.rendering_enabled)
@@ -312,7 +315,7 @@ impl Affine {
 }
 
 impl ResourceGraph {
-    fn transform(&self, handle: u32) -> Result<Affine> {
+    pub(super) fn transform(&self, handle: u32) -> Result<Affine> {
         self.transform_at(handle, &mut [0; MAX_VISUAL_DEPTH], 0)
     }
     fn transform_at(
@@ -432,10 +435,13 @@ struct Compiler<'a> {
     graph: &'a ResourceGraph,
     builder: NativeSceneBuilder,
     brushes: HashMap<u32, u32>,
+    glyphs: glyphs::GlyphSceneCache,
     metrics: MilSceneMetrics,
     active_visuals: HashSet<u32>,
     active_drawings: HashSet<u32>,
     hit_owners: bool,
+    dpi: [f64; 2],
+    has_request: bool,
 }
 impl Compiler<'_> {
     fn append_visual(&mut self, handle: u32, parent: Scope, depth: usize) -> Result<()> {
@@ -562,7 +568,16 @@ impl Compiler<'_> {
                 },
             )?;
         }
-        if visual.content != 0 {
+        if self.graph.resources[&handle].kind == TYPE_VIEWPORT_3D_VISUAL {
+            self.graph.append_viewport3d_content(
+                handle,
+                scope.transform.0,
+                scope.opacity,
+                scope.clip,
+                scope.guidelines.is_some(),
+                &mut self.builder,
+            )?;
+        } else if visual.content != 0 {
             let graph = self.graph;
             self.append_render_data(graph.render_data(visual.content)?, scope)?;
         }

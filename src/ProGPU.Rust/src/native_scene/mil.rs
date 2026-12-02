@@ -9,11 +9,16 @@ use std::{collections::HashMap, sync::Arc};
 mod protocol;
 pub use protocol::{MilBatchReader, MilCommand, MilCommandView};
 mod compile;
+mod glyphs;
+mod gradients;
 mod resources;
+mod three_d;
 mod visuals;
 pub use compile::{
     HIT_TEST_INDEX, MilSceneBuild, MilSceneBuildRequest, MilSceneMetrics, VISUAL_BRUSH,
 };
+pub use glyphs::{MilGlyphRun, MilGlyphRunDrawing};
+pub use three_d::MilViewport3dScene;
 pub use visuals::{
     MilPointHitRectangle, MilTargetSnapshot, MilVisualSnapshot, MilVisualVisibility,
     MilWindowTargetState,
@@ -69,6 +74,7 @@ pub struct MilBatchError {
 
 const TYPE_VISUAL: u32 = 39;
 const TYPE_VIEWPORT_3D_VISUAL: u32 = 40;
+const TYPE_GLYPH_RUN: u32 = 42;
 const TYPE_RENDER_DATA: u32 = 43;
 const TYPE_RENDER_TARGET: u32 = 45;
 const TYPE_HWND_RENDER_TARGET: u32 = 46;
@@ -97,6 +103,7 @@ const TYPE_SOLID_BRUSH: u32 = 75;
 const TYPE_DASH_STYLE: u32 = 84;
 const TYPE_PEN: u32 = 85;
 const TYPE_GEOMETRY_DRAWING: u32 = 87;
+const TYPE_GLYPH_RUN_DRAWING: u32 = 88;
 const TYPE_DRAWING_GROUP: u32 = 91;
 const TYPE_GUIDELINE_SET: u32 = 92;
 const TYPE_BITMAP_CACHE: u32 = 94;
@@ -112,6 +119,7 @@ enum Body {
     Target(visuals::Target),
     Record(resources::Record),
     RenderData(Arc<[u8]>),
+    GlyphRun(Arc<MilGlyphRun>),
 }
 
 #[derive(Clone)]
@@ -126,6 +134,7 @@ struct ResourceGraph {
     resources: HashMap<u32, Resource>,
     visibilities: HashMap<u32, MilVisualVisibility>,
     point_rectangles: HashMap<u32, MilPointHitRectangle>,
+    three_d: three_d::Graph,
 }
 
 /// Exclusive, reusable original MIL channel. Published scenes own their packed
@@ -195,6 +204,7 @@ impl ResourceGraph {
             resources: clone_table(&self.resources)?,
             visibilities: clone_table(&self.visibilities)?,
             point_rectangles: clone_table(&self.point_rectangles)?,
+            three_d: self.three_d.candidate()?,
         })
     }
 
@@ -296,6 +306,7 @@ impl ResourceGraph {
                 self.resources.remove(&handle);
                 self.visibilities.remove(&handle);
                 self.point_rectangles.remove(&handle);
+                self.three_d.remove(handle);
                 metrics.deleted_resource_count += 1;
                 return Ok(());
             }
@@ -310,6 +321,7 @@ impl ResourceGraph {
                 self.require(handle, TYPE_RENDER_DATA)?;
                 self.update(handle, Body::RenderData(owned(&data[..bytes])?))?;
             }
+            GlyphRunCreate => return self.apply_glyph_run_create(view, metrics),
             VisualCreate
             | VisualSetOffset
             | VisualSetTransform
@@ -339,7 +351,10 @@ impl ResourceGraph {
                 }
             }
             _ => {
-                if !self.apply_record(view)? {
+                if !self.apply_three_d(view)?
+                    && !self.apply_gradient(view)?
+                    && !self.apply_record(view)?
+                {
                     metrics.unsupported_command_count += 1;
                     return Err(MilStatus::UnsupportedCommand);
                 }
@@ -350,6 +365,7 @@ impl ResourceGraph {
     }
 
     fn admit_delete(&self, handle: u32) -> Result<()> {
+        self.three_d.admit_delete(handle)?;
         // Detached RenderData is still an owner. Use original framed packet
         // dependencies before consulting the other typed owner fields.
         for (&owner, resource) in &self.resources {
@@ -377,7 +393,7 @@ impl ResourceGraph {
                 Body::Visual(visual) => visual.references(handle),
                 Body::Target(target) => target.root == handle,
                 Body::Record(record) => record.dependencies.contains(&handle),
-                Body::Empty | Body::RenderData(_) => false,
+                Body::Empty | Body::RenderData(_) | Body::GlyphRun(_) => false,
             };
             if retained {
                 return Err(MilStatus::InvalidGraph);
