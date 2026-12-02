@@ -408,6 +408,7 @@ bool render_browser_frame(double, void*) {
     semantic_frame.target_view = reinterpret_cast<std::uintptr_t>(render_view);
     semantic_frame.clear_color = {0.01F, 0.015F, 0.03F, 1.0F};
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene"; });
     progpu::native::semantic_scene_builder native_builder(700U, 1U);
     std::uint32_t builder_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
     auto builder_state =
@@ -864,6 +865,7 @@ bool render_browser_frame(double, void*) {
         fail_engine("The updated browser retained scene was rebuilt.");
     }
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "geometry-scene"; });
     auto geometry_scene =
         progpu::native::tests::create_semantic_geometry_scene_stream(
             width,
@@ -920,6 +922,7 @@ bool render_browser_frame(double, void*) {
         fail_engine("The stable browser geometry page was rebuilt.");
     }
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "color-glyph-scene"; });
     auto color_glyph_scene =
         progpu::native::tests::create_semantic_color_glyph_scene_stream(
             width,
@@ -965,6 +968,7 @@ bool render_browser_frame(double, void*) {
             "The stable browser color-glyph page was rebuilt.");
     }
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "cubic-image-scene"; });
     auto cubic_image_scene =
         progpu::native::tests::create_semantic_cubic_image_scene_stream(
             width,
@@ -1008,6 +1012,7 @@ bool render_browser_frame(double, void*) {
         fail_engine("The stable browser cubic image page was rebuilt.");
     }
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "patch-image-scene"; });
     auto patch_image_scene =
         progpu::native::tests::create_semantic_image_patch_scene_stream(
             width,
@@ -1054,6 +1059,7 @@ bool render_browser_frame(double, void*) {
         fail_engine("The stable browser image patch page was rebuilt.");
     }
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "text-scene"; });
     auto text_scene =
         progpu::native::tests::create_semantic_text_scene_stream(
             width,
@@ -1100,6 +1106,7 @@ bool render_browser_frame(double, void*) {
             "The stable browser retained text page was rebuilt.");
     }
 
+    EM_ASM({ document.body.dataset.progpuNativeStage = "backdrop-scene"; });
     auto backdrop_scene =
         progpu::native::tests::create_semantic_backdrop_scene_stream(
             width,

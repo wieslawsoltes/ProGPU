@@ -2061,16 +2061,16 @@ progpu_native_status render_group_tree(
             }
             // Only a walk during which the atlas changed can leave a group naming the
             // old one: the groups are looked into then only.
-            bool changed = false;
+            bool atlas_invalidated = false;
             if ((uses_glyph_atlas && (engine->glyph_atlas_cache.epoch() != epoch_before ||
                                          engine->text_atlas_bind_group != atlas_before)) ||
                 (uses_path_atlas && (engine->path_atlas_cache.epoch() != path_epoch_before ||
                                         engine->path_atlas_bind_group != path_atlas_before))) {
                 for (const auto* group : compiled.order) {
-                    changed = changed || atlas_changed(*engine, *group);
+                    atlas_invalidated = atlas_invalidated || atlas_changed(*engine, *group);
                 }
             }
-            if (!changed) {
+            if (!atlas_invalidated) {
                 // The atlases every group now names. A walk that leaves a group
                 // naming an older one keeps the older record, so that the second
                 // walk looks into the groups.

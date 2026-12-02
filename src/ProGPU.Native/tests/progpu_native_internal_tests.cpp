@@ -2295,8 +2295,8 @@ void semantic_original_glyph_paint_wire_is_exact_and_independent() {
     const std::uint32_t index = 0xfedcba98U;
     progpu::native::gpu_glyph_instance instance{};
     instance.brush_index = -1.0F;
-    instance.padding = std::bit_cast<float>(index);
-    require(std::bit_cast<std::uint32_t>(instance.padding) == index && instance.brush_index == -1.0F);
+    instance.clip_packed = index;
+    require(instance.clip_packed == index && instance.brush_index == -1.0F);
 }
 
 void semantic_color_glyph_resource_is_strictly_validated() {

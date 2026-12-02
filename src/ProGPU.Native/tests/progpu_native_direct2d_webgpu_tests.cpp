@@ -2071,14 +2071,14 @@ void verify_group_pixels(const gpu_context& gpu)
         progpu_native_engine_destroy(flattened);
         flattened = create_engine(gpu);
         path_engine = create_engine(gpu);
-        groups::delta_writer small;
+        groups::delta_writer small_writer;
         plain.transform = translation(2.0F, 3.0F);
-        small.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        small_writer.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
         plain.transform = translation(30.5F, 44.0F);
-        small.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
-        small.content(1U, path_fragment(red, 4.0F, 5U, 2U, false));
-        small.content(4U, path_fragment(blue, 3.0F, 5U, 1U, false));
-        compare(small.build(scene + 1U, 1U), "small path groups drew other pixels than the flattened tree");
+        small_writer.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        small_writer.content(1U, path_fragment(red, 4.0F, 5U, 2U, false));
+        small_writer.content(4U, path_fragment(blue, 3.0F, 5U, 1U, false));
+        compare(small_writer.build(scene + 1U, 1U), "small path groups drew other pixels than the flattened tree");
         progpu_native_gpu_memory_snapshot settled{};
         for (std::uint64_t index = 0U; index < 2000U; ++index) {
             groups::delta_writer turn;
