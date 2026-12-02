@@ -100,6 +100,11 @@ on:
       - tests/Shared/ProGPU-Authored-*.ttf
       - .github/workflows/rust.yml
       - eng/progpu-test-rust-browser.sh
+      - eng/native-freetype.json
+      - eng/native-freetype-probe/**
+      - eng/progpu-prepare-freetype.py
+      - eng/progpu-prepare-freetype-windows.ps1
+      - eng/progpu-verify-freetype.py
   push:
     branches: [main]
     paths:
@@ -109,6 +114,11 @@ on:
       - src/ProGPU.Backend/Shaders/**
       - .github/workflows/rust.yml
       - eng/progpu-test-rust-browser.sh
+      - eng/native-freetype.json
+      - eng/native-freetype-probe/**
+      - eng/progpu-prepare-freetype.py
+      - eng/progpu-prepare-freetype-windows.ps1
+      - eng/progpu-verify-freetype.py
   workflow_dispatch:
 
 permissions:
@@ -199,34 +209,94 @@ jobs:
           retention-days: 7
 
   portable:
+    name: Rust native (${{ matrix.rid }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14, windows-latest]
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            host: x86_64-unknown-linux-gnu
+            portable_checks: true
+            source_oracles: true
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+            host: aarch64-unknown-linux-gnu
+          - os: macos-15-intel
+            rid: osx-x64
+            host: x86_64-apple-darwin
+          - os: macos-26
+            rid: osx-arm64
+            host: aarch64-apple-darwin
+            portable_checks: true
+            source_oracles: true
+          - os: windows-latest
+            rid: win-x64
+            host: x86_64-pc-windows-msvc
+            portable_checks: true
+          - os: windows-11-arm
+            rid: win-arm64
+            host: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - name: Install the minimum supported Rust toolchain
         shell: bash
         run: |
-          rustup toolchain install 1.90.0 --profile minimal --component rustfmt --component clippy
-          rustup override set 1.90.0
+          rustup toolchain install '1.90.0-${{ matrix.host }}' --profile minimal --component rustfmt --component clippy
+          rustup override set '1.90.0-${{ matrix.host }}'
+      - name: Verify the packaged FreeType admission sources
+        shell: bash
+        run: |
+          for file in native-freetype.json progpu-prepare-freetype.py progpu-verify-freetype.py; do
+            cmp "eng/$file" "src/ProGPU.Rust/freetype/build-support/eng/$file"
+          done
+      - name: Install Linux native font tools
+        if: runner.os == 'Linux'
+        run: ./eng/progpu-install-linux-packages.sh clang cmake ninja-build gnupg fonts-dejavu-core
+      - name: Install macOS native build tools
+        if: runner.os == 'macOS'
+        run: brew install ninja gnupg
+      - name: Build signed isolated font dependency
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          font_workspace="$(mktemp -d "${RUNNER_TEMP}/progpu-freetype.XXXXXXXX")"
+          font_workspace="$(cd "$font_workspace" && pwd -P)"
+          if [[ '${{ runner.os }}' == 'macOS' ]]; then
+            test_font='/System/Library/Fonts/Supplemental/Arial.ttf'
+          else
+            test_font='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+          fi
+          python3 ./eng/progpu-prepare-freetype.py \
+            --workspace "$font_workspace" --rid '${{ matrix.rid }}' --cc clang --cxx clang++ \
+            --test-font "$test_font"
+          echo "PROGPU_FREETYPE_MANIFEST=$font_workspace/install/progpu-freetype.json" >> "$GITHUB_ENV"
+      - name: Build signed isolated font dependency on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $fontWorkspace = Join-Path $env:RUNNER_TEMP ('progpu-freetype.' + [Guid]::NewGuid().ToString('N'))
+          ./eng/progpu-prepare-freetype-windows.ps1 -Rid '${{ matrix.rid }}' -Workspace $fontWorkspace
+          $fontManifest = Join-Path $fontWorkspace 'install/progpu-freetype.json'
+          "PROGPU_FREETYPE_MANIFEST=$fontManifest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Formatting and strict lints
         run: |
           cargo fmt --all --check
-          cargo clippy --locked --all-features --all-targets -- -D warnings
+          cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
       - name: CPU and canonical shader validation
-        run: |
-          cargo test --locked --all-features
-          cargo test --locked --no-default-features
+        run: cargo test --locked --workspace --all-features
+      - name: CPU validation without default features
+        if: matrix.portable_checks
+        run: cargo test --locked --no-default-features
       - uses: actions/setup-dotnet@v5
-        if: runner.os != 'Windows'
+        if: matrix.source_oracles
         with:
           dotnet-version: '10.0.403'
       - name: Original C++ and managed differential oracles
         id: original-oracles
-        if: runner.os != 'Windows'
+        if: matrix.source_oracles
         run: |
           python3 eng/progpu-generate-rust-unicode.py --check
           python3 eng/progpu-generate-rust-normalization-profiles.py --check
@@ -273,10 +343,11 @@ jobs:
         run: |
           python3 eng/progpu-audit-rust-normalization-runtime.py --output artifacts/progpu-rust/normalization-runtime.json
           cat artifacts/progpu-rust/normalization-runtime.json
-      - name: Verify distributable crate
+      - name: Verify the three distributable crates
+        if: matrix.portable_checks
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: cargo package --locked
+        run: cargo package --locked --workspace --all-features
 
   gpu:
     runs-on: ubuntu-24.04

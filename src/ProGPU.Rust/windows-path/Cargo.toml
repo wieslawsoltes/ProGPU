@@ -6,7 +6,7 @@ rust-version = "1.90"
 license = "MIT"
 description = "ProGPU's safe Windows desktop filesystem code-page adapter"
 repository = "https://github.com/wieslawsoltes/ProGPU"
-include = ["/Cargo.toml", "/src/**"]
+include = ["/Cargo.toml", "/src/**", "/LICENSE"]
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

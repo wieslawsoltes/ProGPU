@@ -1,3 +1,8 @@
+[workspace]
+members = ["src/ProGPU.Rust/freetype", "src/ProGPU.Rust/windows-path"]
+default-members = ["."]
+resolver = "3"
+
 [package]
 name = "progpu"
 version = "0.1.0"
@@ -56,6 +61,8 @@ include = [
     "/src/ProGPU.Compute/Shaders/ShadowBlurHorizontal.wgsl",
     "/src/ProGPU.Compute/Shaders/ShadowBlurVertical.wgsl",
     "/src/ProGPU.Text/UnicodeNormalizationData.bin",
+    "/tests/Shared/ProGPU-Authored-Scan-1.ttf",
+    "/tests/Shared/ProGPU-Authored-Curve-Scan-1.ttf",
 ]
 
 [lib]
