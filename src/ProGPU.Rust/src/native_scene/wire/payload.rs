@@ -679,6 +679,10 @@ record!(HitTestIndex, 40, {
     primitive_index_offset: u32,
     path_segment_offset: u32,
 });
+record!(HitTestQuery, 40, {
+    point: Point, region_max: Point, root_node_index: u32, primitive_count: u32,
+    node_count: u32, primitive_index_count: u32, flags: u32, path_segment_count: u32,
+});
 record!(ClipPath, 88, {
     segment_offset: u64,
     segment_count: u64,

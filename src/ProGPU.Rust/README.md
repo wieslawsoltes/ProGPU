@@ -31,8 +31,8 @@ Current implementation checkpoint (2026-12-02):
 | Native explicit CPU glyph coverage | Original scalar and cached SIMD coverage, exact padded arena/atlas writes, explicit flags and actual ISA reporting | Original numerical/coverage/provider/browser/performance controls; binary/RGB restrictions preserved |
 | Native warm replay and hosts | Independent material/vector/path/glyph/image GPU reuse, persistent glyph tiles, compact spans and bundle promotion, fresh RGB and live blur, plus a shared winit and browser gallery | Original source, runtime, browser and performance qualification |
 | Native direct-frame APIs | Six owned render families, geometric buffer reuse, deferred uploads, independently retained clip planes and effect pools, fixed and advanced blends, original layer counters and a shared winit and browser gallery | Original byte, pixel, lifetime and performance qualification |
-| Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation and ordered Direct2D path sinks | Portable Direct2D shape and draw-state adapters, original source and geometry qualification |
-| Managed path atlas | Persistent R8 physical tiles, exact keys, cold raster work, retained-pixel growth and compaction, and replacement-device recovery | Staged coverage and compiled path query caching, original pixel and residency qualification |
+| Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation, portable Direct2D shapes and point descriptions, and owned geometry capture | General retained stroke lowering and draw-state adapters, original source and geometry qualification |
+| Managed path atlas | Persistent R8 physical tiles, exact keys, staged cold raster work, retained-pixel growth and compaction, replacement-device recovery and compiled fill/hit caches | Original pixel, residency and performance qualification |
 | Latest `main` native additions | Layer effects and host programs, native PNG/JPEG writers and JPEG/GIF/BMP readers, pooled analytic mask uniforms, keyed outlines, LCD coverage, analytic shadows, outline weight, owner handoff and contextual GSUB matching | Original source, pixel, browser and package qualification |
 | Native document flow | Nested blocks, shared table tracks/cells, exact width/anchor/collision passes, page/column breaks, retained paragraph generations and atomic import/copy/reflow | Original source/error/lifetime/browser/performance controls |
 | Native hinted font producer | Optional original signed FreeType dependency, exclusive safe library/face ownership, interpreter/MM/nominal-size/phase control, checked owned slots and existing cache/shaper/replay integration | Six-RID ABI, native dependency provisioning, original source/pixel/lifetime/package/performance gates; portable/browser providers remain independent |
@@ -58,7 +58,7 @@ Current implementation checkpoint (2026-12-02):
 | GPU line/scatter series | Separate built-in/extension shaders, exact side-buffer selection, immutable CPU/GPU generations, same-device ownership, bounded reuse and actual upload metrics | Original cold/warm, byte/NaN/float/pixel/device/browser/performance controls |
 | Bounded opacity masks | Original declared bounds, active clip, 2-pixel padding/16-pixel storage and direct R8 Vector/Text/HintedGlyphPaint/Texture capture | Unsupported original mask source families stay explicit; all original source/pixel/lifetime/performance gates |
 | Retained interaction | Original command cache/quadtree, strict immutable source-Visual/command/glyph ownership, exact clip/template traversal and paragraph-backed hinted interaction | Actual platform producer adapters and all source/input/lifetime qualification |
-| GPU hit queries | Unchanged point/rectangle/ellipse shaders, single-pass and ordered-stage dispatch, same-device immutable index, raw 256-slot outputs/counters and asynchronous mapping | Original full-result/overflow/tie/compiler/runtime/browser/performance/package controls |
+| GPU hit queries | Original point/rectangle/ellipse shaders and ordered stages, retained scene query tokens, exact index admission, desktop copy boundary, browser texture packing and callback completion | Original full-result, overflow, tie, runtime, browser, performance and package controls |
 | 3D line and ACIS | Owned source arrays, exact generic/extension dispatch, dedicated pipelines, complete ACIS records and actual target camera generation | General late-camera text/path, static-DXF providers and all runtime/source qualification |
 | Mesh3D viewport | Complete geometry/material/light/edge producers, canonical solid/wireframe/edge pipelines, depth/MSAA, frozen resource budgets, source texture leases, retained output and six native/browser panels | Original compile/byte/pixel/lifetime/runtime/browser/performance controls; encoder-wide blur dedup and actual platform providers |
 | Mesh3D cameras | Original perspective/orthographic projection, raw property/change semantics, view/inverse transform and orbit/pan/wheel/key navigation; shared sample uses both cameras | Exact source/runtime math and host pointer/focus/capture/event dispatch; all pixels and performance |
@@ -68,8 +68,8 @@ Current implementation checkpoint (2026-12-02):
 
 | Completion measure | Estimate |
 | --- | ---: |
-| Overall goal | 76% |
-| Implementation | 94% |
+| Overall goal | 77% |
+| Implementation | 95% |
 | Validation and qualification | 20% |
 
 These estimates use `main` at `8ba5a217d` as the source baseline. Builds and
@@ -117,6 +117,14 @@ identity. The count follows retained pages, layers, masks, effects, nested
 captures and queue-owned batches. The last submission is an opaque wgpu
 receipt. Texture bytes describe logical texel storage, and opaque depth formats
 carry an unquantified count. [Direct renderer ownership](notes/native-direct-gpu-port.md).
+
+The retained renderer exposes `hit_test_index_status`, `begin_hit_test`,
+`poll_hit_test` and desktop `wait_hit_test`. Results use the installed scene's
+exact index and the caller's root and flags. The browser uses the original
+`HitTestReadback.wgsl` program. Its 65-record packing window is dispatched
+over aligned, overlapping ranges to carry the current 256-result capacity,
+while keeping the shader source intact. Browser callers poll from later event
+loop turns.
 
 The shared `--series` / browser `?scene=series` gallery authors twelve panels for
 both original line/scatter shader families, explicit and packed scatter radii,

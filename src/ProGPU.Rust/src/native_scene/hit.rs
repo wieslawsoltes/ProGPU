@@ -6,6 +6,19 @@ use crate::picture_archive::{ArchiveHitIndex, HitNode, HitPrimitive};
 use wire::WireRecord;
 
 impl NativeScene {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn retained_hit_test_index(&self) -> Option<(u32, wire::HitTestIndex)> {
+        let mut matches =
+            self.envelope().resources().enumerate().filter(|(_, view)| {
+                view.record.kind == wire::constants::SCENE_RESOURCE_HIT_TEST_INDEX
+            });
+        let (index, view) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some((index as u32, wire::HitTestIndex::read(view.payload)?))
+    }
+
     /// Obtain the original hit page for `GpuHitIndex::new`. Upload and execution
     /// still perform the existing device/provider/query-capacity admission.
     pub fn hit_index(&self, resource_index: u32) -> TransportResult<ArchiveHitIndex> {

@@ -53,6 +53,7 @@ struct Pending {
     resources: Arc<Resources>,
     execution: HitQueryExecution,
     capacity: Option<usize>,
+    mapped_bytes: u64,
     signal: Arc<Mutex<Signal>>,
 }
 /// Browser-safe map work. Abandonment drops only its actual resource owners;
@@ -80,11 +81,12 @@ impl HitQueryWork {
         resources: Arc<Resources>,
         execution: HitQueryExecution,
         capacity: Option<usize>,
+        mapped_bytes: u64,
     ) -> Self {
         let signal = Arc::new(Mutex::new(Signal::default()));
         let callback = signal.clone();
         staging
-            .slice(..)
+            .slice(..mapped_bytes)
             .map_async(wgpu::MapMode::Read, move |result| {
                 let wake = {
                     let mut state = callback.lock().unwrap_or_else(|e| e.into_inner());
@@ -104,9 +106,35 @@ impl HitQueryWork {
                 resources,
                 execution,
                 capacity,
+                mapped_bytes,
                 signal,
             }),
         }
+    }
+    pub(crate) fn submission(&self) -> Option<&wgpu::SubmissionIndex> {
+        self.pending.as_ref().map(|pending| &pending.submission)
+    }
+
+    /// Only a published map callback can complete this work. The native caller
+    /// drives device progress before probing; browser callers yield normally.
+    pub(crate) fn try_take_completed(&mut self) -> Option<Result<HitQueryOutput>> {
+        if let Some(output) = self.ready.take() {
+            return Some(Ok(output));
+        }
+        let terminal = self
+            .pending
+            .as_ref()?
+            .signal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .result
+            .take()?;
+        let pending = self.pending.take()?;
+        Some(
+            terminal
+                .map_err(|e| HitQueryError::Readback(e.to_string()))
+                .and_then(|()| pending.finish()),
+        )
     }
     /// Native hosts drive Device::poll while awaiting; browsers yield normally.
     pub async fn complete(mut self) -> Result<HitQueryOutput> {
@@ -162,21 +190,24 @@ impl HitQueryWork {
 }
 impl Pending {
     fn finish(self) -> Result<HitQueryOutput> {
-        let view = self
-            .staging
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|e| HitQueryError::Readback(e.to_string()))?;
+        let view = self.staging.slice(..self.mapped_bytes).get_mapped_range();
+        let view = match view {
+            Ok(view) => view,
+            Err(error) => {
+                self.staging.unmap();
+                return Err(HitQueryError::Readback(error.to_string()));
+            }
+        };
         let result = (|| {
             let count = self.capacity.map_or(1, |n| n + 1);
-            if view.len() != count * 32 {
-                return Err(HitQueryError::Readback("unexpected result extent".into()));
-            }
+            let bytes = view
+                .get(..count * 32)
+                .ok_or_else(|| HitQueryError::Readback("unexpected result extent".into()))?;
             let mut records = Vec::new();
             records
                 .try_reserve_exact(count)
                 .map_err(|_| Error::Capacity)?;
-            for bytes in view.chunks_exact(32) {
+            for bytes in bytes.chunks_exact(32) {
                 records.push(bytemuck::pod_read_unaligned::<HitResult>(bytes));
             }
             if self.execution == HitQueryExecution::OrderedStages && records[0].hit == u32::MAX {
@@ -192,5 +223,17 @@ impl Pending {
         drop(view);
         self.staging.unmap();
         result
+    }
+}
+impl crate::native_scene::engine_gpu::GpuMemoryOwner for HitQueryWork {
+    fn visit_gpu_memory(
+        &self,
+        inventory: &mut crate::native_scene::engine_gpu::NativeGpuMemoryInventory,
+    ) -> std::result::Result<(), Error> {
+        if let Some(pending) = &self.pending {
+            inventory.buffer(&pending.staging)?;
+            pending.resources.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
     }
 }

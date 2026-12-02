@@ -175,8 +175,11 @@ impl<T: GpuMemoryOwner> SubmissionInventory<T> {
         self.live.try_reserve(1).map_err(|_| Error::Capacity)
     }
     pub fn record(&mut self, receipt: wgpu::SubmissionIndex, owner: &Arc<T>) {
-        self.last = Some(receipt);
+        self.observe(receipt);
         self.live.push(Arc::downgrade(owner));
+    }
+    pub fn observe(&mut self, receipt: wgpu::SubmissionIndex) {
+        self.last = Some(receipt);
     }
     pub fn last(&self) -> Option<wgpu::SubmissionIndex> {
         self.last.clone()

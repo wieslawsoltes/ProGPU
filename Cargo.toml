@@ -14,6 +14,7 @@ include = [
     "/src/ProGPU.Scene/Shaders/Mesh3DEdges.wgsl",
     "/src/ProGPU.Scene/Shaders/CustomGrid.wgsl",
     "/src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl",
+    "/src/ProGPU.Native/Shaders/HitTestReadback.wgsl",
     "/src/ProGPU.Scene/Shaders/Hatch.wgsl",
     "/src/ProGPU.Scene/Shaders/Line3D.wgsl",
     "/src/ProGPU.Scene/Shaders/Native3D.wgsl",

@@ -29,6 +29,13 @@ pub struct ArchiveHitIndex {
     native_scene: Option<crate::native_scene::NativeScene>,
 }
 impl ArchiveHitIndex {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn rebind_native_owner(&self, scene: &crate::native_scene::NativeScene) -> Self {
+        let mut next = self.clone();
+        next.native_scene = Some(scene.clone());
+        next
+    }
+
     pub fn bounds(&self) -> [f32; 4] {
         let root = self.nodes[0];
         [

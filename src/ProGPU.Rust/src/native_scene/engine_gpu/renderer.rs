@@ -18,6 +18,7 @@ use crate::{
     path::ExecutionPreference,
 };
 mod compile;
+mod hit_test;
 mod metrics;
 mod pictures;
 mod prepare;
@@ -25,6 +26,8 @@ mod prepare;
 mod recovery;
 mod reuse;
 use compile::NativeSceneCandidate;
+use hit_test::RetainedHitQueries;
+pub use hit_test::{NativeHitQueryError, NativeHitQueryResult, NativeHitTestIndexStatus};
 use recovery::NativeDeviceRecovery;
 pub use recovery::{NativeRetainedCpuState, NativeSceneRecoveryError};
 use reuse::NativeReplayReuse;
@@ -85,6 +88,7 @@ pub struct NativeSceneRenderer {
     core: NativeSceneGpuContext,
     pictures: NativePictureRuntime,
     memory: NativeGpuMemoryInventory,
+    hit_tests: RetainedHitQueries,
 }
 impl NativeSceneRenderer {
     pub fn new(
@@ -145,6 +149,7 @@ impl NativeSceneRenderer {
             )?,
             pictures,
             memory: NativeGpuMemoryInventory::default(),
+            hit_tests: RetainedHitQueries::default(),
         })
     }
     pub fn device(&self) -> &wgpu::Device {
@@ -176,12 +181,13 @@ impl NativeSceneRenderer {
             .retained_cpu_state()
             .map(NativeRetainedCpuState::header);
         let (id, generation) = header.map_or((0, 0), |h| (h.scene_id, h.generation));
-        let (core, pictures) = (&self.core, &self.pictures);
+        let (core, pictures, hit_tests) = (&self.core, &self.pictures, &self.hit_tests);
         Ok(self
             .memory
             .snapshot(id, generation, core.submissions.last(), |inventory| {
                 core.visit_retained_gpu_memory(inventory)?;
                 pictures.visit_gpu_memory(inventory)?;
+                hit_tests.visit_gpu_memory(inventory)?;
                 core.submissions.visit(inventory)
             })?)
     }

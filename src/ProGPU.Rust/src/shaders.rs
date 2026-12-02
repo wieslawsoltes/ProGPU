@@ -221,6 +221,9 @@ pub const GPU_SCATTER_SERIES: &str =
 
 /// Original point/rectangle/ellipse GPU input queries and ordered stages.
 pub const HIT_TESTING: &str = include_str!("../../ProGPU.Vector/Shaders/GpuHitTesting.wgsl");
+/// Original browser hit-query word packing for texture-based readback.
+pub const HIT_TEST_READBACK: &str =
+    include_str!("../../ProGPU.Native/Shaders/HitTestReadback.wgsl");
 
 /// Original binding-free fullscreen procedural grid extension.
 pub const CUSTOM_GRID: &str = include_str!("../../ProGPU.Scene/Shaders/CustomGrid.wgsl");
