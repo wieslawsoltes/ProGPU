@@ -1,6 +1,7 @@
 //! Safe JPEG dependency boundary for original straight-RGBA image/font producers.
-//! The original C++ font API selects encoded payloads; it does not own a JPEG
-//! decoder. Only the image crate's public decoder API is consumed here.
+//! The C++ font API selects encoded payloads. This adapter uses the image
+//! crate's public API. The native image module's separate JPEG reader lives in
+//! `native_codec`.
 use super::{EncodedImageExecution, EncodedRaster, Image, ImageAlpha};
 use crate::{Error, path::ExecutionPreference};
 use ::image::{ColorType, ImageDecoder};

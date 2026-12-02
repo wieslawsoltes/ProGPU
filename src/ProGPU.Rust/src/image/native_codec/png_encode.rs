@@ -9,10 +9,14 @@ use huffman::{BitWriter, Token, write_block, write_stored};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum PngCompression {
+    /// Unfiltered rows in stored deflate blocks.
     None = 0,
+    /// Short match chains with eager matching.
     Fastest = 1,
+    /// Default match-chain effort with lazy matching.
     #[default]
     Optimal = 2,
+    /// Longest match-chain search with lazy matching.
     Smallest = 3,
 }
 

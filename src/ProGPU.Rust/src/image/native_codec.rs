@@ -1,28 +1,43 @@
 //! Owned native image codecs. The managed raster providers remain separate.
 
+mod adapters;
 mod jpeg_encode;
 mod png_encode;
+mod raster_decode;
+pub use adapters::{NativeRasterCodec, NativeRasterEncoder};
 pub use jpeg_encode::encode_jpeg_rgba;
 pub use png_encode::{PngCompression, encode_png_rgba};
+pub use raster_decode::{
+    NativeImageFormat, NativeRasterDecoder, NativeRasterImageSize, decode_raster_image_rgba,
+    detect_image_format, raster_image_size,
+};
 
 /// Original native image error codes. Successful operations return `Ok`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[repr(u32)]
 pub enum NativeImageError {
+    /// Dimensions, source pixels or another call argument are outside the contract.
     #[error("invalid image argument")]
     InvalidArgument = 1,
+    /// No complete supported signature is present.
     #[error("invalid image signature")]
     InvalidSignature = 2,
+    /// A format-specific header, marker or chunk is invalid.
     #[error("invalid image header or chunk")]
     InvalidChunk = 3,
+    /// The stored checksum differs from the computed checksum.
     #[error("image checksum mismatch")]
     ChecksumMismatch = 4,
+    /// The format or layout is outside this codec's supported inventory.
     #[error("unsupported image format")]
     UnsupportedFormat = 5,
+    /// Caller storage is shorter than the complete output.
     #[error("insufficient image buffer")]
     InsufficientBuffer = 6,
+    /// An admitted stream's compressed payload is invalid.
     #[error("invalid compressed image data")]
     InvalidCompressedData = 7,
+    /// Required storage cannot be allocated.
     #[error("image storage allocation failed")]
     OutOfMemory = 8,
 }
