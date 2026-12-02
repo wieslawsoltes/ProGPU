@@ -4,7 +4,10 @@
 //! renderer admission and scene compilation independent. An apply transaction
 //! publishes the complete candidate graph only after every item succeeds.
 use super::{NativeScene, NativeSceneBuilder, wire};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 mod protocol;
 pub use protocol::{MilBatchReader, MilCommand, MilCommandView};
@@ -166,7 +169,7 @@ struct ResourceGraph {
     point_rectangles: HashMap<u32, MilPointHitRectangle>,
     drawing_group_bounds: HashMap<u32, [f64; 4]>,
     cache_brush_sidebands: HashMap<u32, tiles::CacheBrushSideband>,
-    external_image_handles: HashMap<u32, ()>,
+    external_image_handles: HashSet<u32>,
     three_d: three_d::Graph,
     stroke_preparation_budget: Arc<super::execution::budget::NativeResidencyBudget>,
 }
@@ -179,7 +182,7 @@ impl Default for ResourceGraph {
             point_rectangles: HashMap::new(),
             drawing_group_bounds: HashMap::new(),
             cache_brush_sidebands: HashMap::new(),
-            external_image_handles: HashMap::new(),
+            external_image_handles: HashSet::new(),
             three_d: Default::default(),
             stroke_preparation_budget: Arc::new(
                 super::execution::budget::NativeResidencyBudget::new(8 * 1024 * 1024),
@@ -237,13 +240,18 @@ impl MilChannel {
 
 impl ResourceGraph {
     fn candidate(&self) -> Result<Self> {
+        let mut external_image_handles = HashSet::new();
+        external_image_handles
+            .try_reserve(self.external_image_handles.len())
+            .map_err(|_| MilStatus::InvalidArgument)?;
+        external_image_handles.extend(self.external_image_handles.iter().copied());
         Ok(Self {
             resources: clone_table(&self.resources)?,
             visibilities: clone_table(&self.visibilities)?,
             point_rectangles: clone_table(&self.point_rectangles)?,
             drawing_group_bounds: clone_table(&self.drawing_group_bounds)?,
             cache_brush_sidebands: clone_table(&self.cache_brush_sidebands)?,
-            external_image_handles: clone_table(&self.external_image_handles)?,
+            external_image_handles,
             three_d: self.three_d.candidate()?,
             stroke_preparation_budget: self.stroke_preparation_budget.clone(),
         })

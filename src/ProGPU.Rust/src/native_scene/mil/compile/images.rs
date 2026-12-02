@@ -12,7 +12,7 @@ impl Compiler<'_> {
         sources
             .try_reserve_exact(self.graph.external_image_handles.len())
             .map_err(|_| MilStatus::CapacityExceeded)?;
-        sources.extend(self.graph.external_image_handles.keys().copied());
+        sources.extend(self.graph.external_image_handles.iter().copied());
         sources.sort_unstable();
         let mut requirements = Vec::new();
         requirements
@@ -22,7 +22,11 @@ impl Compiler<'_> {
             .try_reserve(sources.len())
             .map_err(|_| MilStatus::CapacityExceeded)?;
         for handle in sources {
-            let resource = &self.graph.resources[&handle];
+            let resource = self
+                .graph
+                .resources
+                .get(&handle)
+                .ok_or(MilStatus::InvalidGraph)?;
             let Body::Image(source) = &resource.body else {
                 return Err(MilStatus::InvalidGraph);
             };
