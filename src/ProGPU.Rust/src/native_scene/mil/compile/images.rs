@@ -332,22 +332,6 @@ impl Compiler<'_> {
         storage: wire::ImageRect,
         scope: Scope,
     ) -> Result<u32> {
-        let mut coverage =
-            NativeSceneBuilder::new(self.builder.scene_id(), self.builder.generation())
-                .map_err(builder_error)?;
-        let guideline = coverage
-            .copy_guideline_set_from(
-                &self.builder,
-                scope.guidelines.ok_or(MilStatus::InvalidGraph)?,
-            )
-            .map_err(builder_error)?;
-        let state = coverage
-            .add_state(wire::State {
-                flags: SCENE_STATE_GUIDELINE_SET,
-                guideline_resource_index: guideline,
-                ..NativeSceneBuilder::identity_state()
-            })
-            .map_err(builder_error)?;
         let r = image.destination_rect;
         let right = r.x + r.width;
         let bottom = r.y + r.height;
@@ -376,23 +360,7 @@ impl Compiler<'_> {
             sample_grid: if scope.aliased { 1 } else { 8 },
             ..Default::default()
         }];
-        coverage
-            .save(state, Default::default())
-            .map_err(builder_error)?;
-        coverage
-            .draw_paths(&paths, &segments, &[], bounds, SCENE_NO_INDEX, &[])
-            .map_err(builder_error)?;
-        coverage.restore().map_err(builder_error)?;
-        let (bytes, _) = coverage.build().map_err(builder_error)?;
-        let mask = wire::LayerPictureMask {
-            bounds: storage,
-            transform: NativeSceneBuilder::identity_transform(),
-            opacity: 1.0,
-            ..Default::default()
-        };
-        self.builder
-            .add_picture_mask(mask, &bytes)
-            .map_err(builder_error)
+        self.guideline_picture_mask(&paths, &segments, bounds, storage, scope)
     }
 }
 

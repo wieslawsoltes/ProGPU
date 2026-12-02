@@ -6,6 +6,8 @@ The retained stroke producer applies intrinsic transforms before the pen. It kee
 
 Material bounds measure the widened bodies and caps before unioning the actual admitted WPF join triangles from the shared vector producer. The four join endpoints remain independent through that union. Tile masks and source hit records can use the same ordered lowered stroke primitives. The original conservative command cull remains separate from the painted material extent.
 
+Fixed rectangles, rounded rectangles and ellipses retain their original immediate analytic and typed contour routes. Degenerate geometry rotates its pen through the original rigid frame. Solid fixed-shape DrawingImage support uses the source transformed cubic and join bounds. Sampled pens preserve the actual collapsed outline or the ordered body/cap/join inventory for both mask storage and source hits.
+
 | Original source | SHA-256 |
 | --- | --- |
 | `src/ProGPU.Native/src/Mil/progpu_native_mil.cpp` | `904db81b61d4cd3e9618d6377c4aa3ad593ecfab07e978df5efe0f41f09e6460` |

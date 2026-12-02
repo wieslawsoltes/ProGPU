@@ -198,6 +198,10 @@ pub(super) struct GuidelineFrame {
 }
 
 impl GuidelineFrame {
+    pub(super) fn set_visual_brush(&mut self, selected: bool) -> bool {
+        std::mem::replace(&mut self.visual_brush, selected)
+    }
+
     pub fn new(runtime: GuidelineRuntime, dpi: [f64; 2], time_ns: u64, visual_brush: bool) -> Self {
         Self {
             runtime,

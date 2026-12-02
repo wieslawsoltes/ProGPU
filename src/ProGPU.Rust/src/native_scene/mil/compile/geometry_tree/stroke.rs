@@ -1,5 +1,8 @@
 //! Ordered composition strokes using the original geometry-before-pen frames.
-use super::super::paint::{Pen, Shape};
+use super::super::{
+    paint::{Pen, Shape},
+    tile_masks::{StrokeInventory, line_path},
+};
 use super::{
     leaf::{self, Combined, Fixed, Source},
     outline,
@@ -8,9 +11,7 @@ use super::{
 };
 use crate::native_scene::mil::{
     TYPE_SOLID_BRUSH,
-    path_geometry::{
-        MilPathGeometry, MilPathPen, MilPathStrokeContour, transformed_line_stroke_bounds,
-    },
+    path_geometry::{MilPathGeometry, MilPathStrokeContour, transformed_line_stroke_bounds},
 };
 
 const WHITE: wire::Color = wire::Color {
@@ -140,6 +141,7 @@ impl Compiler<'_> {
             .ok_or(MilStatus::InvalidHandle)?
             .kind
             != TYPE_SOLID_BRUSH;
+        let sampled = self.is_sampled_brush(pen.brush);
         let mut bounds = None;
         if spatial {
             for entry in &strokes {
@@ -157,6 +159,20 @@ impl Compiler<'_> {
         } else {
             [0.0; 4]
         };
+        if sampled {
+            let (_, world) = self.sampled_pen_frame(scope, scope.transform)?;
+            let mut inventory = StrokeInventory::default();
+            for entry in &strokes {
+                self.collect_sampled_entry(entry, scope, world, pen, &mut inventory)?;
+            }
+            return self.paint_sampled_pen(
+                pen.brush,
+                brush_bounds,
+                scope.transform,
+                scope,
+                inventory.coverage(),
+            );
+        }
         let brush = self.material_brush(pen.brush, brush_bounds, scope.transform)?;
         for entry in strokes {
             self.append_entry(entry, brush, pen, scope)?;
@@ -180,11 +196,7 @@ impl Compiler<'_> {
             return Err(MilStatus::UnsupportedCommand);
         }
         let outline = outline_path(self.graph, handle, outline::tolerance(world, dpi)?)?;
-        let style = path_pen(pen);
-        let draws = outline.stroke_draws(Affine::default().0, world.0, style, scope.aliased)?;
-        if draws.is_empty() {
-            return Ok(());
-        }
+        let style = pen.path_pen();
         let [left, top, right, bottom] = outline.bounds();
         let expansion = pen.thickness * 0.5 * pen.miter_limit.max(1.0);
         let bounds = [
@@ -193,6 +205,21 @@ impl Compiler<'_> {
             right - left + expansion * 2.0,
             bottom - top + expansion * 2.0,
         ];
+        if self.is_sampled_brush(pen.brush) {
+            return self.paint_sampled_path_pen(
+                pen.brush,
+                bounds,
+                Affine::default(),
+                world,
+                scope,
+                &outline,
+                style,
+            );
+        }
+        let draws = outline.stroke_draws(Affine::default().0, world.0, style, scope.aliased)?;
+        if draws.is_empty() {
+            return Ok(());
+        }
         let brush = self.material_brush(pen.brush, bounds, world)?;
         let adjusted = world != scope.transform;
         if adjusted {
@@ -219,16 +246,67 @@ impl Compiler<'_> {
         world: Affine,
         pen: &Pen,
     ) -> Result<Option<wire::ImageRect>> {
-        let style = path_pen(pen);
+        let style = pen.path_pen();
         match &entry.body {
             Body::Path(path) => path.stroke_bounds(entry.intrinsic.0, world.0, style),
             Body::BooleanOutline(path) => path.stroke_bounds(entry.intrinsic.0, world.0, style),
             Body::Fixed(shape) => self.fixed_stroke_bounds(*shape, entry.intrinsic, world, pen),
             Body::Line(points) => {
-                let path = line_path(*points)?;
-                path.stroke_bounds(entry.intrinsic.0, world.0, style)
+                let [start, end] = points.map(|point| entry.intrinsic.map(point));
+                if !finite_f32(&start) || !finite_f32(&end) {
+                    return Err(MilStatus::InvalidGraph);
+                }
+                if pen.intervals.is_empty() {
+                    return transformed_line_stroke_bounds(
+                        start,
+                        end,
+                        pen.thickness,
+                        [pen.start, pen.end],
+                        world.0,
+                    )
+                    .map(Some);
+                }
+                line_path([start, end])?.stroke_bounds(Affine::default().0, world.0, style)
             }
         }
+    }
+
+    fn collect_sampled_entry(
+        &self,
+        entry: &Entry<'_>,
+        scope: Scope,
+        world: Affine,
+        pen: &Pen,
+        output: &mut StrokeInventory,
+    ) -> Result<()> {
+        let style = pen.path_pen();
+        let primitives = match &entry.body {
+            Body::Path(path) => {
+                path.stroke_mask_primitives(entry.intrinsic.0, world.0, style, scope.aliased)?
+            }
+            Body::BooleanOutline(path) => {
+                path.stroke_mask_primitives(entry.intrinsic.0, world.0, style, scope.aliased)?
+            }
+            Body::Fixed(shape) => {
+                return self.collect_sampled_fixed_stroke(
+                    *shape,
+                    entry.intrinsic,
+                    scope,
+                    pen,
+                    output,
+                );
+            }
+            Body::Line(points) => {
+                let points = points.map(|point| entry.intrinsic.map(point));
+                line_path(points)?.stroke_mask_primitives(
+                    Affine::default().0,
+                    world.0,
+                    style,
+                    scope.aliased,
+                )?
+            }
+        };
+        output.append_primitives(&primitives)
     }
 
     fn append_entry(
@@ -260,7 +338,7 @@ impl Compiler<'_> {
         pen: &Pen,
         scope: Scope,
     ) -> Result<()> {
-        let style = path_pen(pen);
+        let style = pen.path_pen();
         let draws = if scope.per_point_guidelines {
             path.stroke_draws_with_guidelines(
                 intrinsic.0,
@@ -415,38 +493,12 @@ fn outline_path(graph: &ResourceGraph, handle: u32, tolerance: f32) -> Result<Mi
     MilPathGeometry::from_stroke_contours(contours)
 }
 
-fn line_path([start, end]: [[f64; 2]; 2]) -> Result<MilPathGeometry> {
-    if !finite_f32(&start) || !finite_f32(&end) {
-        return Err(MilStatus::InvalidGraph);
-    }
-    MilPathGeometry::from_stroke_contours(vec![MilPathStrokeContour::new(
-        vec![line_segment(narrow(start), narrow(end))],
-        vec![0],
-        false,
-        false,
-        false,
-    )?])
-}
-
 fn line_segment(p0: wire::Point, p1: wire::Point) -> wire::PathSegment {
     wire::PathSegment {
         p0,
         p1,
         kind: PATH_SEGMENT_LINE,
         ..Default::default()
-    }
-}
-
-fn path_pen(pen: &Pen) -> MilPathPen<'_> {
-    MilPathPen {
-        thickness: pen.thickness,
-        miter_limit: pen.miter_limit,
-        dash_offset: pen.offset,
-        start_cap: pen.start,
-        end_cap: pen.end,
-        dash_cap: pen.dash_cap,
-        line_join: pen.join,
-        dash_intervals: &pen.intervals,
     }
 }
 

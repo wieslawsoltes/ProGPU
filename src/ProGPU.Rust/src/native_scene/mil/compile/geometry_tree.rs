@@ -23,10 +23,44 @@ pub(super) struct ClipInventory {
     nodes: Vec<wire::PathBooleanNode>,
 }
 
+impl ClipInventory {
+    pub(super) fn source_clip_data(
+        &self,
+        source: SourceClip,
+    ) -> Result<(
+        &[wire::ClipPath],
+        &[wire::PathSegment],
+        &[wire::PathBooleanNode],
+    )> {
+        let paths = self
+            .paths
+            .get(..source.paths)
+            .ok_or(MilStatus::InvalidGraph)?;
+        let segments = self
+            .segments
+            .get(..source.segments)
+            .ok_or(MilStatus::InvalidGraph)?;
+        let nodes = self
+            .nodes
+            .get(..source.nodes)
+            .ok_or(MilStatus::InvalidGraph)?;
+        Ok((paths, segments, nodes))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ClipUse {
+    Source,
+    Sampled {
+        transform: wire::Affine2d,
+        sample_grid: u32,
+    },
+}
+
 impl Compiler<'_> {
     pub(super) fn clip_source_geometry(&mut self, scope: &mut Scope, handle: u32) -> Result<()> {
         let transform = scope.transform;
-        self.append_source_clip(scope, |graph, inventory| {
+        self.append_source_clip(scope, ClipUse::Source, |graph, inventory| {
             Program {
                 graph,
                 segments: &mut inventory.segments,
@@ -45,16 +79,63 @@ impl Compiler<'_> {
     ) -> Result<()> {
         if transform.axis_aligned() {
             scope.intersect(transform.bounds(rectangle)?);
+            scope.source_clip.invalidate();
             return Ok(());
         }
-        self.append_source_clip(scope, |_, inventory| {
+        scope.source_mask_proven = false;
+        self.append_source_clip(scope, ClipUse::Source, |_, inventory| {
             leaf::append_rectangle(rectangle, transform, &mut inventory.segments)
+        })
+    }
+
+    pub(super) fn append_sampled_path_clip(
+        &mut self,
+        scope: &mut Scope,
+        [x, y, width, height]: [f64; 4],
+        transform: Affine,
+        segments: &[wire::PathSegment],
+        nodes: &[wire::PathBooleanNode],
+        fill_rule: u32,
+    ) -> Result<()> {
+        if nodes.len() > 63 {
+            return Err(MilStatus::UnsupportedCommand);
+        }
+        let edges = [x, y, x + width, y + height];
+        if !finite_f32(&edges) {
+            return Err(MilStatus::InvalidGraph);
+        }
+        let sample_grid = if scope.aliased { 1 } else { 8 };
+        let use_case = ClipUse::Sampled {
+            transform: transform.wire()?,
+            sample_grid,
+        };
+        self.append_source_clip(scope, use_case, |_, inventory| {
+            let segment_offset = inventory.segments.len();
+            reserve(&mut inventory.segments, segments.len())?;
+            reserve(&mut inventory.nodes, nodes.len())?;
+            inventory.segments.extend_from_slice(segments);
+            for mut node in nodes.iter().copied() {
+                if matches!(node.kind, PATH_BOOLEAN_LEAF | PATH_BOOLEAN_WINDING_LEAF) {
+                    node.segment_offset = node
+                        .segment_offset
+                        .checked_add(segment_offset as u64)
+                        .ok_or(MilStatus::CapacityExceeded)?;
+                }
+                inventory.nodes.push(node);
+            }
+            Ok(Leaf {
+                segment_offset,
+                segment_count: segments.len(),
+                fill_rule,
+                bounds: Some(Bounds(edges)),
+            })
         })
     }
 
     fn append_source_clip(
         &mut self,
         scope: &mut Scope,
+        use_case: ClipUse,
         encode: impl FnOnce(&ResourceGraph, &mut ClipInventory) -> Result<Leaf>,
     ) -> Result<()> {
         let inventory = &mut self.geometry_clips;
@@ -86,7 +167,8 @@ impl Compiler<'_> {
             scope.clip = Some(wire::ImageRect::default());
             return Ok(());
         };
-        if let [leaf] = &inventory.nodes[node_offset..]
+        if matches!(use_case, ClipUse::Source)
+            && let [leaf] = &inventory.nodes[node_offset..]
             && leaf.kind == PATH_BOOLEAN_LEAF
         {
             tree.fill_rule = leaf.fill_rule;
@@ -99,8 +181,19 @@ impl Compiler<'_> {
             return Err(MilStatus::UnsupportedCommand);
         }
 
-        reserve(&mut inventory.paths, 1)?;
+        if let Err(error) = reserve(&mut inventory.paths, 1) {
+            inventory.segments.truncate(segment_offset);
+            inventory.nodes.truncate(node_offset);
+            return Err(error);
+        }
         let [min_x, min_y, max_x, max_y] = bounds.narrowed();
+        let (transform, sample_grid, source_geometry_clip) = match use_case {
+            ClipUse::Source => (NativeSceneBuilder::identity_transform(), 8, true),
+            ClipUse::Sampled {
+                transform,
+                sample_grid,
+            } => (transform, sample_grid, false),
+        };
         inventory.paths.push(wire::ClipPath {
             segment_offset: segment_offset as u64,
             segment_count: tree.segment_count as u64,
@@ -114,9 +207,9 @@ impl Compiler<'_> {
             min_y,
             max_x,
             max_y,
-            transform: NativeSceneBuilder::identity_state().transform,
+            transform,
             fill_rule: tree.fill_rule,
-            sample_grid: 8,
+            sample_grid,
             operation: CLIP_INTERSECT,
             ..Default::default()
         });
@@ -125,7 +218,7 @@ impl Compiler<'_> {
             &inventory.segments,
             &inventory.nodes,
             1.0,
-            true,
+            source_geometry_clip,
         ) {
             Ok(resource) => resource,
             Err(_) => {
@@ -195,36 +288,48 @@ impl Compiler<'_> {
                     return Err(MilStatus::UnsupportedCommand);
                 }
                 let area = bounds.rect();
-                let brush = self.material_brush(brush, area, effective)?;
-                let [min_x, min_y, max_x, max_y] = bounds.narrowed();
-                let path = wire::PathFill {
-                    segment_count: segments.len() as u64,
-                    boolean_node_count: nodes.len() as u64,
-                    min_x,
-                    min_y,
-                    max_x,
-                    max_y,
-                    color: wire::Color {
-                        r: 1.0,
-                        g: 1.0,
-                        b: 1.0,
-                        a: 1.0,
-                    },
-                    transform: local.wire()?,
-                    fill_rule: tree.fill_rule,
-                    sample_grid: if scope.aliased { 1 } else { 8 },
-                    ..Default::default()
-                };
-                self.builder
-                    .draw_paths(
-                        &[path],
+                if self.is_sampled_brush(brush) {
+                    self.paint_sampled_path(
+                        brush,
+                        area,
+                        effective,
+                        scope,
                         &segments,
-                        &[brush],
-                        effective.bounds(area)?,
-                        SCENE_NO_INDEX,
                         &nodes,
-                    )
-                    .map_err(builder_error)?;
+                        tree.fill_rule,
+                    )?;
+                } else {
+                    let brush = self.material_brush(brush, area, effective)?;
+                    let [min_x, min_y, max_x, max_y] = bounds.narrowed();
+                    let path = wire::PathFill {
+                        segment_count: segments.len() as u64,
+                        boolean_node_count: nodes.len() as u64,
+                        min_x,
+                        min_y,
+                        max_x,
+                        max_y,
+                        color: wire::Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        transform: local.wire()?,
+                        fill_rule: tree.fill_rule,
+                        sample_grid: if scope.aliased { 1 } else { 8 },
+                        ..Default::default()
+                    };
+                    self.builder
+                        .draw_paths(
+                            &[path],
+                            &segments,
+                            &[brush],
+                            effective.bounds(area)?,
+                            SCENE_NO_INDEX,
+                            &nodes,
+                        )
+                        .map_err(builder_error)?;
+                }
             }
         }
         if let Some(pen) = pen {

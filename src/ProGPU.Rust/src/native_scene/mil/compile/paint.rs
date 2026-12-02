@@ -67,7 +67,7 @@ impl Compiler<'_> {
                     } else {
                         opacity
                     };
-                    self.push_opacity(None, admit_opacity(opacity)?, false)?;
+                    self.push_opacity(None, admit_opacity(opacity)?, None, false)?;
                     stack.push((current, true));
                 }
                 PushOpacityMask => {
@@ -82,9 +82,17 @@ impl Compiler<'_> {
                         return Err(MilStatus::MalformedBatch);
                     }
                     let [x, y, r, b] = bounds;
-                    let bounds = current.transform.bounds([x, y, r - x, b - y])?;
-                    let alpha = self.uniform_mask(handle)?;
-                    self.push_opacity(Some(bounds), alpha, true)?;
+                    let local = [x, y, r - x, b - y];
+                    let bounds = current.transform.bounds(local)?;
+                    let (alpha, mask) = if self.is_spatial_brush(handle) {
+                        (
+                            1.0,
+                            Some(self.spatial_opacity_mask(handle, local, current, None, None)?),
+                        )
+                    } else {
+                        (self.uniform_mask(handle)?, None)
+                    };
+                    self.push_opacity(Some(bounds), alpha, mask, true)?;
                     stack.push((current, true));
                 }
                 PushTransform | PushClip | PushGuidelineSet | PushEffect => {
@@ -97,7 +105,8 @@ impl Compiler<'_> {
                                 next.transform =
                                     self.graph.transform(handle)?.compose(current.transform)
                             }
-                            PushClip => self.clip_geometry(&mut next, handle)?,
+                            PushClip if handle != 0 => self.clip_geometry(&mut next, handle)?,
+                            PushClip => return Err(MilStatus::MalformedBatch),
                             PushGuidelineSet => self.guideline_resource(&mut next, handle)?,
                             _ => unreachable!("checked scope command"),
                         }
@@ -185,10 +194,11 @@ impl Compiler<'_> {
         &mut self,
         bounds: Option<wire::ImageRect>,
         alpha: f64,
+        mask: Option<u32>,
         source_mask: bool,
     ) -> Result<()> {
         let layer = wire::Layer {
-            flags: if alpha != 1.0 {
+            flags: if alpha != 1.0 || mask.is_some() {
                 SCENE_LAYER_FORCE_ISOLATION
             } else {
                 0
@@ -200,7 +210,7 @@ impl Compiler<'_> {
             opacity: alpha as f32,
             bounds: bounds.unwrap_or_default(),
             blend_mode: BLEND_SRC_OVER,
-            mask_resource_index: SCENE_NO_INDEX,
+            mask_resource_index: mask.unwrap_or(SCENE_NO_INDEX),
             effect_resource_index: SCENE_NO_INDEX,
             ..Default::default()
         };
@@ -271,7 +281,7 @@ impl Compiler<'_> {
             preserve_baseline: false,
             has_guidelines: scope.guidelines.is_some(),
             clear_type_enabled: scope.clear_type,
-            subpixel_text_disabled: false,
+            subpixel_text_disabled: scope.subpixel_text_disabled,
         };
         if let Ok(run) = &run {
             run.admit_hinted_scope(glyph_scope)?;
@@ -303,7 +313,10 @@ impl Compiler<'_> {
                 )?;
             }
             MilCommand::LinearGradientBrush | MilCommand::RadialGradientBrush => {
-                self.paint_gradient_glyphs(source, run, scope, glyph_scope)?;
+                self.paint_spatial_glyphs(source, run, scope, glyph_scope, false)?;
+            }
+            _ if self.is_sampled_brush(source.foreground_brush) => {
+                self.paint_spatial_glyphs(source, run, scope, glyph_scope, true)?;
             }
             _ => return Err(MilStatus::UnsupportedCommand),
         }
@@ -313,13 +326,15 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn paint_gradient_glyphs(
+    fn paint_spatial_glyphs(
         &mut self,
         source: MilGlyphRunDrawing,
         run: &MilGlyphRun,
         mut scope: Scope,
         mut glyph_scope: glyphs::GlyphScope,
+        sampled: bool,
     ) -> Result<()> {
+        let isolated = scope.guidelines.is_some();
         let mut material_transform = scope.transform;
         guidelines::uniform_tile(
             &self.builder,
@@ -339,6 +354,24 @@ impl Compiler<'_> {
         else {
             return Ok(());
         };
+        if sampled {
+            if isolated {
+                self.save_scope(scope, Default::default())?;
+            }
+            self.builder.push_layer(layer).map_err(builder_error)?;
+            self.paint_tile_source(
+                source.foreground_brush,
+                run.bounds(),
+                material_transform,
+                scope,
+                None,
+            )?;
+            self.builder.pop_layer().map_err(builder_error)?;
+            if isolated {
+                self.builder.restore().map_err(builder_error)?;
+            }
+            return Ok(());
+        }
         let brush =
             self.material_brush(source.foreground_brush, run.bounds(), material_transform)?;
         scope.transform = Affine::default();
@@ -541,9 +574,21 @@ impl Compiler<'_> {
                 effective.0,
                 scope.aliased,
             )? {
-                let brush =
-                    self.material_brush(brush, images::rect_doubles(fill.local_bounds), effective)?;
-                fill.append(&mut self.builder, brush)?;
+                let area = images::rect_doubles(fill.local_bounds);
+                if self.is_sampled_brush(brush) {
+                    self.paint_sampled_path(
+                        brush,
+                        area,
+                        effective,
+                        scope,
+                        fill.segments,
+                        &[],
+                        fill.path.fill_rule,
+                    )?;
+                } else {
+                    let brush = self.material_brush(brush, area, effective)?;
+                    fill.append(&mut self.builder, brush)?;
+                }
             }
         }
         if pen_handle == 0 {
@@ -552,6 +597,22 @@ impl Compiler<'_> {
         let Some(pen) = self.pen(pen_handle)? else {
             return Ok(());
         };
+        if self.is_sampled_brush(pen.brush) {
+            if let Some(bounds) =
+                path.stroke_bounds(intrinsic.0, Affine::default().0, pen.path_pen())?
+            {
+                self.paint_sampled_path_pen(
+                    pen.brush,
+                    images::rect_doubles(bounds),
+                    intrinsic,
+                    scope.transform,
+                    scope,
+                    path,
+                    pen.path_pen(),
+                )?;
+            }
+            return Ok(());
+        }
         let draws = if scope.per_point_guidelines {
             path.stroke_draws_with_guidelines(
                 intrinsic.0,
@@ -620,7 +681,7 @@ impl Compiler<'_> {
             MilCommand::ImageDrawing | MilCommand::VideoDrawing => {
                 self.paint_image_packet(view, scope, depth)
             }
-            MilCommand::DrawingGroup => self.drawing_group(view, scope, depth),
+            MilCommand::DrawingGroup => self.drawing_group(handle, view, scope, depth),
             _ => Err(MilStatus::UnsupportedCommand),
         };
         self.active_drawings.remove(&handle);
@@ -629,14 +690,22 @@ impl Compiler<'_> {
 
     fn drawing_group(
         &mut self,
+        handle: u32,
         view: MilCommandView<'_>,
         mut scope: Scope,
         depth: usize,
     ) -> Result<()> {
+        let brush = view.word(28)?;
+        let spatial = self.is_spatial_brush(brush);
+        let alpha = if spatial {
+            1.0
+        } else {
+            self.uniform_mask(brush)?
+        };
         let opacity = admit_opacity(
             self.graph
                 .animated_double(view.double(8)?, view.word(24)?)?
-                * self.uniform_mask(view.word(28)?)?,
+                * alpha,
         )?;
         scope.transform = self
             .graph
@@ -654,20 +723,51 @@ impl Compiler<'_> {
             self.guideline_resource(&mut scope, view.word(36)?)?;
         }
         self.clip_geometry(&mut scope, view.word(20)?)?;
-        self.save_scope(scope, Default::default())?;
-        if opacity != 1.0 {
-            self.push_opacity(None, opacity, false)?;
+        let isolation = opacity != 1.0 || spatial;
+        if isolation {
+            let bounds = self.graph.drawing_group_bounds.get(&handle).copied();
+            let mask = if spatial {
+                self.spatial_opacity_mask(
+                    brush,
+                    bounds.ok_or(MilStatus::UnsupportedCommand)?,
+                    scope,
+                    None,
+                    None,
+                )?
+            } else {
+                SCENE_NO_INDEX
+            };
+            let layer = wire::Layer {
+                flags: SCENE_LAYER_FORCE_ISOLATION
+                    | if bounds.is_some() {
+                        SCENE_LAYER_BOUNDS
+                    } else {
+                        0
+                    },
+                bounds: bounds
+                    .map(|r| scope.transform.bounds(r))
+                    .transpose()?
+                    .unwrap_or_default(),
+                opacity: opacity as f32,
+                blend_mode: BLEND_SRC_OVER,
+                mask_resource_index: mask,
+                effect_resource_index: SCENE_NO_INDEX,
+                ..Default::default()
+            };
+            self.builder.push_layer(layer).map_err(builder_error)?;
         }
+        self.save_scope(scope, Default::default())?;
         for offset in (view.kind.fixed_header_size()..view.packet.len()).step_by(4) {
             self.drawing(view.word(offset)?, scope, depth + 1)?;
         }
-        if opacity != 1.0 {
+        self.builder.restore().map_err(builder_error)?;
+        if isolation {
             self.builder.pop_layer().map_err(builder_error)?;
         }
-        self.builder.restore().map_err(builder_error)
+        Ok(())
     }
 
-    fn paint_shape(
+    pub(super) fn paint_shape(
         &mut self,
         shape: Shape,
         local: Affine,
@@ -689,12 +789,15 @@ impl Compiler<'_> {
         let local_rect = rect(rectangle)?;
         let effective = local.compose(scope.transform);
         let bounds = effective.bounds(rectangle)?;
-        if brush != 0 && !effective.collapsed() && rectangle[2] > 0.0 && rectangle[3] > 0.0 {
+        let filled =
+            brush != 0 && !effective.collapsed() && rectangle[2] > 0.0 && rectangle[3] > 0.0;
+        if filled && self.is_sampled_brush(brush) {
+            self.paint_sampled_fixed_fill(brush, shape, rectangle, effective, scope)?;
+        } else if filled && scope.per_point_guidelines {
+            self.paint_guideline_fixed_fill(shape, local, brush, scope)?;
+        } else if filled {
             let brush = self.material_brush(brush, rectangle, effective)?;
             let transform = local.wire()?;
-            if scope.per_point_guidelines {
-                return Err(MilStatus::UnsupportedCommand);
-            }
             match shape {
                 Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 && rx != ry => {
                     let path = rounded_path(rectangle, [rx, ry]);
@@ -819,10 +922,17 @@ impl Compiler<'_> {
         if a == b {
             return self.degenerate_line(a, pen, scope);
         }
-        if scope.per_point_guidelines {
-            return Err(MilStatus::UnsupportedCommand);
-        }
         let bounds = line_stroke_bounds(a, b, &pen)?;
+        if self.is_sampled_brush(pen.brush) {
+            self.paint_sampled_line_pen(pen.brush, bounds, [a, b], scope, pen.path_pen())?;
+            self.metrics.line_count += 1;
+            return Ok(());
+        }
+        if scope.per_point_guidelines {
+            self.paint_guideline_line(a, b, &pen, scope, bounds)?;
+            self.metrics.line_count += 1;
+            return Ok(());
+        }
         let brush = self.material_brush(pen.brush, bounds, scope.transform)?;
         let transformed = scope.transform.bounds(bounds)?;
         let transform = NativeSceneBuilder::identity_transform();
@@ -901,6 +1011,11 @@ impl Compiler<'_> {
         let bounds = [left, y - half, right - left, pen.thickness];
         if bounds[2] <= 0.0 || bounds[3] <= 0.0 || !finite_f32(&bounds) {
             return Err(MilStatus::InvalidGraph);
+        }
+        if self.is_sampled_brush(pen.brush) {
+            self.paint_sampled_line_pen(pen.brush, bounds, [[x, y]; 2], scope, pen.path_pen())?;
+            self.metrics.line_count += 1;
+            return Ok(());
         }
         let brush = self.material_brush(pen.brush, bounds, scope.transform)?;
         if !degenerate_dash_visible(&pen.intervals, pen.offset)? {

@@ -8,19 +8,25 @@ use std::{collections::HashMap, sync::Arc};
 
 mod protocol;
 pub use protocol::{MilBatchReader, MilCommand, MilCommandView};
+mod channel_sidebands;
 mod compile;
+mod effects;
+mod filter_effects;
 mod glyphs;
 mod gradients;
 mod guidelines;
 mod images;
 mod path_geometry;
 mod resources;
+mod source_transforms;
 mod three_d;
 mod tiles;
 mod visuals;
+pub use channel_sidebands::{MilGlyphResourceInput, MilHintedGlyphBinding};
 pub use compile::{
     HIT_TEST_INDEX, MilSceneBuild, MilSceneBuildRequest, MilSceneMetrics, VISUAL_BRUSH,
 };
+pub use effects::{MilPixelShader, MilShaderEffect, MilShaderSampler};
 pub use glyphs::{MilGlyphRun, MilGlyphRunDrawing};
 pub use guidelines::MilGuidelineSet;
 pub use images::{MilBitmapMetadata, MilExternalImageRequirement};
@@ -142,6 +148,9 @@ enum Body {
     DrawingImage(images::DrawingImage),
     PathGeometry(Arc<path_geometry::MilPathGeometry>),
     GuidelineSet(Arc<MilGuidelineSet>),
+    PixelShader(Arc<MilPixelShader>),
+    ImplicitInputBrush,
+    ShaderEffect(Arc<MilShaderEffect>),
 }
 
 #[derive(Clone)]
@@ -184,6 +193,7 @@ pub struct MilChannel {
     graph: ResourceGraph,
     build_cache: Option<compile::BuildCache>,
     guideline_runtime: guidelines::GuidelineRuntime,
+    last_hinted_batch_metrics: MilBatchMetrics,
 }
 
 impl MilChannel {
@@ -206,33 +216,16 @@ impl MilChannel {
     /// Apply original ordered native packets as one transaction. Failure returns
     /// the work observed up to the failing item and retains the prior graph.
     pub fn apply(&mut self, bytes: &[u8]) -> std::result::Result<MilBatchMetrics, MilBatchError> {
-        let mut metrics = MilBatchMetrics {
+        let metrics = MilBatchMetrics {
             total_bytes: bytes.len().min(u32::MAX as usize) as u32,
             ..Default::default()
         };
-        let mut reader = MilBatchReader::new(bytes);
         let mut next = self.graph.candidate().map_err(|status| MilBatchError {
             status,
             offset: 0,
             metrics,
         })?;
-        loop {
-            let item = reader.next_command().map_err(|status| MilBatchError {
-                status,
-                offset: reader.offset(),
-                metrics,
-            })?;
-            let Some(item) = item else { break };
-            metrics.command_count += 1;
-            if let Err(status) = next.apply(item, &mut metrics) {
-                return Err(MilBatchError {
-                    status,
-                    offset: item.offset,
-                    metrics,
-                });
-            }
-            metrics.supported_command_count += 1;
-        }
+        let (metrics, _) = next.apply_batch_packets(bytes)?;
         self.graph = next;
         self.guideline_runtime.retain_graph(&self.graph);
         self.build_cache = None;
@@ -431,6 +424,8 @@ impl ResourceGraph {
                     && !self.apply_gradient(view)?
                     && !self.apply_image_packet(view)?
                     && !self.apply_tile_packet(view)?
+                    && !self.apply_shader_packet(view)?
+                    && !self.apply_filter_effect(view)?
                     && !self.apply_record(view)?
                 {
                     metrics.unsupported_command_count += 1;
@@ -482,11 +477,14 @@ impl ResourceGraph {
                     source.drawing == handle || source.empty_source == handle
                 }
                 Body::PathGeometry(source) => source.transform_handle() == handle,
+                Body::ShaderEffect(source) => source.references(handle),
                 Body::Empty
                 | Body::RenderData(_)
                 | Body::GlyphRun(_)
                 | Body::Image(_)
-                | Body::GuidelineSet(_) => false,
+                | Body::GuidelineSet(_)
+                | Body::ImplicitInputBrush
+                | Body::PixelShader(_) => false,
             };
             if retained {
                 return Err(MilStatus::InvalidGraph);

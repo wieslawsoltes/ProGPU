@@ -9,12 +9,19 @@ use crate::native_scene::{
 };
 use std::collections::HashSet;
 
+mod cache;
+mod captures;
 mod drawing_bounds;
+mod filter_effects;
 mod fixed_stroke;
 mod geometry_tree;
+mod guideline_shapes;
 mod guidelines;
 mod images;
 mod paint;
+mod shader;
+mod tile_masks;
+mod tiles;
 
 pub const VISUAL_BRUSH: u32 = 1;
 pub const HIT_TEST_INDEX: u32 = 2;
@@ -237,12 +244,20 @@ impl MilChannel {
             dpi: request.dpi_scale,
             has_request: request.request_serial != 0,
             guideline_frame,
+            visual_brush_depth: usize::from(request.flags & VISUAL_BRUSH != 0),
+            cache_brush_scope: 0,
+            capture_depth: 0,
+            sampled_capture_depth: 0,
         };
         let external_images = compiler.declare_external_images()?;
         if target.root != 0
             && (!target.window.has_window_surface || target.window.rendering_enabled)
         {
-            compiler.append_visual(target.root, Scope::default(), 1)?;
+            let mut root = Scope::default();
+            if request.request_serial != 0 && request.flags & VISUAL_BRUSH == 0 {
+                root.source_history = effects::MilShaderTransformHistory::root(request.dpi_scale);
+            }
+            compiler.append_visual(target.root, root, 1)?;
         }
         if compiler.hit_owners {
             compiler
@@ -490,11 +505,15 @@ struct Scope {
     opacity: f64,
     clip: Option<wire::ImageRect>,
     geometry_clip: Option<geometry_tree::SourceClip>,
+    source_history: Option<effects::MilShaderTransformHistory>,
+    source_clip: source_transforms::MilShaderClipHistory,
+    source_mask_proven: bool,
     guidelines: Option<u32>,
     per_point_guidelines: bool,
     aliased: bool,
     sampling: u32,
     clear_type: bool,
+    subpixel_text_disabled: bool,
     text_rendering: u32,
     text_hinting: u32,
 }
@@ -505,11 +524,15 @@ impl Default for Scope {
             opacity: 1.0,
             clip: None,
             geometry_clip: None,
+            source_history: None,
+            source_clip: Default::default(),
+            source_mask_proven: true,
             guidelines: None,
             per_point_guidelines: false,
             aliased: false,
             sampling: IMAGE_SAMPLING_LINEAR,
             clear_type: false,
+            subpixel_text_disabled: false,
             text_rendering: 0,
             text_hinting: 0,
         }
@@ -530,8 +553,41 @@ struct Compiler<'a> {
     dpi: [f64; 2],
     has_request: bool,
     guideline_frame: Option<super::guidelines::GuidelineFrame>,
+    visual_brush_depth: usize,
+    cache_brush_scope: u64,
+    capture_depth: usize,
+    sampled_capture_depth: usize,
 }
 impl Compiler<'_> {
+    fn with_independent_clips<T>(
+        &mut self,
+        paint: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let parent = std::mem::take(&mut self.geometry_clips);
+        let result = paint(self);
+        self.geometry_clips = parent;
+        result
+    }
+
+    fn with_visual_brush<T>(&mut self, paint: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.visual_brush_depth >= MAX_VISUAL_DEPTH {
+            return Err(MilStatus::InvalidGraph);
+        }
+        self.visual_brush_depth += 1;
+        let hit = std::mem::replace(&mut self.hit_owners, false);
+        let previous = self
+            .guideline_frame
+            .as_mut()
+            .map(|frame| frame.set_visual_brush(true));
+        let result = paint(self);
+        self.visual_brush_depth -= 1;
+        self.hit_owners = hit;
+        if let (Some(frame), Some(previous)) = (&mut self.guideline_frame, previous) {
+            frame.set_visual_brush(previous);
+        }
+        result
+    }
+
     fn append_visual(&mut self, handle: u32, parent: Scope, depth: usize) -> Result<()> {
         if self
             .graph
@@ -541,7 +597,11 @@ impl Compiler<'_> {
         {
             return Ok(());
         }
-        if depth > MAX_VISUAL_DEPTH || self.active_visuals.contains(&handle) {
+        if depth == 0
+            || depth > MAX_VISUAL_DEPTH
+            || self.active_visuals.len() >= MAX_VISUAL_DEPTH
+            || self.active_visuals.contains(&handle)
+        {
             return Err(MilStatus::InvalidGraph);
         }
         self.active_visuals
@@ -562,7 +622,8 @@ impl Compiler<'_> {
         depth: usize,
     ) -> Result<()> {
         let mut scope = parent;
-        if visual.effect != 0 || visual.cache != 0 {
+        let viewport = self.graph.resources[&handle].kind == TYPE_VIEWPORT_3D_VISUAL;
+        if viewport && self.sampled_capture_depth != 0 {
             return Err(MilStatus::UnsupportedCommand);
         }
         let mut offset = visual.offset;
@@ -588,12 +649,25 @@ impl Compiler<'_> {
             let inverse = scope.transform.inverse().ok_or(MilStatus::InvalidGraph)?;
             offset = inverse.map(pixel).map(|value| f64::from(value as f32));
         }
+        scope.source_history = self.graph.source_shader_history(
+            parent.source_history,
+            visual.transform,
+            offset,
+            self.visual_brush_depth == 0 && !visual.scroll_enabled && visual.cache == 0,
+        );
+        if visual.scroll_enabled {
+            scope.source_clip.invalidate();
+        }
         let offset = Affine::translate(offset[0], offset[1]);
         scope.transform = self
             .graph
             .transform(visual.transform)?
             .compose(offset)
             .compose(parent.transform);
+        if self.sampled_capture_depth != 0 && self.visual_brush_depth == 0 {
+            let source = scope.source_history.ok_or(MilStatus::UnsupportedCommand)?;
+            scope.transform = Affine(source.physical.map(f64::from));
+        }
         scope.guidelines = None;
         scope.per_point_guidelines = false;
         guidelines::apply_static(
@@ -602,13 +676,58 @@ impl Compiler<'_> {
             [&visual.guidelines[0], &visual.guidelines[1]],
             visual.cache != 0,
         )?;
-        let local_opacity = visual.opacity * self.uniform_mask(visual.mask)?;
-        scope.opacity = admit_opacity(scope.opacity * local_opacity)?;
-        let composite = if local_opacity != 1.0 {
+        let spatial = self.is_spatial_brush(visual.mask);
+        let uniform = if spatial {
+            1.0
+        } else {
+            self.uniform_mask(visual.mask)?
+        };
+        let local_opacity = visual.opacity * uniform;
+        scope.opacity = admit_opacity(parent.opacity * local_opacity)?;
+        scope.apply_visual_options(visual.options);
+        self.visual_clip(&mut scope, visual.clip)?;
+        self.record_visual_visit(depth);
+
+        let spatial_mask = spatial.then_some(visual.mask);
+        if self.graph.is_filter_effect(visual.effect) {
+            let mask = if visual.cache == 0 {
+                spatial_mask
+                    .map(|brush| self.visual_spatial_mask(brush, visual, scope))
+                    .transpose()?
+            } else {
+                None
+            };
+            let plan =
+                self.plan_visual_filter(visual, scope, parent.opacity, visual.cache != 0, mask)?;
+            self.save_scope(plan.content, Default::default())?;
+            plan.push(&mut self.builder)?;
+            self.with_independent_clips(|compiler| {
+                compiler.paint_cached_visual(handle, visual, plan.content, depth, spatial_mask)
+            })?;
+            plan.pop(&mut self.builder)?;
+            return self.builder.restore().map_err(builder_error);
+        }
+        if visual.effect != 0 {
+            let plan = self.plan_visual_shader(handle, visual, scope, parent.opacity, depth)?;
+            self.save_scope(plan.content, Default::default())?;
+            plan.push(&mut self.builder)?;
+            if !plan.detached {
+                self.with_independent_clips(|compiler| {
+                    compiler.paint_cached_visual(handle, visual, plan.content, depth, spatial_mask)
+                })?;
+            }
+            plan.pop(&mut self.builder)?;
+            return self.builder.restore().map_err(builder_error);
+        }
+        let composite = if visual.cache == 0 && (local_opacity != 1.0 || spatial) {
             match visual.source_bounds {
-                VisualBounds::Extent(bounds) => {
-                    Some((scope.transform.bounds(bounds)?, local_opacity))
-                }
+                VisualBounds::Extent(bounds) => Some((
+                    scope.transform.bounds(bounds)?,
+                    spatial_mask
+                        .map(|brush| self.visual_spatial_mask(brush, visual, scope))
+                        .transpose()?,
+                )),
+                _ if spatial => return Err(MilStatus::UnsupportedCommand),
                 _ => None,
             }
         } else {
@@ -617,32 +736,89 @@ impl Compiler<'_> {
         if composite.is_some() {
             scope.opacity = parent.opacity;
         }
-        if visual.options.flags & 1 != 0 && visual.options.bitmap_scaling != 0 {
-            scope.sampling = match visual.options.bitmap_scaling {
-                3 => IMAGE_SAMPLING_NEAREST,
-                2 => IMAGE_SAMPLING_FANT,
-                _ => IMAGE_SAMPLING_LINEAR,
+        let isolate_clip = viewport && scope.geometry_clip.is_some() && visual.cache == 0;
+        let mut content = scope;
+        if isolate_clip {
+            content.clear_output_clip();
+        }
+        let mut outer = content;
+        if visual.cache != 0 {
+            outer.geometry_clip = None;
+            if outer.per_point_guidelines || visual.guidelines.iter().any(|axis| axis.len() > 1) {
+                outer.guidelines = None;
+            }
+        }
+        self.save_scope(outer, Default::default())?;
+        if let Some((bounds, mask)) = composite {
+            self.isolate(bounds, local_opacity, mask)?;
+        }
+        if isolate_clip {
+            let mut layer = wire::Layer {
+                flags: SCENE_LAYER_FORCE_ISOLATION,
+                opacity: 1.0,
+                blend_mode: BLEND_SRC_OVER,
+                effect_resource_index: SCENE_NO_INDEX,
+                ..Default::default()
             };
+            self.attach_output_clip(&mut layer, scope)?;
+            self.builder.push_layer(layer).map_err(builder_error)?;
         }
-        if visual.options.flags & 2 != 0 {
-            scope.aliased = visual.options.edge_mode != 0;
+        if isolate_clip {
+            self.with_independent_clips(|compiler| {
+                compiler.paint_cached_visual(handle, visual, content, depth, spatial_mask)
+            })?;
+        } else {
+            self.paint_cached_visual(handle, visual, content, depth, spatial_mask)?;
         }
-        if visual.options.flags & 8 != 0 {
-            scope.clear_type = visual.options.clear_type != 0;
+        if isolate_clip {
+            self.builder.pop_layer().map_err(builder_error)?;
         }
-        if visual.options.flags & 16 != 0 {
-            scope.text_rendering = visual.options.text_rendering;
+        if composite.is_some() {
+            self.builder.pop_layer().map_err(builder_error)?;
         }
-        if visual.options.flags & 32 != 0 {
-            scope.text_hinting = visual.options.text_hinting;
+        self.builder.restore().map_err(builder_error)
+    }
+
+    fn paint_cached_visual(
+        &mut self,
+        handle: u32,
+        visual: &Visual,
+        content: Scope,
+        depth: usize,
+        opacity_brush: Option<u32>,
+    ) -> Result<()> {
+        let cache = self.push_visual_cache(handle, visual, content, opacity_brush)?;
+        if !cache.skip {
+            if cache.pushed {
+                self.with_independent_clips(|compiler| {
+                    compiler.paint_visual_payload(handle, visual, cache.content, depth)
+                })?;
+            } else {
+                self.paint_visual_payload(handle, visual, cache.content, depth)?;
+            }
         }
-        self.clip_geometry(&mut scope, visual.clip)?;
-        self.save_scope(scope, Default::default())?;
-        if let Some((bounds, opacity)) = composite {
-            self.isolate(bounds, opacity, true)?;
-        }
+        cache.restore(&mut self.builder)
+    }
+
+    fn visual_spatial_mask(&mut self, brush: u32, visual: &Visual, scope: Scope) -> Result<u32> {
+        let VisualBounds::Extent(bounds) = visual.source_bounds else {
+            return Err(MilStatus::UnsupportedCommand);
+        };
+        self.spatial_opacity_mask(brush, bounds, scope, None, None)
+    }
+
+    fn record_visual_visit(&mut self, depth: usize) {
         self.metrics.visual_count += 1;
         self.metrics.maximum_visual_depth = self.metrics.maximum_visual_depth.max(depth as u32);
+    }
+
+    fn paint_visual_payload(
+        &mut self,
+        handle: u32,
+        visual: &Visual,
+        scope: Scope,
+        depth: usize,
+    ) -> Result<()> {
         if self.hit_owners {
             self.builder
                 .set_hit_test_owner(Some(i32::from_ne_bytes(handle.to_ne_bytes())))
@@ -688,10 +864,7 @@ impl Compiler<'_> {
         for &child in &visual.children {
             self.append_visual(child, scope, depth + 1)?;
         }
-        if composite.is_some() {
-            self.builder.pop_layer().map_err(builder_error)?;
-        }
-        self.builder.restore().map_err(builder_error)
+        Ok(())
     }
 
     fn save_scope(&mut self, scope: Scope, source: NativeSceneSaveOptions) -> Result<()> {
@@ -702,26 +875,22 @@ impl Compiler<'_> {
         self.builder.save(state, source).map_err(builder_error)
     }
 
-    fn isolate(&mut self, bounds: wire::ImageRect, opacity: f64, byte_opacity: bool) -> Result<()> {
+    fn isolate(&mut self, bounds: wire::ImageRect, opacity: f64, mask: Option<u32>) -> Result<()> {
         let layer = wire::Layer {
             flags: SCENE_LAYER_FORCE_ISOLATION
                 | SCENE_LAYER_BOUNDS
-                | if byte_opacity {
-                    SCENE_LAYER_LINEAR_BYTE_OPACITY
-                } else {
-                    0
-                },
+                | SCENE_LAYER_LINEAR_BYTE_OPACITY,
             opacity: opacity as f32,
             blend_mode: BLEND_SRC_OVER,
-            mask_resource_index: SCENE_NO_INDEX,
+            mask_resource_index: mask.unwrap_or(SCENE_NO_INDEX),
             effect_resource_index: SCENE_NO_INDEX,
             bounds,
             ..Default::default()
         };
-        let input = if self.hit_owners {
-            NativeSceneLayerHitTestMode::SourceOpacity
-        } else {
-            NativeSceneLayerHitTestMode::Unspecified
+        let input = match (self.hit_owners, mask.is_some()) {
+            (true, true) => NativeSceneLayerHitTestMode::SourceOpacityMask,
+            (true, false) => NativeSceneLayerHitTestMode::SourceOpacity,
+            (false, _) => NativeSceneLayerHitTestMode::Unspecified,
         };
         self.builder
             .push_layer_with_source(layer, input, None)
@@ -754,11 +923,93 @@ impl Compiler<'_> {
                 return Ok(());
             }
         }
-        self.clip_source_geometry(scope, handle)
+        let previous = scope.geometry_clip.map(|clip| clip.resource);
+        self.clip_source_geometry(scope, handle)?;
+        if scope.geometry_clip.map(|clip| clip.resource) != previous {
+            scope.source_mask_proven = false;
+        }
+        Ok(())
+    }
+
+    fn visual_clip(&mut self, scope: &mut Scope, handle: u32) -> Result<()> {
+        if handle == 0 {
+            return Ok(());
+        }
+        let prior_mask = scope.geometry_clip.map(|clip| clip.resource);
+        let prior_proof = scope.source_mask_proven;
+        self.clip_geometry(scope, handle)?;
+        if scope.geometry_clip.map(|clip| clip.resource) != prior_mask {
+            scope.source_mask_proven = prior_proof
+                && scope
+                    .source_history
+                    .is_some_and(|history| history.matches_world(scope.transform.0, self.dpi));
+            return Ok(());
+        }
+        if self
+            .graph
+            .resources
+            .get(&handle)
+            .is_some_and(|entry| entry.kind == TYPE_RECTANGLE_GEOMETRY)
+        {
+            let view = self.graph.record(handle, TYPE_RECTANGLE_GEOMETRY)?.view();
+            let (bounds, radii, matrix) = self.fixed_rectangle(view)?;
+            if (radii[0] == 0.0 || radii[1] == 0.0)
+                && matrix.compose(scope.transform).axis_aligned()
+            {
+                match self.graph.extend_source_shader_clip(
+                    &mut scope.source_clip,
+                    scope.source_history,
+                    view.word(56)?,
+                    bounds,
+                ) {
+                    Ok(()) => {}
+                    Err(MilStatus::UnsupportedCommand) => scope.source_clip.invalidate(),
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(())
     }
 }
 
 impl Scope {
+    fn apply_visual_options(&mut self, options: visuals::VisualOptions) {
+        if options.flags & 1 != 0 && options.bitmap_scaling != 0 {
+            self.sampling = match options.bitmap_scaling {
+                3 => IMAGE_SAMPLING_NEAREST,
+                2 => IMAGE_SAMPLING_FANT,
+                _ => IMAGE_SAMPLING_LINEAR,
+            };
+        }
+        if options.flags & 2 != 0 {
+            self.aliased = options.edge_mode != 0;
+        }
+        if options.flags & 8 != 0 {
+            self.clear_type = options.clear_type != 0;
+        }
+        if options.flags & 16 != 0 {
+            self.text_rendering = options.text_rendering;
+        }
+        if options.flags & 32 != 0 {
+            self.text_hinting = options.text_hinting;
+        }
+    }
+
+    fn clear_output_clip(&mut self) {
+        self.clip = None;
+        self.geometry_clip = None;
+        self.source_clip = Default::default();
+        self.source_mask_proven = true;
+    }
+
+    fn without_output_coverage(mut self) -> Self {
+        self.opacity = 1.0;
+        self.clear_output_clip();
+        self.guidelines = None;
+        self.per_point_guidelines = false;
+        self
+    }
+
     fn wire(self) -> Result<wire::State> {
         let mut state = NativeSceneBuilder::identity_state();
         state.transform = self.transform.wire()?;
@@ -813,4 +1064,16 @@ fn rect([x, y, width, height]: [f64; 4]) -> Result<wire::ImageRect> {
         width: width as f32,
         height: height as f32,
     })
+}
+
+const FNV_OFFSET: u64 = 14_695_981_039_346_656_037;
+
+fn hash_slice(hash: &mut u64, bytes: &[u8]) {
+    for &byte in bytes {
+        *hash = (*hash ^ u64::from(byte)).wrapping_mul(1_099_511_628_211);
+    }
+}
+
+fn finish_hash(hash: u64) -> u64 {
+    hash.max(1)
 }

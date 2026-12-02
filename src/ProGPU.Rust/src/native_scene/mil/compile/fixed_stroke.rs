@@ -10,6 +10,7 @@ use crate::native_scene::mil::path_geometry::{
 
 mod bounds;
 mod contours;
+mod mask;
 
 const CAPACITY: MilStatus = MilStatus::CapacityExceeded;
 const INVALID: MilStatus = MilStatus::InvalidGraph;
@@ -31,7 +32,9 @@ impl Compiler<'_> {
         geometry_resource: bool,
     ) -> Result<()> {
         if let Some(pen) = self.pen(handle)? {
-            if geometry_resource {
+            if self.graph.is_sampled_brush(pen.brush) {
+                self.paint_sampled_fixed_stroke(shape, intrinsic, scope, &pen, geometry_resource)?;
+            } else if geometry_resource {
                 self.paint_prepared_fixed_stroke(shape, intrinsic, scope, &pen, None)?;
             } else {
                 self.paint_fixed_in_frame(

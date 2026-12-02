@@ -90,6 +90,98 @@ impl Graph {
         self.scenes.get(&handle).map_or(0, |scene| scene.generation)
     }
 
+    pub(super) fn revision_viewport(
+        &self,
+        handle: u32,
+    ) -> Option<(Option<[f64; 4]>, Option<u32>, Option<u32>)> {
+        self.viewports
+            .get(&handle)
+            .map(|viewport| (viewport.viewport, viewport.camera, viewport.child))
+    }
+
+    /// Original revision order includes every optional dependency slot.
+    pub(super) fn visit_revision_dependencies(
+        &self,
+        handle: u32,
+        mut visit: impl FnMut(u32) -> Result<()>,
+    ) -> Result<()> {
+        use packet::{Camera, Rotation, Transform, Value};
+        if let Some(visual) = self.visuals.get(&handle) {
+            visit(visual.content)?;
+            visit(visual.transform)?;
+            return visual.children.iter().copied().try_for_each(visit);
+        }
+        let source = self.sources.get(&handle).ok_or(MilStatus::InvalidHandle)?;
+        match &source.value {
+            Value::Rotation(Rotation::AxisAngle { animations, .. }) => {
+                animations.iter().copied().try_for_each(visit)
+            }
+            Value::Rotation(Rotation::Quaternion { animation, .. }) => {
+                [*animation, 0].into_iter().try_for_each(visit)
+            }
+            Value::Transform(transform) => {
+                let mut animations = [0; 6];
+                let (rotation, children): (u32, &[u32]) = match transform {
+                    Transform::Matrix(_) => (0, &[]),
+                    Transform::Translate {
+                        animations: values, ..
+                    } => {
+                        animations[..3].copy_from_slice(values);
+                        (0, &[])
+                    }
+                    Transform::Scale {
+                        animations: values, ..
+                    } => {
+                        animations = *values;
+                        (0, &[])
+                    }
+                    Transform::Rotate {
+                        rotation,
+                        animations: values,
+                        ..
+                    } => {
+                        animations[..3].copy_from_slice(values);
+                        (*rotation, &[])
+                    }
+                    Transform::Group(children) => (0, children),
+                };
+                visit(rotation)?;
+                children.iter().copied().try_for_each(&mut visit)?;
+                animations.into_iter().try_for_each(visit)
+            }
+            Value::Camera { transform, kind } => {
+                visit(*transform)?;
+                let animations = match kind {
+                    Camera::Matrix { .. } => [0; 6],
+                    Camera::Projection { animations, .. } => *animations,
+                };
+                animations.into_iter().try_for_each(visit)
+            }
+            Value::ModelGroup {
+                transform,
+                children,
+            } => {
+                visit(*transform)?;
+                children.iter().copied().try_for_each(visit)
+            }
+            Value::Light(light) => {
+                visit(light.transform)?;
+                light.animations.into_iter().try_for_each(visit)
+            }
+            Value::Model(model) => [
+                model.transform,
+                model.mesh,
+                model.materials[0],
+                model.materials[1],
+            ]
+            .into_iter()
+            .try_for_each(visit),
+            Value::MaterialGroup(children) => children.iter().copied().try_for_each(visit),
+            Value::Material(material) => visit(material.brush),
+            Value::Mesh(_) => Ok(()),
+        }
+    }
+
     pub(super) fn visit_dependencies(
         &self,
         handle: u32,
