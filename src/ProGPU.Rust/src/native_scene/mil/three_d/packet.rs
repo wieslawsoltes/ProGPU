@@ -190,9 +190,14 @@ impl ResourceGraph {
             MatrixTransform3d => TYPE_MATRIX_TRANSFORM,
             _ => return Ok(false),
         };
-        let view = match view.kind {
-            Model3dGroup | MaterialGroup | Transform3dGroup | MeshGeometry3d => view,
-            _ => view.exact()?,
+        let (children, counts) = match view.kind {
+            Model3dGroup => (group_frame(view, 12)?, [0; 4]),
+            MaterialGroup | Transform3dGroup => (group_frame(view, 8)?, [0; 4]),
+            MeshGeometry3d => (&[][..], mesh_frame(view)?),
+            _ => {
+                view.exact()?;
+                (&[][..], [0; 4])
+            }
         };
         let handle = view.word(4)?;
         self.require(handle, expected)?;
@@ -234,9 +239,9 @@ impl ResourceGraph {
             PerspectiveCamera | OrthographicCamera => projection_camera(view, &mut dependencies)?,
             MatrixCamera => {
                 let transform = view.word(136)?;
+                dependencies.optional(transform, is_transform)?;
                 let view_matrix = matrix(view, 8)?;
                 let projection = matrix(view, 72)?;
-                dependencies.optional(transform, is_transform)?;
                 Value::Camera {
                     transform,
                     kind: Camera::Matrix {
@@ -248,7 +253,7 @@ impl ResourceGraph {
             Model3dGroup => {
                 let transform = view.word(8)?;
                 dependencies.optional(transform, is_transform)?;
-                let children = self.three_d.group(view, handle, 12, is_model, self)?;
+                let children = self.three_d.group(children, handle, is_model, self)?;
                 Value::ModelGroup {
                     transform,
                     children,
@@ -269,17 +274,16 @@ impl ResourceGraph {
                     materials: [front, back],
                 })
             }
-            MeshGeometry3d => Value::Mesh(mesh(view)?),
+            MeshGeometry3d => Value::Mesh(mesh(view, counts)?),
             MaterialGroup => {
-                Value::MaterialGroup(self.three_d.group(view, handle, 8, is_material, self)?)
+                Value::MaterialGroup(self.three_d.group(children, handle, is_material, self)?)
             }
             DiffuseMaterial | SpecularMaterial | EmissiveMaterial => {
                 Value::Material(material(view, &mut dependencies)?)
             }
             Transform3dGroup => Value::Transform(Transform::Group(self.three_d.group(
-                view,
+                children,
                 handle,
-                8,
                 is_transform,
                 self,
             )?)),
@@ -484,23 +488,15 @@ impl Graph {
 
     fn group(
         &self,
-        view: MilCommandView<'_>,
+        payload: &[u8],
         owner: u32,
-        size_offset: usize,
         admits: fn(u32) -> bool,
         graph: &ResourceGraph,
     ) -> Result<Vec<u32>> {
-        let header = view.kind.fixed_header_size();
-        let size = view.word(size_offset)? as usize;
-        admit(
-            size % 4 == 0
-                && size / 4 <= MAX_PATH_RECORDS
-                && view.packet.len().checked_sub(header) == Some(size),
-        )?;
         let mut children = Vec::new();
-        reserve(&mut children, size / 4)?;
-        for offset in (header..view.packet.len()).step_by(4) {
-            let child = view.word(offset)?;
+        reserve(&mut children, payload.len() / 4)?;
+        for bytes in payload.chunks_exact(4) {
+            let child = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
             if child == 0 {
                 return Err(MilStatus::InvalidHandle);
             }
@@ -663,27 +659,41 @@ fn light(view: MilCommandView<'_>, dependencies: &mut Dependencies<'_>) -> Resul
 
 fn material(view: MilCommandView<'_>, dependencies: &mut Dependencies<'_>) -> Result<Material> {
     use MilCommand::*;
+    let brush = view.word(match view.kind {
+        DiffuseMaterial => 40,
+        SpecularMaterial => 32,
+        EmissiveMaterial => 24,
+        _ => unreachable!("only original material leaves reach material decoding"),
+    })?;
+    dependencies.optional(brush, is_brush)?;
     let color = view.floats(8)?;
-    let (brush, kind) = match view.kind {
+    let kind = match view.kind {
         DiffuseMaterial => {
             let ambient = view.floats(24)?;
             admit(finite_vector(ambient))?;
-            (view.word(40)?, MaterialKind::Diffuse(ambient))
+            MaterialKind::Diffuse(ambient)
         }
         SpecularMaterial => {
             let power = view.double(24)?;
             admit(finite_f32(&[power]) && power >= 0.0)?;
-            (view.word(32)?, MaterialKind::Specular(power))
+            MaterialKind::Specular(power)
         }
-        EmissiveMaterial => (view.word(24)?, MaterialKind::Emissive),
+        EmissiveMaterial => MaterialKind::Emissive,
         _ => unreachable!("only original material leaves reach material decoding"),
     };
-    dependencies.optional(brush, is_brush)?;
     admit(finite_vector(color))?;
     Ok(Material { kind, color, brush })
 }
 
-fn mesh(view: MilCommandView<'_>) -> Result<Mesh> {
+fn group_frame(view: MilCommandView<'_>, size_offset: usize) -> Result<&[u8]> {
+    let header = view.kind.fixed_header_size();
+    let size = view.word(size_offset)? as usize;
+    let payload = view.packet.get(header..).ok_or(MilStatus::MalformedBatch)?;
+    admit(size % 4 == 0 && size / 4 <= MAX_PATH_RECORDS && size == payload.len())?;
+    Ok(payload)
+}
+
+fn mesh_frame(view: MilCommandView<'_>) -> Result<[usize; 4]> {
     let header = view.kind.fixed_header_size();
     let sizes = words::<4>(view, 8)?.map(|v| v as usize);
     let strides = [12, 12, 16, 4];
@@ -699,12 +709,16 @@ fn mesh(view: MilCommandView<'_>) -> Result<Mesh> {
     for (index, (size, stride)) in sizes.into_iter().zip(strides).enumerate() {
         admit(size % stride == 0)?;
         counts[index] = size / stride;
-        if counts[index] > MAX_PATH_RECORDS {
-            return Err(MilStatus::CapacityExceeded);
-        }
+    }
+    Ok(counts)
+}
+
+fn mesh(view: MilCommandView<'_>, counts: [usize; 4]) -> Result<Mesh> {
+    if counts.into_iter().any(|count| count > MAX_PATH_RECORDS) {
+        return Err(MilStatus::CapacityExceeded);
     }
     let [positions, normals, texture_coordinates, indices] = counts;
-    let mut offset = header;
+    let mut offset = view.kind.fixed_header_size();
     Ok(Mesh {
         positions: records(&mut offset, positions, 12, |offset| {
             let vector = view.floats(offset)?;

@@ -20,6 +20,7 @@ mod guidelines;
 mod images;
 mod paint;
 mod shader;
+mod shape_replay;
 mod tile_masks;
 mod tiles;
 

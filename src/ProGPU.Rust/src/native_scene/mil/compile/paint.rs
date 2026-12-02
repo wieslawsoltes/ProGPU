@@ -159,8 +159,7 @@ impl Compiler<'_> {
                 | DrawRoundedRectangleAnimate
                 | DrawEllipse
                 | DrawEllipseAnimate => {
-                    let (shape, brush, pen) = self.shape_command(view)?;
-                    self.paint_shape(shape, Affine::default(), brush, pen, current, false)?;
+                    self.paint_fixed_packet(view, current)?;
                 }
                 DrawGeometry => {
                     check_padding(view, 16)?;
@@ -394,73 +393,6 @@ impl Compiler<'_> {
             .map_err(builder_error)?;
         self.builder.pop_layer().map_err(builder_error)?;
         self.builder.restore().map_err(builder_error)
-    }
-
-    fn shape_command(&self, view: MilCommandView<'_>) -> Result<(Shape, u32, u32)> {
-        use MilCommand::*;
-        let mut initial: [f64; 4] = view.doubles(4)?;
-        if !finite_f32(&initial) {
-            return Err(MilStatus::MalformedBatch);
-        }
-        let (shape, brush, pen) = match view.kind {
-            DrawRectangle | DrawRectangleAnimate => {
-                if view.kind == DrawRectangleAnimate {
-                    check_padding(view, 48)?;
-                    initial = self.graph.animated_rect(initial, view.word(44)?)?;
-                }
-                (
-                    Shape::Rectangle(initial, [0.0; 2]),
-                    view.word(36)?,
-                    view.word(40)?,
-                )
-            }
-            DrawRoundedRectangle | DrawRoundedRectangleAnimate => {
-                let mut radii: [f64; 2] = view.doubles(36)?;
-                if !finite(&radii) {
-                    return Err(MilStatus::MalformedBatch);
-                }
-                if view.kind == DrawRoundedRectangleAnimate {
-                    check_padding(view, 72)?;
-                    initial = self.graph.animated_rect(initial, view.word(60)?)?;
-                    radii[0] = self.graph.animated_double(radii[0], view.word(64)?)?;
-                    radii[1] = self.graph.animated_double(radii[1], view.word(68)?)?;
-                }
-                if !finite(&radii) || initial[2] < 0.0 || initial[3] < 0.0 {
-                    return Err(MilStatus::MalformedBatch);
-                }
-                radii = [
-                    radii[0].clamp(0.0, initial[2] * 0.5),
-                    radii[1].clamp(0.0, initial[3] * 0.5),
-                ];
-                (
-                    Shape::Rectangle(initial, radii),
-                    view.word(52)?,
-                    view.word(56)?,
-                )
-            }
-            DrawEllipse | DrawEllipseAnimate => {
-                let [x, y, rx, ry] = initial;
-                let (mut center, mut radii) = ([x, y], [rx, ry]);
-                if view.kind == DrawEllipseAnimate {
-                    check_padding(view, 56)?;
-                    center = self.graph.animated_point(center, view.word(44)?)?;
-                    radii[0] = self.graph.animated_double(radii[0], view.word(48)?)?;
-                    radii[1] = self.graph.animated_double(radii[1], view.word(52)?)?;
-                }
-                if !finite_f32(&center) || !finite_f32(&radii) || radii.into_iter().any(|r| r < 0.0)
-                {
-                    return Err(MilStatus::MalformedBatch);
-                }
-                (
-                    Shape::Ellipse(center, radii),
-                    view.word(36)?,
-                    view.word(40)?,
-                )
-            }
-            _ => return Err(MilStatus::UnsupportedCommand),
-        };
-        rect(shape.rectangle())?;
-        Ok((shape, brush, pen))
     }
 
     pub(super) fn fixed_rectangle(
@@ -763,99 +695,6 @@ impl Compiler<'_> {
         self.builder.restore().map_err(builder_error)?;
         if isolation {
             self.builder.pop_layer().map_err(builder_error)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn paint_shape(
-        &mut self,
-        shape: Shape,
-        local: Affine,
-        brush: u32,
-        pen: u32,
-        scope: Scope,
-        geometry_resource: bool,
-    ) -> Result<()> {
-        if brush != 0 {
-            self.graph.typed_record(brush, is_brush)?;
-        }
-        if pen != 0 {
-            self.graph.record(pen, TYPE_PEN)?;
-        }
-        if brush == 0 && pen == 0 || scope.transform.collapsed() {
-            return Ok(());
-        }
-        let rectangle = shape.rectangle();
-        let local_rect = rect(rectangle)?;
-        let effective = local.compose(scope.transform);
-        let bounds = effective.bounds(rectangle)?;
-        let filled =
-            brush != 0 && !effective.collapsed() && rectangle[2] > 0.0 && rectangle[3] > 0.0;
-        if filled && self.is_sampled_brush(brush) {
-            self.paint_sampled_fixed_fill(brush, shape, rectangle, effective, scope)?;
-        } else if filled && scope.per_point_guidelines {
-            self.paint_guideline_fixed_fill(shape, local, brush, scope)?;
-        } else if filled {
-            let brush = self.material_brush(brush, rectangle, effective)?;
-            let transform = local.wire()?;
-            match shape {
-                Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 && rx != ry => {
-                    let path = rounded_path(rectangle, [rx, ry]);
-                    let record = wire::PathFill {
-                        segment_count: path.len() as u64,
-                        min_x: local_rect.x,
-                        min_y: local_rect.y,
-                        max_x: (rectangle[0] + rectangle[2]) as f32,
-                        max_y: (rectangle[1] + rectangle[3]) as f32,
-                        transform,
-                        color: WHITE,
-                        fill_rule: FILL_RULE_NON_ZERO,
-                        sample_grid: if scope.aliased { 1 } else { 8 },
-                        ..Default::default()
-                    };
-                    self.builder
-                        .draw_paths(&[record], &path, &[brush], bounds, SCENE_NO_INDEX, &[])
-                        .map_err(builder_error)?;
-                }
-                _ => {
-                    let (kind, radius) = match shape {
-                        Shape::Ellipse(..) => (PRIMITIVE_ELLIPSE, 0.0),
-                        Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 => {
-                            (PRIMITIVE_ROUNDED_RECTANGLE, rx as f32)
-                        }
-                        _ => (PRIMITIVE_RECTANGLE, 0.0),
-                    };
-                    let primitive = wire::AnalyticPrimitive {
-                        kind,
-                        flags: if scope.aliased {
-                            PRIMITIVE_FLAG_EDGE_ALIASED
-                        } else {
-                            0
-                        },
-                        x: local_rect.x,
-                        y: local_rect.y,
-                        width: local_rect.width,
-                        height: local_rect.height,
-                        corner_radius: radius,
-                        color: WHITE,
-                        transform,
-                        ..Default::default()
-                    };
-                    self.builder
-                        .draw_analytic(&[primitive], &[brush], bounds, SCENE_NO_INDEX)
-                        .map_err(builder_error)?;
-                }
-            }
-        }
-        if pen != 0 {
-            self.paint_fixed_stroke(shape, local, pen, scope, geometry_resource)?;
-        }
-        match shape {
-            Shape::Ellipse(..) => self.metrics.ellipse_count += 1,
-            Shape::Rectangle(_, [rx, ry]) if rx > 0.0 && ry > 0.0 => {
-                self.metrics.rounded_rectangle_count += 1
-            }
-            _ => self.metrics.rectangle_count += 1,
         }
         Ok(())
     }
@@ -1190,74 +1029,4 @@ fn point([x, y]: [f64; 2]) -> wire::Point {
         x: x as f32,
         y: y as f32,
     }
-}
-fn line_segment(a: [f64; 2], b: [f64; 2]) -> wire::PathSegment {
-    wire::PathSegment {
-        p0: point(a),
-        p1: point(b),
-        kind: PATH_SEGMENT_LINE,
-        ..Default::default()
-    }
-}
-fn arc_segment(
-    a: [f64; 2],
-    b: [f64; 2],
-    center: [f64; 2],
-    radii: [f64; 2],
-    start: f32,
-) -> wire::PathSegment {
-    wire::PathSegment {
-        p0: point(a),
-        p1: point(b),
-        p2: point(center),
-        p3: point(radii),
-        kind: PATH_SEGMENT_ARC,
-        pad0: start.to_bits(),
-        pad1: (std::f32::consts::PI * 0.5_f32).to_bits(),
-        pad2: 0,
-    }
-}
-fn rounded_path([left, top, w, h]: [f64; 4], [rx, ry]: [f64; 2]) -> [wire::PathSegment; 8] {
-    let (right, bottom) = (left + w, top + h);
-    let r = [
-        rx.clamp(0.0, (right - left) * 0.5),
-        ry.clamp(0.0, (bottom - top) * 0.5),
-    ];
-    let [rx, ry] = r;
-    let pi = std::f32::consts::PI;
-    let half = pi * 0.5;
-    [
-        arc_segment(
-            [left, top + ry],
-            [left + rx, top],
-            [left + rx, top + ry],
-            r,
-            pi,
-        ),
-        line_segment([left + rx, top], [right - rx, top]),
-        arc_segment(
-            [right - rx, top],
-            [right, top + ry],
-            [right - rx, top + ry],
-            r,
-            pi + half,
-        ),
-        line_segment([right, top + ry], [right, bottom - ry]),
-        arc_segment(
-            [right, bottom - ry],
-            [right - rx, bottom],
-            [right - rx, bottom - ry],
-            r,
-            0.0,
-        ),
-        line_segment([right - rx, bottom], [left + rx, bottom]),
-        arc_segment(
-            [left + rx, bottom],
-            [left, bottom - ry],
-            [left + rx, bottom - ry],
-            r,
-            half,
-        ),
-        line_segment([left, bottom - ry], [left, top + ry]),
-    ]
 }
