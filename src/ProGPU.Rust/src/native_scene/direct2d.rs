@@ -14,6 +14,7 @@ mod layers;
 mod mesh;
 mod state;
 mod text;
+mod text_layout;
 pub use bitmap::*;
 pub use brush::*;
 pub use drawing::{Direct2dGeometry, Direct2dStrokeStyle};
@@ -21,6 +22,7 @@ pub use layers::*;
 pub use mesh::*;
 pub use state::*;
 pub use text::*;
+pub use text_layout::*;
 
 pub type Direct2dResult<T> = Result<T, Direct2dError>;
 

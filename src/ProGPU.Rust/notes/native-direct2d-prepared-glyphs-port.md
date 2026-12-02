@@ -36,6 +36,13 @@ share the target's active capture generation and independent text antialias
 mode. Ordinary drawing also retains the source's text parameter mutation
 behavior during the callback.
 
+Portable `DrawText` selects the actual text format's layout factory and
+passes the original code units, measuring mode and layout dimensions.
+`DrawTextLayout` exposes the live target transform and DPI, forwards the
+original ordered glyph, decoration and inline-object callbacks, and applies
+the requested aliased layout clip. Drawing effects retain their selected
+brush for each callback, and callback errors keep the target's first failure.
+
 The typed provider requires an adapter to supply the original Windows
 DirectWrite interfaces. Native builds, provider and pixel comparison, browser
 execution, and package qualification are pending.
