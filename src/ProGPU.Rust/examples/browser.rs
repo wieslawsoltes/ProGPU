@@ -52,6 +52,9 @@ mod mesh3d_sample;
 #[path = "support/mesh_scene.rs"]
 mod mesh_sample;
 #[cfg(target_arch = "wasm32")]
+#[path = "support/native_direct_gallery.rs"]
+mod native_direct_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/native_scene_gallery.rs"]
 mod native_scene_sample;
 #[path = "support/owned_shader_scene.rs"]
@@ -1742,6 +1745,8 @@ mod web {
         path_effect_scene: bool,
         mesh_scene: bool,
         mesh3d_scene: bool,
+        native_direct: bool,
+        direct_gallery: Option<super::native_direct_sample::NativeDirectGallery>,
         native_scene: bool,
         native_gallery: Option<super::native_scene_sample::NativeSceneGallery>,
         backdrop_blend_scene: bool,
@@ -1845,6 +1850,8 @@ mod web {
             path_effect_scene: false,
             mesh_scene: false,
             mesh3d_scene: false,
+            native_direct: false,
+            direct_gallery: None,
             native_scene: false,
             native_gallery: None,
             backdrop_blend_scene: false,
@@ -1903,6 +1910,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -1947,6 +1956,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -1980,6 +1991,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2012,6 +2025,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2044,6 +2059,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2076,6 +2093,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2108,6 +2127,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2140,6 +2161,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2172,6 +2195,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2204,6 +2229,8 @@ mod web {
             self.path_effect_scene = false;
             self.mesh_scene = false;
             self.mesh3d_scene = false;
+            self.native_direct = false;
+            self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
             self.backdrop_blend_scene = false;
@@ -2296,6 +2323,26 @@ mod web {
             self.scene = None;
             Ok(())
         }
+        /// Select all six original standalone native rendering entry points.
+        pub fn select_native_direct(&mut self, enabled: bool) -> Result<(), JsValue> {
+            self.select_materialized_mask_scene(false)?;
+            self.native_direct = enabled;
+            self.scene = None;
+            Ok(())
+        }
+        /// Await actual native direct work before the ordinary presentation draw.
+        pub async fn render_native_direct(&mut self) -> Result<(), JsValue> {
+            self.ensure_live()?;
+            if self.native_direct && self.scene.is_some() {
+                self.direct_gallery
+                    .as_mut()
+                    .ok_or_else(|| error("native direct gallery has not been prepared"))?
+                    .render()
+                    .await
+                    .map_err(error)?;
+            }
+            self.ensure_live()
+        }
         /// Execute the native retained generation before its ordinary presentation
         /// draw. Callers await this method; no source work runs during draw().
         pub async fn render_native_scene(&mut self) -> Result<(), JsValue> {
@@ -2349,6 +2396,42 @@ mod web {
                 .map_err(error)?;
             if width == 0 || height == 0 {
                 self.scene = None;
+                return Ok(());
+            }
+            if self.native_direct {
+                let mut gallery = super::native_direct_sample::NativeDirectGallery::new(
+                    &self.device,
+                    &self.queue,
+                    [width, height],
+                    dpi,
+                    self.text_font.clone(),
+                )
+                .map_err(error)?;
+                gallery.render().await.map_err(error)?;
+                let prepared = self
+                    .renderer
+                    .prepare_scene(
+                        gallery.presentation(),
+                        Frame {
+                            width,
+                            height,
+                            dpi_scale: dpi,
+                        },
+                    )
+                    .await
+                    .map_err(error)?;
+                self.ensure_live()?;
+                self.config.width = width;
+                self.config.height = height;
+                self.canvas.set_width(width);
+                self.canvas.set_height(height);
+                self.surface.configure(&self.device, &self.config);
+                self.scene = Some(prepared.into());
+                self.direct_gallery = Some(gallery);
+                self.native_gallery = None;
+                self.materialized_mask_sources = Default::default();
+                self.effect_metrics = Default::default();
+                self.axis_clip_metrics = Default::default();
                 return Ok(());
             }
             if self.native_scene {
@@ -2691,6 +2774,100 @@ mod web {
         pub fn metrics(&self) -> Result<Object, JsValue> {
             let result = Object::new();
             field(&result, "frames", self.frames as f64)?;
+            if let Some(gallery) = &self.direct_gallery {
+                let report = gallery.metrics();
+                let total = report.total();
+                let panel = gallery.panel_size();
+                for (name, value) in [
+                    ("nativeDirect", 1.0),
+                    ("directFamilies", 6.0),
+                    ("directPanelWidth", panel[0] as f64),
+                    ("directPanelHeight", panel[1] as f64),
+                    (
+                        "directSuppliedFont",
+                        if gallery.has_font() { 1.0 } else { 0.0 },
+                    ),
+                    ("directDraws", total.draws as f64),
+                    ("directSubmissions", total.submissions as f64),
+                    ("directVertexUploadBytes", total.vertex_upload_bytes as f64),
+                    ("directIndexUploadBytes", total.index_upload_bytes as f64),
+                    (
+                        "directTextureUploadBytes",
+                        total.texture_upload_bytes as f64,
+                    ),
+                    (
+                        "directUniformUploadBytes",
+                        total.uniform_upload_bytes as f64,
+                    ),
+                    ("directBrushUploadBytes", total.brush_upload_bytes as f64),
+                    (
+                        "directResourceUploadBytes",
+                        total.resource_upload_bytes as f64,
+                    ),
+                    ("directTextureAllocations", total.texture_allocations as f64),
+                    ("directTextureBytes", total.texture_bytes as f64),
+                    ("directRenderPasses", total.render_passes as f64),
+                    ("directPathComputePasses", total.path_compute_passes as f64),
+                    ("directRasters", total.rasters as f64),
+                    ("directCacheHits", report.cache_hits() as f64),
+                ] {
+                    field(&result, name, value)?;
+                }
+                let families = Array::new();
+                for (name, m) in super::native_direct_sample::NativeDirectGallery::family_names()
+                    .into_iter()
+                    .zip(report.families)
+                {
+                    let family = Object::new();
+                    Reflect::set(
+                        &family,
+                        &JsValue::from_str("name"),
+                        &JsValue::from_str(name),
+                    )?;
+                    for (key, value) in [
+                        ("draws", m.draws as f64),
+                        ("submissions", m.submissions as f64),
+                        ("vertexUploadBytes", m.vertex_upload_bytes as f64),
+                        ("indexUploadBytes", m.index_upload_bytes as f64),
+                        ("resourceUploadBytes", m.resource_upload_bytes as f64),
+                        ("rasters", m.rasters as f64),
+                        (
+                            "contentCacheHit",
+                            if m.content_cache_hit { 1.0 } else { 0.0 },
+                        ),
+                        (
+                            "compiledCacheHit",
+                            if m.compiled_cache_hit { 1.0 } else { 0.0 },
+                        ),
+                    ] {
+                        field(&family, key, value)?;
+                    }
+                    families.push(&family);
+                }
+                Reflect::set(
+                    &result,
+                    &JsValue::from_str("directFamilyMetrics"),
+                    &families,
+                )?;
+                if let Some(cold) = gallery.cold_metrics() {
+                    let cold = cold.total();
+                    for (name, value) in [
+                        ("directColdTextureBytes", cold.texture_bytes as f64),
+                        (
+                            "directColdVertexUploadBytes",
+                            cold.vertex_upload_bytes as f64,
+                        ),
+                        (
+                            "directColdResourceUploadBytes",
+                            cold.resource_upload_bytes as f64,
+                        ),
+                        ("directColdSubmissions", cold.submissions as f64),
+                        ("directColdRasters", cold.rasters as f64),
+                    ] {
+                        field(&result, name, value)?;
+                    }
+                }
+            }
             if let Some(gallery) = &self.native_gallery {
                 let native = gallery.metrics();
                 let target = gallery.target_size();
