@@ -239,7 +239,7 @@ impl Recorder {
         Ok(())
     }
 
-    fn push_source_layer(
+    pub(super) fn push_source_layer(
         &mut self,
         parameters: Direct2dLayerParameters<'_>,
         layer: Option<&Direct2dLayer>,

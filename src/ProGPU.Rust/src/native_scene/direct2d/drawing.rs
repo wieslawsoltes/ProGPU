@@ -551,7 +551,7 @@ impl Recorder {
         Ok(())
     }
 
-    fn fill_geometry(
+    pub(super) fn fill_geometry(
         &mut self,
         shape: &NativeDirect2dGeometry,
         brush: &Direct2dBrush,
@@ -621,7 +621,7 @@ impl Recorder {
         Ok(())
     }
 
-    fn stroke_geometry(
+    pub(super) fn stroke_geometry(
         &mut self,
         geometry: &NativeDirect2dGeometry,
         width: f32,
