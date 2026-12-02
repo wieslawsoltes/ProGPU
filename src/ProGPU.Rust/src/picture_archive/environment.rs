@@ -360,8 +360,8 @@ impl ArchiveMaterialEnvironment {
             _ => (false, false),
         };
         let theme = |brush: &ArchiveBrush| matches!(brush, ArchiveBrush::ThemeResource { .. });
-        if !(uses_brush && source.brush.as_deref().is_some_and(theme))
-            && !(uses_pen && source.pen.as_ref().is_some_and(|pen| theme(&pen.brush)))
+        if !(uses_brush && source.brush.as_deref().is_some_and(theme)
+            || uses_pen && source.pen.as_ref().is_some_and(|pen| theme(&pen.brush)))
         {
             return Ok(Cow::Borrowed(source));
         }

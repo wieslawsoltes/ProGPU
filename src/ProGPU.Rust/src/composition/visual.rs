@@ -56,6 +56,8 @@ impl Eq for VisualIdentity {}
 #[derive(Default)]
 struct Domain;
 
+type CustomAnimation = Rc<RefCell<dyn FnMut(f32)>>;
+
 /// Local composition ownership domain. Resource/tree mixing across domains is
 /// rejected before detaching a child or changing an existing resource binding.
 #[derive(Clone, Default)]
@@ -148,7 +150,7 @@ struct Node {
     dirty: bool,
     animations: Vec<(AnimationProperty, VisualAnimation)>,
     active_subtree: usize,
-    custom_animation: Option<Rc<RefCell<dyn FnMut(f32)>>>,
+    custom_animation: Option<CustomAnimation>,
     property_set: Option<CompositionPropertySet>,
     snapshot_preparing: bool,
 }

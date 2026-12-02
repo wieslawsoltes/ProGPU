@@ -35,12 +35,13 @@ struct Data {
     identity: Arc<()>,
     version: i32,
     positions: Arc<[[f32; 3]]>,
-    normals: Arc<[[f32; 3]]>,
+    normals: NormalStream,
     indices: Arc<[i32]>,
     texture_coordinates: Arc<[[f32; 2]]>,
     edges: Arc<[MeshEdge3D]>,
     vertices: OnceLock<Arc<[GpuVertex3D]>>,
 }
+type NormalStream = Arc<[[f32; 3]]>;
 /// One actual source geometry identity and immutable array/version generation.
 /// Earlier prepared frames keep their selected arrays after a replacement.
 #[derive(Clone, Debug)]
@@ -53,7 +54,7 @@ impl MeshGeometry3D {
         normals: &Arc<[[f32; 3]]>,
         indices: &[i32],
         preference: crate::path::ExecutionPreference,
-    ) -> Result<(Arc<[[f32; 3]]>, MeshNormalExecution), Error> {
+    ) -> Result<(NormalStream, MeshNormalExecution), Error> {
         let path = MeshNormalExecution::select(preference)?;
         admit_lengths([positions.len(), normals.len(), indices.len(), 0, 0])?;
         let output = match path {
@@ -318,8 +319,8 @@ fn normals_scalar(
             normal = normal.map(|v| v / len);
         }
         for index in [a, b, c] {
-            for axis in 0..3 {
-                computed[index][axis] += normal[axis];
+            for (sum, component) in computed[index].iter_mut().zip(normal) {
+                *sum += component;
             }
         }
     }

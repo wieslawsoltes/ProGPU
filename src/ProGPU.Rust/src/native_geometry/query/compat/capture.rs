@@ -606,11 +606,11 @@ impl CaptureSink {
             if self.stroke {
                 self.segments.push(segment);
                 self.flags.push(self.current_flags);
-            } else if figure.filled {
-                if let Err(error) = self.push_fill(segment) {
-                    self.fail(error);
-                    return;
-                }
+            } else if figure.filled
+                && let Err(error) = self.push_fill(segment)
+            {
+                self.fail(error);
+                return;
             }
             figure.current = segment_end(segment);
         }

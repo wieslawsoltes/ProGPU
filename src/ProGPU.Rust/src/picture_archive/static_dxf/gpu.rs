@@ -33,10 +33,10 @@ impl StaticDxfTarget {
             if mask.target().size != self.frame.size || mask.target().origin != [0; 2] {
                 return Err(Error::ResourceDomain);
             }
-            if let Some(image) = mask.image() {
-                if image.device() != device {
-                    return Err(Error::ResourceDomain);
-                }
+            if let Some(image) = mask.image()
+                && image.device() != device
+            {
+                return Err(Error::ResourceDomain);
             }
         }
         Ok(())
@@ -407,7 +407,7 @@ impl StaticDxfEngine {
         let limits = device.limits();
         if storage
             .iter()
-            .any(|v| *v > u64::from(limits.max_storage_buffer_binding_size))
+            .any(|v| *v > limits.max_storage_buffer_binding_size)
             || storage
                 .iter()
                 .chain(&geometry)
@@ -523,6 +523,10 @@ impl StaticDxfEngine {
             text_upload_bytes: text.as_ref().map_or(0, |v| v.bytes()),
             ..StaticDxfMetrics::source(source)
         };
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the uploaded generation shares exact ownership with the weak cache and later queue submissions"
+        )]
         let resources = Arc::new(Uploaded {
             device: self.device.clone(),
             source: source.clone(),
@@ -745,7 +749,11 @@ impl StaticDxfEngine {
             coverage_texture_bytes: u64::from(uploaded.source().atlas_size()).pow(2),
             ..StaticDxfMetrics::source(uploaded.source())
         };
-        Ok(PreparedStaticDxf(Arc::new(Prepared {
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the immutable prepared target shares the actual uploaded generation, including local source owners"
+        )]
+        let prepared = Arc::new(Prepared {
             device: self.device.clone(),
             uploaded: resources.clone(),
             target,
@@ -755,7 +763,8 @@ impl StaticDxfEngine {
             hatch,
             metrics,
             text,
-        })))
+        });
+        Ok(PreparedStaticDxf(prepared))
     }
 }
 fn bytes<T>(count: usize) -> Result<u64, Error> {

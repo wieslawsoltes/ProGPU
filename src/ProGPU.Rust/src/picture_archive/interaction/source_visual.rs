@@ -3,6 +3,8 @@
 use super::*;
 use std::fmt::Debug;
 
+type VisualObserver<'a> = dyn FnMut(&Arc<SourceVisualSnapshot>) -> Result<()> + 'a;
+
 /// Ownership-only lease of the actual source generation and its dependencies.
 /// Implementors must freeze all facts copied into a snapshot until that snapshot
 /// retires. Keeping this lease does not authorize a callback on a GPU thread.
@@ -280,7 +282,7 @@ impl ArchiveHitTestCache {
         source: Arc<SourceVisualSnapshot>,
         parent: Matrix4,
         options: SourceVisualCaptureOptions,
-        observer: Option<&mut dyn FnMut(&Arc<SourceVisualSnapshot>) -> Result<()>>,
+        observer: Option<&mut VisualObserver<'_>>,
     ) -> Result<()> {
         if self.image_depth != 0 {
             return Ok(());
@@ -326,7 +328,7 @@ impl ArchiveHitTestCache {
         visual: &SourceVisualSnapshot,
         parent: Matrix4,
         options: SourceVisualCaptureOptions,
-        observer: &mut Option<&mut dyn FnMut(&Arc<SourceVisualSnapshot>) -> Result<()>>,
+        observer: &mut Option<&mut VisualObserver<'_>>,
         depth: u32,
     ) -> Result<()> {
         source_depth(depth)?;
@@ -384,7 +386,7 @@ impl ArchiveHitTestCache {
         &mut self,
         visual: &SourceVisualSnapshot,
         transform: Matrix4,
-        observer: &mut Option<&mut dyn FnMut(&Arc<SourceVisualSnapshot>) -> Result<()>>,
+        observer: &mut Option<&mut VisualObserver<'_>>,
         depth: u32,
     ) -> Result<()> {
         for child in visual.children.iter() {
@@ -490,7 +492,7 @@ impl ArchiveHitTestCache {
         source: &SourceCommandList,
         owner_id: i32,
         transform: Matrix4,
-        observer: &mut Option<&mut dyn FnMut(&Arc<SourceVisualSnapshot>) -> Result<()>>,
+        observer: &mut Option<&mut VisualObserver<'_>>,
         depth: u32,
     ) -> Result<()> {
         source_depth(depth)?;

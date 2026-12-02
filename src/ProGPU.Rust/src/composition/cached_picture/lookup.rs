@@ -17,16 +17,16 @@ struct Entry<K: Eq + Hash> {
 // Remove only our exact dead registration; a later replacement remains live.
 impl<K: Eq + Hash> Drop for Entry<K> {
     fn drop(&mut self) {
-        if let Some(cache) = self.cache.upgrade() {
-            if let Ok(mut state) = cache.try_borrow_mut() {
-                let captured = self as *const Self;
-                if state
-                    .entries
-                    .get(&self.key)
-                    .is_some_and(|entry| entry.as_ptr() == captured)
-                {
-                    state.entries.remove(&self.key);
-                }
+        if let Some(cache) = self.cache.upgrade()
+            && let Ok(mut state) = cache.try_borrow_mut()
+        {
+            let captured = self as *const Self;
+            if state
+                .entries
+                .get(&self.key)
+                .is_some_and(|entry| entry.as_ptr() == captured)
+            {
+                state.entries.remove(&self.key);
             }
         }
         // Release source callbacks after the registry borrow has ended.

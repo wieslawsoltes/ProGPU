@@ -402,6 +402,10 @@ impl Replay {
         } else {
             return Ok(());
         }
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "SourceMask shares the actual frozen scene generation and any local producers it retains"
+        )]
         self.scene.push_mask(Mask::Source(SourceMask::bounded(
             Arc::new(source),
             command.rect,

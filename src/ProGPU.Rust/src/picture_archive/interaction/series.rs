@@ -18,10 +18,10 @@ impl ArchiveHitTestCache {
         };
         let points = commands::points(c, p)?;
         let doubles = |offset, count, inline: Option<&[f64]>| -> Result<Vec<f64>> {
-            if count > 0 {
-                if let Some(p) = p {
-                    return copy(p.doubles(offset, count)?);
-                }
+            if count > 0
+                && let Some(p) = p
+            {
+                return copy(p.doubles(offset, count)?);
             }
             copy(inline.unwrap_or(&[]))
         };
@@ -78,7 +78,7 @@ impl ArchiveHitTestCache {
                     push(&mut points, previous)?;
                 }
                 push(&mut points, point)?;
-                if points.len() - 1 >= 128 {
+                if points.len() > 128 {
                     self.series_chunk(&mut points, m, id, z, width, &mut chunk)?;
                 }
             }
@@ -168,10 +168,10 @@ impl ArchiveHitTestCache {
     }
 }
 fn floats<'a>(c: &'a ArchiveCommand, p: Option<&'a ArchivePicture>) -> Result<&'a [f32]> {
-    if c.float_buffer_count > 0 {
-        if let Some(p) = p {
-            return p.floats(c.float_buffer_offset, c.float_buffer_count);
-        }
+    if c.float_buffer_count > 0
+        && let Some(p) = p
+    {
+        return p.floats(c.float_buffer_offset, c.float_buffer_count);
     }
     Ok(c.gpu_points.as_deref().unwrap_or(&[]))
 }

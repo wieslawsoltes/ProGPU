@@ -534,10 +534,10 @@ fn select_slots(
     metrics: &mut NativeDirectRenderMetrics,
 ) -> Result<Arc<Slots>, Error> {
     let old = previous.filter(|p| p.textures[0].size() == size);
-    if let Some(old) = old {
-        if !single_shadow || old.outputs[0].is_some() {
-            return Ok(old.clone());
-        }
+    if let Some(old) = old
+        && (!single_shadow || old.outputs[0].is_some())
+    {
+        return Ok(old.clone());
     }
     let (textures, mut outputs, generation) = if let Some(old) = old {
         (old.textures.clone(), old.outputs.clone(), old.generation)

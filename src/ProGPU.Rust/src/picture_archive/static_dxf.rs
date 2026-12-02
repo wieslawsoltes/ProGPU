@@ -97,6 +97,10 @@ impl StaticDxfBuffer {
     ) -> Result<Self, Error> {
         Self::compile_source(source, options, true, None)
     }
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "preserve the immutable generation's shared identity across static picture and GPU owners"
+    )]
     fn compile_source(
         source: Arc<ArchivePicture>,
         options: StaticDxfCompileOptions,
@@ -115,10 +119,15 @@ impl StaticDxfBuffer {
             .try_reserve_exact(source.commands.len())
             .map_err(|_| Error::Capacity)?;
         let mut group = 0u64;
-        let mut replay = ArchiveReplayOptions::default();
-        replay.materials = options.materials.clone();
-        replay.text_context.dpi_scale = options.dpi_scale;
-        replay.text_context.static_zoom = options.static_zoom;
+        let replay = ArchiveReplayOptions {
+            materials: options.materials.clone(),
+            text_context: crate::text::paint::TextPaintContext {
+                dpi_scale: options.dpi_scale,
+                static_zoom: options.static_zoom,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         for (command_index, source_command) in source.commands.iter().enumerate() {
             let mut command = source_command.clone();
             let transform = if command.transform == Matrix4([[0.0; 4]; 4]) {

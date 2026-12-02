@@ -198,7 +198,7 @@ impl NativeStrokeStyle {
             || !properties.miter_limit.is_finite()
             || properties.miter_limit <= 0.0
             || !properties.dash_offset.is_finite()
-            || ((properties.dash_style == 5) != !dashes.is_empty())
+            || (properties.dash_style == 5) == dashes.is_empty()
             || dashes.len() > u32::MAX as usize
         {
             return Err(E::InvalidArgument);

@@ -181,12 +181,12 @@ impl<'a> GlyphCapture<'a> {
         if prepared.segments().is_empty() {
             return Ok(PreparedDraw::Empty);
         }
-        if self.source_coverage {
-            if let Some(coverage) = prepared.prepare_coverage()? {
-                if !bitmap_brush && valid_coverage_mesh(&coverage, self.target.pixels) {
-                    return Ok(PreparedDraw::Mesh(coverage));
-                }
-            }
+        if self.source_coverage
+            && let Some(coverage) = prepared.prepare_coverage()?
+            && !bitmap_brush
+            && valid_coverage_mesh(&coverage, self.target.pixels)
+        {
+            return Ok(PreparedDraw::Mesh(coverage));
         }
         let geometry = NativeDirect2dGeometry::from_path(prepared.fill_geometry()?);
         let Some(geometry) = drawing::capture_geometry(&geometry, self.target.transform)? else {
@@ -195,13 +195,12 @@ impl<'a> GlyphCapture<'a> {
         if self.source_coverage
             && !bitmap_brush
             && self.target.antialias == Direct2dTextAntialiasMode::Grayscale
+            && let Some(coverage) = prepared.prepare_path_coverage()?
         {
-            if let Some(coverage) = prepared.prepare_path_coverage()? {
-                return Ok(PreparedDraw::Path {
-                    coverage,
-                    bounds: geometry.target,
-                });
-            }
+            return Ok(PreparedDraw::Path {
+                coverage,
+                bounds: geometry.target,
+            });
         }
         Ok(PreparedDraw::Geometry(geometry))
     }

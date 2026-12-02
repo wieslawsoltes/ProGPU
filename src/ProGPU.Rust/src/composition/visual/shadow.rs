@@ -390,6 +390,10 @@ impl ShadowOpacitySource {
     /// content; a null noninheriting mask produces the original opaque rectangle.
     /// A CompositionMaskBrush has no PrepareSceneBrush result on this path and
     /// therefore produces an empty mask while retaining its actual dependencies.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "the public shadow source owner shares identity across visual and scene commands"
+    )]
     pub fn from_composition_brush(
         mask: Option<&CompositionBrush>,
         policy: CompositionDropShadowSourcePolicy,
@@ -415,6 +419,10 @@ impl ShadowOpacitySource {
             bounds,
         })))
     }
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "frozen scene generations can retain local cached-picture producers"
+    )]
     pub(crate) fn recording(&self) -> Result<Option<Arc<Scene>>, Error> {
         match self {
             Self::Visual(_) => Ok(None),

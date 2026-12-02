@@ -41,7 +41,7 @@ impl NativeLayerEffectRenderer {
         self.require_live()?;
         if wgsl.is_empty()
             || uniform_size == 0
-            || uniform_size % 16 != 0
+            || !uniform_size.is_multiple_of(16)
             || image_count > LAYER_EFFECT_MAX_PROGRAM_IMAGES
         {
             return Err(NativeLayerEffectError::InvalidInput);

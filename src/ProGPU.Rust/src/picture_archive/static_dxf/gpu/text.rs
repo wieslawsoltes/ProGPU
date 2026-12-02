@@ -121,15 +121,16 @@ pub(super) fn preflight(device: &wgpu::Device, source: &StaticDxfBuffer) -> Resu
         }
         sizes.push(size_of::<GpuTextStyle>() as u64);
     }
-    if let Some(owner) = &source.0.glyph_atlas {
-        if &owner.device != device {
-            return Err(Error::ResourceDomain);
-        }
+    if let Some(owner) = &source.0.glyph_atlas
+        && &owner.device != device
+    {
+        return Err(Error::ResourceDomain);
     }
     let limit = device.limits();
-    if sizes.iter().any(|v| {
-        *v > u64::from(limit.max_storage_buffer_binding_size) || *v > limit.max_buffer_size
-    }) {
+    if sizes
+        .iter()
+        .any(|v| *v > limit.max_storage_buffer_binding_size || *v > limit.max_buffer_size)
+    {
         return Err(Error::Capacity);
     }
     let vertices = bytes::<GlyphInstance>(source.text_instance_count())?;
@@ -234,6 +235,10 @@ impl TextEngine {
         self.pipelines.insert(key, pipeline.clone());
         Ok(pipeline)
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preparation binds the independently owned source, target, uniforms and fallback texture handles"
+    )]
     pub(super) async fn prepare(
         &mut self,
         device: &wgpu::Device,

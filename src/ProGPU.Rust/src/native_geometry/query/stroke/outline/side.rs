@@ -92,6 +92,10 @@ impl Side {
         self.points.iter().map(|value| value.point)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the source stroker supplies two original line frames and the independently selected outline side"
+    )]
     pub(super) fn join(
         &mut self,
         vertex: Point,

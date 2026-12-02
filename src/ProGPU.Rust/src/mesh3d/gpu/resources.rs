@@ -106,7 +106,7 @@ pub(super) fn check_storage(
     stride: usize,
 ) -> Result<u64, Error> {
     let size = check_buffer(device, count, stride)?;
-    if size > u64::from(device.limits().max_storage_buffer_binding_size) {
+    if size > device.limits().max_storage_buffer_binding_size {
         return Err(Error::Capacity);
     }
     Ok(size)
@@ -136,7 +136,7 @@ fn doubled(
         .max(4);
     if size > device.limits().max_buffer_size
         || (usage.contains(wgpu::BufferUsages::STORAGE)
-            && size > u64::from(device.limits().max_storage_buffer_binding_size))
+            && size > device.limits().max_storage_buffer_binding_size)
     {
         return Err(Error::Capacity);
     }

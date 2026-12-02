@@ -130,7 +130,7 @@ impl Visual {
     }
     /// Bind a control-owned update callback. It runs before ordinary animations,
     /// outside node/resource borrows and only during explicit preparation ticks.
-    pub fn set_custom_animation(&self, callback: Option<Rc<RefCell<dyn FnMut(f32)>>>) {
+    pub fn set_custom_animation(&self, callback: Option<CustomAnimation>) {
         let delta = {
             let mut node = self.0.borrow_mut();
             let old = node.custom_animation.is_some();

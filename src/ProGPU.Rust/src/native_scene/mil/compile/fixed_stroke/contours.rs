@@ -2,7 +2,7 @@
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-pub(super) const ARC_AS_BEZIER: f64 = 0.5522847498307933984;
+pub(super) const ARC_AS_BEZIER: f64 = 0.552_284_749_830_793_4;
 pub(super) type Vertex = [f64; 2];
 pub(super) type Cubic = [Vertex; 4];
 

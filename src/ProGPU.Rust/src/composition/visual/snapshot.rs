@@ -297,6 +297,10 @@ impl Visual {
         {
             page
         } else {
+            #[expect(
+                clippy::arc_with_non_send_sync,
+                reason = "command pages share their frozen Arc scene identity and may retain thread-local producers"
+            )]
             let commands = match &content {
                 Content::Empty => OwnedRenderCommands::new(Arc::new(Scene::default())),
                 Content::Drawing(scene) => OwnedRenderCommands::new(scene.clone()),

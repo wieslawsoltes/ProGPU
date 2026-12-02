@@ -85,7 +85,9 @@ impl CacheSamplerRasterFrame {
             // Admission/capping is bounded structural policy; numeric work on
             // both independent axes is vectorized before and after these branches.
             for axis in 0..2 {
-                if !(relative[axis].abs() < 10.0 / 8388608.0) {
+                if relative[axis].abs().partial_cmp(&(10.0 / 8388608.0))
+                    != Some(std::cmp::Ordering::Less)
+                {
                     integral[axis] = integral[axis].checked_add(1).ok_or(Error::Capacity)?;
                 }
                 pixels[axis] = integral[axis].min(maximum[axis]);

@@ -123,11 +123,12 @@ fn bridge(outer: &mut Vec<Point>, hole: &[Point], hole_scale: f64) -> Result<(),
     let mut nearest = f64::INFINITY;
     let mut nearest_edge = None;
     for (index, edge) in polygon::edges(outer) {
-        if let Some(x) = polygon::horizontal_crossing(edge, start.y) {
-            if x >= f64::from(start.x) && x < nearest {
-                nearest = x;
-                nearest_edge = Some(index);
-            }
+        if let Some(x) = polygon::horizontal_crossing(edge, start.y)
+            && x >= f64::from(start.x)
+            && x < nearest
+        {
+            nearest = x;
+            nearest_edge = Some(index);
         }
     }
     let edge = nearest_edge.ok_or(E::Unsupported)?;

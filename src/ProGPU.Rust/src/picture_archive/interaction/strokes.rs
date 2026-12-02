@@ -2,6 +2,10 @@
 use super::*;
 mod joins;
 impl ArchiveHitTestCache {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "stroke replay takes an optional previously compiled fill in addition to the source selection"
+    )]
     pub(super) fn stroke_path(
         &mut self,
         path: &PathGeometry,

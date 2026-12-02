@@ -3,6 +3,7 @@
 use super::*;
 use crate::vector::{FillRule, evaluate_cubic, evaluate_quadratic};
 const EPS: f32 = 0.00001;
+type LengthTable = Box<[f32]>;
 #[derive(Debug)]
 struct PathData {
     geometry: Arc<PathGeometry>,
@@ -163,7 +164,7 @@ struct MeasuredSegment {
     segment: PathSegment,
     start_distance: f32,
     length: f32,
-    table: Option<Box<[f32]>>,
+    table: Option<LengthTable>,
 }
 impl MeasuredSegment {
     fn parameter(&self, distance: f32) -> f32 {
@@ -208,7 +209,7 @@ impl MeasuredSegment {
 fn measure(
     start: [f32; 2],
     mut segment: PathSegment,
-) -> Option<(PathSegment, Option<Box<[f32]>>, f32)> {
+) -> Option<(PathSegment, Option<LengthTable>, f32)> {
     let table = match segment.kind {
         PathSegmentKind::Line(_) => None,
         PathSegmentKind::Quadratic(points) => Some(length_table(32, |t| {
@@ -239,7 +240,7 @@ fn measure(
     );
     (length.is_finite() && length > EPS).then_some((segment, table, length))
 }
-fn length_table(count: usize, evaluate: impl Fn(f32) -> [f32; 2]) -> Box<[f32]> {
+fn length_table(count: usize, evaluate: impl Fn(f32) -> [f32; 2]) -> LengthTable {
     let mut values = vec![0.0; count + 1];
     let mut previous = evaluate(0.0);
     let mut length = 0.0;

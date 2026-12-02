@@ -89,6 +89,10 @@ impl HitPrimitive {
         self.clip_flags = u32::from(count > 0);
         self
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the original packed hit record keeps geometry vectors and placement as independent input fields"
+    )]
     fn create(
         kind: HitPrimitiveKind,
         id: i32,
@@ -204,6 +208,10 @@ impl HitPrimitive {
         )
     }
     /// Create a directed line stroke primitive with original endpoint cap choices.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preserve the public directed line construction API"
+    )]
     pub fn line_stroke(
         id: i32,
         a: [f32; 2],
@@ -276,6 +284,10 @@ impl HitPrimitive {
         )
     }
     /// Create a stroke primitive referencing the original path, width, and caps.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preserve the public original path segment range and stroke construction API"
+    )]
     pub fn path_stroke(
         id: i32,
         b: [f32; 4],
@@ -333,13 +345,13 @@ fn inverse(matrix: Matrix4) -> Matrix4 {
         for (column, cofactor) in out.iter_mut().enumerate() {
             let mut v = [0.0; 9];
             let mut index = 0;
-            for r in 0..4 {
+            for (r, values) in m.iter().enumerate() {
                 if r == row {
                     continue;
                 }
-                for c in 0..4 {
+                for (c, &value) in values.iter().enumerate() {
                     if c != column {
-                        v[index] = m[r][c];
+                        v[index] = value;
                         index += 1;
                     }
                 }

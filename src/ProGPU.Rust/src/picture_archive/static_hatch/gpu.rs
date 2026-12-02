@@ -325,7 +325,7 @@ impl StaticHatchEngine {
         let limits = device.limits();
         if storage
             .iter()
-            .any(|v| *v > u64::from(limits.max_storage_buffer_binding_size))
+            .any(|v| *v > limits.max_storage_buffer_binding_size)
             || storage
                 .iter()
                 .chain(&geometry)

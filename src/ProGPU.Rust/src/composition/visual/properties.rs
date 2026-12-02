@@ -344,8 +344,8 @@ pub(super) fn translation(v: [f32; 3]) -> Matrix4 {
 }
 pub(super) fn scale(v: [f32; 3]) -> Matrix4 {
     let mut matrix = Matrix4::IDENTITY;
-    for i in 0..3 {
-        matrix.0[i][i] = v[i];
+    for (axis, component) in v.into_iter().enumerate() {
+        matrix.0[axis][axis] = component;
     }
     matrix
 }

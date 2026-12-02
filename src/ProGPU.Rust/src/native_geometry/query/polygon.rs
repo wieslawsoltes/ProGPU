@@ -215,7 +215,7 @@ impl EdgeCandidates {
                 bounds = [EdgeBounds::EMPTY; 4];
             }
         }
-        if contour.len() % 4 != 0 {
+        if !contour.len().is_multiple_of(4) {
             blocks.push(EdgeBlock::new(bounds));
         }
         Ok(Self { blocks })

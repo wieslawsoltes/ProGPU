@@ -238,10 +238,15 @@ fn plans(source: &ArchivePicture, options: &StaticDxfCompileOptions) -> Result<P
         }
         let mut plain = command.clone();
         plain.use_gpu_transforms = false;
-        let mut replay = ArchiveReplayOptions::default();
-        replay.materials = options.materials.clone();
-        replay.text = options.text.clone();
-        replay.text_context.dpi_scale = options.dpi_scale;
+        let replay = ArchiveReplayOptions {
+            materials: options.materials.clone(),
+            text: options.text.clone(),
+            text_context: crate::text::paint::TextPaintContext {
+                dpi_scale: options.dpi_scale,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let resolved;
         let plain = if let Some(environment) = &options.materials {
             resolved = environment

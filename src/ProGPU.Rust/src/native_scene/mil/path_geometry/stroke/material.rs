@@ -175,7 +175,7 @@ pub(in crate::native_scene::mil) fn transformed_line_stroke_bounds(
                 extent.include(bounds::xy(map(outside)?));
             }
             STROKE_CAP_ROUND => {
-                const ARC_AS_BEZIER: f64 = 0.5522847498307933984;
+                const ARC_AS_BEZIER: f64 = 0.552_284_749_830_793_4;
                 let start = subtract(center, normal);
                 let end = add(center, normal);
                 let across = normal.map(|value| value * ARC_AS_BEZIER);

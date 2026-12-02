@@ -70,20 +70,20 @@ impl ArchiveHitTestCache {
         }
         let path = path.to_geometry()?;
         let mut fill = None;
-        if c.brush.is_some() {
-            if let Some(p) = self.compile_path(&path)? {
-                fill = Some(p);
-                self.path_fill(p, m, id, z)?;
-                z += 0.25;
-            }
+        if c.brush.is_some()
+            && let Some(p) = self.compile_path(&path)?
+        {
+            fill = Some(p);
+            self.path_fill(p, m, id, z)?;
+            z += 0.25;
         }
-        if let Some(pen) = pen {
-            if let Some(width) = local_width(c, pen) {
-                if !pen.has_dash_pattern() && !device(pen) {
-                    self.stroke_path(&path, m, id, z, pen, width, fill)?;
-                } else {
-                    self.prepared_stroke(&path, m, id, z, pen, width)?;
-                }
+        if let Some(pen) = pen
+            && let Some(width) = local_width(c, pen)
+        {
+            if !pen.has_dash_pattern() && !device(pen) {
+                self.stroke_path(&path, m, id, z, pen, width, fill)?;
+            } else {
+                self.prepared_stroke(&path, m, id, z, pen, width)?;
             }
         }
         Ok(())

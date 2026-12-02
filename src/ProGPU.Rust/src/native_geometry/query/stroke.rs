@@ -408,6 +408,10 @@ pub enum GeometryStrokeQueryResult {
 }
 
 /// Query stroke bounds or point membership over the complete query transport.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the public query maps the original independent transport arrays and query parameters"
+)]
 pub fn geometry_stroke_query(
     figures: &[GeometryQueryFigure],
     segments: &[PathSegment],

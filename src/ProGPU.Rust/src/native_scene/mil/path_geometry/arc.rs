@@ -43,7 +43,7 @@ impl Endpoint {
     pub fn wpf_cubics(self) -> Option<Cubics> {
         const FUZZ: f32 = 1.0e-6;
         const FUZZ_SQUARED: f32 = 1.0e-12;
-        const DEGREES_TO_RADIANS: f32 = 0.0174532925199432957692_f64 as f32;
+        const DEGREES_TO_RADIANS: f32 = 0.017_453_292_519_943_295_f64 as f32;
         if !self.degrees.is_finite()
             || !self
                 .radii
@@ -135,7 +135,7 @@ impl Endpoint {
         let mut distance = 0.0f32;
         if a >= 0.0 && squared > 0.0 {
             let denominator = squared.sqrt();
-            let numerator = 1.33333333333333333 * (1.0 - a.sqrt());
+            let numerator = 1.333_333_333_333_333_3 * (1.0 - a.sqrt());
             if numerator > denominator * f64::from(FUZZ) {
                 distance = (numerator / denominator) as f32;
             }

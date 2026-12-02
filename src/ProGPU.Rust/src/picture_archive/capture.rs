@@ -516,10 +516,14 @@ fn capture_scene(source: &Scene, level: u32) -> Result<Arc<ArchivePicture>> {
                 if run.range_start != 0 || run.range_count != 0 {
                     return Err(ArchiveError::Unsupported);
                 }
-                let mut admission = ArchiveReplayOptions::default();
-                admission.text_context = *context;
-                admission.text_context.transform = Matrix4::IDENTITY;
-                admission.text_context.semantic_opacity = 1.0;
+                let admission = ArchiveReplayOptions {
+                    text_context: crate::text::paint::TextPaintContext {
+                        transform: Matrix4::IDENTITY,
+                        semantic_opacity: 1.0,
+                        ..*context
+                    },
+                    ..Default::default()
+                };
                 archive_context(&admission)?;
                 out.scoped(
                     ArchiveCommand {

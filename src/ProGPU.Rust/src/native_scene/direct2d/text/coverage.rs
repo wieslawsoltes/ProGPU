@@ -584,11 +584,7 @@ fn mesh(
     let start = candidate.vertices.len();
     let needed = start + required;
     if needed > candidate.vertices.capacity() {
-        let capacity = needed.max(
-            (candidate.vertices.capacity() * 2)
-                .max(64)
-                .min(MAXIMUM_VERTICES),
-        );
+        let capacity = needed.max((candidate.vertices.capacity() * 2).clamp(64, MAXIMUM_VERTICES));
         candidate
             .vertices
             .try_reserve_exact(capacity - start)

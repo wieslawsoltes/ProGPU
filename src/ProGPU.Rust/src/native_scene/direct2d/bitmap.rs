@@ -185,6 +185,10 @@ struct MemoryState {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "keep the retained builder in the existing generation owner without adding a separate allocation on replacement"
+)]
 enum MemoryContent {
     Raw(Arc<[u8]>),
     Retained(NativeSceneBuilder),
@@ -1455,36 +1459,36 @@ impl MemoryStorage {
         let full = rectangle == Direct2dPixelRect::whole(descriptor.pixel_size);
         let mut state = locked(&self.state)?;
         let generation = state.generation.checked_add(1).ok_or(D::Failure)?;
-        if let MemoryContent::Retained(builder) = &mut state.content {
-            if !full {
-                let dest = pixel_destination(
-                    [rectangle.left, rectangle.top],
-                    extent,
-                    descriptor.properties.dpi,
-                );
-                let image = copy_draw(
-                    extent,
-                    row_bytes,
-                    Direct2dPixelRect::whole(extent).wire_rect(extent),
-                    dest,
-                    format,
-                    false,
-                );
-                builder
-                    .copy_image_from_memory(
-                        image,
-                        storage_flags(format),
-                        bytes,
-                        alpha_matrix(format, false).as_ref(),
-                    )
-                    .map_err(builder_error)?;
-                builder
-                    .advance_generation(generation)
-                    .map_err(builder_error)?;
-                state.generation = generation;
-                state.exported = None;
-                return Ok(());
-            }
+        if let MemoryContent::Retained(builder) = &mut state.content
+            && !full
+        {
+            let dest = pixel_destination(
+                [rectangle.left, rectangle.top],
+                extent,
+                descriptor.properties.dpi,
+            );
+            let image = copy_draw(
+                extent,
+                row_bytes,
+                Direct2dPixelRect::whole(extent).wire_rect(extent),
+                dest,
+                format,
+                false,
+            );
+            builder
+                .copy_image_from_memory(
+                    image,
+                    storage_flags(format),
+                    bytes,
+                    alpha_matrix(format, false).as_ref(),
+                )
+                .map_err(builder_error)?;
+            builder
+                .advance_generation(generation)
+                .map_err(builder_error)?;
+            state.generation = generation;
+            state.exported = None;
+            return Ok(());
         }
         let destination_stride = state.row_bytes;
         let length = byte_extent(descriptor.pixel_size, destination_stride, format)?;
@@ -1530,23 +1534,16 @@ impl MemoryStorage {
         let full = point == [0, 0] && extent == descriptor.pixel_size;
         let mut state = locked(&self.state)?;
         let generation = state.generation.checked_add(1).ok_or(D::Failure)?;
-        if !full {
-            if let MemoryContent::Retained(builder) = &mut state.content {
-                builder
-                    .copy_image_from_builder(
-                        capture.builder,
-                        capture.resource,
-                        image,
-                        matrix.as_ref(),
-                    )
-                    .map_err(builder_error)?;
-                builder
-                    .advance_generation(generation)
-                    .map_err(builder_error)?;
-                state.generation = generation;
-                state.exported = None;
-                return Ok(());
-            }
+        if !full && let MemoryContent::Retained(builder) = &mut state.content {
+            builder
+                .copy_image_from_builder(capture.builder, capture.resource, image, matrix.as_ref())
+                .map_err(builder_error)?;
+            builder
+                .advance_generation(generation)
+                .map_err(builder_error)?;
+            state.generation = generation;
+            state.exported = None;
+            return Ok(());
         }
         let scene_id = match &state.content {
             MemoryContent::Retained(builder) => builder.scene_id(),

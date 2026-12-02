@@ -216,6 +216,10 @@ fn segment_points(line: Line, radius: f64, output: &mut Vec<Point>) -> Result<()
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the directed cap query tracks independent base and traversal conditions"
+)]
 fn cap_points(
     endpoint: Point,
     adjacent: Point,

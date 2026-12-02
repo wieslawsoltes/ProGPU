@@ -103,10 +103,10 @@ impl ArchivePicture {
             bytes = bytes.saturating_add(payload_bytes(&command.gpu_points));
             bytes = bytes.saturating_add(payload_bytes(&command.glyph_indices));
             bytes = bytes.saturating_add(payload_bytes(&command.glyph_positions));
-            if command.kind == super::ArchiveCommandKind::DrawPicture {
-                if let Some(picture) = &command.picture {
-                    bytes = bytes.saturating_add(picture.bytes_at(level + 1)? as usize);
-                }
+            if command.kind == super::ArchiveCommandKind::DrawPicture
+                && let Some(picture) = &command.picture
+            {
+                bytes = bytes.saturating_add(picture.bytes_at(level + 1)? as usize);
             }
             if bytes >= i32::MAX as usize {
                 return Ok(i32::MAX);

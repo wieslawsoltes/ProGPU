@@ -41,6 +41,10 @@ impl Eq for WpfVisualEffect {}
 impl WpfVisualEffect {
     /// Original generic defaults: scalar zero padding and opacity/mask on output.
     /// Nonnull samplers keep their original borrowed-image contract.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "effect generations share existing Arc identity and may retain local source recipes"
+    )]
     pub fn new(parameters: ManagedShaderParameters) -> Result<Self, Error> {
         parameters.validate()?;
         Ok(Self(Arc::new(Generation {
@@ -53,6 +57,10 @@ impl WpfVisualEffect {
     /// Retain an immutable actual-target source recipe and its exact original
     /// four-edge capture descriptor. The explicit alpha-order flag is independent
     /// of source ownership; it never moves geometry clips into the capture.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "effect generations share existing Arc identity and may retain local source recipes"
+    )]
     pub fn from_owned_source(
         source: OwnedShaderEffectSource,
         capture_source_visual_opacity: bool,

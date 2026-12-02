@@ -48,10 +48,10 @@ impl Direct2dRenderTarget {
                 if style.is_some_and(|style| !style.factory().same(&self.factory)) {
                     return Err(D::WrongFactory);
                 }
-                if let Direct2dBitmapStroke::Geometry(shape) = shape {
-                    if !shape.factory().same(&self.factory) {
-                        return Err(D::WrongFactory);
-                    }
+                if let Direct2dBitmapStroke::Geometry(shape) = shape
+                    && !shape.factory().same(&self.factory)
+                {
+                    return Err(D::WrongFactory);
                 }
                 brush.capture(self)
             },

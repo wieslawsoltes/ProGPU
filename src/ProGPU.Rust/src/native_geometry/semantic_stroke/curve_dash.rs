@@ -199,6 +199,10 @@ pub(super) struct Buffer {
 }
 
 impl Buffer {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the original curve dash walk takes independent contour flags and metric-frame inputs"
+    )]
     pub(super) fn build(
         &mut self,
         segments: &[PathSegment],

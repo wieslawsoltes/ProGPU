@@ -8,6 +8,16 @@ struct Run {
     incoming: Option<[f32; 2]>,
     outgoing: Option<[f32; 2]>,
 }
+
+#[derive(Clone, Copy)]
+struct StrokePlacement<'a> {
+    pen: &'a Pen,
+    width: f32,
+    transform: Matrix4,
+    owner: i32,
+    z: f32,
+}
+
 impl ArchiveHitTestCache {
     pub(super) fn source_stroke(
         &mut self,
@@ -21,6 +31,13 @@ impl ArchiveHitTestCache {
         let primitive_start = self.primitives.len();
         let segment_start = self.segments.len();
         let bounds = self.bounds;
+        let placement = StrokePlacement {
+            pen,
+            width,
+            transform: m,
+            owner: id,
+            z,
+        };
         let result = (|| {
             if path.deferred.is_some() {
                 return Err(ArchiveError::Unsupported);
@@ -44,19 +61,15 @@ impl ArchiveHitTestCache {
                             &mut run,
                             false,
                             !f.is_closed,
-                            f.start,
-                            current,
+                            [f.start, current],
                             selected,
-                            m,
-                            id,
-                            z,
-                            pen,
-                            width,
+                            placement,
                         )?;
-                        if run.is_empty() && !f.is_closed {
-                            if let Some(point) = degenerate {
-                                self.degenerate_caps(point, selected, pen, width, m, id, z)?;
-                            }
+                        if run.is_empty()
+                            && !f.is_closed
+                            && let Some(point) = degenerate
+                        {
+                            self.degenerate_caps(point, selected, placement)?;
                         }
                         run.clear();
                         degenerate = None;
@@ -90,19 +103,15 @@ impl ArchiveHitTestCache {
                     &mut run,
                     f.is_closed,
                     !f.is_closed,
-                    f.start,
-                    current,
+                    [f.start, current],
                     selected,
-                    m,
-                    id,
-                    z,
-                    pen,
-                    width,
+                    placement,
                 )?;
-                if run.is_empty() && !f.is_closed {
-                    if let Some(point) = degenerate {
-                        self.degenerate_caps(point, selected, pen, width, m, id, z)?;
-                    }
+                if run.is_empty()
+                    && !f.is_closed
+                    && let Some(point) = degenerate
+                {
+                    self.degenerate_caps(point, selected, placement)?;
                 }
             }
             Ok(true)
@@ -118,12 +127,15 @@ impl ArchiveHitTestCache {
         &mut self,
         mut point: [f32; 2],
         caps: [PenLineCap; 2],
-        pen: &Pen,
-        mut width: f32,
-        mut m: Matrix4,
-        id: i32,
-        z: f32,
+        placement: StrokePlacement<'_>,
     ) -> Result<()> {
+        let StrokePlacement {
+            pen,
+            mut width,
+            transform: mut m,
+            owner: id,
+            z,
+        } = placement;
         if device(pen) || !requires_affine(m) {
             point = m.transform_point(point);
             if !device(pen) {
@@ -140,14 +152,9 @@ impl ArchiveHitTestCache {
         run: &mut Vec<Run>,
         close: bool,
         with_caps: bool,
-        start: [f32; 2],
-        current: [f32; 2],
+        [start, current]: [[f32; 2]; 2],
         caps: [PenLineCap; 2],
-        m: Matrix4,
-        id: i32,
-        z: f32,
-        pen: &Pen,
-        width: f32,
+        placement: StrokePlacement<'_>,
     ) -> Result<()> {
         if run.is_empty() {
             if close && current != start {
@@ -155,11 +162,7 @@ impl ArchiveHitTestCache {
                     current,
                     PathSegment::new(PathSegmentKind::Line(start)),
                     [PenLineCap::Flat; 2],
-                    pen,
-                    width,
-                    m,
-                    id,
-                    z,
+                    placement,
                 )?;
             }
             return Ok(());
@@ -195,44 +198,31 @@ impl ArchiveHitTestCache {
                         PenLineCap::Flat
                     },
                 ],
-                pen,
-                width,
-                m,
-                id,
-                z,
+                placement,
             )?;
-            if i > 0 {
-                if let (Some(incoming), Some(outgoing)) = (run[i - 1].outgoing, s.incoming) {
-                    self.source_join(
-                        pen,
-                        width,
-                        s.start,
-                        incoming,
-                        outgoing,
-                        s.segment.is_smooth_join,
-                        m,
-                        id,
-                        z,
-                    )?;
-                }
-            }
-        }
-        if close {
-            if let (Some(incoming), Some(outgoing)) =
-                (run.last().and_then(|s| s.outgoing), run[0].incoming)
+            if i > 0
+                && let (Some(incoming), Some(outgoing)) = (run[i - 1].outgoing, s.incoming)
             {
                 self.source_join(
-                    pen,
-                    width,
-                    start,
+                    s.start,
                     incoming,
                     outgoing,
-                    run[0].segment.is_smooth_join,
-                    m,
-                    id,
-                    z,
+                    s.segment.is_smooth_join,
+                    placement,
                 )?;
             }
+        }
+        if close
+            && let (Some(incoming), Some(outgoing)) =
+                (run.last().and_then(|s| s.outgoing), run[0].incoming)
+        {
+            self.source_join(
+                start,
+                incoming,
+                outgoing,
+                run[0].segment.is_smooth_join,
+                placement,
+            )?;
         }
         run.truncate(source_count);
         Ok(())
@@ -242,12 +232,15 @@ impl ArchiveHitTestCache {
         start: [f32; 2],
         segment: PathSegment,
         caps: [PenLineCap; 2],
-        pen: &Pen,
-        mut width: f32,
-        mut m: Matrix4,
-        id: i32,
-        z: f32,
+        placement: StrokePlacement<'_>,
     ) -> Result<()> {
+        let StrokePlacement {
+            pen,
+            mut width,
+            transform: mut m,
+            owner: id,
+            z,
+        } = placement;
         let mut figure = PathFigure::new(start, false);
         figure.is_filled = false;
         figure.start_cap = Some(caps[0]);
@@ -276,16 +269,19 @@ impl ArchiveHitTestCache {
     }
     fn source_join(
         &mut self,
-        pen: &Pen,
-        mut width: f32,
         mut center: [f32; 2],
         mut incoming: [f32; 2],
         mut outgoing: [f32; 2],
         smooth: bool,
-        m: Matrix4,
-        id: i32,
-        z: f32,
+        placement: StrokePlacement<'_>,
     ) -> Result<()> {
+        let StrokePlacement {
+            pen,
+            mut width,
+            transform: m,
+            owner: id,
+            z,
+        } = placement;
         let affine = !device(pen) && requires_affine(m);
         if !affine {
             center = m.transform_point(center);

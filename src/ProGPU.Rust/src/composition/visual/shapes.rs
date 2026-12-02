@@ -639,6 +639,10 @@ impl CompositionSpriteShape {
                     if let CompositionBrushSnapshot::Surface(brush) = source {
                         let mut mask = Scene::default();
                         mask.draw_stroke(draw)?;
+                        #[expect(
+                            clippy::arc_with_non_send_sync,
+                            reason = "SourceMask retains the actual immutable scene generation"
+                        )]
                         scene.push_mask(crate::mask::Mask::Source(
                             crate::mask::SourceMask::new(Arc::new(mask), Matrix4::IDENTITY)?,
                         ))?;

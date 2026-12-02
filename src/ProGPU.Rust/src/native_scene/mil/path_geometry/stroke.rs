@@ -203,6 +203,10 @@ impl MilPathStrokeContour {
 
     /// Record the source's native polyline or widened guideline transcript in
     /// its existing post-pen frame, preserving any repeated original points.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "paint preserves separate command bounds, local placement, and optional source guideline frame"
+    )]
     pub(in crate::native_scene::mil) fn append_in_frame(
         &self,
         builder: &mut NativeSceneBuilder,

@@ -126,6 +126,10 @@ impl ArchiveThreeDDraw {
             Some(pen),
         )
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "provider presence and inline data have independent original ACIS semantics"
+    )]
     fn create(
         command: Arc<ArchiveCommand>,
         floats: Arc<[f32]>,
