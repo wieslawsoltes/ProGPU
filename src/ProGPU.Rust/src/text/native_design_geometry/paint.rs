@@ -354,7 +354,7 @@ pub(crate) fn mapped(
             let [x, y] = *p;
             *p = [
                 position[0] + (x * scale_x + y * italic) * em + 0.0,
-                position[1] + y * em * (-1.0),
+                position[1] + -(y * em),
             ];
             if !p.iter().copied().all(f32::is_finite) {
                 return Err(Error::InvalidInput.into());

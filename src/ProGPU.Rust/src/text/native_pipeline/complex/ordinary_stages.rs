@@ -265,9 +265,8 @@ impl Context<'_> {
                         self.selection.coordinates,
                         scratch,
                     )
-                    .map_err(|error| {
+                    .inspect_err(|_| {
                         joining::clear(b.glyphs_mut());
-                        error
                     })?
                     != 0
                 {

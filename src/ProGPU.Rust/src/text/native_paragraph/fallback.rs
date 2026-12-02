@@ -92,14 +92,15 @@ pub fn native_itemize_font_fallback(
         if end > u32::MAX as u64 || end < u64::from(first.input_index) {
             return Err(FontError::InvalidArgument);
         }
-        if let Some(previous) = output.last_mut() {
-            if previous.font_index == font && previous.missing == missing {
-                previous.scalar_count += g.scalar_count;
-                previous.input_length = (end as u32)
-                    .checked_sub(previous.input_index)
-                    .ok_or(FontError::InvalidArgument)?;
-                continue;
-            }
+        if let Some(previous) = output.last_mut()
+            && previous.font_index == font
+            && previous.missing == missing
+        {
+            previous.scalar_count += g.scalar_count;
+            previous.input_length = (end as u32)
+                .checked_sub(previous.input_index)
+                .ok_or(FontError::InvalidArgument)?;
+            continue;
         }
         output.push(NativeFallbackRun {
             scalar_index: g.scalar_index,
@@ -120,6 +121,10 @@ impl NativeHintedParagraph {
     /// scalar ranges are replaced by complete selected fallback ranges. Number
     /// substitution must be absent: styled substitution has its separate producer
     /// and cannot retroactively alter the fallback selection's original input.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the original explicit font fallback inventory, styled input and capture provider separate"
+    )]
     pub fn shape_with_fallback(
         fonts: &[SfntFace],
         input: &[UnicodeScalar],

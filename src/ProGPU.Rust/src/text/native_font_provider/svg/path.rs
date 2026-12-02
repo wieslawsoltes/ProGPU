@@ -38,12 +38,12 @@ impl Writer<'_> {
             return super::fail();
         }
         // Ordered source std::min/max retain the existing value on equality.
-        for axis in 0..2 {
-            if point[axis] < self.bounds[axis] {
-                self.bounds[axis] = point[axis];
+        for (axis, coordinate) in point.into_iter().enumerate() {
+            if coordinate < self.bounds[axis] {
+                self.bounds[axis] = coordinate;
             }
-            if self.bounds[axis + 2] < point[axis] {
-                self.bounds[axis + 2] = point[axis];
+            if self.bounds[axis + 2] < coordinate {
+                self.bounds[axis + 2] = coordinate;
             }
         }
         Ok(())
@@ -210,7 +210,7 @@ fn parse(text: &[u8], output: Option<&mut [Segment]>) -> Result<NativeSvgPathReq
                 figure.segments = true;
             }
             b'H' | b'V' => {
-                let axis = usize::from(command.to_ascii_uppercase() == b'V');
+                let axis = usize::from(command.eq_ignore_ascii_case(&b'V'));
                 let mut end = at;
                 end[axis] = read(text, &mut index)?;
                 if relative {

@@ -444,10 +444,10 @@ impl FontManager {
             if !name_equal(&face.family, family) && !name_equal(&face.name, family) {
                 continue;
             }
-            if let Some(codepoint) = codepoint {
-                if !metadata_coverage(face, codepoint)? {
-                    continue;
-                }
+            if let Some(codepoint) = codepoint
+                && !metadata_coverage(face, codepoint)?
+            {
+                continue;
             }
             let next = face.style.distance(style);
             if next < distance {

@@ -42,7 +42,7 @@ pub struct NativeInlineFlow {
     pub objects: Vec<NativeInlineObject>,
 }
 /// Layout and continuation policy for an unhinted design paragraph.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeDesignOptions {
     /// Original line-fitting, alignment, and trimming options.
     pub layout: NativeTextLayoutOptions,
@@ -52,16 +52,6 @@ pub struct NativeDesignOptions {
     pub continuation_start: Option<i32>,
     /// Whether to measure intrinsic widths on the retained source.
     pub measure_intrinsic_widths: bool,
-}
-impl Default for NativeDesignOptions {
-    fn default() -> Self {
-        Self {
-            layout: NativeTextLayoutOptions::default(),
-            tabs: NativeTextTabs::default(),
-            continuation_start: None,
-            measure_intrinsic_widths: false,
-        }
-    }
 }
 /// Actual design-run ownership or the original explicit nonfont item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

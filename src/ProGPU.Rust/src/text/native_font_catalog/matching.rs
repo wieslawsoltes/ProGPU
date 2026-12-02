@@ -218,10 +218,8 @@ impl NativeSystemFontCatalog {
             width: style.width as u8,
             slant: style.slant as u8,
         };
-        if use_cache {
-            if let Some(&cached) = self.cache().characters.get(&key) {
-                return Ok(cached);
-            }
+        if use_cache && let Some(&cached) = self.cache().characters.get(&key) {
+            return Ok(cached);
         }
         let mut visited = zeros(self.entries.len())?;
         let mut result = if family.is_empty() {

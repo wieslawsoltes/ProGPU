@@ -270,7 +270,7 @@ fn validate_layout(
     let mut positioned = allocate(count, false)?;
     let mut logical = 0;
     let mut group = |first: usize, last: usize| -> Result<(), NativeHintedSourceError> {
-        for original in first..last {
+        for (original, run_index) in by_run.iter_mut().enumerate().take(last).skip(first) {
             let source = run.glyphs()[original];
             let restored = layout.logical[logical];
             let mut expected = source;
@@ -292,7 +292,7 @@ fn validate_layout(
             {
                 return Err(E);
             }
-            by_run[original] = logical as u32;
+            *run_index = logical as u32;
             logical += 1;
         }
         Ok(())

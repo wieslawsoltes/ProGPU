@@ -137,19 +137,20 @@ pub(super) fn decode(
     let mut render_size = [0.0; 2];
     let mut raster_scale = bitmap_scale;
     let units = font.header_metrics().map_or(0, |v| v.units_per_em);
-    if !data.uses_horizontal_metrics && units > 0 {
-        if let Some([xmin, ymin, xmax, ymax]) = outline_bounds(&source)? {
-            let scale = target / f32::from(units);
-            bearing = [
-                f32::from(xmin) * scale - f32::from(data.origin_offset_x) * bitmap_scale,
-                -f32::from(ymax) * scale + f32::from(data.origin_offset_y) * bitmap_scale,
-            ];
-            render_size = [
-                (i32::from(xmax) - i32::from(xmin)) as f32 * scale,
-                (i32::from(ymax) - i32::from(ymin)) as f32 * scale,
-            ];
-            raster_scale = 1.0;
-        }
+    if !data.uses_horizontal_metrics
+        && units > 0
+        && let Some([xmin, ymin, xmax, ymax]) = outline_bounds(&source)?
+    {
+        let scale = target / f32::from(units);
+        bearing = [
+            f32::from(xmin) * scale - f32::from(data.origin_offset_x) * bitmap_scale,
+            -f32::from(ymax) * scale + f32::from(data.origin_offset_y) * bitmap_scale,
+        ];
+        render_size = [
+            (i32::from(xmax) - i32::from(xmin)) as f32 * scale,
+            (i32::from(ymax) - i32::from(ymin)) as f32 * scale,
+        ];
+        raster_scale = 1.0;
     }
     let graphic_type = data.graphic_type;
     let pixels_per_em = data.pixels_per_em;

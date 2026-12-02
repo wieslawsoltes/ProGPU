@@ -129,7 +129,7 @@ fn line(start: [f32; 2], end: [f32; 2], lower: f32, upper: f32, out: &mut Interv
             continue;
         }
         let t = (axis - start[1]) / (end[1] - start[1]);
-        if t >= 0.0 && t < 1.0 {
+        if (0.0..1.0).contains(&t) {
             out.add(start[0] + t * (end[0] - start[0]));
         }
     }
@@ -170,6 +170,10 @@ fn quadratic(p: [[f32; 2]; 3], lower: f32, upper: f32, out: &mut Interval) {
         out.point(point, lower, upper);
     }
 }
+#[expect(
+    clippy::manual_range_contains,
+    reason = "The original ordered root rejection preserves the unordered float comparison"
+)]
 fn cubic(p: [[f32; 2]; 4], lower: f32, upper: f32, out: &mut Interval) {
     let min = minimum(minimum(p[0][1], p[1][1]), minimum(p[2][1], p[3][1]));
     let max = maximum(maximum(p[0][1], p[1][1]), maximum(p[2][1], p[3][1]));

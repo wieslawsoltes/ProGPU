@@ -254,8 +254,8 @@ impl Context<'_> {
             while denominator < input.len() && numeric(input[denominator].code_point) {
                 denominator += 1;
             }
-            for i in numerator..denominator {
-                if input[i].input_index == index {
+            for (i, scalar) in input.iter().enumerate().take(denominator).skip(numerator) {
+                if scalar.input_index == index {
                     return tag == FRACTIONS[0]
                         || tag == FRACTIONS[1] && i < slash
                         || tag == FRACTIONS[2] && i > slash;

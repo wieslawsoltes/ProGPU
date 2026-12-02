@@ -96,10 +96,10 @@ pub fn native_measure_intrinsic_widths(
             whitespace &= is_native_trailing_space(input[scalar].code_point);
             scalar += 1;
         }
-        for index in start..end {
+        for (index, &glyph) in glyphs.iter().enumerate().take(end).skip(start) {
             let scale = scale_at(scales, index, options);
-            word += advance(glyphs[index], scale, word, tabs);
-            paragraph += advance(glyphs[index], scale, paragraph, tabs);
+            word += advance(glyph, scale, word, tabs);
+            paragraph += advance(glyph, scale, paragraph, tabs);
             if !word.is_finite() || !paragraph.is_finite() || word < 0.0 || paragraph < 0.0 {
                 return Err(FontError::InvalidArgument);
             }
@@ -260,10 +260,10 @@ pub(super) fn trim(
     scales: &[f32],
     options: NativeTextLayoutOptions,
     tabs: NativeTextTabs,
-    start: usize,
-    end: usize,
+    range: std::ops::Range<usize>,
     width: f32,
 ) -> (usize, f32) {
+    let std::ops::Range { start, end } = range;
     let sign = options.ellipsis_advance * options.scale;
     let limit = if options.collapse_width >= 0.0 {
         options.collapse_width

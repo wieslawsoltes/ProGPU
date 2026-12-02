@@ -104,7 +104,7 @@ pub fn native_horizontal_device_metrics(
     let stride = dword(table, 4)? as usize;
     let payload = glyphs + 2;
     if stride < payload
-        || stride % 4 != 0
+        || !stride.is_multiple_of(4)
         || count > (table.len() - 8) / stride
         || table.len() - 8 != count * stride
     {

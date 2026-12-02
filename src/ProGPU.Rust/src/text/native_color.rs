@@ -171,10 +171,10 @@ impl NativeColorResolver {
         }
         let font = source.font();
         let key = source_key(&source, target_pixels_per_em)?;
-        if decoder.is_none() {
-            if let Some(value) = self.cache.get(&key) {
-                return Ok(value.clone());
-            }
+        if decoder.is_none()
+            && let Some(value) = self.cache.get(&key)
+        {
+            return Ok(value.clone());
         }
         let glyph = source.glyph();
         let colr = font.native_colr_layers(glyph).ok();

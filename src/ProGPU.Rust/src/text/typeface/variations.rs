@@ -148,10 +148,9 @@ impl Typeface {
     }
     fn variation_font(&self, position: &[FontVariationCoordinate]) -> TypefaceResult<ManagedFont> {
         if let Some((previous, font)) = &*self.0.variation.lock().unwrap_or_else(|e| e.into_inner())
+            && previous.as_ref() == position
         {
-            if previous.as_ref() == position {
-                return Ok(font.clone());
-            }
+            return Ok(font.clone());
         }
         let varied = apply(self.font(), position, true)?;
         if position.len() <= self.font().variation_axes()?.len() {
@@ -229,11 +228,11 @@ fn apply(
             continue;
         };
         let tag: Arc<[u16]> = Arc::from(axis.tag.map(u16::from));
-        if deduplicate {
-            if let Some(previous) = settings.iter_mut().find(|setting| setting.tag == tag) {
-                previous.value = coordinate.value;
-                continue;
-            }
+        if deduplicate
+            && let Some(previous) = settings.iter_mut().find(|setting| setting.tag == tag)
+        {
+            previous.value = coordinate.value;
+            continue;
         }
         // The original cross-face overload has a fixed min(position,axis) buffer;
         // repeated coordinates exceeding it fail before publishing a clone.

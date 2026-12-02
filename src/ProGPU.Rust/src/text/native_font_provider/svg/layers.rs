@@ -372,18 +372,16 @@ impl Renderer<'_> {
                 if let Some(href) = element
                     .attribute(b"href")
                     .filter(|v| v.len() >= 2 && v[0] == b'#')
-                {
-                    if let Some(&target) = self
+                    && let Some(&target) = self
                         .source
                         .ids
                         .get(&href[1..])
                         .filter(|&&target| !self.active[target])
-                    {
-                        self.active[target] = true;
-                        let result = self.render(target, &state, depth + 1, true);
-                        self.active[target] = false;
-                        result?;
-                    }
+                {
+                    self.active[target] = true;
+                    let result = self.render(target, &state, depth + 1, true);
+                    self.active[target] = false;
+                    result?;
                 }
             }
             b"path" | b"circle" | b"ellipse" | b"rect" | b"polygon" => {

@@ -191,10 +191,10 @@ impl NativeFontCatalog {
             while let Some((directory, mut ancestors)) = pending.pop() {
                 // A symlink may alias a directory but may not recurse into itself.
                 // Sibling aliases retain their original file-path identities.
-                if let Ok(canonical) = directory.canonicalize() {
-                    if !ancestors.insert(canonical) {
-                        continue;
-                    }
+                if let Ok(canonical) = directory.canonicalize()
+                    && !ancestors.insert(canonical)
+                {
+                    continue;
                 }
                 let Ok(entries) = std::fs::read_dir(directory) else {
                     continue;
@@ -238,8 +238,7 @@ impl NativeFontCatalog {
         // this immutable inventory, not a process-global intern table.
         let mut strings: HashMap<Arc<str>, Arc<str>> = HashMap::new();
         let mut paths: HashMap<PathBuf, Arc<PathBuf>> = HashMap::new();
-        let mut owners: HashMap<(Arc<PathBuf>, u32), (Arc<SourceOwner>, Arc<SourceOwner>)> =
-            HashMap::new();
+        let mut owners = HashMap::new();
         for face in &mut faces {
             for text in [&mut face.family, &mut face.name] {
                 *text = strings

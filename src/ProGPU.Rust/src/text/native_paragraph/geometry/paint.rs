@@ -79,12 +79,11 @@ pub fn prepare_native_paragraph_draws(
         return Err(Error::InvalidInput);
     }
     for p in paints {
-        if let Some(brush) = &p.brush {
-            if let BrushKind::Solid(color) = brush.kind {
-                if color.iter().any(|v| !v.is_finite()) {
-                    return Err(Error::InvalidInput);
-                }
-            }
+        if let Some(brush) = &p.brush
+            && let BrushKind::Solid(color) = brush.kind
+            && color.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::InvalidInput);
         }
         p.draw(geometry.clone(), 0..0, position).validate(context)?;
     }

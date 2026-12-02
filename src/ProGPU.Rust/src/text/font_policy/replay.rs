@@ -393,16 +393,14 @@ pub(super) fn validate_positions(positions: &[[f32; 2]]) -> Result<(), FontPolic
         Ok(())
     }
 }
+type GeometryRecords = (
+    Vec<NativeHintedOutline>,
+    Vec<Segment>,
+    Vec<NativeFontOutlineDescriptor>,
+);
 pub(super) fn copy_geometry(
     owner: &NativeFontOutlineGeometry,
-) -> Result<
-    (
-        Vec<NativeHintedOutline>,
-        Vec<Segment>,
-        Vec<NativeFontOutlineDescriptor>,
-    ),
-    FontPolicyError,
-> {
+) -> Result<GeometryRecords, FontPolicyError> {
     let counts = owner.counts();
     let mut outlines = filled(counts.outlines as usize, NativeHintedOutline::default())?;
     let mut segments = filled(counts.segments as usize, Segment::line([0.0; 2], [0.0; 2]))?;

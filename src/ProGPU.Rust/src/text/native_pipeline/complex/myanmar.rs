@@ -78,8 +78,8 @@ fn reorder_syllable(glyphs: &mut [ShapingGlyph], start: usize, end: usize) {
     let limit = start + if reph { 3 } else { 0 };
     let mut base = if reph { start } else { limit };
     if !reph {
-        for i in limit..end {
-            if matches!(category(glyphs[i]), 1 | 18 | 15 | 2 | 10 | 11) {
+        for (i, &glyph) in glyphs.iter().enumerate().take(end).skip(limit) {
+            if matches!(category(glyph), 1 | 18 | 15 | 2 | 10 | 11) {
                 base = i;
                 break;
             }

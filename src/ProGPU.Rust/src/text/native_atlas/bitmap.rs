@@ -98,15 +98,14 @@ impl NativeColorGlyphBatch {
             r.pixel_range(pixels.len())?;
         }
         for (i, p) in placements.iter().enumerate() {
-            if let Some(p) = p {
-                if p.bitmap_index as usize >= records.len()
+            if let Some(p) = p
+                && (p.bitmap_index as usize >= records.len()
                     || !p.atlas_to_logical_scale.is_finite()
                     || p.atlas_to_logical_scale <= 0.0
                     || source.slots()[i].style_index.is_none()
-                    || source.glyph_source(i as u32).is_none()
-                {
-                    return Err(Error::InvalidInput);
-                }
+                    || source.glyph_source(i as u32).is_none())
+            {
+                return Err(Error::InvalidInput);
             }
         }
         Ok(Arc::new(Self {

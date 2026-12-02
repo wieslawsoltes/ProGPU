@@ -125,7 +125,7 @@ impl NativeShaper {
         let mut output_start = 0;
         let mut logical_edge = if forward { run_start } else { run_end };
         // Limit the fragment writer to the original whole-run declared capacity.
-        let result = (|| {
+        (|| {
             for output_end in 1..=expected.len() {
                 let at_end = output_end == expected.len();
                 if !at_end {
@@ -234,7 +234,6 @@ impl NativeShaper {
                 output_start = output_end;
             }
             Ok(())
-        })();
-        result
+        })()
     }
 }

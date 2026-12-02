@@ -116,8 +116,8 @@ impl HintedReplayDraw {
                 self.raster_origin(placement.position, translation)?;
             }
             self.raster_bounds(translation)?;
-        } else if let Some(ink) = ink {
-            if ![
+        } else if let Some(ink) = ink
+            && ![
                 ink[0] + translation[0],
                 ink[0] + ink[2] + translation[0],
                 ink[1] + translation[1],
@@ -125,9 +125,8 @@ impl HintedReplayDraw {
             ]
             .iter()
             .all(|v| v.is_finite())
-            {
-                return Err(Error::InvalidInput);
-            }
+        {
+            return Err(Error::InvalidInput);
         }
         Ok(())
     }

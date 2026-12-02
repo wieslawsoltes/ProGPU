@@ -22,16 +22,15 @@ impl FontManager {
             excluded: excluded.cloned().map(InstanceFont),
             version: self.catalog_version(),
         });
-        if let Some(key) = &key {
-            if let Some(value) = self
+        if let Some(key) = &key
+            && let Some(value) = self
                 .state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .characters
                 .get(key)
-            {
-                return Ok(value);
-            }
+        {
+            return Ok(value);
         }
         let value = self.match_character_core(family, style, languages, codepoint, excluded)?;
         if let Some(key) = key {
@@ -69,17 +68,17 @@ impl FontManager {
     ) -> FontManagerResult<Option<CharacterMatch>> {
         let mut visited_registered = HashSet::new();
         let mut visited_system = HashSet::new();
-        if let Some(family) = family.filter(|name| !name.trim().is_empty()) {
-            if let Some(result) = self.family_character(
+        if let Some(family) = family.filter(|name| !name.trim().is_empty())
+            && let Some(result) = self.family_character(
                 family,
                 style,
                 codepoint,
                 excluded,
                 &mut visited_registered,
                 &mut visited_system,
-            )? {
-                return Ok(Some(result));
-            }
+            )?
+        {
+            return Ok(Some(result));
         }
         for family in fallback_family_preferences(languages, codepoint) {
             if let Some(result) = self.family_character(
@@ -139,18 +138,17 @@ impl FontManager {
             .collect();
         candidates.sort_by_key(|face| face.style.distance(style));
         for face in candidates {
-            if registered_visits.insert(face.owner.id) {
-                if let Some(value) =
+            if registered_visits.insert(face.owner.id)
+                && let Some(value) =
                     self.renderable(face.owner.try_load()?, style, codepoint, excluded)?
-                {
-                    return Ok(Some(value));
-                }
+            {
+                return Ok(Some(value));
             }
         }
-        if let Some(face) = self.find_system(family, style, Some(codepoint as u32))? {
-            if system_visits.insert(face.visit_key()) {
-                return self.renderable(face.owner.try_load()?, style, codepoint, excluded);
-            }
+        if let Some(face) = self.find_system(family, style, Some(codepoint as u32))?
+            && system_visits.insert(face.visit_key())
+        {
+            return self.renderable(face.owner.try_load()?, style, codepoint, excluded);
         }
         Ok(None)
     }
@@ -288,12 +286,12 @@ impl FontManager {
         if let Some(font) = self.match_family(Some(family), style.request())? {
             return Ok(Some(Typeface::with_requested_style(font, style)));
         }
-        if self.platform == FontPlatform::Linux {
-            if let Some(generic) = GenericFontFamily::parse(family) {
-                for name in generic.preferences(self.platform) {
-                    if let Some(font) = self.intrinsic_system(name, style)? {
-                        return Ok(Some(Typeface::with_requested_style(font, style)));
-                    }
+        if self.platform == FontPlatform::Linux
+            && let Some(generic) = GenericFontFamily::parse(family)
+        {
+            for name in generic.preferences(self.platform) {
+                if let Some(font) = self.intrinsic_system(name, style)? {
+                    return Ok(Some(Typeface::with_requested_style(font, style)));
                 }
             }
         }

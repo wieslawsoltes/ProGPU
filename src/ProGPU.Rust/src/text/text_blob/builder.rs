@@ -168,13 +168,12 @@ impl TextBlobBuilder {
         let mut cached = None;
         if matches!(kind, Kind::Positioned) && text_count == 0 {
             let mut cache = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(scratch) = cache.positioned.as_mut() {
-                if scratch.glyphs.len() == count
-                    && Arc::get_mut(&mut scratch.glyphs).is_some()
-                    && Arc::get_mut(&mut scratch.positions).is_some()
-                {
-                    cached = cache.positioned.take();
-                }
+            if let Some(scratch) = cache.positioned.as_mut()
+                && scratch.glyphs.len() == count
+                && Arc::get_mut(&mut scratch.glyphs).is_some()
+                && Arc::get_mut(&mut scratch.positions).is_some()
+            {
+                cached = cache.positioned.take();
             }
         }
         let (glyphs, clusters, placement) = if let Some(scratch) = cached {

@@ -147,11 +147,12 @@ fn sort(g: &mut [ShapingGlyph], order: &mut [u32], start: usize, end: usize) {
 }
 fn reverse_matras(g: &mut [ShapingGlyph], order: &mut [u32], start: usize, end: usize) {
     let (mut first, mut last) = (end, end);
-    for i in start..end {
-        if position(g[i]) == 4 {
+    for (i, &glyph) in g.iter().enumerate().take(end).skip(start) {
+        let current = position(glyph);
+        if current == 4 {
             break;
         }
-        if position(g[i]) == 2 {
+        if current == 2 {
             if first == end {
                 first = i;
             }
@@ -328,8 +329,8 @@ fn initial_syllable(
         }
     }
     attach_marks(g, start, end, base);
-    for i in start..end {
-        order[i] = (i - start) as u32;
+    for (index, slot) in order[start..end].iter_mut().enumerate() {
+        *slot = index as u32;
     }
     sort(g, order, start, end);
     reverse_matras(g, order, start, end);
@@ -386,11 +387,11 @@ pub(super) fn prepare(
     if categories.len() < b.count || syllables.len() < b.count {
         return Err(FontError::Capacity);
     }
-    for i in 0..b.count {
-        let p = ManagedIndicProperties::for_raw_code_point(b.storage[i].code_point);
-        categories[i] = p.category();
-        set_category(&mut b.storage[i], p.category());
-        set_position(&mut b.storage[i], p.position());
+    for (glyph, category) in b.glyphs_mut().iter_mut().zip(categories.iter_mut()) {
+        let p = ManagedIndicProperties::for_raw_code_point(glyph.code_point);
+        *category = p.category();
+        set_category(glyph, p.category());
+        set_position(glyph, p.position());
     }
     syllables::assign(
         NativeComplexKind::Indic,
@@ -398,8 +399,8 @@ pub(super) fn prepare(
         &[],
         syllables,
     )?;
-    for i in 0..b.count {
-        set_syllable(&mut b.storage[i], syllables[i]);
+    for (glyph, &syllable) in b.glyphs_mut().iter_mut().zip(syllables.iter()) {
+        set_syllable(glyph, syllable);
     }
     mark_syllables_unsafe(b.glyphs_mut());
     Ok(())
@@ -512,7 +513,7 @@ fn reph_destination(
     }
     if desired == 9 {
         let mut destination = base;
-        while destination + 1 < end && !matches!(position(g[destination + 1]), 11 | 12 | 13) {
+        while destination + 1 < end && !matches!(position(g[destination + 1]), 11..=13) {
             destination += 1;
         }
         if destination < end {
@@ -523,13 +524,13 @@ fn reph_destination(
     while destination > start && position(g[destination]) == 13 {
         destination -= 1;
     }
-    if halant(g[destination]) {
-        for i in base + 1..destination {
-            if matches!(category(g[i]), 7 | 13) {
-                destination -= 1;
-                break;
-            }
-        }
+    if halant(g[destination])
+        && g.iter()
+            .take(destination)
+            .skip(base + 1)
+            .any(|&glyph| matches!(category(glyph), 7 | 13))
+    {
+        destination -= 1;
     }
     destination
 }

@@ -93,7 +93,7 @@ pub fn native_document_paginate_into(
         let stop = forced[start + 1];
         let (mut low, mut high) = (start, stop);
         while low < high {
-            let middle = low + (high - low + 1) / 2;
+            let middle = low + (high - low).div_ceil(2);
             if fits(middle) {
                 low = middle;
             } else {

@@ -172,10 +172,10 @@ impl NativeDesignAtlasDraw {
             {
                 return Err(Error::InvalidInput);
             }
-            if let Some(style) = slot.style_index {
-                if style as usize >= self.paints.len() {
-                    return Err(Error::InvalidInput);
-                }
+            if let Some(style) = slot.style_index
+                && style as usize >= self.paints.len()
+            {
+                return Err(Error::InvalidInput);
             }
             if self
                 .colors

@@ -163,7 +163,7 @@ pub fn native_layout_measured_into(
                 || final_allowed && line.end < glyphs.len());
         let (visible_end, content_width) = if should_trim {
             scan::trim(
-                glyphs, breaks, scales, options, tabs, start, line.end, line.width,
+                glyphs, breaks, scales, options, tabs, start..line.end, line.width,
             )
         } else {
             (line.end, line.width)
@@ -180,13 +180,9 @@ pub fn native_layout_measured_into(
         let output_start = cursor;
         if tabs.interval > 0.0 {
             let mut logical_width = 0.0;
-            for index in start..visible_end {
-                scratch.tab_advances[index] = scan::advance(
-                    glyphs[index],
-                    scale_at(scales, index, options),
-                    logical_width,
-                    tabs,
-                );
+            for (index, &glyph) in glyphs.iter().enumerate().take(visible_end).skip(start) {
+                scratch.tab_advances[index] =
+                    scan::advance(glyph, scale_at(scales, index, options), logical_width, tabs);
                 logical_width += scratch.tab_advances[index];
             }
         }
@@ -213,15 +209,15 @@ pub fn native_layout_measured_into(
             {
                 justify_end -= 1;
             }
-            for index in start..visible_end {
-                if glyphs[index].glyph_id == u32::MAX {
+            for (index, &glyph) in glyphs.iter().enumerate().take(visible_end).skip(start) {
+                if glyph.glyph_id == u32::MAX {
                     justify_start = index + 1;
                 }
                 if index >= justify_end {
                     trailing_width += if tabs.interval > 0.0 {
                         scratch.tab_advances[index]
                     } else {
-                        glyphs[index].advance_x as f32 * scale_at(scales, index, options)
+                        glyph.advance_x as f32 * scale_at(scales, index, options)
                     };
                 }
             }

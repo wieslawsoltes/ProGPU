@@ -180,8 +180,8 @@ pub(super) fn build(
         glyph_sources: reserved(items.len())?,
     };
     let mut cache = HashMap::new();
-    let mut glyph_sources: HashMap<(u32, u16, Arc<[i16]>), Arc<NativeDesignGlyphSource>> =
-        HashMap::new();
+    type GlyphSourceKey = (u32, u16, Arc<[i16]>);
+    let mut glyph_sources: HashMap<GlyphSourceKey, Arc<NativeDesignGlyphSource>> = HashMap::new();
     let mut styles = HashMap::new();
     for (index, item) in items.into_iter().enumerate() {
         let record = item.record;
