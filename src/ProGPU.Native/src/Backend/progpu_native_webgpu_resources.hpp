@@ -1,7 +1,10 @@
 #pragma once
 
-#include <vector>
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
+#include <vector>
 
 // Internal WebGPU handle ownership. Include only after the selected WebGPU C
 // header has declared WGPUBuffer and WGPUBindGroup.
@@ -107,6 +110,105 @@ struct rgb_glyph_pipeline_resources final {
     }
 };
 
+// A staging buffer of the raster work that the pool holds a reference to.
+struct pooled_staging_buffer {
+    WGPUBuffer buffer = nullptr;
+    std::uint64_t size = 0U;
+    std::uint64_t usage = 0U;
+    std::uint64_t free_since = 0U;
+};
+
+// The staging buffers of the path rasters, kept for the frames after the one
+// that used them. A frame's raster work takes a free buffer of its usage that
+// holds what it writes (the smallest one no larger than twice that), or makes
+// one of that size rounded up to an eighth of its power of two, so that the
+// sizes of the next frames fit. The buffers come back when the submissions that
+// read them have completed. The pool keeps at most `free_capacity` of them, and
+// releases one no frame took for `quiet_submissions`: frames submitted without
+// waiting make a buffer each, and the peak they leave goes at once. Every
+// binding names the bytes its frame wrote, never a buffer's size.
+class raster_staging_pool final {
+public:
+    static constexpr std::uint64_t quiet_submissions = 30U;
+    static constexpr std::size_t free_capacity = 32U;
+
+    raster_staging_pool() = default;
+    raster_staging_pool(const raster_staging_pool&) = delete;
+    raster_staging_pool& operator=(const raster_staging_pool&) = delete;
+    ~raster_staging_pool() { clear(); }
+
+    // The size a new buffer is made with.
+    static std::uint64_t rounded(std::uint64_t size) noexcept {
+        size = std::max<std::uint64_t>(size, 256U);
+        const std::uint64_t granule = std::max<std::uint64_t>(std::bit_ceil(size) / 8U, 256U);
+        return (size + granule - 1U) / granule * granule;
+    }
+
+    // Takes a free buffer of `usage` for `size` bytes, or nullptr; `owned`
+    // receives the pool's reference.
+    WGPUBuffer take(std::uint64_t size, std::uint64_t usage, std::vector<pooled_staging_buffer>& owned) {
+        std::size_t best = free_.size();
+        for (std::size_t index = 0U; index < free_.size(); ++index) {
+            const auto& entry = free_[index];
+            if (entry.usage == usage && entry.size >= size && entry.size <= 2U * rounded(size) &&
+                (best == free_.size() || entry.size < free_[best].size)) {
+                best = index;
+            }
+        }
+        if (best == free_.size()) {
+            return nullptr;
+        }
+        owned.push_back(free_[best]);
+        free_[best] = free_.back();
+        free_.pop_back();
+        return owned.back().buffer;
+    }
+
+    // Takes back the buffers of raster work whose submissions completed; on a
+    // failed allocation they stay with `owned`.
+    void give_back(std::vector<pooled_staging_buffer>& owned, std::uint64_t submission) {
+        free_.reserve(std::min(free_.size() + owned.size(), free_capacity));
+        for (auto& entry : owned) {
+            if (free_.size() < free_capacity) {
+                entry.free_since = submission;
+                free_.push_back(entry);
+            } else {
+                wgpuBufferDestroy(entry.buffer);
+                wgpuBufferRelease(entry.buffer);
+            }
+        }
+        owned.clear();
+    }
+
+    // Releases the free buffers no frame took since `submission` - quiet_submissions.
+    void trim(std::uint64_t submission) noexcept {
+        std::erase_if(free_, [submission](const pooled_staging_buffer& entry) {
+            if (submission - entry.free_since < quiet_submissions) {
+                return false;
+            }
+            wgpuBufferDestroy(entry.buffer);
+            wgpuBufferRelease(entry.buffer);
+            return true;
+        });
+    }
+
+    void clear() noexcept {
+        for (const auto& entry : free_) {
+            wgpuBufferDestroy(entry.buffer);
+            wgpuBufferRelease(entry.buffer);
+        }
+        free_.clear();
+    }
+
+    template<class Visitor>
+    void visit(Visitor&& visitor) const {
+        for (const auto& entry : free_) visitor(entry.buffer);
+    }
+
+private:
+    std::vector<pooled_staging_buffer> free_;
+};
+
 struct path_raster_resources {
     WGPUBuffer uniforms = nullptr;
     std::vector<WGPUBuffer> split_leaf_uniforms;
@@ -140,6 +242,9 @@ struct path_raster_resources {
     WGPUTexture rgb_backdrop = nullptr;
     WGPUTextureView rgb_backdrop_view = nullptr;
     WGPUBindGroup rgb_composite = nullptr;
+    // The references the staging pool holds to the buffers above it gave; they
+    // go back to the pool when the work retires.
+    std::vector<pooled_staging_buffer> pooled;
 
     path_raster_resources() = default;
     path_raster_resources(const path_raster_resources&) = delete;
@@ -192,6 +297,9 @@ struct path_raster_resources {
         release_buffer(coverage);
         release_buffer(coverage_combine_uniforms);
         release_buffer(signed_coverage_combine_uniforms);
+        for (const auto& entry : pooled) {
+            release_buffer(entry.buffer);
+        }
     }
 
 private:

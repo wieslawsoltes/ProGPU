@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <new>
 #include <thread>
 
@@ -312,6 +313,23 @@ inline bool poll_submission(
 #endif
 }
 
+// Whether the work of one earlier submission has completed, without waiting
+// and without the work submitted after it. Each submission has a future of its
+// own here: the token `submit` returned.
+struct submission_watch final {
+    bool watch(WGPUQueue, std::uint64_t) noexcept {
+        return true;
+    }
+    bool done(
+        WGPUInstance instance,
+        WGPUDevice device,
+        WGPUQueue queue,
+        std::uint64_t submission_index,
+        std::uint64_t) const noexcept {
+        return poll_submission(instance, device, queue, submission_index, false);
+    }
+};
+
 inline WGPUBufferMapState poll_buffer_map(
     WGPUDevice,
     WGPUBuffer buffer,
@@ -460,6 +478,60 @@ inline bool poll_submission(
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         });
 }
+
+// Whether the work of one earlier submission has completed, without waiting
+// and without the work submitted after it. A poll here says only whether the
+// queue is empty, so a submission that is watched has a work-done callback,
+// which records its count when the device is polled after the work; the
+// counter outlives the engine for a callback that comes after it.
+struct submission_watch final {
+    std::shared_ptr<std::atomic<std::uint64_t>> completed;
+
+    bool watch(WGPUQueue queue, std::uint64_t count) noexcept {
+        struct token final {
+            std::shared_ptr<std::atomic<std::uint64_t>> completed;
+            std::uint64_t count = 0U;
+        };
+        try {
+            if (!completed) {
+                completed = std::make_shared<std::atomic<std::uint64_t>>(0U);
+            }
+            auto* value = new token{completed, count};
+            wgpuQueueOnSubmittedWorkDone(queue,
+                [](WGPUQueueWorkDoneStatus status, void* user) {
+                    auto* done = static_cast<token*>(user);
+                    if (status == WGPUQueueWorkDoneStatus_Success) {
+                        auto seen = done->completed->load(std::memory_order_relaxed);
+                        while (seen < done->count &&
+                            !done->completed->compare_exchange_weak(seen, done->count, std::memory_order_release,
+                                std::memory_order_relaxed)) {
+                        }
+                    }
+                    delete done;
+                },
+                value);
+            return true;
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
+    }
+
+    bool done(
+        WGPUInstance,
+        WGPUDevice device,
+        WGPUQueue,
+        std::uint64_t,
+        std::uint64_t count) const noexcept {
+        if (!completed) {
+            return false;
+        }
+        if (completed->load(std::memory_order_acquire) >= count) {
+            return true;
+        }
+        (void)wgpuDevicePoll(device, false, nullptr);
+        return completed->load(std::memory_order_acquire) >= count;
+    }
+};
 
 inline WGPUBufferMapState poll_buffer_map(
     WGPUDevice device,

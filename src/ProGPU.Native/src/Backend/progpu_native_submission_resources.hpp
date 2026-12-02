@@ -37,9 +37,39 @@ public:
     }
 
     void retire(std::uint64_t completed) noexcept {
-        std::erase_if(batches_, [completed](const auto& item) {
-            return !item->recording && item->required_completion <= completed;
+        retire(completed, [](Resource&) noexcept {});
+    }
+
+    // Retires as above, handing each batch's resources to `recycle` first.
+    template<class Recycler>
+    void retire(std::uint64_t completed, Recycler&& recycle) noexcept {
+        std::erase_if(batches_, [completed, &recycle](const auto& item) {
+            if (item->recording || item->required_completion > completed) {
+                return false;
+            }
+            recycle(item->resources);
+            return true;
         });
+    }
+
+    // Whether a batch is recording or waits for a submission after `completed`.
+    [[nodiscard]] bool pending_after(std::uint64_t completed) const noexcept {
+        for (const auto& item : batches_) {
+            if (item->recording || item->required_completion > completed) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Whether a sealed batch waits for a submission after `completed`.
+    [[nodiscard]] bool waits_after(std::uint64_t completed) const noexcept {
+        for (const auto& item : batches_) {
+            if (!item->recording && item->required_completion > completed) {
+                return true;
+            }
+        }
+        return false;
     }
 
     void clear() noexcept { batches_.clear(); }

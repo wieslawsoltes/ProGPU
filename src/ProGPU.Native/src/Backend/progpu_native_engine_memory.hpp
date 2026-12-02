@@ -179,6 +179,7 @@ inline void collect_engine_memory(
     engine.retained_raster_resources.visit_resources([&](const auto& resources) {
         collect_memory(inventory, resources);
     });
+    engine.raster_staging.visit([&](WGPUBuffer buffer) { inventory.buffer(buffer); });
     // Only external/borrowed bindings enter this distinct view count. Views of
     // owned textures above are aliases, not new allocations or borrowed images.
     inventory.borrowed_view(engine.image_mask_view);
@@ -394,12 +395,14 @@ inline progpu_native_memory_census collect_census(progpu_native_engine& engine) 
         for (const auto buffer : inventory.buffers()) census.buffer(PROGPU_NATIVE_MEMORY_GPU_LAYERS, buffer);
         for (const auto texture : inventory.textures()) census.texture(PROGPU_NATIVE_MEMORY_GPU_LAYERS, texture);
     }
-    // The raster work still in flight.
+    // The raster work still in flight, and the staging buffers kept for it.
     {
         gpu_memory_inventory inventory;
         engine.retained_raster_resources.visit_resources([&](const auto& resources) {
             collect_memory(inventory, resources);
         });
+        // And the staging buffers kept for the next frames.
+        engine.raster_staging.visit([&](WGPUBuffer buffer) { inventory.buffer(buffer); });
         for (const auto buffer : inventory.buffers())
             census.buffer(PROGPU_NATIVE_MEMORY_GPU_RASTER_STAGING, buffer);
         for (const auto texture : inventory.textures())
