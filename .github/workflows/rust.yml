@@ -5,6 +5,7 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - .cargo/config.toml
       - src/ProGPU.Rust/**
       - src/ProGPU.Backend/Shaders/**
       - src/ProGPU.Native/src/Backend/progpu_native_geometry*.hpp
@@ -110,6 +111,7 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - .cargo/config.toml
       - src/ProGPU.Rust/**
       - src/ProGPU.Backend/Shaders/**
       - .github/workflows/rust.yml

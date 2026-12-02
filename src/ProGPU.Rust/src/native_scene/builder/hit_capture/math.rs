@@ -1,10 +1,11 @@
-//! Original bounded NEON/SSE2 source-coordinate arithmetic through safe SIMD.
+//! Original bounded source-coordinate arithmetic on native and browser SIMD.
 use super::*;
 use wide::f32x4;
 const SIMD: bool = cfg!(any(
     target_arch = "aarch64",
     target_arch = "x86_64",
-    all(target_arch = "x86", target_feature = "sse2")
+    all(target_arch = "x86", target_feature = "sse2"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ));
 pub(super) fn coordinates(x: &mut [f32; 4], y: &mut [f32; 4], t: wire::Affine2d) -> bool {
     if !SIMD || !finite_transform(t) {
@@ -138,8 +139,16 @@ pub(super) fn intersect(a: wire::ImageRect, b: wire::ImageRect) -> wire::ImageRe
             height: f32::NAN,
         };
     }
-    // fast_min is the native SSE min / NEON vmin operation, after finite admission.
-    let clipped = f32x4::from(first).fast_min(f32x4::from(second)).to_array();
+    // Keep the native SSE min / NEON vmin operation. The browser uses SSE's
+    // equal-lane ordering by reversing operands to WebAssembly's pseudo-min.
+    let first = f32x4::from(first);
+    let second = f32x4::from(second);
+    let clipped = if cfg!(target_arch = "wasm32") {
+        second.fast_min(first)
+    } else {
+        first.fast_min(second)
+    }
+    .to_array();
     wire::ImageRect {
         x: -clipped[0],
         y: -clipped[1],
@@ -178,4 +187,98 @@ pub(super) fn affine(t: wire::Affine2d) -> bool {
         return false;
     }
     (x - y).abs() > maximum(x, y) * 0.0001 || (t.m11 * t.m21 + t.m12 * t.m22).abs() > x * y * 0.0001
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_hit_lanes_keep_original_order_and_nonfinite_admission() {
+        let transform = wire::Affine2d {
+            m11: 1.0,
+            m21: 1.0,
+            m22: 1.0,
+            m31: -16_777_216.0,
+            m32: -0.0,
+            ..Default::default()
+        };
+        let mut x = [16_777_216.0, -0.0, 3.0, 5.0];
+        let mut y = [1.0, -0.0, 7.0, -2.0];
+        assert_eq!(coordinates(&mut x, &mut y, transform), SIMD);
+        assert_eq!(input_frame(transform, transform).is_some(), SIMD);
+        assert_eq!(line(p2(0.0, 0.0), p2(3.0, 4.0)).is_some(), SIMD);
+        if SIMD {
+            assert_eq!(
+                x.map(f32::to_bits),
+                [0.0, -16_777_216.0, -16_777_206.0, -16_777_213.0].map(f32::to_bits)
+            );
+            assert_eq!(
+                y.map(f32::to_bits),
+                [1.0, -0.0, 7.0, -2.0].map(f32::to_bits)
+            );
+        }
+
+        let invalid = wire::Affine2d {
+            m32: f32::NAN,
+            ..transform
+        };
+        assert!(!coordinates(&mut x, &mut y, invalid));
+        assert!(input_frame(invalid, transform).is_none());
+        assert!(line(p2(0.0, 0.0), p2(f32::MAX, 1.0)).is_none());
+        assert!(line(p2(0.0, 0.0), p2(0.00001, 0.0)).is_none());
+    }
+
+    #[test]
+    fn source_hit_intersection_uses_selected_lane_tie_order() {
+        let first = wire::ImageRect {
+            x: 0.0,
+            y: -0.0,
+            width: 3.0,
+            height: 3.0,
+        };
+        let second = wire::ImageRect {
+            x: -0.0,
+            y: 0.0,
+            width: 2.0,
+            height: 2.0,
+        };
+        let result = intersect(first, second);
+        if SIMD {
+            let expected_x: f32 = if cfg!(target_arch = "aarch64") {
+                0.0
+            } else {
+                -0.0
+            };
+            assert_eq!(result.x.to_bits(), expected_x.to_bits());
+            assert_eq!(result.y.to_bits(), 0.0_f32.to_bits());
+            assert_eq!([result.width, result.height], [2.0; 2]);
+        } else {
+            assert!(result.x.is_nan());
+        }
+        let overflow = wire::ImageRect {
+            x: f32::MAX,
+            width: f32::MAX,
+            ..first
+        };
+        let result = intersect(overflow, second);
+        assert!(
+            [result.x, result.y, result.width, result.height]
+                .into_iter()
+                .all(f32::is_nan)
+        );
+    }
+
+    #[test]
+    fn rectangular_source_clip_requires_exactly_four_edges() {
+        let corners = [p2(-0.0, -0.0), p2(2.0, 0.0), p2(2.0, 3.0), p2(0.0, 3.0)];
+        let edges: [_; 5] = std::array::from_fn(|i| wire::PathSegment {
+            kind: PATH_SEGMENT_LINE,
+            p0: corners[i % 4],
+            p1: corners[(i + 1) % 4],
+            ..Default::default()
+        });
+        assert!(rectangular(&edges[..4], corners[0], corners[2]));
+        assert!(!rectangular(&edges, corners[0], corners[2]));
+    }
 }

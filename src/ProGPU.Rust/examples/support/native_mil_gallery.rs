@@ -479,7 +479,23 @@ fn build_mil_scene(size: [u32; 2], dpi: f32, font: Option<&ManagedFont>) -> Resu
             request_serial: 1,
             ..Default::default()
         })
-        .map_err(|error| format!("MIL scene compilation failed ({error})"))?)
+        .map_err(|error| format!("MIL scene compilation failed at DPI scale {dpi} ({error})"))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authored_mil_scene_admits_browser_dpi_scales() {
+        for dpi in [1.0, 2.0] {
+            let size = LOGICAL_SIZE.map(|extent| (extent * f64::from(dpi)) as u32);
+            let scene = build_mil_scene(size, dpi, None)
+                .unwrap_or_else(|error| panic!("DPI scale {dpi} failed ({error})"));
+            assert_eq!(scene.metrics.visual_count, 4);
+            assert_eq!(scene.metrics.stream_bytes, scene.bytes().len() as u64);
+        }
+    }
 }
 
 fn bitmap_pixels() -> Vec<u8> {

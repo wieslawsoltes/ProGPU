@@ -1,0 +1,3 @@
+# Native hit capture in the WebGPU browser host uses four real SIMD lanes.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

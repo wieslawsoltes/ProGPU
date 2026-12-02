@@ -137,17 +137,41 @@ async function validateMilGallery(page, dpr) {
   assert.ok(metrics.milDraws > 0 && metrics.milColdDraws > 0);
   assert.ok(metrics.milSubmissions > 0);
 
-  const token = await page.evaluate(async () => {
+  const maximumResults = 256;
+  const invalidRequestsRejected = await page.evaluate(async maximum => {
     const app = await window.progpuReady;
-    return app.exclusive(() => app.renderer.begin_native_hit_test(214, 303, 4));
-  });
-  const hit = await waitFor(() => page.evaluate(async token => {
-    const app = await window.progpuReady;
-    return app.exclusive(() => app.renderer.poll_native_hit_test(token));
-  }, token));
+    return app.exclusive(async () => {
+      for (const [x, y, capacity] of [[NaN, 0, 0], [0, Infinity, 0], [214, 303, maximum + 1]]) {
+        try {
+          await app.renderer.begin_native_hit_test(x, y, capacity);
+          return false;
+        } catch {
+          // Invalid inputs must leave no active query behind.
+        }
+      }
+      return true;
+    });
+  }, maximumResults);
+  assert.equal(invalidRequestsRejected, true);
+
+  const query = async (x, y, capacity) => {
+    const token = await page.evaluate(async ([x, y, capacity]) => {
+      const app = await window.progpuReady;
+      return app.exclusive(() => app.renderer.begin_native_hit_test(x, y, capacity));
+    }, [x, y, capacity]);
+    return waitFor(() => page.evaluate(async token => {
+      const app = await window.progpuReady;
+      return app.exclusive(() => app.renderer.poll_native_hit_test(token));
+    }, token));
+  };
+  const hit = await query(214, 303, maximumResults);
   assert.equal(hit.hit, 1);
   assert.equal(hit.id, 11);
   assert.equal(hit.orderedResults[0]?.id, 11);
+  assert.ok(hit.orderedResults.length <= maximumResults);
+  const origin = await query(-0, 0, 0);
+  assert.equal(origin.hit, 0);
+  assert.deepEqual(origin.orderedResults, []);
 
   await page.evaluate(async () => (await window.progpuReady).pause());
   await waitFor(() => page.evaluate(async () => {
