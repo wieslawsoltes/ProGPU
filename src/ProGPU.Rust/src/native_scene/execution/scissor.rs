@@ -1,11 +1,17 @@
 //! Original binary clips, storage bounds and target-local pixel domains.
 use super::*;
+/// Half-open physical pixel extent with explicit drawable admission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeScissor {
+    /// Left pixel coordinate in the selected frame.
     pub x: u32,
+    /// Top pixel coordinate in the selected frame.
     pub y: u32,
+    /// Horizontal pixel count of the admitted extent.
     pub width: u32,
+    /// Vertical pixel count of the admitted extent.
     pub height: u32,
+    /// Whether replay may touch pixels in this extent.
     pub drawable: bool,
 }
 impl Default for NativeScissor {
@@ -20,6 +26,7 @@ impl Default for NativeScissor {
     }
 }
 impl NativeScissor {
+    /// Cover the entire supplied attachment extent.
     pub const fn full(size: [u32; 2]) -> Self {
         Self {
             x: 0,
@@ -29,6 +36,7 @@ impl NativeScissor {
             drawable: true,
         }
     }
+    /// Return an empty, non-drawable scissor.
     pub const fn empty() -> Self {
         Self {
             x: 0,
@@ -38,6 +46,7 @@ impl NativeScissor {
             drawable: false,
         }
     }
+    /// Intersect two scissors in their shared physical frame.
     pub fn intersection(self, other: Self) -> Self {
         let left = self.x.max(other.x);
         let top = self.y.max(other.y);
@@ -73,6 +82,7 @@ fn viewport(p: wire::Presentation) -> NativeScissor {
         drawable: true,
     }
 }
+/// Project a source clip into the actual viewport and bound it to the frame.
 pub fn resolve_scissor(
     state: &wire::State,
     size: [u32; 2],
@@ -111,9 +121,11 @@ pub fn resolve_scissor(
     result.height = (bottom.ceil() as u32).wrapping_sub(result.y);
     result.intersection(viewport)
 }
+/// Resolve source clip pixels for a scalar-DPI full frame.
 pub fn resolve_scalar_scissor(state: &wire::State, size: [u32; 2], dpi: f32) -> NativeScissor {
     resolve_scissor(state, size, scalar_presentation(size, dpi))
 }
+/// Resolve a bounded layer's outward-rounded allocation extent.
 pub fn resolve_layer_scissor(
     layer: &wire::Layer,
     size: [u32; 2],
@@ -126,6 +138,7 @@ pub fn resolve_layer_scissor(
     }
     resolve_scissor(&state, size, p)
 }
+/// Resolve an isolated layer allocation in a scalar-DPI frame.
 pub fn resolve_scalar_layer_scissor(
     layer: &wire::Layer,
     size: [u32; 2],
@@ -133,6 +146,7 @@ pub fn resolve_scalar_layer_scissor(
 ) -> NativeScissor {
     resolve_layer_scissor(layer, size, scalar_presentation(size, dpi))
 }
+/// Project a logical damage rectangle and bound it to the physical viewport.
 pub fn resolve_damage_scissor(damage: wire::ImageRect, p: wire::Presentation) -> NativeScissor {
     let vl = f64::from(p.viewport_x);
     let vt = f64::from(p.viewport_y);
@@ -160,6 +174,7 @@ pub fn resolve_damage_scissor(damage: wire::ImageRect, p: wire::Presentation) ->
         drawable: true,
     }
 }
+/// Project and rebase a source clip into the selected target attachment.
 pub fn resolve_target_scissor(
     state: &wire::State,
     target: NativeScissor,
@@ -178,6 +193,7 @@ pub fn resolve_target_scissor(
     clipped.y -= target.y;
     clipped
 }
+/// Resolve a target-local scissor in the original scalar-DPI route.
 pub fn resolve_scalar_target_scissor(
     state: &wire::State,
     target: NativeScissor,
@@ -190,6 +206,7 @@ pub fn resolve_scalar_target_scissor(
     ];
     resolve_target_scissor(state, target, frame_size, scalar_presentation(size, dpi))
 }
+/// Project each source axis-clip edge and subtract the actual target origin.
 pub fn resolve_axis_clip_pixel_bounds(
     bounds: wire::ImageRect,
     target: NativeScissor,
@@ -217,6 +234,7 @@ pub fn resolve_axis_clip_pixel_bounds(
     }
     Some(projected)
 }
+/// Resolve the exact target-local pixel-center interval for aliased composition.
 pub fn resolve_aliased_composite_scissor(
     bounds: wire::ImageRect,
     target: NativeScissor,

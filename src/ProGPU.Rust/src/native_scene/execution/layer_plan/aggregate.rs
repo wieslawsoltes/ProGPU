@@ -5,31 +5,53 @@ use super::*;
 /// conservative admission costs, separate from actual GPU allocation metrics.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeSceneBudgetInput {
+    /// Admitted staging contribution from the complete typed draw plan.
     pub compilation: budget::NativeCompilationBudget,
+    /// Retained brush, gradient and text style payload bytes.
     pub material_bytes: u64,
+    /// Aggregate generated per-draw mask byte bound.
     pub generated_mask_bytes: u64,
+    /// Whether the draw plan uses per-draw state masks.
     pub has_state_masks: bool,
+    /// Number of original native 3D draw commands.
     pub three_d_draw_count: u32,
+    /// Whether the draw plan selects original binary glyph coverage.
     pub has_binary_glyphs: bool,
     /// Complete flattened source coverage, including ordinary vector glyphs.
     pub glyph_coverage_bytes: u64,
 }
+/// Combined original source compilation, storage and damage admission.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneExecutionBudget {
+    /// Aggregate draw staging inventory.
     pub compilation: budget::NativeCompilationBudget,
+    /// Original immutable material payload bytes.
     pub material_bytes: u64,
+    /// Total admitted compiled payload and material bytes.
     pub compiled_bytes: u64,
+    /// Aligned uniform staging bytes reserved for built-in effect coverage.
     pub effect_uniform_bytes: u64,
+    /// Aggregate built-in effect, shader parameter and sampler capture byte budget.
     pub all_effect_bytes: u64,
+    /// Combined bounded retained layer, effect, destination and mask texture bytes.
     pub retained_layer_bytes: u64,
+    /// Root destination sampling texture capacity in bytes.
     pub destination_frame_bytes: u64,
+    /// Advanced blend source and optional coverage texture bytes.
     pub advanced_source_bytes: u64,
+    /// Total destination-aware texture storage budget.
     pub destination_texture_bytes: u64,
+    /// Texture count admitted for destination-aware replay storage.
     pub destination_texture_count: u64,
+    /// Whether actual parent/destination pixels are sampled during replay.
     pub destination_sampling: bool,
+    /// Whether this scene admits the original partial replay route.
     pub partial_replay_supported: bool,
+    /// Whether requested damage qualified and restricts this replay.
     pub partial_damage: bool,
+    /// Whether the receiving target's existing contents are preserved.
     pub preserve_target: bool,
+    /// Projected physical damage scissor, or the full admitted viewport.
     pub damage: NativeScissor,
 }
 impl NativeLayerExecutionPlan {

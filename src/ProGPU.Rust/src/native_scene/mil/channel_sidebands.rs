@@ -18,20 +18,30 @@ type BatchResult<T> = std::result::Result<T, MilBatchError>;
 /// and uses the same raster record and binding index as the legacy resource.
 #[derive(Clone, Copy, Debug)]
 pub struct MilGlyphResourceInput<'a> {
+    /// Original positioned raster source and owned font inventory.
     pub raster: &'a NativeParagraphResource,
+    /// Optional paired source geometry for the exact raster generation.
     pub source: Option<&'a NativeSourceResource>,
 }
 
 /// Select original positioned occurrences from one imported glyph resource.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilHintedGlyphBinding {
+    /// Existing MIL GlyphRun selected for the binding.
     pub glyph_run_handle: u32,
+    /// Slot in the glyph resource inputs of the containing transaction.
     pub resource_index: u32,
+    /// Selected font slot in that exact source resource.
     pub font_index: u32,
+    /// First positioned occurrence selected from the resource.
     pub positioned_index_start: u32,
+    /// Number of consecutive positioned occurrences selected for this run.
     pub positioned_index_count: u32,
+    /// Reserved protocol field. Must be zero.
     pub reserved: u32,
+    /// Run placement origin in logical coordinates.
     pub logical_origin: [f32; 2],
+    /// Original placement basis for the selected source occurrences.
     pub basis: wire::Affine2d,
 }
 
@@ -51,10 +61,12 @@ impl Default for MilHintedGlyphBinding {
 }
 
 impl MilChannel {
+    /// Test whether the channel currently owns the typed handle.
     pub fn has_resource(&self, handle: u32) -> bool {
         self.graph.resources.contains_key(&handle)
     }
 
+    /// Return the visual's child handle at the original zero-based child index.
     pub fn visual_child(&self, handle: u32, index: u32) -> Option<u32> {
         self.graph
             .visual(handle)

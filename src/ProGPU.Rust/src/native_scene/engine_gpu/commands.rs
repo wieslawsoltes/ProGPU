@@ -27,15 +27,19 @@ enum DrawSource {
     Glyph(Arc<NativeGlyphFrameBindings>, u32),
 }
 impl PreparedNativeDraw {
+    /// Zero-based stream index of the first command represented by this draw.
     pub fn command_index(&self) -> u32 {
         self.command_index
     }
+    /// Borrow the immutable frame and material bindings consumed by the draw.
     pub fn frame(&self) -> &Arc<NativeFrameBindings> {
         &self.frame
     }
+    /// Borrow the selected GPU mask binding, if present.
     pub fn mask(&self) -> Option<&Arc<NativeMaskBinding>> {
         self.mask.as_ref()
     }
+    /// Borrow the admitted original scene generation backing this draw.
     pub fn source_scene(&self) -> &Arc<crate::native_scene::NativeScene> {
         match &self.source {
             DrawSource::Image(page, _) => page.page().owner(),
@@ -50,6 +54,7 @@ impl PreparedNativeDraw {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
     }
+    /// Prepare one ordered image range with its actual sampling and mask bindings.
     pub async fn image(
         pipelines: &mut NativePipelineCache,
         page: Arc<PreparedNativeImagePage>,
@@ -148,6 +153,7 @@ impl PreparedNativeDraw {
             source: DrawSource::Image(page, draw_index),
         })
     }
+    /// Prepare an original vector range against its immutable page and target frame.
     pub async fn vector(
         pipelines: &mut NativePipelineCache,
         page: Arc<NativeVectorRenderPage>,
@@ -217,6 +223,7 @@ impl PreparedNativeDraw {
             source: DrawSource::Vector(page),
         }))
     }
+    /// Prepare path-coverage rendering against the exact admitted atlas page.
     pub async fn path(
         pipelines: &mut NativePipelineCache,
         page: Arc<NativePathRenderPage>,
@@ -300,6 +307,7 @@ impl PreparedNativeDraw {
             source: DrawSource::Path(page),
         })
     }
+    /// Prepare ordinary glyph rendering with exact target, color and coverage bindings.
     pub async fn glyph(
         pipelines: &mut NativePipelineCache,
         bindings: Arc<NativeGlyphFrameBindings>,
@@ -433,6 +441,7 @@ fn admit_frame(
 // callback happens during replay.
 macro_rules! encode_draw {
     ($method:ident, $encoder:ty) => {
+        /// Encode the prepared pipeline, original bindings and exact draw range.
         pub fn $method<'a>(&'a self, encoder: &mut $encoder) {
             encoder.set_pipeline(&self.pipeline);
             for (index, group) in self.groups.iter().enumerate() {

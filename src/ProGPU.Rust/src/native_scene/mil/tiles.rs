@@ -45,8 +45,11 @@ impl TileBrush {
 /// The source provider's primary scale, texture caps and coherent revision.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilBitmapCacheRasterPolicy {
+    /// Actual source provider's primary X and Y scales in physical pixels per logical unit.
     pub primary_dpi_scale: [f32; 2],
+    /// Actual source provider's permitted cache texture width and height.
     pub maximum_texture_size: [u32; 2],
+    /// Nonzero source revision that identifies this policy generation.
     pub source_revision: u64,
 }
 
@@ -315,6 +318,7 @@ impl ResourceGraph {
 }
 
 impl MilChannel {
+    /// Publish the original source provider's raster policy for this BitmapCacheBrush.
     pub fn set_bitmap_cache_brush_raster_policy(
         &mut self,
         handle: u32,
@@ -333,6 +337,7 @@ impl MilChannel {
         )
     }
 
+    /// Retain a visual proved empty as the brush's ownership-only source.
     pub fn set_bitmap_cache_brush_empty_source(&mut self, handle: u32, visual: u32) -> Result<()> {
         let brush = self.graph.bitmap_cache_brush(handle)?;
         self.graph.require(visual, TYPE_VISUAL)?;

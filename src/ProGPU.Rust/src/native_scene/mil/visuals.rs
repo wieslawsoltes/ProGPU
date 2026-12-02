@@ -73,19 +73,28 @@ impl Visual {
 /// Read-only snapshot of one initialized original MIL Visual.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilVisualSnapshot {
+    /// Typed handle of the queried visual.
     pub handle: u32,
+    /// Original visual X and Y offset in logical coordinates.
     pub offset: [f64; 2],
+    /// The visual's own opacity before ancestor composition.
     pub opacity: f64,
+    /// Original content handle, or zero for an empty visual.
     pub content: u32,
+    /// Number of children in source traversal order.
     pub child_count: u32,
 }
 
+/// Original source visibility used by visual traversal and hit capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum MilVisualVisibility {
+    /// Visit and render the visual when its other source properties admit paint.
     #[default]
     Visible = 0,
+    /// Hide visual paint under the original source visibility policy.
     Hidden = 1,
+    /// Omit the visual under the original collapsed policy.
     Collapsed = 2,
 }
 
@@ -93,28 +102,48 @@ pub enum MilVisualVisibility {
 /// visual even though their point coverage has zero extent.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MilPointHitRectangle {
+    /// Handle of the visual owning this source input override.
     pub handle: u32,
+    /// Whether the source explicitly supplies an empty hit rectangle.
     pub is_empty: bool,
+    /// Exact logical X, Y, width and height for the point-hit override.
     pub rectangle: [f64; 4],
 }
 
+/// Original window-backed target metadata captured in the MIL channel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilWindowTargetState {
+    /// Whether the resource describes a window surface.
     pub has_window_surface: bool,
+    /// Original window surface width and height in pixels.
     pub dimensions: [u32; 2],
+    /// Original per-axis physical DPI scale.
     pub dpi: [f64; 2],
+    /// Original platform DPI-awareness context value.
     pub dpi_awareness_context: i32,
+    /// Whether DPI is applied after parent processing.
     pub dpi_after_parent: bool,
+    /// Original window rectangle as left, top, right and bottom.
     pub rectangle: [i32; 4],
+    /// Original native window layer type.
     pub layer_type: u32,
+    /// Original transparency mode flags.
     pub transparency_mode: u32,
+    /// Constant target opacity supplied by the window policy.
     pub constant_alpha: f32,
+    /// Original color key for the selected transparency policy.
     pub color_key: wire::Color,
+    /// Source cookie associated with the rendering-disable request.
     pub disable_cookie: u32,
+    /// Whether the source suppresses layered window behavior.
     pub suppress_layered: bool,
+    /// Whether rendering to this window target is enabled.
     pub rendering_enabled: bool,
+    /// Whether the source window is a child.
     pub child: bool,
+    /// Whether the source window uses right-to-left layout.
     pub rtl: bool,
+    /// Whether the source selected GDI blit presentation.
     pub gdi_blit: bool,
 }
 impl Default for MilWindowTargetState {
@@ -146,12 +175,18 @@ pub(super) struct Target {
     pub flags: u32,
     pub window: MilWindowTargetState,
 }
+/// Frozen typed render target and its selected root visual.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilTargetSnapshot {
+    /// Handle of the target selected for this snapshot.
     pub handle: u32,
+    /// Root visual handle, or zero before a root is assigned.
     pub root: u32,
+    /// Original target clear color.
     pub clear: wire::Color,
+    /// Original target flags.
     pub flags: u32,
+    /// Retained window metadata for the target.
     pub window: MilWindowTargetState,
 }
 
@@ -559,6 +594,7 @@ fn boolean(value: u32) -> Result<bool> {
 }
 
 impl MilChannel {
+    /// Snapshot one visual's local state and original child count.
     pub fn visual_snapshot(&self, handle: u32) -> Result<MilVisualSnapshot> {
         let visual = self.graph.visual(handle)?;
         Ok(MilVisualSnapshot {
@@ -570,6 +606,7 @@ impl MilChannel {
         })
     }
 
+    /// Snapshot the selected target's root, clear color and window state.
     pub fn target_snapshot(&self, handle: u32) -> Result<MilTargetSnapshot> {
         let target = self.graph.target(handle)?;
         Ok(MilTargetSnapshot {
@@ -581,6 +618,7 @@ impl MilChannel {
         })
     }
 
+    /// Set a positive logical viewport for this visual's cache source.
     pub fn set_visual_cache_bounds(&mut self, handle: u32, rect: [f64; 4]) -> Result<()> {
         self.graph.visual(handle)?;
         if !finite_f32(&rect) || rect[2] <= 0.0 || rect[3] <= 0.0 {
@@ -594,6 +632,7 @@ impl MilChannel {
         Ok(())
     }
 
+    /// Mark the visual's cache source as proven empty.
     pub fn set_visual_source_empty_bounds(&mut self, handle: u32) -> Result<()> {
         self.graph.require(handle, TYPE_VISUAL)?;
         self.graph.edit_visual(handle, |visual| {
@@ -604,6 +643,7 @@ impl MilChannel {
         Ok(())
     }
 
+    /// Replace explicit visual visibility metadata in strictly increasing handle order.
     pub fn set_visual_visibilities(
         &mut self,
         entries: &[(u32, MilVisualVisibility)],
@@ -629,6 +669,7 @@ impl MilChannel {
         Ok(())
     }
 
+    /// Replace point-hit overrides from a strictly increasing visual handle inventory.
     pub fn set_point_hit_rectangles(&mut self, entries: &[MilPointHitRectangle]) -> Result<()> {
         if entries.len() > self.graph.resources.len() {
             return Err(MilStatus::InvalidArgument);

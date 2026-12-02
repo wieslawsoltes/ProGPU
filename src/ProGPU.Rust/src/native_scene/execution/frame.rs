@@ -5,26 +5,42 @@ use super::*;
 /// not fabricate a target-view pointer or assume a foreign pointer-sized layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NativeFramePrefix {
+    /// Descriptor prefix ends before the complete legacy fields.
     Incomplete,
+    /// Legacy clear and scene identity fields are available.
     Legacy,
+    /// Frame flags and damage fields are also available.
     Damage,
+    /// The complete frame includes the optional explicit presentation.
     #[default]
     Presentation,
 }
+/// Scalar raster and original presentation metadata for one actual attachment.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneFrame {
+    /// Original descriptor prefix supplied by the caller.
     pub prefix: NativeFramePrefix,
+    /// Physical attachment width in pixels.
     pub width: u32,
+    /// Physical attachment height in pixels.
     pub height: u32,
+    /// Positive scalar raster scale used for target-local execution.
     pub dpi_scale: f32,
+    /// Original straight frame clear color.
     pub clear_color: wire::Color,
+    /// Identity of the retained source scene selected for this frame.
     pub scene_id: u64,
+    /// Generation of the retained source scene selected for this frame.
     pub generation: u64,
+    /// Original frame flags supplied by the descriptor prefix.
     pub flags: u32,
+    /// Logical damage rectangle selected by the damage flag.
     pub damage: wire::ImageRect,
+    /// Explicit physical viewport and per-axis DPI selected by the presentation flag.
     pub presentation: wire::Presentation,
 }
 impl NativeSceneFrame {
+    /// Start a full-attachment frame with the supplied size and scalar scale.
     pub fn new(size: [u32; 2], dpi_scale: f32) -> Self {
         Self {
             prefix: NativeFramePrefix::Presentation,
@@ -39,6 +55,7 @@ impl NativeSceneFrame {
             presentation: Default::default(),
         }
     }
+    /// Read frame flags only when covered by the provided descriptor prefix.
     pub fn effective_flags(&self) -> u32 {
         match self.prefix {
             NativeFramePrefix::Incomplete | NativeFramePrefix::Legacy => 0,
@@ -93,6 +110,7 @@ impl NativeSceneFrame {
         Some(p)
     }
 }
+/// Resolve original effect offsets and radii at the selected physical DPI.
 pub fn resolve_effect(
     logical: wire::GroupEffect,
     p: wire::Presentation,
@@ -136,6 +154,7 @@ pub fn resolve_effect(
         ..logical
     })
 }
+/// Resolve the private picture-mask raster frame from its actual source and parent extents.
 pub fn resolve_picture_frame(
     picture: &wire::LayerPictureMask,
     target: NativeScissor,
@@ -188,6 +207,7 @@ pub fn resolve_picture_frame(
     frame.resolve_presentation()?;
     Some(frame)
 }
+/// Test the original materialized-layer gate for a mapped presentation.
 pub fn supports_mapped_layer(layer: &wire::Layer) -> bool {
     let supported = SCENE_LAYER_BOUNDS
         | SCENE_LAYER_FORCE_ISOLATION

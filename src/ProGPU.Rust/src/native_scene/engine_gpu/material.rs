@@ -1,10 +1,15 @@
 use super::*;
 
+/// Upload and storage work for one native material generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeMaterialGpuMetrics {
+    /// Bytes uploaded for original brush records.
     pub brush_upload_bytes: u64,
+    /// Bytes uploaded for original gradient stop records.
     pub gradient_upload_bytes: u64,
+    /// Bytes uploaded for original text style records.
     pub style_upload_bytes: u64,
+    /// Bytes allocated across the actual material buffers.
     pub allocated_bytes: u64,
 }
 /// Immutable source-owned material generation. Old frame bindings retain this
@@ -13,12 +18,16 @@ pub struct PreparedNativeMaterials {
     device: wgpu::Device,
     brushes: Arc<NativeBrushPage>,
     styles: Arc<NativeTextStylePage>,
+    /// GPU storage holding the retained brush records.
     pub brush_buffer: wgpu::Buffer,
+    /// GPU storage holding the retained gradient stop records.
     pub gradient_buffer: wgpu::Buffer,
+    /// GPU storage holding the retained text style records.
     pub style_buffer: wgpu::Buffer,
     metrics: NativeMaterialGpuMetrics,
 }
 impl PreparedNativeMaterials {
+    /// Check material upload and binding sizes against the actual device limits.
     pub fn preflight(
         device: &wgpu::Device,
         brushes: &NativeBrushPage,
@@ -41,15 +50,19 @@ impl PreparedNativeMaterials {
                 + capacity(s, 32, maximum)?,
         })
     }
+    /// Borrow the actual device owning these material buffers.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow the exact original brush and gradient inventory.
     pub fn brushes(&self) -> &Arc<NativeBrushPage> {
         &self.brushes
     }
+    /// Borrow the exact original text style inventory.
     pub fn styles(&self) -> &Arc<NativeTextStylePage> {
         &self.styles
     }
+    /// Return the preparation work for these immutable material buffers.
     pub fn metrics(&self) -> NativeMaterialGpuMetrics {
         self.metrics
     }
@@ -57,10 +70,12 @@ impl PreparedNativeMaterials {
     pub fn replay_metrics(&self) -> NativeMaterialGpuMetrics {
         NativeMaterialGpuMetrics::default()
     }
+    /// Retain all original material owners through actual queue completion.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
     }
+    /// Upload the admitted original materials into immutable GPU buffers.
     pub async fn prepare(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

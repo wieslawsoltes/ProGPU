@@ -10,15 +10,21 @@ use crate::native_scene::{
         NativeReplayEffect, NativeReplayLayerPush, NativeReplayOperation, NativeReplayPlan,
     },
 };
+/// Physical copy, raster and effect work emitted by one backdrop capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeBackdropReplayMetrics {
+    /// Number of bytes copied from the original parent region.
     pub texture_copy_bytes: u64,
+    /// Number of render passes encoded for initialization and resolve.
     pub render_passes: u32,
+    /// Actual number of draws encoded for initialization and resolve.
     pub draws: u32,
+    /// Number of built-in effect passes emitted for the backdrop.
     pub effect_passes: u32,
     /// Original outer semantic counter is independent of actual emitted draws.
     pub source_draw_counter: u32,
 }
+/// Prepared parent capture bound to the exact source and child layer owners.
 pub struct PreparedNativeBackdrop {
     source: Arc<NativeReplayPlan>,
     operation_index: usize,
@@ -141,12 +147,14 @@ impl PreparedNativeBackdrop {
             copy_pipeline,
         }))
     }
+    /// Borrow the ordered source layer operation selecting this backdrop.
     pub fn source(&self) -> &NativeReplayLayerPush {
         match &self.source.operations()[self.operation_index] {
             NativeReplayOperation::PushLayer(push) => push,
             _ => unreachable!("prepared backdrop operation"),
         }
     }
+    /// Encode parent copy, alpha initialization and any filtered backdrop resolve.
     pub fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -241,6 +249,7 @@ impl PreparedNativeBackdrop {
         pass.draw_indexed(0..6, 0, 0..1);
         Ok(())
     }
+    /// Retain the source and scratch resources until actual queue completion.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

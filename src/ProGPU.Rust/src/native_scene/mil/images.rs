@@ -4,10 +4,14 @@ use crate::native_scene::engine_resources::NativeExternalImageInfo;
 
 const MAX_IMAGE_EXTENT: u32 = 16_384;
 
+/// Original bitmap dimensions, physical DPI and source row layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilBitmapMetadata {
+    /// Width and height in source pixels.
     pub size: [u32; 2],
+    /// Original dots per inch on each axis.
     pub dpi: [f64; 2],
+    /// Byte distance between adjacent source rows.
     pub row_bytes: u32,
 }
 
@@ -22,6 +26,7 @@ impl MilBitmapMetadata {
         }
     }
 
+    /// Compute the logical width and height from the original per-axis DPI.
     pub fn natural_size(self) -> [f64; 2] {
         [
             f64::from(self.size[0]) * 96.0 / self.dpi[0],
@@ -43,9 +48,13 @@ impl MilBitmapMetadata {
 /// actual view must satisfy. The owned device view is bound at submission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MilExternalImageRequirement {
+    /// Typed MIL image producer handle used by the binding callback.
     pub handle: u32,
+    /// Resource generation that declared the external image.
     pub source_generation: u64,
+    /// Optional original content version for versioned D3DImage frames.
     pub content_version: Option<u64>,
+    /// Frozen scene slot, pixel size and sampling role for the actual texture view.
     pub image: NativeExternalImageInfo,
 }
 
@@ -176,6 +185,7 @@ impl ResourceGraph {
 }
 
 impl MilChannel {
+    /// Read dimensions and DPI from an initialized bitmap resource.
     pub fn bitmap_metadata(&self, handle: u32) -> Result<MilBitmapMetadata> {
         match &self
             .graph
@@ -189,6 +199,7 @@ impl MilChannel {
         }
     }
 
+    /// Copy an RGBA8 BitmapSource and preserve its original row stride and DPI.
     pub fn set_bitmap_source_rgba8(
         &mut self,
         handle: u32,
@@ -198,6 +209,7 @@ impl MilChannel {
         self.set_copied_bitmap(handle, TYPE_BITMAP_SOURCE, metadata, pixels)
     }
 
+    /// Copy an RGBA8 double-buffered bitmap generation with the supplied row layout.
     pub fn set_double_buffered_bitmap_rgba8(
         &mut self,
         handle: u32,
@@ -232,6 +244,7 @@ impl MilChannel {
         )
     }
 
+    /// Declare a BitmapSource whose actual view will be bound at submission.
     pub fn set_bitmap_source_external_image(
         &mut self,
         handle: u32,
@@ -241,6 +254,7 @@ impl MilChannel {
         self.set_external_bitmap(handle, TYPE_BITMAP_SOURCE, size, dpi)
     }
 
+    /// Declare an externally bound double-buffered bitmap with its original DPI.
     pub fn set_double_buffered_bitmap_external_image(
         &mut self,
         handle: u32,
@@ -269,12 +283,14 @@ impl MilChannel {
         )
     }
 
+    /// Publish the dimensions for an external 96-DPI MediaPlayer frame.
     pub fn set_media_player_external_image(&mut self, handle: u32, size: [u32; 2]) -> Result<()> {
         self.graph.require(handle, TYPE_MEDIA_PLAYER)?;
         let metadata = MilBitmapMetadata::external(size, [96.0; 2])?;
         self.publish_image(handle, Body::Image(ImageSource::Media(metadata)))
     }
 
+    /// Publish a nonzero external D3DImage content version and its pixel dimensions.
     pub fn set_d3d_image_external_image(
         &mut self,
         handle: u32,
@@ -297,6 +313,7 @@ impl MilChannel {
         )
     }
 
+    /// Publish explicit positive logical DrawingImage bounds for its current source.
     pub fn set_drawing_image_bounds(&mut self, handle: u32, bounds: [f64; 4]) -> Result<()> {
         let mut source = self.graph.drawing_image(handle)?;
         admit_positive_bounds(bounds)?;
@@ -307,6 +324,7 @@ impl MilChannel {
         self.publish_image(handle, Body::DrawingImage(source))
     }
 
+    /// Retain the typed drawing behind a proven-empty DrawingImage and clear old bounds.
     pub fn set_drawing_image_empty_source(&mut self, handle: u32, drawing: u32) -> Result<()> {
         let mut source = self.graph.drawing_image(handle)?;
         self.graph.typed_record(drawing, is_drawing)?;
@@ -318,6 +336,7 @@ impl MilChannel {
         self.publish_image(handle, Body::DrawingImage(source))
     }
 
+    /// Publish the explicit positive logical bounds of a DrawingGroup capture source.
     pub fn set_drawing_group_bounds(&mut self, handle: u32, bounds: [f64; 4]) -> Result<()> {
         self.graph.record(handle, TYPE_DRAWING_GROUP)?;
         admit_positive_bounds(bounds)?;

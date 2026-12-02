@@ -55,26 +55,40 @@ pub(crate) struct NativePreparedReplayResources {
 /// and retains the original backdrop counter; encoded_draws reports all draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeReplayExecutionMetrics {
+    /// Draw calls counted by the original native replay accounting.
     pub draw_calls: u64,
+    /// All actual draws encoded, including effect and destination passes.
     pub encoded_draws: u64,
     /// Ordinary command spans replayed directly into an open render pass.
     pub direct_spans: u64,
     /// Promoted ordinary spans and immediate depth spans executed as bundles.
     pub bundle_spans: u64,
+    /// Number of actual render passes opened by the replay.
     pub render_passes: u64,
     /// Actually encoded built-in effects and RGB compute coverage; excludes the
     /// caller's preceding ordinary coverage/live-image work and mask preparation.
     pub compute_passes: u64,
+    /// Number of isolated layer content passes actually entered.
     pub layer_content_passes: u64,
+    /// Number of executed or cache-satisfied original effect operations.
     pub effect_operations: u64,
+    /// Number of effect render or compute passes actually encoded.
     pub effect_passes: u64,
+    /// Number of retained effect or content cache hits.
     pub effect_cache_hits: u64,
+    /// Number of destination-aware blend passes actually encoded.
     pub advanced_passes: u64,
+    /// Number of final isolated-root replacement copies.
     pub root_copies: u64,
+    /// Number of original target Clear operations emitted.
     pub target_clears: u64,
+    /// Actual Clear uniform upload bytes.
     pub clear_uniform_upload_bytes: u64,
+    /// Actual texture copy bytes emitted by ordered capture and resolve.
     pub texture_copy_bytes: u64,
+    /// Physical RGB glyph copy, coverage and composition work.
     pub rgb: NativeRgbGlyphMetrics,
+    /// Queue submissions from this ordered replay batch.
     pub submissions: u64,
 }
 /// Unsubmitted actual commands and working cache keys. Dropping this result
@@ -101,9 +115,6 @@ impl GpuMemoryOwner for NativeSubmittedReplay {
     }
 }
 impl NativeEncodedReplay {
-    pub fn metrics(&self) -> NativeReplayExecutionMetrics {
-        self.metrics
-    }
     /// The original preceding coverage buffers submit individually in order.
     /// Output keys become visible only after the actual main submission. Even
     /// a stale-pool rejection retains every submitted source until completion.

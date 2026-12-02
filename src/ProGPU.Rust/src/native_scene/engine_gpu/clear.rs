@@ -5,6 +5,7 @@ use crate::native_scene::{
     execution::{NativeTargetClearOperation, NativeTargetFormat},
 };
 use crate::renderer::clear::{ClearPipeline, ReplayMetrics, TargetClearRequest};
+/// Prepared target storage Clear pipelines for one admitted device format.
 pub struct NativeTargetClearEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -12,6 +13,7 @@ pub struct NativeTargetClearEngine {
     pipeline: ClearPipeline,
 }
 impl NativeTargetClearEngine {
+    /// Prepare the Clear pipelines and target-local frame layout for this device.
     pub async fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

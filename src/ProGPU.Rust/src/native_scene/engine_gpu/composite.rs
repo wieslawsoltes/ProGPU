@@ -8,6 +8,7 @@ use crate::native_scene::{
     },
     execution::{NativeReplayLayerPop, NativeReplayOperation, NativeReplayPlan},
 };
+/// Prepared isolated-layer draw with its actual source texture and blend policy.
 pub struct PreparedNativeLayerDraw {
     source: Arc<NativeReplayPlan>,
     operation_index: usize,
@@ -120,18 +121,22 @@ impl PreparedNativeLayerDraw {
             pipeline,
         })))
     }
+    /// Borrow the source layer-pop operation consumed by this composite.
     pub fn source(&self) -> &NativeReplayLayerPop {
         match &self.source.operations()[self.operation_index] {
             NativeReplayOperation::PopLayer(pop) => pop,
             _ => unreachable!("prepared pop-layer operation"),
         }
     }
+    /// Borrow the actual render target or effect texture sampled by the composite.
     pub fn texture(&self) -> &NativeLayerTexture {
         &self.texture
     }
+    /// Borrow the exact prepared mask selected by the source layer, if present.
     pub fn mask(&self) -> Option<&Arc<PreparedNativeMask>> {
         self.mask.as_ref()
     }
+    /// Encode this prepared composite into its admitted parent render pass.
     pub fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
         let draw = &self.source().composite;
         let clip = draw.scissor;
@@ -150,6 +155,7 @@ impl PreparedNativeLayerDraw {
         );
         pass.draw_indexed(0..6, 0, 0..1);
     }
+    /// Retain the layer, frame and mask resources through actual queue completion.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

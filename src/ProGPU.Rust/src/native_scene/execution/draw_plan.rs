@@ -14,62 +14,114 @@ mod masks;
 mod path;
 mod rgb;
 
+/// Original typed draw family selected by the native command preflight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDrawFamily {
+    /// Analytic, geometry, point, vertex mesh, coverage or stroke draws.
     Vector,
+    /// Retained path coverage draws.
     Path,
+    /// Scalar, styled or color glyph coverage draws.
     Glyph,
+    /// Sampled images, tiles, pictures or source image effects.
     Image,
+    /// Native 3D line and mesh batches.
     ThreeD,
+    /// Destination-aware RGB glyph coverage on a materialized target.
     RgbGlyph,
+    /// Target storage Clear, preserving the original command boundary.
     Clear,
 }
+/// Source staging budget contribution of one command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeDrawCommandCost {
+    /// Zero-based command index in the original scene.
     pub command_index: u32,
+    /// Admitted native draw family for this record.
     pub family: NativeDrawFamily,
+    /// Vertex staging bytes charged by this command.
     pub vertex_bytes: u64,
+    /// Index staging bytes charged by this command.
     pub index_bytes: u64,
+    /// Texture bytes charged by this command.
     pub texture_bytes: u64,
+    /// Coverage staging bytes charged by this command.
     pub coverage_bytes: u64,
 }
+/// Whole-source typed draw preflight counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeDrawPlanMetrics {
+    /// Number of admitted original drawing and Clear commands.
     pub draw_count: u32,
+    /// Number of vector-family draw commands.
     pub vector_draw_count: u32,
+    /// Number of ordinary path coverage draw commands.
     pub path_draw_count: u32,
+    /// Number of scalar or color glyph draw commands.
     pub glyph_draw_count: u32,
+    /// Number of sampled image draw commands.
     pub image_draw_count: u32,
+    /// Number of line or mesh 3D draw commands.
     pub three_d_draw_count: u32,
+    /// Number of RGB glyph draw commands.
     pub rgb_draw_count: u32,
+    /// Number of original target storage Clear commands.
     pub clear_count: u32,
+    /// Compiled vertex bytes required by the vector family.
     pub vector_vertex_bytes: u64,
+    /// Compiled index bytes required by the vector family.
     pub vector_index_bytes: u64,
+    /// Source-admitted vertex count for image draws.
     pub image_vertex_count: u64,
+    /// Total path fill records selected by draw commands.
     pub path_count: u64,
+    /// Total source path segment records selected by draw commands.
     pub path_segment_count: u64,
+    /// Total source Boolean path nodes selected by draw commands.
     pub path_boolean_node_count: u64,
+    /// Total source outline records selected by glyph commands.
     pub glyph_outline_count: u64,
+    /// Total source glyph path segments selected by glyph commands.
     pub glyph_segment_count: u64,
+    /// Total positioned glyph occurrences selected by glyph commands.
     pub glyph_count: u64,
+    /// Number of retained color glyph bitmap records.
     pub color_glyph_bitmap_count: u64,
+    /// Bitmap pixel payload bytes retained by color glyphs.
     pub color_glyph_pixel_bytes: u64,
+    /// Coverage staging byte budget for selected glyphs.
     pub glyph_coverage_bytes: u64,
+    /// Number of retained painted glyph draw scopes.
     pub glyph_paint_count: u32,
+    /// Number of brushes retained in the resolved material page.
     pub brush_count: u64,
+    /// Number of gradient stops retained in the resolved material page.
     pub gradient_stop_count: u64,
+    /// Number of styles retained in the resolved text page.
     pub text_style_count: u64,
+    /// Combined brush, gradient stop and text style bytes.
     pub material_bytes: u64,
+    /// Aggregate generated state-mask texture bound.
     pub generated_mask_bytes: u64,
+    /// Whether any draw selects original styled glyph records.
     pub has_styled_glyphs: bool,
+    /// Whether any draw selects original binary glyph coverage.
     pub has_binary_glyphs: bool,
+    /// Whether any draw selects the original vector glyph route.
     pub has_vector_glyphs: bool,
+    /// Whether any image draw selects color-matrix transforms.
     pub has_image_color_matrices: bool,
+    /// Whether admitted draws use explicit per-draw state masks.
     pub has_state_masks: bool,
+    /// Whether the vector/path routes require analytic mask-chain bindings.
     pub has_vector_mask_chains: bool,
+    /// Whether ordinary glyphs require analytic mask-chain bindings.
     pub has_text_mask_chains: bool,
+    /// Whether images require analytic mask-chain bindings.
     pub has_image_mask_chains: bool,
+    /// Whether ordinary glyphs require non-chain mask bindings.
     pub has_masked_glyphs: bool,
+    /// Whether images require non-chain mask bindings.
     pub has_masked_images: bool,
 }
 /// Owns the complete source generation and actual frame at every command.
@@ -99,6 +151,7 @@ pub struct NativeDrawExecutionPlan {
     antialias_padding: f32,
 }
 impl NativeDrawExecutionPlan {
+    /// Preflight complete typed draws, actual frame limits and selected source resources.
     #[allow(clippy::too_many_arguments)]
     pub fn compile(
         scene: Arc<NativeScene>,
@@ -318,12 +371,15 @@ impl NativeDrawExecutionPlan {
             antialias_padding,
         })
     }
+    /// Borrow the immutable original scene generation backing these draws.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the frame selected for source preflight.
     pub fn frame(&self) -> NativeSceneFrame {
         self.frame
     }
+    /// Borrow all command frames in original stream order.
     pub fn ordered_frames(&self) -> &[NativeCommandFrame] {
         &self.ordered
     }
@@ -331,54 +387,70 @@ impl NativeDrawExecutionPlan {
     pub fn state_mask_kind(&self) -> Option<u32> {
         self.state_mask_kind
     }
+    /// Borrow admitted vector-family draw frames in source order.
     pub fn vector_frames(&self) -> &[NativeCommandFrame] {
         &self.vector
     }
+    /// Borrow admitted path draw frames in source order.
     pub fn path_frames(&self) -> &[NativeCommandFrame] {
         &self.path
     }
+    /// Borrow admitted ordinary glyph draw frames in source order.
     pub fn glyph_frames(&self) -> &[NativeCommandFrame] {
         &self.glyph
     }
     pub(crate) fn glyph_keys(&self) -> Option<&Arc<ResolvedGlyphKeys>> {
         self.glyph_keys.as_ref()
     }
+    /// Borrow admitted image draw frames in source order.
     pub fn image_frames(&self) -> &[NativeCommandFrame] {
         &self.image
     }
+    /// Borrow admitted native 3D draw frames in source order.
     pub fn three_d_frames(&self) -> &[NativeCommandFrame] {
         &self.three_d
     }
+    /// Borrow admitted destination-aware RGB glyph frames in source order.
     pub fn rgb_frames(&self) -> &[NativeCommandFrame] {
         &self.rgb
     }
+    /// Borrow admitted target Clear frames in source order.
     pub fn clear_frames(&self) -> &[NativeCommandFrame] {
         &self.clear
     }
+    /// Borrow original command-level staging byte costs.
     pub fn costs(&self) -> &[NativeDrawCommandCost] {
         &self.costs
     }
+    /// Return aggregate source draw staging budgets.
     pub fn compilation_budget(&self) -> NativeCompilationBudget {
         self.compilation
     }
+    /// Return typed draw preflight counters.
     pub fn metrics(&self) -> NativeDrawPlanMetrics {
         self.metrics
     }
+    /// Borrow the admitted brush and gradient inventory.
     pub fn materials(&self) -> &NativeBrushPage {
         &self.materials
     }
+    /// Borrow the admitted text style inventory.
     pub fn text_styles(&self) -> &NativeTextStylePage {
         &self.styles
     }
+    /// Borrow the exact external image metadata selected for preflight.
     pub fn external_images(&self) -> &[NativeExternalImageInfo] {
         &self.external
     }
+    /// Return the original engine capability flags selected for compilation.
     pub fn engine_flags(&self) -> u32 {
         self.engine_flags
     }
+    /// Return the original buffer limit used for admission, in bytes.
     pub fn max_buffer_size(&self) -> u64 {
         self.max_buffer_size
     }
+    /// Return the original antialias expansion in physical pixels.
     pub fn antialias_padding(&self) -> f32 {
         self.antialias_padding
     }

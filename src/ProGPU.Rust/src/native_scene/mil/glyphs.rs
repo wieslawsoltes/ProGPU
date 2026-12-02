@@ -42,50 +42,62 @@ pub struct MilGlyphRun {
 }
 
 impl MilGlyphRun {
+    /// Original placement flags, including sideways and offset-array admission.
     pub fn flags(&self) -> u16 {
         self.flags
     }
 
+    /// Original baseline origin in logical coordinates.
     pub fn origin(&self) -> [f32; 2] {
         self.origin
     }
 
+    /// Original logical em size used by the source GlyphRun.
     pub fn em_size(&self) -> f32 {
         self.em_size
     }
 
+    /// Authored glyph-run bounds as X, Y, width and height in logical units.
     pub fn bounds(&self) -> [f64; 4] {
         self.bounds
     }
 
+    /// Original bidirectional embedding level.
     pub fn bidi_level(&self) -> u16 {
         self.bidi_level
     }
 
+    /// Original native measuring-method value.
     pub fn measuring_method(&self) -> u16 {
         self.measuring_method
     }
 
+    /// Font glyph indices in their original positioned order.
     pub fn indices(&self) -> &[u16] {
         &self.glyph_indices
     }
 
+    /// Original logical advances in source glyph order.
     pub fn advances(&self) -> &[f32] {
         &self.advances
     }
 
+    /// Optional per-glyph advance and ascender offsets in source order.
     pub fn offsets(&self) -> Option<&[[f32; 2]]> {
         self.offsets.as_deref()
     }
 
+    /// Borrow the selected font face owned by this run, if present.
     pub fn font(&self) -> Option<&SfntFace> {
         self.font.as_ref().map(|font| &font.face)
     }
 
+    /// Original font simulation flags from the selected font binding.
     pub fn style_simulations(&self) -> Option<u32> {
         self.font.as_ref().map(|font| font.style_simulations)
     }
 
+    /// Borrow the captured hinted source generation and its selected occurrence indices.
     pub fn hinted_source(&self) -> Option<(&Arc<NativeParagraphGeometry>, &[u32])> {
         self.hinted
             .as_ref()
@@ -175,7 +187,9 @@ impl MilGlyphRun {
 /// Actual source dependencies of a typed GlyphRunDrawing resource or operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MilGlyphRunDrawing {
+    /// Typed GlyphRun handle containing the positioned glyph inventory.
     pub glyph_run: u32,
+    /// Source foreground brush handle for the entire glyph run.
     pub foreground_brush: u32,
 }
 
@@ -247,10 +261,12 @@ impl ResourceGraph {
 }
 
 impl MilChannel {
+    /// Borrow the current immutable GlyphRun generation.
     pub fn glyph_run(&self, handle: u32) -> Result<&Arc<MilGlyphRun>> {
         self.graph.glyph_run(handle)
     }
 
+    /// Read the retained drawing's GlyphRun and foreground brush handles.
     pub fn glyph_run_drawing(&self, handle: u32) -> Result<MilGlyphRunDrawing> {
         let record = self.graph.record(handle, TYPE_GLYPH_RUN_DRAWING)?;
         MilGlyphRunDrawing::from_drawing(record.view())

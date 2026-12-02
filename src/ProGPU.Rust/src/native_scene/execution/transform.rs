@@ -1,5 +1,6 @@
 //! Original source transform, opacity and target-local projection arithmetic.
 use super::*;
+/// Compose two affine transforms in native source-then-destination order.
 pub fn compose_affine(a: wire::Affine2d, b: wire::Affine2d) -> wire::Affine2d {
     wire::Affine2d {
         m11: a.m11 * b.m11 + a.m12 * b.m21,
@@ -10,65 +11,81 @@ pub fn compose_affine(a: wire::Affine2d, b: wire::Affine2d) -> wire::Affine2d {
         m32: a.m31 * b.m12 + a.m32 * b.m22 + b.m32,
     }
 }
+/// Map a point through the full native affine transform.
 pub fn transform_point(t: wire::Affine2d, p: wire::Point) -> wire::Point {
     wire::Point {
         x: p.x * t.m11 + p.y * t.m21 + t.m31,
         y: p.x * t.m12 + p.y * t.m22 + t.m32,
     }
 }
+/// Map a direction through the linear part of the affine transform.
 pub fn transform_vector(t: wire::Affine2d, p: wire::Point) -> wire::Point {
     wire::Point {
         x: p.x * t.m11 + p.y * t.m21,
         y: p.x * t.m12 + p.y * t.m22,
     }
 }
+/// Compose the analytic primitive's transform with the resolved draw state.
 pub fn apply_analytic_transform(value: &mut wire::AnalyticPrimitive, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
 }
+/// Apply resolved draw transform and opacity to an analytic primitive.
 pub fn apply_analytic_state(value: &mut wire::AnalyticPrimitive, state: &wire::State) {
     apply_analytic_transform(value, state);
     value.color.a *= state.opacity;
 }
+/// Compose the geometry primitive's transform with the resolved draw state.
 pub fn apply_geometry_transform(value: &mut wire::GeometryPrimitive, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
 }
+/// Apply resolved draw transform and opacity to a geometry primitive.
 pub fn apply_geometry_state(value: &mut wire::GeometryPrimitive, state: &wire::State) {
     apply_geometry_transform(value, state);
     value.color.a *= state.opacity;
 }
+/// Compose the point batch transform with the resolved draw state.
 pub fn apply_point_batch_transform(value: &mut wire::PointBatch, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
 }
+/// Apply resolved draw transform and opacity to a point batch.
 pub fn apply_point_batch_state(value: &mut wire::PointBatch, state: &wire::State) {
     apply_point_batch_transform(value, state);
     value.color.a *= state.opacity;
 }
+/// Compose the mesh's transform with the resolved draw state.
 pub fn apply_vertex_mesh_transform(value: &mut wire::VertexMesh, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
 }
+/// Compose the stroke transform with the resolved draw state.
 pub fn apply_stroke_transform(value: &mut wire::Stroke, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
 }
+/// Compose the path-fill transform with the resolved draw state.
 pub fn apply_path_transform(value: &mut wire::PathFill, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
 }
+/// Apply resolved draw transform and opacity to a path fill.
 pub fn apply_path_state(value: &mut wire::PathFill, state: &wire::State) {
     apply_path_transform(value, state);
     value.color.a *= state.opacity;
 }
+/// Compose a positioned glyph's original placement with the draw state.
 pub fn apply_positioned_glyph_transform(value: &mut wire::PositionedGlyph, state: &wire::State) {
     value.position = transform_point(state.transform, value.position);
     value.basis_x = transform_vector(state.transform, value.basis_x);
     value.basis_y = transform_vector(state.transform, value.basis_y);
 }
+/// Apply resolved placement and opacity to a positioned glyph.
 pub fn apply_positioned_glyph_state(value: &mut wire::PositionedGlyph, state: &wire::State) {
     apply_positioned_glyph_transform(value, state);
     value.color.a *= state.opacity;
 }
+/// Apply the resolved draw transform and opacity to an image draw.
 pub fn apply_image_state(value: &mut wire::ImageDraw, state: &wire::State) {
     value.transform = compose_affine(value.transform, state.transform);
     value.opacity *= state.opacity;
 }
+/// Round to the nearest integral float with ties to even.
 pub fn round_to_even(value: f32) -> f32 {
     let lower = value.floor();
     let fraction = value - lower;
@@ -82,10 +99,12 @@ pub fn round_to_even(value: f32) -> f32 {
         lower + 1.0
     }
 }
+/// Snap an image point using the original nearest-even physical pixel rule.
 pub fn snap_image_point(point: &mut wire::Point, dpi: f32) {
     point.x = round_to_even(point.x * dpi) / dpi;
     point.y = round_to_even(point.y * dpi) / dpi;
 }
+/// Project and localize a point into the selected target's scalar raster basis.
 pub fn localize_point(
     point: wire::Point,
     target: NativeScissor,
@@ -110,6 +129,7 @@ pub fn localize_point(
         y: mapped[1],
     }
 }
+/// Project a full affine transform into the actual target-local raster basis.
 pub fn localize_transform(
     mut t: wire::Affine2d,
     target: NativeScissor,
@@ -140,6 +160,7 @@ pub fn localize_transform(
     t.m32 = position.y;
     t
 }
+/// Localize the source state's transform into the selected target.
 pub fn localize_state(
     mut state: wire::State,
     target: NativeScissor,
@@ -149,6 +170,7 @@ pub fn localize_state(
     state.transform = localize_transform(state.transform, target, p, dpi);
     state
 }
+/// Localize the source-state translation in the scalar-DPI route.
 pub fn localize_scalar_state(
     mut state: wire::State,
     target: NativeScissor,
@@ -158,6 +180,7 @@ pub fn localize_scalar_state(
     state.transform.m32 -= target.y as f32 / dpi;
     state
 }
+/// Resolve target-local coordinates to normalized source mask UVs.
 pub fn resolve_mask_uv(
     t: wire::Affine2d,
     bounds: wire::ImageRect,

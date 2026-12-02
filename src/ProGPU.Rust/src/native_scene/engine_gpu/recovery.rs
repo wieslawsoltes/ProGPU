@@ -14,26 +14,38 @@ use std::thread::{self, ThreadId};
 /// exposes the precise native owner-thread/loss/update status.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeSceneRecoveryError {
+    /// Operation attempted outside the actual renderer owner thread.
     #[error("native device recovery must run on the renderer owner thread")]
     WrongThread,
+    /// Explicit notification marked the original device terminal.
     #[error("the native WebGPU device was lost; recreate the renderer on a replacement device")]
     DeviceLost,
+    /// Recreation was requested before device loss.
     #[error("only a lost native renderer can be recreated")]
     DeviceNotLost,
+    /// The replacement renderer targets a different attachment format.
     #[error("the replacement renderer must preserve the original target format")]
     TargetFormat,
+    /// The renderer has no retained CPU scene to replay.
     #[error("no native CPU scene has been retained")]
     MissingScene,
+    /// Original binary or semantic scene admission failed.
     #[error(transparent)]
     Admission(#[from] NativeSceneAdmissionError),
     #[error(
         "one native scene generation must be immutable and resource generations must not regress"
     )]
-    Generation { metrics: wire::Metrics },
+    /// A new packet violated immutable source-generation ordering.
+    Generation {
+        /// Original admission metrics and generation failure diagnostics.
+        metrics: wire::Metrics,
+    },
+    /// The actual GPU resource or renderer operation failed.
     #[error(transparent)]
     Renderer(#[from] Error),
 }
 impl NativeSceneRecoveryError {
+    /// Return the original native lifecycle status code.
     pub fn status(&self) -> u32 {
         match self {
             Self::WrongThread => STATUS_WRONG_THREAD,
@@ -54,6 +66,7 @@ impl NativeSceneRecoveryError {
             _ => None,
         }
     }
+    /// Publish available original scene diagnostics into an admitted wire record.
     pub fn write_scene_metrics(&self, destination: &mut wire::Metrics) {
         if let Some(metrics) = self.scene_metrics() {
             publish(destination, metrics);
@@ -80,24 +93,31 @@ pub struct NativeRetainedCpuState {
     styles: Option<Arc<NativeTextStylePage>>,
 }
 impl NativeRetainedCpuState {
+    /// Borrow the immutable installed CPU scene generation.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the original hash of the complete retained source packet.
     pub fn raw_hash(&self) -> u64 {
         self.raw_hash
     }
+    /// Return independently retained original resource family identities.
     pub fn content_hashes(&self) -> NativeSceneContentHashes {
         self.hashes
     }
+    /// Return the source admission metrics of the installed scene.
     pub fn metrics(&self) -> wire::Metrics {
         self.scene.metrics()
     }
+    /// Return the original retained scene wire header.
     pub fn header(&self) -> wire::Header {
         self.scene.envelope().header()
     }
+    /// Borrow the last retained brush and gradient inventory, if present.
     pub fn brushes(&self) -> Option<&Arc<NativeBrushPage>> {
         self.materials.as_ref()
     }
+    /// Borrow the last retained text style inventory, if present.
     pub fn text_styles(&self) -> Option<&Arc<NativeTextStylePage>> {
         self.styles.as_ref()
     }
@@ -241,6 +261,7 @@ impl NativeSceneRenderer {
             .map_err(|_| crate::native_scene::NativeGlyphRegistrationError::WrongThread)?;
         self.core.glyph_outlines.release_face(face)
     }
+    /// Borrow the outline registry shared by this engine and its actual picture children.
     pub fn glyph_outline_registry(&self) -> &NativeGlyphOutlineRegistry {
         &self.core.glyph_outlines
     }
@@ -260,15 +281,19 @@ impl NativeSceneRenderer {
         self.pictures.mark_device_lost()?;
         Ok(())
     }
+    /// Report whether explicit notification marked this renderer's device lost.
     pub fn is_device_lost(&self) -> bool {
         self.core.recovery.lost
     }
+    /// Return the renderer's explicit device-loss generation counter.
     pub fn device_loss_generation(&self) -> u64 {
         self.core.recovery.generation
     }
+    /// Require the current owner thread and a live renderer device.
     pub fn require_live_device(&self) -> Result<(), NativeSceneRecoveryError> {
         self.core.recovery.require_live()
     }
+    /// Borrow installed source state, including on a lost renderer.
     pub fn retained_cpu_state(&self) -> Option<&NativeRetainedCpuState> {
         self.core.recovery.retained.as_ref()
     }
@@ -288,6 +313,7 @@ impl NativeSceneRenderer {
         }
         self.update_admitted_scene(Arc::new(NativeScene::new(bytes)?))
     }
+    /// Install an admitted CPU scene under the original immutable generation policy.
     pub fn update_admitted_scene(
         &mut self,
         scene: Arc<NativeScene>,

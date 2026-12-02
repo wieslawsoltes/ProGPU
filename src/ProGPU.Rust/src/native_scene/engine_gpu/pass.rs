@@ -11,7 +11,6 @@ pub(crate) struct NativeReplayPassEncoder {
     // Declaration order is intentional: an abandoned pass retires before encoder.
     pass: Option<wgpu::RenderPass<'static>>,
     encoder: Option<wgpu::CommandEncoder>,
-    root: NativeRenderAttachment,
     targets: Arc<PreparedNativeLayerTargets>,
     attachments: Vec<Option<NativeRenderAttachment>>,
     history: NativeLayerPassState,
@@ -47,7 +46,7 @@ impl NativeReplayPassEncoder {
                     .ok_or(Error::ResourceDomain)?,
             )?
         } else {
-            root.clone()
+            root
         });
         for request in targets.plan().requests() {
             if let NativeLayerTargetId::Slot(slot) = request.target {
@@ -61,16 +60,12 @@ impl NativeReplayPassEncoder {
         Ok(Self {
             pass: None,
             encoder: Some(encoder),
-            root,
             targets,
             attachments,
             history,
             active: None,
             passes: 0,
         })
-    }
-    pub fn root(&self) -> &NativeRenderAttachment {
-        &self.root
     }
     pub fn history(&self) -> &NativeLayerPassState {
         &self.history

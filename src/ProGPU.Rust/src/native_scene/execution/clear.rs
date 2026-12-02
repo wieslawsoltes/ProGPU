@@ -5,6 +5,7 @@ use crate::native_scene::engine_resources::layers::{
 };
 use crate::scene::{ClearColor, TargetAlpha};
 
+/// Storage replacement in source order for one actual target attachment.
 #[derive(Clone, Debug)]
 pub struct NativeTargetClearOperation {
     frame: NativeCommandFrame,
@@ -74,21 +75,27 @@ impl NativeTargetClearOperation {
             color,
         }))
     }
+    /// Borrow the original Clear command and its resolved source frame.
     pub fn frame(&self) -> &NativeCommandFrame {
         &self.frame
     }
+    /// Identify the actual root or materialized layer receiving the write.
     pub fn target(&self) -> NativeLayerTargetId {
         self.target
     }
+    /// Read the allocated target width and height in physical pixels.
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
+    /// Read the exact pixel-center write domain in attachment-local pixels.
     pub fn scissor(&self) -> NativeScissor {
         self.scissor
     }
+    /// Return the original straight Clear color.
     pub fn color(&self) -> ClearColor {
         self.color
     }
+    /// Return the storage-alpha policy of the selected attachment.
     pub fn target_alpha(&self) -> TargetAlpha {
         if self.frame.ignores_alpha {
             TargetAlpha::Ignore

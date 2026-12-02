@@ -7,13 +7,17 @@ use crate::native_scene::{
         NativeReplayDraw, NativeReplayOperation, NativeReplayPlan, budget::LAYER_SLOT_COUNT,
     },
 };
+/// Physical preparation work for retained scene frame bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSceneFrameMetrics {
     /// Layer slot uploads are reported by their actual target pool, separately.
     pub root_uniform_upload_bytes: u64,
+    /// New root bind groups created for this candidate.
     pub root_binding_allocations: u32,
+    /// New glyph paint bind groups across the actual target frames.
     pub glyph_paint_binding_allocations: u32,
 }
+/// Immutable frame bindings for the actual root and selected isolated targets.
 pub struct NativeSceneFrames {
     source: Arc<NativeReplayPlan>,
     targets: Arc<PreparedNativeLayerTargets>,
@@ -132,24 +136,30 @@ impl NativeSceneFrames {
             metrics,
         }))
     }
+    /// Borrow the ordered source plan using these frame bindings.
     pub fn source(&self) -> &Arc<NativeReplayPlan> {
         &self.source
     }
+    /// Borrow the exact prepared layer target assignment used by these bindings.
     pub fn targets(&self) -> &Arc<PreparedNativeLayerTargets> {
         &self.targets
     }
+    /// Test whether this actual root proves the original glyph coverage frame.
     pub fn root_glyph_coverage_certified(&self) -> bool {
         self.root_certified
     }
+    /// Return binding and upload work for this preparation.
     pub fn metrics(&self) -> NativeSceneFrameMetrics {
         self.metrics
     }
+    /// Borrow the uniform and material bindings of the selected actual target.
     pub fn frame(&self, target: NativeLayerTargetId) -> Result<&Arc<NativeFrameBindings>, Error> {
         self.frames
             .get(index(target)?)
             .and_then(Option::as_ref)
             .ok_or(Error::ResourceDomain)
     }
+    /// Borrow the ordinary glyph paint bindings of the selected actual target.
     pub fn glyph_frame(
         &self,
         target: NativeLayerTargetId,
@@ -159,6 +169,7 @@ impl NativeSceneFrames {
             .and_then(Option::as_ref)
             .ok_or(Error::ResourceDomain)
     }
+    /// Retain all frame and target owners through actual queue completion.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

@@ -13,13 +13,19 @@ pub use aggregate::{NativeSceneBudgetInput, NativeSceneExecutionBudget};
 /// retain their actual parent's format and cannot originate an R8 engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NativeTargetFormat {
+    /// Linear RGBA8 color storage.
     Rgba8Unorm,
+    /// Linear BGRA8 color storage.
     Bgra8Unorm,
+    /// sRGB RGBA8 color storage.
     Rgba8UnormSrgb,
+    /// sRGB BGRA8 color storage.
     Bgra8UnormSrgb,
+    /// Single-channel normalized storage for internal masks and coverage.
     R8Unorm,
 }
 impl NativeTargetFormat {
+    /// Test whether this is one of the original linear byte color formats.
     pub fn is_linear_byte_color(self) -> bool {
         matches!(self, Self::Rgba8Unorm | Self::Bgra8Unorm)
     }
@@ -34,41 +40,74 @@ impl NativeTargetFormat {
         }
     }
 }
+/// Whole-source retained layer and effect preflight inventory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeLayerPlanMetrics {
+    /// Whether ordered replay requires materialized layer storage.
     pub has_materialized_layers: bool,
+    /// Whether any layer composite selects a source mask.
     pub has_layer_masks: bool,
+    /// Original group mask category of the last selected layer mask.
     pub layer_mask_kind: u32,
+    /// Whether an original layer effect is present.
     pub has_layer_effects: bool,
+    /// Whether an original built-in effect chain is present.
     pub has_builtin_effects: bool,
+    /// Whether a built-in effect chain selects a drop shadow.
     pub has_drop_shadows: bool,
+    /// Number of materialized layer scopes in source order.
     pub materialized_layer_count: u32,
+    /// Number of layers that capture the actual parent background.
     pub backdrop_layer_count: u32,
+    /// Number of parent-background captures using built-in effects.
     pub effected_backdrop_layer_count: u32,
+    /// Number of layer composites requiring destination-aware resolve.
     pub advanced_layer_count: u32,
+    /// Whether an advanced resolve requires its own coverage attachment.
     pub needs_layer_coverage: bool,
+    /// Maximum physical width of a source used by an advanced resolve.
     pub advanced_source_width: u32,
+    /// Maximum physical height of a source used by an advanced resolve.
     pub advanced_source_height: u32,
+    /// Number of original effect nodes selected by layer scopes.
     pub effect_node_count: u32,
+    /// Number of source-admitted built-in and shader effect passes.
     pub effect_pass_count: u32,
+    /// Number of original ShaderEffect programs selected by layer scopes.
     pub shader_effect_count: u32,
+    /// Count of qualified shader sample frame descriptors.
     pub shader_sample_count: u32,
+    /// Aggregate captured shader sampler byte budget.
     pub shader_sampler_bytes: u64,
+    /// Revision of the last original effect chain or shader declaration.
     pub effect_chain_revision: u32,
+    /// Aggregate generated and uploaded layer-mask texture byte budget.
     pub layer_coverage_texture_bytes: u64,
 }
+/// Source-ordered layer scope with its exact physical target assignment preflight.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeLayerOccurrence {
+    /// Zero-based source index of the layer push.
     pub push_command: u32,
+    /// Zero-based source index of the matching layer pop.
     pub pop_command: u32,
+    /// Original immutable layer descriptor.
     pub layer: wire::Layer,
+    /// Physical target selected immediately before this layer push.
     pub parent_target: NativeScissor,
+    /// Physical extent selected by the materialized layer scope.
     pub target: NativeScissor,
+    /// Presentation selected for this layer's source draw scope.
     pub presentation: wire::Presentation,
+    /// Whether this occurrence requires isolated storage or final-sample ownership.
     pub materialized: bool,
+    /// Whether this occurrence selects the original retained content cache.
     pub cached: bool,
+    /// Whether the source shader evaluates directly on the final receiving target.
     pub final_sample: bool,
+    /// Whether explicit axis clip replay replaces actual background storage.
     pub replaces_axis_clip_background: bool,
+    /// Whether the source axis clip qualifies for linear byte composition.
     pub byte_axis_clip: bool,
 }
 /// An immutable complete layer scan. Actual device attachment ownership and
@@ -84,27 +123,35 @@ pub struct NativeLayerExecutionPlan {
     metrics: NativeLayerPlanMetrics,
 }
 impl NativeLayerExecutionPlan {
+    /// Borrow the source generation backing this layer plan.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the exact root frame requested for preflight.
     pub fn frame(&self) -> NativeSceneFrame {
         self.frame
     }
+    /// Return the resolved presentation of the actual root attachment.
     pub fn presentation(&self) -> wire::Presentation {
         self.presentation
     }
+    /// Report whether the presentation differs from the original full scalar frame.
     pub fn mapped_presentation(&self) -> bool {
         self.mapped_presentation
     }
+    /// Borrow original layer occurrences in source push order.
     pub fn layers(&self) -> &[NativeLayerOccurrence] {
         &self.layers
     }
+    /// Borrow the transient materialized layer scope and pooled budget.
     pub fn layer_budget(&self) -> &NativeLayerBudget {
         &self.layer_budget
     }
+    /// Borrow the independently retained layer cache budget.
     pub fn cache_budget(&self) -> &NativeCacheBudget {
         &self.cache_budget
     }
+    /// Return original layer and effect preflight counters.
     pub fn metrics(&self) -> NativeLayerPlanMetrics {
         self.metrics
     }

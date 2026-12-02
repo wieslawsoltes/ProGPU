@@ -5,29 +5,39 @@ use crate::hit_query::{GpuHitIndex, HitQueryError, HitQueryMetrics, HitQueryWork
 /// Metadata of the installed scene and the matching actual GPU index state.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeHitTestIndexStatus {
+    /// Original index descriptor in the installed scene, if uniquely present.
     pub index: Option<wire::HitTestIndex>,
+    /// Whether that exact retained index is uploaded on this device.
     pub uploaded: bool,
 }
 
 /// Original summary plus the number of ordered list entries written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeHitQueryResult {
+    /// Original best-hit summary and traversal counters.
     pub summary: HitResult,
+    /// Number of ordered hits written to the caller's result slots.
     pub result_count: u32,
 }
 
+/// Owner-thread retained GPU query admission or execution failure.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeHitQueryError {
+    /// The underlying renderer rejected the owner or device lifecycle.
     #[error(transparent)]
     Lifecycle(#[from] NativeSceneRecoveryError),
+    /// Request framing, query root, token or output capacity was invalid.
     #[error("invalid native hit-test request, token or output capacity")]
     InvalidRequest,
+    /// The installed source or target cannot execute this query mode.
     #[error("the installed scene or target cannot execute this hit-test operation")]
     Unsupported,
+    /// GPU query preparation, dispatch or readback failed.
     #[error(transparent)]
     Query(#[from] HitQueryError),
 }
 impl NativeHitQueryError {
+    /// Return the original native hit-test status code.
     pub fn status(&self) -> u32 {
         match self {
             Self::Lifecycle(error) => error.status(),

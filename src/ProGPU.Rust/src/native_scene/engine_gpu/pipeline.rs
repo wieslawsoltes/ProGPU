@@ -1,43 +1,70 @@
 use super::*;
 
+/// Original mask binding variant requested by the draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NativeMaskMode {
+    /// Draw without an explicit per-draw mask.
     None,
+    /// Draw through a single sampled or analytic mask binding.
     Sampled,
+    /// Draw through the original analytic mask chain binding.
     Chain,
 }
+/// Storage channels selected by the original render operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NativeWriteChannels {
+    /// Write the original RGBA result.
     All,
+    /// Write color while retaining destination alpha.
     Rgb,
+    /// Write alpha while retaining destination color.
     Alpha,
 }
 /// Independent original group-blend axes; unsupported combinations reject
 /// before compiling a shader or inserting a pipeline in the cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NativeGroupPipeline {
+    /// Original group blend-mode code.
     pub blend_mode: u32,
+    /// Whether the draw binds a source or coverage mask.
     pub masked: bool,
+    /// Whether the pipeline emits the original coverage-only source values.
     pub coverage_only: bool,
+    /// Destination channels selected by the render operation.
     pub channels: NativeWriteChannels,
+    /// Whether the original group opacity uses linear-byte arithmetic.
     pub linear_byte_opacity: bool,
 }
+/// Complete native render-pipeline selection for the actual attachment format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NativeRenderPipeline {
+    /// Indexed solid-rectangle direct draw.
     SolidRectangle,
+    /// Ordinary native vector draw with the selected mask layout.
     Vector(NativeMaskMode),
+    /// Evaluate a brush into opacity-mask coverage.
     BrushOpacityMask,
+    /// Ordinary native glyph draw with the selected mask layout.
     Text(NativeMaskMode),
+    /// Original painted glyph draw with independent paint and mask bindings.
     GlyphPaint {
+        /// Selected per-draw mask layout.
         mask: NativeMaskMode,
+        /// Whether the glyph paint source is premultiplied.
         premultiplied: bool,
     },
+    /// Sample an image using the selected mask layout.
     Image(NativeMaskMode),
+    /// Original straight-alpha masked image route.
     StraightMaskedImage,
+    /// Sample an image through an original color matrix and selected mask layout.
     ColorMatrix(NativeMaskMode),
+    /// Sample an image through its original live effect program.
     ImageEffect {
+        /// Whether the image effect binds an original analytic mask chain.
         mask_chain: bool,
     },
+    /// Composite an isolated layer under its original blend and write policy.
     Group(NativeGroupPipeline),
 }
 /// Device/target-owned cache. Shader and pipeline candidates publish only after
@@ -51,6 +78,7 @@ pub struct NativePipelineCache {
     pipelines: HashMap<NativeRenderPipeline, wgpu::RenderPipeline>,
 }
 impl NativePipelineCache {
+    /// Prepare a device-owned native layout and pipeline cache for one target format.
     pub async fn new(
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
@@ -87,15 +115,19 @@ impl NativePipelineCache {
             pipelines: HashMap::new(),
         })
     }
+    /// Borrow the device owning the native layouts and pipelines.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the target format selected by the cache.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.target_format
     }
+    /// Borrow the actual shared native pipeline layouts.
     pub fn layouts(&self) -> &NativeRenderLayouts {
         &self.layouts
     }
+    /// Count validated render pipelines retained by the cache.
     pub fn pipeline_count(&self) -> usize {
         self.pipelines.len()
     }
@@ -473,6 +505,7 @@ impl Specification {
         })
     }
 }
+/// Test whether the original blend mode requires destination sampling.
 pub fn is_advanced_group_blend(mode: u32) -> bool {
     (BLEND_MULTIPLY..=BLEND_EXCLUSION).contains(&mode)
         || (BLEND_OVERLAY..=BLEND_LUMINOSITY).contains(&mode)

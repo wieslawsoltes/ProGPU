@@ -17,12 +17,15 @@ pub struct NativeMaskBinding {
     slot: Option<slots::SlotLease>,
 }
 impl NativeMaskBinding {
+    /// Borrow the device owning this mask binding.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow the actual WebGPU bind group consumed by the draw.
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         &self.binding
     }
+    /// Return the sampled or analytic-chain pipeline variant.
     pub fn mode(&self) -> NativeMaskMode {
         if self.chained {
             NativeMaskMode::Chain
@@ -30,9 +33,11 @@ impl NativeMaskBinding {
             NativeMaskMode::Sampled
         }
     }
+    /// Borrow the actual mask texture and source lease.
     pub fn source(&self) -> &NativeImageTexture {
         &self.source
     }
+    /// Borrow the primary uniform buffer and optional independent chain buffer.
     pub fn uniform_buffers(&self) -> (&wgpu::Buffer, Option<&wgpu::Buffer>) {
         (&self.primary, self.chain.as_ref())
     }
@@ -40,9 +45,11 @@ impl NativeMaskBinding {
     pub fn primary_uniform_offset(&self) -> u64 {
         self.slot.as_ref().map_or(0, slots::SlotLease::offset)
     }
+    /// Number of source-accounted uniform bytes for these mask records.
     pub fn upload_bytes(&self) -> u64 {
         if self.chained { 384 } else { 96 }
     }
+    /// Prepare a sampled or chain binding from exact admitted source records.
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         source: NativeImageTexture,

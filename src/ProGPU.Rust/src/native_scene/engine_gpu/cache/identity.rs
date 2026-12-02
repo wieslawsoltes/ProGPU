@@ -2,13 +2,19 @@ use super::*;
 /// Original ordinary page identity, including its independent inventory guards.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativePageCacheIdentity {
+    /// Original family source hash after composing the presentation identity.
     pub scene_hash: u64,
+    /// Scalar raster DPI selected for this prepared family page.
     pub dpi_scale: f32,
+    /// Actual frame width and height in physical pixels.
     pub target_size: [u32; 2],
+    /// Original admitted draw count of the selected family.
     pub draw_count: u32,
+    /// Independent family inventory counts used by cache admission.
     pub inventory: [u64; 7],
 }
 impl NativePageCacheIdentity {
+    /// Match a nonempty family page against its original retained identity.
     pub fn hit(&self, retained: Option<&Self>) -> bool {
         self.draw_count != 0 && retained.is_some_and(|prior| prior == self)
     }
@@ -17,13 +23,19 @@ impl NativePageCacheIdentity {
 /// resolved physical damage rectangle. Clear color/preserve are pass metadata.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeBundleCacheIdentity {
+    /// Complete original replay hash including the active presentation and damage.
     pub scene_hash: u64,
+    /// Scalar raster DPI selected for replay.
     pub dpi_scale: f32,
+    /// Actual frame width and height in physical pixels.
     pub target_size: [u32; 2],
+    /// Required live GPU path coverage identity, when replay uses paths.
     pub required_path_hash: Option<u64>,
+    /// Required live GPU glyph coverage identity, when replay uses glyphs.
     pub required_glyph_hash: Option<u64>,
 }
 impl NativeBundleCacheIdentity {
+    /// Match the retained replay and its required live coverage generations.
     pub fn hit(
         &self,
         retained: Option<&Self>,
@@ -42,20 +54,32 @@ impl NativeBundleCacheIdentity {
                 .is_none_or(|h| h == actual_glyph_gpu_hash)
     }
 }
+/// Related original content identities for a complete admitted scene replay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeReplayCacheIdentity {
+    /// Original complete source stream hash before presentation is applied.
     pub raw_scene_hash: u64,
+    /// Complete source stream hash after composing the actual presentation.
     pub presented_scene_hash: u64,
+    /// Independent native brush and gradient inventory hash.
     pub brush_hash: u64,
+    /// Independent native text style inventory hash.
     pub text_style_hash: u64,
+    /// Prepared vector-family content and inventory identity.
     pub vector: NativePageCacheIdentity,
+    /// Prepared path-family content and inventory identity.
     pub path: NativePageCacheIdentity,
+    /// Prepared glyph-family content and inventory identity.
     pub glyph: NativePageCacheIdentity,
+    /// Prepared image-family content and inventory identity.
     pub image: NativePageCacheIdentity,
+    /// Independent original native 3D source hash.
     pub three_d_source_hash: u64,
+    /// Original retained replay bundle and coverage identity.
     pub bundle: NativeBundleCacheIdentity,
 }
 impl NativeReplayCacheIdentity {
+    /// Derive frame-aware and independent family identities from an admitted plan.
     pub fn from_plan(plan: &NativeSceneResourcePlan) -> Self {
         let frame = plan.frame();
         let size = [frame.width, frame.height];

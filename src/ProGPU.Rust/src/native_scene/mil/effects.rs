@@ -1,16 +1,13 @@
 //! Owned original MIL ShaderEffect records and GPU scene publication.
 use super::*;
-use crate::{
-    native_scene::{NO_INDEX, wire::WireRecord},
-    shader_effect::translate,
-};
+use crate::{native_scene::NO_INDEX, shader_effect::translate};
 
 mod frame;
 mod revisions;
 mod sampler;
 pub(super) use frame::{
-    MilShaderCaptureConditions, MilShaderCapturePlan, MilShaderSampleConditions,
-    MilShaderSamplePlan, MilShaderTransformHistory,
+    MilShaderCaptureConditions, MilShaderSampleConditions, MilShaderSamplePlan,
+    MilShaderTransformHistory,
 };
 pub(super) use revisions::ShaderSamplerOwnership;
 pub use sampler::MilShaderSampler;
@@ -22,6 +19,7 @@ pub(super) const TYPE_SHADER_EFFECT: u32 = 38;
 const MAXIMUM_BYTECODE: usize = 65_536;
 const CONSTANT_REGISTERS: u16 = 32;
 
+/// Immutable original MIL pixel shader bytecode and producer settings.
 #[derive(Clone, Debug)]
 pub struct MilPixelShader {
     bytecode: Arc<[u8]>,
@@ -31,23 +29,28 @@ pub struct MilPixelShader {
 }
 
 impl MilPixelShader {
+    /// Borrow the original shader bytecode used to build the effect program.
     pub fn bytecode(&self) -> &[u8] {
         &self.bytecode
     }
 
+    /// Return the raw original source sampler selection.
     pub fn source_sampler(&self) -> u32 {
         self.source_sampler
     }
 
+    /// Return the original shader render-mode selection.
     pub fn render_mode(&self) -> u32 {
         self.render_mode
     }
 
+    /// Report the original packet's request to compile a software shader.
     pub fn compile_software_shader(&self) -> bool {
         self.compile_software_shader
     }
 }
 
+/// Frozen MIL ShaderEffect declaration and its typed source dependencies.
 #[derive(Clone, Debug)]
 pub struct MilShaderEffect {
     pixel_shader: u32,
@@ -59,22 +62,27 @@ pub struct MilShaderEffect {
 }
 
 impl MilShaderEffect {
+    /// Handle of the pixel shader resource selected by the effect.
     pub fn pixel_shader_handle(&self) -> u32 {
         self.pixel_shader
     }
 
+    /// Handle of the selected sampler brush. Zero selects implicit input.
     pub fn sampler_handle(&self) -> u32 {
         self.sampler
     }
 
+    /// Return the optional source register for the derivative payload.
     pub fn derivative_register(&self) -> Option<u32> {
         self.derivative
     }
 
+    /// Return the four original padding values in top, bottom, left, right order.
     pub fn padding(&self) -> [f64; 4] {
         self.padding
     }
 
+    /// Borrow the frozen native shader declaration and constant registers.
     pub fn declaration(&self) -> &wire::ShaderEffect {
         &self.program
     }
@@ -352,10 +360,12 @@ impl ResourceGraph {
 }
 
 impl MilChannel {
+    /// Borrow the owned pixel shader generation identified by the typed handle.
     pub fn pixel_shader(&self, handle: u32) -> Result<&Arc<MilPixelShader>> {
         self.graph.pixel_shader(handle)
     }
 
+    /// Borrow the owned ShaderEffect generation identified by the typed handle.
     pub fn shader_effect(&self, handle: u32) -> Result<&Arc<MilShaderEffect>> {
         self.graph.shader_effect(handle)
     }

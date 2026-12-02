@@ -17,13 +17,21 @@ mod packet;
 /// One original, already resolved native viewport source generation.
 #[derive(Clone, Copy, Debug)]
 pub struct MilViewport3dScene<'a> {
+    /// Original view and projection matrices and camera position.
     pub camera: wire::Camera3d,
+    /// Viewport extent in logical coordinates.
     pub viewport: wire::ImageRect,
+    /// Mesh descriptors in original draw order.
     pub meshes: &'a [wire::Mesh3d],
+    /// Vertex records addressed by the mesh descriptors.
     pub vertices: &'a [wire::Mesh3dVertex],
+    /// Index records addressed by the mesh descriptors.
     pub indices: &'a [u32],
+    /// Source lights selected for this viewport.
     pub lights: &'a [wire::Light3d],
+    /// Original retained material brushes.
     pub materials: &'a [wire::Brush],
+    /// Gradient stops addressed by the retained materials.
     pub gradient_stops: &'a [wire::GradientStop],
 }
 
@@ -180,17 +188,6 @@ impl Graph {
             Value::Material(material) => visit(material.brush),
             Value::Mesh(_) => Ok(()),
         }
-    }
-
-    pub(super) fn visit_dependencies(
-        &self,
-        handle: u32,
-        mut visit: impl FnMut(u32) -> Result<()>,
-    ) -> Result<()> {
-        for dependency in self.dependencies(handle) {
-            visit(dependency)?;
-        }
-        Ok(())
     }
 
     pub(super) fn admit_delete(&self, handle: u32) -> Result<()> {

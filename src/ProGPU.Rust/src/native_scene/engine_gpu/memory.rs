@@ -16,18 +16,29 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// storage counts actual logical texels and does not include driver overhead.
 #[derive(Clone, Debug, Default)]
 pub struct NativeGpuMemorySnapshot {
+    /// Stable identity of the renderer producing this snapshot.
     pub engine_id: u64,
+    /// Identity of the currently retained CPU scene, if installed.
     pub scene_id: u64,
+    /// Generation of the currently retained CPU scene, if installed.
     pub scene_generation: u64,
     /// Opaque receipt of the actual last submission issued by this renderer.
     pub submission: Option<NativeSubmissionReceipt>,
+    /// Number of distinct owned live GPU buffers visited.
     pub owned_buffer_count: u64,
+    /// Allocated bytes across distinct owned live GPU buffers.
     pub owned_buffer_bytes: u64,
+    /// Number of distinct owned live GPU textures visited.
     pub owned_texture_count: u64,
+    /// Logical storage bytes across quantified owned live textures.
     pub owned_texture_bytes: u64,
+    /// Number of retained textures without a supported byte estimate.
     pub unquantified_texture_count: u64,
+    /// Number of distinct borrowed external views.
     pub borrowed_view_count: u64,
+    /// Number of actual submission batches whose resources are still retained.
     pub retained_submission_batch_count: u64,
+    /// Retained capacity of the reusable CPU diagnostic inventory in bytes.
     pub inventory_storage_bytes: u64,
 }
 
@@ -166,6 +177,7 @@ pub struct NativeSubmissionReceipt {
     signaled: Arc<AtomicBool>,
 }
 impl NativeSubmissionReceipt {
+    /// Borrow the original opaque WebGPU queue submission index.
     pub fn index(&self) -> &wgpu::SubmissionIndex {
         &self.index
     }

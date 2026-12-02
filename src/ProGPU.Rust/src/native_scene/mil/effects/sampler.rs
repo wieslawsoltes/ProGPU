@@ -4,11 +4,16 @@ use super::{
     *,
 };
 
+/// Typed original ShaderEffect sampler source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MilShaderSampler {
+    /// Sample the effect's original implicit input.
     Implicit,
+    /// Sample the image owned by this ImageBrush handle.
     ImageBrush(u32),
+    /// Capture the visual owned by this VisualBrush handle.
     VisualBrush(u32),
+    /// Sample the raw cache texture selected by this BitmapCacheBrush handle.
     BitmapCacheBrush(u32),
 }
 

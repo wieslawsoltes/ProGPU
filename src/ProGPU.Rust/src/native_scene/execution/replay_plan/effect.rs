@@ -3,24 +3,43 @@ use super::*;
 /// this owned source request at the actual GPU target boundary.
 #[derive(Clone)]
 pub struct NativeReplayShader {
+    /// Retained native scene generation owning the program and source resources.
     pub scene: Arc<NativeScene>,
+    /// Resource index of the exact native ShaderEffect declaration.
     pub resource_index: u32,
+    /// Admitted original effect metadata and constant inventory.
     pub program: wire::ShaderEffect,
+    /// Actual source layer slot for legacy isolated effect capture.
     pub source: NativeLayerTargetId,
+    /// Physical extent of the source layer's content.
     pub source_extent: NativeScissor,
+    /// Physical extent of the actual receiving attachment.
     pub parent_extent: NativeScissor,
+    /// Presentation selected by the receiving target.
     pub parent_presentation: wire::Presentation,
+    /// Scalar raster scale used in the replay frame.
     pub dpi_scale: f32,
+    /// Original source state DPI used for semantic coordinates and guidelines.
     pub source_state_dpi: [f32; 2],
+    /// Signed origin of the receiving physical sample lattice.
     pub parent_lattice_origin: [i32; 2],
+    /// Explicit shader sampler picture resource index, or the native no-index sentinel.
     pub sampler_resource_index: u32,
+    /// Independent final-sample input picture resource index, or the native no-index sentinel.
     pub input_resource_index: u32,
+    /// Original derivative input register, or the native no-index sentinel.
     pub derivative_register: u32,
+    /// Original legacy capture-frame metadata, if selected.
     pub capture: Option<wire::ShaderCaptureFrame>,
+    /// Original final sample frame, if selected.
     pub sample: Option<wire::ShaderSampleFrame>,
+    /// Original full affine sampling frame, if selected.
     pub affine: Option<wire::ShaderAffineFrame>,
+    /// Whether the original source declares explicit vector mask coverage.
     pub source_vector_mask: bool,
+    /// Resource index of that vector mask, or the native no-index sentinel.
     pub source_vector_mask_resource_index: u32,
+    /// Whether the receiving clip suppresses this effect's output.
     pub suppressed: bool,
     /// Original replay accounting estimate (528/592/608), never buffer sizing.
     /// The source GPU records include an additional 16-byte sample extent;
@@ -28,9 +47,11 @@ pub struct NativeReplayShader {
     pub uniform_bytes: u32,
 }
 impl NativeReplayShader {
+    /// Determine whether bytecode evaluates directly on the actual receiving target.
     pub fn final_sample(&self) -> bool {
         self.input_resource_index != SCENE_NO_INDEX
     }
+    /// Borrow the original effect bytecode from the retained native scene.
     pub fn bytecode(&self) -> &[u8] {
         self.scene
             .envelope()
@@ -39,24 +60,31 @@ impl NativeReplayShader {
             .auxiliary
     }
 }
+/// Selected built-in dispatch chain or original ShaderEffect program.
 #[derive(Clone)]
 pub enum NativeReplayEffect {
+    /// Built-in effect plan using actual layer scratch textures.
     Builtin(Arc<NativeEffectPlan>),
+    /// Original shader bytecode and selected input frame.
     Shader(Arc<NativeReplayShader>),
 }
 impl NativeReplayEffect {
+    /// Count source effect nodes represented by this replay operation.
     pub fn effect_count(&self) -> u32 {
         match self {
             Self::Builtin(p) => p.raw_effects().len() as u32,
             Self::Shader(_) => 1,
         }
     }
+    /// Determine whether the effect evaluates directly on the receiving target.
     pub fn final_sample(&self) -> bool {
         matches!(self,Self::Shader(p) if p.final_sample())
     }
+    /// Report whether the source shader's actual clipped composite may draw.
     pub fn composite_drawable(&self) -> bool {
         !matches!(self,Self::Shader(p) if p.suppressed)
     }
+    /// Select the final scratch-texture index for ordinary layer composition.
     pub fn final_texture(&self) -> u8 {
         match self {
             Self::Builtin(p) => p.final_texture(),

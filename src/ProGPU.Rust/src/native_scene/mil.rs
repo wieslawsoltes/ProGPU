@@ -40,51 +40,76 @@ pub use visuals::{
     MilWindowTargetState,
 };
 
+/// Result of validating or lowering an original MIL resource or command.
 pub type Result<T> = std::result::Result<T, MilStatus>;
 
+/// Status values from the original native MIL channel protocol.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[repr(u32)]
 pub enum MilStatus {
+    /// The batch has no remaining packets.
     #[error("end of MIL batch")]
     EndOfBatch = 1,
+    /// A caller argument is outside the selected operation's contract.
     #[error("invalid MIL argument")]
     InvalidArgument = 2,
+    /// A packet has invalid framing, representation or field values.
     #[error("malformed MIL batch")]
     MalformedBatch = 3,
+    /// The numeric opcode is absent from the known MIL inventory.
     #[error("unknown MIL command")]
     UnknownCommand = 4,
+    /// A recognized command or source configuration is outside native replay admission.
     #[error("unsupported MIL command or source policy")]
     UnsupportedCommand = 5,
+    /// A resource creation reuses a currently owned handle.
     #[error("duplicate MIL resource handle")]
     DuplicateHandle = 6,
+    /// A required, typed source handle is missing or unavailable.
     #[error("invalid MIL resource handle")]
     InvalidHandle = 7,
+    /// Resource creation specifies an unrecognized type.
     #[error("invalid MIL resource type")]
     InvalidResourceType = 8,
+    /// A handle resolves to a different resource type than requested.
     #[error("MIL resource type mismatch")]
     ResourceTypeMismatch = 9,
+    /// The source dependency graph contains a forbidden edge or cycle.
     #[error("invalid MIL resource graph")]
     InvalidGraph = 10,
+    /// The source inventory or an owned allocation exceeds its bound.
     #[error("MIL resource capacity exceeded")]
     CapacityExceeded = 11,
 }
 
+/// Source packet counts observed during an apply transaction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MilBatchMetrics {
+    /// Number of commands examined before the result.
     pub command_count: u32,
+    /// Number of commands accepted by the channel.
     pub supported_command_count: u32,
+    /// Number of recognized commands outside channel admission.
     pub unsupported_command_count: u32,
+    /// Number of resource creation packets applied to the candidate.
     pub created_resource_count: u32,
+    /// Number of resource deletion packets applied to the candidate.
     pub deleted_resource_count: u32,
+    /// Number of resource updates applied to the candidate.
     pub updated_resource_count: u32,
+    /// Length of the submitted batch in bytes.
     pub total_bytes: u32,
 }
 
+/// Failed batch transaction with the original status and packet position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("MIL batch at byte {offset}: {status}")]
 pub struct MilBatchError {
+    /// Original failure status for the packet or graph operation.
     pub status: MilStatus,
+    /// Byte offset of the failing packet's length prefix.
     pub offset: u32,
+    /// Work counted in the rejected candidate before failure.
     pub metrics: MilBatchMetrics,
 }
 
@@ -202,18 +227,23 @@ pub struct MilChannel {
 }
 
 impl MilChannel {
+    /// Create an empty channel with no resource handles or compiled scene.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Count all allocated typed resource handles, including uninitialized resources.
     pub fn resource_count(&self) -> usize {
         self.graph.resources.len()
     }
+    /// Return the original resource type code for an allocated handle.
     pub fn resource_type(&self, handle: u32) -> Option<u32> {
         self.graph.resources.get(&handle).map(|r| r.kind)
     }
+    /// Return an allocated resource's current source generation.
     pub fn resource_generation(&self, handle: u32) -> Option<u64> {
         self.graph.resources.get(&handle).map(|r| r.generation)
     }
+    /// Borrow the complete retained RenderData drawing instruction bytes.
     pub fn render_data(&self, handle: u32) -> Result<&[u8]> {
         self.graph.render_data(handle)
     }

@@ -3,11 +3,15 @@ use super::*;
 /// output nor proves readiness; use the target pool's submitted-output journal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeLayerCacheSelection {
+    /// Actual depth-indexed or cache target slot.
     pub slot: u32,
+    /// Exact source and texture-generation key for this slot's output.
     pub key: NativeLayerOutputKey,
+    /// Whether the sampled output is an effected slot texture.
     pub effected: bool,
 }
 impl NativeLayerCacheSelection {
+    /// Resolve the output identity to check on entry to the materialized layer.
     pub fn push(
         identity: &NativeReplayCacheIdentity,
         operation: &NativeReplayLayerPush,
@@ -25,6 +29,7 @@ impl NativeLayerCacheSelection {
             operation.effect_cache_operation_id,
         )
     }
+    /// Resolve the output identity to check or publish at layer pop.
     pub fn pop(
         identity: &NativeReplayCacheIdentity,
         operation: &NativeReplayLayerPop,

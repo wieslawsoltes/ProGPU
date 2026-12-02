@@ -15,12 +15,19 @@ use crate::native_scene::{
 /// provider/flag selection remains explicit; no browser or CPU fallback is inferred.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneCompileOptions {
+    /// Actual attachment format admitted for the scene.
     pub format: NativeTargetFormat,
+    /// Original engine capability and execution flags.
     pub engine_flags: u32,
+    /// Caller-owned scope for resolving retained resources and external images.
     pub resource_scope: u64,
+    /// Whether an actual picture child borrows its parent's native vector pipeline.
     pub borrows_shared_vector_pipeline: bool,
+    /// Maximum size of one buffer allocation in bytes.
     pub maximum_buffer_bytes: u64,
+    /// Maximum storage buffer binding size in bytes.
     pub maximum_storage_bytes: u64,
+    /// Positive physical-pixel antialias expansion.
     pub antialias_padding_pixels: f32,
 }
 
@@ -43,6 +50,7 @@ pub struct NativeSceneResourcePlan {
     rgb: Arc<[Option<Arc<NativeRgbGlyphPage>>]>,
 }
 impl NativeSceneResourcePlan {
+    /// Compile all admitted native resource families against one original frame.
     pub fn compile(
         scene: Arc<NativeScene>,
         frame: NativeSceneFrame,
@@ -233,42 +241,55 @@ impl NativeSceneResourcePlan {
             rgb: rgb.into(),
         })
     }
+    /// Borrow the immutable scene generation owned by this plan.
     pub fn scene(&self) -> &Arc<NativeScene> {
         self.layers.scene()
     }
+    /// Return the exact admitted frame.
     pub fn frame(&self) -> NativeSceneFrame {
         self.layers.frame()
     }
+    /// Return the capabilities, format and limits used for compilation.
     pub fn options(&self) -> NativeSceneCompileOptions {
         self.options
     }
+    /// Return the independent original content identities for retained reuse.
     pub fn content_hashes(&self) -> NativeSceneContentHashes {
         self.hashes
     }
+    /// Borrow the complete original layer and cache preflight.
     pub fn layers(&self) -> &Arc<NativeLayerExecutionPlan> {
         &self.layers
     }
+    /// Borrow all resolved ordered draw frames and costs.
     pub fn draws(&self) -> &Arc<NativeDrawExecutionPlan> {
         &self.draws
     }
+    /// Return the bounded original aggregate compilation and retained storage budget.
     pub fn budget(&self) -> NativeSceneExecutionBudget {
         self.budget
     }
+    /// Borrow the compiled retained brush and gradient inventory.
     pub fn materials(&self) -> &Arc<NativeBrushPage> {
         &self.materials
     }
+    /// Borrow the compiled retained text style inventory.
     pub fn text_styles(&self) -> &Arc<NativeTextStylePage> {
         &self.styles
     }
+    /// Borrow the vector page selected by the admitted draws, if any.
     pub fn vector(&self) -> Option<&Arc<NativeVectorPage>> {
         self.vector.as_ref()
     }
+    /// Borrow the CPU path page selected by the admitted draws, if any.
     pub fn paths(&self) -> Option<&Arc<NativePathPage>> {
         self.paths.as_ref()
     }
+    /// Borrow the CPU glyph page selected by the admitted draws, if any.
     pub fn glyphs(&self) -> Option<&Arc<NativeGlyphPage>> {
         self.glyphs.as_ref()
     }
+    #[cfg(feature = "gpu")]
     pub(crate) fn admit_glyph_registry(
         &self,
         registry: &NativeGlyphOutlineRegistry,
@@ -277,12 +298,15 @@ impl NativeSceneResourcePlan {
             .glyph_keys()
             .map_or(Ok(()), |keys| keys.admit(registry))
     }
+    /// Borrow the compiled image page, if any.
     pub fn images(&self) -> Option<&Arc<NativeImagePage>> {
         self.images.as_ref()
     }
+    /// Borrow the compiled line and mesh 3D page, if any.
     pub fn three_d(&self) -> Option<&Arc<NativeThreeDPage>> {
         self.three_d.as_ref()
     }
+    /// Borrow admissions for each RGB draw in the plan's source order.
     pub fn rgb(&self) -> &[Option<Arc<NativeRgbGlyphPage>>] {
         &self.rgb
     }
@@ -302,6 +326,7 @@ impl NativeSceneResourcePlan {
             None,
         )
     }
+    #[cfg(feature = "gpu")]
     pub(crate) fn retained_raster_pages(
         self: &Arc<Self>,
         path_atlas_size: u32,
@@ -353,18 +378,22 @@ impl NativeSceneResourcePlan {
         })
     }
 }
+/// CPU raster and coverage preparation tied to one admitted resource plan.
 pub struct NativeSceneRasterPages {
     source: Arc<NativeSceneResourcePlan>,
     paths: Option<Arc<NativePathRasterPage>>,
     glyphs: Option<Arc<NativeGlyphRasterPage>>,
 }
 impl NativeSceneRasterPages {
+    /// Borrow the exact plan owning the raster source pages.
     pub fn source(&self) -> &Arc<NativeSceneResourcePlan> {
         &self.source
     }
+    /// Borrow the prepared retained path coverage page, if any.
     pub fn paths(&self) -> Option<&Arc<NativePathRasterPage>> {
         self.paths.as_ref()
     }
+    /// Borrow the prepared retained glyph coverage page, if any.
     pub fn glyphs(&self) -> Option<&Arc<NativeGlyphRasterPage>> {
         self.glyphs.as_ref()
     }

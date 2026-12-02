@@ -38,7 +38,9 @@ use reuse::NativeReplayReuse;
 /// the original CPU glyph flags select their separate explicit producers.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneRendererOptions {
+    /// Original engine flags selecting capability gates and explicit execution modes.
     pub engine_flags: u32,
+    /// Positive antialias coverage expansion in physical pixels.
     pub antialias_padding_pixels: f32,
 }
 impl Default for NativeSceneRendererOptions {
@@ -63,24 +65,43 @@ impl NativeSceneRendererOptions {
 /// captures. Source budgeting remains available on the compiled resource plan.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeSceneRenderMetrics {
+    /// Original source-family frame counters and actual submission deltas.
     pub frame: wire::FrameMetrics,
+    /// Per-family page preparation and upload work.
     pub pages: NativeScenePageMetrics,
+    /// Prepared root frame and glyph paint binding work.
     pub frames: NativeSceneFrameMetrics,
+    /// Layer target allocations and uniform work for this invocation.
     pub layers: NativeLayerResourceMetrics,
+    /// Shared layer quad and index buffer preparation work.
     pub composite: NativeLayerCompositeMetrics,
+    /// Built-in effect parameter and binding preparation work.
     pub effects: NativeEffectMetrics,
+    /// Destination-sampling blend resource work.
     pub advanced: NativeAdvancedBlendMetrics,
+    /// Mask coverage, texture, uniform and cache work.
     pub masks: NativeMaskMetrics,
+    /// Actual bytes uploaded to translated ShaderEffect uniform buffers.
     pub shader_uniform_upload_bytes: u64,
+    /// Physical work emitted by the ordered native replay.
     pub execution: NativeReplayExecutionMetrics,
+    /// Texture bytes charged to current resource preparation and captures.
     pub texture_bytes: u64,
+    /// Texture allocations charged to current resource preparation and captures.
     pub texture_allocations: u64,
+    /// Number of render passes encoded for this invocation and its captures.
     pub render_passes: u32,
+    /// Number of compute passes encoded for this invocation and its captures.
     pub compute_passes: u32,
+    /// Path coverage rasters produced by the invocation.
     pub path_rasters: u32,
+    /// Nested picture captures performed for the frame.
     pub nested_captures: u32,
+    /// Retained replay, mask and effect cache hits.
     pub cache_hits: u32,
+    /// Compute passes from live image blur programs.
     pub live_blur_passes: u64,
+    /// Work reported by the actual nested picture owners.
     pub nested_work: NativePictureWorkMetrics,
 }
 
@@ -93,6 +114,7 @@ pub struct NativeSceneRenderer {
     hit_tests: RetainedHitQueries,
 }
 impl NativeSceneRenderer {
+    /// Create a scene renderer for this device, queue and original attachment format.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -154,12 +176,15 @@ impl NativeSceneRenderer {
             hit_tests: RetainedHitQueries::default(),
         })
     }
+    /// Borrow the actual owning WebGPU device.
     pub fn device(&self) -> &wgpu::Device {
         &self.core.device
     }
+    /// Return the attachment format admitted at renderer creation.
     pub fn target_format(&self) -> NativeTargetFormat {
         self.core.format
     }
+    /// Return the original engine capability and antialias settings.
     pub fn options(&self) -> NativeSceneRendererOptions {
         self.core.options
     }
@@ -176,6 +201,7 @@ impl NativeSceneRenderer {
         Ok(self.core.layer_metrics.last())
     }
 
+    /// Return the last observed queue submission receipt, if the renderer submitted work.
     pub fn last_submission(
         &self,
     ) -> Result<Option<NativeSubmissionReceipt>, NativeSceneRecoveryError> {
@@ -196,9 +222,11 @@ impl NativeSceneRenderer {
             .submissions
             .poll(&self.core.device, receipt, wait)?)
     }
+    /// Borrow the shared residency budget held by actual scene and nested captures.
     pub fn residency(&self) -> &Arc<NativeResidencyBudget> {
         &self.core.residency
     }
+    /// Count retained image and mask picture entries on this renderer.
     pub fn cached_picture_count(&self) -> usize {
         self.pictures.cached_image_count() + self.pictures.cached_mask_count()
     }

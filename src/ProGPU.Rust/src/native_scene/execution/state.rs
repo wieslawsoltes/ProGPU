@@ -1,5 +1,6 @@
 //! Original save/layer state cursor and independent guideline selection.
 use super::*;
+/// Compute the original WPF guideline offset in physical pixel coordinates.
 pub fn wpf_guideline_offset(value: f32) -> f32 {
     if !(value.abs() < 8388608.0) {
         return 0.0;
@@ -37,6 +38,7 @@ pub fn nearest_guideline_index(count: u32, coordinate: f32, read: impl Fn(u32) -
         lower
     }
 }
+/// Resolve a uniform snapped translation from the original per-axis guidelines.
 pub fn uniform_guideline_translation(payload: &[u8], dpi: [f32; 2]) -> Option<wire::Point> {
     if payload.len() < wire::GuidelineSet::WIRE_SIZE
         || dpi.into_iter().any(|v| !v.is_finite() || v <= 0.0)
@@ -84,6 +86,7 @@ pub fn uniform_guideline_translation(payload: &[u8], dpi: [f32; 2]) -> Option<wi
     };
     (result.x.is_finite() && result.y.is_finite()).then_some(result)
 }
+/// Source state, save stack and guideline resolver for ordered native replay.
 pub struct NativeStateCursor {
     scene: Arc<NativeScene>,
     dpi: [f32; 2],
@@ -92,6 +95,7 @@ pub struct NativeStateCursor {
     current: wire::State,
 }
 impl NativeStateCursor {
+    /// Start at the original identity state with the selected source DPI.
     pub fn new(scene: Arc<NativeScene>, dpi: [f32; 2]) -> Self {
         Self {
             scene,
@@ -101,6 +105,7 @@ impl NativeStateCursor {
             current: identity_state(),
         }
     }
+    /// Apply one source command's save, restore or state selection.
     pub fn advance(&mut self, command: wire::Command) -> Result<wire::State, Error> {
         if matches!(command.kind, SCENE_COMMAND_SAVE | SCENE_COMMAND_PUSH_LAYER) {
             if self.depth == self.stack.len() {
@@ -133,9 +138,11 @@ impl NativeStateCursor {
             Ok(self.current)
         }
     }
+    /// Read a source state and resolve its uniform guideline translation.
     pub fn resolve_state(&self, index: u32) -> Result<wire::State, Error> {
         self.resolve_guidelines(self.read_composite_state(index)?)
     }
+    /// Read the raw state record used by a layer composite.
     pub fn read_composite_state(&self, index: u32) -> Result<wire::State, Error> {
         let resource = self
             .scene
@@ -177,9 +184,11 @@ impl NativeStateCursor {
             .guidelines(state)?
             .map_or(0, |(header, _)| header.flags))
     }
+    /// Test whether the state selects source per-point guideline deformation.
     pub fn has_per_point_guidelines(&self, state: &wire::State) -> Result<bool, Error> {
         Ok(self.guideline_flags(state)? & SCENE_GUIDELINE_PER_POINT != 0)
     }
+    /// Snap a composite point under the original uniform guideline policy.
     pub fn snap_composite_point(
         &self,
         state: &wire::State,
@@ -190,6 +199,7 @@ impl NativeStateCursor {
         }
         self.snap_point(state, point)
     }
+    /// Snap a draw point when the state selects per-point guideline deformation.
     pub fn snap_draw_point(
         &self,
         state: &wire::State,

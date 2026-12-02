@@ -272,7 +272,7 @@ impl MilShaderSourceOpacity {
         mask: Option<u32>,
         bounds: Option<wire::ImageRect>,
     ) -> Option<wire::Layer> {
-        use crate::native_scene::wire::{WireRecord, constants::*};
+        use crate::native_scene::wire::constants::*;
         if !self.isolated && mask.is_none() {
             return None;
         }

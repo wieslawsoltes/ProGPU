@@ -6,10 +6,18 @@ use super::{MilStatus, Result};
 
 macro_rules! mil_commands {
     ($($name:ident = $id:literal => $size:literal),+ $(,)?) => {
+        /// Original MIL opcodes, including recognized packets outside renderer admission.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[repr(u32)]
-        pub enum MilCommand { $($name = $id,)+ }
+        pub enum MilCommand {
+            $(
+                #[doc = concat!("Original MIL opcode ", stringify!($id),
+                    " with a ", stringify!($size), "-byte fixed packet prefix.")]
+                $name = $id,
+            )+
+        }
         impl MilCommand {
+            /// Decode a numeric opcode from the original protocol inventory.
             pub fn from_raw(value: u32) -> Option<Self> {
                 match value { $($id => Some(Self::$name),)+ _ => None }
             }
@@ -169,8 +177,11 @@ mil_commands! {
 /// source payload, and the offset identifies the outer item-length word.
 #[derive(Clone, Copy, Debug)]
 pub struct MilCommandView<'a> {
+    /// Opcode decoded from the packet's original command word.
     pub kind: MilCommand,
+    /// Packet bytes beginning with the opcode and excluding the outer length word.
     pub packet: &'a [u8],
+    /// Byte offset of the packet's outer length word in the original batch.
     pub offset: u32,
 }
 impl<'a> MilCommandView<'a> {
@@ -219,12 +230,15 @@ pub struct MilBatchReader<'a> {
     offset: u32,
 }
 impl<'a> MilBatchReader<'a> {
+    /// Start reading the supplied batch from byte zero.
     pub const fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, offset: 0 }
     }
+    /// Byte offset of the next packet's outer length word.
     pub const fn offset(&self) -> u32 {
         self.offset
     }
+    /// Read one framed command or return `None` at the exact end of the batch.
     pub fn next_command(&mut self) -> Result<Option<MilCommandView<'a>>> {
         let remaining = self
             .bytes

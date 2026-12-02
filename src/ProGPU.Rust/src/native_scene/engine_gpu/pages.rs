@@ -4,10 +4,14 @@ use crate::native_scene::engine_resources::{
 };
 use wgpu::util::DeviceExt;
 
+/// Geometry upload and storage work for the native vector page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeVectorGpuMetrics {
+    /// Number of original vertex bytes uploaded.
     pub vertex_upload_bytes: u64,
+    /// Number of original index bytes uploaded.
     pub index_upload_bytes: u64,
+    /// Allocated bytes for the page's actual buffers and sentinel.
     pub allocated_bytes: u64,
 }
 /// Actual packed original vector geometry; indices remain page-global, so replay
@@ -35,6 +39,7 @@ impl NativeVectorRenderPage {
             metrics: Default::default(),
         }
     }
+    /// Check packed native vector buffer sizes against the actual device limit.
     pub fn preflight(
         device: &wgpu::Device,
         source: &NativeVectorPage,
@@ -55,21 +60,27 @@ impl NativeVectorRenderPage {
             allocated_bytes: v.max(4) + i.max(4) + 4,
         })
     }
+    /// Borrow the device owning this packed vector page.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow the original CPU vertex, index and draw inventory.
     pub fn page(&self) -> &Arc<NativeVectorPage> {
         &self.source
     }
+    /// Return the actual upload and allocation work for this page.
     pub fn metrics(&self) -> NativeVectorGpuMetrics {
         self.metrics
     }
+    /// Report the upload work of replaying the already prepared page.
     pub fn replay_metrics(&self) -> NativeVectorGpuMetrics {
         NativeVectorGpuMetrics::default()
     }
+    /// Borrow the sentinel texture bound by non-textured vector draws.
     pub fn sentinel_texture(&self) -> &wgpu::Texture {
         &self.sentinel
     }
+    /// Upload original vector vertices and indices and bind the actual sentinel.
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         source: Arc<NativeVectorPage>,
@@ -173,9 +184,11 @@ impl NativePathRenderPage {
             atlas: self.atlas.clone(),
         }
     }
+    /// Borrow the actual coverage atlas owner used by the native path page.
     pub fn page(&self) -> &Arc<PreparedNativePathPage> {
         &self.source
     }
+    /// Bind prepared path coverage to the original native render pipelines.
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         source: Arc<PreparedNativePathPage>,
@@ -217,6 +230,7 @@ pub(super) fn atlas_binding(
     layout::bind(device, layout, &entries)
 }
 
+/// Render bindings for the original grayscale and color glyph atlases.
 pub struct NativeGlyphRenderPage {
     pub(super) source: Arc<PreparedNativeGlyphPage>,
     pub(super) atlas: wgpu::BindGroup,
@@ -236,12 +250,15 @@ impl NativeGlyphRenderPage {
             paints,
         }
     }
+    /// Borrow the actual prepared glyph atlas and source coverage owner.
     pub fn page(&self) -> &Arc<PreparedNativeGlyphPage> {
         &self.source
     }
+    /// Borrow the per-draw glyph paint binding owners, if any.
     pub fn paint_bindings(&self) -> Option<&Arc<NativeGlyphPaintBindings>> {
         self.paints.as_ref()
     }
+    /// Bind already prepared glyph atlases to the native render pipeline layouts.
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         source: Arc<PreparedNativeGlyphPage>,
@@ -310,12 +327,15 @@ impl NativeGlyphFrameBindings {
             paint: self.paint.clone(),
         })
     }
+    /// Borrow the glyph page selected by this target-local frame.
     pub fn page(&self) -> &Arc<NativeGlyphRenderPage> {
         &self.page
     }
+    /// Borrow the actual target frame used for original glyph placement.
     pub fn frame(&self) -> &Arc<NativeFrameBindings> {
         &self.frame
     }
+    /// Prepare glyph paint bindings for the exact target and glyph generation.
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         page: Arc<NativeGlyphRenderPage>,

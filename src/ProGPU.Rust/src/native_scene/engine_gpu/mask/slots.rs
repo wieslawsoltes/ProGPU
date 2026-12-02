@@ -114,7 +114,7 @@ impl MaskUniformSlots {
             returned: self.returned.clone(),
         })
     }
-    pub async fn prepare(
+    pub(super) async fn prepare(
         &mut self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,

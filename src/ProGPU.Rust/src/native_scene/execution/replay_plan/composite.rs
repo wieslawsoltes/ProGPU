@@ -3,26 +3,44 @@ use crate::native_scene::engine_resources::advanced_blend::{
     NativeAdvancedBlendMode, NativeAdvancedBlendSampling, NativeAxisClipBounds,
 };
 mod quad;
+/// Parameters for destination-sampling blend and final copy at one layer pop.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeReplayAdvanced {
+    /// First vertex of the advanced blend resolve quad.
     pub first_resolve_vertex: u32,
+    /// First vertex of the copy-back quad.
     pub first_copy_vertex: u32,
+    /// Original aligned offset of the blend sampling uniforms in bytes.
     pub uniform_offset: u32,
+    /// Physical pixel size of the actual receiving target.
     pub target_size: [u32; 2],
+    /// Original source and destination sampling coordinates and blend policy.
     pub sampling: NativeAdvancedBlendSampling,
 }
+/// Target-local layer geometry, source coverage and composition policy.
 #[derive(Clone)]
 pub struct NativeReplayComposite {
+    /// First vertex of the original layer composite quad.
     pub first_vertex: u32,
+    /// Admitted composite scissor in the receiving attachment's coordinates.
     pub scissor: NativeScissor,
+    /// Whether the composite touches pixels in the actual target.
     pub drawable: bool,
+    /// Original native group blend selection.
     pub blend_mode: u32,
+    /// Whether the layer source uses nearest rather than linear sampling.
     pub nearest: bool,
+    /// Whether the source selects linear-byte opacity arithmetic.
     pub linear_byte_opacity: bool,
+    /// Whether this source axis clip initializes from the actual background.
     pub replaces_axis_clip_background: bool,
+    /// Whether the composite uses the original explicit axis-clip coverage policy.
     pub axis_clip_composite: bool,
+    /// Original mask evaluated in this actual receiving target, if selected.
     pub mask: Option<Arc<NativeMaskRequest>>,
+    /// Additional destination-sampling state for an advanced blend, if selected.
     pub advanced: Option<NativeReplayAdvanced>,
+    /// Original explicit state for transformed layer or cache composition.
     pub composite_state: Option<wire::State>,
 }
 #[allow(clippy::too_many_arguments)]

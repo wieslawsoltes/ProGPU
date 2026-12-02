@@ -4,13 +4,21 @@ use super::*;
 /// retained image, path and glyph pages compatible with the common pipelines.
 #[derive(Clone, Debug)]
 pub struct NativeRenderLayouts {
+    /// Original standalone frame uniform layout.
     pub frame: wgpu::BindGroupLayout,
+    /// Frame and native vector brush/gradient layout.
     pub vector: wgpu::BindGroupLayout,
+    /// Frame and positioned text style layout.
     pub text: wgpu::BindGroupLayout,
+    /// Grayscale and color glyph atlas sampler layout.
     pub text_atlas: wgpu::BindGroupLayout,
+    /// Sampled mask with an additional original analytic chain layout.
     pub mask_chain: wgpu::BindGroupLayout,
+    /// Layout for original per-draw glyph paint parameters.
     pub glyph_paint: wgpu::BindGroupLayout,
+    /// Empty group for explicit unused binding slots.
     pub empty: wgpu::BindGroupLayout,
+    /// Original image, mask and color-matrix layouts.
     pub image: NativeImageLayouts,
 }
 impl NativeRenderLayouts {

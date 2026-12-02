@@ -57,12 +57,15 @@ pub struct NativeCommandFrame {
     pub(crate) ignores_alpha: bool,
 }
 impl NativeCommandFrame {
+    /// Retain the immutable source generation backing this command.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Zero-based command index in the original native stream.
     pub fn command_index(&self) -> u32 {
         self.command_index
     }
+    /// Resolved source state before rebasing to the selected attachment.
     pub fn source_state(&self) -> wire::State {
         self.source_state
     }
@@ -70,21 +73,27 @@ impl NativeCommandFrame {
     pub fn source_state_dpi(&self) -> [f32; 2] {
         self.source_state_dpi
     }
+    /// Resolved state with its transform localized to the selected attachment.
     pub fn state(&self) -> wire::State {
         self.state
     }
+    /// Physical target bounds in the parent frame.
     pub fn target(&self) -> NativeScissor {
         self.target
     }
+    /// Presentation selected by the current target scope.
     pub fn presentation(&self) -> wire::Presentation {
         self.presentation
     }
+    /// Scalar raster scale used by the target-local draw coordinates.
     pub fn dpi_scale(&self) -> f32 {
         self.dpi_scale
     }
+    /// Whether the actual selected target ignores stored alpha.
     pub fn ignores_alpha(&self) -> bool {
         self.ignores_alpha
     }
+    /// Borrow the original command and payload from the admitted scene.
     pub fn command(&self) -> super::CommandView<'_> {
         self.scene
             .envelope()
@@ -103,6 +112,7 @@ pub struct NativeExecutionCursor {
     target: NativeLayerTargetCursor,
 }
 impl NativeExecutionCursor {
+    /// Start ordered source traversal for an admitted frame presentation.
     pub fn new(scene: Arc<NativeScene>, frame: NativeSceneFrame) -> Result<Self, Error> {
         let presentation = frame.resolve_presentation().ok_or(Error::InvalidInput)?;
         Ok(Self {
@@ -121,6 +131,7 @@ impl NativeExecutionCursor {
             index: 0,
         })
     }
+    /// Advance target and state stacks together and retain the next command's frame.
     pub fn next_command(&mut self) -> Result<Option<NativeCommandFrame>, Error> {
         if self.index == self.scene.envelope().header().command_count {
             return Ok(None);
@@ -149,13 +160,16 @@ impl NativeExecutionCursor {
             ignores_alpha: self.target.current_ignores_alpha(),
         }))
     }
+    /// Inspect the current source-state and guideline cursor.
     pub fn state_cursor(&self) -> &NativeStateCursor {
         &self.state
     }
+    /// Inspect the current layer target and presentation cursor.
     pub fn target_cursor(&self) -> &NativeLayerTargetCursor {
         &self.target
     }
 }
+/// Construct the original root state with unit opacity and identity transform.
 pub fn identity_state() -> wire::State {
     wire::State {
         struct_size: wire::State::WIRE_SIZE as u32,
@@ -164,6 +178,7 @@ pub fn identity_state() -> wire::State {
         ..Default::default()
     }
 }
+/// Construct the original identity two-dimensional affine transform.
 pub fn identity_transform() -> wire::Affine2d {
     wire::Affine2d {
         m11: 1.0,
@@ -171,6 +186,7 @@ pub fn identity_transform() -> wire::Affine2d {
         ..Default::default()
     }
 }
+/// Construct the default source-over layer with no resource attachments.
 pub fn default_layer() -> wire::Layer {
     wire::Layer {
         struct_size: wire::Layer::WIRE_SIZE as u32,
@@ -181,6 +197,7 @@ pub fn default_layer() -> wire::Layer {
         ..Default::default()
     }
 }
+/// Determine whether the original layer policy requires separate target storage.
 pub fn layer_requires_materialization(layer: &wire::Layer) -> bool {
     layer.flags
         & (SCENE_LAYER_BACKDROP

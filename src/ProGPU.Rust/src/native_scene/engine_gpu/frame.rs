@@ -7,13 +7,21 @@ use wgpu::util::DeviceExt;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeGpuUniforms {
+    /// Original column-major projection matrix.
     pub projection: [f32; 16],
+    /// Original column-major model-view-projection data.
     pub model_view_projection: [f32; 16],
+    /// Original column-major view matrix.
     pub view: [f32; 16],
+    /// Logical dimensions of the actual target.
     pub canvas_size: [f32; 2],
+    /// Scalar physical pixels per target-local logical unit.
     pub dpi_scale: f32,
+    /// Original coverage certificate or independently selected operation tag.
     pub pad0: f32,
+    /// Logical origin for cropped source rendering.
     pub render_origin: [f32; 2],
+    /// Original two-word auxiliary frame data, initialized from the physical size.
     pub pad1: [f32; 2],
 }
 const _: () = {
@@ -26,6 +34,7 @@ fn identity() -> [f32; 16] {
     ]
 }
 impl NativeGpuUniforms {
+    /// Build the original full-attachment raster uniforms from size and positive DPI.
     pub fn new(size: [u32; 2], dpi_scale: f32) -> Result<Self, Error> {
         if size.contains(&0) || !dpi_scale.is_finite() || dpi_scale <= 0.0 {
             return Err(Error::InvalidInput);
@@ -99,6 +108,7 @@ impl NativeGpuUniforms {
         self.pad0 = -1.0;
         true
     }
+    /// Write the exact little-endian 224-byte original uniform record.
     pub fn to_bytes(self) -> [u8; 224] {
         let mut bytes = [0; 224];
         let tail = [
@@ -128,23 +138,31 @@ impl NativeGpuUniforms {
 pub struct NativeFrameBindings {
     uniforms: NativeGpuUniforms,
     material: Arc<PreparedNativeMaterials>,
+    /// Actual immutable buffer storing this frame's uniform words.
     pub buffer: wgpu::Buffer,
+    /// Plain frame group for consumers without an embedded material inventory.
     pub frame: wgpu::BindGroup,
+    /// Frame group with the retained vector brush and gradient buffers.
     pub vector: wgpu::BindGroup,
+    /// Frame group with the retained positioned text style buffer.
     pub text: wgpu::BindGroup,
     upload_bytes: u64,
     binding_allocations: u32,
 }
 impl NativeFrameBindings {
+    /// Return the exact frame metadata consumed by these bindings.
     pub fn uniforms(&self) -> NativeGpuUniforms {
         self.uniforms
     }
+    /// Borrow the retained material generation selected by this frame.
     pub fn material(&self) -> &Arc<PreparedNativeMaterials> {
         &self.material
     }
+    /// Number of original frame uniform bytes uploaded when prepared.
     pub fn upload_bytes(&self) -> u64 {
         self.upload_bytes
     }
+    /// Number of bind groups allocated when these frame bindings were prepared.
     pub fn binding_allocations(&self) -> u32 {
         self.binding_allocations
     }
@@ -205,6 +223,7 @@ impl NativeFrameBindings {
             binding_allocations,
         })
     }
+    /// Prepare immutable target frame bindings on their actual material device.
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         material: Arc<PreparedNativeMaterials>,

@@ -26,6 +26,7 @@ impl NativeSceneCache {
             && entry.external.same_bindings(external))
         .then(|| entry.plan.clone())
     }
+    /// Retain the fully admitted CPU plan and the exact selected external bindings.
     pub fn store_resource_plan(
         &mut self,
         plan: Arc<NativeSceneResourcePlan>,

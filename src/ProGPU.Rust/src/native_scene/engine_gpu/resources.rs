@@ -14,15 +14,24 @@ use crate::native_scene::{
     execution::{NativeSceneRasterPages, NativeSceneResourcePlan, NativeTargetFormat},
 };
 
+/// Actual preparation work for the native scene's immutable family pages.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeScenePageMetrics {
+    /// Brush, gradient and text style resource work.
     pub materials: NativeMaterialGpuMetrics,
+    /// Vector vertex and index page work.
     pub vector: NativeVectorGpuMetrics,
+    /// Path coverage resource work.
     pub paths: NativeRasterResourceMetrics,
+    /// Glyph coverage and color bitmap resource work.
     pub glyphs: NativeRasterResourceMetrics,
+    /// Persistent grayscale glyph atlas reuse and growth work.
     pub glyph_atlas: NativeGlyphAtlasMetrics,
+    /// Number of actual glyph texture allocations during preparation.
     pub glyph_texture_allocations: u64,
+    /// Image sampling, retained source and live image effect work.
     pub images: NativeImageResourceMetrics,
+    /// Native 3D geometry, camera and material upload work.
     pub three_d: NativeThreeDMetrics,
 }
 /// Demand-created pipelines are reusable. Prepared generations retain actual
@@ -41,6 +50,7 @@ pub struct NativeScenePageEngine {
     sentinel: Option<(NativeImageTexture, wgpu::Sampler)>,
     families: reuse::FamilyCache,
 }
+/// Actual GPU pages and external image leases for one admitted scene.
 pub struct PreparedNativeScenePages {
     owner: Arc<()>,
     source: Arc<NativeSceneRasterPages>,
@@ -55,6 +65,7 @@ pub struct PreparedNativeScenePages {
     frame_layout: wgpu::BindGroupLayout,
 }
 impl NativeScenePageEngine {
+    /// Start native scene page ownership for this device, queue and target format.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: NativeTargetFormat) -> Self {
         Self {
             owner: Arc::new(()),
@@ -75,6 +86,7 @@ impl NativeScenePageEngine {
             families: Default::default(),
         }
     }
+    /// Borrow the actual device owning prepared draw pages.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
@@ -134,6 +146,7 @@ impl NativeScenePageEngine {
         }
         Ok(m)
     }
+    /// Prepare the selected family pages and retain their exact source dependencies.
     pub async fn prepare(
         &mut self,
         pipelines: &NativePipelineCache,
@@ -411,33 +424,43 @@ impl NativeScenePageEngine {
     }
 }
 impl PreparedNativeScenePages {
+    /// Borrow the exact admitted CPU source and coverage inventories.
     pub fn source(&self) -> &Arc<NativeSceneRasterPages> {
         &self.source
     }
+    /// Borrow the selected external view bindings retained by these pages.
     pub fn external_images(&self) -> &NativeExternalImages {
         &self.external
     }
+    /// Borrow the material buffers used by the prepared draw families.
     pub fn material(&self) -> &Arc<PreparedNativeMaterials> {
         &self.material
     }
+    /// Borrow the packed GPU vector page, when required by this scene.
     pub fn vector(&self) -> Option<&Arc<NativeVectorRenderPage>> {
         self.vector.as_ref()
     }
+    /// Borrow the GPU path coverage page and its render bindings, when required.
     pub fn paths(&self) -> Option<&Arc<NativePathRenderPage>> {
         self.paths.as_ref()
     }
+    /// Borrow the GPU glyph coverage and bitmap render bindings, when required.
     pub fn glyphs(&self) -> Option<&Arc<NativeGlyphRenderPage>> {
         self.glyphs.as_ref()
     }
+    /// Borrow the admitted image GPU page, when required.
     pub fn images(&self) -> Option<&Arc<PreparedNativeImagePage>> {
         self.images.as_ref()
     }
+    /// Borrow the admitted native line and mesh 3D GPU page, when required.
     pub fn three_d(&self) -> Option<&Arc<PreparedNativeThreeDPage>> {
         self.three_d.as_ref()
     }
+    /// Return the actual preparation work of the family pages.
     pub fn metrics(&self) -> NativeScenePageMetrics {
         self.metrics
     }
+    /// Retain all original GPU and source owners through queue completion.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

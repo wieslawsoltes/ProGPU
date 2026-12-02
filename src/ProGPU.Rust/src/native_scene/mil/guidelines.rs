@@ -7,6 +7,7 @@ const CRITICAL_TIME: u32 = 200;
 const ALLOWED_STEP: f32 = 0.05;
 const BIG_JUMP: f32 = 3.0;
 
+/// Original guideline coordinates and static or dynamic placement policy.
 #[derive(Clone, Debug)]
 pub struct MilGuidelineSet {
     axes: [Vec<f64>; 2],
@@ -14,6 +15,7 @@ pub struct MilGuidelineSet {
 }
 
 impl MilGuidelineSet {
+    /// Indicate whether the set uses the original dynamic guideline form.
     pub fn is_dynamic(&self) -> bool {
         self.dynamic
     }
@@ -91,6 +93,7 @@ impl ResourceGraph {
 }
 
 impl MilChannel {
+    /// Borrow the exact guideline set retained under the typed source handle.
     pub fn guideline_set(&self, handle: u32) -> Result<&Arc<MilGuidelineSet>> {
         self.graph.guideline_set(handle)
     }

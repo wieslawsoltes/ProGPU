@@ -24,17 +24,27 @@ mod shape_replay;
 mod tile_masks;
 mod tiles;
 
+/// Select the original VisualBrush capture scope for the scene build.
 pub const VISUAL_BRUSH: u32 = 1;
+/// Request the original retained source-geometry hit-test index.
 pub const HIT_TEST_INDEX: u32 = 2;
 
+/// Inputs for one coherent retained scene build and guideline update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MilSceneBuildRequest {
+    /// Scene-build mode. Accepts zero, `VISUAL_BRUSH` or `HIT_TEST_INDEX`.
     pub flags: u32,
+    /// Handle of the actual selected render target.
     pub target: u32,
+    /// Nonzero source identity written into the native scene header.
     pub scene_id: u64,
+    /// Nonzero source generation written into the native scene header.
     pub generation: u64,
+    /// Physical pixels per logical unit on the X and Y axes.
     pub dpi_scale: [f64; 2],
+    /// Original monotonic timestamp used by dynamic guideline evaluation.
     pub monotonic_time_nanoseconds: u64,
+    /// Nonzero request identity. Reuse requires the exact same request.
     pub request_serial: u64,
 }
 impl Default for MilSceneBuildRequest {
@@ -68,32 +78,50 @@ impl MilSceneBuildRequest {
     }
 }
 
+/// Source lowering counts for one compiled MIL scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MilSceneMetrics {
+    /// Number of visited source visuals.
     pub visual_count: u32,
+    /// Source rectangles counted during lowering.
     pub rectangle_count: u32,
+    /// Source ellipses counted during lowering.
     pub ellipse_count: u32,
+    /// Source rounded rectangles counted during lowering.
     pub rounded_rectangle_count: u32,
+    /// Source lines counted during lowering.
     pub line_count: u32,
+    /// Number of brushes published in the scene inventory.
     pub brush_count: u32,
+    /// Deepest visited visual scope.
     pub maximum_visual_depth: u32,
+    /// Size of the complete native scene stream in bytes.
     pub stream_bytes: u64,
 }
 
+/// Owned native scene generation and the target metadata selected for it.
 #[derive(Clone, Debug)]
 pub struct MilSceneBuild {
+    /// Admitted native scene and its immutable retained source packet.
     pub scene: Arc<NativeScene>,
+    /// Snapshot of the target and root selected by the build.
     pub target: MilTargetSnapshot,
+    /// Source lowering counts for the frozen generation.
     pub metrics: MilSceneMetrics,
+    /// Request serial used to produce this scene, or zero for a legacy build.
     pub request_serial: u64,
+    /// Whether the original guideline runtime requests a later cycle.
     pub needs_more_cycles: bool,
+    /// Next monotonic guideline deadline in nanoseconds.
     pub next_due_time_nanoseconds: u64,
     external_images: Arc<[MilExternalImageRequirement]>,
 }
 impl MilSceneBuild {
+    /// Borrow the complete original-format native scene stream.
     pub fn bytes(&self) -> &[u8] {
         self.scene.envelope().bytes()
     }
+    /// External sources in the binding order declared by this frozen scene.
     pub fn external_images(&self) -> &[MilExternalImageRequirement] {
         &self.external_images
     }
@@ -177,6 +205,7 @@ pub(super) struct BuildCache {
     output: MilSceneBuild,
 }
 impl MilChannel {
+    /// Compile the selected target and commit guideline state after successful lowering.
     pub fn build_scene(&mut self, request: MilSceneBuildRequest) -> Result<MilSceneBuild> {
         request.validate()?;
         if let Some(cache) = &self.build_cache {
@@ -203,6 +232,7 @@ impl MilChannel {
         Ok(output)
     }
 
+    /// Compile a legacy DPI-one scene without advancing the guideline runtime.
     pub fn build_scene_legacy(
         &self,
         target: u32,

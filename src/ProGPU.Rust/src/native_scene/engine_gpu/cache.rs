@@ -30,9 +30,13 @@ pub use update::{
 /// outer cache entries retire their own references at these boundaries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeCacheInvalidation {
+    /// Whether original render bundle lookup must retire its cached entry.
     pub render_bundles: bool,
+    /// Whether original glyph paint lookup must retire its cached entry.
     pub glyph_paints: bool,
+    /// Whether image resource lookup must retire its cached entry.
     pub images: bool,
+    /// Whether native 3D resource lookup must retire its cached entry.
     pub three_d: bool,
 }
 /// One actual device/resource scope. CPU snapshots may still change after loss,
@@ -48,6 +52,7 @@ pub struct NativeSceneCache {
     prepared: Option<prepared::Entry>,
 }
 impl NativeSceneCache {
+    /// Start a cache bound to the exact device, external images and resource scope.
     pub fn new(
         device: &wgpu::Device,
         resource_scope: u64,
@@ -67,18 +72,23 @@ impl NativeSceneCache {
             prepared: None,
         })
     }
+    /// Borrow the device that owns this cache's GPU allocations.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the selected external-resource scope identity.
     pub fn resource_scope(&self) -> u64 {
         self.resource_scope
     }
+    /// Borrow the current admitted immutable CPU scene, if installed.
     pub fn snapshot(&self) -> Option<&Arc<NativeSceneSnapshot>> {
         self.snapshot.as_ref()
     }
+    /// Borrow the ordered external image binding table.
     pub fn external_images(&self) -> &NativeExternalImages {
         &self.external
     }
+    /// Report whether the original device owner has been marked lost.
     pub fn is_device_lost(&self) -> bool {
         self.lost
     }

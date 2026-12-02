@@ -1,4 +1,5 @@
 use super::*;
+/// Immutable source packet and independent content identities retained by the cache.
 #[derive(Clone, Debug)]
 pub struct NativeSceneSnapshot {
     scene: Arc<NativeScene>,
@@ -7,15 +8,19 @@ pub struct NativeSceneSnapshot {
     scope: u64,
 }
 impl NativeSceneSnapshot {
+    /// Borrow the admitted native scene from this snapshot.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the original complete scene packet content hash.
     pub fn raw_hash(&self) -> u64 {
         self.raw_hash
     }
+    /// Return the independent original resource family hashes.
     pub fn content_hashes(&self) -> NativeSceneContentHashes {
         self.hashes
     }
+    /// Return the scope selected for external resource resolution.
     pub fn resource_scope(&self) -> u64 {
         self.scope
     }
@@ -24,16 +29,22 @@ impl NativeSceneSnapshot {
 #[error(
     "native scene update status {status}, validation {validation_error} at byte {error_offset}"
 )]
+/// Original native scene update diagnostic with admission metrics.
 pub struct NativeSceneUpdateError {
+    /// Original native status code.
     pub status: u32,
+    /// Source validation category reported by the original scene loader.
     pub validation_error: u32,
+    /// Byte offset of the source validation or generation failure.
     pub error_offset: u32,
     metrics: wire::Metrics,
 }
 impl NativeSceneUpdateError {
+    /// Return the original admitted metrics available at the time of failure.
     pub fn metrics(&self) -> wire::Metrics {
         self.metrics
     }
+    /// Publish these error diagnostics into a size-admitted metrics record.
     pub fn write_metrics(&self, destination: &mut wire::Metrics) {
         publish(destination, self.metrics);
     }
@@ -69,15 +80,19 @@ pub struct NativeSceneUpdateCandidate {
     metrics: wire::Metrics,
 }
 impl NativeSceneUpdateCandidate {
+    /// Borrow the admitted CPU snapshot selected by this candidate.
     pub fn snapshot(&self) -> &Arc<NativeSceneSnapshot> {
         &self.snapshot
     }
+    /// Report whether exact source bytes reused the current immutable owner.
     pub fn snapshot_reused(&self) -> bool {
         self.reused
     }
+    /// Return source validation metrics for the candidate.
     pub fn metrics(&self) -> wire::Metrics {
         self.metrics
     }
+    /// Publish the candidate's source metrics into a size-admitted wire record.
     pub fn write_metrics(&self, destination: &mut wire::Metrics) {
         publish(destination, self.metrics);
     }
@@ -90,9 +105,11 @@ pub struct NativeExternalUpdateCandidate {
     identical: bool,
 }
 impl NativeExternalUpdateCandidate {
+    /// Borrow the exact external views retained by the candidate.
     pub fn external_images(&self) -> &NativeExternalImages {
         &self.external
     }
+    /// Report whether candidate views and source descriptors match the live table.
     pub fn identical(&self) -> bool {
         self.identical
     }
@@ -158,6 +175,7 @@ impl NativeSceneCache {
             metrics,
         }
     }
+    /// Commit a scene candidate from this cache's current owner epoch.
     pub fn commit_scene(
         &mut self,
         candidate: NativeSceneUpdateCandidate,
@@ -176,6 +194,7 @@ impl NativeSceneCache {
             ..Default::default()
         })
     }
+    /// Validate an ordered external binding candidate for this device and epoch.
     pub fn prepare_external(
         &self,
         external: NativeExternalImages,
@@ -193,6 +212,7 @@ impl NativeSceneCache {
             identical,
         })
     }
+    /// Commit a valid current external candidate and return original invalidation categories.
     pub fn commit_external(
         &mut self,
         candidate: NativeExternalUpdateCandidate,

@@ -18,6 +18,7 @@ struct Attachment {
 #[derive(Clone, Debug)]
 pub struct NativeRenderAttachment(Arc<Attachment>);
 impl NativeRenderAttachment {
+    /// Wrap the exact texture and view for the selected renderer device.
     pub fn from_texture(
         device: &wgpu::Device,
         texture: &wgpu::Texture,
@@ -53,6 +54,7 @@ impl NativeRenderAttachment {
             _producer: producer,
         })))
     }
+    /// Bind an actual existing allocated layer texture as a render attachment.
     pub fn from_layer(layer: &NativeLayerTexture) -> Result<Self, Error> {
         admit(layer.texture())?;
         Ok(Self(Arc::new(Attachment {
@@ -63,18 +65,23 @@ impl NativeRenderAttachment {
             _producer: Some(Arc::new(layer.clone())),
         })))
     }
+    /// Borrow the actual device owning this attachment.
     pub fn device(&self) -> &wgpu::Device {
         &self.0.device
     }
+    /// Borrow the exact render texture retained by this attachment.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.0.texture
     }
+    /// Borrow the exact view selected for rendering.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.0.view
     }
+    /// Width and height of the actual attachment in pixels.
     pub fn size(&self) -> [u32; 2] {
         [self.0.texture.width(), self.0.texture.height()]
     }
+    /// Return the native format of this actual WebGPU attachment.
     pub fn format(&self) -> NativeTargetFormat {
         match self.0.texture.format() {
             wgpu::TextureFormat::Rgba8Unorm => NativeTargetFormat::Rgba8Unorm,
@@ -85,6 +92,7 @@ impl NativeRenderAttachment {
             _ => unreachable!("admitted native target format"),
         }
     }
+    /// Retain this attachment until the queue finishes its submitted commands.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

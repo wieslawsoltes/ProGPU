@@ -1,10 +1,7 @@
 //! Native scene glyph resources and original MIL preprocessing/placement.
 use super::{super::compile::Affine, *};
 use crate::{
-    native_scene::{
-        NO_INDEX, NativeSceneSaveOptions,
-        wire::{WireRecord, constants::*},
-    },
+    native_scene::{NO_INDEX, NativeSceneSaveOptions, wire::constants::*},
     path::Segment,
 };
 

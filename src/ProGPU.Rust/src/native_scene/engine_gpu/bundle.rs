@@ -203,24 +203,30 @@ impl PreparedNativeReplayBundle {
         }))
     }
 
+    /// Borrow the exact original clip span used to build these GPU commands.
     pub fn source(&self) -> &NativeReplayBundle {
         match &self.source.operations()[self.operation_index] {
             NativeReplayOperation::Bundle(span) => span,
             _ => unreachable!("prepared bundle operation"),
         }
     }
+    /// Borrow the retained draw-family resource pages consumed by the span.
     pub fn pages(&self) -> &Arc<PreparedNativeScenePages> {
         &self.pages
     }
+    /// Borrow the actual frame and materials binding used by the span.
     pub fn frame(&self) -> &Arc<NativeFrameBindings> {
         &self.frame
     }
+    /// Borrow the glyph paint frame if selected by an ordinary glyph draw.
     pub fn glyph_frame(&self) -> Option<&Arc<NativeGlyphFrameBindings>> {
         self.glyph_frame.as_ref()
     }
+    /// Borrow the exact mask owner, when the span is masked.
     pub fn mask(&self) -> Option<&Arc<PreparedNativeMask>> {
         self.mask.as_ref()
     }
+    /// Count merged original draw ranges in the span.
     pub fn command_ranges(&self) -> usize {
         self.source().draws.len()
     }
@@ -232,6 +238,7 @@ impl PreparedNativeReplayBundle {
             PreparedSpan::ThreeD { encoded_draws, .. } => *encoded_draws,
         }
     }
+    /// Report whether this span executes a retained WebGPU render bundle.
     pub fn uses_render_bundle(&self) -> bool {
         !matches!(&self.prepared, PreparedSpan::TwoD { kept: None, .. })
     }
@@ -265,6 +272,7 @@ impl PreparedNativeReplayBundle {
         *state = SpanReplayState::default();
         Ok(())
     }
+    /// Retain the recorded commands and referenced resource pages through submission.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

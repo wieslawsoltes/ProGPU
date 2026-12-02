@@ -1,5 +1,6 @@
 //! Actual materialized target history, including independent raw-cache domains.
 use super::*;
+/// Ordered physical layer target, presentation and storage-alpha traversal.
 pub struct NativeLayerTargetCursor {
     scene: Arc<NativeScene>,
     size: [u32; 2],
@@ -13,6 +14,7 @@ pub struct NativeLayerTargetCursor {
     materialized_depth: usize,
 }
 impl NativeLayerTargetCursor {
+    /// Start target traversal at the actual root attachment and presentation.
     pub fn new(scene: Arc<NativeScene>, size: [u32; 2], presentation: wire::Presentation) -> Self {
         Self {
             scene,
@@ -27,9 +29,11 @@ impl NativeLayerTargetCursor {
             materialized_depth: 0,
         }
     }
+    /// Start target traversal with the original scalar-DPI root presentation.
     pub fn scalar(scene: Arc<NativeScene>, size: [u32; 2], dpi: f32) -> Self {
         Self::new(scene, size, scalar_presentation(size, dpi))
     }
+    /// Return the physical extent selected by the active layer scope.
     pub fn current(&self) -> NativeScissor {
         if self.materialized_depth == 0 {
             self.frame
@@ -37,6 +41,7 @@ impl NativeLayerTargetCursor {
             self.extents[self.materialized_depth - 1]
         }
     }
+    /// Return the presentation selected by the active layer scope.
     pub fn current_presentation(&self) -> wire::Presentation {
         if self.materialized_depth == 0 {
             self.presentation
@@ -44,9 +49,11 @@ impl NativeLayerTargetCursor {
             self.presentations[self.materialized_depth - 1]
         }
     }
+    /// Report whether the current actual target ignores stored alpha.
     pub fn current_ignores_alpha(&self) -> bool {
         self.materialized_depth != 0 && self.ignores_alpha[self.materialized_depth - 1]
     }
+    /// Advance one command and return the resulting physical target extent.
     pub fn advance(&mut self, command: wire::Command) -> Result<NativeScissor, Error> {
         if command.kind == SCENE_COMMAND_PUSH_LAYER {
             let layer = read_layer(&self.scene, command)?;
@@ -130,6 +137,7 @@ impl NativeLayerTargetCursor {
         Ok(self.current())
     }
 }
+/// Read the original layer descriptor referenced by a layer command.
 pub fn read_layer(scene: &NativeScene, command: wire::Command) -> Result<wire::Layer, Error> {
     if command.payload_size == 0 {
         return Ok(default_layer());
