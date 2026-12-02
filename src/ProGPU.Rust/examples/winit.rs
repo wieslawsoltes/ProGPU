@@ -118,6 +118,7 @@ struct WindowRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    configured_frame: Option<Frame>,
     renderer: Renderer,
     scene: Option<prepared_frame::PreparedFrame>,
     visual_root: Option<progpu::composition::visual::Visual>,
@@ -195,6 +196,7 @@ impl WindowRenderer {
             device,
             queue,
             config,
+            configured_frame: None,
             renderer,
             scene: None,
             visual_root: None,
@@ -210,18 +212,16 @@ impl WindowRenderer {
             mesh3d_input: (composite_gallery == CompositeGallery::Mesh3D).then(Default::default),
             image_effect_frame: 0,
         };
-        state.resize()?;
         state.window.set_visible(true);
-        state.window.request_redraw();
+        state.resize()?;
         Ok(state)
     }
 
     fn resize(&mut self) -> Result<()> {
-        self.renderer
-            .begin_image_effect_frame(self.image_effect_frame)?;
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             self.scene = None;
+            self.configured_frame = None;
             return Ok(());
         }
         let dpi = self.window.scale_factor() as f32;
@@ -230,6 +230,11 @@ impl WindowRenderer {
             height: size.height,
             dpi_scale: dpi,
         };
+        if self.configured_frame == Some(frame) {
+            return Ok(());
+        }
+        self.renderer
+            .begin_image_effect_frame(self.image_effect_frame)?;
         if self.composite_gallery == CompositeGallery::NativeMil {
             self.window.set_title("ProGPU Rust · native MIL rendering");
             let size_pixels = [size.width, size.height];
@@ -262,12 +267,9 @@ impl WindowRenderer {
                 hit.summary.id,
                 native_mil_sample::PATH_OWNER,
             );
-            self.config.width = size.width;
-            self.config.height = size.height;
-            self.surface.configure(&self.device, &self.config);
             self.scene = Some(prepared.into());
             self.mil_gallery = Some(gallery);
-            self.window.request_redraw();
+            self.configure_frame(frame);
             return Ok(());
         }
         self.mil_gallery = None;
@@ -291,13 +293,10 @@ impl WindowRenderer {
                 gallery.has_font(),
                 gallery.cold_metrics()
             );
-            self.config.width = size.width;
-            self.config.height = size.height;
-            self.surface.configure(&self.device, &self.config);
             self.scene = Some(prepared.into());
             self.native_gallery = None;
             self.direct_gallery = Some(gallery);
-            self.window.request_redraw();
+            self.configure_frame(frame);
             return Ok(());
         }
         self.direct_gallery = None;
@@ -321,12 +320,9 @@ impl WindowRenderer {
                 gallery.cold_metrics()
             );
             eprintln!("native scene panel hit {:?}", hit.summary);
-            self.config.width = size.width;
-            self.config.height = size.height;
-            self.surface.configure(&self.device, &self.config);
             self.scene = Some(prepared.into());
             self.native_gallery = Some(gallery);
-            self.window.request_redraw();
+            self.configure_frame(frame);
             return Ok(());
         }
         self.native_gallery = None;
@@ -345,11 +341,8 @@ impl WindowRenderer {
                 scene.visual_metrics(),
                 scene.replay_metrics()
             );
-            self.config.width = size.width;
-            self.config.height = size.height;
-            self.surface.configure(&self.device, &self.config);
             self.scene = Some(scene);
-            self.window.request_redraw();
+            self.configure_frame(frame);
             return Ok(());
         }
         let mut source = if self.composite_gallery == CompositeGallery::AxisClips {
@@ -495,29 +488,61 @@ impl WindowRenderer {
             scene.mask_composition_metrics(),
             scene.replay_metrics()
         );
-        self.config.width = size.width;
-        self.config.height = size.height;
-        self.surface.configure(&self.device, &self.config);
         self.scene = Some(scene.into());
+        self.configure_frame(frame);
+        Ok(())
+    }
+
+    fn configure_frame(&mut self, frame: Frame) {
+        self.config.width = frame.width;
+        self.config.height = frame.height;
+        self.surface.configure(&self.device, &self.config);
+        self.configured_frame = Some(frame);
         self.window.request_redraw();
+    }
+
+    fn refresh_surface(&mut self) -> Result<()> {
+        let previous = self.configured_frame;
+        self.resize()?;
+        if let Some(frame) = previous.filter(|_| previous == self.configured_frame) {
+            self.configure_frame(frame);
+        }
         Ok(())
     }
 
     fn draw(&mut self) -> Result<bool> {
+        let Some(frame) = self.configured_frame else {
+            return Ok(false);
+        };
+        let (texture, suboptimal) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
+            wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                self.window.request_redraw();
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.refresh_surface()?;
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface = self.instance.create_surface(self.window.clone())?;
+                self.refresh_surface()?;
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                return Err("surface acquisition validation error".into());
+            }
+        };
         self.renderer
             .begin_image_effect_frame(self.image_effect_frame)?;
-        if self.scene.is_some()
-            && let Some(source) = self
-                .mesh3d_input
-                .as_mut()
-                .and_then(mesh3d_input::MeshInput::take_redraw)
+        if let Some(source) = self
+            .mesh3d_input
+            .as_mut()
+            .and_then(mesh3d_input::MeshInput::take_redraw)
         {
             self.renderer.begin_mesh3d_frame(self.image_effect_frame);
-            let frame = Frame {
-                width: self.config.width,
-                height: self.config.height,
-                dpi_scale: self.window.scale_factor() as f32,
-            };
             let prepared = pollster::block_on(self.renderer.prepare_scene(source, frame))?;
             self.scene = Some(prepared.into());
         }
@@ -525,47 +550,31 @@ impl WindowRenderer {
             .image_effect_frame
             .checked_add(1)
             .ok_or("frame counter exhausted")?;
-        if self.scene.is_some() {
-            if let Some(gallery) = &mut self.mil_gallery {
-                pollster::block_on(gallery.render())?;
-                if self.image_effect_frame == 0 {
-                    eprintln!("MIL retained work {:?}", gallery.metrics());
-                }
+        if let Some(gallery) = &mut self.mil_gallery {
+            pollster::block_on(gallery.render())?;
+            if self.image_effect_frame == 0 {
+                eprintln!("MIL retained work {:?}", gallery.metrics());
             }
-            if let Some(gallery) = &mut self.direct_gallery {
-                pollster::block_on(gallery.render())?;
-                if self.image_effect_frame == 0 {
-                    eprintln!("native direct retained work: {:?}", gallery.metrics());
-                }
+        }
+        if let Some(gallery) = &mut self.direct_gallery {
+            pollster::block_on(gallery.render())?;
+            if self.image_effect_frame == 0 {
+                let metrics = gallery.metrics();
+                eprintln!(
+                    "native direct retained work: {:?}; family cache hits: {}",
+                    metrics.total(),
+                    metrics.cache_hits()
+                );
             }
-            if let Some(gallery) = &mut self.native_gallery {
-                pollster::block_on(gallery.render())?;
-                if self.image_effect_frame == 0 {
-                    eprintln!("native scene retained work: {:?}", gallery.metrics());
-                }
+        }
+        if let Some(gallery) = &mut self.native_gallery {
+            pollster::block_on(gallery.render())?;
+            if self.image_effect_frame == 0 {
+                eprintln!("native scene retained work: {:?}", gallery.metrics());
             }
         }
         let Some(scene) = self.scene.as_ref() else {
             return Ok(false);
-        };
-        let (texture, suboptimal) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.resize()?;
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface = self.instance.create_surface(self.window.clone())?;
-                self.resize()?;
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                return Err("surface acquisition validation error".into());
-            }
         };
         let view = texture.texture.create_view(&Default::default());
         self.renderer.render(
@@ -582,7 +591,7 @@ impl WindowRenderer {
         self.queue.present(texture);
         self.image_effect_frame = next_frame;
         if suboptimal {
-            self.resize()?;
+            self.refresh_surface()?;
         }
         Ok(true)
     }
@@ -644,6 +653,10 @@ impl ApplicationHandler for App {
                 Ok(())
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => state.resize(),
+            WindowEvent::Occluded(false) => {
+                state.window.request_redraw();
+                Ok(())
+            }
             WindowEvent::RedrawRequested => match state.draw() {
                 Ok(presented) => {
                     self.frames += u64::from(presented);
@@ -651,7 +664,7 @@ impl ApplicationHandler for App {
                         if self.frames >= limit {
                             eprintln!("presented_frames={}", self.frames);
                             event_loop.exit();
-                        } else {
+                        } else if presented {
                             state.window.request_redraw();
                         }
                     }

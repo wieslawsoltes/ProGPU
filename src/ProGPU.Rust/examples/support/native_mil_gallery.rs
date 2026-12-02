@@ -442,32 +442,44 @@ fn build_mil_scene(size: [u32; 2], dpi: f32, font: Option<&ManagedFont>) -> Resu
     packets.render_data(EFFECT_VISUAL, EFFECT_DATA, effects);
 
     let mut channel = MilChannel::new();
-    channel.apply(&packets.0)?;
-    channel.set_visual_cache_bounds(EFFECT_VISUAL, [0.0, 28.0, 352.0, 83.0])?;
-    channel.set_bitmap_source_rgba8(
-        BITMAP,
-        MilBitmapMetadata {
-            size: BITMAP_SIZE,
-            dpi: [96.0; 2],
-            row_bytes: BITMAP_SIZE[0] * 4,
-        },
-        &bitmap_pixels(),
-    )?;
+    channel
+        .apply(&packets.0)
+        .map_err(|error| format!("MIL packet admission failed ({error})"))?;
+    channel
+        .set_visual_cache_bounds(EFFECT_VISUAL, [0.0, 28.0, 352.0, 83.0])
+        .map_err(|error| format!("MIL visual bounds attachment failed ({error})"))?;
+    channel
+        .set_bitmap_source_rgba8(
+            BITMAP,
+            MilBitmapMetadata {
+                size: BITMAP_SIZE,
+                dpi: [96.0; 2],
+                row_bytes: BITMAP_SIZE[0] * 4,
+            },
+            &bitmap_pixels(),
+        )
+        .map_err(|error| format!("MIL bitmap source attachment failed ({error})"))?;
     if let Some(font) = font {
         let face = font.source();
         for handle in GLYPH_BASE..GLYPH_BASE + 4 {
-            channel.set_glyph_run_font_sfnt(handle, face.face_index(), 0, face.data())?;
+            channel
+                .set_glyph_run_font_sfnt(handle, face.face_index(), 0, face.data())
+                .map_err(|error| {
+                    format!("MIL glyph source {handle} attachment failed ({error})")
+                })?;
         }
     }
-    Ok(channel.build_scene(MilSceneBuildRequest {
-        flags: HIT_TEST_INDEX,
-        target: TARGET,
-        scene_id: SCENE_ID,
-        generation: 1,
-        dpi_scale: [f64::from(dpi); 2],
-        request_serial: 1,
-        ..Default::default()
-    })?)
+    Ok(channel
+        .build_scene(MilSceneBuildRequest {
+            flags: HIT_TEST_INDEX,
+            target: TARGET,
+            scene_id: SCENE_ID,
+            generation: 1,
+            dpi_scale: [f64::from(dpi); 2],
+            request_serial: 1,
+            ..Default::default()
+        })
+        .map_err(|error| format!("MIL scene compilation failed ({error})"))?)
 }
 
 fn bitmap_pixels() -> Vec<u8> {
@@ -724,16 +736,14 @@ fn shore_geometry() -> Vec<u8> {
         [42.0, 252.0],
         &[
             Edge::Cubic([[19.0, 183.0], [89.0, 154.0], [135.0, 127.0]]),
-            Edge::Arc {
-                end: [275.0, 117.0],
-                radii: [74.0, 56.0],
-                rotation: 0.0,
-            },
+            Edge::Cubic([[181.0, 97.0], [226.0, 77.0], [275.0, 117.0]]),
             Edge::Cubic([[287.0, 135.0], [309.0, 169.0], [327.0, 216.0]]),
             Edge::Cubic([[370.0, 317.0], [246.0, 328.0], [192.0, 294.0]]),
             Edge::Cubic([[148.0, 266.0], [81.0, 323.0], [42.0, 252.0]]),
         ],
     );
+    // MIL source input admits filled arcs and closed cubic strokes. A stroked
+    // partial arc is outside the original source hit-test contract.
     let lake = figure(
         shore.len() as u32,
         [123.0, 223.0],
@@ -773,11 +783,11 @@ fn figure(previous: u32, start: Point, edges: &[Edge]) -> Vec<u8> {
     for (index, edge) in edges.iter().enumerate() {
         let offset = 40 + index * EDGE_BYTES;
         let mut packet = Packet(&mut bytes[offset..offset + EDGE_BYTES]);
-        packet.word(4, 0x08); // Preserve the outgoing smooth join.
         packet.word(8, if index == 0 { 0 } else { EDGE_BYTES as u32 });
         match edge {
             Edge::Cubic(points) => {
                 packet.word(0, 2);
+                packet.word(4, 0x08); // Preserve the outgoing smooth join.
                 for (i, point) in points.iter().copied().enumerate() {
                     packet.doubles(16 + i * 16, point);
                 }
@@ -788,6 +798,7 @@ fn figure(previous: u32, start: Point, edges: &[Edge]) -> Vec<u8> {
                 rotation,
             } => {
                 packet.word(0, 4);
+                packet.word(4, 0x04); // Gap in the stroke, retained for fill.
                 packet.doubles(16, *end);
                 packet.doubles(32, *radii);
                 packet.double(48, *rotation);
