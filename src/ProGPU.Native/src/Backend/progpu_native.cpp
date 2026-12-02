@@ -102,6 +102,7 @@ progpu_native_status create_engine(
             // bind group and all scene-specific buffers/textures. No second
             // shader compilation.
             result->shader = shared_vector_pipeline->shader;
+            result->borrows_shared_vector_shader = (shared_vector_pipeline->shader != nullptr);
             result->pipeline = shared_vector_pipeline->pipeline;
             result->uniform_layout = shared_vector_pipeline->uniform_layout;
             result->borrows_shared_vector_pipeline = true;
