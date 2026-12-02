@@ -56,7 +56,7 @@ impl NativeSceneCandidate {
         plan: Arc<NativeSceneResourcePlan>,
         pool: &NativeLayerTargetPool,
         path_atlas: u32,
-        glyph_atlas: u32,
+        pages: &NativeScenePageEngine,
         retained_raster: Option<Arc<NativeSceneRasterPages>>,
     ) -> Result<Self, Error> {
         let target_plan = Arc::new(pool.plan(
@@ -75,7 +75,7 @@ impl NativeSceneCandidate {
             }
             raster
         } else {
-            Arc::new(plan.raster_pages(path_atlas, glyph_atlas, false)?)
+            Arc::new(pages.raster_pages(&plan, path_atlas)?)
         };
         let count = replay.operations().len();
         let mut masks = Vec::new();

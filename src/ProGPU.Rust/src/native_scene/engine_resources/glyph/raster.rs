@@ -1,5 +1,7 @@
 //! Original native glyph shelf placement and byte-exact coverage sharing.
+use super::atlas::{HashedInlineRaster, InlineRasterKey, NativeGlyphAtlasUpdate, Shelf};
 use super::*;
+use crate::native_scene::registered_glyphs::RegisteredRasterKey;
 use crate::text::{
     glyph::{GlyphUniforms, GpuGlyphRecord},
     paint::GlyphInstance,
@@ -29,6 +31,7 @@ pub struct NativeColorGlyphRaster {
 pub struct NativeGlyphRasterPage {
     source: Arc<NativeGlyphPage>,
     segments: Option<Arc<[wire::PathSegment]>>,
+    atlas_update: Option<Arc<NativeGlyphAtlasUpdate>>,
     records: Arc<[GpuGlyphRecord]>,
     uniforms: Arc<[GlyphUniforms]>,
     rasters: Arc<[NativeGlyphRaster]>,
@@ -49,6 +52,21 @@ impl NativeGlyphRasterPage {
         source: Arc<NativeGlyphPage>,
         retained_atlas_size: u32,
         draw_opacity: f32,
+    ) -> Result<Self, Error> {
+        Self::compile_for_atlas(source, retained_atlas_size, draw_opacity, None)
+    }
+    pub(crate) fn compile_retained(
+        source: Arc<NativeGlyphPage>,
+        atlas: &NativeGlyphAtlasHistory,
+        dpi: f32,
+    ) -> Result<Self, Error> {
+        Self::compile_for_atlas(source, atlas.size(), 1.0, Some((atlas, dpi)))
+    }
+    fn compile_for_atlas(
+        source: Arc<NativeGlyphPage>,
+        retained_atlas_size: u32,
+        draw_opacity: f32,
+        history: Option<(&NativeGlyphAtlasHistory, f32)>,
     ) -> Result<Self, Error> {
         if !matches!(retained_atlas_size, 1024 | 2048 | 4096)
             || !draw_opacity.is_finite()
@@ -74,132 +92,190 @@ impl NativeGlyphRasterPage {
         {
             segment.write_into(bytes).map_err(|_| Error::InvalidInput)?;
         }
-        let mut shared: HashMap<([u32; 6], &[u8]), usize> = HashMap::new();
+        let mut shared: HashMap<HashedInlineRaster<'_>, usize> = HashMap::new();
         shared
             .try_reserve(source.outlines.len())
             .map_err(|_| Error::Capacity)?;
-        let (mut atlas_size, mut x, mut y, mut row, mut output) =
-            (retained_atlas_size, 2u32, 2u32, 0u32, 0u32);
-        let (mut has_binary, mut has_vector) = (false, false);
-        for (index, outline) in source.outlines.iter().enumerate() {
-            let registered = source.registered_outline(index);
-            let (start, end, selected) = if let Some(registered) = registered {
-                values::glyph_raster(outline).ok_or(Error::InvalidInput)?;
-                (0, 0, registered.owner.segments.as_slice())
-            } else {
-                values::glyph_outline(outline, source.segments.len() as u64)
-                    .ok_or(Error::InvalidInput)?;
-                let start = usize::try_from(outline.segment_offset).map_err(|_| Error::Capacity)?;
-                let end = start
-                    .checked_add(outline.segment_count as usize)
-                    .ok_or(Error::Capacity)?;
-                let selected = source.segments.get(start..end).ok_or(Error::InvalidInput)?;
-                if !glyph_scan::outline(outline, selected) {
-                    return Err(Error::InvalidInput);
+        let mut restart = false;
+        let (atlas_size, output, has_binary, has_vector, atlas_update) = 'pack: loop {
+            records.clear();
+            uniforms.clear();
+            rasters.clear();
+            work_indices.clear();
+            shared.clear();
+            let mut update = history.map(|(atlas, dpi)| atlas.candidate(dpi, restart));
+            let kept_atlas = update
+                .as_ref()
+                .filter(|update| update.keeps_prior)
+                .and_then(|_| history.map(|(atlas, _)| atlas));
+            let mut atlas_size = retained_atlas_size;
+            let mut shelf = update
+                .as_ref()
+                .map_or_else(Shelf::default, |value| value.shelf);
+            let (mut has_binary, mut has_vector, mut output) = (false, false, 0u32);
+            for (index, outline) in source.outlines.iter().enumerate() {
+                let registered = source.registered_outline(index);
+                let (start, end, selected) = if let Some(registered) = registered {
+                    values::glyph_raster(outline).ok_or(Error::InvalidInput)?;
+                    (0, 0, registered.owner.segments.as_slice())
+                } else {
+                    values::glyph_outline(outline, source.segments.len() as u64)
+                        .ok_or(Error::InvalidInput)?;
+                    let start =
+                        usize::try_from(outline.segment_offset).map_err(|_| Error::Capacity)?;
+                    let end = start
+                        .checked_add(outline.segment_count as usize)
+                        .ok_or(Error::Capacity)?;
+                    let selected = source.segments.get(start..end).ok_or(Error::InvalidInput)?;
+                    if !glyph_scan::outline(outline, selected) {
+                        return Err(Error::InvalidInput);
+                    }
+                    (start, end, selected)
+                };
+                let binary = registered.is_none() && selected[0].pad0 != 0;
+                if binary
+                    && source.engine_flags
+                        & (ENGINE_GLYPH_RASTER_SHADER_FALLBACK
+                            | ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK
+                            | ENGINE_GLYPH_SCALAR_CPU_FALLBACK)
+                        != 0
+                {
+                    return Err(Error::UnsupportedExecution);
                 }
-                (start, end, selected)
-            };
-            let binary = registered.is_none() && selected[0].pad0 != 0;
-            if binary
-                && source.engine_flags
-                    & (ENGINE_GLYPH_RASTER_SHADER_FALLBACK
-                        | ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK
-                        | ENGINE_GLYPH_SCALAR_CPU_FALLBACK)
-                    != 0
-            {
-                return Err(Error::UnsupportedExecution);
-            }
-            has_binary |= binary;
-            has_vector |= !binary;
-            let x_start = (outline.min_x * outline.raster_scale).floor() - 4.0;
-            let y_start = (-outline.max_y * outline.raster_scale).floor() - 4.0;
-            // The source expression is evaluated in float before assignment to double.
-            let width = f64::from((outline.max_x * outline.raster_scale).ceil() + 4.0 - x_start);
-            let height = f64::from((-outline.min_y * outline.raster_scale).ceil() + 4.0 - y_start);
-            if !width.is_finite()
-                || !height.is_finite()
-                || width <= 0.0
-                || height <= 0.0
-                || width > 4092.0
-                || height > 4092.0
-            {
-                return Err(Error::UnsupportedExecution);
-            }
-            let (width, height) = (width as u32, height as u32);
-            records.push(GpuGlyphRecord {
-                start_segment: count_u32(start)?,
-                segment_count: count_u32(selected.len())?,
-                bounds: [outline.min_x, outline.min_y, outline.max_x, outline.max_y],
-                padding: [u32::from(binary), 0],
-            });
-            if registered.is_none() {
-                let bits = [
-                    outline.min_x,
-                    outline.min_y,
-                    outline.max_x,
-                    outline.max_y,
-                    outline.raster_scale,
-                    outline.subpixel_x,
-                ]
-                .map(f32::to_bits);
-                let key = (
-                    bits,
-                    &raw[start * wire::PathSegment::WIRE_SIZE..end * wire::PathSegment::WIRE_SIZE],
-                );
-                if let Some(&previous) = shared.get(&key) {
-                    rasters.push(rasters[previous]);
-                    uniforms.push(uniforms[previous]);
-                    continue;
+                has_binary |= binary;
+                has_vector |= !binary;
+                let x_start = (outline.min_x * outline.raster_scale).floor() - 4.0;
+                let y_start = (-outline.max_y * outline.raster_scale).floor() - 4.0;
+                // The source expression is evaluated in float before assignment to double.
+                let width =
+                    f64::from((outline.max_x * outline.raster_scale).ceil() + 4.0 - x_start);
+                let height =
+                    f64::from((-outline.min_y * outline.raster_scale).ceil() + 4.0 - y_start);
+                if !width.is_finite()
+                    || !height.is_finite()
+                    || width <= 0.0
+                    || height <= 0.0
+                    || width > 4092.0
+                    || height > 4092.0
+                {
+                    return Err(Error::UnsupportedExecution);
                 }
-                shared.insert(key, index);
+                let (width, height) = (width as u32, height as u32);
+                records.push(GpuGlyphRecord {
+                    start_segment: count_u32(start)?,
+                    segment_count: count_u32(selected.len())?,
+                    bounds: [outline.min_x, outline.min_y, outline.max_x, outline.max_y],
+                    padding: [u32::from(binary), 0],
+                });
+                let mut inline_key = None;
+                let mut registered_key = None;
+                let kept = if let Some(registered) = registered {
+                    let key = RegisteredRasterKey {
+                        serial: registered.owner.serial,
+                        scale_bits: outline.raster_scale.to_bits(),
+                        phase_bits: outline.subpixel_x.to_bits(),
+                    };
+                    registered_key = Some(key);
+                    kept_atlas.and_then(|atlas| atlas.registered_tile(key))
+                } else {
+                    let bits = [
+                        outline.min_x,
+                        outline.min_y,
+                        outline.max_x,
+                        outline.max_y,
+                        outline.raster_scale,
+                        outline.subpixel_x,
+                    ]
+                    .map(f32::to_bits);
+                    let key = InlineRasterKey {
+                        bits,
+                        segments: &raw[start * wire::PathSegment::WIRE_SIZE
+                            ..end * wire::PathSegment::WIRE_SIZE],
+                    };
+                    let hashed = HashedInlineRaster {
+                        key,
+                        hash: key.content_hash(),
+                    };
+                    if let Some(&previous) = shared.get(&hashed) {
+                        rasters.push(rasters[previous]);
+                        uniforms.push(uniforms[previous]);
+                        continue;
+                    }
+                    shared.insert(hashed, index);
+                    inline_key = Some(hashed);
+                    kept_atlas.and_then(|atlas| atlas.inline_tile(key, hashed.hash))
+                };
+                let pitch = (width + 255) & !255;
+                let raster = if let Some(mut raster) = kept {
+                    if let Some(update) = &mut update {
+                        update.metrics.kept_tiles += 1;
+                    }
+                    raster.output_bytes_per_row = pitch;
+                    raster
+                } else {
+                    let Some([atlas_x, atlas_y]) = shelf.place(width, height, &mut atlas_size)
+                    else {
+                        if kept_atlas.is_some_and(|atlas| !atlas.is_empty()) {
+                            restart = true;
+                            continue 'pack;
+                        }
+                        return Err(Error::Capacity);
+                    };
+                    work_indices.push(count_u32(index)?);
+                    let offset = output.checked_add(511).ok_or(Error::Capacity)? & !511;
+                    let next = u64::from(offset) + u64::from(pitch) * u64::from(height);
+                    output = u32::try_from(next).map_err(|_| Error::Capacity)?;
+                    let raster = NativeGlyphRaster {
+                        atlas_x,
+                        atlas_y,
+                        width,
+                        height,
+                        output_offset: offset,
+                        output_bytes_per_row: pitch,
+                        x_start,
+                        y_start,
+                    };
+                    if let Some(update) = &mut update {
+                        if let Some(key) = inline_key {
+                            update.add_inline(key.key, key.hash, raster)?;
+                        }
+                        if let Some(key) = registered_key {
+                            update.add_registered(key, raster)?;
+                        }
+                    }
+                    raster
+                };
+                rasters.push(raster);
+                uniforms.push(GlyphUniforms {
+                    x_start: raster.x_start,
+                    y_start: raster.y_start,
+                    scale: outline.raster_scale,
+                    glyph_index: count_u32(index)?,
+                    output_offset_words: raster.output_offset / 4,
+                    output_row_words: pitch / 4,
+                    width: raster.width,
+                    height: raster.height,
+                    subpixel_x: outline.subpixel_x,
+                    atlas_x: raster.atlas_x as f32,
+                    atlas_y: raster.atlas_y as f32,
+                    padding: 0.0,
+                });
             }
-            work_indices.push(count_u32(index)?);
-            while width + 4 > atlas_size && atlas_size < 4096 {
-                atlas_size *= 2;
+            if let Some(update) = &mut update {
+                update.size = atlas_size;
+                update.shelf = shelf;
+                update.metrics.growth_copy_bytes = update
+                    .copy_extent()
+                    .map_or(0, |size| u64::from(size).pow(2));
             }
-            if x + width + 2 > atlas_size {
-                x = 2;
-                y = y.checked_add(row + 2).ok_or(Error::Capacity)?;
-                row = 0;
-            }
-            while y + height + 2 > atlas_size && atlas_size < 4096 {
-                atlas_size *= 2;
-            }
-            if y + height + 2 > atlas_size {
-                return Err(Error::Capacity);
-            }
-            let pitch = (width + 255) & !255;
-            output = output.checked_add(511).ok_or(Error::Capacity)? & !511;
-            let next = u64::from(output) + u64::from(pitch) * u64::from(height);
-            let next = u32::try_from(next).map_err(|_| Error::Capacity)?;
-            rasters.push(NativeGlyphRaster {
-                atlas_x: x,
-                atlas_y: y,
-                width,
-                height,
-                output_offset: output,
-                output_bytes_per_row: pitch,
-                x_start,
-                y_start,
-            });
-            uniforms.push(GlyphUniforms {
-                x_start,
-                y_start,
-                scale: outline.raster_scale,
-                glyph_index: count_u32(index)?,
-                output_offset_words: output / 4,
-                output_row_words: pitch / 4,
-                width,
-                height,
-                subpixel_x: outline.subpixel_x,
-                atlas_x: x as f32,
-                atlas_y: y as f32,
-                padding: 0.0,
-            });
-            output = next;
-            x += width + 2;
-            row = row.max(height);
-        }
+            break (
+                atlas_size,
+                output,
+                has_binary,
+                has_vector,
+                update.map(Arc::new),
+            );
+        };
         // A keyed page gathers only the original records needed for coverage,
         // including inline entries in the mixed page. Kept descriptors are
         // never used to address the GPU raster segment array.
@@ -329,6 +405,7 @@ impl NativeGlyphRasterPage {
         Ok(Self {
             source,
             segments: raster_segments,
+            atlas_update,
             records: records.into(),
             uniforms: uniforms.into(),
             rasters: rasters.into(),
@@ -372,6 +449,14 @@ impl NativeGlyphRasterPage {
     }
     pub fn atlas_size(&self) -> u32 {
         self.atlas_size
+    }
+    pub fn atlas_metrics(&self) -> NativeGlyphAtlasMetrics {
+        self.atlas_update
+            .as_ref()
+            .map_or_else(Default::default, |update| update.metrics)
+    }
+    pub(crate) fn atlas_update(&self) -> Option<&NativeGlyphAtlasUpdate> {
+        self.atlas_update.as_deref()
     }
     pub fn color_atlas_size(&self) -> u32 {
         self.color_atlas_size

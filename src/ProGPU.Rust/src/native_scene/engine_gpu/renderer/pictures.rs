@@ -34,8 +34,13 @@ impl NativePictureExecutorFactory for NativeScenePictureFactory {
             self.glyph_outlines.share(),
         )?;
         core.admit_plan(request.plan(), external)?;
-        let candidate =
-            NativeSceneCandidate::new(request.plan().clone(), &core.layers, 1024, 1024, None)?;
+        let candidate = NativeSceneCandidate::new(
+            request.plan().clone(),
+            &core.layers,
+            1024,
+            &core.pages,
+            None,
+        )?;
         candidate.preflight(&core.pages, &core.masks, &core.shaders, pictures, external)
     }
     fn create(

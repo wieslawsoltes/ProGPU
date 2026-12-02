@@ -110,6 +110,28 @@ const FNV_OFFSET: u64 = 14695981039346656037;
 pub(crate) fn raw_fnv1a64(bytes: &[u8]) -> u64 {
     append(FNV_OFFSET, bytes)
 }
+/// Merged native content hash. Each call preserves its independent short tail;
+/// callers must keep the original ordered inventory boundaries.
+pub(crate) fn append_content_hash64(mut hash: u64, bytes: &[u8]) -> u64 {
+    let mut words = bytes.chunks_exact(8);
+    let mut mix = |word| {
+        hash = (hash ^ word).wrapping_mul(0x9E3779B97F4A7C15);
+        hash ^= hash >> 32;
+    };
+    for word in &mut words {
+        mix(u64::from_le_bytes(
+            word.try_into().expect("complete hash word"),
+        ));
+    }
+    let tail = words.remainder();
+    if !tail.is_empty() {
+        let mut word = [0; 8];
+        word[..tail.len()].copy_from_slice(tail);
+        word[7] = tail.len() as u8;
+        mix(u64::from_le_bytes(word));
+    }
+    hash
+}
 fn append(mut hash: u64, bytes: &[u8]) -> u64 {
     // FNV is one ordered dependency chain, not an independent data-parallel loop.
     for &byte in bytes {

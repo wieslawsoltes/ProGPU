@@ -50,10 +50,15 @@ impl NativeGlyphPageEngine {
         &mut self,
         page: Arc<P>,
         mut metrics: NativeRasterResourceMetrics,
-        prior: Option<&PreparedNativeGlyph<P>>,
+        atlas: AtlasAccess<'_, P>,
     ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
         // Complete all original crossings, row/record padding and owned source
         // ranges before any atlas mutation. No binary or RGB scalar substitution.
+        if atlas.copy_extent.is_some()
+            && page.coverage_staging_bytes() > self.device.limits().max_buffer_size
+        {
+            return Err(Error::Capacity);
+        }
         let coverage = NativeGlyphCoverage::compile(page.clone())?;
         let mut paint_bytes = allocate(page.paints().len() * 96)?;
         paint_bytes.resize(page.paints().len() * 96, 0);
@@ -74,7 +79,7 @@ impl NativeGlyphPageEngine {
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let (gray, gray_view, color, color_view, sampler) =
-            atlas_resources(&self.device, page.as_ref(), prior, &mut metrics);
+            atlas_resources(&self.device, page.as_ref(), &atlas, &mut metrics);
         let instances = common::buffer(
             &self.device,
             "ProGPU native CPU glyph instances",
@@ -89,7 +94,22 @@ impl NativeGlyphPageEngine {
             wgpu::BufferUsages::STORAGE,
             96,
         );
-        for upload in coverage.uploads() {
+        // A pending queue write would run before the growth-copy command.
+        // Preserve the CPU arena, and place these transfers after migration.
+        let cpu_growth_staging = atlas.copy_extent.map(|_| {
+            common::buffer(
+                &self.device,
+                "New CPU glyph tiles after atlas growth",
+                coverage.bytes(),
+                wgpu::BufferUsages::COPY_SRC,
+                4,
+            )
+        });
+        for upload in coverage
+            .uploads()
+            .iter()
+            .filter(|_| cpu_growth_staging.is_none())
+        {
             let start = upload.offset as usize;
             let end = start + upload.source_bytes as usize;
             self.queue.write_texture(
@@ -160,6 +180,7 @@ impl NativeGlyphPageEngine {
             instances,
             paints,
             coverage: None,
+            cpu_growth_staging,
             _buffers: Vec::new(),
             compute: None,
             binary: None,

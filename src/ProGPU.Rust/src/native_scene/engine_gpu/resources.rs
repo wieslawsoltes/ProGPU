@@ -9,8 +9,9 @@ use crate::native_scene::{
         NativePathCoverageCommands, NativePathPageEngine, NativePictureImageResolver,
         NativeRasterResourceMetrics, NativeThreeDMetrics, NativeThreeDPageEngine,
         PreparedNativeImagePage, PreparedNativeThreeDPage,
+        glyph::{NativeGlyphAtlasHistory, NativeGlyphAtlasMetrics, PreparedNativeGlyphPage},
     },
-    execution::{NativeSceneRasterPages, NativeTargetFormat},
+    execution::{NativeSceneRasterPages, NativeSceneResourcePlan, NativeTargetFormat},
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -19,6 +20,8 @@ pub struct NativeScenePageMetrics {
     pub vector: NativeVectorGpuMetrics,
     pub paths: NativeRasterResourceMetrics,
     pub glyphs: NativeRasterResourceMetrics,
+    pub glyph_atlas: NativeGlyphAtlasMetrics,
+    pub glyph_texture_allocations: u64,
     pub images: NativeImageResourceMetrics,
     pub three_d: NativeThreeDMetrics,
 }
@@ -31,6 +34,8 @@ pub struct NativeScenePageEngine {
     format: NativeTargetFormat,
     paths: NativePathPageEngine,
     glyphs: NativeGlyphPageEngine,
+    glyph_history: NativeGlyphAtlasHistory,
+    glyph_atlas: Option<Arc<PreparedNativeGlyphPage>>,
     images: NativeImagePageEngine,
     three_d: NativeThreeDPageEngine,
     sentinel: Option<(NativeImageTexture, wgpu::Sampler)>,
@@ -58,6 +63,8 @@ impl NativeScenePageEngine {
             format,
             paths: NativePathPageEngine::new(device),
             glyphs: NativeGlyphPageEngine::new(device, queue),
+            glyph_history: Default::default(),
+            glyph_atlas: None,
             images: NativeImagePageEngine::new_with_target_format(
                 device,
                 queue,
@@ -70,6 +77,13 @@ impl NativeScenePageEngine {
     }
     pub fn device(&self) -> &wgpu::Device {
         &self.device
+    }
+    pub(super) fn raster_pages(
+        &self,
+        plan: &Arc<NativeSceneResourcePlan>,
+        path_atlas: u32,
+    ) -> Result<NativeSceneRasterPages, Error> {
+        plan.retained_raster_pages(path_atlas, &self.glyph_history)
     }
     /// Complete family/device admission before allocations/uploads for this
     /// candidate. Layer, mask, shader and RGB actual-target gates remain in the
@@ -103,6 +117,13 @@ impl NativeScenePageEngine {
         }
         if let Some(p) = source.glyphs() {
             m.glyphs = self.glyphs.preflight(p)?;
+            m.glyph_atlas = p.atlas_metrics();
+            if let Some(update) = p.atlas_update() {
+                if self.glyph_history.is_submitted(update)? {
+                    m.glyphs = Default::default();
+                    m.glyph_atlas = Default::default();
+                }
+            }
             NativeGlyphPaintBindings::preflight_metadata(&self.device, p, external)?;
         }
         if let Some(p) = plan.images() {
@@ -163,13 +184,29 @@ impl NativeScenePageEngine {
             None
         };
         let glyphs = if let Some(p) = source.glyphs() {
-            if let Some(retained) = self
-                .families
-                .glyphs(&identity, plan, p, external, pipelines)
-            {
+            if let Some(update) = p.atlas_update() {
+                if self.glyph_history.is_submitted(update)? {
+                    return Err(Error::ResourceDomain);
+                }
+                self.glyph_history.reserve(update)?;
+            }
+            if let Some(retained) = self.families.glyphs(
+                &identity,
+                plan,
+                p,
+                external,
+                pipelines,
+                self.glyph_atlas.as_deref(),
+            ) {
                 Some(retained)
             } else {
-                let raster = self.glyphs.prepare(p.clone()).await?;
+                let raster = if p.atlas_update().is_some() {
+                    self.glyphs
+                        .prepare_retained(p.clone(), self.glyph_atlas.as_deref())
+                        .await?
+                } else {
+                    self.glyphs.prepare(p.clone()).await?
+                };
                 let paints = if p.source().paints().is_empty() {
                     None
                 } else {
@@ -223,6 +260,12 @@ impl NativeScenePageEngine {
             glyphs: glyphs
                 .as_ref()
                 .map_or(Default::default(), |p| p.page().metrics()),
+            glyph_atlas: source
+                .glyphs()
+                .map_or_else(Default::default, |page| page.atlas_metrics()),
+            glyph_texture_allocations: glyphs
+                .as_ref()
+                .map_or(0, |p| p.page().texture_allocations()),
             images: images.as_ref().map_or(Default::default(), |p| p.metrics()),
             three_d: three_d.as_ref().map_or(Default::default(), |p| p.metrics()),
         };
@@ -250,6 +293,20 @@ impl NativeScenePageEngine {
         self.admit(pages)?;
         if queue != &self.queue {
             return Err(Error::ResourceDomain);
+        }
+        if let Some(glyph) = &pages.glyphs {
+            if let Some(update) = glyph.page().page().atlas_update() {
+                let new_atlas = !self.glyph_history.is_submitted(update)?;
+                self.glyph_history.submit(update)?;
+                if new_atlas && update.copy_extent().is_some() {
+                    // This is the actual previous source of the submitted
+                    // texture copy. Only its in-flight owner keeps it alive.
+                    if let Some(previous) = &self.glyph_atlas {
+                        previous.retain_submitted(queue);
+                    }
+                }
+                self.glyph_atlas = Some(glyph.page().clone());
+            }
         }
         self.families.submitted(pages);
         pages.retain_submitted(queue);
@@ -307,7 +364,28 @@ impl NativeScenePageEngine {
             }
         };
         if let Some(p) = &pages.glyphs {
-            p.page().encode_coverage(&mut commands.encoder);
+            let glyph = p.page();
+            let submitted = glyph
+                .page()
+                .atlas_update()
+                .map_or(Ok(false), |update| self.glyph_history.is_submitted(update))?;
+            if !submitted {
+                if let Some(size) = glyph
+                    .page()
+                    .atlas_update()
+                    .and_then(|update| update.copy_extent())
+                {
+                    commands
+                        .preceding
+                        .try_reserve(1)
+                        .map_err(|_| Error::Capacity)?;
+                    let previous = self.glyph_atlas.as_deref().ok_or(Error::ResourceDomain)?;
+                    commands
+                        .preceding
+                        .push(glyph.encode_growth(previous, size)?);
+                }
+                glyph.encode_coverage(&mut commands.encoder);
+            }
         }
         Ok(commands)
     }

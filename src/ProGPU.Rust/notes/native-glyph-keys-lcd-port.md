@@ -32,10 +32,10 @@ picture children and the replacement device inherit the same CPU registry
 domain. A previously compiled plan verifies that domain and current liveness
 before it can render again.
 
-Cross-payload atlas tile residency, growth-copy, capacity restart, and DPI
-invalidation are the next independent implementation slice. This checkpoint
-was source formatted only. Build, shader, browser, original output, performance,
-and package qualification remain deferred.
+The connected atlas residency and its DPI and growth rules are described in
+[Native retained glyph atlas across payloads](native-retained-glyph-atlas-port.md).
+This checkpoint was source formatted only. Build, shader, browser, original
+output, performance, and package qualification remain deferred.
 
 | Source | SHA-256 |
 | --- | --- |

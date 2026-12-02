@@ -74,7 +74,7 @@ impl NativeSceneGpuContext {
             plan.clone(),
             &self.layers,
             self.path_atlas_size,
-            self.glyph_atlas_size,
+            &self.pages,
             retained.as_ref().map(|p| p.source().clone()),
         )?;
         candidate.preflight(&self.pages, &self.masks, &self.shaders, pictures, &external)?;
@@ -429,9 +429,6 @@ impl NativeSceneGpuContext {
         self.reuse = Some(NativeReplayReuse::submitted(resources, external, pipelines));
         if let Some(page) = candidate.raster.paths() {
             self.path_atlas_size = page.atlas_size();
-        }
-        if let Some(page) = candidate.raster.glyphs() {
-            self.glyph_atlas_size = page.atlas_size();
         }
         if !self.borrows_shared_vector_pipeline {
             *self.shared.lock().map_err(|_| Error::ResourceDomain)? = Some(pipelines.clone());

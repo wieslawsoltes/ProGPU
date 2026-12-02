@@ -40,6 +40,7 @@ pub struct PreparedNativeGlyph<P: NativeGlyphRasterPlan> {
     instances: wgpu::Buffer,
     paints: wgpu::Buffer,
     coverage: Option<wgpu::Buffer>,
+    cpu_growth_staging: Option<wgpu::Buffer>,
     _buffers: Vec<wgpu::Buffer>,
     compute: Option<(Compute, wgpu::BindGroup)>,
     binary: Option<(Binary, wgpu::BindGroup)>,
@@ -48,6 +49,33 @@ pub struct PreparedNativeGlyph<P: NativeGlyphRasterPlan> {
     cpu_metrics: Option<NativeGlyphCpuMetrics>,
     metrics: NativeRasterResourceMetrics,
     coverage_ready: bool,
+}
+struct AtlasAccess<'a, P: NativeGlyphRasterPlan> {
+    prior: Option<&'a PreparedNativeGlyph<P>>,
+    reuse_color: bool,
+    copy_extent: Option<u32>,
+}
+fn work_kinds(page: &impl NativeGlyphRasterPlan) -> (bool, bool) {
+    if page.work_indices().is_empty() {
+        return (false, false);
+    }
+    let binary = page.has_binary_glyphs();
+    let vector = page.has_vector_glyphs();
+    if !binary || !vector {
+        return (binary, vector);
+    }
+    let (mut binary, mut vector) = (false, false);
+    for &index in page.work_indices() {
+        if page.records()[index as usize].padding[0] != 0 {
+            binary = true;
+        } else {
+            vector = true;
+        }
+        if binary && vector {
+            break;
+        }
+    }
+    (binary, vector)
 }
 impl NativeGlyphPageEngine {
     /// Device and queue must belong to the same actual request.
@@ -108,9 +136,10 @@ impl NativeGlyphPageEngine {
         if fragment && l.max_storage_buffers_per_shader_stage < 2 {
             return Err(Error::UnsupportedExecution);
         }
-        let uniform = page.uniforms().len() as u64 * 256;
-        let records = page.records().len() as u64 * 32;
-        let segments = source.segments().len() as u64 * 48;
+        let work = u64::from(!page.work_indices().is_empty());
+        let uniform = work * page.uniforms().len() as u64 * 256;
+        let records = work * page.records().len() as u64 * 32;
+        let segments = work * source.segments().len() as u64 * 48;
         let instances = page.instances().len() as u64 * 96;
         let paints = source.paints().len() as u64 * 96;
         if [records, segments, paints].into_iter().any(|v| v > storage)
@@ -156,7 +185,7 @@ impl NativeGlyphPageEngine {
             coverage_staging_bytes: if fragment {
                 0
             } else {
-                page.coverage_staging_bytes() * (1 + u64::from(page.has_binary_glyphs()))
+                page.coverage_staging_bytes() * (1 + u64::from(work_kinds(page).0))
             },
             raster_count: page.work_indices().len() as u64,
             compute_passes: u64::from(!fragment && !page.work_indices().is_empty()),
@@ -168,7 +197,38 @@ impl NativeGlyphPageEngine {
         &mut self,
         page: Arc<NativeGlyphRasterPage>,
     ) -> Result<Arc<PreparedNativeGlyphPage>, Error> {
+        if page.atlas_update().is_some() {
+            return Err(Error::ResourceDomain);
+        }
         self.prepare_plan(page).await
+    }
+    pub(crate) async fn prepare_retained(
+        &mut self,
+        page: Arc<NativeGlyphRasterPage>,
+        previous: Option<&PreparedNativeGlyphPage>,
+    ) -> Result<Arc<PreparedNativeGlyphPage>, Error> {
+        let update = page.atlas_update().ok_or(Error::ResourceDomain)?;
+        let prior = if update.keeps_prior {
+            Some(previous.ok_or(Error::ResourceDomain)?)
+        } else {
+            None
+        };
+        let copy_extent = update.copy_extent();
+        if copy_extent.is_some_and(|size| {
+            prior.is_none_or(|old| old.page.atlas_size() != size || page.atlas_size() <= size)
+        }) {
+            return Err(Error::ResourceDomain);
+        }
+        let reuse_color = page.color_atlas_size() == 0;
+        self.prepare_with_atlas(
+            page,
+            AtlasAccess {
+                prior,
+                reuse_color,
+                copy_extent,
+            },
+        )
+        .await
     }
     pub(crate) async fn prepare_plan<P: NativeGlyphRasterPlan + 'static>(
         &mut self,
@@ -181,57 +241,78 @@ impl NativeGlyphPageEngine {
         page: Arc<P>,
         prior: Option<&PreparedNativeGlyph<P>>,
     ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
+        self.prepare_with_atlas(
+            page,
+            AtlasAccess {
+                prior,
+                reuse_color: true,
+                copy_extent: None,
+            },
+        )
+        .await
+    }
+    async fn prepare_with_atlas<P: NativeGlyphRasterPlan + 'static>(
+        &mut self,
+        page: Arc<P>,
+        atlas: AtlasAccess<'_, P>,
+    ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
         let mut metrics = self.preflight_plan(page.as_ref())?;
-        if prior.is_some_and(|p| p.device() != &self.device) {
+        if atlas.prior.is_some_and(|p| p.device() != &self.device) {
             return Err(Error::ResourceDomain);
         }
         if NativeGlyphCpuPolicy::from_engine_flags(page.engine_flags())?.is_some() {
-            return self.prepare_cpu(page, metrics, prior).await;
+            return self.prepare_cpu(page, metrics, atlas).await;
         }
         let fragment = page.engine_flags() & ENGINE_GLYPH_RASTER_SHADER_FALLBACK != 0;
-        if page.has_vector_glyphs() {
+        let (binary_work, vector_work) = work_kinds(page.as_ref());
+        if vector_work {
             self.prepare_vector(fragment).await?;
         }
-        if page.has_binary_glyphs() {
+        if binary_work {
             self.prepare_binary().await?;
         }
-        let mut uniform_bytes = allocate(page.uniforms().len() * 256)?;
-        uniform_bytes.resize(page.uniforms().len() * 256, 0);
-        for (u, b) in page
-            .uniforms()
-            .iter()
-            .zip(uniform_bytes.chunks_exact_mut(256))
-        {
-            b[..48].copy_from_slice(bytemuck::bytes_of(u));
-        }
-        let segment_bytes = common::encode_segments(page.segments())?;
+        let raster_bytes = if binary_work || vector_work {
+            let mut uniforms = allocate(page.uniforms().len() * 256)?;
+            uniforms.resize(page.uniforms().len() * 256, 0);
+            for (record, destination) in page.uniforms().iter().zip(uniforms.chunks_exact_mut(256))
+            {
+                destination[..48].copy_from_slice(bytemuck::bytes_of(record));
+            }
+            Some((uniforms, common::encode_segments(page.segments())?))
+        } else {
+            None
+        };
         let mut paint_bytes = allocate(page.paints().len() * 96)?;
         paint_bytes.resize(page.paints().len() * 96, 0);
         for (p, b) in page.paints().iter().zip(paint_bytes.chunks_exact_mut(96)) {
             p.write_into(b).map_err(|_| Error::InvalidInput)?;
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let uniforms = common::buffer(
-            &self.device,
-            "ProGPU native source-indexed glyph uniforms",
-            &uniform_bytes,
-            wgpu::BufferUsages::UNIFORM,
-            48,
-        );
-        let records = common::buffer(
-            &self.device,
-            "ProGPU native glyph records",
-            bytemuck::cast_slice(page.records()),
-            wgpu::BufferUsages::STORAGE,
-            32,
-        );
-        let segments = common::buffer(
-            &self.device,
-            "ProGPU native glyph segments",
-            &segment_bytes,
-            wgpu::BufferUsages::STORAGE,
-            48,
-        );
+        let raster_buffers = raster_bytes.as_ref().map(|(uniforms, segments)| {
+            [
+                common::buffer(
+                    &self.device,
+                    "ProGPU native source-indexed glyph uniforms",
+                    uniforms,
+                    wgpu::BufferUsages::UNIFORM,
+                    48,
+                ),
+                common::buffer(
+                    &self.device,
+                    "ProGPU native glyph records",
+                    bytemuck::cast_slice(page.records()),
+                    wgpu::BufferUsages::STORAGE,
+                    32,
+                ),
+                common::buffer(
+                    &self.device,
+                    "ProGPU native glyph segments",
+                    segments,
+                    wgpu::BufferUsages::STORAGE,
+                    48,
+                ),
+            ]
+        });
         let instances = common::buffer(
             &self.device,
             "ProGPU native glyph instances",
@@ -264,17 +345,20 @@ impl NativeGlyphPageEngine {
         } else {
             None
         };
-        let horizontal = if page.has_binary_glyphs() {
+        let horizontal = if binary_work {
             Some(staging("ProGPU native binary horizontal coverage", false))
         } else {
             None
         };
         let bindings = |layout: &wgpu::BindGroupLayout, binary: bool, fragment: bool| {
+            let [uniforms, records, segments] = raster_buffers
+                .as_ref()
+                .expect("raster work retains source buffers");
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &uniforms,
+                        buffer: uniforms,
                         offset: 0,
                         size: NonZeroU64::new(48),
                     }),
@@ -312,7 +396,7 @@ impl NativeGlyphPageEngine {
                 entries: &entries,
             })
         };
-        let compute = if page.has_vector_glyphs() && !fragment {
+        let compute = if vector_work && !fragment {
             let p = self
                 .compute
                 .as_ref()
@@ -323,7 +407,7 @@ impl NativeGlyphPageEngine {
         } else {
             None
         };
-        let binary = if page.has_binary_glyphs() {
+        let binary = if binary_work {
             let p = self
                 .binary
                 .as_ref()
@@ -334,7 +418,7 @@ impl NativeGlyphPageEngine {
         } else {
             None
         };
-        let fragment = if page.has_vector_glyphs() && fragment {
+        let fragment = if vector_work && fragment {
             let p = self
                 .fragment
                 .as_ref()
@@ -346,7 +430,7 @@ impl NativeGlyphPageEngine {
             None
         };
         let (gray, gray_view, color, color_view, sampler) =
-            atlas_resources(&self.device, page.as_ref(), prior, &mut metrics);
+            atlas_resources(&self.device, page.as_ref(), &atlas, &mut metrics);
         for (bitmap, raster) in page.color_bitmaps().iter().zip(page.color_rasters()) {
             let count = u64::from(bitmap.row_bytes) * u64::from(bitmap.height - 1)
                 + u64::from(bitmap.width) * 4;
@@ -383,10 +467,11 @@ impl NativeGlyphPageEngine {
         if let Some(error) = scope.pop().await {
             return Err(error.into());
         }
-        let mut buffers = vec![uniforms, records, segments];
-        if let Some(h) = horizontal {
-            buffers.push(h);
-        }
+        let buffers = raster_buffers
+            .into_iter()
+            .flatten()
+            .chain(horizontal)
+            .collect();
         Ok(Arc::new(PreparedNativeGlyph {
             device: self.device.clone(),
             page,
@@ -398,6 +483,7 @@ impl NativeGlyphPageEngine {
             instances,
             paints,
             coverage,
+            cpu_growth_staging: None,
             _buffers: buffers,
             compute,
             binary,
@@ -549,6 +635,7 @@ impl<P: NativeGlyphRasterPlan + 'static> PreparedNativeGlyph<P> {
             instances: self.instances.clone(),
             paints: self.paints.clone(),
             coverage: None,
+            cpu_growth_staging: None,
             _buffers: Vec::new(),
             compute: None,
             binary: None,
@@ -589,17 +676,77 @@ impl<P: NativeGlyphRasterPlan + 'static> PreparedNativeGlyph<P> {
     pub fn metrics(&self) -> NativeRasterResourceMetrics {
         self.metrics
     }
+    pub(crate) fn texture_allocations(&self) -> u64 {
+        let bytes = self.metrics.texture_bytes;
+        let all = u64::from(self.page.atlas_size()).pow(2)
+            + u64::from(self.page.color_atlas_size().max(1)).pow(2) * 4;
+        u64::from(bytes != 0) + u64::from(bytes == all)
+    }
     pub fn cpu_implementation(&self) -> Option<NativeGlyphCpuImplementation> {
         self.cpu_implementation
     }
     pub fn cpu_metrics(&self) -> Option<NativeGlyphCpuMetrics> {
         self.cpu_metrics
     }
-    pub fn encode_coverage(&self, encoder: &mut wgpu::CommandEncoder) {
-        if self.coverage_ready
-            || self.page.work_indices().is_empty()
-            || self.cpu_implementation.is_some()
+    /// Atlas migration is its own queue submission before the new raster work.
+    pub(crate) fn encode_growth(
+        &self,
+        source: &Self,
+        size: u32,
+    ) -> Result<wgpu::CommandBuffer, Error> {
+        if source.device != self.device
+            || source.gray.width() != size
+            || source.gray.height() != size
+            || self.gray.width() <= size
         {
+            return Err(Error::ResourceDomain);
+        }
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Native glyph atlas growth"),
+            });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &source.gray,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.gray,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+        );
+        Ok(encoder.finish())
+    }
+    pub fn encode_coverage(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.coverage_ready || self.page.work_indices().is_empty() {
+            return;
+        }
+        if let Some(staging) = &self.cpu_growth_staging {
+            for &index in self.page.work_indices() {
+                let raster = self.page.rasters()[index as usize];
+                common::copy(
+                    encoder,
+                    staging,
+                    &self.gray,
+                    [raster.atlas_x, raster.atlas_y],
+                    [raster.width, raster.height],
+                    u64::from(raster.output_offset),
+                    raster.output_bytes_per_row,
+                );
+            }
+            return;
+        }
+        if self.cpu_implementation.is_some() {
             return;
         }
         if let Some((fragment, binding)) = &self.fragment {
@@ -748,7 +895,7 @@ fn layout(device: &wgpu::Device, binary: bool, fragment: bool) -> wgpu::BindGrou
 fn atlas_resources<P: NativeGlyphRasterPlan>(
     device: &wgpu::Device,
     page: &P,
-    prior: Option<&PreparedNativeGlyph<P>>,
+    atlas: &AtlasAccess<'_, P>,
     metrics: &mut NativeRasterResourceMetrics,
 ) -> (
     wgpu::Texture,
@@ -757,16 +904,33 @@ fn atlas_resources<P: NativeGlyphRasterPlan>(
     wgpu::TextureView,
     wgpu::Sampler,
 ) {
+    let prior = atlas.prior;
     let gray = prior
         .filter(|old| old.page.atlas_size() == page.atlas_size())
         .map(|old| old.gray.clone());
     let color = prior
-        .filter(|old| old.page.color_atlas_size() == page.color_atlas_size())
+        .filter(|old| atlas.reuse_color && old.page.color_atlas_size() == page.color_atlas_size())
         .map(|old| old.color.clone());
     metrics.texture_bytes = u64::from(gray.is_none()) * u64::from(page.atlas_size()).pow(2)
         + u64::from(color.is_none()) * u64::from(page.color_atlas_size().max(1)).pow(2) * 4;
     let gray = gray.unwrap_or_else(|| {
-        common::texture(device, page.atlas_size(), wgpu::TextureFormat::R8Unorm)
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ProGPU native R8 glyph atlas"),
+            size: wgpu::Extent3d {
+                width: page.atlas_size(),
+                height: page.atlas_size(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
     });
     let color = color.unwrap_or_else(|| {
         common::texture(

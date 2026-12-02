@@ -7,7 +7,7 @@ use crate::native_scene::{
     engine_resources::{
         NativeExternalImageInfo, NativeGlyphPage, NativeGlyphRasterPage, NativeImagePage,
         NativePathPage, NativePathRasterPage, NativeRgbGlyphPage, NativeThreeDPage,
-        NativeVectorPage,
+        NativeVectorPage, glyph::NativeGlyphAtlasHistory,
     },
 };
 
@@ -295,6 +295,32 @@ impl NativeSceneResourcePlan {
         glyph_atlas_size: u32,
         staged_signed_winding: bool,
     ) -> Result<NativeSceneRasterPages, Error> {
+        self.raster_pages_with_atlas(
+            path_atlas_size,
+            glyph_atlas_size,
+            staged_signed_winding,
+            None,
+        )
+    }
+    pub(crate) fn retained_raster_pages(
+        self: &Arc<Self>,
+        path_atlas_size: u32,
+        glyph_atlas: &NativeGlyphAtlasHistory,
+    ) -> Result<NativeSceneRasterPages, Error> {
+        self.raster_pages_with_atlas(
+            path_atlas_size,
+            glyph_atlas.size(),
+            false,
+            Some(glyph_atlas),
+        )
+    }
+    fn raster_pages_with_atlas(
+        self: &Arc<Self>,
+        path_atlas_size: u32,
+        glyph_atlas_size: u32,
+        staged_signed_winding: bool,
+        history: Option<&NativeGlyphAtlasHistory>,
+    ) -> Result<NativeSceneRasterPages, Error> {
         let paths = self
             .paths
             .as_ref()
@@ -309,7 +335,15 @@ impl NativeSceneResourcePlan {
             .glyphs
             .as_ref()
             .map(|page| {
-                NativeGlyphRasterPage::compile(page.clone(), glyph_atlas_size, 1.0).map(Arc::new)
+                match history {
+                    Some(history) => NativeGlyphRasterPage::compile_retained(
+                        page.clone(),
+                        history,
+                        self.frame().dpi_scale,
+                    ),
+                    None => NativeGlyphRasterPage::compile(page.clone(), glyph_atlas_size, 1.0),
+                }
+                .map(Arc::new)
             })
             .transpose()?;
         Ok(NativeSceneRasterPages {

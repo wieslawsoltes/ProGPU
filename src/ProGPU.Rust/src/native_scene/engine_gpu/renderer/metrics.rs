@@ -287,7 +287,7 @@ pub(super) fn prepared(
     ])?;
     result.texture_allocations = sum([
         u64::from(pages.paths.texture_bytes != 0),
-        u64::from(pages.glyphs.texture_bytes != 0) * 2,
+        pages.glyph_texture_allocations,
         pages.images.texture_allocations,
         pages.three_d.texture_allocations,
         layer_allocations(result.layers)?,

@@ -3,7 +3,7 @@
 use super::*;
 use crate::native_scene::{
     engine_gpu::cache::{NativePageCacheIdentity, NativeReplayCacheIdentity},
-    engine_resources::{NativeGlyphRasterPage, NativePathRasterPage},
+    engine_resources::{NativeGlyphRasterPage, NativePathRasterPage, PreparedNativeGlyphPage},
     execution::NativeSceneResourcePlan,
 };
 
@@ -131,6 +131,7 @@ impl FamilyCache {
         source: &Arc<NativeGlyphRasterPage>,
         external: &NativeExternalImages,
         pipelines: &NativePipelineCache,
+        retained_atlas: Option<&PreparedNativeGlyphPage>,
     ) -> Option<Arc<NativeGlyphRenderPage>> {
         let old = self.glyphs.as_ref()?;
         let raster = old.page.page().page();
@@ -140,6 +141,15 @@ impl FamilyCache {
             || raster.color_atlas_size() != source.color_atlas_size()
         {
             return None;
+        }
+        if let Some(update) = source.atlas_update() {
+            if !update.keeps_prior
+                || !source.work_indices().is_empty()
+                || retained_atlas
+                    .is_none_or(|atlas| atlas.gray_texture() != old.page.page().gray_texture())
+            {
+                return None;
+            }
         }
         let raster = Arc::new(old.page.page().rebind_completed(source.clone()));
         let paints = old

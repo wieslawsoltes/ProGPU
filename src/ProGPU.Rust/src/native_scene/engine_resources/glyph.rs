@@ -6,9 +6,12 @@ use crate::native_scene::{
     registered_glyphs::{ResolvedGlyphKeys, ResolvedOutline},
     semantic::{glyph_scan, text, values},
 };
+mod atlas;
 mod compile;
 mod cpu;
 pub(crate) mod plan;
+pub(crate) use atlas::NativeGlyphAtlasHistory;
+pub use atlas::NativeGlyphAtlasMetrics;
 pub use cpu::{
     NativeGlyphCoverage, NativeGlyphCpuCoverage, NativeGlyphCpuImplementation,
     NativeGlyphCpuMetrics, NativeGlyphCpuPolicy, NativeGlyphCpuUpload,

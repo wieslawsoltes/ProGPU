@@ -26,7 +26,7 @@ pub use three_d::{NativeThreeDDepthTarget, NativeThreeDPageEngine, PreparedNativ
 pub mod advanced_blend;
 pub mod effects;
 mod geometry;
-mod glyph;
+pub(crate) mod glyph;
 mod glyph_rgb;
 pub mod layers;
 pub mod pictures;
@@ -41,10 +41,10 @@ pub use glyph_rgb::{
 };
 pub(crate) mod path;
 pub use glyph::{
-    NativeColorGlyphRaster, NativeGlyphCpuCoverage, NativeGlyphCpuImplementation,
-    NativeGlyphCpuMetrics, NativeGlyphCpuPolicy, NativeGlyphCpuUpload, NativeGlyphDrawRange,
-    NativeGlyphPage, NativeGlyphPageMetrics, NativeGlyphPaintResource, NativeGlyphRaster,
-    NativeGlyphRasterPage,
+    NativeColorGlyphRaster, NativeGlyphAtlasMetrics, NativeGlyphCpuCoverage,
+    NativeGlyphCpuImplementation, NativeGlyphCpuMetrics, NativeGlyphCpuPolicy,
+    NativeGlyphCpuUpload, NativeGlyphDrawRange, NativeGlyphPage, NativeGlyphPageMetrics,
+    NativeGlyphPaintResource, NativeGlyphRaster, NativeGlyphRasterPage,
 };
 pub use path::{
     NativePathDrawRange, NativePathPage, NativePathPageMetrics, NativePathRaster,
