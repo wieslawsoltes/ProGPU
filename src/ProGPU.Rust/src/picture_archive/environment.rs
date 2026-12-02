@@ -12,18 +12,25 @@ use std::{
 /// Original selected resource dictionary key, independent of platform family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ArchiveElementTheme {
+    /// Use the original default element theme.
     #[default]
     Default,
+    /// Select the light element theme.
     Light,
+    /// Select the dark element theme.
     Dark,
 }
 /// Original dictionary selection includes the independent high-contrast override.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ArchiveThemeDictionaryKind {
+    /// Select the default theme dictionary.
     #[default]
     Default,
+    /// Select the light theme dictionary.
     Light,
+    /// Select the dark theme dictionary.
     Dark,
+    /// Select the independent high-contrast dictionary.
     HighContrast,
 }
 impl ArchiveThemeDictionaryKind {
@@ -42,12 +49,18 @@ impl ArchiveThemeDictionaryKind {
 /// null shadows later dictionaries, exactly as ResolveThemeBrush's checked cast.
 #[derive(Clone, Debug)]
 pub enum ArchiveThemeValue {
+    /// Actual archive brush returned by the source lookup.
     Brush(Arc<ArchiveBrush>),
+    /// Original alias key and optional independent lookup root.
     Alias {
+        /// Resource key of the alias target.
         key: Arc<str>,
+        /// Original lookup root for this alias, when supplied.
         lookup_root: Option<Arc<ArchiveThemeLookupRoot>>,
     },
+    /// Present value of a different resource type.
     NonBrush,
+    /// Present resource with a null value.
     Null,
 }
 /// Immutable original dictionary inventory, including declaration-order merged
@@ -157,15 +170,20 @@ impl ArchiveResourceDictionary {
 /// ActualTheme, and the original nearest-to-farthest parent ordering is retained.
 #[derive(Clone, Debug)]
 pub struct ArchiveThemeElement {
+    /// Original effective theme of the source element.
     pub theme: ArchiveElementTheme,
+    /// Resource dictionary associated with this element.
     pub resources: Option<Arc<ArchiveResourceDictionary>>,
+    /// Parent in the original contiguous element chain.
     pub parent: Option<Arc<ArchiveThemeElement>>,
 }
 /// Typed lookup-root identity; a dictionary and a FrameworkElement have distinct
 /// original lookup behavior, particularly application theme selection.
 #[derive(Clone, Debug)]
 pub enum ArchiveThemeLookupRoot {
+    /// Lookup rooted in an original resource dictionary.
     Dictionary(Arc<ArchiveResourceDictionary>),
+    /// Lookup rooted in an original framework element.
     Element(Arc<ArchiveThemeElement>),
 }
 /// Frozen original lookup inputs. `platform` contains the actual results of the
@@ -173,19 +191,26 @@ pub enum ArchiveThemeLookupRoot {
 /// absence does not claim that a platform provider was available.
 #[derive(Clone, Debug, Default)]
 pub struct ArchiveMaterialEnvironment {
+    /// Original fallback theme selection.
     pub theme: ArchiveElementTheme,
+    /// Whether the active environment selects high contrast.
     pub high_contrast: bool,
+    /// Original explicit lookup-root object.
     pub lookup_root: Option<Arc<ArchiveThemeLookupRoot>>,
+    /// Original target framework element.
     pub target: Option<Arc<ArchiveThemeElement>>,
     /// DependencyObject ancestors that are FrameworkElements, in original order.
     /// These remain distinct from a FrameworkElement's contiguous parent chain.
     pub ancestors: Arc<[Arc<ArchiveThemeElement>]>,
+    /// Application resource dictionary, when available.
     pub application: Option<Arc<ArchiveResourceDictionary>>,
+    /// Frozen platform resource dictionary for the selected source environment.
     pub platform: Option<Arc<ArchiveResourceDictionary>>,
 }
 /// Explicit source adapter seam. The caller captures a coherent immutable host
 /// generation once; this provider is never stored in a prepared scene or encoded.
 pub trait ArchiveMaterialProvider {
+    /// Capture the immutable lookup inputs for one source-host generation.
     fn snapshot(&self) -> Result<ArchiveMaterialEnvironment>;
 }
 impl ArchiveMaterialEnvironment {

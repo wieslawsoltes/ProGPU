@@ -1,16 +1,25 @@
 //! Original 128-byte typed input geometry, separate from broad-phase bounds.
 use super::*;
 use bytemuck::{Pod, Zeroable};
+/// Exact geometric test selected by an original hit record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum HitPrimitiveKind {
+    /// Test only the admitted local bounding rectangle.
     Bounds = 0,
+    /// Test rectangular or rounded rectangular fill.
     RectangleFill = 1,
+    /// Test rectangular or rounded rectangular stroke.
     RectangleStroke = 2,
+    /// Test ellipse fill.
     EllipseFill = 3,
+    /// Test ellipse stroke.
     EllipseStroke = 4,
+    /// Test line stroke with its selected endpoint caps.
     LineStroke = 5,
+    /// Test winding against the original fill path segments.
     PathFill = 6,
+    /// Test the original stroked path segments.
     PathStroke = 7,
 }
 /// Exact original primitive wire. Geometry data and clip segments remain
@@ -18,27 +27,47 @@ pub enum HitPrimitiveKind {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct HitPrimitive {
+    /// Minimum world coordinate of the broad-phase envelope.
     pub bounds_min: [f32; 2],
+    /// Maximum world coordinate of the broad-phase envelope.
     pub bounds_max: [f32; 2],
+    /// First local geometry data vector selected by the primitive kind.
     pub data0: [f32; 4],
+    /// Second local geometry data vector selected by the primitive kind.
     pub data1: [f32; 4],
+    /// Third local geometry data vector selected by the primitive kind.
     pub data2: [f32; 4],
+    /// World-to-local horizontal transform coefficients with translation.
     pub inverse_transform0: [f32; 4],
+    /// World-to-local vertical transform coefficients with translation.
     pub inverse_transform1: [f32; 4],
+    /// Original geometric test kind.
     pub kind: u32,
+    /// Visibility and query participation bits.
     pub flags: u32,
+    /// Application hit owner ID.
     pub id: i32,
+    /// Original z order used to rank hits.
     pub z_index: f32,
+    /// Offset of the original clip's first path segment.
     pub clip_start_segment: u32,
+    /// Number of original path segments in this clip.
     pub clip_segment_count: u32,
+    /// Original clip geometry fill rule.
     pub clip_fill_rule: u32,
+    /// Flags selecting additional path clipping.
     pub clip_flags: u32,
 }
 impl HitPrimitive {
+    /// Primitive is visible.
     pub const VISIBLE: u32 = 1;
+    /// Primitive participates in hit testing.
     pub const HIT_TEST_VISIBLE: u32 = 2;
+    /// Primitive participates only in point queries.
     pub const POINT_ONLY: u32 = 4;
+    /// Primitive participates only in region queries.
     pub const REGION_ONLY: u32 = 8;
+    /// Replace this primitive's visibility and query flags after admission.
     pub fn with_flags(mut self, flags: u32) -> Result<Self> {
         if flags & !15 != 0 || flags & 12 == 12 {
             return Err(ArchiveError::InvalidData);
@@ -46,11 +75,13 @@ impl HitPrimitive {
         self.flags = flags;
         Ok(self)
     }
+    /// Set the broad-phase world envelope independently of the precise geometry.
     pub fn with_world_bounds(mut self, min: [f32; 2], max: [f32; 2]) -> Self {
         self.bounds_min = min;
         self.bounds_max = max;
         self
     }
+    /// Attach an exact clip segment range and original fill rule.
     pub fn with_clip(mut self, start: u32, count: u32, rule: FillRule) -> Self {
         self.clip_start_segment = start;
         self.clip_segment_count = count;
@@ -86,6 +117,7 @@ impl HitPrimitive {
             ..Default::default()
         }
     }
+    /// Create a bounds-only primitive in the supplied world transform.
     pub fn bounds(id: i32, b: [f32; 4], transform: Matrix4, z: f32) -> Self {
         Self::create(
             HitPrimitiveKind::Bounds,
@@ -98,6 +130,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create a fill primitive with independent horizontal and vertical corner radii.
     pub fn rectangle_fill(
         id: i32,
         b: [f32; 4],
@@ -116,6 +149,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create a rounded rectangular stroke primitive with original width and tolerance.
     pub fn rectangle_stroke(
         id: i32,
         b: [f32; 4],
@@ -136,6 +170,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create an ellipse fill from its local enclosing edges.
     pub fn ellipse_fill(id: i32, b: [f32; 4], transform: Matrix4, z: f32) -> Self {
         Self::create(
             HitPrimitiveKind::EllipseFill,
@@ -148,6 +183,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create an ellipse stroke from its local enclosing edges, width, and tolerance.
     pub fn ellipse_stroke(
         id: i32,
         b: [f32; 4],
@@ -167,6 +203,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create a directed line stroke primitive with original endpoint cap choices.
     pub fn line_stroke(
         id: i32,
         a: [f32; 2],
@@ -217,6 +254,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create a fill primitive that references the original exact path segment range.
     pub fn path_fill(
         id: i32,
         b: [f32; 4],
@@ -237,6 +275,7 @@ impl HitPrimitive {
             z,
         )
     }
+    /// Create a stroke primitive referencing the original path, width, and caps.
     pub fn path_stroke(
         id: i32,
         b: [f32; 4],

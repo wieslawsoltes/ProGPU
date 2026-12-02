@@ -10,9 +10,13 @@ use std::{ops::Range, sync::Arc};
 /// Original generic-vector command versus explicit dedicated extension route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreeDRoute {
+    /// Ordinary archived 3D line routed through vector rendering.
     Line,
+    /// Original dedicated 3D line extension.
     LineExtension,
+    /// Ordinary archived ACIS edge drawing.
     Acis,
+    /// Original dedicated ACIS edge extension.
     AcisExtension,
 }
 /// Original complete source owner, separate from later uniform camera selection.
@@ -172,6 +176,7 @@ impl ArchiveThreeDDraw {
         result.validate()?;
         Ok(result)
     }
+    /// Return the original selected command or extension route.
     pub fn route(&self) -> ThreeDRoute {
         self.route
     }
@@ -180,15 +185,19 @@ impl ArchiveThreeDDraw {
             && (matches!(self.route, ThreeDRoute::Line | ThreeDRoute::LineExtension)
                 || self.selected_edges().is_ok_and(|v| !v.is_empty()))
     }
+    /// Return the separately selected camera transform, when present.
     pub fn camera(&self) -> Option<Matrix4> {
         self.camera
     }
+    /// Return the current source model placement.
     pub fn transform(&self) -> Matrix4 {
         self.transform
     }
+    /// Return the accumulated draw opacity.
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
+    /// Borrow the original archived 3D source command.
     pub fn command(&self) -> &Arc<ArchiveCommand> {
         &self.command
     }

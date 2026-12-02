@@ -23,6 +23,7 @@ pub struct ArchiveVectorDraw {
     direct: Option<Arc<super::geometry_draw::DirectRoundedPath>>,
 }
 impl ArchiveVectorDraw {
+    /// Construct an owned vector draw from the original command and shared source points.
     pub fn new(
         command: Arc<ArchiveCommand>,
         points: Arc<[[f32; 2]]>,
@@ -194,6 +195,7 @@ impl ArchiveVectorDraw {
         };
         Some([bounds, shader])
     }
+    /// Borrow the original archived command.
     pub fn command(&self) -> &Arc<ArchiveCommand> {
         &self.command
     }
@@ -201,9 +203,11 @@ impl ArchiveVectorDraw {
     pub fn points(&self) -> &Arc<[[f32; 2]]> {
         &self.points
     }
+    /// Return the current source-to-draw placement.
     pub fn transform(&self) -> Matrix4 {
         self.transform
     }
+    /// Return the accumulated draw opacity.
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
@@ -214,21 +218,25 @@ impl ArchiveVectorDraw {
         self.validate()?;
         Ok(self)
     }
+    /// Realize the vector brush selected by the original draw.
     pub fn brush(&self) -> Result<Arc<Brush>, Error> {
         self.brush.clone().ok_or(Error::UnsupportedExecution)
     }
+    /// Return a draw with its current placement composed with the supplied transform.
     pub fn placed(&self, transform: Matrix4) -> Result<Self, Error> {
         let mut draw = self.clone();
         draw.transform = draw.transform * transform;
         draw.validate()?;
         Ok(draw)
     }
+    /// Return a draw with the supplied opacity multiplier applied.
     pub fn with_opacity(&self, multiplier: f32) -> Result<Self, Error> {
         let mut draw = self.clone();
         draw.opacity *= multiplier;
         draw.validate()?;
         Ok(draw)
     }
+    /// Validate the original command and selected vector execution route.
     pub fn validate(&self) -> Result<(), Error> {
         if !self.opacity.is_finite() {
             return Err(Error::InvalidInput);

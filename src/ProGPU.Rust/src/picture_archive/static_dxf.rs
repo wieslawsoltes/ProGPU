@@ -27,9 +27,13 @@ pub use gpu::{
 /// to text-derived path gamma and does not multiply ordinary path raster scale.
 #[derive(Clone, Debug)]
 pub struct StaticDxfCompileOptions {
+    /// Actual source DPI scale used during static compilation.
     pub dpi_scale: f32,
+    /// Original static zoom argument used for text-derived path coverage.
     pub static_zoom: f32,
+    /// Whether the compilation uses the source offscreen policy.
     pub offscreen: bool,
+    /// Frozen resource lookup generation for original archive materials.
     pub materials: Option<Arc<ArchiveMaterialEnvironment>>,
     /// Actual Unicode/fallback generation for original DrawText layout.
     pub text: Option<Arc<super::ArchiveTextEnvironment>>,
@@ -50,12 +54,17 @@ impl Default for StaticDxfCompileOptions {
 /// its compiled vectors in DrawStaticDxfBuffer, unlike the ordinary no-op route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaticDxfBatchKind {
+    /// Batch of compiled vector draws.
     Vector,
+    /// Batch using the original hatch pipeline.
     Hatch,
+    /// Batch of glyph atlas text instances.
     Text,
 }
+/// One original static execution family and contiguous inventory range.
 #[derive(Clone, Debug)]
 pub struct StaticDxfBatch {
+    /// Execution family of this source batch.
     pub kind: StaticDxfBatchKind,
     /// Vector/Hatch index range or Text instance range, in its original stream.
     pub indices: Range<u32>,
@@ -220,9 +229,11 @@ impl StaticDxfBuffer {
             None,
         )
     }
+    /// Borrow the actual frozen picture provider.
     pub fn source(&self) -> &Arc<ArchivePicture> {
         &self.0.source
     }
+    /// Borrow the original compile-time selections.
     pub fn options(&self) -> &StaticDxfCompileOptions {
         &self.0.options
     }
@@ -236,35 +247,44 @@ impl StaticDxfBuffer {
             1.0
         }
     }
+    /// Borrow the compiled static mesh.
     pub fn mesh(&self) -> &Mesh {
         &self.0.compiled.mesh
     }
+    /// Borrow the frozen material page shared by the compiled batches.
     pub fn materials(&self) -> &crate::vector::MaterialPage {
         self.0.compiled.materials()
     }
+    /// Borrow the compiled ranges in original batch order.
     pub fn batches(&self) -> &[StaticDxfBatch] {
         &self.0.batches
     }
+    /// Return the number of retained path raster requests.
     pub fn path_raster_count(&self) -> usize {
         self.0.compiled.path_raster_count()
     }
+    /// Return the selected compiled path coverage atlas extent.
     pub fn atlas_size(&self) -> u32 {
         self.0.compiled.atlas_size()
     }
+    /// Report whether the final static generation has any drawing work.
     pub fn is_empty(&self) -> bool {
         self.mesh().indices().is_empty()
             && self.0.retained_glyphs.is_empty()
             && self.text_instance_count() == 0
     }
+    /// Test whether both handles share the same immutable compiled generation.
     pub fn same_generation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn identity(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }
+    /// Borrow the retained analytic glyph outlines and placements.
     pub fn retained_glyphs(&self) -> &StaticRetainedGlyphGeometry {
         &self.0.retained_glyphs
     }
+    /// Return the number of retained atlas-backed text instances.
     pub fn text_instance_count(&self) -> usize {
         #[cfg(feature = "gpu")]
         {
@@ -280,6 +300,7 @@ impl StaticDxfBuffer {
     pub fn text_instances(&self) -> &[crate::text::paint::GlyphInstance] {
         &self.0.compiled.glyphs
     }
+    /// Return statistics for the actual frozen glyph atlas, when captured.
     #[cfg(feature = "gpu")]
     pub fn glyph_atlas_statistics(&self) -> Option<crate::text::glyph::GlyphAtlasStatistics> {
         self.0.glyph_atlas.as_ref().map(|v| v.statistics)

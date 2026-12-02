@@ -14,21 +14,30 @@ mod pipeline;
 /// those inputs and uses its fixed straight source-over pipeline.
 #[derive(Clone, Copy, Debug)]
 pub struct StaticHatchTarget {
+    /// Projection of the actual receiving attachment.
     pub projection: Matrix4,
+    /// Placement applied when replaying the immutable static generation.
     pub placement: Matrix4,
+    /// Optional original static viewport zoom and pan.
     pub viewport: Option<StaticHatchViewport>,
+    /// Physical attachment width and height in pixels.
     pub size: [u32; 2],
+    /// Logical canvas width and height used by the shader.
     pub canvas_size: [f32; 2],
+    /// Physical pixels per logical drawing unit.
     pub dpi_scale: f32,
+    /// Actual receiving attachment format.
     pub format: wgpu::TextureFormat,
     /// Original primary target admits1/4; original offscreen target uses1.
     pub sample_count: u32,
 }
 impl StaticHatchTarget {
+    /// Compose the selected viewport matrix and replay placement.
     pub fn model_to_screen(&self) -> Matrix4 {
         self.viewport
             .map_or(self.placement, |v| v.matrix() * self.placement)
     }
+    /// Admit the actual render target settings against the receiving device limits.
     pub fn validate(&self, device: &wgpu::Device) -> Result<(), Error> {
         if self.size.contains(&0)
             || self
@@ -100,16 +109,27 @@ const _: () = assert!(size_of::<Uniforms>() == 224);
 /// second boundary/material upload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticHatchMetrics {
+    /// Number of original source commands retained.
     pub source_commands: u32,
+    /// Number of original hatch boundary descriptors.
     pub records: u32,
+    /// Number of original packed boundary segments.
     pub segments: u32,
+    /// Number of original compiled batch ranges.
     pub batches: u32,
+    /// Number of nonempty hatch draw ranges.
     pub draw_calls: u32,
+    /// Actual bytes uploaded for static vertices and indices.
     pub geometry_upload_bytes: u64,
+    /// Actual bytes uploaded for boundary descriptors and segments.
     pub boundary_upload_bytes: u64,
+    /// Actual bytes uploaded for source materials.
     pub material_upload_bytes: u64,
+    /// Actual bytes uploaded for target uniforms.
     pub uniform_upload_bytes: u64,
+    /// Resident bytes attributed to the static GPU generation.
     pub static_resident_bytes: u64,
+    /// Count of reuses of an existing uploaded generation.
     pub generation_cache_hits: u32,
 }
 impl StaticHatchMetrics {
@@ -151,12 +171,15 @@ pub struct UploadedStaticHatches {
     metrics: StaticHatchMetrics,
 }
 impl UploadedStaticHatches {
+    /// Borrow the uploaded immutable hatch source.
     pub fn source(&self) -> &StaticHatchBuffer {
         &self.resources.source
     }
+    /// Borrow the device owning this uploaded generation.
     pub fn device(&self) -> &wgpu::Device {
         &self.resources.device
     }
+    /// Return the actual upload metrics.
     pub fn metrics(&self) -> StaticHatchMetrics {
         self.metrics
     }
@@ -175,12 +198,15 @@ struct Prepared {
 #[derive(Clone)]
 pub struct PreparedStaticHatches(Arc<Prepared>);
 impl PreparedStaticHatches {
+    /// Borrow the immutable hatch compilation used for this preparation.
     pub fn source(&self) -> &StaticHatchBuffer {
         &self.0.uploaded.source
     }
+    /// Return the captured actual render target parameters.
     pub fn target(&self) -> StaticHatchTarget {
         self.0.target
     }
+    /// Return this target preparation's metrics.
     pub fn metrics(&self) -> StaticHatchMetrics {
         self.0.metrics
     }
@@ -236,9 +262,11 @@ pub struct StaticHatchEngine {
     pipelines: HashMap<(wgpu::TextureFormat, u32), Arc<pipeline::Pipeline>>,
 }
 impl StaticHatchEngine {
+    /// Create a static hatch engine on the selected device.
     pub fn new(device: &wgpu::Device) -> Result<Self, Error> {
         Self::new_with_preference(device, ExecutionPreference::Automatic)
     }
+    /// Create an engine after admitting the requested execution preference.
     pub fn new_with_preference(
         device: &wgpu::Device,
         preference: ExecutionPreference,
@@ -255,12 +283,15 @@ impl StaticHatchEngine {
             pipelines: HashMap::new(),
         })
     }
+    /// Borrow the device owning the pipeline and uploaded generations.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual selected hatch shader execution route.
     pub fn execution_path(&self) -> ExecutionPath {
         ExecutionPath::GpuShader
     }
+    /// Count currently retained render pipeline variants.
     pub fn pipeline_count(&self) -> usize {
         self.pipelines.len()
     }
@@ -309,6 +340,7 @@ impl StaticHatchEngine {
                 sum.checked_add(*value).ok_or(Error::Capacity)
             })
     }
+    /// Upload or reuse the immutable original static hatch generation.
     pub async fn upload(
         &mut self,
         source: &StaticHatchBuffer,
@@ -387,6 +419,7 @@ impl StaticHatchEngine {
         self.uploaded.insert(identity, Arc::downgrade(&resources));
         Ok(UploadedStaticHatches { resources, metrics })
     }
+    /// Prepare uploaded hatch draws for the supplied actual render target.
     pub async fn prepare(
         &mut self,
         uploaded: &UploadedStaticHatches,

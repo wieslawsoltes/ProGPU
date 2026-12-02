@@ -67,12 +67,15 @@ impl ArchiveGeometryDraw {
     pub(crate) fn compile_only(&self) -> bool {
         self.command.kind == ArchiveCommandKind::DrawExtension && self.command.extension_id == 4
     }
+    /// Borrow the original archived geometry command.
     pub fn command(&self) -> &Arc<ArchiveCommand> {
         &self.command
     }
+    /// Return the current source-to-draw placement.
     pub fn transform(&self) -> Matrix4 {
         self.transform
     }
+    /// Return the accumulated draw opacity.
     pub fn opacity(&self) -> f32 {
         self.opacity
     }

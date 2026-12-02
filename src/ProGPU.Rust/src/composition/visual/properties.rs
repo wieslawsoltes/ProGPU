@@ -18,12 +18,16 @@ pub struct VisualVersions {
 pub enum VisualCompositeClip {
     /// Original x/y/width/height; far edges are computed by the real consumer.
     Rectangle {
+        /// Source rectangle edges encoded as x, y, width, and height.
         bounds: [f32; 4],
+        /// Independent rectangle clip transform.
         transform: Matrix4,
     },
     /// Actual immutable geometry owner, never replaced by its bounds.
     Geometry {
+        /// Actual path geometry retained as the clip source.
         geometry: Arc<PathGeometry>,
+        /// Independent geometry clip transform.
         transform: Matrix4,
     },
 }

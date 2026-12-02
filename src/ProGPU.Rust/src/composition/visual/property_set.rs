@@ -5,14 +5,23 @@ use std::collections::HashMap;
 /// Original strongly distinguished composition property kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompositionPropertyKind {
+    /// Boolean source value.
     Boolean,
+    /// Source color value.
     Color,
+    /// Two-dimensional affine matrix.
     Matrix3x2,
+    /// Four-dimensional homogeneous matrix.
     Matrix4x4,
+    /// Quaternion orientation.
     Quaternion,
+    /// Single scalar value.
     Scalar,
+    /// Two-component vector.
     Vector2,
+    /// Three-component vector.
     Vector3,
+    /// Four-component vector.
     Vector4,
 }
 /// Retained original property payload. Insertion preserves raw numeric values;

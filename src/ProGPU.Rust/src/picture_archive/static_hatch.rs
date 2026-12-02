@@ -19,15 +19,20 @@ pub use gpu::{
 /// append an extension-3 drawcall. Ordinary dynamic DrawHatch stays independent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaticHatchRoute {
+    /// Source entered through the ordinary DrawHatch command.
     DrawHatch,
+    /// Source entered through the dedicated hatch extension.
     Extension,
 }
 
 /// Original ordered static drawcall, including an empty boundary command.
 #[derive(Clone, Debug)]
 pub struct StaticHatchBatch {
+    /// Original command index in the retained source.
     pub command_index: u32,
+    /// Original command route used for this batch.
     pub route: StaticHatchRoute,
+    /// Range in the compiled static index stream.
     pub indices: Range<u32>,
 }
 
@@ -197,39 +202,50 @@ impl StaticHatchBuffer {
             },
         })))
     }
+    /// Borrow the original frozen command inventory.
     pub fn commands(&self) -> &[ArchiveCommand] {
         self.0.source.commands()
     }
+    /// Borrow the original picture provider when one supplied the commands.
     pub fn source_picture(&self) -> Option<&Arc<ArchivePicture>> {
         match &self.0.source {
             Source::Picture(p) => Some(p),
             Source::Commands(_) => None,
         }
     }
+    /// Return the static zoom recorded during source compilation.
     pub fn static_zoom(&self) -> f32 {
         self.0.static_zoom
     }
+    /// Borrow the compiled static hatch vertices.
     pub fn vertices(&self) -> &[VectorVertex] {
         self.0.mesh.vertices()
     }
+    /// Borrow the compiled static hatch index stream.
     pub fn indices(&self) -> &[u32] {
         self.0.mesh.indices()
     }
+    /// Borrow the original ordered boundary descriptors.
     pub fn records(&self) -> &[GpuHatchRecord] {
         &self.0.records
     }
+    /// Borrow the exact boundary segment storage.
     pub fn segments(&self) -> &[GpuHatchSegment] {
         &self.0.segments
     }
+    /// Borrow the compiled material table used by the static batches.
     pub fn materials(&self) -> &MaterialPage {
         &self.0.materials
     }
+    /// Borrow the original retained batch order, including empty ranges.
     pub fn batches(&self) -> &[StaticHatchBatch] {
         &self.0.batches
     }
+    /// Report whether the compilation draws any indexed geometry.
     pub fn is_empty(&self) -> bool {
         self.indices().is_empty()
     }
+    /// Test whether both handles share the same immutable static generation.
     pub fn same_generation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -240,6 +256,7 @@ impl StaticHatchBuffer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticHatchViewport(Matrix4);
 impl StaticHatchViewport {
+    /// Validate and capture the original zoom, pan, and screen center.
     pub fn new(zoom: f32, pan: [f32; 2], screen_center: [f32; 2]) -> Result<Self, Error> {
         let camera = Matrix4([
             [zoom, 0.0, 0.0, 0.0],
@@ -257,6 +274,7 @@ impl StaticHatchViewport {
         }
         Ok(Self(camera))
     }
+    /// Compute the original static mapping from model to screen.
     pub fn matrix(self) -> Matrix4 {
         self.0
     }

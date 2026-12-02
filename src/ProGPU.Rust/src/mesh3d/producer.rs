@@ -7,19 +7,32 @@ use crate::picture_archive::{ArchiveBrush, ArchiveMaterialEnvironment};
 /// while snapshotting; entries retain all actual GPU/material dependencies.
 #[derive(Clone, Debug)]
 pub struct DiffuseMaterial3D {
+    /// Original archive brush retained for the material channel.
     pub brush: Option<Arc<ArchiveBrush>>,
+    /// Select the color or specular destination of the brush.
     pub brush_target: MaterialBrushTarget3D,
+    /// Original straight RGBA material color.
     pub color: [f32; 4],
+    /// Original RGB specular tint.
     pub specular_color: [f32; 3],
+    /// Original specular response exponent.
     pub shininess: f32,
+    /// Original RGB material ambient factor.
     pub ambient_color: [f32; 3],
+    /// Original self-illumination factor.
     pub self_illumination: f32,
+    /// Owner that acquires the actual material texture generation.
     #[cfg(feature = "gpu")]
     pub texture_source: Option<Arc<dyn MeshTextureSource>>,
+    /// Original material texture effect parameters.
     pub texture_effect: MeshTextureEffect,
+    /// Original texture sample filtering selection.
     pub texture_sampling: crate::image::ImageSampling,
+    /// Original texture address policy.
     pub texture_tiling: MeshTextureTilingMode,
+    /// Original planar conversion when the source selects it.
     pub yuv_conversion: Option<crate::image_effect::YuvConversion>,
+    /// Original source crop, rotation, and mirror selection.
     pub texture_presentation: MeshTexturePresentation,
 }
 impl Default for DiffuseMaterial3D {
@@ -47,29 +60,40 @@ impl Default for DiffuseMaterial3D {
 /// Original unrecognized Material subtype remains distinct from absent material.
 #[derive(Clone, Debug)]
 pub enum MeshMaterial3D {
+    /// Supported original diffuse material with its retained brush and texture source.
     Diffuse(Arc<DiffuseMaterial3D>),
+    /// Other source material kinds that produce no diffuse material entry.
     Other,
 }
 /// Original Model3D transform is inherited by children even without a drawable
 /// GeometryModel3D. An absent mesh never becomes a fabricated triangle source.
 #[derive(Clone, Debug, Default)]
 pub struct MeshModel3D {
+    /// Local model transform composed with the parent visual transform.
     pub transform: Matrix4,
+    /// Original mesh geometry owned by this model.
     pub geometry: Option<MeshGeometry3D>,
+    /// Original front-face material when present.
     pub material: Option<MeshMaterial3D>,
+    /// Original back-face material when present.
     pub back_material: Option<MeshMaterial3D>,
 }
 /// Ordered source visual inventory. Other Visual3D subclasses do not traverse a
 /// synthetic ModelVisual child list, matching the original typed branch.
 #[derive(Clone, Debug)]
 pub enum MeshVisual3D {
+    /// A model visual with optional model content and ordered child visuals.
     Model {
+        /// Original mesh model content of the visual.
         content: Option<MeshModel3D>,
+        /// Original child owners in source order.
         children: Arc<[Arc<MeshVisual3D>]>,
     },
+    /// Other source visuals with no model or children for this producer.
     Other,
 }
 impl MeshVisual3D {
+    /// Create a model visual with the supplied content and an empty child list.
     pub fn model(content: MeshModel3D) -> Self {
         Self::Model {
             content: Some(content),

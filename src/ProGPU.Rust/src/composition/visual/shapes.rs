@@ -48,17 +48,35 @@ impl CompositionTrim {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompositionGeometryKind {
     /// Original center/radius pair.
-    Ellipse { center: [f32; 2], radius: [f32; 2] },
+    Ellipse {
+        /// Center in source shape coordinates.
+        center: [f32; 2],
+        /// Horizontal and vertical radii.
+        radius: [f32; 2],
+    },
     /// Original offset and nonnegative size.
-    Rectangle { offset: [f32; 2], size: [f32; 2] },
+    Rectangle {
+        /// Top-left corner in source shape coordinates.
+        offset: [f32; 2],
+        /// Width and height in source shape units.
+        size: [f32; 2],
+    },
     /// Original independent corner radii; clamp occurs at geometry preparation.
     RoundedRectangle {
+        /// Top-left corner in source shape coordinates.
         offset: [f32; 2],
+        /// Width and height in source shape units.
         size: [f32; 2],
+        /// Horizontal and vertical corner radii.
         radius: [f32; 2],
     },
     /// Original line, stroked only even when a fill material is supplied.
-    Line { start: [f32; 2], end: [f32; 2] },
+    Line {
+        /// Start point with the original start cap.
+        start: [f32; 2],
+        /// Endpoint with the original end cap.
+        end: [f32; 2],
+    },
     /// Typed immutable source path; None is the source no-path state.
     Path(Option<CompositionPath>),
 }
@@ -318,10 +336,14 @@ impl CompositionGeometry {
 /// Original composition view-box stretching modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompositionStretch {
+    /// Keep intrinsic dimensions without stretch.
     None,
+    /// Stretch each dimension independently to fill the receiving space.
     Fill,
+    /// Preserve aspect ratio and fit inside the receiving space.
     #[default]
     Uniform,
+    /// Preserve aspect ratio and cover the receiving space.
     UniformToFill,
 }
 /// Original view-box descriptor; alignment ratios remain finite but unclamped.
@@ -400,10 +422,14 @@ impl CompositionViewBox {
 /// MiterOrBevel through its default Miter branch; this port retains that policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompositionStrokeLineJoin {
+    /// Select miter joins.
     #[default]
     Miter,
+    /// Select bevel joins.
     Bevel,
+    /// Select round joins.
     Round,
+    /// Retain the original MiterOrBevel label, which follows the source miter branch.
     MiterOrBevel,
 }
 /// Original shape stroke state, including independent double dash snapshots.

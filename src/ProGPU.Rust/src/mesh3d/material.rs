@@ -1,20 +1,28 @@
 //! Original typed gradient and leased-texture material record lowering.
 use super::*;
 use crate::{image::ImageAlpha, image_effect::ImageEffectColorMatrix, vector::BrushKind};
+/// Material channel receiving the selected gradient brush.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum MaterialBrushTarget3D {
+    /// Use the brush as base material color.
     #[default]
     Color = 0,
+    /// Use the brush as the specular material contribution.
     Specular = 1,
 }
+/// Original material texture addressing and outside-region coverage policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum MeshTextureTilingMode {
+    /// Use the original non-tiled sampling policy.
     #[default]
     None = 0,
+    /// Repeat the admitted texture domain.
     Tile = 1,
+    /// Crop samples beyond the selected texture region.
     Crop = 2,
+    /// Extend the selected texture edges.
     Clamp = 3,
 }
 /// Original normalized crop, clockwise quarter-turn and horizontal mirror state.
@@ -34,6 +42,7 @@ impl Default for MeshTexturePresentation {
     }
 }
 impl MeshTexturePresentation {
+    /// Validate and clamp the normalized region and normalize the clockwise turn count.
     pub fn new(
         rect: [f32; 4],
         clockwise_quarter_turns: i32,
@@ -66,12 +75,15 @@ impl MeshTexturePresentation {
             is_mirrored,
         })
     }
+    /// Return the admitted crop as normalized x, y, width, and height.
     pub fn normalized_source_rect(self) -> [f32; 4] {
         self.normalized_source_rect
     }
+    /// Return the normalized clockwise rotation in quarter turns.
     pub fn clockwise_quarter_turns(self) -> u32 {
         self.clockwise_quarter_turns
     }
+    /// Report whether the source selects horizontal mirroring.
     pub fn is_mirrored(self) -> bool {
         self.is_mirrored
     }
@@ -80,14 +92,23 @@ impl MeshTexturePresentation {
 /// their operation ordering and fallback blur, not CPU pixel emulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshTextureEffect {
+    /// Original brightness offset.
     pub brightness: f32,
+    /// Original contrast multiplier.
     pub contrast: f32,
+    /// Original saturation multiplier.
     pub saturation: f32,
+    /// Original grayscale interpolation amount.
     pub grayscale: f32,
+    /// Original sepia interpolation amount.
     pub sepia: f32,
+    /// Original inversion amount.
     pub invert: f32,
+    /// Gaussian blur sigma in source texels.
     pub blur_sigma: f32,
+    /// Optional straight RGBA color transform.
     pub color_matrix: Option<ImageEffectColorMatrix>,
+    /// Whether to use luminance for output alpha.
     pub luminance_to_alpha: bool,
 }
 impl Default for MeshTextureEffect {
@@ -106,6 +127,7 @@ impl Default for MeshTextureEffect {
     }
 }
 impl MeshTextureEffect {
+    /// Clear the inline blur parameter after an actual prepared blur is selected.
     pub fn without_gaussian_blur(self) -> Self {
         Self {
             blur_sigma: 0.0,
@@ -116,10 +138,15 @@ impl MeshTextureEffect {
 /// Actual material texture selection supplied by the GPU lease admission step.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshMaterialState {
+    /// Width and height of the actual selected source texture.
     pub size: [u32; 2],
+    /// Alpha representation of the selected source.
     pub alpha: ImageAlpha,
+    /// Whether a source texture was successfully acquired.
     pub has_texture: bool,
+    /// Whether the acquired source is a planar pair with admitted YUV conversion.
     pub has_yuv: bool,
+    /// Whether a prepared Gaussian output replaced the source texture.
     pub prepared_blur: bool,
 }
 impl Default for MeshMaterialState {

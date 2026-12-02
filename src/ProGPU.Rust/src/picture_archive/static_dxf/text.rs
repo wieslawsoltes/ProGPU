@@ -18,10 +18,15 @@ use std::collections::HashMap;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct StaticRetainedGlyphInstance {
+    /// Original transform placing the retained glyph outline.
     pub transform: [[f32; 4]; 4],
+    /// Straight RGBA glyph draw color.
     pub color: [f32; 4],
+    /// Minimum local glyph bounds.
     pub min_bounds: [f32; 2],
+    /// Maximum local glyph bounds.
     pub max_bounds: [f32; 2],
+    /// Original path record index, coverage transfer, sample grid, and zero word.
     pub metadata: [f32; 4],
 }
 const _: () = assert!(size_of::<StaticRetainedGlyphInstance>() == 112);
@@ -36,18 +41,23 @@ pub struct StaticRetainedGlyphGeometry {
     instances: Vec<StaticRetainedGlyphInstance>,
 }
 impl StaticRetainedGlyphGeometry {
+    /// Borrow the source font generations retained by these analytic glyphs.
     pub fn fonts(&self) -> &[ManagedFont] {
         &self.fonts
     }
+    /// Borrow the original packed analytic path records.
     pub fn records(&self) -> &[GpuPathRecord] {
         &self.records
     }
+    /// Borrow the source contour segment inventory.
     pub fn segments(&self) -> &[Segment] {
         &self.segments
     }
+    /// Borrow the ordered retained glyph instances.
     pub fn instances(&self) -> &[StaticRetainedGlyphInstance] {
         &self.instances
     }
+    /// Report whether any retained glyph instances were emitted.
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
     }

@@ -14,11 +14,17 @@ use std::sync::Arc;
 /// Noncombined Op and combined null operands survive deserialization unchanged.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArchivePath {
+    /// Original path fill rule.
     pub fill_rule: FillRule,
+    /// Whether this node contains an original Boolean operation.
     pub is_combined: bool,
+    /// Original Boolean operation selector for a combined node.
     pub op: i32,
+    /// First retained child of a combined path.
     pub a: Option<Box<ArchivePath>>,
+    /// Second retained child of a combined path.
     pub b: Option<Box<ArchivePath>>,
+    /// Original ordered source figures for an ordinary path.
     pub figures: Vec<PathFigure>,
 }
 impl ArchivePath {
@@ -222,6 +228,7 @@ fn write_cap(writer: &mut Writer, cap: Option<PenLineCap>) -> Result<()> {
     Ok(())
 }
 
+/// Original retained vertex-mesh transport and replay type.
 pub type ArchiveVertexMesh = VertexMesh;
 pub(super) fn write_vertex_mesh(
     writer: &mut Writer,
@@ -260,11 +267,15 @@ pub(super) fn read_vertex_mesh(reader: &mut Reader<'_>) -> Result<Option<Archive
     .map_err(ArchiveError::Drawing)?;
     Ok(Some(mesh))
 }
+/// Original ordered texture patch paint selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ArchiveTexturePatchKind {
+    /// Sample the selected source texture region.
     Texture = 0,
+    /// Paint the supplied constant color.
     FixedColor = 1,
+    /// Blend the supplied color with sampled atlas coverage.
     AtlasColor = 2,
 }
 /// Original readonly TexturePatch state after its selected constructor. Default
@@ -280,6 +291,7 @@ pub struct ArchiveTexturePatch {
     blend: ImageColorBlend,
 }
 impl ArchiveTexturePatch {
+    /// Create a sampled source patch with its original destination rectangle.
     pub fn texture(source: [f32; 4], destination: [f32; 4]) -> Self {
         Self {
             source,
@@ -291,6 +303,7 @@ impl ArchiveTexturePatch {
             blend: ImageColorBlend::Clear,
         }
     }
+    /// Create a solid-color patch with an empty source texture rectangle.
     pub fn fixed(destination: [f32; 4], color: [f32; 4]) -> Self {
         Self {
             color,
@@ -298,6 +311,7 @@ impl ArchiveTexturePatch {
             ..Self::texture([0.0; 4], destination)
         }
     }
+    /// Create a texture patch with an explicit destination affine transform.
     pub fn transformed(source: [f32; 4], destination: [f32; 4], transform: [f32; 6]) -> Self {
         Self {
             transform,
@@ -306,6 +320,7 @@ impl ArchiveTexturePatch {
             ..Self::texture(source, destination)
         }
     }
+    /// Create a sampled atlas color patch with its original transform and blend mode.
     pub fn atlas(
         source: [f32; 4],
         destination: [f32; 4],
@@ -320,27 +335,35 @@ impl ArchiveTexturePatch {
             ..Self::transformed(source, destination, transform)
         }
     }
+    /// Return the original source rectangle.
     pub fn source(self) -> [f32; 4] {
         self.source
     }
+    /// Return the original destination rectangle.
     pub fn destination(self) -> [f32; 4] {
         self.destination
     }
+    /// Return the original patch color.
     pub fn color(self) -> [f32; 4] {
         self.color
     }
+    /// Return the original paint selector.
     pub fn kind(self) -> ArchiveTexturePatchKind {
         self.kind
     }
+    /// Return the original raw destination transform values.
     pub fn destination_transform(self) -> [f32; 6] {
         self.transform
     }
+    /// Report whether the source selects its explicit destination transform.
     pub fn has_destination_transform(self) -> bool {
         self.has_transform
     }
+    /// Return the original texture and color combination mode.
     pub fn color_blend(self) -> ImageColorBlend {
         self.blend
     }
+    /// Lower the selected patch to the owned image draw representation.
     pub fn to_image_patch(self) -> ImagePatch {
         ImagePatch {
             source: self.source,

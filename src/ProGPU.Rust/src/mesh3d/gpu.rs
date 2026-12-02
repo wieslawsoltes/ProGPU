@@ -21,17 +21,26 @@ use resources::{EdgeBuffer, GeometryBuffer, RecordBuffers, Targets, ViewportCach
 /// One actual viewport target, independent of the receiving 2D picture frame.
 #[derive(Clone, Debug)]
 pub struct Mesh3DRequest {
+    /// Actual immutable viewport generation retained by preparation.
     pub viewport: Arc<Mesh3DViewport>,
+    /// Projection matrix selected for this 3D target.
     pub projection: Matrix4,
+    /// View matrix selected for this 3D target.
     pub view: Matrix4,
+    /// Width and height of the offscreen target in physical pixels.
     pub size: [u32; 2],
+    /// Original antialias sample request. One uses single-sampling and other values select
+    /// four.
     pub sample_count: u32,
+    /// Opacity supplied by the receiving scene.
     pub opacity: f32,
 }
 impl Mesh3DRequest {
+    /// Report whether the original viewport contains any mesh records.
     pub fn is_empty(&self) -> bool {
         self.viewport.meshes.is_empty()
     }
+    /// Resolve the original request to one or four GPU samples.
     pub fn effective_sample_count(&self) -> u32 {
         if self.sample_count == 1 { 1 } else { 4 }
     }
@@ -96,32 +105,56 @@ impl Mesh3DRequest {
 /// Actual preparation uploads and ordered offscreen work, independent of qualification.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mesh3DMetrics {
+    /// Actual host frame number.
     pub frame_number: u64,
+    /// Original selected scene generation.
     pub scene_generation: u64,
+    /// Original selected material record generation.
     pub record_generation: u64,
+    /// Whether the source reused its scene inventory.
     pub scene_reused: bool,
+    /// Number of ordered mesh entries in the request.
     pub mesh_count: u32,
+    /// Original scene compilation count.
     pub scene_compilation_count: u32,
+    /// Original source model visual visit count.
     pub model_visual_visit_count: u32,
+    /// Number of actual face and feature-edge draws for this viewport.
     pub draw_calls: u32,
+    /// Number of selected source geometries already resident.
     pub geometry_cache_hits: u32,
+    /// Number of selected source geometries requiring new GPU storage.
     pub geometry_cache_misses: u32,
+    /// Bytes uploaded for geometry vertex records.
     pub geometry_vertex_upload_bytes: u64,
+    /// Bytes uploaded for per-mesh material records.
     pub record_upload_bytes: u64,
+    /// Bytes uploaded for material record indices.
     pub record_index_upload_bytes: u64,
+    /// Bytes uploaded for original feature edge records.
     pub edge_upload_bytes: u64,
+    /// Bytes uploaded for viewport uniforms.
     pub uniform_upload_bytes: u64,
+    /// Bytes uploaded for viewport light records.
     pub light_upload_bytes: u64,
+    /// Bytes uploaded for material gradient stops.
     pub gradient_upload_bytes: u64,
+    /// Count of currently retained geometry entries.
     pub geometry_resident_count: u32,
+    /// Allocated bytes in retained geometry buffers.
     pub geometry_buffer_resident_bytes: u64,
+    /// Bytes attributed to the viewport buffer pool.
     pub viewport_buffer_bytes: u64,
+    /// Bytes attributed to the prepared target's physical texture inventory.
     pub logical_target_texture_bytes: u64,
     /// Prepared work for an isolated viewport, or the actual encoded count in
     /// the result of Mesh3DEncoder::encode.
     pub live_blur_passes: u32,
+    /// Bytes attributed to live blur textures for this preparation.
     pub live_blur_texture_bytes: u64,
+    /// Count of live blur texture allocations.
     pub live_blur_texture_allocations: u32,
+    /// Number of currently retained shader pipeline variants.
     pub pipeline_count: u32,
 }
 struct MeshDraw {
@@ -215,9 +248,11 @@ impl<'a> Mesh3DEncoder<'a> {
 }
 
 impl PreparedMesh3D {
+    /// Borrow the actual prepared viewport output image.
     pub fn image(&self) -> &GpuImage {
         &self.image
     }
+    /// Return the recorded metrics for this prepared viewport.
     pub fn metrics(&self) -> Mesh3DMetrics {
         self.resources.metrics
     }
@@ -347,9 +382,11 @@ pub struct Mesh3DEngine {
     explicit_frame: bool,
 }
 impl Mesh3DEngine {
+    /// Create a lazily prepared mesh engine for the supplied device and queue.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Error> {
         Self::new_with_preference(device, queue, ExecutionPreference::Automatic)
     }
+    /// Create a mesh engine after admitting the requested execution preference.
     pub fn new_with_preference(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -395,6 +432,7 @@ impl Mesh3DEngine {
             self.begin_frame(frame);
         }
     }
+    /// Return the actual canonical shader execution route.
     pub fn execution_path(&self) -> crate::path::ExecutionPath {
         crate::path::ExecutionPath::GpuShader
     }
@@ -403,16 +441,20 @@ impl Mesh3DEngine {
         self.blur_pool
             .retain(|storage| frame.saturating_sub(storage.last_used()) <= 240);
     }
+    /// Return the number of currently retained pipeline variants.
     pub fn pipeline_count(&self) -> usize {
         self.pipelines.len()
     }
+    /// Borrow the device owning this offscreen engine.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Preflight a complete request and prepare its selected resources and draws.
     pub async fn prepare(&mut self, request: &Mesh3DRequest) -> Result<PreparedMesh3D, Error> {
         let plan = request.resource_plan(&self.device)?;
         self.prepare_with_plan(request, &plan).await
     }
+    /// Prepare a request using a previously admitted resource plan from the same device.
     pub async fn prepare_with_plan(
         &mut self,
         request: &Mesh3DRequest,

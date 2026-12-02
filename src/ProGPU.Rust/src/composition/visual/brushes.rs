@@ -17,7 +17,12 @@ pub enum CompositionBrushSnapshot {
     /// Actual texture and original source/destination/custom mapping.
     Surface(ImageBrush),
     /// Original BeginSceneBrush opacity scope, with independent producer owners.
-    Mask { source: Box<Self>, mask: Box<Self> },
+    Mask {
+        /// Paint program supplying the source color and opacity.
+        source: Box<Self>,
+        /// Independent paint program supplying coverage in the receiving frame.
+        mask: Box<Self>,
+    },
     /// An explicitly null or unavailable surface/source, not missing metadata.
     Empty,
 }
@@ -94,16 +99,26 @@ impl CompositionBrushSnapshot {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum CompositionBitmapInterpolationMode {
+    /// Sample the nearest texel.
     NearestNeighbor = 0,
+    /// Interpolate adjacent source texels linearly.
     #[default]
     Linear = 1,
+    /// Use linear texel filtering for magnification and minification and linear mip filtering.
     MagLinearMinLinearMipLinear = 2,
+    /// Use linear texel filtering for both scales and select the nearest mip level.
     MagLinearMinLinearMipNearest = 3,
+    /// Use linear magnification, nearest minification, and linear mip filtering.
     MagLinearMinNearestMipLinear = 4,
+    /// Use linear magnification and nearest filtering for minification and mip levels.
     MagLinearMinNearestMipNearest = 5,
+    /// Use nearest magnification and linear filtering for minification and mip levels.
     MagNearestMinLinearMipLinear = 6,
+    /// Use nearest magnification, linear minification, and the nearest mip level.
     MagNearestMinLinearMipNearest = 7,
+    /// Use nearest filtering at each scale and interpolate mip levels linearly.
     MagNearestMinNearestMipLinear = 8,
+    /// Use nearest filtering for texels and mip levels.
     MagNearestMinNearestMipNearest = 9,
 }
 impl CompositionBitmapInterpolationMode {
@@ -123,6 +138,7 @@ impl CompositionBitmapInterpolationMode {
     }
 }
 
+/// Frozen value of the original composition surface resource.
 #[cfg(feature = "gpu")]
 #[derive(Clone, Debug, Default)]
 pub struct CompositionSurfaceValue {
@@ -139,6 +155,7 @@ impl PartialEq for CompositionSurfaceValue {
         }
     }
 }
+/// Shared mutable composition surface with immutable texture snapshots.
 #[cfg(feature = "gpu")]
 pub type CompositionSurface = CompositionResource<CompositionSurfaceValue>;
 #[cfg(feature = "gpu")]
@@ -168,12 +185,19 @@ pub(super) fn validate_surface(value: &CompositionSurfaceValue) -> Result<(), Er
 #[cfg(feature = "gpu")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompositionSurfaceBrush {
+    /// Selected source surface resource.
     pub surface: Option<CompositionSurface>,
+    /// Original texel and mip interpolation selection.
     pub interpolation: CompositionBitmapInterpolationMode,
+    /// Source stretch policy used to fit the receiving bounds.
     pub stretch: CompositionStretch,
+    /// Whether the resulting surface mapping requests pixel snapping.
     pub snap_to_pixels: bool,
+    /// Relative anchor in the source brush bounds.
     pub anchor: [f32; 2],
+    /// Original custom brush transform.
     pub transform: CompositionTransform,
+    /// Horizontal and vertical alignment ratios in the available destination space.
     pub alignment: [f32; 2],
 }
 #[cfg(feature = "gpu")]

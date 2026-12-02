@@ -11,10 +11,15 @@ use crate::{
 /// inferred. The offset is added after the four original dot products.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageEffectColorMatrix {
+    /// Coefficients for the output red channel.
     pub red: [f32; 4],
+    /// Coefficients for the output green channel.
     pub green: [f32; 4],
+    /// Coefficients for the output blue channel.
     pub blue: [f32; 4],
+    /// Coefficients for the output alpha channel.
     pub alpha: [f32; 4],
+    /// Per-channel constant added after the matrix multiplication.
     pub offset: [f32; 4],
 }
 
@@ -24,8 +29,11 @@ pub struct ImageEffectColorMatrix {
 pub struct ImageEffectSphericalProjection {
     /// Normalized source x/y/width/height, independent of the output quad.
     pub source_uv_rect: [f32; 4],
+    /// Original view orientation quaternion in x, y, z, w order.
     pub view_orientation: [f32; 4],
+    /// Horizontal field of view in radians.
     pub horizontal_field_of_view_radians: f32,
+    /// Original output aspect ratio supplied by the caller.
     pub output_aspect_ratio: f32,
 }
 impl ImageEffectSphericalProjection {
@@ -56,18 +64,28 @@ impl ImageEffectSphericalProjection {
 /// preventing mismatched independently borrowed chroma/descriptor publication.
 #[derive(Clone, Debug)]
 pub struct ImageEffectCommandData {
+    /// Brightness offset applied by the source fragment shader.
     pub brightness: f32,
+    /// Contrast multiplier with one as the neutral value.
     pub contrast: f32,
+    /// Saturation multiplier with one as the neutral value.
     pub saturation: f32,
+    /// Grayscale interpolation amount.
     pub grayscale: f32,
+    /// Sepia interpolation amount.
     pub sepia: f32,
+    /// Color inversion amount.
     pub invert: f32,
     /// Original finite sigma. Outside live-prepass admission, the canonical
     /// fragment shader retains its original bounded inline blur behavior.
     pub blur_sigma: f32,
+    /// Optional independent image supplying source opacity.
     pub mask: Option<ImageSource>,
+    /// Optional straight RGBA matrix.
     pub color_matrix: Option<ImageEffectColorMatrix>,
+    /// Select luminance as the output alpha channel.
     pub luminance_to_alpha: bool,
+    /// Optional spherical source projection.
     pub spherical_projection: Option<ImageEffectSphericalProjection>,
 }
 impl Default for ImageEffectCommandData {
@@ -145,18 +163,23 @@ impl ImageEffectCommandData {
 /// lowering. No source sampling occurs until the resulting Scene is prepared.
 #[derive(Clone, Debug)]
 pub struct ManagedImageEffectCommand {
+    /// Actual selected image or planar image owner.
     pub source: ImageEffectSource,
     /// Destination x/y/width/height; endpoint addition precedes transformation.
     pub rect: [f32; 4],
     /// Pixel x/y/width/height. Nonpositive width or height selects full-source UVs.
     pub source_rect: [f32; 4],
+    /// Sampling policy for the selected image source.
     pub sampling: ImageSampling,
+    /// Original effect parameters frozen during recording.
     pub effect: ImageEffectCommandData,
+    /// Homogeneous transform of the destination quad.
     pub transform: Matrix4,
     /// Original active compositor opacity, independent of effect source alpha.
     pub opacity: f32,
 }
 impl ManagedImageEffectCommand {
+    /// Create an effect draw with full source UVs and neutral effect parameters.
     pub fn new(source: impl Into<ImageEffectSource>, rect: [f32; 4]) -> Self {
         Self {
             source: source.into(),
@@ -201,9 +224,13 @@ impl ManagedImageEffectCommand {
 /// actual target's clipping/geometry preparation, independently of pixel storage.
 #[derive(Clone, Copy, Debug)]
 pub struct ImageEffectGeometry {
+    /// Destination x, y, width, and height before transformation.
     pub rect: [f32; 4],
+    /// Source pixel x, y, width, and height.
     pub source_rect: [f32; 4],
+    /// Homogeneous transform applied after computing the quad endpoints.
     pub transform: Matrix4,
+    /// Original compositor opacity attached to the destination vertices.
     pub opacity: f32,
 }
 impl ImageEffectGeometry {

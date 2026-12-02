@@ -5,8 +5,10 @@ use super::*;
 /// explicit owner contract, not inferred from source pixels or receiving bounds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompositionDropShadowSourcePolicy {
+    /// Use the original default source selection with its explicit owner contract.
     #[default]
     Default,
+    /// Inherit opacity from the visual content.
     InheritFromVisualContent,
 }
 
@@ -358,7 +360,9 @@ pub enum ShadowOpacitySource {
     Picture(Arc<Scene>),
     /// Original PrepareSceneBrush source and original receiving rectangle.
     Brush {
+        /// Frozen brush which paints the source alpha.
         brush: Arc<CompositionBrushSnapshot>,
+        /// Original receiving rectangle expressed as x, y, width, and height.
         bounds: [f32; 4],
     },
 }

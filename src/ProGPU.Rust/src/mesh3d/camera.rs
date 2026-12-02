@@ -30,10 +30,12 @@ impl Default for ProjectionCamera {
     }
 }
 macro_rules! property {
-    ($getter:ident, $setter:ident, $field:ident, $type:ty) => {
+    ($getter:ident, $setter:ident, $field:ident, $type:ty, $meaning:literal) => {
+        #[doc = concat!("Read ", $meaning, ".")]
         pub fn $getter(&self) -> $type {
             self.$field
         }
+        #[doc = concat!("Set ", $meaning, " and report whether it changed.")]
         pub fn $setter(&mut self, value: $type) -> bool {
             if self.$field == value {
                 return false;
@@ -44,26 +46,54 @@ macro_rules! property {
     };
 }
 impl ProjectionCamera {
-    property!(transform, set_transform, transform, Matrix4);
-    property!(position, set_position, position, [f32; 3]);
-    property!(look_direction, set_look_direction, look_direction, [f32; 3]);
-    property!(up_direction, set_up_direction, up_direction, [f32; 3]);
+    property!(
+        transform,
+        set_transform,
+        transform,
+        Matrix4,
+        "the camera transform used to form the view matrix"
+    );
+    property!(
+        position,
+        set_position,
+        position,
+        [f32; 3],
+        "the original camera position in scene units"
+    );
+    property!(
+        look_direction,
+        set_look_direction,
+        look_direction,
+        [f32; 3],
+        "the original look vector relative to the camera position"
+    );
+    property!(
+        up_direction,
+        set_up_direction,
+        up_direction,
+        [f32; 3],
+        "the source up vector"
+    );
     property!(
         near_plane_distance,
         set_near_plane_distance,
         near_plane_distance,
-        f32
+        f32,
+        "the original near-plane distance"
     );
     property!(
         far_plane_distance,
         set_far_plane_distance,
         far_plane_distance,
-        f32
+        f32,
+        "the original far-plane distance"
     );
 
+    /// Return the source target position computed from position plus look direction.
     pub fn look_at(&self) -> [f32; 3] {
         add(self.position, self.look_direction)
     }
+    /// Change the look direction to point toward the supplied position.
     pub fn set_look_at(&mut self, value: [f32; 3]) -> bool {
         self.set_look_direction(sub(value, self.position))
     }
@@ -122,19 +152,28 @@ impl Default for PerspectiveCamera {
     }
 }
 impl PerspectiveCamera {
+    /// Create a perspective camera with the supplied common projection properties.
     pub fn new(projection: ProjectionCamera) -> Self {
         Self {
             projection,
             ..Default::default()
         }
     }
+    /// Borrow the original projection and view properties.
     pub fn projection(&self) -> &ProjectionCamera {
         &self.projection
     }
+    /// Mutably borrow the common camera properties.
     pub fn projection_mut(&mut self) -> &mut ProjectionCamera {
         &mut self.projection
     }
-    property!(field_of_view, set_field_of_view, field_of_view, f32);
+    property!(
+        field_of_view,
+        set_field_of_view,
+        field_of_view,
+        f32,
+        "the original perspective field of view in degrees"
+    );
 
     /// Original `degrees * PI / 180` order and right-handed 0..1-depth
     /// perspective. Preserve the original comparison-based domain checks:
@@ -170,6 +209,7 @@ impl PerspectiveCamera {
             [0.0, 0.0, range * near, 0.0],
         ]))
     }
+    /// Compute the right-handed view matrix using the common camera state.
     pub fn view_matrix(&self) -> Matrix4 {
         self.projection.view_matrix()
     }
@@ -190,19 +230,28 @@ impl Default for OrthographicCamera {
     }
 }
 impl OrthographicCamera {
+    /// Create an orthographic camera with the supplied common properties.
     pub fn new(projection: ProjectionCamera) -> Self {
         Self {
             projection,
             ..Default::default()
         }
     }
+    /// Borrow the original projection and view properties.
     pub fn projection(&self) -> &ProjectionCamera {
         &self.projection
     }
+    /// Mutably borrow the common camera properties.
     pub fn projection_mut(&mut self) -> &mut ProjectionCamera {
         &mut self.projection
     }
-    property!(width, set_width, width, f32);
+    property!(
+        width,
+        set_width,
+        width,
+        f32,
+        "the original orthographic viewport width"
+    );
     /// Retain raw width/aspect/plane division. Unlike perspective, the original
     /// orthographic producer does not reject zero extents or reversed planes.
     pub fn projection_matrix(&self, aspect_ratio: f32) -> Matrix4 {
@@ -217,16 +266,22 @@ impl OrthographicCamera {
             [0.0, 0.0, depth * near, 1.0],
         ])
     }
+    /// Compute the right-handed view matrix using the common camera state.
     pub fn view_matrix(&self) -> Matrix4 {
         self.projection.view_matrix()
     }
 }
 
+/// Source perspective camera domain checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraProjectionError {
+    /// The field of view is outside the open interval from zero to 180 degrees.
     FieldOfView,
+    /// The near-plane distance must be positive.
     NearPlane,
+    /// The far-plane distance must be positive.
     FarPlane,
+    /// The far plane must be farther away than the near plane.
     PlaneOrder,
 }
 impl std::fmt::Display for CameraProjectionError {
@@ -251,7 +306,9 @@ impl From<CameraProjectionError> for Error {
 /// to the viewport draw; they are not relabeled as one of these source types.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Camera {
+    /// Original perspective projection camera.
     Perspective(PerspectiveCamera),
+    /// Original orthographic projection camera.
     Orthographic(OrthographicCamera),
 }
 impl Default for Camera {
@@ -270,21 +327,25 @@ impl From<OrthographicCamera> for Camera {
     }
 }
 impl Camera {
+    /// Borrow the common state of the selected camera.
     pub fn projection(&self) -> &ProjectionCamera {
         match self {
             Self::Perspective(c) => c.projection(),
             Self::Orthographic(c) => c.projection(),
         }
     }
+    /// Mutably borrow the common state of the selected camera.
     pub fn projection_mut(&mut self) -> &mut ProjectionCamera {
         match self {
             Self::Perspective(c) => c.projection_mut(),
             Self::Orthographic(c) => c.projection_mut(),
         }
     }
+    /// Compute the selected camera's right-handed view matrix.
     pub fn view_matrix(&self) -> Matrix4 {
         self.projection().view_matrix()
     }
+    /// Compute the selected camera's projection for the supplied aspect ratio.
     pub fn projection_matrix(&self, aspect_ratio: f32) -> Result<Matrix4, CameraProjectionError> {
         match self {
             Self::Perspective(c) => c.projection_matrix(aspect_ratio),
@@ -304,9 +365,12 @@ impl Camera {
         })
     }
 }
+/// Frozen projection and view matrices for viewport preparation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraMatrices {
+    /// Projection matrix of the selected camera and aspect ratio.
     pub projection: Matrix4,
+    /// Right-handed view matrix of the selected camera.
     pub view: Matrix4,
 }
 
@@ -314,11 +378,17 @@ pub struct CameraMatrices {
 /// PageUp/Q and PageDown/E. Focus, enablement and selection gestures are separate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraNavigationKey {
+    /// Orbit or pan left according to the active camera and modifier.
     Left,
+    /// Orbit or pan right according to the active camera and modifier.
     Right,
+    /// Orbit or pan upward according to the active camera and modifier.
     Up,
+    /// Orbit or pan downward according to the active camera and modifier.
     Down,
+    /// Apply the original zoom-in step.
     ZoomIn,
+    /// Apply the original zoom-out step.
     ZoomOut,
 }
 /// Actual property changes and viewport invalidation requests. Width changes
@@ -326,7 +396,9 @@ pub enum CameraNavigationKey {
 /// inside the source update guard and the final explicit invalidate occurs once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CameraControlUpdate {
+    /// Count of actual changes to camera properties.
     pub camera_changes: u32,
+    /// Count of viewport invalidations requested by the source rules.
     pub viewport_invalidations: u32,
 }
 /// Original orbit/pan/zoom state. The host calls `camera_changed` on external
@@ -352,24 +424,31 @@ impl Default for CameraNavigation {
     }
 }
 impl CameraNavigation {
+    /// Current azimuth angle in radians.
     pub fn theta(&self) -> f32 {
         self.theta
     }
+    /// Current polar angle in radians.
     pub fn phi(&self) -> f32 {
         self.phi
     }
+    /// Current orbit radius in scene units.
     pub fn radius(&self) -> f32 {
         self.radius
     }
+    /// Current camera target in scene coordinates.
     pub fn target(&self) -> [f32; 3] {
         self.target
     }
+    /// Report whether the orbit state is initialized for this camera.
     pub fn is_initialized(&self) -> bool {
         self.initialized
     }
+    /// Invalidate the cached orbit state after an external camera change.
     pub fn camera_changed(&mut self) {
         self.initialized = false;
     }
+    /// Derive the original orbit center, angles, and radius from the selected camera.
     pub fn initialize(&mut self, camera: &ProjectionCamera) {
         let direction = neg(camera.look_direction());
         self.radius = dot(direction, direction).sqrt();
@@ -413,6 +492,7 @@ impl CameraNavigation {
         self.phi = clamp_phi(self.phi);
         self.apply(camera)
     }
+    /// Pan along the camera's right and up axes using the original pointer delta.
     pub fn pan(&mut self, camera: &mut Camera, delta: [f32; 2]) -> CameraControlUpdate {
         self.ensure_initialized(camera);
         let (right, up) = axes(camera.projection());
@@ -426,6 +506,7 @@ impl CameraNavigation {
         self.ensure_initialized(camera);
         self.zoom(camera, if delta > 0.0 { 0.9 } else { 1.1 })
     }
+    /// Apply one source navigation key, including Shift and orthographic pan policy.
     pub fn key(
         &mut self,
         camera: &mut Camera,

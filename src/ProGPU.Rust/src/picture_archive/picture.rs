@@ -10,10 +10,15 @@ use std::sync::Arc;
 /// command arrays retain null separately; these four picture buffers are required.
 #[derive(Clone, Debug, Default)]
 pub struct ArchivePicture {
+    /// Original shared two-dimensional point buffer.
     pub points: Arc<[[f32; 2]]>,
+    /// Original shared double-precision data, including knots and weights.
     pub doubles: Arc<[f64]>,
+    /// Original shared 3D line storage.
     pub lines_3d: Arc<[[[f32; 3]; 2]]>,
+    /// Original shared packed float buffer.
     pub floats: Arc<[f32]>,
+    /// Original retained command order.
     pub commands: Arc<[ArchiveCommand]>,
 }
 impl ArchivePicture {
@@ -21,6 +26,7 @@ impl ArchivePicture {
     pub fn command(&self, index: usize) -> Option<&ArchiveCommand> {
         self.commands.get(index)
     }
+    /// Return the number of retained commands.
     pub fn command_count(&self) -> usize {
         self.commands.len()
     }
@@ -35,15 +41,19 @@ impl ArchivePicture {
             ..self.clone()
         }
     }
+    /// Borrow a validated range of the original shared points.
     pub fn points(&self, offset: i32, count: i32) -> Result<&[[f32; 2]]> {
         buffer_range(&self.points, offset, count)
     }
+    /// Borrow a validated range of the original shared doubles.
     pub fn doubles(&self, offset: i32, count: i32) -> Result<&[f64]> {
         buffer_range(&self.doubles, offset, count)
     }
+    /// Borrow a validated range of the original shared 3D lines.
     pub fn lines_3d(&self, offset: i32, count: i32) -> Result<&[[[f32; 3]; 2]]> {
         buffer_range(&self.lines_3d, offset, count)
     }
+    /// Borrow a validated range of the original shared floats.
     pub fn floats(&self, offset: i32, count: i32) -> Result<&[f32]> {
         buffer_range(&self.floats, offset, count)
     }

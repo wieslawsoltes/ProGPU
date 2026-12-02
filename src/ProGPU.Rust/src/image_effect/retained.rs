@@ -9,7 +9,9 @@ use std::sync::{
 /// view replacement; these values never assert portable/provider qualification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageEffectTextureGeneration {
+    /// Producer content revision advanced after a texture write.
     pub content: u32,
+    /// Producer view revision advanced after replacement of the actual view.
     pub view: u32,
 }
 

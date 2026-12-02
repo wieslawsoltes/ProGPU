@@ -1,25 +1,41 @@
 //! Original bounded directional, point, ambient and spot light records.
 use super::*;
+/// Original shader-supported light kinds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum LightKind3D {
+    /// Apply uniform ambient light.
     #[default]
     Ambient = 0,
+    /// Apply light from a normalized direction.
     Directional = 1,
+    /// Apply distance-attenuated light centered at a point.
     Point = 2,
+    /// Apply distance-attenuated light inside the selected cone.
     Spot = 3,
 }
+/// Original light properties expressed in the viewport model frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light3D {
+    /// Light kind selecting the relevant source fields.
     pub kind: LightKind3D,
+    /// Original RGBA light color.
     pub color: [f32; 4],
+    /// Original point or spot position.
     pub position: [f32; 3],
+    /// Source light direction, normalized during record preparation.
     pub direction: [f32; 3],
+    /// Distance limit for distance-attenuated lights.
     pub range: f32,
+    /// Coefficient independent of distance.
     pub constant_attenuation: f32,
+    /// Coefficient multiplied by distance.
     pub linear_attenuation: f32,
+    /// Coefficient multiplied by squared distance.
     pub quadratic_attenuation: f32,
+    /// Cosine of the inner cone angle.
     pub inner_cone_cosine: f32,
+    /// Cosine of the outer cone angle.
     pub outer_cone_cosine: f32,
 }
 impl Default for Light3D {
@@ -39,6 +55,7 @@ impl Default for Light3D {
     }
 }
 impl Light3D {
+    /// Validate properties required by this light kind and pack its exact shader record.
     pub fn record(self) -> Result<GpuLight3DRecord, Error> {
         if self.color.iter().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput);

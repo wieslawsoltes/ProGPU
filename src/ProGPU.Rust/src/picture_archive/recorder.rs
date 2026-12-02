@@ -7,7 +7,9 @@ use super::{
 /// Original signed offset/count pair into one immutable picture buffer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ArchiveBufferRange {
+    /// Starting index in the selected shared buffer.
     pub offset: i32,
+    /// Number of source elements in the range.
     pub count: i32,
 }
 
@@ -23,9 +25,11 @@ pub struct ArchiveRecorder {
     floats: Vec<f32>,
 }
 impl ArchiveRecorder {
+    /// Create an empty retained picture recorder.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Return the number of recorded commands.
     pub fn command_count(&self) -> usize {
         self.commands.len()
     }
@@ -40,15 +44,19 @@ impl ArchiveRecorder {
         self.commands.push(command);
         Ok(())
     }
+    /// Append source points and return their range in the picture buffer.
     pub fn append_points(&mut self, values: &[[f32; 2]]) -> Result<ArchiveBufferRange> {
         append(&mut self.points, values)
     }
+    /// Append original double-precision values and return their shared range.
     pub fn append_doubles(&mut self, values: &[f64]) -> Result<ArchiveBufferRange> {
         append(&mut self.doubles, values)
     }
+    /// Append original 3D lines and return their shared range.
     pub fn append_lines_3d(&mut self, values: &[[[f32; 3]; 2]]) -> Result<ArchiveBufferRange> {
         append(&mut self.lines_3d, values)
     }
+    /// Append original float values and return their shared range.
     pub fn append_floats(&mut self, values: &[f32]) -> Result<ArchiveBufferRange> {
         append(&mut self.floats, values)
     }

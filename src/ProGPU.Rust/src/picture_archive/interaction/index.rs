@@ -1,14 +1,21 @@
 //! Original bounded quadtree topology, preserving source primitive order.
 use super::*;
 use bytemuck::{Pod, Zeroable};
+/// One node in the original bounded hit-test quadtree.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct HitNode {
+    /// Minimum world coordinate of this node's broad-phase envelope.
     pub bounds_min: [f32; 2],
+    /// Maximum world coordinate of this node's broad-phase envelope.
     pub bounds_max: [f32; 2],
+    /// Index of the first contiguous child node.
     pub first_child: u32,
+    /// Number of contiguous child nodes for this node.
     pub child_count: u32,
+    /// Offset into the index's primitive-index array.
     pub first_primitive: u32,
+    /// Number of primitive indices associated with this node.
     pub primitive_count: u32,
 }
 const _: () = assert!(size_of::<HitNode>() == 32);
@@ -36,6 +43,7 @@ impl ArchiveHitIndex {
         next
     }
 
+    /// Return the root broad-phase envelope as four world edges.
     pub fn bounds(&self) -> [f32; 4] {
         let root = self.nodes[0];
         [
@@ -45,21 +53,27 @@ impl ArchiveHitIndex {
             root.bounds_max[1],
         ]
     }
+    /// Borrow the original ordered hit primitives.
     pub fn primitives(&self) -> &[HitPrimitive] {
         &self.primitives
     }
+    /// Borrow the packed exact path and clip segment inventory.
     pub fn path_segments(&self) -> &[crate::path::Segment] {
         &self.segments
     }
+    /// Borrow the packed quadtree nodes in tree storage order.
     pub fn nodes(&self) -> &[HitNode] {
         &self.nodes
     }
+    /// Borrow the node-to-primitive index inventory.
     pub fn primitive_indices(&self) -> &[u32] {
         &self.indices
     }
+    /// Borrow the retained picture owners of archived command data.
     pub fn picture_owners(&self) -> &[Arc<ArchivePicture>] {
         &self.pictures
     }
+    /// Borrow the retained archive command owners.
     pub fn command_owners(&self) -> &[Arc<ArchiveCommand>] {
         &self.commands
     }
@@ -128,15 +142,19 @@ impl ArchiveHitIndex {
         result.source_glyphs = copy(&cache.source_glyphs)?.into();
         Ok(result)
     }
+    /// Borrow the retained source visual generations.
     pub fn source_visual_owners(&self) -> &[Arc<SourceVisualSnapshot>] {
         &self.source_visuals
     }
+    /// Borrow the retained source command inventories.
     pub fn source_command_owners(&self) -> &[Arc<SourceCommandList>] {
         &self.source_lists
     }
+    /// Borrow the retained original glyph input owners.
     pub fn source_glyph_owners(&self) -> &[Arc<SourceGlyphInput>] {
         &self.source_glyphs
     }
+    /// Borrow the retained command snapshots with original source annotations.
     pub fn captured_command_owners(&self) -> &[Arc<CapturedHitCommand>] {
         &self.captured
     }

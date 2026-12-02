@@ -16,6 +16,8 @@ use crate::text::{
 /// original ink rectangle and retain its actual source generation. Calling this
 /// is not an archive upgrade or qualification of a platform source adapter.
 pub trait SourceGlyphProvider {
+    /// Acquire the immutable glyph input owner and exact captured command from the source
+    /// provider.
     fn capture_source_glyph(&self) -> Result<Arc<SourceGlyphInput>>;
 }
 /// Original DrawGlyphRun input assertion. The private immutable pair preserves
@@ -28,14 +30,17 @@ pub struct SourceGlyphInput {
     owner: Arc<dyn SourceInputOwner>,
 }
 impl SourceGlyphInput {
+    /// Attach the captured glyph command to its actual immutable source input owner.
     pub fn new(command: Arc<CapturedHitCommand>, owner: Arc<dyn SourceInputOwner>) -> Result<Self> {
         let result = Self { command, owner };
         result.admit()?;
         Ok(result)
     }
+    /// Borrow the command captured from the source glyph run.
     pub fn command(&self) -> &Arc<CapturedHitCommand> {
         &self.command
     }
+    /// Borrow the actual glyph input owner.
     pub fn owner(&self) -> &Arc<dyn SourceInputOwner> {
         &self.owner
     }
@@ -68,6 +73,7 @@ impl ArchiveHitTestCache {
         })
     }
 
+    /// Capture the provider's original glyph input and append it to the retained index.
     pub fn capture_source_glyph(
         &mut self,
         provider: &dyn SourceGlyphProvider,
@@ -148,12 +154,15 @@ impl HintedTextInput {
             carets: carets.into(),
         })
     }
+    /// Borrow the exact retained outline replay owned by this text generation.
     pub fn replay(&self) -> &Arc<FontReplayGeometry> {
         &self.replay
     }
+    /// Borrow the frozen paragraph geometry and interaction data.
     pub fn paragraph_geometry(&self) -> &Arc<NativeParagraphGeometry> {
         &self.paragraph
     }
+    /// Report whether the paragraph retains imported source data.
     pub fn is_imported(&self) -> bool {
         self.paragraph.is_imported()
     }
@@ -161,10 +170,12 @@ impl HintedTextInput {
     pub fn source_interaction(&self) -> Option<NativeSourceInteraction<'_>> {
         self.paragraph.source_interaction()
     }
+    /// Borrow the original float cluster boxes when that interaction route is selected.
     pub fn float_boxes(&self) -> Result<&[NativeClusterBox]> {
         self.require_float()?;
         Ok(&self.boxes)
     }
+    /// Borrow the original float caret stops when that interaction route is selected.
     pub fn float_carets(&self) -> Result<&[NativeCaretStop]> {
         self.require_float()?;
         Ok(&self.carets)
@@ -182,10 +193,12 @@ impl HintedTextInput {
         self.require_float()?;
         Ok(native_fragment_hit_test(&self.boxes, point[0], point[1])?)
     }
+    /// Find the float caret at the supplied source position and trailing flag.
     pub fn caret_float(&self, input: i32, trailing: bool) -> Result<NativeCaretStop> {
         self.require_float()?;
         Ok(native_fragment_caret(&self.carets, input, trailing)?)
     }
+    /// Move the selected float caret in original visual order.
     pub fn move_caret_float(
         &self,
         input: i32,
@@ -200,6 +213,7 @@ impl HintedTextInput {
             direction,
         )?)
     }
+    /// Write float selection rectangles to the caller's output storage.
     pub fn selection_float_into(
         &self,
         start: i32,
@@ -214,6 +228,7 @@ impl HintedTextInput {
             output,
         )?)
     }
+    /// Allocate and return the float selection rectangles for this source range.
     pub fn selection_float(&self, start: i32, end: i32) -> Result<Vec<NativeTextRectangle>> {
         self.require_float()?;
         let count = native_fragment_selection_requirements(&self.boxes, start, end)? as usize;
@@ -223,18 +238,21 @@ impl HintedTextInput {
         native_fragment_selection_into(&self.boxes, start, end, &mut output)?;
         Ok(output)
     }
+    /// Run point hit testing in the paragraph's original source coordinate space.
     pub fn hit_test_source(&self, point: [f64; 2]) -> Result<NativeSourceHit> {
         Ok(self
             .source_interaction()
             .ok_or(ArchiveError::Unsupported)?
             .hit_test(point[0], point[1])?)
     }
+    /// Find the original source caret at the supplied position and trailing flag.
     pub fn caret_source(&self, input: i32, trailing: bool) -> Result<NativeSourceCaretStop> {
         Ok(self
             .source_interaction()
             .ok_or(ArchiveError::Unsupported)?
             .caret(input, trailing)?)
     }
+    /// Move the selected source caret in original visual order.
     pub fn move_caret_source(
         &self,
         input: i32,
@@ -246,6 +264,7 @@ impl HintedTextInput {
             .ok_or(ArchiveError::Unsupported)?
             .move_caret(input, trailing, direction)?)
     }
+    /// Write selection rectangles in the original source coordinates.
     pub fn selection_source_into(
         &self,
         start: i32,

@@ -19,6 +19,7 @@ pub struct Mesh3DResourcePlan {
     passes: u32,
 }
 impl Mesh3DResourcePlan {
+    /// Return the admitted upper bounds for texture bytes and offscreen passes.
     pub fn cost(&self) -> (u64, u32) {
         (self.bytes, self.passes)
     }

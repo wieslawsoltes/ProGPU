@@ -11,6 +11,7 @@ use crate::{
 };
 
 impl CanvasPicture {
+    /// Capture this retained canvas picture as an archive with the supplied cull bounds.
     pub fn to_archive(&self, cull_bounds: [f32; 4]) -> Result<PictureArchive> {
         Ok(PictureArchive {
             version: CURRENT_VERSION,
@@ -20,6 +21,8 @@ impl CanvasPicture {
     }
 }
 impl Scene {
+    /// Capture the supported retained scene commands in an archive with the supplied cull
+    /// bounds.
     pub fn to_archive(&self, cull_bounds: [f32; 4]) -> Result<PictureArchive> {
         Ok(PictureArchive {
             version: CURRENT_VERSION,
@@ -29,12 +32,15 @@ impl Scene {
     }
 }
 impl RecordedPicture {
+    /// Capture this recorded picture using its original cull bounds.
     pub fn to_archive(&self) -> Result<PictureArchive> {
         self.picture().to_archive(self.cull_bounds())
     }
+    /// Encode this recorded picture using the current picture archive format.
     pub fn serialize(&self) -> Result<Vec<u8>> {
         self.to_archive()?.serialize()
     }
+    /// Decode an admitted archive into an owned canvas picture.
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         let archive = PictureArchive::deserialize(bytes)?;
         let picture = archive.to_canvas_picture()?;

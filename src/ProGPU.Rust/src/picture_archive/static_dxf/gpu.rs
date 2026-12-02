@@ -18,11 +18,15 @@ use pipeline::Pipeline;
 /// record/texture owner; this boundary performs no mask-source callbacks.
 #[derive(Clone, Debug)]
 pub struct StaticDxfTarget {
+    /// Actual physical and logical target frame of this replay.
     pub frame: super::super::StaticHatchTarget,
+    /// Blend mode applied by admitted vector and text draws.
     pub blend: LayerBlend,
+    /// Already-resolved target-local mask and its actual texture owner.
     pub mask: Option<Arc<ManagedShaderMask>>,
 }
 impl StaticDxfTarget {
+    /// Validate the target and confirm that any mask belongs to its exact frame and device.
     pub fn validate(&self, device: &wgpu::Device) -> Result<(), Error> {
         self.frame.validate(device)?;
         if let Some(mask) = &self.mask {
@@ -65,26 +69,44 @@ struct Uniforms {
 }
 const _: () = assert!(size_of::<Uniforms>() == 224);
 
+/// Actual compilation, residency, and target preparation counters for static DXF.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticDxfMetrics {
+    /// Number of original retained source commands.
     pub source_commands: u32,
+    /// Count of encoded vector draw ranges.
     pub vector_draws: u32,
+    /// Count of encoded hatch draw ranges.
     pub hatch_draws: u32,
+    /// Count of encoded glyph-atlas text ranges.
     pub text_draws: u32,
+    /// Count of encoded retained analytic glyph draw ranges.
     pub retained_glyph_draws: u32,
+    /// Bytes uploaded for static text and retained glyph buffers.
     pub text_upload_bytes: u64,
+    /// Bytes attributed to retained glyph-atlas textures.
     pub glyph_texture_bytes: u64,
+    /// Number of original path raster requests.
     pub path_rasters: u32,
+    /// Bytes uploaded for static vertices and indices.
     pub geometry_upload_bytes: u64,
+    /// Bytes uploaded for static material buffers.
     pub material_upload_bytes: u64,
+    /// Bytes uploaded for static hatch boundary buffers.
     pub boundary_upload_bytes: u64,
+    /// Bytes uploaded for destination frame uniforms.
     pub uniform_upload_bytes: u64,
+    /// Bytes uploaded for target-local mask uniforms.
     pub mask_uniform_upload_bytes: u64,
+    /// Resident bytes attributed to the immutable static generation.
     pub static_resident_bytes: u64,
+    /// Bytes attributed to retained path coverage textures.
     pub coverage_texture_bytes: u64,
+    /// Count of reuses of an existing uploaded generation.
     pub generation_cache_hits: u32,
 }
 impl StaticDxfMetrics {
+    /// Sum the actual draw range counts across all four rendering families.
     pub fn draw_count(self) -> u64 {
         u64::from(self.vector_draws)
             + u64::from(self.hatch_draws)
@@ -136,12 +158,15 @@ pub struct UploadedStaticDxf {
     metrics: StaticDxfMetrics,
 }
 impl UploadedStaticDxf {
+    /// Borrow the source generation retained by this upload.
     pub fn source(&self) -> &StaticDxfBuffer {
         &self.resources.source
     }
+    /// Borrow the device owning this uploaded generation.
     pub fn device(&self) -> &wgpu::Device {
         &self.resources.device
     }
+    /// Return this upload's actual residency and work metrics.
     pub fn metrics(&self) -> StaticDxfMetrics {
         self.metrics
     }
@@ -167,15 +192,19 @@ struct Prepared {
 #[derive(Clone)]
 pub struct PreparedStaticDxf(Arc<Prepared>);
 impl PreparedStaticDxf {
+    /// Borrow the immutable compiled source prepared for this target.
     pub fn source(&self) -> &StaticDxfBuffer {
         &self.0.uploaded.source
     }
+    /// Borrow the frozen physical target, blend, and mask parameters.
     pub fn target(&self) -> &StaticDxfTarget {
         &self.0.target
     }
+    /// Return the captured metrics for this prepared target.
     pub fn metrics(&self) -> StaticDxfMetrics {
         self.0.metrics
     }
+    /// Encode the admitted original ranges in order using the supplied physical scissor.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -258,6 +287,7 @@ impl PreparedStaticDxf {
         }
         Ok(draws)
     }
+    /// Retain the actual static, target, and mask resources through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         crate::submission::retain_submitted_local(&self.0.device, queue, self.clone());
     }
@@ -284,9 +314,11 @@ pub struct StaticDxfEngine {
     text: text::TextEngine,
 }
 impl StaticDxfEngine {
+    /// Create a lazily prepared static DXF engine for the supplied device and queue.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Error> {
         Self::new_with_preference(device, queue, ExecutionPreference::Automatic)
     }
+    /// Create an engine after admitting the requested execution path preference.
     pub fn new_with_preference(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -339,20 +371,26 @@ impl StaticDxfEngine {
             text: text::TextEngine::default(),
         })
     }
+    /// Borrow the device owning this static renderer.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the selected execution path for static drawing.
     pub fn execution_path(&self) -> ExecutionPath {
         ExecutionPath::GpuShader
     }
+    /// Return the initialized path coverage route, when coverage work was requested.
     pub fn coverage_execution_path(&self) -> Option<ExecutionPath> {
         self.rasterizer
             .as_ref()
             .map(|_| ExecutionPath::NativeCompute)
     }
+    /// Discard cache entries whose uploaded generation has no remaining owner.
     pub fn retire_unused_generations(&mut self) {
         self.uploads.retain(|_, v| v.strong_count() > 0);
     }
+    /// Check the entire static inventory against device limits and return its resident byte
+    /// cost.
     pub fn preflight_upload(device: &wgpu::Device, source: &StaticDxfBuffer) -> Result<u64, Error> {
         let text_bytes = text::preflight(device, source)?;
         let compiled = &source.0.compiled;
@@ -525,6 +563,7 @@ impl StaticDxfEngine {
         self.pipelines.insert(key, value.clone());
         Ok(value)
     }
+    /// Prepare the uploaded original ranges for the actual target and independent mask.
     pub async fn prepare(
         &mut self,
         uploaded: &UploadedStaticDxf,

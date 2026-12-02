@@ -25,14 +25,17 @@ impl ArchivePicture {
     }
 }
 impl PictureArchive {
+    /// Build a hit index for this archive in the selected input frame.
     pub fn interaction_index(&self, transform: Matrix4) -> Result<ArchiveHitIndex> {
         self.picture.interaction_index(transform)
     }
+    /// Measure the archive's raster bounds after the selected transform.
     pub fn raster_bounds(&self, transform: Matrix4) -> Result<[f32; 4]> {
         self.picture.raster_bounds(transform)
     }
 }
 impl ArchiveHitTestCache {
+    /// Record the retained picture and its input commands in the selected frame.
     pub fn add_picture(&mut self, picture: Arc<ArchivePicture>, transform: Matrix4) -> Result<()> {
         if self.failed {
             return Err(ArchiveError::InvalidData);

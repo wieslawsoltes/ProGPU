@@ -12,9 +12,13 @@ use std::sync::Arc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct GpuHatchRecord {
+    /// Index of the first packed boundary segment.
     pub start_segment: u32,
+    /// Number of segments in this original boundary.
     pub segment_count: u32,
+    /// Source control-point envelope stored as minimum and maximum edges.
     pub bounds: [f32; 4],
+    /// Reserved zero words in the hatch storage layout.
     pub padding: [u32; 2],
 }
 /// Original 48-byte polynomial/rational boundary record. Weight bits retain the
@@ -22,8 +26,11 @@ pub struct GpuHatchRecord {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct GpuHatchSegment {
+    /// Original segment endpoints and any control points in producer order.
     pub points: [[f32; 2]; 4],
+    /// Source segment kind selecting polynomial or rational evaluation.
     pub segment_type: u32,
+    /// Original rational weight bits or zero padding as selected by the segment kind.
     pub padding: [u32; 3],
 }
 const _: () = {
@@ -77,15 +84,19 @@ impl ArchiveHatchDraw {
     pub fn uses_extension_pipeline(&self) -> bool {
         self.command.kind == ArchiveCommandKind::DrawExtension
     }
+    /// Borrow the original archived hatch command.
     pub fn command(&self) -> &Arc<ArchiveCommand> {
         &self.command
     }
+    /// Return the current source-to-draw placement.
     pub fn transform(&self) -> Matrix4 {
         self.transform
     }
+    /// Return the accumulated hatch draw opacity.
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
+    /// Borrow the ordered exact boundary records selected by this hatch.
     pub fn segments(&self) -> &[GpuHatchSegment] {
         &self.segments
     }
@@ -93,6 +104,7 @@ impl ArchiveHatchDraw {
     pub fn bounds(&self) -> Option<[f32; 4]> {
         (!self.segments.is_empty()).then_some(self.bounds)
     }
+    /// Realize the vector brush selected by the hatch.
     pub fn brush(&self) -> Result<Arc<Brush>, Error> {
         Ok(Arc::new(
             self.command
@@ -103,18 +115,21 @@ impl ArchiveHatchDraw {
                 .map_err(super::drawing_error)?,
         ))
     }
+    /// Return the original hatch with its placement composed with the supplied transform.
     pub fn placed(&self, transform: Matrix4) -> Result<Self, Error> {
         let mut next = self.clone();
         next.transform = self.transform * transform;
         next.validate()?;
         Ok(next)
     }
+    /// Return this hatch with an additional opacity multiplier.
     pub fn with_opacity(&self, opacity: f32) -> Result<Self, Error> {
         let mut next = self.clone();
         next.opacity *= opacity;
         next.validate()?;
         Ok(next)
     }
+    /// Validate the selected original transform route and finite draw values.
     pub fn validate(&self) -> Result<(), Error> {
         if self.command.use_gpu_transforms {
             return Err(Error::UnsupportedExecution);

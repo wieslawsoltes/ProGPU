@@ -14,17 +14,24 @@ impl<T: Debug + Send + Sync> SourceInputOwner for T {}
 /// A UI-thread provider need not be Send or Sync: only its immutable result is
 /// retained in the hit index. Changes require a newly captured generation.
 pub trait SourceVisualProvider {
+    /// Capture the already-recorded source visual and its immutable producer facts.
     fn capture_source_visual(&self) -> Result<Arc<SourceVisualSnapshot>>;
 }
 
 /// Original Visual.GetLocalTransform inputs, including the full source matrix.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SourceVisualTransform {
+    /// Original local source transform matrix.
     pub transform: Matrix4,
+    /// Original two-axis layout placement.
     pub offset: [f32; 2],
+    /// Original visual size used to resolve the relative transform origin.
     pub size: [f32; 2],
+    /// Relative transform origin resolved against the original size.
     pub render_transform_origin: [f32; 2],
+    /// Explicit three-axis center used when selected.
     pub center_point: [f32; 3],
+    /// Original three-axis scale.
     pub scale: [f32; 3],
     /// Original radians passed to Matrix4x4.CreateRotationZ.
     pub rotation: f32,
@@ -82,12 +89,18 @@ fn translation(p: [f32; 3]) -> Matrix4 {
 /// Actual source composite-clip family, independent of its parent placement.
 #[derive(Clone, Debug)]
 pub enum SourceVisualClip {
+    /// Source rectangle with its independent clip transform.
     Rectangle {
+        /// Source clip x, y, width, and height.
         bounds: [f32; 4],
+        /// Independent transform of the rectangle clip.
         transform: Matrix4,
     },
+    /// Original geometry and its independent clip transform.
     Geometry {
+        /// Actual retained source path.
         geometry: Arc<PathGeometry>,
+        /// Independent transform of the geometry clip.
         transform: Matrix4,
     },
 }
@@ -95,19 +108,31 @@ pub enum SourceVisualClip {
 /// raster-cache policy are intentionally absent: neither changes source input.
 #[derive(Clone, Debug)]
 pub struct SourceVisualState {
+    /// Original visibility of the source visual.
     pub visible: bool,
+    /// Original hit-test owner ID.
     pub hit_test_id: i32,
+    /// Original local transform properties.
     pub transform: SourceVisualTransform,
     /// None means no effect; Some is its actual PreservesSourceHitGeometry fact.
     pub effect_preserves_hit_geometry: Option<bool>,
+    /// Source fact that this visual requires a materialized layer cache.
     pub requires_layer_cache: bool,
+    /// Source fact that the visual has an opacity mask.
     pub has_opacity_mask: bool,
+    /// Source fact that the visual has a retained opacity-mask picture.
     pub has_opacity_mask_picture: bool,
+    /// Optional local rectangle clip in the visual frame.
     pub clip_bounds: Option<[f32; 4]>,
+    /// Optional outer rectangle clip in the parent frame.
     pub outer_clip_bounds: Option<[f32; 4]>,
+    /// Original optional composite clip attached to the local visual.
     pub local_composite_clip: Option<SourceVisualClip>,
+    /// Original outer composite clip owners in source order.
     pub outer_composite_clips: Arc<[SourceVisualClip]>,
+    /// Actual local geometry clip retained by the visual.
     pub geometry_clip: Option<Arc<PathGeometry>>,
+    /// Source fact that the visual uses a template.
     pub has_template: bool,
 }
 impl Default for SourceVisualState {
@@ -132,11 +157,13 @@ impl Default for SourceVisualState {
 /// Original ISourceGeometryHitTestCommands contract and its immutable generation.
 #[derive(Clone, Debug)]
 pub struct SourceVisualCommands {
+    /// Original ordered command list and its actual generation owner.
     pub commands: Arc<SourceCommandList>,
     /// Original interface default is false. No mask-content inference is allowed.
     pub opacity_mask_preserves_hit_geometry: bool,
 }
 impl SourceVisualCommands {
+    /// Create the source input contract with its original mask-preservation default.
     pub fn new(commands: Arc<SourceCommandList>) -> Self {
         Self {
             commands,
@@ -148,26 +175,39 @@ impl SourceVisualCommands {
 /// it is admitted only while invisible. Children retain their source order.
 #[derive(Clone, Debug)]
 pub struct SourceVisualSnapshot {
+    /// Frozen original visual input properties.
     pub state: SourceVisualState,
+    /// Captured source command contract, when the visual supplies one.
     pub source: Option<SourceVisualCommands>,
+    /// Immutable original child generations in traversal order.
     pub children: Arc<[Arc<SourceVisualSnapshot>]>,
+    /// Actual producer lifetime retained through input traversal and indexing.
     pub owner: Arc<dyn SourceInputOwner>,
 }
 /// Source-only nested objects cannot be reconstructed from archive payloads.
 #[derive(Clone, Debug)]
 pub enum SourceInputCommand {
+    /// Ordinary source command with its independently captured input metadata.
     Recorded(Arc<CapturedHitCommand>),
+    /// Original nested picture draw with its separately acquired input inventory.
     Picture {
+        /// Original DrawPicture command.
         command: Arc<CapturedHitCommand>,
+        /// Actual source-only nested command list, when available.
         source: Option<Arc<SourceCommandList>>,
     },
+    /// Original nested visual draw with its separately acquired visual generation.
     Visual {
+        /// Original DrawVisual command.
         command: Arc<CapturedHitCommand>,
+        /// Actual source visual generation, when available.
         source: Option<Arc<SourceVisualSnapshot>>,
     },
+    /// Original glyph input and its actual retained source owner.
     Glyph(Arc<SourceGlyphInput>),
 }
 impl SourceInputCommand {
+    /// Borrow the original command and source input annotations.
     pub fn command(&self) -> &Arc<CapturedHitCommand> {
         match self {
             Self::Recorded(c)
@@ -182,13 +222,19 @@ impl SourceInputCommand {
 /// resources that intentionally have no v1-v10 wire representation.
 #[derive(Clone, Debug)]
 pub struct SourceCommandList {
+    /// Immutable original input commands in painter order.
     pub commands: Arc<[SourceInputCommand]>,
+    /// Actual producer lifetime for the source input list.
     pub owner: Arc<dyn SourceInputOwner>,
 }
+/// Per-occurrence selection for replaying a frozen source visual into an input index.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SourceVisualCaptureOptions {
+    /// Override the original visual offset for this occurrence.
     pub offset_override: Option<[f32; 2]>,
+    /// Apply the local source transform while traversing the visual.
     pub include_local_transform: bool,
+    /// Apply the original visual state while traversing this occurrence.
     pub include_local_visual_state: bool,
 }
 impl Default for SourceVisualCaptureOptions {
@@ -218,6 +264,8 @@ impl ArchiveHitTestCache {
         })
     }
 
+    /// Add an immutable original visual generation and its children to the retained input
+    /// index.
     pub fn add_source_visual(
         &mut self,
         source: Arc<SourceVisualSnapshot>,

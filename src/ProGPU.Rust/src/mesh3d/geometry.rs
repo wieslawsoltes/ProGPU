@@ -5,7 +5,9 @@ use wide::f32x4 as V;
 /// Resolved original normal producer; GPU rendering has its independent policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshNormalExecution {
+    /// Use the original SIMD CPU geometry path.
     CpuSimd,
+    /// Use the scalar geometry reference path.
     ScalarReference,
 }
 impl MeshNormalExecution {
@@ -103,21 +105,27 @@ impl MeshGeometry3D {
     pub fn identity(&self) -> usize {
         Arc::as_ptr(&self.0.identity) as usize
     }
+    /// Return the frozen source geometry generation.
     pub fn version(&self) -> i32 {
         self.0.version
     }
+    /// Borrow the immutable original vertex positions.
     pub fn positions(&self) -> &Arc<[[f32; 3]]> {
         &self.0.positions
     }
+    /// Borrow the immutable normal stream selected for this generation.
     pub fn normals(&self) -> &Arc<[[f32; 3]]> {
         &self.0.normals
     }
+    /// Borrow the original triangle index stream.
     pub fn indices(&self) -> &Arc<[i32]> {
         &self.0.indices
     }
+    /// Borrow the texture-coordinate stream in vertex order.
     pub fn texture_coordinates(&self) -> &Arc<[[f32; 2]]> {
         &self.0.texture_coordinates
     }
+    /// Borrow the original ordered feature edge inventory.
     pub fn edges(&self) -> &Arc<[MeshEdge3D]> {
         &self.0.edges
     }

@@ -215,6 +215,7 @@ fn polyline(points: &[[f32; 2]], closed: bool) -> Result<PathGeometry, Error> {
 /// reported before publishing a partially evaluated path or point generation.
 pub struct SplineGeometry;
 impl SplineGeometry {
+    /// Maximum number of segments selected by the original spline producer.
     pub const MAX_SEGMENT_COUNT: usize = 100;
     /// Original fixed 100-segment source path, with invalid-domain polyline fallback.
     pub fn create_path(

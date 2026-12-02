@@ -214,26 +214,36 @@ fn validate_stop(value: CompositionGradientStopValue) -> Result<(), Error> {
 /// scene scRGB interpolation; the other four preserve the source sRGB route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompositionColorSpace {
+    /// Original automatic color space selection.
     #[default]
     Auto,
+    /// Original hue, saturation, and lightness selection.
     Hsl,
+    /// Original RGB selection.
     Rgb,
+    /// Original linear HSL source label.
     HslLinear,
+    /// Select scene scRGB interpolation.
     RgbLinear,
 }
 /// Original gradient coordinate mapping policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompositionMappingMode {
+    /// Interpret positions in source units.
     Absolute,
+    /// Resolve positions against the receiving brush bounds.
     #[default]
     Relative,
 }
 /// Original supported gradient extension modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompositionGradientExtendMode {
+    /// Extend the nearest boundary color.
     #[default]
     Clamp,
+    /// Repeat the gradient domain.
     Wrap,
+    /// Repeat the gradient with alternate directions.
     Mirror,
 }
 /// Shared linear/radial gradient state. Values retain original source order;
@@ -345,7 +355,9 @@ pub enum CompositionBrushValue {
     Surface(CompositionSurfaceBrush),
     /// Original source and opacity-mask brush bindings. Nested mask inputs reject.
     Mask {
+        /// Brush supplying the shape's color and alpha.
         source: Option<CompositionBrush>,
+        /// Brush supplying additional alpha to the source brush.
         mask: Option<CompositionBrush>,
     },
     /// Byte RGBA color, matching the original per-channel conversion.
@@ -354,15 +366,22 @@ pub enum CompositionBrushValue {
     Material(Arc<Brush>),
     /// Original linear endpoints; defaults are [0,0] and [1,1].
     Linear {
+        /// Original gradient start point in the selected mapping units.
         start: [f32; 2],
+        /// Original gradient end point in the selected mapping units.
         end: [f32; 2],
+        /// Shared source stop generation and coordinate policy.
         gradient: CompositionGradient,
     },
     /// Original center, nonnegative radius and independent focal displacement.
     Radial {
+        /// Original radial center in the selected mapping units.
         center: [f32; 2],
+        /// Original horizontal and vertical radii.
         radius: [f32; 2],
+        /// Original focal origin offset from the center.
         origin_offset: [f32; 2],
+        /// Shared source stop generation and coordinate policy.
         gradient: CompositionGradient,
     },
 }
@@ -565,8 +584,10 @@ impl CompositionBrush {
 /// Original blur-kernel discriminants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VisualBlurKernel {
+    /// Apply the Gaussian kernel.
     #[default]
     Gaussian,
+    /// Apply the box kernel.
     Box,
 }
 /// Original visual-effect metadata; actual subtree capture and execution belong
@@ -578,22 +599,33 @@ pub enum CompositionEffectValue {
     WpfShader(super::WpfVisualEffect),
     /// Independent raw scalar radius and original kernel selection.
     Blur {
+        /// Original source blur radius.
         radius: f32,
+        /// Kernel selected by the source effect.
         kernel: VisualBlurKernel,
     },
     /// Independent horizontal/vertical radii, original shadow color and ordering.
     DropShadow {
+        /// Horizontal and vertical blur radii.
         radii: [f32; 2],
+        /// Shadow displacement in source coordinates.
         offset: [f32; 2],
+        /// Original straight shadow color.
         color: [f32; 4],
+        /// Composite the source content above the shadow when selected.
         draw_source: bool,
     },
     /// Original shadow with an independently owned opacity-mask producer.
     DropShadowSource {
+        /// Horizontal and vertical blur radii.
         radii: [f32; 2],
+        /// Shadow displacement in source coordinates.
         offset: [f32; 2],
+        /// Original straight shadow color.
         color: [f32; 4],
+        /// Composite the source content above the shadow when selected.
         draw_source: bool,
+        /// Independent producer supplying shadow opacity.
         source: Arc<ShadowOpacitySource>,
     },
     /// Original isolated affine color transform.

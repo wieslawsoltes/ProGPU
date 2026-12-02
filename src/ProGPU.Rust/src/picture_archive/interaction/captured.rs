@@ -3,35 +3,52 @@ use super::*;
 /// Original source-only primitive override and point-region scope kinds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SourceHitGeometryKind {
+    /// Use the ordinary input interpretation of the original raster command.
     #[default]
     None,
+    /// Exclude the raster command from source interaction.
     Excluded,
+    /// Supply original directed line endpoints.
     Line,
+    /// Supply the original unsnapped source rectangle.
     Rectangle,
+    /// Supply the original unsnapped rounded rectangle bounds.
     RoundedRectangle,
+    /// Supply the original unsnapped source ellipse bounds.
     Ellipse,
+    /// Begin a point-only rectangle followed by region-only input contents.
     PointRectangleBegin,
+    /// End the current source point-region scope.
     PointRectangleEnd,
+    /// Begin a scope with an explicitly empty point region.
     PointEmptyBegin,
 }
 /// Unsnapped source geometry delivered by an actual owning source adapter.
 /// These values are intentionally absent from original picture archive v1-v10.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SourceHitGeometry {
+    /// Select the original source override or scope transition.
     pub kind: SourceHitGeometryKind,
+    /// Source line endpoints or rectangle x, y, width, and height, as selected by the kind.
     pub coordinates: [f32; 4],
 }
 /// Original raster command plus separately captured source input contract.
 /// Constructing this value does not qualify an adapter or infer its source facts.
 #[derive(Clone, Debug)]
 pub struct CapturedHitCommand {
+    /// Original immutable raster command.
     pub raster: Arc<ArchiveCommand>,
+    /// Original picture owning buffer-backed source command ranges.
     pub provider: Option<Arc<ArchivePicture>>,
+    /// Original independent source hit geometry metadata.
     pub source: SourceHitGeometry,
+    /// Whether the command controls an intentionally separate image input scope.
     pub image_hit_scope: bool,
+    /// Whether the opacity scope has the original source-geometry contract.
     pub source_opacity_scope: bool,
 }
 impl CapturedHitCommand {
+    /// Capture an ordinary command using its built-in input interpretation.
     pub fn ordinary(raster: Arc<ArchiveCommand>) -> Self {
         Self {
             raster,

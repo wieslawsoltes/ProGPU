@@ -72,6 +72,7 @@ impl Clip {
     }
 }
 impl ArchiveHitTestCache {
+    /// Create an empty retained interaction cache.
     pub fn new() -> Self {
         Self::default()
     }
@@ -83,6 +84,7 @@ impl ArchiveHitTestCache {
             ..Self::default()
         }
     }
+    /// Reset the pending inputs, scopes, and publication fault state.
     pub fn clear(&mut self) {
         self.captured.clear();
         self.source_visuals.clear();
@@ -102,6 +104,7 @@ impl ArchiveHitTestCache {
         self.pictures.clear();
         self.commands.clear();
     }
+    /// Return the number of admitted original hit primitives.
     pub fn primitive_count(&self) -> usize {
         self.primitives.len()
     }
@@ -133,6 +136,7 @@ impl ArchiveHitTestCache {
         }
         result
     }
+    /// Build the immutable hit index with the selected quadtree limits.
     pub fn build_index(
         &self,
         max_depth: u32,
@@ -143,6 +147,7 @@ impl ArchiveHitTestCache {
         }
         ArchiveHitIndex::build(self, max_depth, max_primitives_per_node)
     }
+    /// Build the immutable hit index with the original default quadtree limits.
     pub fn build(&self) -> Result<ArchiveHitIndex> {
         self.build_index(8, 32)
     }
@@ -180,6 +185,7 @@ impl ArchiveHitTestCache {
         self.bounds = Some(self.bounds.map_or(b, |old| union(old, b)));
         Ok(())
     }
+    /// Push a transformed source rectangle clip for subsequent input primitives.
     pub fn push_clip(&mut self, rect: [f32; 4], transform: Matrix4) -> Result<()> {
         if self.image_depth != 0 {
             self.image_depth = self
@@ -201,6 +207,7 @@ impl ArchiveHitTestCache {
         }
         push(&mut self.clips, clip)
     }
+    /// Remove the most recent active input clip.
     pub fn pop_clip(&mut self) {
         if self.image_depth != 0 {
             self.image_depth -= 1;

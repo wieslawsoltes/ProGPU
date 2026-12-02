@@ -5,10 +5,15 @@ use crate::scene::animation::CompositionAnimation;
 /// names keeps unknown source properties distinct from a supported binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnimationProperty {
+    /// Animate the visual's scalar opacity.
     Opacity,
+    /// Animate the visual's scalar rotation.
     Rotation,
+    /// Animate the visual's two-axis or three-axis offset.
     Offset,
+    /// Animate the visual's two-axis size.
     Size,
+    /// Animate the visual's two-axis or three-axis scale.
     Scale,
 }
 impl AnimationProperty {

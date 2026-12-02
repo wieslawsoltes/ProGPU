@@ -14,11 +14,20 @@ use std::sync::Arc;
 /// policy. Archive reads do not resolve a theme key or capture a host backdrop.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ArchiveBrush {
+    /// An owned vector brush with its original material parameters.
     Vector(Brush),
-    ThemeResource { opacity: f32, key: String },
+    /// Unresolved original theme brush reference.
+    ThemeResource {
+        /// Original opacity multiplier of the resource reference.
+        opacity: f32,
+        /// Key resolved by the selected material environment.
+        key: String,
+    },
+    /// An original backdrop brush with its independent source policy.
     BackdropMaterial(BackdropMaterialBrush),
 }
 impl ArchiveBrush {
+    /// Return the original opacity of this brush.
     pub fn opacity(&self) -> f32 {
         match self {
             Self::Vector(b) => b.opacity,
@@ -26,6 +35,7 @@ impl ArchiveBrush {
             Self::BackdropMaterial(b) => b.opacity,
         }
     }
+    /// Clone the underlying vector brush for direct geometry paint.
     pub fn to_vector(&self) -> Result<Brush> {
         match self {
             Self::Vector(b) => Ok(b.clone()),
@@ -47,11 +57,15 @@ impl From<BackdropMaterialBrush> for ArchiveBrush {
 /// distinguish null from present-empty dash inventories, as in the archive.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArchivePen {
+    /// Actual retained brush used by the pen.
     pub brush: Arc<ArchiveBrush>,
+    /// Original pen width, cap, join, transform, and dash parameters.
     pub options: PenOptions,
+    /// Optional original double-precision dash inventory.
     pub dashes: Option<Arc<[f64]>>,
 }
 impl ArchivePen {
+    /// Capture the original vector pen options and dash sequence.
     pub fn from_pen(pen: &Pen) -> Self {
         Self {
             brush: Arc::new(ArchiveBrush::Vector((*pen.brush).clone())),
@@ -59,6 +73,7 @@ impl ArchivePen {
             dashes: pen.dash_array().map(Arc::from),
         }
     }
+    /// Realize a vector pen from the original brush, options, and dash sequence.
     pub fn to_pen(&self) -> Result<Pen> {
         let mut pen = Pen::new(Arc::new(self.brush.to_vector()?));
         pen.options = self.options;

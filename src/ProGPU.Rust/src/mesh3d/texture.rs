@@ -12,26 +12,37 @@ use crate::{
 pub trait MeshTextureLeaseOwner: std::fmt::Debug + Send + Sync {}
 #[cfg(not(target_arch = "wasm32"))]
 impl<T: std::fmt::Debug + Send + Sync> MeshTextureLeaseOwner for T {}
+/// Keep the original browser texture producer on its local executor through
+/// GPU completion. Dropping the owner releases the actual retained source.
 #[cfg(target_arch = "wasm32")]
 pub trait MeshTextureLeaseOwner: std::fmt::Debug {}
 #[cfg(target_arch = "wasm32")]
 impl<T: std::fmt::Debug> MeshTextureLeaseOwner for T {}
+/// Kind of original texture lease requested during material preparation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshTextureRequest {
+    /// Acquire a single color texture generation.
     Rgb,
+    /// Acquire the original luma and chroma plane pair.
     Planar,
 }
 /// Read-only physical source facts used before texture acquisition. A producer
 /// may return unavailable metadata without pretending its source is empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeshTextureMetadata {
+    /// Device that owns the actual source texture handles.
     pub device: wgpu::Device,
+    /// Physical facts about the luma or single color texture.
     pub luma: MeshTexturePlaneMetadata,
+    /// Physical facts about the chroma plane when the source supplies one.
     pub chroma: Option<MeshTexturePlaneMetadata>,
 }
+/// Physical dimensions and storage format of one source plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshTexturePlaneMetadata {
+    /// Width and height of this plane in texels.
     pub size: [u32; 2],
+    /// Actual wgpu storage format of this source plane.
     pub format: wgpu::TextureFormat,
 }
 impl MeshTextureMetadata {
@@ -56,6 +67,7 @@ impl MeshTextureMetadata {
 /// Implementations bridge their actual context/generic/planar source contract;
 /// no lease acquisition occurs during encoding.
 pub trait MeshTextureSource: MeshTextureLeaseOwner {
+    /// Report whether the source exposes an original planar acquisition route.
     fn supports_planar(&self) -> bool {
         false
     }
@@ -69,6 +81,7 @@ pub trait MeshTextureSource: MeshTextureLeaseOwner {
     ) -> Option<MeshTextureMetadata> {
         None
     }
+    /// Acquire the actual source generation, or report its capability unavailable.
     fn acquire(
         &self,
         device: &wgpu::Device,
@@ -151,21 +164,27 @@ impl MeshTextureLease {
             generations: None,
         })))
     }
+    /// Borrow the device owning this selected generation.
     pub fn device(&self) -> &wgpu::Device {
         &self.0.device
     }
+    /// Borrow the acquired luma or single color texture.
     pub fn luma(&self) -> &wgpu::Texture {
         &self.0.luma
     }
+    /// Borrow the acquired chroma texture when this lease contains both planes.
     pub fn chroma(&self) -> Option<&wgpu::Texture> {
         self.0.chroma.as_ref()
     }
+    /// Return the alpha representation of the acquired source.
     pub fn alpha(&self) -> ImageAlpha {
         self.0.alpha
     }
+    /// Return the luma or single color texture dimensions in texels.
     pub fn size(&self) -> [u32; 2] {
         [self.0.luma.width(), self.0.luma.height()]
     }
+    /// Return actual producer generations when the acquisition provides them.
     pub fn generations(
         &self,
     ) -> Option<(
