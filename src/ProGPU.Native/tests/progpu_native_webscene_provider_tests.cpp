@@ -15,6 +15,7 @@
 #include "progpu_native_semantic_image_scene.hpp"
 #include "progpu_native_semantic_state_mask_scene.hpp"
 #include "progpu_native_semantic_glyph_sharing_fixture.hpp"
+#include "progpu_native_path_fill_fixture.hpp"
 #include "progpu_native_path_pixel_mapping_fixture.hpp"
 #include "progpu_native_picture_axis_fixture.hpp"
 #include "progpu_native_shader_effect_pixel_fixture.hpp"
@@ -3981,6 +3982,12 @@ int main(int argc, char** argv) {
         [&](const auto& stream, const progpu_native_scene_header& header, progpu_native_scene_frame_metrics& metrics) {
             return render_retained_scene(false, stream, header.generation, 1U, header.scene_id,
                 1U, header.command_count, nullptr, &metrics);
+        }, require);
+    progpu::native::tests::verify_path_fills(
+        [&](const auto& stream, const progpu_native_scene_header& header, std::uint32_t draws,
+            progpu_native_scene_frame_metrics& metrics) {
+            return render_retained_scene(false, stream, header.generation, 1U, header.scene_id,
+                draws, header.command_count, nullptr, &metrics);
         }, require);
     progpu::native::direct2d::tests::verify_source_coverage_frames(
         [&](const auto& stream, const progpu_native_scene_header& header, float dpi,
