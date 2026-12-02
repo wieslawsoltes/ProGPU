@@ -1,46 +1,98 @@
 //! Original all-or-nothing metadata discovery and platform directory inventory.
 use super::*;
-use std::{borrow::Cow, collections::HashSet, ffi::OsStr, fs, io, path::Component};
+use std::{collections::HashSet, ffi::OsStr, fs, io, path::Component};
+
+#[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+mod windows;
+
 /// Exact host conversion used by original filesystem::path::string(). Native
-/// Unix paths use their original bytes. Windows narrow names depend on the host
-/// code page; a caller can supply that actual producer without UTF-8 inference.
+/// Unix paths use their original bytes. Windows Desktop MSVC uses the actual
+/// CRT code-page policy. Callers can supply another native producer explicitly.
 pub trait NativeCatalogPathEncoder {
     /// Encode the actual platform path using the original narrow conversion.
     fn encode_native_path(&self, path: &Path) -> Result<Vec<u8>, NativeCatalogError>;
 }
-/// One host's original narrow-path conversion in both directions. The catalog
-/// freezes the conversion for its discovery generation before concurrent use.
+/// One host's original narrow-path conversion in both directions. A supplied
+/// codec freezes the conversion for its discovery generation.
 pub trait NativeCatalogPathCodec: NativeCatalogPathEncoder {
     /// Reconstruct the path that native filesystem operations see from these bytes.
     fn decode_native_path(&self, bytes: &[u8]) -> Result<PathBuf, NativeCatalogError>;
 }
-struct PlatformPathCodec;
+pub(super) struct PlatformPathCodec;
 impl NativeCatalogPathEncoder for PlatformPathCodec {
     fn encode_native_path(&self, path: &Path) -> Result<Vec<u8>, NativeCatalogError> {
-        let bytes = path.as_os_str().as_encoded_bytes();
-        if cfg!(windows) && !bytes.is_ascii() {
-            return Err(NativeCatalogError::Filesystem);
+        #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+        {
+            progpu_windows_path::encode(path.as_os_str()).map_err(windows::path_error)
         }
-        let mut result = reserved(bytes.len())?;
-        result.extend_from_slice(bytes);
-        Ok(result)
+        #[cfg(not(all(windows, target_env = "msvc", target_vendor = "pc")))]
+        {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            if cfg!(windows) && !bytes.is_ascii() {
+                return Err(NativeCatalogError::Filesystem);
+            }
+            let mut result = reserved(bytes.len())?;
+            result.extend_from_slice(bytes);
+            Ok(result)
+        }
     }
 }
 impl NativeCatalogPathCodec for PlatformPathCodec {
     fn decode_native_path(&self, bytes: &[u8]) -> Result<PathBuf, NativeCatalogError> {
         #[cfg(unix)]
-        let native = {
+        {
             use std::os::unix::ffi::OsStrExt;
-            OsStr::from_bytes(bytes)
-        };
-        #[cfg(not(unix))]
-        let native = {
+            Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+        }
+        #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+        {
+            progpu_windows_path::decode(bytes)
+                .map(PathBuf::from)
+                .map_err(windows::path_error)
+        }
+        #[cfg(not(any(unix, all(windows, target_env = "msvc", target_vendor = "pc"))))]
+        {
             if cfg!(windows) && !bytes.is_ascii() {
                 return Err(NativeCatalogError::Filesystem);
             }
-            OsStr::new(std::str::from_utf8(bytes).map_err(|_| NativeCatalogError::Filesystem)?)
-        };
-        Ok(PathBuf::from(native))
+            let path = std::str::from_utf8(bytes).map_err(|_| NativeCatalogError::Filesystem)?;
+            Ok(PathBuf::from(path))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PathConversion<'a> {
+    Encoder(&'a dyn NativeCatalogPathEncoder),
+    Codec(&'a dyn NativeCatalogPathCodec),
+    #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+    Windows,
+}
+
+impl PathConversion<'_> {
+    fn encode(self, path: &Path) -> Result<Vec<u8>, NativeCatalogError> {
+        match self {
+            Self::Encoder(encoder) => encoder.encode_native_path(path),
+            Self::Codec(codec) => codec.encode_native_path(path),
+            #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+            Self::Windows => PlatformPathCodec.encode_native_path(path),
+        }
+    }
+
+    fn selected(self, path: &Path, source: &[u8]) -> Result<SelectedPath, NativeCatalogError> {
+        match self {
+            Self::Encoder(_) => Ok(SelectedPath::Discovered),
+            Self::Codec(codec) => match codec.decode_native_path(source) {
+                Ok(selected) if selected.as_os_str() == path.as_os_str() => {
+                    Ok(SelectedPath::Discovered)
+                }
+                Ok(selected) => Ok(SelectedPath::Narrow(Arc::from(selected.into_boxed_path()))),
+                Err(NativeCatalogError::OutOfMemory) => Err(NativeCatalogError::OutOfMemory),
+                Err(error) => Ok(SelectedPath::Unavailable(error)),
+            },
+            #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+            Self::Windows => Ok(SelectedPath::Windows),
+        }
     }
 }
 fn absolute(path: &Path) -> Result<PathBuf, NativeCatalogError> {
@@ -57,21 +109,18 @@ fn absolute(path: &Path) -> Result<PathBuf, NativeCatalogError> {
     }
     Ok(result)
 }
-fn font_extension(
-    path: &Path,
-    codec: Option<&dyn NativeCatalogPathCodec>,
-) -> Result<bool, NativeCatalogError> {
+fn font_extension(path: &Path, paths: PathConversion<'_>) -> Result<bool, NativeCatalogError> {
     let Some(extension) = path.extension() else {
         return Ok(false);
     };
-    if let Some(codec) = codec {
-        let mut suffix = OsStr::new(".").to_os_string();
-        suffix.push(extension);
-        let narrow = codec.encode_native_path(Path::new(&suffix))?;
-        Ok(equal(&narrow, b".ttf") || equal(&narrow, b".ttc") || equal(&narrow, b".otf"))
-    } else {
+    if matches!(paths, PathConversion::Encoder(_)) {
         let value = extension.as_encoded_bytes();
         Ok(equal(value, b"ttf") || equal(value, b"ttc") || equal(value, b"otf"))
+    } else {
+        let mut suffix = OsStr::new(".").to_os_string();
+        suffix.push(extension);
+        let narrow = paths.encode(Path::new(&suffix))?;
+        Ok(equal(&narrow, b".ttf") || equal(&narrow, b".ttc") || equal(&narrow, b".otf"))
     }
 }
 fn decoded(font: &SfntFace, name: u16) -> Result<Option<Vec<u8>>, NativeCatalogError> {
@@ -83,14 +132,13 @@ fn decoded(font: &SfntFace, name: u16) -> Result<Option<Vec<u8>>, NativeCatalogE
 }
 fn read_entries(
     path: &Path,
-    encoder: &dyn NativeCatalogPathEncoder,
-    codec: Option<&dyn NativeCatalogPathCodec>,
+    paths: PathConversion<'_>,
     measured: &mut NativeCatalogScanMetrics,
 ) -> Result<Vec<Entry>, NativeCatalogError> {
     let mut reader = reader::Reader::open(path, Some(&mut measured.bytes_read))?;
     let offsets = reader.face_offsets()?;
-    let source_path: Arc<[u8]> = encoder.encode_native_path(path)?.into();
-    let fallback = encoder.encode_native_path(Path::new(
+    let source_path: Arc<[u8]> = paths.encode(path)?.into();
+    let fallback = paths.encode(Path::new(
         path.file_stem().unwrap_or_else(|| OsStr::new("")),
     ))?;
     let mut entries = reserved(offsets.len())?;
@@ -136,13 +184,8 @@ fn read_entries(
             selected_path: SelectedPath::Discovered,
         });
     }
-    if let Some(codec) = codec {
-        let selected = match codec.decode_native_path(&source_path) {
-            Ok(selected) if selected.as_os_str() == path.as_os_str() => SelectedPath::Discovered,
-            Ok(selected) => SelectedPath::Narrow(Arc::from(selected.into_boxed_path())),
-            Err(NativeCatalogError::OutOfMemory) => return Err(NativeCatalogError::OutOfMemory),
-            Err(error) => SelectedPath::Unavailable(error),
-        };
+    if !matches!(paths, PathConversion::Encoder(_)) {
+        let selected = paths.selected(path, &source_path)?;
         for entry in &mut entries {
             entry.selected_path = selected.clone();
         }
@@ -152,6 +195,7 @@ fn read_entries(
 impl NativeSystemFontCatalog {
     /// Original ordered directories, including per-user Windows and Android
     /// roots. No host filesystem scan occurs until explicit discovery is called.
+    #[cfg(not(all(windows, target_env = "msvc", target_vendor = "pc")))]
     pub fn system_font_directories() -> Vec<PathBuf> {
         let mut paths = Vec::new();
         let mut add = |path: PathBuf| {
@@ -205,16 +249,51 @@ impl NativeSystemFontCatalog {
         }
         paths
     }
+
+    /// Original ordered Windows Desktop directories from the narrow CRT
+    /// environment. Failed conversion leaves the directory list empty.
+    #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+    pub fn system_font_directories() -> Vec<PathBuf> {
+        windows::system_directory_bytes(&PlatformPathCodec)
+            .and_then(|directories| {
+                directories
+                    .iter()
+                    .map(|path| PlatformPathCodec.decode_native_path(path))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn discover_system_fonts(
         &mut self,
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
-        let paths = Self::system_font_directories();
-        let mut views = reserved(paths.len()).map_err(|error| NativeCatalogScanError {
-            error,
-            metrics: NativeCatalogScanMetrics::default(),
-        })?;
-        views.extend(paths.iter().map(PathBuf::as_path));
-        self.discover_fonts(&views)
+        #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+        {
+            // The original system-discovery wrapper maps directory inventory
+            // exceptions before scanning to its empty-metrics allocation error.
+            let directories =
+                windows::system_directory_bytes(&PlatformPathCodec).map_err(|_| {
+                    NativeCatalogScanError {
+                        error: NativeCatalogError::OutOfMemory,
+                        metrics: NativeCatalogScanMetrics::default(),
+                    }
+                })?;
+            self.discover_byte_roots(
+                directories.iter().map(Vec::as_slice),
+                &PlatformPathCodec,
+                PathConversion::Windows,
+            )
+        }
+        #[cfg(not(all(windows, target_env = "msvc", target_vendor = "pc")))]
+        {
+            let paths = Self::system_font_directories();
+            let mut views = reserved(paths.len()).map_err(|error| NativeCatalogScanError {
+                error,
+                metrics: NativeCatalogScanMetrics::default(),
+            })?;
+            views.extend(paths.iter().map(PathBuf::as_path));
+            self.discover_fonts(&views)
+        }
     }
     /// Discover the original system directories using a host's actual narrow
     /// path conversion for directory arguments, metadata and selected files.
@@ -226,17 +305,25 @@ impl NativeSystemFontCatalog {
             error,
             metrics: NativeCatalogScanMetrics::default(),
         };
-        let paths = Self::system_font_directories();
-        let mut encoded = reserved(paths.len()).map_err(error)?;
-        for path in paths {
-            let bytes = codec.encode_native_path(&path).map_err(error)?;
-            if !bytes.is_empty() && !encoded.contains(&bytes) {
-                encoded.push(bytes);
+        #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+        let encoded = windows::system_directory_bytes(codec).map_err(error)?;
+        #[cfg(not(all(windows, target_env = "msvc", target_vendor = "pc")))]
+        let encoded = {
+            let paths = Self::system_font_directories();
+            let mut encoded = reserved(paths.len()).map_err(error)?;
+            for path in paths {
+                let bytes = codec.encode_native_path(&path).map_err(error)?;
+                if !bytes.is_empty() && !encoded.contains(&bytes) {
+                    encoded.push(bytes);
+                }
             }
-        }
-        let mut views = reserved(encoded.len()).map_err(error)?;
-        views.extend(encoded.iter().map(Vec::as_slice));
-        self.discover_fonts_with_path_codec(&views, codec)
+            encoded
+        };
+        self.discover_byte_roots(
+            encoded.iter().map(Vec::as_slice),
+            codec,
+            PathConversion::Codec(codec),
+        )
     }
     /// Publish a complete replacement only after every discovered file and final
     /// sort. Unreadable/malformed files are skipped; OOM retains the old catalog.
@@ -245,15 +332,27 @@ impl NativeSystemFontCatalog {
         &mut self,
         directories: &[&Path],
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
-        self.discover_fonts_with_path_encoder(directories, &PlatformPathCodec)
+        #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+        {
+            let roots = directories.iter().map(|&path| Ok(Cow::Borrowed(path)));
+            self.discover_roots(roots, PathConversion::Windows)
+        }
+        #[cfg(not(all(windows, target_env = "msvc", target_vendor = "pc")))]
+        {
+            self.discover_fonts_with_path_encoder(directories, &PlatformPathCodec)
+        }
     }
-    /// Discover from native Unix path bytes or ASCII Windows directory names.
-    /// Windows callers with other native narrow paths supply their actual codec.
+    /// Discover from native narrow directory bytes. Windows Desktop MSVC uses
+    /// the current CRT conversion. Other Windows targets admit ASCII paths.
     pub fn discover_fonts_bytes(
         &mut self,
         directories: &[&[u8]],
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
-        self.discover_fonts_with_path_codec(directories, &PlatformPathCodec)
+        #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+        let paths = PathConversion::Windows;
+        #[cfg(not(all(windows, target_env = "msvc", target_vendor = "pc")))]
+        let paths = PathConversion::Codec(&PlatformPathCodec);
+        self.discover_byte_roots(directories.iter().copied(), &PlatformPathCodec, paths)
     }
     /// Discover from OS-native paths with caller-selected narrow metadata bytes.
     pub fn discover_fonts_with_path_encoder(
@@ -262,7 +361,7 @@ impl NativeSystemFontCatalog {
         encoder: &impl NativeCatalogPathEncoder,
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
         let roots = directories.iter().map(|&path| Ok(Cow::Borrowed(path)));
-        self.discover_roots(roots, encoder, None)
+        self.discover_roots(roots, PathConversion::Encoder(encoder))
     }
     /// Discover from the native narrow directory bytes. A selected file and
     /// its lazy cmap subsequently use the path decoded from its published bytes.
@@ -271,20 +370,30 @@ impl NativeSystemFontCatalog {
         directories: &[&[u8]],
         codec: &dyn NativeCatalogPathCodec,
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
+        self.discover_byte_roots(
+            directories.iter().copied(),
+            codec,
+            PathConversion::Codec(codec),
+        )
+    }
+    fn discover_byte_roots<'a>(
+        &mut self,
+        directories: impl Iterator<Item = &'a [u8]>,
+        codec: &dyn NativeCatalogPathCodec,
+        paths: PathConversion<'_>,
+    ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
         let roots = directories
-            .iter()
             .filter(|bytes| !bytes.is_empty())
-            .map(|&bytes| codec.decode_native_path(bytes).map(Cow::Owned));
-        self.discover_roots(roots, codec, Some(codec))
+            .map(|bytes| codec.decode_native_path(bytes).map(Cow::Owned));
+        self.discover_roots(roots, paths)
     }
     fn discover_roots<'a>(
         &mut self,
         roots: impl Iterator<Item = Result<Cow<'a, Path>, NativeCatalogError>>,
-        encoder: &dyn NativeCatalogPathEncoder,
-        codec: Option<&dyn NativeCatalogPathCodec>,
+        paths: PathConversion<'_>,
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {
         let mut metrics = NativeCatalogScanMetrics::default();
-        let result = discover(roots, encoder, codec, &mut metrics).and_then(|entries| {
+        let result = discover(roots, paths, &mut metrics).and_then(|entries| {
             if entries.len() > u32::MAX as usize {
                 return Err(NativeCatalogError::OutOfMemory);
             }
@@ -308,8 +417,7 @@ impl NativeSystemFontCatalog {
 }
 fn discover<'a>(
     directories: impl Iterator<Item = Result<Cow<'a, Path>, NativeCatalogError>>,
-    encoder: &dyn NativeCatalogPathEncoder,
-    codec: Option<&dyn NativeCatalogPathCodec>,
+    paths: PathConversion<'_>,
     metrics: &mut NativeCatalogScanMetrics,
 ) -> Result<Vec<Entry>, NativeCatalogError> {
     let mut discovered = Vec::new();
@@ -341,14 +449,17 @@ fn discover<'a>(
             let path = entry.path();
             let regular = kind.is_file()
                 || (kind.is_symlink() && fs::metadata(&path).is_ok_and(|m| m.is_file()));
-            if regular && font_extension(&path, codec)? {
+            if regular && font_extension(&path, paths)? {
                 let Ok(path) = absolute(&path) else {
                     metrics.skipped_file_count = metrics.skipped_file_count.wrapping_add(1);
                     continue;
                 };
-                let mut key = match encoder.encode_native_path(&path) {
+                let mut key = match paths.encode(&path) {
                     Ok(bytes) => bytes,
-                    Err(error) if error == NativeCatalogError::OutOfMemory || codec.is_some() => {
+                    Err(error)
+                        if error == NativeCatalogError::OutOfMemory
+                            || !matches!(paths, PathConversion::Encoder(_)) =>
+                    {
                         return Err(error);
                     }
                     Err(_) => {
@@ -364,7 +475,7 @@ fn discover<'a>(
                     .map_err(|_| NativeCatalogError::OutOfMemory)?;
                 if visited.insert(key) {
                     metrics.file_count = metrics.file_count.wrapping_add(1);
-                    match read_entries(&path, encoder, codec, metrics) {
+                    match read_entries(&path, paths, metrics) {
                         Ok(mut entries) => {
                             discovered
                                 .try_reserve(entries.len())

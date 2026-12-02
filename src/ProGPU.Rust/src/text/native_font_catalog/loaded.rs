@@ -119,17 +119,22 @@ impl NativeSystemFontCatalog {
         } else {
             // Call a real host mapper outside the catalog lock. After it returns,
             // recheck this path's weak slot and keep an already-published owner.
-            let path = entry.selected_path()?;
-            let mapping = mapper
-                .and_then(|mapper| mapper.try_map_font(path))
-                .filter(|mapping| !mapping.bytes().is_empty());
+            let mapping = if let Some(mapper) = mapper {
+                let path = entry.selected_path()?;
+                mapper
+                    .try_map_font(path.as_ref())
+                    .filter(|mapping| !mapping.bytes().is_empty())
+            } else {
+                None
+            };
             let candidate = if let Some(mapping) = mapping {
                 Arc::new(FileStorage {
                     data: FontData::shared(mapping),
                     mapped: true,
                 })
             } else {
-                let mut reader = reader::Reader::open(path, None)?;
+                let path = entry.selected_path()?;
+                let mut reader = reader::Reader::open(path.as_ref(), None)?;
                 let length =
                     usize::try_from(reader.length).map_err(|_| NativeCatalogError::Filesystem)?;
                 let mut bytes = zeros(length)?;

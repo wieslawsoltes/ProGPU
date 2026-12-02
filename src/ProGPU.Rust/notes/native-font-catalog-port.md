@@ -54,15 +54,23 @@ host-owned immutable mapping and falls back to the original owned read when a
 mapping is unavailable. The path's first live cached owner is retained when
 mapping and file reads race. Replacing an expired weak slot reuses its key.
 
-Actual Unix filesystem path bytes are retained. Windows non-ASCII conversion
-uses the original host code page through `NativeCatalogPathCodec`. The catalog
-retains the converted narrow bytes for sorting, identity and cache lookup, and
-freezes the decoded selected path once per discovered file. Decoding the published
-file path and opening the original discovered path can yield different results.
-The paired codec uses the decoded path for selected reads. Built-in Windows
-path encoding admits ASCII. Windows code-page behavior and mapped file producers
-remain host qualification gates. Browser-owned byte discovery and selection use
-the independent native font-provider API.
+Actual Unix filesystem path bytes are retained. Windows Desktop MSVC uses the
+selected CRT's narrow environment, its current thread's UTF-8 locale override,
+and otherwise the process's ANSI or OEM file API setting. The default companion
+uses the original strict conversion flags and the original invalid-flags fallback.
+The catalog retains the converted narrow bytes for sorting, identity and cache
+lookup. Reads that reopen a Windows file decode those bytes on the calling thread.
+An explicit `NativeCatalogPathCodec` can still freeze a host's conversion for
+its catalog generation. Native hosts with an isolated CRT can supply that
+CRT's codec. Other Windows toolchains keep the explicit codec for non-ASCII
+inputs. The main crate keeps its unsafe prohibition.
+[MSVC filesystem conversion](https://github.com/microsoft/STL/blob/msvc-build-tools-14.51/stl/src/filesystem.cpp#L248-L301)
+[MSVC path conversion](https://github.com/microsoft/STL/blob/msvc-build-tools-14.51/stl/inc/filesystem#L145-L151)
+[CRT environment lookup](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/dupenv-s-wdupenv-s)
+
+Windows code-page behavior and mapped-file producers remain host qualification
+gates. Browser-owned byte discovery and selection use the independent native
+font-provider API.
 
 Vec/HashMap/VecDeque candidate capacities use fallible reservation. Standard Arc,
 PathBuf and platform directory/environment allocations retain the crate's existing

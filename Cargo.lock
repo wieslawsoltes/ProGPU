@@ -1438,6 +1438,7 @@ dependencies = [
  "naga",
  "pollster",
  "progpu-freetype",
+ "progpu-windows-path",
  "roxmltree",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -1454,6 +1455,10 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "progpu-windows-path"
+version = "0.1.0"
 
 [[package]]
 name = "pxfm"

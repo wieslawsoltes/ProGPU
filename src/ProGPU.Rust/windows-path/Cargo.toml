@@ -1,0 +1,15 @@
+[package]
+name = "progpu-windows-path"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+description = "ProGPU's safe Windows desktop filesystem code-page adapter"
+repository = "https://github.com/wieslawsoltes/ProGPU"
+include = ["/Cargo.toml", "/src/**"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

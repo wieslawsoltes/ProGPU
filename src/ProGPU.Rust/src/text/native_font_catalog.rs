@@ -4,6 +4,7 @@
 use super::native_font_provider::{NativeFontProviderSlant, NativeFontStyleRequest};
 use crate::font::{FontData, FontError, SfntFace, Tag};
 use std::{
+    borrow::Cow,
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
@@ -86,13 +87,19 @@ enum SelectedPath {
     Discovered,
     Narrow(Arc<Path>),
     Unavailable(NativeCatalogError),
+    #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+    Windows,
 }
 impl Entry {
-    fn selected_path(&self) -> Result<&Path, NativeCatalogError> {
+    fn selected_path(&self) -> Result<Cow<'_, Path>, NativeCatalogError> {
         match &self.selected_path {
-            SelectedPath::Discovered => Ok(&self.info.file_path),
-            SelectedPath::Narrow(path) => Ok(path),
+            SelectedPath::Discovered => Ok(Cow::Borrowed(&self.info.file_path)),
+            SelectedPath::Narrow(path) => Ok(Cow::Borrowed(path)),
             SelectedPath::Unavailable(error) => Err(*error),
+            #[cfg(all(windows, target_env = "msvc", target_vendor = "pc"))]
+            SelectedPath::Windows => discovery::PlatformPathCodec
+                .decode_native_path(&self.info.source_path)
+                .map(Cow::Owned),
         }
     }
 }

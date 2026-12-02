@@ -69,7 +69,8 @@ impl NativeSystemFontCatalog {
             cmap.attempted = true;
             let result = (|| {
                 let entry = &self.entries[index];
-                let mut reader = reader::Reader::open(entry.selected_path()?, None)?;
+                let path = entry.selected_path()?;
+                let mut reader = reader::Reader::open(path.as_ref(), None)?;
                 let offsets = reader.face_offsets()?;
                 let offset = *offsets
                     .get(entry.info.face_index as usize)

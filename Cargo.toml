@@ -82,6 +82,9 @@ wide = "=0.7.33"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 progpu-freetype = { version = "0.1.0", path = "src/ProGPU.Rust/freetype", optional = true }
 
+[target.'cfg(all(windows, target_env = "msvc", target_vendor = "pc"))'.dependencies]
+progpu-windows-path = { version = "0.1.0", path = "src/ProGPU.Rust/windows-path" }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "=0.2.130", optional = true }
 wasm-bindgen-futures = { version = "0.4.80", optional = true }
