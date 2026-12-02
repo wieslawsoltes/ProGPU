@@ -1,6 +1,6 @@
 //! Original native clip placement, ordered composition and shared-atlas records.
 use super::*;
-use crate::path::{Path, RasterRequest};
+use crate::path::{Path, RasterRequest, quantize_native_phase};
 use std::collections::HashMap;
 
 /// Original retained path node. Boolean geometry retains its complete Path program.
@@ -99,11 +99,8 @@ impl ClipPlan {
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(Error::InvalidInput);
             }
-            let phase = [path.transform.0[4], path.transform.0[5]].map(|v| {
-                let physical = v * dpi;
-                let phase = ((physical - physical.floor()) * 64.0).round() / 64.0;
-                if phase >= 1.0 { 0.0 } else { phase }
-            });
+            let phase = [path.transform.0[4], path.transform.0[5]]
+                .map(|value| quantize_native_phase(value * dpi));
             if phase.iter().any(|v| !v.is_finite()) {
                 return Err(Error::InvalidInput);
             }

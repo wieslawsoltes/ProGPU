@@ -7,7 +7,7 @@ use crate::{
     Error,
     geometry::Mesh,
     image::ImageSamplingPath,
-    scene::{CompiledScene, DrawRange},
+    scene::{CompiledScene, DrawRange, PathFrame},
     vector::{MaterialTable, Matrix4},
 };
 use std::{ops::Range, sync::Arc};
@@ -210,6 +210,7 @@ impl StaticDxfBuffer {
             &mut MaterialTable::default(),
             ImageSamplingPath::NativeSampler,
             options.offscreen,
+            PathFrame::Managed,
         )?;
         let batches = compact::finish(&mut compiled, &contexts)?;
         Ok(Self(Arc::new(Data {

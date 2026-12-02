@@ -310,12 +310,14 @@ pub(super) fn source_scene(
     .into();
     if !source.has_text() && source.layer_depth() == 0 && !source.has_axis_clips() {
         let mut materials = MaterialTable::default();
-        let compiled = source.compile_with_sampling(
+        let compiled = source.compile_for_target(
             1.0,
             &mut materials,
             renderer
                 .image_sampling
                 .unwrap_or(ImageSamplingPath::NativeSampler),
+            false,
+            crate::scene::PathFrame::Managed,
         )?;
         renderer.validate_geometry(&compiled.mesh, frame)?;
         renderer.validate_materials(&compiled.mesh, Some(compiled.materials()))?;

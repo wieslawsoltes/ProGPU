@@ -7,6 +7,7 @@ use crate::native_scene::semantic::values;
 use crate::{
     geometry::Affine,
     mask::{ClipVertex, ComposeUniforms},
+    path::quantize_native_phase,
     vector::GpuPathRecord,
 };
 use std::collections::HashMap;
@@ -53,10 +54,6 @@ fn push<T>(values: &mut Vec<T>, value: T) -> Result<(), Error> {
     values.try_reserve(1).map_err(|_| Error::Capacity)?;
     values.push(value);
     Ok(())
-}
-fn quantize(value: f32) -> f32 {
-    let phase = ((value - value.floor()) * 64.0).round() / 64.0;
-    if phase >= 1.0 { 0.0 } else { phase }
 }
 pub(super) fn plan(source: &VectorMask, target: NativeMaskTarget) -> Result<ClipPlan, Error> {
     plan_with_atlas(source, target, 1024)
@@ -238,10 +235,7 @@ fn plan_arrays(
         if !scale.is_finite() || scale <= 0.0 {
             return Err(Error::InvalidInput);
         }
-        let phase = [
-            quantize(t.m31 * target.dpi_scale),
-            quantize(t.m32 * target.dpi_scale),
-        ];
+        let phase = [t.m31, t.m32].map(|value| quantize_native_phase(value * target.dpi_scale));
         let key = Key {
             ranges: [
                 path.segment_offset,

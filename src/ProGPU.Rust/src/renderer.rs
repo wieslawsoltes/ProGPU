@@ -10,7 +10,7 @@ use crate::{
     Error,
     geometry::{Mesh, VectorVertex},
     path::{CoverageAtlas, ExecutionPreference, PathRasterizer, managed_atlas},
-    scene::{AtlasLayout, CompiledScene, DrawRange, Scene},
+    scene::{AtlasLayout, CompiledScene, DrawRange, PathFrame, Scene},
     shaders,
     vector::{GpuBrush, GpuGradientStop, MaterialPage, MaterialTable, PathCompilationCache},
 };
@@ -627,6 +627,7 @@ impl Renderer {
             self.image_sampling
                 .unwrap_or(crate::image::ImageSamplingPath::NativeSampler),
             frame.mask_depth != 0,
+            PathFrame::Managed,
             &mut |paths| {
                 if paths.is_empty() {
                     return AtlasLayout::new([]);

@@ -17,7 +17,7 @@ use crate::{
     Error,
     geometry::{Affine, AnalyticPrimitive, Mesh, VectorVertex},
     image::{ImageBindingKey, ImageDraw, ImageSamplingPath, ImageSource, TileImageDraw},
-    path::{Path, RasterRequest},
+    path::{Path, RasterRequest, quantize_native_phase},
     text::paint::{GlyphInstance, TextDraw, TextPaintContext, TextPathPolicy, VectorGlyphPaint},
     vector::{Brush, BrushKind, MaterialPage, MaterialTable, PreparedStroke, StrokeDraw},
 };
@@ -595,9 +595,9 @@ impl Scene {
     /// Compile one immutable generation at the actual target DPI. Geometry takes
     /// expected O(C + P) work for C commands and P distinct raster requests;
     /// materials add the original first-equal registration cost. Source segment
-    /// arrays remain shared. Native atlas limits remain in force. Unresolved
-    /// text and isolated layers require the GPU renderer and return
-    /// `UnsupportedExecution` here.
+    /// arrays remain shared. Ordinary paths use the native physical frame and
+    /// atlas limits. Unresolved text and isolated layers require the GPU
+    /// renderer and return `UnsupportedExecution` here.
     pub fn compile(&self, dpi_scale: f32) -> Result<CompiledScene, Error> {
         self.compile_with_materials(dpi_scale, &mut MaterialTable::default())
     }
@@ -623,7 +623,13 @@ impl Scene {
         materials: &mut MaterialTable,
         image_sampling: ImageSamplingPath,
     ) -> Result<CompiledScene, Error> {
-        self.compile_for_target(dpi_scale, materials, image_sampling, false)
+        self.compile_for_target(
+            dpi_scale,
+            materials,
+            image_sampling,
+            false,
+            PathFrame::Native,
+        )
     }
     pub(crate) fn compile_for_target(
         &self,
@@ -631,12 +637,14 @@ impl Scene {
         materials: &mut MaterialTable,
         image_sampling: ImageSamplingPath,
         offscreen: bool,
+        path_frame: PathFrame,
     ) -> Result<CompiledScene, Error> {
         self.compile_for_target_with_atlas(
             dpi_scale,
             materials,
             image_sampling,
             offscreen,
+            path_frame,
             &mut |paths| AtlasLayout::new(paths.iter().map(|path| path.request.size)),
         )
     }
@@ -647,6 +655,7 @@ impl Scene {
         materials: &mut MaterialTable,
         image_sampling: ImageSamplingPath,
         offscreen: bool,
+        path_frame: PathFrame,
         plan_atlas: &mut impl FnMut(&[ScenePathRaster]) -> Result<AtlasLayout, Error>,
     ) -> Result<CompiledScene, Error> {
         if !dpi_scale.is_finite() || dpi_scale <= 0.0 {
@@ -658,6 +667,7 @@ impl Scene {
                 materials,
                 image_sampling,
                 offscreen,
+                path_frame,
                 plan_atlas,
             );
         }
@@ -667,6 +677,7 @@ impl Scene {
                 materials,
                 image_sampling,
                 offscreen,
+                path_frame,
                 plan_atlas,
             );
         }
@@ -676,6 +687,7 @@ impl Scene {
                 materials,
                 image_sampling,
                 offscreen,
+                path_frame,
                 plan_atlas,
             );
         }
@@ -852,7 +864,7 @@ impl Scene {
                     } else if let Command::TextPath(_, _, policy) = command.as_ref() {
                         text::placement(draw, *policy)?
                     } else {
-                        Placement::new(draw, dpi_scale)?
+                        Placement::new(draw, dpi_scale, path_frame)?
                     };
                     let key = RasterKey {
                         source: draw.path.raster_identity(),
@@ -1590,32 +1602,80 @@ pub(crate) struct ScenePathRaster {
     pub phase: [f32; 2],
 }
 
-fn validate_path_draw(draw: &PathDraw) -> Result<(), Error> {
-    draw.transform.scales()?;
+fn validate_path_draw(draw: &PathDraw) -> Result<[f32; 2], Error> {
+    let scales = draw.transform.scales()?;
     let [min_x, min_y, max_x, max_y] = draw.path.bounds();
     if min_x >= max_x || min_y >= max_y || draw.color.iter().any(|v| !v.is_finite()) {
         return Err(Error::InvalidInput);
     }
-    Ok(())
+    Ok(scales)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PathFrame {
+    // Detached native path compilation.
+    Native,
+    // Managed compositor coverage, including archived draws and source captures.
+    Managed,
 }
 
 struct Placement {
     request: RasterRequest,
-    minimum: [f32; 2],
+    local_bounds: [f32; 4],
     phase: [f32; 2],
 }
 
 impl Placement {
-    fn new(draw: &PathDraw, dpi_scale: f32) -> Result<Self, Error> {
-        validate_path_draw(draw)?;
+    fn new(draw: &PathDraw, dpi_scale: f32, frame: PathFrame) -> Result<Self, Error> {
+        let [maximum_scale, _] = validate_path_draw(draw)?;
         let [a, b, c, d, x, y] = draw.transform.0;
         let translation = [x * dpi_scale, y * dpi_scale];
         if translation.iter().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput);
         }
-        let phase = translation.map(|value| text::phase(value, 64));
-        let scale = text::path_scales([a, b, c, d]).map(|value| value * dpi_scale);
-        Self::from_raster_frame(draw, scale, phase)
+        match frame {
+            PathFrame::Native => Self::from_native_frame(
+                draw,
+                maximum_scale * dpi_scale,
+                translation.map(quantize_native_phase),
+            ),
+            PathFrame::Managed => {
+                let phase = translation.map(|value| text::phase(value, 64));
+                let scale = text::path_scales([a, b, c, d]).map(|value| value * dpi_scale);
+                Self::from_raster_frame(draw, scale, phase)
+            }
+        }
+    }
+
+    fn from_native_frame(draw: &PathDraw, scale: f32, phase: [f32; 2]) -> Result<Self, Error> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(Error::InvalidInput);
+        }
+        let [left, top, right, bottom] = draw.path.bounds();
+        let minimum = [left, top].map(|value| (value * scale).floor() - 4.0);
+        let maximum = [right, bottom].map(|value| (value * scale).ceil() + 4.0);
+        let size = [maximum[0] - minimum[0], maximum[1] - minimum[1]];
+        if size
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0 || *value > 4092.0)
+        {
+            return Err(Error::Capacity);
+        }
+        Ok(Self {
+            local_bounds: [
+                minimum[0] / scale,
+                minimum[1] / scale,
+                maximum[0] / scale,
+                maximum[1] / scale,
+            ],
+            phase,
+            request: RasterRequest {
+                origin: [minimum[0] - phase[0], minimum[1] - phase[1]],
+                scale: [scale; 2],
+                size: size.map(|value| value as u32),
+                sample_grid: draw.sampling.sample_grid(),
+            },
+        })
     }
 
     fn from_raster_frame(draw: &PathDraw, scale: [f32; 2], phase: [f32; 2]) -> Result<Self, Error> {
@@ -1644,8 +1704,10 @@ impl Placement {
             minimum[axis] = lo as i32 as f32;
             size[axis] = (hi - lo) as u32;
         }
+        let [left, top] = [minimum[0] / scale[0], minimum[1] / scale[1]];
+        let [width, height] = size.map(|value| value as f32);
         Ok(Self {
-            minimum,
+            local_bounds: [left, top, left + width / scale[0], top + height / scale[1]],
             phase,
             request: RasterRequest {
                 origin: [minimum[0] - phase[0], minimum[1] - phase[1]],
@@ -1656,17 +1718,19 @@ impl Placement {
         })
     }
 
+    fn local_corners(&self) -> [[f32; 2]; 4] {
+        let [left, top, right, bottom] = self.local_bounds;
+        [[left, top], [right, top], [right, bottom], [left, bottom]]
+    }
+
     fn vertices(
         &self,
         draw: &PathDraw,
         origin: [u32; 2],
         dpi: f32,
     ) -> Result<[VectorVertex; 4], Error> {
-        let [scale_x, scale_y] = self.request.scale;
-        let [left, top] = [self.minimum[0] / scale_x, self.minimum[1] / scale_y];
         let [width, height] = self.request.size.map(|v| v as f32);
-        let [right, bottom] = [left + width / scale_x, top + height / scale_y];
-        let local = [[left, top], [right, top], [right, bottom], [left, bottom]];
+        let local = self.local_corners();
         let [x, y] = origin.map(|v| v as f32);
         let [sx, sy] = self.phase;
         let atlas = [
@@ -1770,6 +1834,40 @@ mod tests {
             color: [1.0; 4],
             sampling: PathSampling::default(),
         }
+    }
+
+    #[test]
+    fn native_and_managed_path_frames_preserve_original_scale_and_phase_ties() {
+        let mut scene = Scene::default();
+        let mut draw = draw();
+        draw.transform = Affine([2.0, 0.0, 0.0, 1.0, 1.0 / 128.0, -3.0 / 128.0]);
+        scene.draw_path(draw).unwrap();
+
+        let native = scene.compile(1.0).unwrap();
+        let managed = scene
+            .compile_for_target(
+                1.0,
+                &mut MaterialTable::default(),
+                ImageSamplingPath::NativeSampler,
+                false,
+                PathFrame::Managed,
+            )
+            .unwrap();
+
+        assert_eq!(native.rasters[0].request.scale, [2.0, 2.0]);
+        assert_eq!(managed.rasters[0].request.scale, [2.0, 1.0]);
+        assert_eq!(native.rasters[0].phase, [1.0 / 64.0, 63.0 / 64.0]);
+        assert_eq!(managed.rasters[0].phase, [0.0, 62.0 / 64.0]);
+        assert_eq!(
+            native.mesh().vertices()[0].texture_coordinate,
+            [2.015625, 2.984375]
+        );
+        assert_eq!(
+            managed.mesh().vertices()[0].texture_coordinate,
+            [2.0, 2.96875]
+        );
+        assert_eq!(native.mesh().vertices()[2].shape_size, [18.0, 18.0]);
+        assert_eq!(managed.mesh().vertices()[2].shape_size, [18.0, 20.0]);
     }
 
     #[test]

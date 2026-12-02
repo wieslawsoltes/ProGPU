@@ -187,12 +187,8 @@ pub(super) fn vertices_with_camera(
     dpi: f32,
     late_camera: bool,
 ) -> [VectorVertex; 4] {
-    let [sx, sy] = p.request.scale;
-    let [left, top] = [p.minimum[0] / sx, p.minimum[1] / sy];
     let [width, height] = p.request.size.map(|v| v as f32);
-    let right = left + width / sx;
-    let bottom = top + height / sy;
-    let local = [[left, top], [right, top], [right, bottom], [left, bottom]];
+    let local = p.local_corners();
     let [x, y] = origin.map(|v| v as f32);
     let [px, py] = p.phase;
     let uv = [

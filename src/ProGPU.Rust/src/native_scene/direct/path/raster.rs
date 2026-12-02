@@ -3,6 +3,7 @@ use super::*;
 use crate::geometry::Affine;
 use crate::native_scene::engine_resources::path::raster::program;
 use crate::native_scene::{execution, semantic::values};
+use crate::path::quantize_native_phase;
 use std::collections::HashMap;
 /// Admitted original direct path coverage jobs and compositing quads.
 #[derive(Clone, Debug)]
@@ -91,7 +92,7 @@ impl NativeDirectPathRaster {
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(Error::InvalidInput);
             }
-            let phase = [quantize(t.m31 * dpi), quantize(t.m32 * dpi)];
+            let phase = [t.m31, t.m32].map(|value| quantize_native_phase(value * dpi));
             let key = Key {
                 ranges: [
                     path.segment_offset,
@@ -409,11 +410,6 @@ impl NativeDirectPathRaster {
     pub fn has_only_lines_or_cubics(&self) -> bool {
         self.only_lines_or_cubics
     }
-}
-fn quantize(mut value: f32) -> f32 {
-    value -= value.floor();
-    let result = (value * 64.0).round() / 64.0;
-    if result >= 1.0 { 0.0 } else { result }
 }
 fn pixel_projection(dpi: f32) -> bool {
     dpi.is_finite() && dpi >= 1.0 && dpi.to_bits() & 0x007f_ffff == 0

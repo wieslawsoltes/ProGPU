@@ -1,6 +1,6 @@
 //! Native atlas layout, raster phase plans and exact material quad coordinates.
 use super::*;
-use crate::{geometry::Affine, vector::GpuPathRecord};
+use crate::{geometry::Affine, path::quantize_native_phase, vector::GpuPathRecord};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 pub(crate) mod program;
@@ -183,7 +183,7 @@ impl NativePathRasterPage {
             let phase = if physical.physical {
                 [0.0; 2]
             } else {
-                [quantize(t.m31 * dpi), quantize(t.m32 * dpi)]
+                [t.m31, t.m32].map(|value| quantize_native_phase(value * dpi))
             };
             let key = Key {
                 ranges: [
@@ -509,11 +509,6 @@ impl NativePathRasterPage {
     pub fn has_only_lines_or_cubics(&self) -> bool {
         self.only_lines_or_cubics
     }
-}
-fn quantize(mut value: f32) -> f32 {
-    value -= value.floor();
-    let result = (value * 64.0).round() / 64.0;
-    if result >= 1.0 { 0.0 } else { result }
 }
 fn pixel_projection(dpi: f32) -> bool {
     dpi.is_finite() && dpi >= 1.0 && dpi.to_bits() & 0x007f_ffff == 0

@@ -7,6 +7,13 @@ use bytemuck::{Pod, Zeroable};
 mod program;
 pub use program::{PathInstruction, SignedWindingPolicy};
 
+// Original native path and clip atlas phase from progpu_native_gpu_records.hpp.
+pub(crate) fn quantize_native_phase(value: f32) -> f32 {
+    let fraction = value - value.floor();
+    let phase = (fraction * 64.0).round() / 64.0;
+    if phase >= 1.0 { 0.0 } else { phase }
+}
+
 /// Original physical raster origin, scale and sample-grid request.
 #[derive(Clone, Copy, Debug)]
 pub struct RasterRequest {
