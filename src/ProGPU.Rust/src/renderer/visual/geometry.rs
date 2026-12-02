@@ -150,6 +150,7 @@ pub(in crate::renderer) fn canonical(
     let Some(rows) = physical_rows(transform, target.dpi_scale)? else {
         return Ok(None);
     };
+    let mut source_transform = transform;
     let mut uniforms = MaskUniforms {
         coordinate0: rows[0],
         coordinate1: rows[1],
@@ -189,6 +190,7 @@ pub(in crate::renderer) fn canonical(
         if compose {
             let hole = hole.ok_or(Error::ResourceDomain)?.1.bounds();
             uniforms = outer;
+            source_transform = parent.source_transform;
             uniforms.coordinate0[3] = hole[0];
             uniforms.coordinate1[3] = hole[1];
             uniforms.options = [4.0, outer.options[1], hole[2], hole[3]];
@@ -209,6 +211,7 @@ pub(in crate::renderer) fn canonical(
     };
     Ok(Some(Mask::FrameAnalytic(FrameAnalyticMask {
         uniforms,
+        source_transform,
         storage_bounds: geometry.bounds().map(|[l, t, r, b]| {
             let bounds =
                 super::super::bounded_mask::source_bounds([l, t, r - l, b - t], transform, root);

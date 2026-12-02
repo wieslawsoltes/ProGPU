@@ -1122,6 +1122,7 @@ fn solid_mask(
     };
     Ok(Some(Mask::FrameAnalytic(FrameAnalyticMask {
         uniforms,
+        source_transform: transform,
         storage_bounds: Some({
             let bounds = super::bounded_mask::source_bounds(bounds, transform, root);
             [
@@ -1184,6 +1185,14 @@ pub(in crate::renderer) fn physical_rows(
     transform: Matrix4,
     dpi: f32,
 ) -> Result<Option<[[f32; 4]; 2]>, Error> {
+    physical_rows_for_origin(transform, dpi, [0.0; 2])
+}
+
+pub(in crate::renderer) fn physical_rows_for_origin(
+    transform: Matrix4,
+    dpi: f32,
+    viewport: [f32; 2],
+) -> Result<Option<[[f32; 4]; 2]>, Error> {
     let [a, b, c, d, x, y] = affine(transform)?.0;
     // Original float Matrix3x2 multiplication then inversion. The translation
     // includes the actual full-root viewport origin (zero for these owned targets).
@@ -1192,8 +1201,8 @@ pub(in crate::renderer) fn physical_rows(
         a * 0.0 + b * dpi,
         c * dpi + d * 0.0,
         c * 0.0 + d * dpi,
-        (x * dpi + y * 0.0) + 0.0,
-        (x * 0.0 + y * dpi) + 0.0,
+        (x * dpi + y * 0.0) + viewport[0],
+        (x * 0.0 + y * dpi) + viewport[1],
     ];
     let determinant = a * d - b * c;
     if determinant.abs() < f32::from_bits(1) {

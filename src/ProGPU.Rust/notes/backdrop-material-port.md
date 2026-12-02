@@ -9,34 +9,38 @@ preserves original QuadClipper geometry/UV work, active opacity and fixed blend.
 GPU source upload is not fabricated: supplied textures retain their same-device
 owner and producer lease through submission.
 
-`HostBackdrop` is the original compositor's painter-position destination capture,
-not an OS-provider callback. Only the renderer binds the actual private pre-draw
-root as that source. Host commands share the ordered destination engine with
+`HostBackdrop` samples the original compositor's painter-position destination.
+The renderer binds the actual private pre-draw attachment. Host commands share the ordered destination engine with
 advanced blends/ROP3 and intervening Clear/AA/ordinary draws. The canonical
 shader receives the completed destination, mixes uncovered coverage itself and
 uses Src, while explicit texture materials retain their requested fixed blend.
-The existing stable-root executor uses copy/material/copy (three actual passes)
-per host operation rather than the original alternating-root optimization; these
-passes and texture allocations are reported by AdvancedBlendMetrics, separately
-from BackdropMetrics. No CPU pixel effect or readback is introduced.
+The root and scratch attachments alternate across the ordered operations. A host
+copy and material draw use two passes. A bounded blend resolves its source and
+composes into the alternate attachment with two passes. Deferred AA scopes own
+their original parent texture, so an active scratch returns to that exact parent
+at the scope boundary. The final active texture presents to the caller or
+returns to a fixed target as required. `AdvancedBlendMetrics` reports the
+actual payload and scope/presentation passes separately from `BackdropMetrics`.
 
 The original fragment consumes a single mask. Ordered chains/axis-area masks use
 the existing actual GPU coverage producer. `CompiledDrawState.local_coverage`
 records only a completed one-to-one target producer, so backdrop and managed WGSL
 localize that record without pretending that a resolved analytic record is a
-materialized texture. Root-coordinate direct analytic/sampled masks on cropped
-parents remain explicitly rejected until their original source localization route
-is represented. Original recorded logical clip edges are retained separately for
-QuadClipper; this does not change the original no-op vertex-mesh clamp.
+materialized texture. Cropped extension targets localize that physical storage
+origin and preserve sampled texture bounds and coefficients. Direct analytic
+and texture masks rebuild the original inverse from their retained source frame
+before binding the unchanged shader layout. Analytic ring and hole bounds keep
+their independent source coordinates. Managed shader effects consume the same
+localized mask bindings. Original logical clip edges remain available to QuadClipper.
 
 The shared pipeline is immutable per draw and source frame, so later preparation
 cannot overwrite an earlier command's uniform, source, mask or painter-position
 binding. Exact source validation precedes preparation; unsupported source/device,
-blend and frame contracts fail explicitly. Remaining qualification: original
-pixels, source-host/package providers, failure/cancellation behavior and actual
-cold/warm performance, including removal of the extra stable-root copy. No
-compiler, test, browser, benchmark or fixture validation was run; source formatting
-only. No build artifacts or trace files were generated.
+blend and frame contracts fail explicitly. Explicit axis-area mode requires its
+original separate shader contract. Original pixels, source-host/package providers,
+failure/cancellation behavior and cold/warm performance remain pending.
+Source formatting was the only work executed. Build artifacts and traces were
+unnecessary.
 
 | Original path | SHA-256 |
 |---|---|

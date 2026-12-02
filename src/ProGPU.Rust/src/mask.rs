@@ -184,6 +184,7 @@ impl RenderedTextureMask {
 #[derive(Clone, Debug)]
 pub struct FrameAnalyticMask {
     pub(crate) uniforms: MaskUniforms,
+    pub(crate) source_transform: crate::vector::Matrix4,
     pub(crate) storage_bounds: Option<[u32; 4]>,
     pub(crate) size: [u32; 2],
     pub(crate) dpi: f32,
@@ -509,6 +510,14 @@ impl Mask {
     /// Compile the exact native root-target uniform arithmetic at actual DPI.
     /// Viewport rebasing and independent X/Y presentation DPI remain separate APIs.
     pub fn uniforms(&self, dpi: f32) -> Result<MaskUniforms, Error> {
+        self.uniforms_for_crop(dpi, [0; 2])
+    }
+
+    pub(crate) fn uniforms_for_crop(
+        &self,
+        dpi: f32,
+        origin: [u32; 2],
+    ) -> Result<MaskUniforms, Error> {
         self.validate()?;
         if !dpi.is_finite() || dpi <= 0.0 {
             return Err(Error::InvalidInput);
@@ -520,6 +529,9 @@ impl Mask {
                 if dpi.to_bits() != mask.dpi.to_bits() {
                     return Err(Error::ResourceDomain);
                 }
+                if origin != [0; 2] {
+                    return Err(Error::UnsupportedExecution);
+                }
                 return Ok(mask.uniforms);
             }
             #[cfg(feature = "gpu")]
@@ -527,13 +539,14 @@ impl Mask {
                 if dpi.to_bits() != mask.dpi.to_bits() {
                     return Err(Error::ResourceDomain);
                 }
-                return Ok(mask.uniforms([0; 2]));
+                return Ok(mask.uniforms(origin));
             }
             Self::Path(_) | Self::Source(_) | Self::Geometry(_) => {
                 return Err(Error::UnsupportedExecution);
             }
             Self::AxisClipEdges(mask) => {
                 out.bounds = (f32x4::from(mask.edges) * f32x4::splat(dpi) + f32x4::ZERO).to_array();
+                offset_axis_edges(&mut out.bounds, origin);
                 out.coordinate0[0] = 1.0;
                 out.coordinate1[1] = 1.0;
                 out.options = [5.0, 1.0, 0.0, 0.0];
@@ -544,13 +557,17 @@ impl Mask {
                 if mask.policy == AnalyticMaskPolicy::AxisClipArea {
                     // Original float projection, no divide/multiply round trip.
                     out.bounds = (f32x4::from(edges) * f32x4::splat(dpi) + f32x4::ZERO).to_array();
+                    offset_axis_edges(&mut out.bounds, origin);
                     out.coordinate0[0] = 1.0;
                     out.coordinate1[1] = 1.0;
                     out.options = [5.0, 1.0, 0.0, 0.0];
                 } else {
-                    let inv = narrow(inverse(
-                        mask.transform.0.map(|v| f64::from(v) * f64::from(dpi)),
-                    )?)?;
+                    let mut mapping = mask.transform.0.map(|v| f64::from(v) * f64::from(dpi));
+                    if origin != [0; 2] {
+                        mapping[4] -= f64::from(origin[0]);
+                        mapping[5] -= f64::from(origin[1]);
+                    }
+                    let inv = narrow(inverse(mapping)?)?;
                     out.coordinate0 = [inv[0], inv[2], inv[4], 0.0];
                     out.coordinate1 = [inv[1], inv[3], inv[5], 0.0];
                     out.bounds = edges;
@@ -574,9 +591,9 @@ impl Mask {
                 }
             }
             Self::Coverage(mask) => {
-                return Self::Texture(mask.clone().into()).uniforms(dpi);
+                return Self::Texture(mask.clone().into()).uniforms_for_crop(dpi, origin);
             }
-            Self::Texture(mask) => return mask.uniforms_for_target(dpi, [0; 2]),
+            Self::Texture(mask) => return mask.uniforms_for_target(dpi, origin),
         }
         if bytemuck::cast_slice::<_, f32>(std::slice::from_ref(&out))
             .iter()
@@ -585,5 +602,13 @@ impl Mask {
             return Err(Error::InvalidInput);
         }
         Ok(out)
+    }
+}
+
+fn offset_axis_edges(edges: &mut [f32; 4], origin: [u32; 2]) {
+    if origin != [0; 2] {
+        for (index, edge) in edges.iter_mut().enumerate() {
+            *edge -= origin[index % 2] as f32;
+        }
     }
 }

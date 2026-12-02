@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     image::{GpuImage, ImageFormat, ImageSource, Pixels},
-    mask::{MaskSampling, MaskUniforms},
+    mask::{Mask, MaskSampling, MaskUniforms},
     scene::CompiledDrawState,
 };
 use std::{
@@ -31,6 +31,55 @@ pub(super) struct PreparedMasks {
     pub composition: crate::mask::MaskCompositionMetrics,
     pub states: Vec<PreparedState>,
     pub pipelines: [Option<wgpu::RenderPipeline>; 3],
+}
+
+/// Extension fragments receive target-local pixel coordinates. Rebuild the
+/// selected source's original inverse in this actual attachment frame.
+pub(super) fn extension_uniforms(
+    state: &CompiledDrawState,
+    frame: RenderFrame,
+) -> Result<MaskUniforms, Error> {
+    if state.count != 1 {
+        return Err(Error::UnsupportedExecution);
+    }
+    let mut uniforms = state.masks[0];
+    if frame.origin == [0; 2] {
+        return Ok(uniforms);
+    }
+    if state.local_coverage {
+        // A completed physical R8 producer keeps its exact stored origin.
+        uniforms.coordinate0[0] -= frame.origin[0] as f32;
+        uniforms.coordinate0[1] -= frame.origin[1] as f32;
+        return Ok(uniforms);
+    }
+    let [component] = state.components.as_ref() else {
+        return Err(Error::ResourceDomain);
+    };
+    let source_transform = match &component.mask {
+        Mask::FrameAnalytic(mask) => mask.source_transform,
+        Mask::Source(mask) if matches!(uniforms.options[0], 2.0 | 3.0 | 4.0) => mask.transform(),
+        mask => return mask.uniforms_for_crop(frame.dpi_scale, frame.origin),
+    };
+    let rows = super::visual::physical_rows_for_origin(
+        source_transform,
+        frame.dpi_scale,
+        frame.origin.map(|value| -(value as f32)),
+    )?
+    .ok_or(Error::InvalidInput)?;
+    // Ring descriptors keep their exact separate source hole coordinates.
+    uniforms.coordinate0[..3].copy_from_slice(&rows[0][..3]);
+    uniforms.coordinate1[..3].copy_from_slice(&rows[1][..3]);
+    Ok(uniforms)
+}
+
+pub(super) fn preflight_extension_crop(
+    state: &CompiledDrawState,
+    frame: RenderFrame,
+) -> Result<(), Error> {
+    if frame.origin != [0; 2] && state.count == 1 && !state.materialized {
+        extension_uniforms(state, frame)?;
+    }
+    Ok(())
 }
 
 impl MaskState {

@@ -364,10 +364,7 @@ impl Renderer {
             cursor = index + 1;
             draw.preflight_device(&self.device)?;
             draw.vertices(states[current].logical_clip)?;
-            if frame.origin != [0; 2] && states[current].count != 0 && !states[current].materialized
-            {
-                return Err(Error::UnsupportedExecution);
-            }
+            mask::preflight_extension_crop(&states[current], frame)?;
             count += 1;
             if count > 16384 {
                 return Err(Error::Capacity);
@@ -394,12 +391,7 @@ impl Renderer {
                         .ok_or(Error::ResourceDomain)?;
                     draw.preflight_device(&self.device)?;
                     draw.vertices(compiled.states[current].logical_clip)?;
-                    if frame.origin != [0; 2]
-                        && compiled.states[current].count != 0
-                        && !compiled.states[current].materialized
-                    {
-                        return Err(Error::UnsupportedExecution);
-                    }
+                    mask::preflight_extension_crop(&compiled.states[current], frame)?;
                 }
                 _ => {}
             }
@@ -511,16 +503,7 @@ impl Renderer {
             let mut mask_image = placeholder.clone();
             let mut mask_sampling = ImageSampling::Linear;
             if resolved.count != 0 {
-                if resolved.count != 1 {
-                    return Err(Error::UnsupportedExecution);
-                }
-                mask_uniform = resolved.masks[0];
-                if resolved.local_coverage {
-                    mask_uniform.coordinate0[0] -= frame.origin[0] as f32;
-                    mask_uniform.coordinate0[1] -= frame.origin[1] as f32;
-                } else if frame.origin != [0; 2] {
-                    return Err(Error::UnsupportedExecution);
-                }
+                mask_uniform = mask::extension_uniforms(resolved, frame)?;
                 if let Some(coverage) = &resolved.coverage {
                     mask_image = self.masks.as_mut().ok_or(Error::ResourceDomain)?.image(
                         &self.device,

@@ -93,11 +93,7 @@ impl Renderer {
             )?;
             ManagedShaderEngine::preflight_request(&self.device, &req)?;
             if states[current].count != 0 {
-                if frame.origin != [0; 2] && !states[current].materialized {
-                    // Original managed nested targets do not rebase completed
-                    // root-coordinate inverse rows. Keep that boundary explicit.
-                    return Err(Error::UnsupportedExecution);
-                }
+                mask::preflight_extension_crop(&states[current], frame)?;
                 ManagedShaderEngine::preflight_mask(&self.device, &draw.parameters)?;
             }
             count += 1;
@@ -133,9 +129,7 @@ impl Renderer {
                     ManagedShaderEngine::preflight_request(&self.device, &req)?;
                     let state = compiled.states.get(current).ok_or(Error::ResourceDomain)?;
                     if state.count != 0 {
-                        if frame.origin != [0; 2] && !state.materialized {
-                            return Err(Error::UnsupportedExecution);
-                        }
+                        mask::preflight_extension_crop(state, frame)?;
                         ManagedShaderEngine::preflight_mask(&self.device, &draw.parameters)?;
                     }
                 }
@@ -179,15 +173,7 @@ impl Renderer {
             if draw.mask.is_some() || state.count != 1 {
                 return Err(Error::UnsupportedExecution);
             }
-            let mut uniforms = state.masks[0];
-            if state.local_coverage {
-                // This actual R8 producer has a proven one-to-one physical
-                // lattice. Localize its independent bounded storage origin.
-                uniforms.coordinate0[0] -= frame.origin[0] as f32;
-                uniforms.coordinate0[1] -= frame.origin[1] as f32;
-            } else if frame.origin != [0; 2] {
-                return Err(Error::UnsupportedExecution);
-            }
+            let uniforms = mask::extension_uniforms(state, frame)?;
             let mask = if let Some(coverage) = &state.coverage {
                 let source = self.masks.as_mut().ok_or(Error::ResourceDomain)?.image(
                     &self.device,

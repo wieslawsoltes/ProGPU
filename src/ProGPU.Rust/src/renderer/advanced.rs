@@ -24,8 +24,8 @@ const ALIGNMENT: u64 = 256;
 pub struct AdvancedBlendMetrics {
     /// Nonempty destination-aware operations, preserving painter order.
     pub operations: u32,
-    /// Three original passes per operation plus the final root copy.
-    /// Ordinary drawing spans are counted separately by the scene.
+    /// Two payload passes per operation plus actual parent-scope and final
+    /// presentation copies. Ordinary drawing spans are accounted separately.
     pub render_passes: u32,
     /// Actual root, output and maximum bounded source texture storage.
     pub texture_bytes: u64,
@@ -172,6 +172,102 @@ enum OrderedOperation {
     Blend(usize),
     Backdrop(usize),
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetStorage {
+    Root,
+    Scratch,
+}
+
+impl TargetStorage {
+    fn alternate(self) -> Self {
+        match self {
+            Self::Root => Self::Scratch,
+            Self::Scratch => Self::Root,
+        }
+    }
+}
+
+struct TargetStep {
+    operation: OrderedOperation,
+    source: TargetStorage,
+    pin_root: bool,
+}
+
+struct TargetSchedule {
+    steps: Vec<TargetStep>,
+    blend_sources: Vec<TargetStorage>,
+    host_sources: Vec<TargetStorage>,
+    pin_tail: bool,
+    finish: TargetStorage,
+    pin_count: u32,
+}
+
+impl TargetSchedule {
+    fn new(
+        draws: &[DrawRange],
+        blends: impl ExactSizeIterator<Item = usize>,
+        hosts: impl ExactSizeIterator<Item = usize>,
+    ) -> Self {
+        let mut blend_sources = vec![TargetStorage::Root; blends.len()];
+        let mut host_sources = vec![TargetStorage::Root; hosts.len()];
+        let mut ordered: Vec<_> = blends
+            .enumerate()
+            .map(|(index, draw)| (draw, OrderedOperation::Blend(index)))
+            .chain(
+                hosts
+                    .enumerate()
+                    .map(|(index, draw)| (draw, OrderedOperation::Backdrop(index))),
+            )
+            .collect();
+        ordered.sort_unstable_by_key(|&(draw, _)| draw);
+        let contains_scope =
+            |draws: &[DrawRange]| draws.iter().any(|draw| matches!(draw, DrawRange::Axis(_)));
+        let mut last = 0;
+        let mut storage = TargetStorage::Root;
+        let mut pin_count = 0;
+        let steps = ordered
+            .into_iter()
+            .map(|(draw, operation)| {
+                // Deferred AA bindings name their complete original parent. Resolve
+                // an alternating scratch before any span reaches that boundary.
+                let pin_root =
+                    storage == TargetStorage::Scratch && contains_scope(&draws[last..draw]);
+                if pin_root {
+                    storage = TargetStorage::Root;
+                    pin_count += 1;
+                }
+                match operation {
+                    OrderedOperation::Blend(index) => blend_sources[index] = storage,
+                    OrderedOperation::Backdrop(index) => host_sources[index] = storage,
+                }
+                let source = storage;
+                storage = storage.alternate();
+                last = draw + 1;
+                TargetStep {
+                    operation,
+                    source,
+                    pin_root,
+                }
+            })
+            .collect();
+        let pin_tail = storage == TargetStorage::Scratch && contains_scope(&draws[last..]);
+        let finish = if pin_tail {
+            TargetStorage::Root
+        } else {
+            storage
+        };
+        Self {
+            steps,
+            blend_sources,
+            host_sources,
+            pin_tail,
+            finish,
+            pin_count: pin_count + u32::from(pin_tail),
+        }
+    }
+}
+
 pub(super) struct PreparedAdvanced {
     state: AdvancedState,
     root: wgpu::TextureView,
@@ -186,7 +282,9 @@ pub(super) struct PreparedAdvanced {
     copy_vertex: u64,
     operations: Vec<Operation>,
     hosts: Vec<HostOperation>,
-    order: Vec<OrderedOperation>,
+    steps: Vec<TargetStep>,
+    pin_tail: bool,
+    finish: TargetStorage,
     pub metrics: AdvancedBlendMetrics,
 }
 
@@ -466,61 +564,58 @@ impl Renderer {
                 );
             }
         }
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let result = self.populate_advanced(
-            &state,
-            frame,
-            pending,
-            source_size,
-            texture_bytes,
-            uniform_bytes,
-            prepared.groups.root.as_ref(),
-            prepared.images.as_ref(),
+        let schedule = TargetSchedule::new(
+            &compiled.draws,
+            pending.iter().map(|operation| operation.0),
+            host_pending.iter().map(|operation| operation.0),
         );
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let result = (|| {
+            let mut result = self.populate_advanced(
+                &state,
+                frame,
+                pending,
+                source_size,
+                texture_bytes,
+                uniform_bytes,
+                prepared.groups.root.as_ref(),
+                prepared.images.as_ref(),
+                &schedule.blend_sources,
+            )?;
+            result
+                .hosts
+                .try_reserve_exact(host_pending.len())
+                .map_err(|_| Error::Capacity)?;
+            for ((draw_index, state_index, backdrop, scissor), storage) in
+                host_pending.into_iter().zip(schedule.host_sources)
+            {
+                let source = prepared
+                    .backdrops
+                    .as_ref()
+                    .ok_or(Error::ResourceDomain)?
+                    .host_binding(&self.device, backdrop, result.view(storage))?;
+                result.hosts.push(HostOperation {
+                    draw_index,
+                    state_index,
+                    backdrop,
+                    source,
+                    scissor,
+                });
+            }
+            let count = u32::try_from(schedule.steps.len()).map_err(|_| Error::Capacity)?;
+            result.metrics.operations = count;
+            result.metrics.render_passes = count * 2
+                + schedule.pin_count
+                + u32::from(!prepared.fixed_target() || schedule.finish == TargetStorage::Scratch);
+            result.steps = schedule.steps;
+            result.pin_tail = schedule.pin_tail;
+            result.finish = schedule.finish;
+            Ok::<_, Error>(result)
+        })();
         if let Some(error) = scope.pop().await {
             return Err(error.into());
         }
-        let mut result = result?;
-        result
-            .hosts
-            .try_reserve_exact(host_pending.len())
-            .map_err(|_| Error::Capacity)?;
-        result
-            .order
-            .try_reserve_exact(host_pending.len())
-            .map_err(|_| Error::Capacity)?;
-        for (draw_index, state_index, backdrop, scissor) in host_pending {
-            let source = prepared
-                .backdrops
-                .as_ref()
-                .ok_or(Error::ResourceDomain)?
-                .host_binding(&self.device, backdrop, &result.root)?;
-            result.hosts.push(HostOperation {
-                draw_index,
-                state_index,
-                backdrop,
-                source,
-                scissor,
-            });
-        }
-        result
-            .order
-            .extend((0..result.hosts.len()).map(OrderedOperation::Backdrop));
-        result.order.sort_by_key(|operation| match operation {
-            OrderedOperation::Blend(i) => result.operations[*i].draw_index,
-            OrderedOperation::Backdrop(i) => result.hosts[*i].draw_index,
-        });
-        result.metrics.operations = result
-            .metrics
-            .operations
-            .checked_add(result.hosts.len() as u32)
-            .ok_or(Error::Capacity)?;
-        result.metrics.render_passes = result
-            .metrics
-            .render_passes
-            .checked_add(result.hosts.len() as u32 * 3)
-            .ok_or(Error::Capacity)?;
-        prepared.advanced = Some(result);
+        prepared.advanced = Some(result?);
         self.advanced = Some(state);
         Ok(())
     }
@@ -536,6 +631,7 @@ impl Renderer {
         uniform_bytes: u64,
         root_owner: Option<&GroupTarget>,
         images: Option<&image::PreparedImages>,
+        blend_sources: &[TargetStorage],
     ) -> Result<PreparedAdvanced, Error> {
         let device = &self.device;
         let create = |size: [u32; 2], label| -> Result<GpuImage, Error> {
@@ -699,7 +795,10 @@ impl Renderer {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&root),
+                        resource: wgpu::BindingResource::TextureView(match blend_sources[index] {
+                            TargetStorage::Root => &root,
+                            TargetStorage::Scratch => &output,
+                        }),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -754,13 +853,11 @@ impl Renderer {
             bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
             wgpu::BufferUsages::INDEX,
         );
-        let count = operations.len() as u32;
         let metrics = AdvancedBlendMetrics {
-            operations: count,
-            render_passes: count * 3 + u32::from(!root_owner.is_some_and(|r| r.fixed)),
             texture_bytes,
-            uniform_bytes: uniform_bytes + (u64::from(count) + 1) * 224,
+            uniform_bytes: uniform_bytes + (operations.len() as u64 + 1) * 224,
             geometry_bytes: vertices.size() + indices.size(),
+            ..Default::default()
         };
         Ok(PreparedAdvanced {
             state: state.clone(),
@@ -774,7 +871,9 @@ impl Renderer {
             vertices,
             indices,
             copy_vertex,
-            order: (0..operations.len()).map(OrderedOperation::Blend).collect(),
+            steps: Vec::new(),
+            pin_tail: false,
+            finish: TargetStorage::Root,
             operations,
             hosts: Vec::new(),
             metrics,
@@ -791,27 +890,32 @@ impl Renderer {
     ) -> Result<(), Error> {
         let mut first = 0;
         let mut initial_state = None;
-        for step in &advanced.order {
-            if let OrderedOperation::Backdrop(index) = step {
-                let operation = &advanced.hosts[*index];
+        for step in &advanced.steps {
+            if step.pin_root {
+                advanced.pin_root(encoder);
+            }
+            let source = advanced.view(step.source);
+            let output = advanced.view(step.source.alternate());
+            if let OrderedOperation::Backdrop(index) = step.operation {
+                let operation = &advanced.hosts[index];
                 self.encode_span(
                     encoder,
                     scene,
-                    &advanced.root,
+                    source,
                     load,
                     first..operation.draw_index,
                     initial_state,
                 )?;
                 advanced.copy(
                     encoder,
-                    &advanced.output,
-                    &advanced.root_copy,
+                    output,
+                    advanced.copy_binding(step.source),
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                 );
                 {
                     let mut pass = begin(
                         encoder,
-                        &advanced.output,
+                        output,
                         wgpu::LoadOp::Load,
                         "ProGPU painter-position host backdrop",
                     );
@@ -823,25 +927,19 @@ impl Renderer {
                         .ok_or(Error::ResourceDomain)?
                         .draw(&mut pass, operation.backdrop, Some(&operation.source))?;
                 }
-                advanced.copy(
-                    encoder,
-                    &advanced.root,
-                    &advanced.output_copy,
-                    wgpu::LoadOp::Load,
-                );
                 first = operation.draw_index + 1;
                 initial_state = operation.state_index;
                 load = wgpu::LoadOp::Load;
                 continue;
             }
-            let OrderedOperation::Blend(index) = step else {
+            let OrderedOperation::Blend(index) = step.operation else {
                 unreachable!()
             };
-            let operation = &advanced.operations[*index];
+            let operation = &advanced.operations[index];
             self.encode_span(
                 encoder,
                 scene,
-                &advanced.root,
+                source,
                 load,
                 first..operation.draw_index,
                 initial_state,
@@ -919,7 +1017,7 @@ impl Renderer {
             {
                 let mut pass = begin(
                     encoder,
-                    &advanced.output,
+                    output,
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     "ProGPU original destination-aware blend",
                 );
@@ -927,21 +1025,18 @@ impl Renderer {
                 pass.set_bind_group(0, &operation.blend_binding, &[]);
                 pass.draw(0..3, 0..1);
             }
-            advanced.copy(
-                encoder,
-                &advanced.root,
-                &advanced.output_copy,
-                wgpu::LoadOp::Load,
-            );
             first = operation.draw_index + 1;
             initial_state = operation.state_index;
             load = wgpu::LoadOp::Load;
+        }
+        if advanced.pin_tail {
+            advanced.pin_root(encoder);
         }
         if first < scene.draws.len() {
             self.encode_span(
                 encoder,
                 scene,
-                &advanced.root,
+                advanced.view(advanced.finish),
                 load,
                 first..scene.draws.len(),
                 initial_state,
@@ -951,14 +1046,34 @@ impl Renderer {
             advanced.copy(
                 encoder,
                 target,
-                &advanced.root_copy,
+                advanced.copy_binding(advanced.finish),
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
             );
+        } else if advanced.finish == TargetStorage::Scratch {
+            advanced.pin_root(encoder);
         }
         Ok(())
     }
 }
 impl PreparedAdvanced {
+    fn view(&self, storage: TargetStorage) -> &wgpu::TextureView {
+        match storage {
+            TargetStorage::Root => &self.root,
+            TargetStorage::Scratch => &self.output,
+        }
+    }
+
+    fn copy_binding(&self, storage: TargetStorage) -> &wgpu::BindGroup {
+        match storage {
+            TargetStorage::Root => &self.root_copy,
+            TargetStorage::Scratch => &self.output_copy,
+        }
+    }
+
+    fn pin_root(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.copy(encoder, &self.root, &self.output_copy, wgpu::LoadOp::Load);
+    }
+
     fn copy(
         &self,
         encoder: &mut wgpu::CommandEncoder,
