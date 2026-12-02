@@ -58,6 +58,9 @@ mod mesh_sample;
 #[path = "support/native_direct_gallery.rs"]
 mod native_direct_sample;
 #[cfg(target_arch = "wasm32")]
+#[path = "support/native_mil_gallery.rs"]
+mod native_mil_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/native_scene_gallery.rs"]
 mod native_scene_sample;
 #[path = "support/owned_shader_scene.rs"]
@@ -1770,6 +1773,8 @@ mod web {
         direct_gallery: Option<super::native_direct_sample::NativeDirectGallery>,
         native_scene: bool,
         native_gallery: Option<super::native_scene_sample::NativeSceneGallery>,
+        native_mil: bool,
+        mil_gallery: Option<super::native_mil_sample::NativeMilGallery>,
         backdrop_blend_scene: bool,
         archive_scene: bool,
         series_scene: bool,
@@ -1877,6 +1882,8 @@ mod web {
             direct_gallery: None,
             native_scene: false,
             native_gallery: None,
+            native_mil: false,
+            mil_gallery: None,
             backdrop_blend_scene: false,
             archive_scene: false,
             series_scene: false,
@@ -1937,6 +1944,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -1983,6 +1992,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2018,6 +2029,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2052,6 +2065,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2086,6 +2101,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2120,6 +2137,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2154,6 +2173,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2188,6 +2209,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2222,6 +2245,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2256,6 +2281,8 @@ mod web {
             self.direct_gallery = None;
             self.native_scene = false;
             self.native_gallery = None;
+            self.native_mil = false;
+            self.mil_gallery = None;
             self.backdrop_blend_scene = false;
             self.archive_scene = false;
             self.series_scene = false;
@@ -2380,6 +2407,24 @@ mod web {
             }
             self.ensure_live()
         }
+        pub fn select_native_mil(&mut self, enabled: bool) -> Result<(), JsValue> {
+            self.select_materialized_mask_scene(false)?;
+            self.native_mil = enabled;
+            Ok(())
+        }
+        /// Render the retained MIL target before presenting it on the canvas.
+        pub async fn render_native_mil(&mut self) -> Result<(), JsValue> {
+            self.ensure_live()?;
+            if self.native_mil && self.scene.is_some() {
+                self.mil_gallery
+                    .as_mut()
+                    .ok_or_else(|| error("MIL gallery has not been prepared"))?
+                    .render()
+                    .await
+                    .map_err(error)?;
+            }
+            self.ensure_live()
+        }
         /// Submit a retained panel query in logical gallery coordinates.
         pub async fn begin_native_hit_test(
             &mut self,
@@ -2388,6 +2433,12 @@ mod web {
             capacity: u32,
         ) -> Result<u64, JsValue> {
             self.ensure_live()?;
+            if let Some(gallery) = &mut self.mil_gallery {
+                return gallery
+                    .begin_hit_test([x, y], capacity)
+                    .await
+                    .map_err(error);
+            }
             self.native_gallery
                 .as_mut()
                 .ok_or_else(|| error("native gallery has not been prepared"))?
@@ -2399,12 +2450,17 @@ mod web {
         pub fn poll_native_hit_test(&mut self, token: u64) -> Result<JsValue, JsValue> {
             self.ensure_live()?;
             use progpu::hit_query::{HitResult, MAX_HIT_RESULTS};
-            let gallery = self
-                .native_gallery
-                .as_mut()
-                .ok_or_else(|| error("native gallery has not been prepared"))?;
             let mut hits = [HitResult::default(); MAX_HIT_RESULTS];
-            let Some(status) = gallery.poll_hit_test(token, &mut hits).map_err(error)? else {
+            let status = if let Some(gallery) = &mut self.mil_gallery {
+                gallery.poll_hit_test(token, &mut hits).map_err(error)?
+            } else {
+                self.native_gallery
+                    .as_mut()
+                    .ok_or_else(|| error("native gallery has not been prepared"))?
+                    .poll_hit_test(token, &mut hits)
+                    .map_err(error)?
+            };
+            let Some(status) = status else {
                 return Ok(JsValue::NULL);
             };
             let result = native_hit_record(status.summary)?;
@@ -2493,6 +2549,50 @@ mod web {
             }
             if width == 0 || height == 0 {
                 self.scene = None;
+                return Ok(());
+            }
+            if self.native_mil {
+                let mut gallery = if let Some(font) = self.text_font.as_ref() {
+                    super::native_mil_sample::NativeMilGallery::new_with_font(
+                        &self.device,
+                        &self.queue,
+                        [width, height],
+                        dpi,
+                        Some(font),
+                    )
+                } else {
+                    super::native_mil_sample::NativeMilGallery::new(
+                        &self.device,
+                        &self.queue,
+                        [width, height],
+                        dpi,
+                    )
+                }
+                .map_err(error)?;
+                gallery.render().await.map_err(error)?;
+                let prepared = self
+                    .renderer
+                    .prepare_scene(
+                        gallery.presentation(),
+                        Frame {
+                            width,
+                            height,
+                            dpi_scale: dpi,
+                        },
+                    )
+                    .await
+                    .map_err(error)?;
+                self.ensure_live()?;
+                self.config.width = width;
+                self.config.height = height;
+                self.canvas.set_width(width);
+                self.canvas.set_height(height);
+                self.surface.configure(&self.device, &self.config);
+                self.scene = Some(prepared.into());
+                self.mil_gallery = Some(gallery);
+                self.materialized_mask_sources = Default::default();
+                self.effect_metrics = Default::default();
+                self.axis_clip_metrics = Default::default();
                 return Ok(());
             }
             if self.native_direct {
@@ -2968,6 +3068,44 @@ mod web {
                     ] {
                         field(&result, name, value)?;
                     }
+                }
+            }
+            if let Some(gallery) = &self.mil_gallery {
+                let native = gallery.metrics();
+                let source = gallery.scene_metrics();
+                let size = gallery.target_size();
+                for (name, value) in [
+                    ("nativeMil", 1.0),
+                    ("milTargetWidth", f64::from(size[0])),
+                    ("milTargetHeight", f64::from(size[1])),
+                    ("milVisuals", f64::from(source.visual_count)),
+                    ("milSceneBytes", source.stream_bytes as f64),
+                    ("milDraws", native.frame.draw_call_count as f64),
+                    ("milSubmissions", native.frame.submission_count as f64),
+                    (
+                        "milSuppliedFont",
+                        f64::from(u32::from(self.text_font.is_some())),
+                    ),
+                    (
+                        "milPathPickX",
+                        f64::from(super::native_mil_sample::PICK_POINT[0]),
+                    ),
+                    (
+                        "milPathPickY",
+                        f64::from(super::native_mil_sample::PICK_POINT[1]),
+                    ),
+                    (
+                        "milPathOwner",
+                        f64::from(super::native_mil_sample::PATH_OWNER),
+                    ),
+                    (
+                        "milColdDraws",
+                        gallery
+                            .cold_metrics()
+                            .map_or(0.0, |cold| cold.frame.draw_call_count as f64),
+                    ),
+                ] {
+                    field(&result, name, value)?;
                 }
             }
             if let Some(gallery) = &self.native_gallery {

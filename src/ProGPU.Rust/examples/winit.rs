@@ -52,6 +52,8 @@ mod mesh3d_sample;
 mod mesh_sample;
 #[path = "support/native_direct_gallery.rs"]
 mod native_direct_sample;
+#[path = "support/native_mil_gallery.rs"]
+mod native_mil_sample;
 #[path = "support/native_scene_gallery.rs"]
 mod native_scene_sample;
 #[path = "support/owned_shader_scene.rs"]
@@ -101,6 +103,7 @@ enum CompositeGallery {
     Mesh3D,
     NativeScene,
     NativeDirect,
+    NativeMil,
     BackdropBlends,
     Archives,
     Series,
@@ -120,6 +123,7 @@ struct WindowRenderer {
     visual_root: Option<progpu::composition::visual::Visual>,
     native_gallery: Option<native_scene_sample::NativeSceneGallery>,
     direct_gallery: Option<native_direct_sample::NativeDirectGallery>,
+    mil_gallery: Option<native_mil_sample::NativeMilGallery>,
     material_scene: bool,
     text_font: Option<progpu::font::ManagedFont>,
     image_scene: bool,
@@ -196,6 +200,7 @@ impl WindowRenderer {
             visual_root: None,
             native_gallery: None,
             direct_gallery: None,
+            mil_gallery: None,
             material_scene,
             text_font,
             image_scene,
@@ -225,6 +230,47 @@ impl WindowRenderer {
             height: size.height,
             dpi_scale: dpi,
         };
+        if self.composite_gallery == CompositeGallery::NativeMil {
+            self.window.set_title("ProGPU Rust · native MIL rendering");
+            let size_pixels = [size.width, size.height];
+            let mut gallery = if let Some(font) = self.text_font.as_ref() {
+                native_mil_sample::NativeMilGallery::new_with_font(
+                    &self.device,
+                    &self.queue,
+                    size_pixels,
+                    dpi,
+                    Some(font),
+                )?
+            } else {
+                native_mil_sample::NativeMilGallery::new(
+                    &self.device,
+                    &self.queue,
+                    size_pixels,
+                    dpi,
+                )?
+            };
+            pollster::block_on(gallery.render())?;
+            let hit = pollster::block_on(gallery.begin_hit_test(native_mil_sample::PICK_POINT, 0))?;
+            let hit = gallery.wait_hit_test(hit, &mut [])?;
+            let prepared =
+                pollster::block_on(self.renderer.prepare_scene(gallery.presentation(), frame))?;
+            eprintln!(
+                "MIL target {:?}, scene counts {:?}, cold work {:?}, path pick {} (expected {})",
+                gallery.target_size(),
+                gallery.scene_metrics(),
+                gallery.cold_metrics(),
+                hit.summary.id,
+                native_mil_sample::PATH_OWNER,
+            );
+            self.config.width = size.width;
+            self.config.height = size.height;
+            self.surface.configure(&self.device, &self.config);
+            self.scene = Some(prepared.into());
+            self.mil_gallery = Some(gallery);
+            self.window.request_redraw();
+            return Ok(());
+        }
+        self.mil_gallery = None;
         if self.composite_gallery == CompositeGallery::NativeDirect {
             self.window
                 .set_title("ProGPU direct · solid / analytic / geometry · path / glyph / image");
@@ -480,6 +526,12 @@ impl WindowRenderer {
             .checked_add(1)
             .ok_or("frame counter exhausted")?;
         if self.scene.is_some() {
+            if let Some(gallery) = &mut self.mil_gallery {
+                pollster::block_on(gallery.render())?;
+                if self.image_effect_frame == 0 {
+                    eprintln!("MIL retained work {:?}", gallery.metrics());
+                }
+            }
             if let Some(gallery) = &mut self.direct_gallery {
                 pollster::block_on(gallery.render())?;
                 if self.image_effect_frame == 0 {
@@ -641,6 +693,7 @@ fn main() -> Result<()> {
             "--mesh3d" => app.composite_gallery = CompositeGallery::Mesh3D,
             "--native-scene" => app.composite_gallery = CompositeGallery::NativeScene,
             "--native-direct" => app.composite_gallery = CompositeGallery::NativeDirect,
+            "--native-mil" => app.composite_gallery = CompositeGallery::NativeMil,
             "--series" => app.composite_gallery = CompositeGallery::Series,
             "--static-dxf" => app.composite_gallery = CompositeGallery::StaticDxf,
             "--archives" => app.composite_gallery = CompositeGallery::Archives,
@@ -666,7 +719,7 @@ fn main() -> Result<()> {
             }
             _ => {
                 return Err(format!(
-                    "unknown argument {argument}; use --materials, --images, --masks, --effects, --layers, --clears, --axis-clips, --retained-aa, --image-effects, --materialized-masks, --path-programs, --compositor, --shader-effects, --managed-shaders, --color-filters, --image-filters, --owned-shaders, --cached-pictures, --path-effects, --meshes, --mesh3d, --native-scene, --native-direct, --backdrop-blends, --archives, --series, --static-dxf, --visuals, --text FONT_PATH, or --frames N"
+                    "unknown argument {argument}; use --materials, --images, --masks, --effects, --layers, --clears, --axis-clips, --retained-aa, --image-effects, --materialized-masks, --path-programs, --compositor, --shader-effects, --managed-shaders, --color-filters, --image-filters, --owned-shaders, --cached-pictures, --path-effects, --meshes, --mesh3d, --native-scene, --native-direct, --native-mil, --backdrop-blends, --archives, --series, --static-dxf, --visuals, --text FONT_PATH, or --frames N"
                 )
                 .into());
             }

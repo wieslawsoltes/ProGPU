@@ -223,6 +223,11 @@ window.progpuReady = (async () => {
     renderer.select_native_scene(true);
     await renderer.resize(size.width, size.height, size.dpi);
   }
+  const nativeMil = new URLSearchParams(location.search).get('scene') === 'native-mil';
+  if (nativeMil) {
+    renderer.select_native_mil(true);
+    await renderer.resize(size.width, size.height, size.dpi);
+  }
   const mesh3d = new URLSearchParams(location.search).get('scene') === 'mesh3d';
   let mesh3dInput;
   if (mesh3d) {
@@ -265,6 +270,7 @@ window.progpuReady = (async () => {
       if (selectedScene === 'archives') renderer.select_archive_scene(true);
       if (selectedScene === 'native-scene') renderer.select_native_scene(true);
       if (selectedScene === 'native-direct') renderer.select_native_direct(true);
+      if (selectedScene === 'native-mil') renderer.select_native_mil(true);
       const next = dimensions();
       await renderer.resize(next.width, next.height, next.dpi);
       size = next;
@@ -282,10 +288,13 @@ window.progpuReady = (async () => {
       }
       await renderer.render_native_scene();
       await renderer.render_native_direct();
+      if (nativeMil) await renderer.render_native_mil();
       if (mesh3d) await renderer.render_mesh3d_scene();
       renderer.draw();
       const m = renderer.metrics();
-      status.textContent = m.nativeDirect
+      status.textContent = m.nativeMil
+        ? `${m.width} × ${m.height} · MIL: ${m.milVisuals} visuals · ${m.milDraws} draws · ${m.milSubmissions} submissions`
+        : m.nativeDirect
         ? `${m.width} × ${m.height} · six direct families · ${m.directDraws} content draws · ${m.directSubmissions} submissions · ${m.directCacheHits} cache hits`
         : m.nativeScene
         ? `${m.width} × ${m.height} · native: ${m.nativeDraws} draws · ${m.nativeComputePasses} compute passes · ${m.nativeSubmissions} submissions · ${m.nativeCacheHits} cache hits`
@@ -305,6 +314,7 @@ window.progpuReady = (async () => {
     return exclusive(async () => {
       await renderer.render_native_scene();
       await renderer.render_native_direct();
+      if (nativeMil) await renderer.render_native_mil();
       if (mesh3d) await renderer.render_mesh3d_scene();
       return renderer.begin_capture();
     });

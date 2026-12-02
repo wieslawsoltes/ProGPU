@@ -63,7 +63,7 @@ Current implementation checkpoint (2026-12-02):
 | 3D line and ACIS | Owned source arrays, exact generic/extension dispatch, dedicated pipelines, complete ACIS records and actual target camera generation | General late-camera text/path, static-DXF providers and all runtime/source qualification |
 | Mesh3D viewport | Geometry, materials, lights, edges, depth/MSAA, frozen resource budgets, source texture leases, retained panels and encoder-wide blur sharing | Original compile, byte, pixel, lifetime, runtime, browser and performance controls |
 | Mesh3D cameras | Original perspective and orthographic cameras, with orbit, pan, wheel, key, focus and pointer capture connected in winit and the browser | Original source math, host event, pixel and performance checks |
-| Native MIL channel | Owned original updates and render packets, full typed visual and resource graph, geometry and glyphs, dynamic guidelines, sampled brushes, shader and filter effects, and local bitmap caches | Exact fixed-shape source cases, shared host sample and original qualification |
+| Native MIL channel | Owned original updates and render packets, typed visual and resource graph, geometry and glyphs, dynamic guidelines, sampled brushes, shader and filter effects, local bitmap caches and a shared winit/browser sample | Original source, runtime, browser, pixel and package qualification |
 | Archive materials and scopes | Original immutable theme/alias environments, backdrop factory/owned parameters, independent axis/shared-mask restoration and frozen source scissors | Actual platform snapshots/non-string keys/mutation producers and all source/provider/pixel gates |
 | CustomGrid and spline extension | Original fullscreen grid shader/quad, and compile-only/no-draw spline extension4 behavior | Original primary multisample, source/runtime/browser/pixel/performance controls |
 
@@ -84,6 +84,8 @@ The connected native renderer is described in [its source provenance](notes/nati
 [explicit CPU glyph coverage](notes/native-scene-cpu-glyph-port.md).
 The WPF MIL channel's [visual capture](notes/native-mil-visual-capture-port.md)
 uses the same retained native renderer.
+Use `--native-mil` in the winit example or `?scene=native-mil` in the browser
+to select the authored [MIL gallery](notes/native-mil-gallery.md).
 Implementation continues before validation under the requested port-first order.
 The native engine gallery is selected with `--native-scene` or browser
 `?scene=native-scene`; it renders an owned native attachment before GPU
