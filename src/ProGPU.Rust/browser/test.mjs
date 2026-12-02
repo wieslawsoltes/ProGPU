@@ -121,7 +121,7 @@ async function waitFor(check) {
 async function validateMilGallery(page, dpr) {
   const url = new URL(process.env.PROGPU_RUST_BROWSER_URL ?? 'http://127.0.0.1:4174');
   url.searchParams.set('scene', 'native-mil');
-  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.goto(url.href, { waitUntil: 'networkidle' });
   await page.evaluate(() => window.progpuReady);
   const metrics = await waitFor(() => page.evaluate(async () => {
     const app = await window.progpuReady;
