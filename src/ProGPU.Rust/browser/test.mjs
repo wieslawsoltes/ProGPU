@@ -526,7 +526,12 @@ try {
           [6,[3,2,24,30,2,36,42,1,48,1,0,1,1,1,9,1,1,8,1,1,10,1,1,20,1,1,30],2,[sg(8,0),sg(9,1),sg(10,2),sg(20,3),sg(30,4)]]];
         for(const [kind,sub,pos,records] of contextRules){for(const wrapped of [false,true]){const b=gsubTable([[wrapped?7:kind,0,[wrapped?[1,kind,0,8,...sub]:sub]],[1,0,[singleSub]]]);const r=gsub(b,records,[records.length,pos,64,1,0,0,0,0]);check(r[0]===0&&r[2]===1&&r[3]===pos+2&&glyphResult(r,pos)[0]===110,'WASM GSUB all contextual formats');}}
         const oneContext=[3,1,2,16,0,1,0,1,1,1,10],deleteSub=[1,10,1,8,0,1,1,10];
-        const stale=gsub(gsubTable([[7,0,[[1,5,0,8,...oneContext],[1,2,0,8,...multiSub]]],[2,0,[deleteSub]]]),[sg(10),sg(900),sg(901)],[1,0xffffffff,0,1,0,0,0,0]);check(stale[0]===0&&stale[1]===2&&stale[2]===1&&glyphResult(stale,2)[0]===102,'WASM original-slot continuation after nested deletion');
+        const storage=[sg(10),sg(900),sg(901)];
+        const deleted=gsub(gsubTable([[7,0,[[1,5,0,8,...oneContext],[1,2,0,8,...multiSub]]],[2,0,[deleteSub]]]),storage,[1,0xffffffff,0,1,0,0,0,0]);
+        check(deleted[0]===0&&deleted[1]===0&&deleted[2]===1,'WASM matched context after nested deletion');
+        for(const [index,record] of storage.entries()) {
+          check(JSON.stringify(glyphResult(deleted,index))===JSON.stringify(record),'WASM nested deletion preserves stale storage');
+        }
         const gd=otWords([1,2,14,0,0,32,46,1,10,6,1,2,3,4,5,0,1,10,4,0,0,2,7,1,1,0,8,1,1,12]);
         for(const flags of [0x700,0x710]){const r=gsub(gsubTable([[1,flags,[[1,6,100,1,1,12]]]]),[sg(12,0,0,0x301)],[1,0,0,1,0,0,0,0],gd);check(r[0]===0&&r[2]===+(flags===0x710)&&glyphResult(r,0)[0]===(flags===0x710?112:12),'WASM original mark-set versus attachment admission');}
         let managedGsubChecks=0;
@@ -841,7 +846,7 @@ try {
         check(rejected,'WASM inactive malformed payload rejection');
         const gvarChecks=12;
         const shaders = await r.validate_shaders();
-        check(shaders === 6, 'canonical shader inventory');
+        check(shaders === 33, `canonical shader inventory contains ${shaders} modules`);
         let checkedPixels = 0;
         for (const [dpi, contrast] of [[1,-1],[1.25,-1],[2,-1],[1,-2],[1.25,-2],[2,-2],[1,-3],[1.25,-3],[2,-3],[1,-4],[1.25,-4],[2,-4], ...Array.from({length:13},(_,i)=>[1,i])]) {
           console.info(`validating GPU pixels: dpi=${dpi} contrast=${contrast}`);
