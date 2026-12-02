@@ -201,6 +201,7 @@ impl NativeSceneGpuContext {
         )?;
         self.submissions.reserve()?;
         let execution = encoded.submit(&self.queue, &mut pool, &mut self.submissions)?;
+        self.submissions.finish_batch(&self.device);
         // No prepared candidate becomes reusable before actual submission.
         self.layers = pool;
         if let Some(span_bundles) = span_bundles {

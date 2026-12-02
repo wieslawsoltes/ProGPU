@@ -260,6 +260,8 @@ impl WindowRenderer {
                 self.text_font.clone(),
             )?;
             pollster::block_on(gallery.render())?;
+            let hit = pollster::block_on(gallery.begin_hit_test([166.0, 154.0], 0))?;
+            let hit = gallery.wait_hit_test(hit, &mut [])?;
             let prepared =
                 pollster::block_on(self.renderer.prepare_scene(gallery.presentation(), frame))?;
             eprintln!(
@@ -268,6 +270,7 @@ impl WindowRenderer {
                 gallery.has_font(),
                 gallery.cold_metrics()
             );
+            eprintln!("native scene panel hit {:?}", hit.summary);
             self.config.width = size.width;
             self.config.height = size.height;
             self.surface.configure(&self.device, &self.config);

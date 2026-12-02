@@ -161,6 +161,32 @@ impl NativeSceneRenderer {
     pub fn options(&self) -> NativeSceneRendererOptions {
         self.core.options
     }
+    /// Queried from the actual initialized device, without rendering.
+    pub fn cache_raster_limits(&self) -> Result<wire::CacheRasterLimits, NativeSceneRecoveryError> {
+        self.require_live_device()?;
+        Ok(cache_raster_limits(&self.core.device)?)
+    }
+
+    pub fn last_submission(
+        &self,
+    ) -> Result<Option<NativeSubmissionReceipt>, NativeSceneRecoveryError> {
+        self.require_live_device()?;
+        Ok(self.core.submissions.last())
+    }
+
+    /// Poll the original renderer's receipt. Desktop callers can wait for
+    /// progress. The browser synchronous route leaves completion pending.
+    pub fn poll_submission(
+        &mut self,
+        receipt: &NativeSubmissionReceipt,
+        wait: bool,
+    ) -> Result<bool, NativeSceneRecoveryError> {
+        self.require_live_device()?;
+        Ok(self
+            .core
+            .submissions
+            .poll(&self.core.device, receipt, wait)?)
+    }
     pub fn residency(&self) -> &Arc<NativeResidencyBudget> {
         &self.core.residency
     }

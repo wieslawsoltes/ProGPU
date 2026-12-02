@@ -138,6 +138,9 @@ record!(Metrics, 64, {
     draw_count: u32, maximum_stack_depth: u32, validation_error: u32, error_offset: u32,
     scene_id: u64, generation: u64, snapshot_bytes: u64, payload_bytes: u64,
 });
+record!(CacheRasterLimits, 16, {
+    struct_size: u32, version: u32, maximum_texture_width: u32, maximum_texture_height: u32,
+});
 
 mod payload;
 pub use payload::*;

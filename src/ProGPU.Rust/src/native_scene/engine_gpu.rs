@@ -45,8 +45,8 @@ pub use layout::NativeRenderLayouts;
 pub(crate) use mask::MaskUniformSlots;
 pub use mask::NativeMaskBinding;
 pub use material::{NativeMaterialGpuMetrics, PreparedNativeMaterials};
-pub(crate) use memory::{GpuMemoryOwner, SubmissionInventory};
-pub use memory::{NativeGpuMemoryInventory, NativeGpuMemorySnapshot};
+pub(crate) use memory::{GpuMemoryOwner, SubmissionInventory, cache_raster_limits};
+pub use memory::{NativeGpuMemoryInventory, NativeGpuMemorySnapshot, NativeSubmissionReceipt};
 pub use pages::{NativeGlyphFrameBindings, NativeGlyphRenderPage};
 pub use pages::{NativePathRenderPage, NativeVectorGpuMetrics, NativeVectorRenderPage};
 pub use pipeline::{

@@ -2,12 +2,13 @@
 //! the ordinary host renderer only presents the completed native attachment.
 use progpu::{
     font::ManagedFont,
+    hit_query::HitResult,
     image::{GpuImage, ImageAlpha, ImageDraw, ImageSampling},
     native_scene::{
-        NativeScene, NativeSceneBuilder, NativeSceneImageOptions,
+        NativeScene, NativeSceneBuilder, NativeSceneHitTestOpacityMode, NativeSceneImageOptions,
         engine_gpu::{
-            NativeRenderAttachment, NativeSceneRenderMetrics, NativeSceneRenderer,
-            NativeSceneRendererOptions,
+            NativeHitQueryResult, NativeRenderAttachment, NativeSceneRenderMetrics,
+            NativeSceneRenderer, NativeSceneRendererOptions,
         },
         engine_resources::NativeExternalImages,
         execution::{NativeSceneFrame, NativeTargetFormat},
@@ -136,6 +137,38 @@ impl NativeSceneGallery {
     pub fn has_font(&self) -> bool {
         self._font.is_some()
     }
+    /// Query the selectable panel geometry in the gallery's logical frame.
+    pub async fn begin_hit_test(&mut self, xy: [f32; 2], capacity: u32) -> Result<u64> {
+        if capacity > HIT_TEST_MAX_RESULT_COUNT {
+            return Err(progpu::Error::InvalidInput.into());
+        }
+        let point = point(xy[0], xy[1]);
+        Ok(self
+            .renderer
+            .begin_hit_test(wire::HitTestQuery {
+                point,
+                region_max: point,
+                flags: capacity,
+                ..Default::default()
+            })
+            .await?)
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_hit_test(
+        &mut self,
+        token: u64,
+        results: &mut [HitResult],
+    ) -> Result<Option<NativeHitQueryResult>> {
+        Ok(self.renderer.poll_hit_test(token, results)?)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wait_hit_test(
+        &mut self,
+        token: u64,
+        results: &mut [HitResult],
+    ) -> Result<NativeHitQueryResult> {
+        Ok(self.renderer.wait_hit_test(token, results)?)
+    }
     pub async fn render(&mut self) -> Result<()> {
         self.metrics = self
             .renderer
@@ -253,6 +286,7 @@ fn build_scene(font: Option<&ManagedFont>, dpi: f32) -> Result<NativeScene> {
         [0.25, 0.7, 0.85, 1.0],
     ];
     for (i, accent) in accents.into_iter().enumerate() {
+        b.set_hit_test_owner(Some(i as i32 + 1))?;
         let x = 16.0 + (i % 3) as f32 * 314.0;
         let y = 18.0 + (i / 3) as f32 * 286.0;
         shapes(
@@ -273,6 +307,8 @@ fn build_scene(font: Option<&ManagedFont>, dpi: f32) -> Result<NativeScene> {
             SCENE_NO_INDEX,
         )?;
     }
+    b.add_recorded_hit_test_index(NativeSceneHitTestOpacityMode::SourceGeometry)?;
+    b.set_hit_test_owner(None)?;
     // One retained native brush table drives analytic material and path pages.
     let stops = [
         wire::GradientStop {

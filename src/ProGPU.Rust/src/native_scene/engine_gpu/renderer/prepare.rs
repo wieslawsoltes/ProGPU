@@ -425,6 +425,7 @@ impl NativeSceneGpuContext {
         result.masks.analytic_uniform_write_bytes = analytic_bytes;
         result.masks.analytic_uniform_writes = analytic_writes;
         let execution = encoded.submit(&self.queue, &mut pool, &mut self.submissions)?;
+        self.submissions.finish_batch(&self.device);
         // Only successful submission makes this candidate the engine's current
         // target/cache generation. Every previous owner survives its consumers.
         self.layers = pool;

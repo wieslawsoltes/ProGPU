@@ -133,7 +133,7 @@ impl NativeEncodedReplay {
         }
         let receipt = queue.submit([command]);
         metrics.submissions += 1;
-        submissions.record(receipt, &owner);
+        submissions.record(queue, receipt, &owner, metrics.submissions);
         crate::submission::retain_submitted(queue, owner.clone());
         pool.commit_submitted(owner.resources.frames.targets(), updates, queue)?;
         Ok(metrics)

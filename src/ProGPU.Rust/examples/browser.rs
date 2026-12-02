@@ -142,6 +142,22 @@ mod web {
     fn field(object: &Object, name: &str, value: f64) -> Result<(), JsValue> {
         Reflect::set(object, &JsValue::from_str(name), &JsValue::from_f64(value)).map(|_| ())
     }
+    fn native_hit_record(hit: progpu::hit_query::HitResult) -> Result<Object, JsValue> {
+        let result = Object::new();
+        for (name, value) in [
+            ("hit", f64::from(hit.hit)),
+            ("id", f64::from(hit.id)),
+            ("primitiveIndex", f64::from(hit.primitive_index)),
+            ("zIndex", f64::from(hit.z_index)),
+            ("candidates", f64::from(hit.candidate_count)),
+            ("nodesVisited", f64::from(hit.nodes_visited)),
+            ("preciseTests", f64::from(hit.precise_tests)),
+            ("intersectionDetail", f64::from(hit.intersection_detail)),
+        ] {
+            field(&result, name, value)?;
+        }
+        Ok(result)
+    }
 
     /// Execute the production CPU font decoder in WASM, retaining its source
     /// after the caller's face is dropped. Returns original point/segment bytes.
@@ -2356,6 +2372,41 @@ mod web {
                     .map_err(error)?;
             }
             self.ensure_live()
+        }
+        /// Submit a retained panel query in logical gallery coordinates.
+        pub async fn begin_native_hit_test(
+            &mut self,
+            x: f32,
+            y: f32,
+            capacity: u32,
+        ) -> Result<u64, JsValue> {
+            self.ensure_live()?;
+            self.native_gallery
+                .as_mut()
+                .ok_or_else(|| error("native gallery has not been prepared"))?
+                .begin_hit_test([x, y], capacity)
+                .await
+                .map_err(error)
+        }
+        /// A null result keeps the token pending for a later event-loop turn.
+        pub fn poll_native_hit_test(&mut self, token: u64) -> Result<JsValue, JsValue> {
+            self.ensure_live()?;
+            use progpu::hit_query::{HitResult, MAX_HIT_RESULTS};
+            let gallery = self
+                .native_gallery
+                .as_mut()
+                .ok_or_else(|| error("native gallery has not been prepared"))?;
+            let mut hits = [HitResult::default(); MAX_HIT_RESULTS];
+            let Some(status) = gallery.poll_hit_test(token, &mut hits).map_err(error)? else {
+                return Ok(JsValue::NULL);
+            };
+            let result = native_hit_record(status.summary)?;
+            let ordered = Array::new();
+            for hit in &hits[..status.result_count as usize] {
+                ordered.push(&native_hit_record(*hit)?);
+            }
+            Reflect::set(&result, &JsValue::from_str("orderedResults"), &ordered)?;
+            Ok(result.into())
         }
         /// Select retained Mesh3D models, depth, lighting and textured materials.
         pub fn select_mesh3d_scene(&mut self, enabled: bool) -> Result<(), JsValue> {

@@ -31,7 +31,7 @@ Current implementation checkpoint (2026-12-02):
 | Native explicit CPU glyph coverage | Original scalar and cached SIMD coverage, exact padded arena/atlas writes, explicit flags and actual ISA reporting | Original numerical/coverage/provider/browser/performance controls; binary/RGB restrictions preserved |
 | Native warm replay and hosts | Independent material/vector/path/glyph/image GPU reuse, persistent glyph tiles, compact spans and bundle promotion, fresh RGB and live blur, plus a shared winit and browser gallery | Original source, runtime, browser and performance qualification |
 | Native direct-frame APIs | Six owned render families, geometric buffer reuse, deferred uploads, independently retained clip planes and effect pools, fixed and advanced blends, original layer counters and a shared winit and browser gallery | Original byte, pixel, lifetime and performance qualification |
-| Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation, portable Direct2D shapes and point descriptions, and owned geometry capture | General retained stroke lowering and draw-state adapters, original source and geometry qualification |
+| Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation, portable Direct2D shape capture, and retained stroke lowering with analytic curve dashes | Portable Direct2D draw-state and glyph adapters, original source and geometry qualification |
 | Managed path atlas | Persistent R8 physical tiles, exact keys, staged cold raster work, retained-pixel growth and compaction, replacement-device recovery and compiled fill/hit caches | Original pixel, residency and performance qualification |
 | Latest `main` native additions | Layer effects and host programs, native PNG/JPEG writers and JPEG/GIF/BMP readers, pooled analytic mask uniforms, keyed outlines, LCD coverage, analytic shadows, outline weight, owner handoff and contextual GSUB matching | Original source, pixel, browser and package qualification |
 | Native document flow | Nested blocks, shared table tracks/cells, exact width/anchor/collision passes, page/column breaks, retained paragraph generations and atomic import/copy/reflow | Original source/error/lifetime/browser/performance controls |
@@ -58,7 +58,7 @@ Current implementation checkpoint (2026-12-02):
 | GPU line/scatter series | Separate built-in/extension shaders, exact side-buffer selection, immutable CPU/GPU generations, same-device ownership, bounded reuse and actual upload metrics | Original cold/warm, byte/NaN/float/pixel/device/browser/performance controls |
 | Bounded opacity masks | Original declared bounds, active clip, 2-pixel padding/16-pixel storage and direct R8 Vector/Text/HintedGlyphPaint/Texture capture | Unsupported original mask source families stay explicit; all original source/pixel/lifetime/performance gates |
 | Retained interaction | Original command cache/quadtree, strict immutable source-Visual/command/glyph ownership, exact clip/template traversal and paragraph-backed hinted interaction | Actual platform producer adapters and all source/input/lifetime qualification |
-| GPU hit queries | Original point/rectangle/ellipse shaders and ordered stages, retained scene query tokens, exact index admission, desktop copy boundary, browser texture packing and callback completion | Original full-result, overflow, tie, runtime, browser, performance and package controls |
+| GPU hit queries | Original point/rectangle/ellipse shaders and ordered stages, retained scene query tokens, exact index admission, desktop copy boundary, browser texture packing, and shared winit and browser probes | Original full-result, overflow, tie, runtime, browser, performance and package controls |
 | 3D line and ACIS | Owned source arrays, exact generic/extension dispatch, dedicated pipelines, complete ACIS records and actual target camera generation | General late-camera text/path, static-DXF providers and all runtime/source qualification |
 | Mesh3D viewport | Complete geometry/material/light/edge producers, canonical solid/wireframe/edge pipelines, depth/MSAA, frozen resource budgets, source texture leases, retained output and six native/browser panels | Original compile/byte/pixel/lifetime/runtime/browser/performance controls; encoder-wide blur dedup and actual platform providers |
 | Mesh3D cameras | Original perspective/orthographic projection, raw property/change semantics, view/inverse transform and orbit/pan/wheel/key navigation; shared sample uses both cameras | Exact source/runtime math and host pointer/focus/capture/event dispatch; all pixels and performance |
@@ -115,8 +115,10 @@ Both native renderer APIs expose `gpu_memory_snapshot` on their owner thread.
 Snapshots deduplicate live buffers, textures and borrowed views by handle
 identity. The count follows retained pages, layers, masks, effects, nested
 captures and queue-owned batches. The last submission is an opaque wgpu
-receipt. Texture bytes describe logical texel storage, and opaque depth formats
-carry an unquantified count. [Direct renderer ownership](notes/native-direct-gpu-port.md).
+receipt scoped to its renderer. Desktop retirement follows actual completion
+with the original periodic poll and deferred-work drain. Texture bytes describe
+logical texel storage, and opaque depth formats carry an unquantified count.
+[Direct renderer ownership](notes/native-direct-gpu-port.md).
 
 The retained renderer exposes `hit_test_index_status`, `begin_hit_test`,
 `poll_hit_test` and desktop `wait_hit_test`. Results use the installed scene's
@@ -124,7 +126,9 @@ exact index and the caller's root and flags. The browser uses the original
 `HitTestReadback.wgsl` program. Its 65-record packing window is dispatched
 over aligned, overlapping ranges to carry the current 256-result capacity,
 while keeping the shader source intact. Browser callers poll from later event
-loop turns.
+loop turns. The `--native-scene` winit sample exercises panel hit picking.
+The browser gallery exposes `begin_native_hit_test` and `poll_native_hit_test`
+for the same retained panel index.
 
 The shared `--series` / browser `?scene=series` gallery authors twelve panels for
 both original line/scatter shader families, explicit and packed scatter radii,
@@ -284,7 +288,7 @@ the pre-positioning sequence, and plans can be reused for their selected script.
 | Source dashes and materials | Double-to-float dash construction, original ordered line/arc/Bezier traversal, all non-image Brush.cs payloads and admission, pen flags and immutable dash ownership | Source rejection/state/ownership controls, images/effects/interception and full stroke/render pixels |
 | Material GPU integration | Original 256/32-byte registration, all eleven non-image kinds, ordered deduplication/capacity policy, path/hatch/gradient records, retained Perlin tables, immutable pages and shared renderer bindings; native/browser gallery | Complete original byte/default-runtime/pixel/lifetime/performance controls; image/effect materials and full compositor remain unfinished |
 | Retained vertices and Coons patches | Original immutable triangle/strip/fan inventories, ordered invalid-index rejection, all 29 shader color blends, direct indexed batch generation and adaptive device-density Coons grids; shared authored 48-panel winit/browser `--meshes` / `?scene=meshes` gallery | Unvalidated; GPU hit queries, image-shader material/archive adapters and original float/output/ownership/performance controls |
-| Composition surface/mask/shadow sources | Original surface interpolation/stretch/anchor mapping, mutable resource revisions, immutable mask bindings, actual target geometry/source masks, independent shadow opacity sources and owned offscreen-depth/cache identity | Unvalidated; BackdropMaterial/host-backdrop provider, mutable standalone shadow adapter and full source/pixel/performance qualification |
+| Composition surface/mask/shadow sources | Original surface mapping, mutable shadow and host attachments, coalesced live surface updates, exact target masks, and owned offscreen depth and cache identity | Original alternating backdrop storage and cropped masks, plus source, pixel and performance qualification |
 | Per-draw destination blend scopes | Independent retained blend stack, all fourteen fixed modes, canonical straight/premultiplied vector/text/hinted pipelines, original mask materialization and image/tile scope transport | Unvalidated; destination-reading vector resolve and remaining direct filter/shader scope transport; all original pixel/ownership/performance qualification |
 | Retained image drawing | Native image/patch admission, all 29 patch color blends, eleven reconstruction modes, opacity/alpha policies, projective quads, snapping, extended sampler domains and ordered canonical Texture drawing | Full original record/pixel/ownership/performance controls; managed command-opacity differences, retained color matrices/filter graphs and complete compositor integration |
 | Image resources and mips | Immutable strided RGBA/BGRA/R8 owners, device-bound GPU handles, weak-owner upload cache, actual sampler policy, canonical GPU mip generation and occupied-tile/brush mapping; native/browser gallery | Runtime/source/browser validation; full mutable generation, subresource, capture, codec and provider ownership APIs |

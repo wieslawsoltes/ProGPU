@@ -213,14 +213,18 @@ impl NativeSceneRenderer {
             .index
             .as_mut()
             .ok_or(NativeHitQueryError::Unsupported)?;
+        let previous_count = entry.gpu.metrics().submissions;
         let work = entry.gpu.begin_native(request).await;
+        let submitted = entry.gpu.metrics().submissions.wrapping_sub(previous_count);
         self.require_live_device()?;
         let work = work?;
         let receipt = work
             .submission()
             .cloned()
             .ok_or(NativeHitQueryError::Unsupported)?;
-        self.core.submissions.observe(receipt);
+        self.core
+            .submissions
+            .observe(&self.core.queue, receipt, submitted);
         let token = self.hit_tests.next_token.wrapping_add(1).max(1);
         self.hit_tests.next_token = token;
         self.hit_tests.pending = Some(Pending {
@@ -228,6 +232,7 @@ impl NativeSceneRenderer {
             requested: requested as usize,
             work,
         });
+        self.core.submissions.finish_batch(&self.core.device);
         Ok(token)
     }
 

@@ -6,7 +6,8 @@ use crate::{
         engine_gpu::{
             GpuMemoryOwner, NativeGpuMemoryInventory, NativeGpuUniforms, NativeGroupPipeline,
             NativeMaskMode, NativePipelineCache, NativeRenderAttachment, NativeRenderPipeline,
-            NativeWriteChannels, SubmissionInventory, is_advanced_group_blend,
+            NativeSubmissionReceipt, NativeWriteChannels, SubmissionInventory, cache_raster_limits,
+            is_advanced_group_blend,
         },
         engine_resources::{
             NativeImageTexture,
@@ -72,6 +73,7 @@ pub struct NativeDirectRenderer {
     owner_thread: ThreadId,
     lost: bool,
     submissions: u64,
+    last_layer_metrics: wire::LayerMetrics,
     submitted: SubmissionInventory<SubmittedDirectFrame>,
     memory: NativeGpuMemoryInventory,
     pipelines: Option<NativePipelineCache>,
@@ -141,6 +143,10 @@ impl NativeDirectRenderer {
             owner_thread: thread::current().id(),
             lost: false,
             submissions: 0,
+            last_layer_metrics: wire::LayerMetrics {
+                struct_size: wire::LayerMetrics::WIRE_SIZE as u32,
+                ..Default::default()
+            },
             submitted: SubmissionInventory::default(),
             memory: NativeGpuMemoryInventory::default(),
             pipelines: None,
@@ -179,6 +185,32 @@ impl NativeDirectRenderer {
     }
     pub fn target_format(&self) -> NativeTargetFormat {
         self.format
+    }
+    pub fn cache_raster_limits(&self) -> Result<wire::CacheRasterLimits, Error> {
+        self.require_live()?;
+        cache_raster_limits(&self.device)
+    }
+
+    pub fn last_submission(&self) -> Result<Option<NativeSubmissionReceipt>, Error> {
+        self.require_live()?;
+        Ok(self.submitted.last())
+    }
+
+    pub fn poll_submission(
+        &mut self,
+        receipt: &NativeSubmissionReceipt,
+        wait: bool,
+    ) -> Result<bool, Error> {
+        self.require_live()?;
+        self.submitted.poll(&self.device, receipt, wait)
+    }
+
+    /// Last submitted direct layer metrics remain queryable on the owner thread.
+    pub fn layer_metrics(&self) -> Result<wire::LayerMetrics, Error> {
+        if self.owner_thread != thread::current().id() {
+            return Err(Error::ResourceDomain);
+        }
+        Ok(self.last_layer_metrics)
     }
     /// Adopt the calling thread after moving the idle renderer. Exclusive
     /// access prevents concurrent recording or submission during the handoff.
@@ -425,6 +457,7 @@ impl NativeDirectRenderer {
             bindings.write(&self.queue);
         }
         uploads(&self.queue);
+        let submitted = preceding.len() as u64 + 1;
         for commands in preceding {
             self.queue.submit([commands]);
             self.submissions = self.submissions.wrapping_add(1);
@@ -434,8 +467,10 @@ impl NativeDirectRenderer {
         }
         let receipt = self.queue.submit([commands]);
         self.submissions = self.submissions.wrapping_add(1);
-        self.submitted.record(receipt, &owner);
+        self.submitted
+            .record(&self.queue, receipt, &owner, submitted);
         crate::submission::retain_submitted(&self.queue, owner);
+        self.submitted.finish_batch(&self.device);
         metrics.frame.submission_count = self.submissions;
         if let Some(group) = &prepared.group {
             self.commit_group(group, prepared.metrics.content_cache_hit);
@@ -444,6 +479,7 @@ impl NativeDirectRenderer {
         if let Some(bindings) = &prepared.bindings {
             self.content_frames[content_frame_slot(prepared.family)] = Some(bindings.clone());
         }
+        self.last_layer_metrics = metrics.layer;
         Ok(metrics)
     }
 }

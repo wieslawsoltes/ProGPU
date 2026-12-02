@@ -1,5 +1,7 @@
 //! Native logical resource accounting over the actual owned handle graph.
 use crate::Error;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicBool;
 use std::{
     mem::size_of,
     sync::{
@@ -18,7 +20,7 @@ pub struct NativeGpuMemorySnapshot {
     pub scene_id: u64,
     pub scene_generation: u64,
     /// Opaque receipt of the actual last submission issued by this renderer.
-    pub submission: Option<wgpu::SubmissionIndex>,
+    pub submission: Option<NativeSubmissionReceipt>,
     pub owned_buffer_count: u64,
     pub owned_buffer_bytes: u64,
     pub owned_texture_count: u64,
@@ -66,7 +68,7 @@ impl NativeGpuMemoryInventory {
         &mut self,
         scene_id: u64,
         scene_generation: u64,
-        submission: Option<wgpu::SubmissionIndex>,
+        submission: Option<NativeSubmissionReceipt>,
         collect: impl FnOnce(&mut Self) -> Result<u64, Error>,
     ) -> Result<NativeGpuMemorySnapshot, Error> {
         let result = collect(self)
@@ -80,7 +82,7 @@ impl NativeGpuMemoryInventory {
         &mut self,
         scene_id: u64,
         scene_generation: u64,
-        submission: Option<wgpu::SubmissionIndex>,
+        submission: Option<NativeSubmissionReceipt>,
         batches: u64,
     ) -> Result<NativeGpuMemorySnapshot, Error> {
         dedup(&mut self.buffers);
@@ -155,17 +157,50 @@ impl<T: GpuMemoryOwner> GpuMemoryOwner for [T] {
     }
 }
 
+/// Opaque receipt of the actual queue submission and its renderer domain.
+#[derive(Clone, Debug)]
+pub struct NativeSubmissionReceipt {
+    index: wgpu::SubmissionIndex,
+    domain: Arc<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    signaled: Arc<AtomicBool>,
+}
+impl NativeSubmissionReceipt {
+    pub fn index(&self) -> &wgpu::SubmissionIndex {
+        &self.index
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn completed(&self) -> bool {
+        self.signaled.load(Ordering::Acquire)
+    }
+}
+
 /// Diagnostics hold only weak references. The actual completion retirements
 /// determine which batches are still live, independently of cache replacement.
 pub(crate) struct SubmissionInventory<T> {
     live: Vec<Weak<T>>,
-    last: Option<wgpu::SubmissionIndex>,
+    domain: Arc<()>,
+    last: Option<NativeSubmissionReceipt>,
+    #[cfg(not(target_arch = "wasm32"))]
+    submitted: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    retired: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    polled: u64,
 }
 impl<T> Default for SubmissionInventory<T> {
     fn default() -> Self {
         Self {
             live: Vec::new(),
+            domain: Arc::new(()),
             last: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            submitted: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            retired: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            polled: 0,
         }
     }
 }
@@ -174,15 +209,73 @@ impl<T: GpuMemoryOwner> SubmissionInventory<T> {
         self.live.retain(|entry| entry.strong_count() != 0);
         self.live.try_reserve(1).map_err(|_| Error::Capacity)
     }
-    pub fn record(&mut self, receipt: wgpu::SubmissionIndex, owner: &Arc<T>) {
-        self.observe(receipt);
+    pub fn record(
+        &mut self,
+        queue: &wgpu::Queue,
+        receipt: wgpu::SubmissionIndex,
+        owner: &Arc<T>,
+        count: u64,
+    ) {
+        self.observe(queue, receipt, count);
         self.live.push(Arc::downgrade(owner));
     }
-    pub fn observe(&mut self, receipt: wgpu::SubmissionIndex) {
-        self.last = Some(receipt);
+    pub fn observe(&mut self, _queue: &wgpu::Queue, index: wgpu::SubmissionIndex, _count: u64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let signaled = {
+            self.submitted = self.submitted.wrapping_add(_count);
+            let signaled = Arc::new(AtomicBool::new(false));
+            let callback = signaled.clone();
+            _queue.on_submitted_work_done(move || callback.store(true, Ordering::Release));
+            signaled
+        };
+        self.last = Some(NativeSubmissionReceipt {
+            index,
+            domain: self.domain.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            signaled,
+        });
     }
-    pub fn last(&self) -> Option<wgpu::SubmissionIndex> {
+    pub fn last(&self) -> Option<NativeSubmissionReceipt> {
         self.last.clone()
+    }
+    /// Drive the original periodic poll and deferred-work drain at submitted
+    /// batch boundaries. Retirement observes a callback from actual progress.
+    pub fn finish_batch(&mut self, _device: &wgpu::Device) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            const POLL_INTERVAL: u64 = 8;
+            const MAX_DEFERRED: u64 = 64;
+            let wait = self.submitted.wrapping_sub(self.retired) >= MAX_DEFERRED;
+            if wait || self.submitted.wrapping_sub(self.polled) >= POLL_INTERVAL {
+                self.polled = self.submitted;
+                if let Some(last) = self.last.as_ref() {
+                    if poll_receipt(_device, last, wait).unwrap_or(false) {
+                        self.retired = self.submitted;
+                    }
+                }
+            }
+        }
+    }
+    pub fn poll(
+        &mut self,
+        _device: &wgpu::Device,
+        receipt: &NativeSubmissionReceipt,
+        _wait: bool,
+    ) -> Result<bool, Error> {
+        if !Arc::ptr_eq(&self.domain, &receipt.domain) {
+            return Err(Error::InvalidInput);
+        }
+        #[cfg(target_arch = "wasm32")]
+        return Ok(false);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let done = poll_receipt(_device, receipt, _wait)?;
+            if done && self.last.as_ref().is_some_and(|last| last.completed()) {
+                self.retired = self.submitted;
+                self.live.retain(|entry| entry.strong_count() != 0);
+            }
+            Ok(done)
+        }
     }
     pub fn visit(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<u64, Error> {
         let mut count = 0;
@@ -194,6 +287,40 @@ impl<T: GpuMemoryOwner> SubmissionInventory<T> {
         }
         Ok(count)
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_receipt(
+    device: &wgpu::Device,
+    receipt: &NativeSubmissionReceipt,
+    wait: bool,
+) -> Result<bool, Error> {
+    while !receipt.completed() {
+        device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|_| Error::ResourceDomain)?;
+        if !wait || receipt.completed() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    Ok(receipt.completed())
+}
+
+pub(crate) fn cache_raster_limits(
+    device: &wgpu::Device,
+) -> Result<super::wire::CacheRasterLimits, Error> {
+    use super::wire::CacheRasterLimits;
+    let maximum = device.limits().max_texture_dimension_2d;
+    if maximum == 0 || maximum == u32::MAX {
+        return Err(Error::UnsupportedExecution);
+    }
+    Ok(CacheRasterLimits {
+        struct_size: CacheRasterLimits::WIRE_SIZE as u32,
+        version: 1,
+        maximum_texture_width: maximum,
+        maximum_texture_height: maximum,
+    })
 }
 
 fn add<T: Clone>(list: &mut Vec<T>, entry: &T) -> Result<(), Error> {
