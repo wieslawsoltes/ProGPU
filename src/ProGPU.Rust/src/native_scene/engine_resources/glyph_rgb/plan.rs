@@ -1,15 +1,24 @@
 //! Original bounded shelf, visible destination rectangle and stable cell references.
 use super::*;
+
+pub(super) struct Source {
+    pub(super) tiles: Vec<NativeRgbGlyphTile>,
+    pub(super) segments: Vec<wire::PathSegment>,
+    pub(super) vertex_bytes: u64,
+}
+
 pub(super) fn compile(
     frame: NativeCommandFrame,
     policy: wire::RgbGlyphDraw,
     scissor: NativeScissor,
     actual_target_size: [u32; 2],
-    tiles: Vec<NativeRgbGlyphTile>,
-    segments: Vec<wire::PathSegment>,
+    Source {
+        tiles,
+        segments,
+        vertex_bytes: source_vertex_bytes,
+    }: Source,
     max_buffer_size: u64,
     engine_flags: u32,
-    source_vertex_bytes: u64,
 ) -> Result<NativeRgbGlyphPage, Error> {
     let size = actual_target_size;
     if size.contains(&0)

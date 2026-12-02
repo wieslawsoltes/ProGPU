@@ -40,8 +40,8 @@ pub(super) fn rasterize<P: NativeGlyphRasterPlan>(
                 let pixel_y = uniform.y_start + y as f32;
                 let mut scanline_offsets = [0usize; 9];
                 crossings.clear();
-                for sample_y in 0..8 {
-                    scanline_offsets[sample_y] = crossings.len();
+                for (sample_y, offset) in scanline_offsets[..8].iter_mut().enumerate() {
+                    *offset = crossings.len();
                     let glyph_y = -(pixel_y + 0.0625 + sample_y as f32 * 0.125) * inverse_scale;
                     visit::<true>(glyph_y, record, segments, &metadata, |x, direction| {
                         // Three original roots * eight rows is the reserved bound.

@@ -58,6 +58,10 @@ impl NativeSceneBuilder {
         )
     }
     /// Append original mesh geometry with an explicit source light inventory.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "This public wire producer accepts the original independent mesh, index, light and camera inventories"
+    )]
     pub fn draw_meshes_3d_with_lights(
         &mut self,
         meshes: &[wire::Mesh3d],
@@ -83,6 +87,10 @@ impl NativeSceneBuilder {
     /// Snapshot complete packed ranges and original material pages in one batch.
     /// Unreferenced trailing inputs are omitted because native section offsets
     /// derive from the maximum referenced ends, with no separate length words.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "This public wire producer preserves the original independent geometry, lighting, material and placement inputs"
+    )]
     pub fn draw_meshes_3d_with_materials(
         &mut self,
         meshes: &[wire::Mesh3d],

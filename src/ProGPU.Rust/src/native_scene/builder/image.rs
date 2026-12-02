@@ -154,7 +154,7 @@ impl NativeSceneBuilder {
         pixels: &[u8],
         generation: u64,
     ) -> BuildResult<()> {
-        self.update_32bit_image(index, width, height, row_bytes, pixels, generation, false)
+        self.update_32bit_image(index, [width, height], row_bytes, pixels, generation, false)
     }
     /// Replace the selected BGRA8 resource with a new owned pixel generation.
     pub fn update_bgra8_image(
@@ -166,13 +166,12 @@ impl NativeSceneBuilder {
         pixels: &[u8],
         generation: u64,
     ) -> BuildResult<()> {
-        self.update_32bit_image(index, width, height, row_bytes, pixels, generation, true)
+        self.update_32bit_image(index, [width, height], row_bytes, pixels, generation, true)
     }
     fn update_32bit_image(
         &mut self,
         index: u32,
-        width: u32,
-        height: u32,
+        [width, height]: [u32; 2],
         row_bytes: u32,
         pixels: &[u8],
         generation: u64,

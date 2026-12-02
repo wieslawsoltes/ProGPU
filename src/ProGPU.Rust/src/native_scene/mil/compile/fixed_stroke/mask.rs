@@ -1,5 +1,8 @@
 //! Reusable fixed-shape coverage for the sampled pen and original hit owners.
-use super::{super::tile_masks::StrokeInventory, *};
+use super::{
+    super::tile_masks::{FillCoverage, StrokeInventory},
+    *,
+};
 
 impl Compiler<'_> {
     pub(in crate::native_scene::mil::compile) fn collect_sampled_fixed_stroke(
@@ -93,9 +96,11 @@ impl Compiler<'_> {
                     area,
                     effective,
                     scope,
-                    &segments,
-                    &[],
-                    FILL_RULE_EVEN_ODD,
+                    FillCoverage {
+                        segments: &segments,
+                        nodes: &[],
+                        fill_rule: FILL_RULE_EVEN_ODD,
+                    },
                 );
             }
             self.collect_collapsed_fixed_stroke(shape, intrinsic, scope, style, &mut inventory)?;

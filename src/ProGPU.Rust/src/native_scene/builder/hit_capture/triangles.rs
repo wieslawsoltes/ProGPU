@@ -61,26 +61,27 @@ pub(super) fn cap(
         ];
         return (result, 1);
     }
+    // Retain the original nine fixed f32 cap coefficients in source order.
     let cosine = [
         0.0,
-        0.3826834324,
-        0.7071067812,
-        0.9238795325,
+        f32::from_bits(0x3ec3_ef15),
+        std::f32::consts::FRAC_1_SQRT_2,
+        f32::from_bits(0x3f6c_835e),
         1.0,
-        0.9238795325,
-        0.7071067812,
-        0.3826834324,
+        f32::from_bits(0x3f6c_835e),
+        std::f32::consts::FRAC_1_SQRT_2,
+        f32::from_bits(0x3ec3_ef15),
         0.0,
     ];
     let sine = [
         -1.0,
-        -0.9238795325,
-        -0.7071067812,
-        -0.3826834324,
+        -f32::from_bits(0x3f6c_835e),
+        -std::f32::consts::FRAC_1_SQRT_2,
+        -f32::from_bits(0x3ec3_ef15),
         0.0,
-        0.3826834324,
-        0.7071067812,
-        0.9238795325,
+        f32::from_bits(0x3ec3_ef15),
+        std::f32::consts::FRAC_1_SQRT_2,
+        f32::from_bits(0x3f6c_835e),
         1.0,
     ];
     let perpendicular = p2(-outward.y, outward.x);
@@ -100,8 +101,7 @@ pub(super) fn join(
     thickness: f32,
     limit: f32,
     center: wire::Point,
-    incoming: wire::Point,
-    outgoing: wire::Point,
+    [incoming, outgoing]: [wire::Point; 2],
     wpf: bool,
     clipped: bool,
 ) -> Triangles {

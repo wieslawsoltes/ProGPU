@@ -50,7 +50,7 @@ pub(super) fn cubic(a_in: f32, b_in: f32, c_in: f32, d_in: f32) -> Roots {
         result.values[0] = u + v - a / 3.0;
         result.count = 1;
     } else if p < 0.0 {
-        let pi = 3.14159265359_f32;
+        let pi = std::f32::consts::PI;
         let radius = 2.0 * (-p / 3.0).sqrt();
         let ratio = (-q / (2.0 * (-p * p * p / 27.0).sqrt())).clamp(-1.0, 1.0);
         let theta = ratio.acos();

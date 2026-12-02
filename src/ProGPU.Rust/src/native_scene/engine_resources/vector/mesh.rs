@@ -128,7 +128,6 @@ pub(super) fn append_source(
                 stroke_thickness: opacity,
                 brush_index: brush,
                 shape_type: 1026.0,
-                ..zero_vertex()
             });
         }
     }

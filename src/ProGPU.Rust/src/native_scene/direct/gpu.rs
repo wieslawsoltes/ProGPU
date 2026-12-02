@@ -449,16 +449,15 @@ impl NativeDirectRenderer {
                     1.0,
                 );
             }
-            if let Some(content) = &content {
-                if prepared.state.opacity != 0.0
-                    && (prepared.group.is_some() || prepared.state.has_drawable_clip)
-                {
-                    if prepared.group.is_none() {
-                        scissor(&mut pass, &prepared.state);
-                    }
-                    content.encode(&mut pass);
-                    metrics.frame.draw_call_count = content.draw_count;
+            if let Some(content) = &content
+                && prepared.state.opacity != 0.0
+                && (prepared.group.is_some() || prepared.state.has_drawable_clip)
+            {
+                if prepared.group.is_none() {
+                    scissor(&mut pass, &prepared.state);
                 }
+                content.encode(&mut pass);
+                metrics.frame.draw_call_count = content.draw_count;
             }
             drop(pass);
             metrics.render_passes += 1;
@@ -546,9 +545,9 @@ fn begin<'a>(
     })
 }
 fn scissor(pass: &mut wgpu::RenderPass<'_>, state: &NativeResolvedDirectState<NativeImageTexture>) {
-    if let Some([x, y, w, h]) = state.clip {
-        if state.has_drawable_clip {
-            pass.set_scissor_rect(x, y, w, h);
-        }
+    if let Some([x, y, w, h]) = state.clip
+        && state.has_drawable_clip
+    {
+        pass.set_scissor_rect(x, y, w, h);
     }
 }

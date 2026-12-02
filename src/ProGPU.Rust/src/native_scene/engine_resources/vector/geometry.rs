@@ -59,15 +59,14 @@ pub(super) fn encoded(thickness: f32, hairline: bool, fixed: bool, maximum: f32)
     }
 }
 pub(super) fn line(
-    start: wire::Point,
-    end: wire::Point,
+    [start, end]: [wire::Point; 2],
     transform: wire::Affine2d,
     source_color: wire::Color,
     thickness: f32,
-    encoded: f32,
-    outline: bool,
-    brush: f32,
-    aliased: bool,
+    StrokeWidth {
+        encoded, outline, ..
+    }: StrokeWidth,
+    StrokePaint { brush, aliased }: StrokePaint,
     output: &mut Output,
 ) -> Result<(), Error> {
     let delta = sub(end, start);
@@ -161,14 +160,10 @@ fn tangent(p: &wire::GeometryPrimitive, t: f32) -> wire::Point {
 }
 fn section(
     p: &wire::GeometryPrimitive,
-    previous: wire::Point,
-    current: wire::Point,
-    previous_tangent: wire::Point,
-    current_tangent: wire::Point,
-    index: usize,
-    count: usize,
-    brush: f32,
-    aliased: bool,
+    [previous, current]: [wire::Point; 2],
+    [previous_tangent, current_tangent]: [wire::Point; 2],
+    [index, count]: [usize; 2],
+    StrokePaint { brush, aliased }: StrokePaint,
     output: &mut Output,
 ) -> Result<(), Error> {
     let chord = sub(current, previous);
@@ -273,18 +268,26 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
     let maximum = affine(p.transform).scales()?[0];
     let encoded = encoded(p.stroke_thickness, hairline, fixed, maximum);
     let outline = !hairline && !fixed && affine_stroke(p.transform);
+    let width = StrokeWidth {
+        device: hairline || fixed,
+        outline,
+        maximum,
+        encoded,
+    };
+    let paint = StrokePaint { brush, aliased };
     if p.kind == GEOMETRY_PATH_CAP {
         let cap = (p.flags & PRIMITIVE_START_CAP_MASK) >> PRIMITIVE_START_CAP_SHIFT;
         let start = p.p2.x == 1.0;
         if hairline || fixed {
             return caps::device(
                 cap,
-                transform_point(p.transform, p.p0),
-                transform_vector(p.transform, p.p1),
+                [
+                    transform_point(p.transform, p.p0),
+                    transform_vector(p.transform, p.p1),
+                ],
                 start,
                 encoded,
-                brush,
-                aliased,
+                paint,
                 output,
             );
         }
@@ -295,20 +298,21 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
             } else {
                 p.stroke_thickness * maximum
             },
-            if outline {
-                p.p0
-            } else {
-                transform_point(p.transform, p.p0)
-            },
-            if outline {
-                p.p1
-            } else {
-                transform_vector(p.transform, p.p1)
-            },
+            [
+                if outline {
+                    p.p0
+                } else {
+                    transform_point(p.transform, p.p0)
+                },
+                if outline {
+                    p.p1
+                } else {
+                    transform_vector(p.transform, p.p1)
+                },
+            ],
             start,
             outline.then_some(p.transform),
-            brush,
-            aliased,
+            paint,
             output,
         );
     }
@@ -317,46 +321,48 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
         let clip = p.flags & PRIMITIVE_FLAG_CLIP_MITER_AT_LIMIT != 0;
         if hairline || fixed {
             return joins::device(
-                join,
-                p.p3.x,
-                transform_point(p.transform, p.p0),
-                transform_vector(p.transform, p.p1),
-                transform_vector(p.transform, p.p2),
+                joins::Join {
+                    kind: join,
+                    limit: p.p3.x,
+                    center: transform_point(p.transform, p.p0),
+                    incoming: transform_vector(p.transform, p.p1),
+                    outgoing: transform_vector(p.transform, p.p2),
+                    clip,
+                },
                 encoded,
-                brush,
-                aliased,
-                clip,
+                paint,
                 output,
             );
         }
         return joins::cpu(
-            join,
+            joins::Join {
+                kind: join,
+                limit: p.p3.x,
+                center: if outline {
+                    p.p0
+                } else {
+                    transform_point(p.transform, p.p0)
+                },
+                incoming: if outline {
+                    p.p1
+                } else {
+                    transform_vector(p.transform, p.p1)
+                },
+                outgoing: if outline {
+                    p.p2
+                } else {
+                    transform_vector(p.transform, p.p2)
+                },
+                clip,
+            },
             if outline {
                 p.stroke_thickness
             } else {
                 p.stroke_thickness * maximum
             },
-            p.p3.x,
-            if outline {
-                p.p0
-            } else {
-                transform_point(p.transform, p.p0)
-            },
-            if outline {
-                p.p1
-            } else {
-                transform_vector(p.transform, p.p1)
-            },
-            if outline {
-                p.p2
-            } else {
-                transform_vector(p.transform, p.p2)
-            },
             outline.then_some(p.transform),
-            brush,
-            aliased,
+            paint,
             p.flags & PRIMITIVE_FLAG_WPF_JOIN_SEMANTICS != 0,
-            clip,
             output,
         );
     }
@@ -382,14 +388,10 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
                 let current_tangent = tan(theta);
                 section(
                     p,
-                    previous,
-                    current,
-                    previous_tangent,
-                    current_tangent,
-                    index,
-                    count,
-                    brush,
-                    aliased,
+                    [previous, current],
+                    [previous_tangent, current_tangent],
+                    [index, count],
+                    paint,
                     output,
                 )?;
                 previous = current;
@@ -424,9 +426,7 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
             }
         }));
     }
-    caps::primitive(
-        p, hairline, fixed, outline, maximum, encoded, brush, aliased, 1, output,
-    )?;
+    caps::primitive(p, width, paint, 1, output)?;
     if matches!(p.kind, GEOMETRY_QUADRATIC_BEZIER | GEOMETRY_CUBIC_BEZIER) {
         if outline {
             let count = curve_segments(p);
@@ -437,14 +437,10 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
                 let current_tangent = tangent(p, t);
                 section(
                     p,
-                    previous,
-                    current,
-                    previous_tangent,
-                    current_tangent,
-                    index,
-                    count,
-                    brush,
-                    aliased,
+                    [previous, current],
+                    [previous_tangent, current_tangent],
+                    [index, count],
+                    paint,
                     output,
                 )?;
                 previous = current;
@@ -490,19 +486,14 @@ fn append_inner(p: &wire::GeometryPrimitive, brush: f32, output: &mut Output) ->
             return Ok(());
         }
         line(
-            p.p0,
-            p.p1,
+            [p.p0, p.p1],
             p.transform,
             p.color,
             p.stroke_thickness,
-            encoded,
-            outline,
-            brush,
-            aliased,
+            width,
+            paint,
             output,
         )?;
     }
-    caps::primitive(
-        p, hairline, fixed, outline, maximum, encoded, brush, aliased, 2, output,
-    )
+    caps::primitive(p, width, paint, 2, output)
 }

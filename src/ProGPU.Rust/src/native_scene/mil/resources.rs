@@ -97,7 +97,7 @@ impl ResourceGraph {
     ) -> Result<()> {
         let bytes = view.word(byte_offset)? as usize;
         let initial = view.kind.fixed_header_size();
-        if bytes % 4 != 0
+        if !bytes.is_multiple_of(4)
             || bytes / 4 > MAX_PATH_RECORDS
             || view.packet.len().checked_sub(initial) != Some(bytes)
         {
@@ -358,7 +358,7 @@ impl ResourceGraph {
                 let bytes = view.word(20)? as usize;
                 let start = view.kind.fixed_header_size();
                 admit(
-                    bytes % 8 == 0
+                    bytes.is_multiple_of(8)
                         && view.packet.len().checked_sub(start) == Some(bytes)
                         && finite_f32(&[view.double(8)?]),
                 )?;

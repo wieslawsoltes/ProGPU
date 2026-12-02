@@ -308,10 +308,10 @@ impl ResourceGraph {
                 dependencies: dependencies.into(),
             }),
         )?;
-        if view.kind == BitmapCacheBrush {
-            if let Some(sideband) = self.cache_brush_sidebands.get_mut(&handle) {
-                sideband.empty_source = 0;
-            }
+        if view.kind == BitmapCacheBrush
+            && let Some(sideband) = self.cache_brush_sidebands.get_mut(&handle)
+        {
+            sideband.empty_source = 0;
         }
         Ok(true)
     }

@@ -49,7 +49,10 @@ impl NativeLayerCompositeEngine {
     }
     /// Bound the complete packed geometry inventory against the device limits.
     pub fn preflight(&self, vertices: &[VectorVertex]) -> Result<u64, Error> {
-        if vertices.is_empty() || vertices.len() % 4 != 0 || vertices.len() > u32::MAX as usize {
+        if vertices.is_empty()
+            || !vertices.len().is_multiple_of(4)
+            || vertices.len() > u32::MAX as usize
+        {
             return Err(Error::InvalidInput);
         }
         let bytes = (vertices.len() as u64)
@@ -73,13 +76,14 @@ impl NativeLayerCompositeEngine {
             crate::native_scene::identity::CONTENT_HASH_SEED,
             bytemuck::cast_slice(&vertices),
         );
-        if let Some(old) = &self.cache {
-            if old.hash == hash && old.vertices.len() == vertices.len() {
-                let mut result = old.clone();
-                result.vertices = vertices;
-                result.metrics = Default::default();
-                return Ok(result);
-            }
+        if let Some(old) = &self.cache
+            && old.hash == hash
+            && old.vertices.len() == vertices.len()
+        {
+            let mut result = old.clone();
+            result.vertices = vertices;
+            result.metrics = Default::default();
+            return Ok(result);
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -160,7 +164,7 @@ impl PreparedNativeLayerComposite {
         pass: &mut wgpu::RenderPass<'a>,
         first_vertex: u32,
     ) -> Result<(), Error> {
-        if first_vertex % 4 != 0
+        if !first_vertex.is_multiple_of(4)
             || first_vertex as usize + 4 > self.vertices.len()
             || first_vertex > i32::MAX as u32
         {

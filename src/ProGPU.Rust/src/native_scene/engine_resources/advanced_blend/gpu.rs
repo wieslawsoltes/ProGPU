@@ -258,15 +258,14 @@ impl NativeAdvancedBlendEngine {
             if source.texture() == parent.texture() {
                 return Err(Error::ResourceDomain);
             }
-            if let Some(index) = request.final_effect_texture {
-                if request
+            if let Some(index) = request.final_effect_texture
+                && request
                     .source
                     .effects()
                     .and_then(|v| v.textures().get(index as usize))
                     .is_none()
-                {
-                    return Err(Error::ResourceDomain);
-                }
+            {
+                return Err(Error::ResourceDomain);
             }
             if let Some(mask) = &request.mask {
                 if mask.device() != &self.device {
@@ -283,15 +282,13 @@ impl NativeAdvancedBlendEngine {
             }
             if let NativeAdvancedBlendMode::ReplaceAxisBackground { linear_byte } =
                 request.sampling.mode()
-            {
-                if linear_byte
+                && linear_byte
                     != matches!(
                         self.format,
                         wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
                     )
-                {
-                    return Err(Error::InvalidInput);
-                }
+            {
+                return Err(Error::InvalidInput);
             }
             for first in [request.first_resolve_vertex, request.first_copy_vertex] {
                 admit_quad(composite, first)?;
@@ -660,7 +657,9 @@ pub(super) fn admit_quad(
     composite: &PreparedNativeLayerComposite,
     first: u32,
 ) -> Result<(), Error> {
-    if first % 4 != 0 || first > i32::MAX as u32 || first as usize + 4 > composite.vertices().len()
+    if !first.is_multiple_of(4)
+        || first > i32::MAX as u32
+        || first as usize + 4 > composite.vertices().len()
     {
         Err(Error::InvalidInput)
     } else {
@@ -668,8 +667,10 @@ pub(super) fn admit_quad(
     }
 }
 fn scratch_budget(request: NativeAdvancedScratchRequest) -> NativeLayerBudget {
-    let mut budget = NativeLayerBudget::default();
-    budget.peak_materialized_depth = 2;
+    let mut budget = NativeLayerBudget {
+        peak_materialized_depth: 2,
+        ..Default::default()
+    };
     budget.slot_widths[0] = request.source_size[0];
     budget.slot_heights[0] = request.source_size[1];
     budget.slot_widths[1] = request.frame.width;

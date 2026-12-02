@@ -318,6 +318,10 @@ impl MilChannel {
 
     /// Retain explicit original hinted paragraph geometry after all positioned
     /// slots and the source font/bounds agree with the existing glyph run.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The public glyph binding preserves independent original occurrence, face, DPI and placement metadata"
+    )]
     pub fn set_glyph_run_hinted_source(
         &mut self,
         handle: u32,

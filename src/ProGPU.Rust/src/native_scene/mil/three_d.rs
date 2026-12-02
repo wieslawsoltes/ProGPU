@@ -49,10 +49,10 @@ struct Scene {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Viewport {
-    viewport: Option<[f64; 4]>,
-    camera: Option<u32>,
-    child: Option<u32>,
+pub(super) struct Viewport {
+    pub(super) viewport: Option<[f64; 4]>,
+    pub(super) camera: Option<u32>,
+    pub(super) child: Option<u32>,
 }
 
 #[derive(Clone, Default)]
@@ -98,13 +98,8 @@ impl Graph {
         self.scenes.get(&handle).map_or(0, |scene| scene.generation)
     }
 
-    pub(super) fn revision_viewport(
-        &self,
-        handle: u32,
-    ) -> Option<(Option<[f64; 4]>, Option<u32>, Option<u32>)> {
-        self.viewports
-            .get(&handle)
-            .map(|viewport| (viewport.viewport, viewport.camera, viewport.child))
+    pub(super) fn revision_viewport(&self, handle: u32) -> Option<&Viewport> {
+        self.viewports.get(&handle)
     }
 
     /// Original revision order includes every optional dependency slot.

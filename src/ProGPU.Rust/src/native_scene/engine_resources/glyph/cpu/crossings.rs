@@ -1,4 +1,5 @@
 use super::*;
+use std::cmp::Ordering::{Greater, Less};
 #[derive(Clone, Copy)]
 pub(super) struct Crossing {
     pub x: f32,
@@ -87,7 +88,7 @@ pub(super) fn visit<const METADATA: bool>(
             let qc = a.y - sample_y;
             let roots = roots::quadratic(qa, qb, qc);
             for &t in &roots.values[..roots.count] {
-                if t < -0.01 || t > 1.01 {
+                if t.partial_cmp(&-0.01) == Some(Less) || t.partial_cmp(&1.01) == Some(Greater) {
                     continue;
                 }
                 let evaluated_t = t.clamp(0.00001, 0.99999);
@@ -146,7 +147,7 @@ pub(super) fn visit<const METADATA: bool>(
         let cd = a.y - sample_y;
         let roots = roots::cubic(ca, cb, cc, cd);
         for &t in &roots.values[..roots.count] {
-            if t < -0.01 || t > 1.01 {
+            if t.partial_cmp(&-0.01) == Some(Less) || t.partial_cmp(&1.01) == Some(Greater) {
                 continue;
             }
             let evaluated_t = t.clamp(0.00001, 0.99999);

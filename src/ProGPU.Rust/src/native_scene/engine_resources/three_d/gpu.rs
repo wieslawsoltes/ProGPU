@@ -120,7 +120,7 @@ impl NativeThreeDPageEngine {
             return Err(Error::Capacity);
         }
         for size in page.storage_sizes() {
-            if size > l.max_buffer_size || size > u64::from(l.max_storage_buffer_binding_size) {
+            if size > l.max_buffer_size || size > l.max_storage_buffer_binding_size {
                 return Err(Error::Capacity);
             }
         }
@@ -196,22 +196,23 @@ impl NativeThreeDPageEngine {
             size: [page.frame.width, page.frame.height],
             draws: page.draws.len(),
         };
-        if let Some(cache) = &self.cache {
-            if cache.key == key && cache.external.same_bindings(external) {
-                metrics.upload_bytes = 0;
-                metrics.buffer_allocations = 0;
-                metrics.bind_groups = 0;
-                return Ok(PreparedNativeThreeDPage {
-                    device: self.device.clone(),
-                    format: self.format,
-                    page,
-                    resources: self.resources.clone(),
-                    buffers: Some(cache.buffers.clone()),
-                    pipelines: Arc::new(self.pipelines.clone()),
-                    external: external.clone(),
-                    metrics,
-                });
-            }
+        if let Some(cache) = &self.cache
+            && cache.key == key
+            && cache.external.same_bindings(external)
+        {
+            metrics.upload_bytes = 0;
+            metrics.buffer_allocations = 0;
+            metrics.bind_groups = 0;
+            return Ok(PreparedNativeThreeDPage {
+                device: self.device.clone(),
+                format: self.format,
+                page,
+                resources: self.resources.clone(),
+                buffers: Some(cache.buffers.clone()),
+                pipelines: Arc::new(self.pipelines.clone()),
+                external: external.clone(),
+                metrics,
+            });
         }
         // Complete safe byte production and fallible host allocations precede
         // any buffer creation or queue upload.

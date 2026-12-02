@@ -15,6 +15,12 @@ pub(super) struct VisualShader {
     pub detached: bool,
 }
 
+struct SourceVisual<'a> {
+    handle: u32,
+    visual: &'a Visual,
+    depth: usize,
+}
+
 impl VisualShader {
     pub(super) fn push(&self, builder: &mut NativeSceneBuilder) -> Result<()> {
         builder.push_layer(self.output).map_err(builder_error)?;
@@ -143,11 +149,13 @@ impl Compiler<'_> {
             shader,
             plan,
             revision,
-            visual_handle,
-            visual,
+            SourceVisual {
+                handle: visual_handle,
+                visual,
+                depth,
+            },
             bounds,
             scope,
-            depth,
         )
     }
 
@@ -156,11 +164,13 @@ impl Compiler<'_> {
         shader: ResolvedMilShader<'_>,
         plan: MilShaderSamplePlan,
         revision: u64,
-        visual_handle: u32,
-        visual: &Visual,
+        SourceVisual {
+            handle: visual_handle,
+            visual,
+            depth,
+        }: SourceVisual<'_>,
         local_bounds: [f64; 4],
         scope: Scope,
-        depth: usize,
     ) -> Result<VisualShader> {
         let capture_id = plan.input_scene_id(self.builder.scene_id(), visual_handle);
         let bytes = self.capture_scene(capture_id, [1.0; 2], false, |compiler| {

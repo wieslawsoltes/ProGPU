@@ -39,6 +39,10 @@ impl NativeSceneBuilder {
     /// Convert the actual source occurrences once, then publish one glyph command.
     /// As in the native API, an invalid later occurrence can leave an earlier
     /// prefix in caller scratch; builder records are published only on success.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "This public native entry point preserves independent source tables, caller scratch and retained placement"
+    )]
     pub fn draw_shaped_text_run(
         &mut self,
         glyph_resource_index: u32,

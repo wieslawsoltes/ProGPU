@@ -144,12 +144,18 @@ fn polyline_impl(
     let outline = !hairline && !fixed && affine_stroke(s.transform);
     let encoded = geometry::encoded(s.stroke_thickness, hairline, fixed, maximum);
     let aliased = s.flags & POLYLINE_FLAG_EDGE_ALIASED != 0;
+    let width = StrokeWidth {
+        device: hairline || fixed,
+        outline,
+        maximum,
+        encoded,
+    };
+    let paint = StrokePaint { brush, aliased };
     let emit =
         |event: dash::Event, device_coordinates: bool, output: &mut Output| -> Result<(), Error> {
             match event {
                 dash::Event::Body(a, b) => geometry::line(
-                    a,
-                    b,
+                    [a, b],
                     if device_coordinates {
                         identity_transform()
                     } else {
@@ -157,54 +163,52 @@ fn polyline_impl(
                     },
                     s.color,
                     s.stroke_thickness,
-                    encoded,
-                    outline,
-                    brush,
-                    aliased,
+                    width,
+                    paint,
                     output,
                 ),
                 dash::Event::Cap(cap, center, direction, start) => {
                     if hairline || fixed {
                         caps::device(
                             cap,
-                            if device_coordinates {
-                                center
-                            } else {
-                                transform_point(s.transform, center)
-                            },
-                            if device_coordinates {
-                                direction
-                            } else {
-                                transform_vector(s.transform, direction)
-                            },
+                            [
+                                if device_coordinates {
+                                    center
+                                } else {
+                                    transform_point(s.transform, center)
+                                },
+                                if device_coordinates {
+                                    direction
+                                } else {
+                                    transform_vector(s.transform, direction)
+                                },
+                            ],
                             start,
                             encoded,
-                            brush,
-                            aliased,
+                            paint,
                             output,
                         )
                     } else if outline {
                         caps::cpu(
                             cap,
                             s.stroke_thickness,
-                            center,
-                            direction,
+                            [center, direction],
                             start,
                             Some(s.transform),
-                            brush,
-                            aliased,
+                            paint,
                             output,
                         )
                     } else {
                         caps::cpu(
                             cap,
                             s.stroke_thickness * maximum,
-                            transform_point(s.transform, center),
-                            transform_vector(s.transform, direction),
+                            [
+                                transform_point(s.transform, center),
+                                transform_vector(s.transform, direction),
+                            ],
                             start,
                             None,
-                            brush,
-                            aliased,
+                            paint,
                             output,
                         )
                     }
@@ -212,57 +216,60 @@ fn polyline_impl(
                 dash::Event::Join(center, incoming, outgoing) => {
                     if hairline || fixed {
                         joins::device(
-                            s.line_join,
-                            s.miter_limit,
-                            if device_coordinates {
-                                center
-                            } else {
-                                transform_point(s.transform, center)
-                            },
-                            if device_coordinates {
-                                incoming
-                            } else {
-                                transform_vector(s.transform, incoming)
-                            },
-                            if device_coordinates {
-                                outgoing
-                            } else {
-                                transform_vector(s.transform, outgoing)
+                            joins::Join {
+                                kind: s.line_join,
+                                limit: s.miter_limit,
+                                center: if device_coordinates {
+                                    center
+                                } else {
+                                    transform_point(s.transform, center)
+                                },
+                                incoming: if device_coordinates {
+                                    incoming
+                                } else {
+                                    transform_vector(s.transform, incoming)
+                                },
+                                outgoing: if device_coordinates {
+                                    outgoing
+                                } else {
+                                    transform_vector(s.transform, outgoing)
+                                },
+                                clip,
                             },
                             encoded,
-                            brush,
-                            aliased,
-                            clip,
+                            paint,
                             output,
                         )
                     } else if outline {
                         joins::cpu(
-                            s.line_join,
+                            joins::Join {
+                                kind: s.line_join,
+                                limit: s.miter_limit,
+                                center,
+                                incoming,
+                                outgoing,
+                                clip,
+                            },
                             s.stroke_thickness,
-                            s.miter_limit,
-                            center,
-                            incoming,
-                            outgoing,
                             Some(s.transform),
-                            brush,
-                            aliased,
+                            paint,
                             wpf,
-                            clip,
                             output,
                         )
                     } else {
                         joins::cpu(
-                            s.line_join,
+                            joins::Join {
+                                kind: s.line_join,
+                                limit: s.miter_limit,
+                                center: transform_point(s.transform, center),
+                                incoming: transform_vector(s.transform, incoming),
+                                outgoing: transform_vector(s.transform, outgoing),
+                                clip,
+                            },
                             s.stroke_thickness * maximum,
-                            s.miter_limit,
-                            transform_point(s.transform, center),
-                            transform_vector(s.transform, incoming),
-                            transform_vector(s.transform, outgoing),
                             None,
-                            brush,
-                            aliased,
+                            paint,
                             wpf,
-                            clip,
                             output,
                         )
                     }
@@ -297,9 +304,7 @@ fn polyline_impl(
         };
         if !closed {
             let p = segment(0, 1, s.start_cap, PRIMITIVE_START_CAP_SHIFT);
-            caps::primitive(
-                &p, hairline, fixed, outline, maximum, encoded, brush, aliased, 1, output,
-            )?;
+            caps::primitive(&p, width, paint, 1, output)?;
         }
         let count = if closed {
             points.len()
@@ -329,9 +334,7 @@ fn polyline_impl(
         if !closed {
             let n = points.len();
             let p = segment(n - 2, n - 1, s.end_cap, PRIMITIVE_END_CAP_SHIFT);
-            caps::primitive(
-                &p, hairline, fixed, outline, maximum, encoded, brush, aliased, 2, output,
-            )?;
+            caps::primitive(&p, width, paint, 2, output)?;
         }
         Ok(())
     })();

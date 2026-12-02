@@ -19,6 +19,13 @@ enum Source {
     Visual,
 }
 
+struct TileInput {
+    handle: u32,
+    brush: TileBrush,
+    source: Source,
+    bounds: [f64; 4],
+}
+
 impl Compiler<'_> {
     pub(super) fn is_sampled_brush(&self, handle: u32) -> bool {
         self.graph.is_sampled_brush(handle)
@@ -95,7 +102,17 @@ impl Compiler<'_> {
             .map_err(|_| MilStatus::CapacityExceeded)?;
         self.active_drawings.insert(handle);
         let result = self.paint_isolated_tile(
-            handle, brush, source, content, support, effective, frame, scope, clipped,
+            TileInput {
+                handle,
+                brush,
+                source,
+                bounds: content,
+            },
+            support,
+            effective,
+            frame,
+            scope,
+            clipped,
         );
         self.active_drawings.remove(&handle);
         result
@@ -272,10 +289,12 @@ impl Compiler<'_> {
 
     fn paint_isolated_tile(
         &mut self,
-        handle: u32,
-        brush: TileBrush,
-        source: Source,
-        content_bounds: [f64; 4],
+        TileInput {
+            handle,
+            brush,
+            source,
+            bounds: content_bounds,
+        }: TileInput,
         support: [f64; 4],
         effective: Affine,
         frame: TileFrame,

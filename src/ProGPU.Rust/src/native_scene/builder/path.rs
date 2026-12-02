@@ -1,6 +1,12 @@
 //! Native path batches with independent explicit physical-source policy.
 use super::*;
 use crate::native_scene::semantic::{source_draw, values};
+
+enum PathPayload<'a> {
+    Ordinary(&'a [wire::PathBooleanNode]),
+    SourceCoverage(&'a wire::SourceCoverageFrame),
+}
+
 impl NativeSceneBuilder {
     /// Append original path fill draws with their complete source segment inventory.
     pub fn draw_paths(
@@ -18,8 +24,7 @@ impl NativeSceneBuilder {
             brush_indices,
             bounds,
             state_resource_index,
-            boolean_nodes,
-            None,
+            PathPayload::Ordinary(boolean_nodes),
         )
     }
     /// Append explicit source path coverage preserving its source placement records.
@@ -38,8 +43,7 @@ impl NativeSceneBuilder {
             brush_indices,
             bounds,
             state_resource_index,
-            &[],
-            Some(frame),
+            PathPayload::SourceCoverage(frame),
         )
     }
     fn draw_paths_core(
@@ -49,13 +53,14 @@ impl NativeSceneBuilder {
         brush_indices: &[u32],
         bounds: wire::ImageRect,
         state_resource_index: u32,
-        boolean_nodes: &[wire::PathBooleanNode],
-        frame: Option<&wire::SourceCoverageFrame>,
+        payload: PathPayload<'_>,
     ) -> BuildResult<()> {
+        let (boolean_nodes, frame) = match payload {
+            PathPayload::Ordinary(nodes) => (nodes, None),
+            PathPayload::SourceCoverage(frame) => (&[][..], Some(frame)),
+        };
         if frame.is_some_and(|frame| {
-            !boolean_nodes.is_empty()
-                || brush_indices.len() != paths.len()
-                || !source_paths(paths, segments, frame)
+            brush_indices.len() != paths.len() || !source_paths(paths, segments, frame)
         }) || paths.is_empty()
             || segments.is_empty()
             || !finite_rect(bounds)

@@ -209,6 +209,12 @@ impl Samplers {
         }
     }
 }
+struct TargetBindings<'a> {
+    pipelines: &'a NativePipelineCache,
+    material: &'a Arc<PreparedNativeMaterials>,
+    samplers: Option<&'a Samplers>,
+}
+
 /// Texture residency is charged to the actual allocation owner, including old
 /// generations retained outside this pool. Frame/material buffers have their
 /// independent native buffer budgets.
@@ -434,9 +440,11 @@ impl NativeLayerTargetPool {
                 };
                 let candidate = self
                     .prepare_target(
-                        pipelines,
-                        &material,
-                        samplers.as_ref(),
+                        TargetBindings {
+                            pipelines,
+                            material: &material,
+                            samplers: samplers.as_ref(),
+                        },
                         *request,
                         previous,
                         frame.dpi_scale,
@@ -512,9 +520,11 @@ impl NativeLayerTargetPool {
     }
     async fn prepare_target(
         &self,
-        pipelines: &NativePipelineCache,
-        material: &Arc<PreparedNativeMaterials>,
-        samplers: Option<&Samplers>,
+        TargetBindings {
+            pipelines,
+            material,
+            samplers,
+        }: TargetBindings<'_>,
         request: NativeLayerTargetRequest,
         previous: Option<&Arc<NativeLayerTarget>>,
         dpi: f32,
@@ -785,17 +795,16 @@ async fn prepare_frame(
     previous: Option<&Arc<NativeFrameBindings>>,
     metrics: &mut NativeLayerResourceMetrics,
 ) -> Result<Arc<NativeFrameBindings>, Error> {
-    if let Some(previous) = previous {
-        if previous.uniforms().to_bytes() == uniforms.to_bytes() {
-            let old = previous.material();
-            if Arc::ptr_eq(old, &material) {
-                return Ok(previous.clone());
-            }
-            let result =
-                Arc::new(NativeFrameBindings::rebind(pipelines, material, previous).await?);
-            metrics.bind_groups += u64::from(result.binding_allocations());
-            return Ok(result);
+    if let Some(previous) = previous
+        && previous.uniforms().to_bytes() == uniforms.to_bytes()
+    {
+        let old = previous.material();
+        if Arc::ptr_eq(old, &material) {
+            return Ok(previous.clone());
         }
+        let result = Arc::new(NativeFrameBindings::rebind(pipelines, material, previous).await?);
+        metrics.bind_groups += u64::from(result.binding_allocations());
+        return Ok(result);
     }
     let result = Arc::new(NativeFrameBindings::prepare(pipelines, material, uniforms).await?);
     metrics.uniform_upload_bytes += 224;

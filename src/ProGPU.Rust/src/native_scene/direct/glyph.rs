@@ -221,7 +221,10 @@ impl NativeDirectGlyphCache {
         };
         let opacity_changed =
             compiled_payload_hit && previous.is_some_and(|(old, _)| old.opacity != opacity);
-        let (instances, source_alphas) = if compiled_payload_hit {
+        let CompiledInstances {
+            instances,
+            source_alphas,
+        } = if compiled_payload_hit {
             let old = &previous.ok_or(Error::ResourceDomain)?.0;
             if opacity_changed {
                 let mut instances = allocate(old.instances.len())?;
@@ -229,9 +232,15 @@ impl NativeDirectGlyphCache {
                 for (instance, alpha) in instances.iter_mut().zip(old.source_alphas.iter()) {
                     instance.color[3] = *alpha * opacity;
                 }
-                (Arc::from(instances), old.source_alphas.clone())
+                CompiledInstances {
+                    instances: instances.into(),
+                    source_alphas: old.source_alphas.clone(),
+                }
             } else {
-                (old.instances.clone(), old.source_alphas.clone())
+                CompiledInstances {
+                    instances: old.instances.clone(),
+                    source_alphas: old.source_alphas.clone(),
+                }
             }
         } else {
             compile_instances(&input, &raster, opacity)?
@@ -269,11 +278,16 @@ impl NativeDirectGlyphCache {
         self.raster_valid = retain;
     }
 }
+struct CompiledInstances {
+    instances: Arc<[GlyphInstance]>,
+    source_alphas: Arc<[f32]>,
+}
+
 fn compile_instances(
     source: &NativeDirectGlyphInput,
     raster: &NativeDirectGlyphRaster,
     opacity: f32,
-) -> Result<(Arc<[GlyphInstance]>, Arc<[f32]>), Error> {
+) -> Result<CompiledInstances, Error> {
     let mut instances = allocate(source.glyphs.len())?;
     let mut alphas = allocate(source.glyphs.len())?;
     for glyph in source.glyphs.iter() {
@@ -333,7 +347,10 @@ fn compile_instances(
         });
         alphas.push(glyph.color.a);
     }
-    Ok((instances.into(), alphas.into()))
+    Ok(CompiledInstances {
+        instances: instances.into(),
+        source_alphas: alphas.into(),
+    })
 }
 fn records_equal<T: WireRecord>(a: &[T], b: &[T]) -> Result<bool, Error> {
     if a.len() != b.len() {

@@ -10,6 +10,12 @@ const WHITE: wire::Color = wire::Color {
     a: 1.0,
 };
 
+pub(super) struct FillCoverage<'a> {
+    pub(super) segments: &'a [wire::PathSegment],
+    pub(super) nodes: &'a [wire::PathBooleanNode],
+    pub(super) fill_rule: u32,
+}
+
 /// Shared, already lowered source inventory. Geometry owns actual world
 /// transforms and the same records serve both masking and source input.
 #[derive(Clone, Copy, Default)]
@@ -128,9 +134,11 @@ impl Compiler<'_> {
         bounds: [f64; 4],
         effective: Affine,
         source: Scope,
-        segments: &[wire::PathSegment],
-        nodes: &[wire::PathBooleanNode],
-        fill_rule: u32,
+        FillCoverage {
+            segments,
+            nodes,
+            fill_rule,
+        }: FillCoverage<'_>,
     ) -> Result<()> {
         if source.per_point_guidelines {
             if !nodes.is_empty() {
@@ -286,8 +294,7 @@ impl Compiler<'_> {
         &mut self,
         brush: u32,
         bounds: [f64; 4],
-        intrinsic: Affine,
-        effective: Affine,
+        (intrinsic, effective): (Affine, Affine),
         scope: Scope,
         source: &MilPathGeometry,
         pen: MilPathPen<'_>,
@@ -318,8 +325,7 @@ impl Compiler<'_> {
         self.paint_sampled_path_pen(
             brush,
             bounds,
-            Affine::default(),
-            scope.transform,
+            (Affine::default(), scope.transform),
             scope,
             &line_path(points)?,
             pen,

@@ -47,6 +47,13 @@ struct PathDraw {
     frame: Arc<FrameBindings>,
 }
 
+struct RetainedPath<'a> {
+    atlas: Option<&'a PreparedDirectPath>,
+    material: Option<&'a Arc<DirectMaterial>>,
+    generation: u32,
+    draw_invalid: bool,
+}
+
 impl NativeDirectRenderer {
     /// Original direct path entry point. Typed source bytes remain raw until the
     /// retained group lookup misses; coverage publication follows submission.
@@ -87,11 +94,13 @@ impl NativeDirectRenderer {
             self.pipelines.as_mut().ok_or(Error::ResourceDomain)?,
             &self.queue,
             packet.clone(),
-            self.path_gpu.as_deref(),
             prepared.bindings.clone(),
-            self.vector_material.as_ref(),
-            self.path_atlas_generation,
-            self.path_draw_invalid,
+            RetainedPath {
+                atlas: self.path_gpu.as_deref(),
+                material: self.vector_material.as_ref(),
+                generation: self.path_atlas_generation,
+                draw_invalid: self.path_draw_invalid,
+            },
             &mut buffers,
         )
         .await?;
@@ -155,11 +164,13 @@ impl PreparedDirectPath {
         pipelines: &mut NativePipelineCache,
         queue: &wgpu::Queue,
         packet: Arc<NativeDirectPathPacket>,
-        prior: Option<&Self>,
         frame: Option<Arc<FrameBindings>>,
-        previous_material: Option<&Arc<DirectMaterial>>,
-        current_generation: u32,
-        draw_invalid: bool,
+        RetainedPath {
+            atlas: prior,
+            material: previous_material,
+            generation: current_generation,
+            draw_invalid,
+        }: RetainedPath<'_>,
         buffers: &mut storage::DrawBuffers,
     ) -> Result<(Self, Vec<u8>), Error> {
         let device = pipelines.device().clone();

@@ -91,9 +91,9 @@ pub(super) fn cached_scalar(
     crossings: &[Crossing],
 ) -> [u32; 2] {
     let mut covered = [0u32; 2];
-    for pixel in 0..2 {
+    for (count, base) in covered.iter_mut().zip([first, second]) {
         for sample in 0..8 {
-            let position = (if pixel == 0 { first } else { second }) + sample as f32 * step;
+            let position = base + sample as f32 * step;
             let mut winding = 0i32;
             for crossing in crossings {
                 winding += if position < crossing.x {
@@ -102,7 +102,7 @@ pub(super) fn cached_scalar(
                     0
                 };
             }
-            covered[pixel] += u32::from(winding != 0);
+            *count += u32::from(winding != 0);
         }
     }
     covered

@@ -17,32 +17,32 @@ pub(super) fn compile(
         expose_hash = g.captures_hash();
         if g.retains_payload() {
             revision = Some(g.content_revision);
-            if let Some((old_revision, old)) = &compiler.retained {
-                if *old_revision == g.content_revision {
-                    let changed = old.opacity != opacity;
-                    let payload = if changed {
-                        let mut brushes = allocated(old.brushes.len())?;
-                        brushes.extend_from_slice(&old.brushes);
-                        set_opacity(&mut brushes, opacity);
-                        Arc::new(Payload {
-                            geometry: old.geometry.clone(),
-                            hash: hash_payload(&old.geometry, &brushes),
-                            brushes: Arc::new(brushes),
-                            source: old.source.clone(),
-                            opacity,
-                        })
-                    } else {
-                        old.clone()
-                    };
-                    compiler.retained = Some((g.content_revision, payload.clone()));
-                    return Ok(NativeDirectVectorPacket {
-                        payload,
-                        compiled_cache_hit: true,
-                        material_opacity_changed: changed,
-                        expose_hash,
-                        execution: compiler.execution,
-                    });
-                }
+            if let Some((old_revision, old)) = &compiler.retained
+                && *old_revision == g.content_revision
+            {
+                let changed = old.opacity != opacity;
+                let payload = if changed {
+                    let mut brushes = allocated(old.brushes.len())?;
+                    brushes.extend_from_slice(&old.brushes);
+                    set_opacity(&mut brushes, opacity);
+                    Arc::new(Payload {
+                        geometry: old.geometry.clone(),
+                        hash: hash_payload(&old.geometry, &brushes),
+                        brushes: Arc::new(brushes),
+                        source: old.source.clone(),
+                        opacity,
+                    })
+                } else {
+                    old.clone()
+                };
+                compiler.retained = Some((g.content_revision, payload.clone()));
+                return Ok(NativeDirectVectorPacket {
+                    payload,
+                    compiled_cache_hit: true,
+                    material_opacity_changed: changed,
+                    expose_hash,
+                    execution: compiler.execution,
+                });
             }
         }
     }
@@ -62,17 +62,17 @@ pub(super) fn compile(
             (vertices, indices, Vec::new())
         }
         NativeDirectVectorSource::Geometry(g) => {
-            let (vertices, indices, colors) =
+            let compiled =
                 crate::native_scene::engine_resources::vector::direct_support::compile(g)?;
-            let mut brushes = zero_brushes(colors.len(), opacity)?;
-            for (index, color) in colors.into_iter().enumerate().skip(1) {
+            let mut brushes = zero_brushes(compiled.colors.len(), opacity)?;
+            for (index, color) in compiled.colors.into_iter().enumerate().skip(1) {
                 for (channel, value) in [color.r, color.g, color.b, color.a].into_iter().enumerate()
                 {
                     let start = index * 256 + 64 + channel * 4;
                     brushes[start..start + 4].copy_from_slice(&value.to_le_bytes());
                 }
             }
-            (vertices, indices, brushes)
+            (compiled.vertices, compiled.indices, brushes)
         }
     };
     let geometry = Arc::new(GeometryBytes { vertices, indices });

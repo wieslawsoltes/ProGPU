@@ -196,7 +196,7 @@ fn read<T: WireRecord>(bytes: &[u8], index: usize) -> Result<T, Error> {
         .ok_or(Error::InvalidInput)
 }
 fn read_all<T: WireRecord>(bytes: &[u8]) -> Result<Vec<T>, Error> {
-    if bytes.len() % T::WIRE_SIZE != 0 {
+    if !bytes.len().is_multiple_of(T::WIRE_SIZE) {
         return Err(Error::InvalidInput);
     }
     let mut result = allocate(bytes.len() / T::WIRE_SIZE)?;

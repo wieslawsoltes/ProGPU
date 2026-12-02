@@ -1,6 +1,15 @@
 //! Original normal-width join fans, clipping and device descriptors.
 use super::*;
 
+pub(super) struct Join {
+    pub(super) kind: u32,
+    pub(super) limit: f32,
+    pub(super) center: wire::Point,
+    pub(super) incoming: wire::Point,
+    pub(super) outgoing: wire::Point,
+    pub(super) clip: bool,
+}
+
 /// Bounds of the same admitted normal-width triangles written by `cpu`.
 /// Keep all four endpoints through the caller's material-bound union.
 pub(crate) fn path_join_bounds(p: &wire::GeometryPrimitive) -> Result<Option<[f32; 4]>, Error> {
@@ -26,14 +35,16 @@ pub(crate) fn path_join_bounds(p: &wire::GeometryPrimitive) -> Result<Option<[f3
         return Err(Error::InvalidInput);
     }
     let (triangles, count) = triangles(
-        (p.flags & PRIMITIVE_START_CAP_MASK) >> PRIMITIVE_START_CAP_SHIFT,
+        Join {
+            kind: (p.flags & PRIMITIVE_START_CAP_MASK) >> PRIMITIVE_START_CAP_SHIFT,
+            limit: p.p3.x,
+            center,
+            incoming,
+            outgoing,
+            clip: p.flags & PRIMITIVE_FLAG_CLIP_MITER_AT_LIMIT != 0,
+        },
         thickness,
-        p.p3.x,
-        center,
-        incoming,
-        outgoing,
         p.flags & PRIMITIVE_FLAG_WPF_JOIN_SEMANTICS != 0,
-        p.flags & PRIMITIVE_FLAG_CLIP_MITER_AT_LIMIT != 0,
     );
     let mut bounds: Option<[f32; 4]> = None;
     for mut triangle in triangles.into_iter().take(count) {
@@ -85,14 +96,16 @@ fn intersect(
     finite_point(result).then_some(result)
 }
 fn triangles(
-    join: u32,
+    Join {
+        kind: join,
+        limit,
+        center,
+        incoming,
+        outgoing,
+        clip,
+    }: Join,
     thickness: f32,
-    limit: f32,
-    center: wire::Point,
-    incoming: wire::Point,
-    outgoing: wire::Point,
     wpf: bool,
-    clip: bool,
 ) -> ([[wire::Point; 3]; 8], usize) {
     let mut result = [[wire::Point::default(); 3]; 8];
     let (Some(incoming), Some(outgoing)) = (
@@ -222,26 +235,19 @@ fn triangles(
     (result, count)
 }
 pub(super) fn cpu(
-    join: u32,
+    join: Join,
     thickness: f32,
-    limit: f32,
-    center: wire::Point,
-    incoming: wire::Point,
-    outgoing: wire::Point,
     transform: Option<wire::Affine2d>,
-    brush: f32,
-    aliased: bool,
+    StrokePaint { brush, aliased }: StrokePaint,
     wpf: bool,
-    clip: bool,
     output: &mut Output,
 ) -> Result<(), Error> {
-    let (triangles, count) = triangles(
-        join, thickness, limit, center, incoming, outgoing, wpf, clip,
-    );
+    let kind = join.kind;
+    let (triangles, count) = triangles(join, thickness, wpf);
     for (index, triangle) in triangles[..count].iter().enumerate() {
         let masks = if count == 1 {
             [7, 0]
-        } else if (join == STROKE_JOIN_MITER || join == STROKE_JOIN_MITER_OR_BEVEL) && count == 2 {
+        } else if (kind == STROKE_JOIN_MITER || kind == STROKE_JOIN_MITER_OR_BEVEL) && count == 2 {
             [3, if index == 0 { 4 } else { 0 }]
         } else {
             [
@@ -260,15 +266,16 @@ pub(super) fn cpu(
     Ok(())
 }
 pub(super) fn device(
-    join: u32,
-    limit: f32,
-    center: wire::Point,
-    incoming: wire::Point,
-    outgoing: wire::Point,
+    Join {
+        kind: join,
+        limit,
+        center,
+        incoming,
+        outgoing,
+        clip,
+    }: Join,
     encoded: f32,
-    brush: f32,
-    aliased: bool,
-    clip: bool,
+    StrokePaint { brush, aliased }: StrokePaint,
     output: &mut Output,
 ) -> Result<(), Error> {
     let descriptor = VectorVertex {

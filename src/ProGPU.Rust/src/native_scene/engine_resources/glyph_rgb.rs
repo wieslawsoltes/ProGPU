@@ -268,11 +268,13 @@ impl NativeRgbGlyphPage {
             policy,
             scissor,
             actual_target_size,
-            tiles,
-            segments,
+            plan::Source {
+                tiles,
+                segments,
+                vertex_bytes: source_vertex_bytes,
+            },
             max_buffer_size,
             engine_flags,
-            source_vertex_bytes,
         )
     }
     /// Borrow the original ordered source command frame.

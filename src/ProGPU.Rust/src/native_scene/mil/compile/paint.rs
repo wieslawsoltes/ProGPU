@@ -523,28 +523,30 @@ impl Compiler<'_> {
         if scope.per_point_guidelines && !path.supports_per_point_guidelines() {
             return Err(MilStatus::UnsupportedCommand);
         }
-        if brush != 0 {
-            if let Some(fill) = path.fill(
+        if brush != 0
+            && let Some(fill) = path.fill(
                 scope.per_point_guidelines,
                 intrinsic.0,
                 effective.0,
                 scope.aliased,
-            )? {
-                let area = images::rect_doubles(fill.local_bounds);
-                if self.is_sampled_brush(brush) {
-                    self.paint_sampled_path(
-                        brush,
-                        area,
-                        effective,
-                        scope,
-                        fill.segments,
-                        &[],
-                        fill.path.fill_rule,
-                    )?;
-                } else {
-                    let brush = self.material_brush(brush, area, Affine::default())?;
-                    fill.append(&mut self.builder, brush)?;
-                }
+            )?
+        {
+            let area = images::rect_doubles(fill.local_bounds);
+            if self.is_sampled_brush(brush) {
+                self.paint_sampled_path(
+                    brush,
+                    area,
+                    effective,
+                    scope,
+                    tile_masks::FillCoverage {
+                        segments: fill.segments,
+                        nodes: &[],
+                        fill_rule: fill.path.fill_rule,
+                    },
+                )?;
+            } else {
+                let brush = self.material_brush(brush, area, Affine::default())?;
+                fill.append(&mut self.builder, brush)?;
             }
         }
         if pen_handle == 0 {
@@ -560,8 +562,7 @@ impl Compiler<'_> {
                 self.paint_sampled_path_pen(
                     pen.brush,
                     images::rect_doubles(bounds),
-                    intrinsic,
-                    scope.transform,
+                    (intrinsic, scope.transform),
                     scope,
                     path,
                     pen.path_pen(),

@@ -2,6 +2,12 @@
 use super::*;
 use crate::native_scene::semantic::stroke;
 use crate::native_scene::semantic::{source_draw, values, vertex_mesh as mesh};
+
+enum MeshPayload<'a> {
+    Indexed(&'a [u16]),
+    SourceCoverage(&'a wire::SourceCoverageFrame),
+}
+
 impl NativeSceneBuilder {
     /// Append an ordered native geometry batch using the original primitive records.
     pub fn draw_geometry(
@@ -52,11 +58,10 @@ impl NativeSceneBuilder {
         self.draw_vertex_meshes_core(
             meshes,
             vertices,
-            indices,
             brush_indices,
             bounds,
             state_resource_index,
-            None,
+            MeshPayload::Indexed(indices),
         )
     }
     /// Append original source coverage geometry independent of ordinary paint.
@@ -72,23 +77,25 @@ impl NativeSceneBuilder {
         self.draw_vertex_meshes_core(
             meshes,
             vertices,
-            &[],
             brush_indices,
             bounds,
             state_resource_index,
-            Some(frame),
+            MeshPayload::SourceCoverage(frame),
         )
     }
     fn draw_vertex_meshes_core(
         &mut self,
         meshes: &[wire::VertexMesh],
         vertices: &[wire::MeshVertex],
-        indices: &[u16],
         brush_indices: &[u32],
         bounds: wire::ImageRect,
         state_resource_index: u32,
-        frame: Option<&wire::SourceCoverageFrame>,
+        payload: MeshPayload<'_>,
     ) -> BuildResult<()> {
+        let (indices, frame) = match payload {
+            MeshPayload::Indexed(indices) => (indices, None),
+            MeshPayload::SourceCoverage(frame) => (&[][..], Some(frame)),
+        };
         let auxiliary_size = vertices
             .len()
             .checked_mul(wire::MeshVertex::WIRE_SIZE)
@@ -97,7 +104,6 @@ impl NativeSceneBuilder {
         if frame.is_some_and(|f| {
             !source_draw::valid_source_coverage_frame(f)
                 || brush_indices.len() != meshes.len()
-                || !indices.is_empty()
                 || vertices.len() > 1048576
         }) || meshes.is_empty()
             || !finite_rect(bounds)
@@ -115,15 +121,14 @@ impl NativeSceneBuilder {
             if !mesh::valid(mesh, vertices, indices.len()) {
                 return Err(B::InvalidArgument);
             }
-            if let Some(frame) = frame {
-                if !source_draw::valid_source_coverage_mesh_shape(mesh, vertices.len() as u32)
+            if let Some(frame) = frame
+                && (!source_draw::valid_source_coverage_mesh_shape(mesh, vertices.len() as u32)
                     || !vertices[mesh.vertex_offset as usize
                         ..mesh.vertex_offset as usize + mesh.vertex_count as usize]
                         .iter()
-                        .all(|v| source_draw::valid_source_coverage_vertex(v, frame))
-                {
-                    return Err(B::InvalidArgument);
-                }
+                        .all(|v| source_draw::valid_source_coverage_vertex(v, frame)))
+            {
+                return Err(B::InvalidArgument);
             }
             if indices
                 [mesh.index_offset as usize..mesh.index_offset as usize + mesh.index_count as usize]

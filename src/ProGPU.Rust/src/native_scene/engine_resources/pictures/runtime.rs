@@ -128,14 +128,13 @@ struct Visit {
 }
 impl Drop for Visit {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.active.lock() {
-            if let Some(i) = active
+        if let Ok(mut active) = self.active.lock()
+            && let Some(i) = active
                 .entries
                 .iter()
                 .position(|(t, _)| Arc::ptr_eq(t, &self.token))
-            {
-                active.entries.remove(i);
-            }
+        {
+            active.entries.remove(i);
         }
     }
 }
@@ -647,7 +646,7 @@ impl NativePictureRuntime {
             resource_scope: scope,
             borrows_shared_vector_pipeline: true,
             maximum_buffer_bytes: limits.max_buffer_size,
-            maximum_storage_bytes: u64::from(limits.max_storage_buffer_binding_size),
+            maximum_storage_bytes: limits.max_storage_buffer_binding_size,
             antialias_padding_pixels: self.options.antialias_padding_pixels,
         };
         let retained_plan = snapshot
@@ -733,24 +732,24 @@ impl NativePictureRuntime {
         let prior = self.find(&recipe);
         let output_budget_bytes =
             u64::from(recipe.descriptor.width) * u64::from(recipe.descriptor.height) * 4;
-        if let Some((entry, first)) = &prior {
-            if *first == recipe.scene.envelope().header().command_count {
-                self.record_work(
-                    Default::default(),
-                    0,
-                    output_budget_bytes,
-                    true,
-                    !recipe.image,
-                )?;
-                return Ok(NativePictureCapture {
-                    texture: entry.texture.clone(),
-                    metrics: Default::default(),
-                    output_allocation_bytes: 0,
-                    output_budget_bytes,
-                    output_allocations: 0,
-                    cache_hit: true,
-                });
-            }
+        if let Some((entry, first)) = &prior
+            && *first == recipe.scene.envelope().header().command_count
+        {
+            self.record_work(
+                Default::default(),
+                0,
+                output_budget_bytes,
+                true,
+                !recipe.image,
+            )?;
+            return Ok(NativePictureCapture {
+                texture: entry.texture.clone(),
+                metrics: Default::default(),
+                output_allocation_bytes: 0,
+                output_budget_bytes,
+                output_allocations: 0,
+                cache_hit: true,
+            });
         }
         let _visit = self.enter(recipe.scene.clone())?;
         let request = self.request(&recipe, prior.as_ref().map_or(0, |p| p.1), prior.is_some())?;
@@ -945,8 +944,8 @@ impl NativePictureRuntime {
             if e.recipe.scene.envelope().header().scene_id != id {
                 return true;
             }
-            !image
-                && !(identity::same(e.recipe.descriptor, candidate.recipe.descriptor)
+            !(image
+                || identity::same(e.recipe.descriptor, candidate.recipe.descriptor)
                     && identity::generation_independent(&e.recipe.scene, &candidate.recipe.scene))
         });
         let mut bytes = cache.iter().map(|e| e.cost()).sum::<u64>();

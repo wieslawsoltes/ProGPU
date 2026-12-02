@@ -208,14 +208,14 @@ impl MilChannel {
     /// Compile the selected target and commit guideline state after successful lowering.
     pub fn build_scene(&mut self, request: MilSceneBuildRequest) -> Result<MilSceneBuild> {
         request.validate()?;
-        if let Some(cache) = &self.build_cache {
-            if cache.request.request_serial == request.request_serial {
-                return if cache.request == request {
-                    Ok(cache.output.clone())
-                } else {
-                    Err(MilStatus::InvalidArgument)
-                };
-            }
+        if let Some(cache) = &self.build_cache
+            && cache.request.request_serial == request.request_serial
+        {
+            return if cache.request == request {
+                Ok(cache.output.clone())
+            } else {
+                Err(MilStatus::InvalidArgument)
+            };
         }
         let frame = super::guidelines::GuidelineFrame::new(
             self.guideline_runtime.candidate()?,

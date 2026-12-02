@@ -689,7 +689,7 @@ fn group_frame(view: MilCommandView<'_>, size_offset: usize) -> Result<&[u8]> {
     let header = view.kind.fixed_header_size();
     let size = view.word(size_offset)? as usize;
     let payload = view.packet.get(header..).ok_or(MilStatus::MalformedBatch)?;
-    admit(size % 4 == 0 && size / 4 <= MAX_PATH_RECORDS && size == payload.len())?;
+    admit(size.is_multiple_of(4) && size / 4 <= MAX_PATH_RECORDS && size == payload.len())?;
     Ok(payload)
 }
 

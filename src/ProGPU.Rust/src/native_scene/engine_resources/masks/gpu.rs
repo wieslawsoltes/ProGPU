@@ -626,7 +626,7 @@ fn preflight_resources(
         buffers(plan.indices.len() as u64 * 4)?;
         let stops = (plan.stops.len() as u64 * 32).max(32);
         buffers(stops)?;
-        if stops > u64::from(limits.max_storage_buffer_binding_size) {
+        if stops > limits.max_storage_buffer_binding_size {
             return Err(Error::Capacity);
         }
         Ok(())

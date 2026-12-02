@@ -43,26 +43,27 @@ pub(super) fn triangles(
         ];
         return (result, 1);
     }
+    // Retain the original nine fixed f32 cap coefficients in source order.
     let cosine = [
         0.0,
-        0.3826834324,
-        0.7071067812,
-        0.9238795325,
+        f32::from_bits(0x3ec3_ef15),
+        std::f32::consts::FRAC_1_SQRT_2,
+        f32::from_bits(0x3f6c_835e),
         1.0,
-        0.9238795325,
-        0.7071067812,
-        0.3826834324,
+        f32::from_bits(0x3f6c_835e),
+        std::f32::consts::FRAC_1_SQRT_2,
+        f32::from_bits(0x3ec3_ef15),
         0.0,
     ];
     let sine = [
         -1.0,
-        -0.9238795325,
-        -0.7071067812,
-        -0.3826834324,
+        -f32::from_bits(0x3f6c_835e),
+        -std::f32::consts::FRAC_1_SQRT_2,
+        -f32::from_bits(0x3ec3_ef15),
         0.0,
-        0.3826834324,
-        0.7071067812,
-        0.9238795325,
+        f32::from_bits(0x3ec3_ef15),
+        std::f32::consts::FRAC_1_SQRT_2,
+        f32::from_bits(0x3f6c_835e),
         1.0,
     ];
     let perpendicular = point(-outward.y, outward.x);
@@ -92,17 +93,20 @@ pub(super) fn edge_masks(cap: u32, count: usize, index: usize) -> [u32; 2] {
 pub(super) fn cpu(
     cap: u32,
     thickness: f32,
-    center: wire::Point,
-    direction: wire::Point,
+    [center, direction]: [wire::Point; 2],
     start: bool,
     transform: Option<wire::Affine2d>,
-    brush: f32,
-    aliased: bool,
+    paint: StrokePaint,
     output: &mut Output,
 ) -> Result<(), Error> {
     if cap == STROKE_CAP_ROUND {
         return round(
-            thickness, center, direction, start, transform, brush, aliased, output,
+            thickness,
+            [center, direction],
+            start,
+            transform,
+            paint,
+            output,
         );
     }
     let (triangles, count) = triangles(cap, thickness, center, direction, start);
@@ -110,9 +114,9 @@ pub(super) fn cpu(
         let triangle = triangle.map(|point| transform.map_or(point, |t| transform_point(t, point)));
         stroke_triangle(
             triangle,
-            brush,
+            paint.brush,
             edge_masks(cap, count, index),
-            aliased,
+            paint.aliased,
             output,
         )?;
     }
@@ -120,12 +124,10 @@ pub(super) fn cpu(
 }
 fn round(
     thickness: f32,
-    center: wire::Point,
-    direction: wire::Point,
+    [center, direction]: [wire::Point; 2],
     start: bool,
     transform: Option<wire::Affine2d>,
-    brush: f32,
-    aliased: bool,
+    StrokePaint { brush, aliased }: StrokePaint,
     output: &mut Output,
 ) -> Result<(), Error> {
     let Some(direction) = normalize(direction, wire::Point::default()) else {
@@ -168,12 +170,10 @@ fn round(
 }
 pub(super) fn device(
     cap: u32,
-    center: wire::Point,
-    direction: wire::Point,
+    [center, direction]: [wire::Point; 2],
     start: bool,
     encoded: f32,
-    brush: f32,
-    aliased: bool,
+    StrokePaint { brush, aliased }: StrokePaint,
     output: &mut Output,
 ) -> Result<(), Error> {
     if cap == STROKE_CAP_FLAT {
@@ -193,13 +193,8 @@ pub(super) fn device(
 }
 pub(super) fn primitive(
     p: &wire::GeometryPrimitive,
-    hairline: bool,
-    fixed: bool,
-    outline: bool,
-    maximum: f32,
-    encoded: f32,
-    brush: f32,
-    aliased: bool,
+    width: StrokeWidth,
+    paint: StrokePaint,
     selection: u32,
     output: &mut Output,
 ) -> Result<(), Error> {
@@ -237,39 +232,39 @@ pub(super) fn primitive(
         let Some(direction) = select_direction(if i == 0 { first } else { last }) else {
             continue;
         };
-        if hairline || fixed {
+        if width.device {
             device(
                 caps[i],
-                transform_point(p.transform, centers[i]),
-                transform_vector(p.transform, direction),
+                [
+                    transform_point(p.transform, centers[i]),
+                    transform_vector(p.transform, direction),
+                ],
                 i == 0,
-                encoded,
-                brush,
-                aliased,
+                width.encoded,
+                paint,
                 output,
             )?;
-        } else if outline {
+        } else if width.outline {
             cpu(
                 caps[i],
                 p.stroke_thickness,
-                centers[i],
-                direction,
+                [centers[i], direction],
                 i == 0,
                 Some(p.transform),
-                brush,
-                aliased,
+                paint,
                 output,
             )?;
         } else {
             cpu(
                 caps[i],
-                p.stroke_thickness * maximum,
-                transform_point(p.transform, centers[i]),
-                transform_vector(p.transform, direction),
+                p.stroke_thickness * width.maximum,
+                [
+                    transform_point(p.transform, centers[i]),
+                    transform_vector(p.transform, direction),
+                ],
                 i == 0,
                 None,
-                brush,
-                aliased,
+                paint,
                 output,
             )?;
         }

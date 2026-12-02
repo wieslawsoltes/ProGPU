@@ -148,7 +148,7 @@ pub(super) fn multiply(a: [f32; 16], b: [f32; 16], path: NativeThreeDLoweringPat
     for row in 0..4 {
         let mut value = f32x4::ZERO;
         for inner in 0..4 {
-            value = value + f32x4::splat(a[row * 4 + inner]) * rows[inner];
+            value += f32x4::splat(a[row * 4 + inner]) * rows[inner];
         }
         result[row * 4..row * 4 + 4].copy_from_slice(&value.to_array());
     }

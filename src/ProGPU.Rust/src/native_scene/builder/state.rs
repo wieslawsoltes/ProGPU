@@ -114,13 +114,12 @@ impl NativeSceneBuilder {
         {
             return Err(B::InvalidArgument);
         }
-        if let Some((ox, oy)) = offsets {
-            if ox.len() != x.len()
+        if let Some((ox, oy)) = offsets
+            && (ox.len() != x.len()
                 || oy.len() != y.len()
-                || !ox.iter().chain(oy).all(|v| v.is_finite() && v.abs() <= 1.0)
-            {
-                return Err(B::InvalidArgument);
-            }
+                || !ox.iter().chain(oy).all(|v| v.is_finite() && v.abs() <= 1.0))
+        {
+            return Err(B::InvalidArgument);
         }
         // The original static branch grows resource storage before copying;
         // explicit-offset publication reserves only after its candidate exists.

@@ -251,7 +251,7 @@ impl NativePathPage {
     }
 }
 pub(crate) fn counts(payload: &[u8], auxiliary: &[u8]) -> Result<(usize, usize, usize), Error> {
-    if payload.is_empty() || payload.len() % wire::PathFill::WIRE_SIZE != 0 {
+    if payload.is_empty() || !payload.len().is_multiple_of(wire::PathFill::WIRE_SIZE) {
         return Err(Error::InvalidInput);
     }
     let count = payload.len() / wire::PathFill::WIRE_SIZE;

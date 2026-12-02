@@ -160,7 +160,7 @@ fn read<T: WireRecord>(bytes: &[u8], index: usize) -> Result<T, Error> {
     T::read(bytes.get(start..).ok_or(Error::InvalidInput)?).ok_or(Error::InvalidInput)
 }
 fn records<T: WireRecord>(bytes: &[u8], empty: bool) -> Result<Vec<T>, Error> {
-    if (!empty && bytes.is_empty()) || bytes.len() % T::WIRE_SIZE != 0 {
+    if (!empty && bytes.is_empty()) || !bytes.len().is_multiple_of(T::WIRE_SIZE) {
         return Err(Error::InvalidInput);
     }
     let mut values = allocate(bytes.len() / T::WIRE_SIZE)?;
@@ -170,7 +170,7 @@ fn records<T: WireRecord>(bytes: &[u8], empty: bool) -> Result<Vec<T>, Error> {
     Ok(values)
 }
 fn count<T: WireRecord>(bytes: &[u8]) -> Result<usize, Error> {
-    if bytes.is_empty() || bytes.len() % T::WIRE_SIZE != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(T::WIRE_SIZE) {
         return Err(Error::InvalidInput);
     }
     Ok(bytes.len() / T::WIRE_SIZE)

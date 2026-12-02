@@ -74,12 +74,12 @@ pub(super) fn append(
         + ys * f32x4::splat(transform.m22)
         + f32x4::splat(transform.m32))
     .to_array();
-    for index in 0..if patch.is_some() { 6 } else { 4 } {
-        let corner = if patch.is_some() {
-            TRIANGLES[index]
-        } else {
-            index
-        };
+    let vertex_order: &[usize] = if patch.is_some() {
+        &TRIANGLES
+    } else {
+        &[0, 1, 2, 3]
+    };
+    for &corner in vertex_order {
         let [cx, cy] = CORNERS[corner];
         let mut position = [px[corner], py[corner]];
         if image.flags & SCENE_IMAGE_SNAP_TO_PIXELS != 0 {

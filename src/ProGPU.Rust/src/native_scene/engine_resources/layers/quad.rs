@@ -74,6 +74,10 @@ pub fn native_transformed_layer_quad(
     .map(|result| result.0)
 }
 /// Build the same original layer quad with an explicit execution preference.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The public quad API preserves separately supplied source and target frames, transform and execution preference"
+)]
 pub fn native_transformed_layer_quad_with_preference(
     source: NativeScissor,
     target: NativeScissor,

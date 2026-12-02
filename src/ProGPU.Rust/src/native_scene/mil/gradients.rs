@@ -31,7 +31,7 @@ impl Gradient<'_> {
         let header = view.kind.fixed_header_size();
         let common = if radial { 64 } else { 48 };
         let stop_bytes = view.word(common + 24)? as usize;
-        if stop_bytes % SOURCE_STOP_BYTES != 0
+        if !stop_bytes.is_multiple_of(SOURCE_STOP_BYTES)
             || view.packet.len().checked_sub(header) != Some(stop_bytes)
         {
             return Err(MilStatus::MalformedBatch);

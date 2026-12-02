@@ -294,9 +294,11 @@ impl Compiler<'_> {
                         area,
                         effective,
                         scope,
-                        &segments,
-                        &nodes,
-                        tree.fill_rule,
+                        tile_masks::FillCoverage {
+                            segments: &segments,
+                            nodes: &nodes,
+                            fill_rule: tree.fill_rule,
+                        },
                     )?;
                 } else {
                     let brush = self.material_brush(brush, area, effective)?;

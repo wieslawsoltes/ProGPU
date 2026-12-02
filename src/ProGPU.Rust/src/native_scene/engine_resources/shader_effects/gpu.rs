@@ -440,7 +440,7 @@ impl NativeShaderEffectEngine {
         } else {
             1
         };
-        if plan.actual_uniform_bytes() > u64::from(limits.max_uniform_buffer_binding_size)
+        if plan.actual_uniform_bytes() > limits.max_uniform_buffer_binding_size
             || plan.actual_uniform_bytes() > limits.max_buffer_size
             || limits.max_bind_groups < groups
             || limits.max_sampled_textures_per_shader_stage < groups

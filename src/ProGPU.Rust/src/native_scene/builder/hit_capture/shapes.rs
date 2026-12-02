@@ -1,5 +1,13 @@
 //! Precise native input primitives and original stroke union construction.
 use super::*;
+
+#[derive(Clone, Copy)]
+struct StrokePlacement {
+    transform: wire::Affine2d,
+    scale: f32,
+    affine: bool,
+}
+
 impl Capture<'_> {
     pub(super) fn rectangle(
         &mut self,
@@ -66,11 +74,9 @@ impl Capture<'_> {
     }
     fn line(
         &mut self,
-        a: wire::Point,
-        b: wire::Point,
+        [a, b]: [wire::Point; 2],
         width: f32,
-        start: u32,
-        end: u32,
+        [start, end]: [u32; 2],
         t: wire::Affine2d,
         state: &wire::State,
         index: u32,
@@ -151,12 +157,12 @@ impl Capture<'_> {
     fn stroke_join(
         &mut self,
         source: &wire::Stroke,
-        corner: wire::Point,
-        incoming: wire::Point,
-        outgoing: wire::Point,
-        t: wire::Affine2d,
-        scale: f32,
-        affine: bool,
+        [corner, incoming, outgoing]: [wire::Point; 3],
+        StrokePlacement {
+            transform: t,
+            scale,
+            affine,
+        }: StrokePlacement,
         state: &wire::State,
         index: u32,
     ) -> BuildResult<()> {
@@ -173,16 +179,18 @@ impl Capture<'_> {
             } else {
                 math::point(t, corner)
             },
-            if affine {
-                incoming
-            } else {
-                math::direction(t, incoming)
-            },
-            if affine {
-                outgoing
-            } else {
-                math::direction(t, outgoing)
-            },
+            [
+                if affine {
+                    incoming
+                } else {
+                    math::direction(t, incoming)
+                },
+                if affine {
+                    outgoing
+                } else {
+                    math::direction(t, outgoing)
+                },
+            ],
             source.flags & POLYLINE_FLAG_WPF_JOIN_SEMANTICS != 0,
             source.flags & POLYLINE_FLAG_CLIP_MITER_AT_LIMIT != 0,
         );
@@ -253,16 +261,18 @@ impl Capture<'_> {
                     },
                     s.p3.x,
                     if affine { s.p0 } else { math::point(t, s.p0) },
-                    if affine {
-                        s.p1
-                    } else {
-                        math::direction(t, s.p1)
-                    },
-                    if affine {
-                        s.p2
-                    } else {
-                        math::direction(t, s.p2)
-                    },
+                    [
+                        if affine {
+                            s.p1
+                        } else {
+                            math::direction(t, s.p1)
+                        },
+                        if affine {
+                            s.p2
+                        } else {
+                            math::direction(t, s.p2)
+                        },
+                    ],
                     s.flags & PRIMITIVE_FLAG_WPF_JOIN_SEMANTICS != 0,
                     s.flags & PRIMITIVE_FLAG_CLIP_MITER_AT_LIMIT != 0,
                 );
@@ -354,11 +364,12 @@ impl Capture<'_> {
                 continue;
             }
             self.line(
-                s.p0,
-                s.p1,
+                [s.p0, s.p1],
                 s.stroke_thickness,
-                (s.flags & PRIMITIVE_START_CAP_MASK) >> PRIMITIVE_START_CAP_SHIFT,
-                (s.flags & PRIMITIVE_END_CAP_MASK) >> PRIMITIVE_END_CAP_SHIFT,
+                [
+                    (s.flags & PRIMITIVE_START_CAP_MASK) >> PRIMITIVE_START_CAP_SHIFT,
+                    (s.flags & PRIMITIVE_END_CAP_MASK) >> PRIMITIVE_END_CAP_SHIFT,
+                ],
                 t,
                 state,
                 index,
@@ -390,6 +401,11 @@ impl Capture<'_> {
             let t = math::compose(s.transform, state.transform);
             let (scale, _) = values::stroke_scales(&t).ok_or(B::UnsupportedHitTest)?;
             let affine = math::affine(t);
+            let placement = StrokePlacement {
+                transform: t,
+                scale,
+                affine,
+            };
             if s.dash_interval_count != 0 {
                 let last: wire::Stroke = record(&resource.payload, count - 1)?;
                 let double_base =
@@ -412,11 +428,9 @@ impl Capture<'_> {
                 }
                 let result = dash::walk(&s, t, &points, &intervals, |event| match event {
                     dash::Event::Body(first, last) => self.line(
-                        first,
-                        last,
+                        [first, last],
                         s.stroke_thickness,
-                        STROKE_CAP_FLAT,
-                        STROKE_CAP_FLAT,
+                        [STROKE_CAP_FLAT; 2],
                         t,
                         state,
                         index,
@@ -449,9 +463,9 @@ impl Capture<'_> {
                         state,
                         index,
                     ),
-                    dash::Event::Join(corner, incoming, outgoing) => self.stroke_join(
-                        &s, corner, incoming, outgoing, t, scale, affine, state, index,
-                    ),
+                    dash::Event::Join(corner, incoming, outgoing) => {
+                        self.stroke_join(&s, [corner, incoming, outgoing], placement, state, index)
+                    }
                 });
                 self.dash_points = points;
                 self.dash_intervals = intervals;
@@ -471,19 +485,20 @@ impl Capture<'_> {
                     (s.point_offset + (edge + 1) % s.point_count) as usize,
                 )?;
                 self.line(
-                    first,
-                    corner,
+                    [first, corner],
                     s.stroke_thickness,
-                    if !closed && edge == 0 {
-                        s.start_cap
-                    } else {
-                        STROKE_CAP_FLAT
-                    },
-                    if !closed && edge + 1 == edges {
-                        s.end_cap
-                    } else {
-                        STROKE_CAP_FLAT
-                    },
+                    [
+                        if !closed && edge == 0 {
+                            s.start_cap
+                        } else {
+                            STROKE_CAP_FLAT
+                        },
+                        if !closed && edge + 1 == edges {
+                            s.end_cap
+                        } else {
+                            STROKE_CAP_FLAT
+                        },
+                    ],
                     t,
                     state,
                     index,
@@ -497,12 +512,12 @@ impl Capture<'_> {
                 )?;
                 self.stroke_join(
                     &s,
-                    corner,
-                    p2(corner.x - first.x, corner.y - first.y),
-                    p2(last.x - corner.x, last.y - corner.y),
-                    t,
-                    scale,
-                    affine,
+                    [
+                        corner,
+                        p2(corner.x - first.x, corner.y - first.y),
+                        p2(last.x - corner.x, last.y - corner.y),
+                    ],
+                    placement,
                     state,
                     index,
                 )?;

@@ -570,12 +570,12 @@ impl NativeImagePageEngine {
                 .as_ref()
                 .map_or_else(|| source.clone(), |b| b.output.clone());
             let mut render_effect = descriptor.effect;
-            if blur.is_some() {
-                if let Some(effect) = &mut render_effect {
-                    effect.effects1[2] = 0.0;
-                    effect.flags0[0] = 0.0;
-                    effect.flags = 0;
-                }
+            if blur.is_some()
+                && let Some(effect) = &mut render_effect
+            {
+                effect.effects1[2] = 0.0;
+                effect.flags0[0] = 0.0;
+                effect.flags = 0;
             }
             let address =
                 descriptor.image.flags & (SCENE_IMAGE_ADDRESS_U_MASK | SCENE_IMAGE_ADDRESS_V_MASK);

@@ -144,26 +144,26 @@ impl<T: Clone> NativeDirectDrawState<T> {
             resolved.group_opacity = self.group_opacity;
             resolved.group_revision = self.group_revision;
         }
-        if self.prefix >= NativeDirectStatePrefix::Mask {
-            if let Some(mask) = &self.group_mask {
-                resolved.group_mask = Some(mask.resolve(&is_target)?);
-            }
+        if self.prefix >= NativeDirectStatePrefix::Mask
+            && let Some(mask) = &self.group_mask
+        {
+            resolved.group_mask = Some(mask.resolve(&is_target)?);
         }
-        if self.prefix >= NativeDirectStatePrefix::Effect {
-            if let Some(effect) = self.group_effect {
-                let effect = resolve_direct_effect(effect, dpi_scale)?;
-                resolved.effect_chain_revision = effect.revision;
-                resolved.effects = Arc::from([effect]);
-            }
+        if self.prefix >= NativeDirectStatePrefix::Effect
+            && let Some(effect) = self.group_effect
+        {
+            let effect = resolve_direct_effect(effect, dpi_scale)?;
+            resolved.effect_chain_revision = effect.revision;
+            resolved.effects = Arc::from([effect]);
         }
-        if self.prefix >= NativeDirectStatePrefix::EffectChain {
-            if let Some(chain) = &self.group_effect_chain {
-                if !resolved.effects.is_empty() {
-                    return Err(Error::InvalidInput);
-                }
-                resolved.effects = chain.resolve(dpi_scale)?;
-                resolved.effect_chain_revision = chain.revision;
+        if self.prefix >= NativeDirectStatePrefix::EffectChain
+            && let Some(chain) = &self.group_effect_chain
+        {
+            if !resolved.effects.is_empty() {
+                return Err(Error::InvalidInput);
             }
+            resolved.effects = chain.resolve(dpi_scale)?;
+            resolved.effect_chain_revision = chain.revision;
         }
         if self.prefix >= NativeDirectStatePrefix::BlendMode {
             if self.group_blend_mode > BLEND_MODULATE {

@@ -135,10 +135,10 @@ impl ResourceGraph {
                     if left < 0 || top < 0 || right <= left || bottom <= top {
                         return Err(MilStatus::MalformedBatch);
                     }
-                    if let Body::Image(ImageSource::Bitmap { metadata, .. }) = &source.body {
-                        if right as u32 > metadata.size[0] || bottom as u32 > metadata.size[1] {
-                            return Err(MilStatus::MalformedBatch);
-                        }
+                    if let Body::Image(ImageSource::Bitmap { metadata, .. }) = &source.body
+                        && (right as u32 > metadata.size[0] || bottom as u32 > metadata.size[1])
+                    {
+                        return Err(MilStatus::MalformedBatch);
                     }
                 }
                 _ => return Err(MilStatus::MalformedBatch),

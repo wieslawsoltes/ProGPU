@@ -428,10 +428,11 @@ impl<'a> Walk<'a> {
         }
         if resource.kind == TYPE_VIEWPORT_3D_VISUAL {
             let viewport = graph.three_d.revision_viewport(handle);
-            if viewport.is_none_or(|(_, _, child)| child.is_none()) {
+            if viewport.is_none_or(|viewport| viewport.child.is_none()) {
                 self.scalar(graph.three_d.sideband_generation(handle).to_le_bytes());
             }
-            if let Some((bounds, camera, child)) = viewport {
+            if let Some(viewport) = viewport {
+                let (bounds, camera, child) = (viewport.viewport, viewport.camera, viewport.child);
                 for edge in bounds.unwrap_or_default() {
                     self.scalar(edge.to_le_bytes());
                 }

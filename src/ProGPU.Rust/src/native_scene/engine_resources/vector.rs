@@ -100,6 +100,20 @@ pub(crate) fn compile_mask_geometry(
     Ok((output.vertices, output.indices))
 }
 
+#[derive(Clone, Copy)]
+struct StrokePaint {
+    brush: f32,
+    aliased: bool,
+}
+
+#[derive(Clone, Copy)]
+struct StrokeWidth {
+    device: bool,
+    outline: bool,
+    maximum: f32,
+    encoded: f32,
+}
+
 #[derive(Default)]
 struct Output {
     vertices: Vec<VectorVertex>,

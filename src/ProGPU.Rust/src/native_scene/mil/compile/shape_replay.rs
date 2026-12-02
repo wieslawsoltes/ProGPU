@@ -121,7 +121,6 @@ impl Compiler<'_> {
                     scope,
                     rectangle,
                     bounds,
-                    area,
                 )?;
             }
         }
@@ -156,8 +155,8 @@ impl Compiler<'_> {
         scope: Scope,
         rectangle: wire::ImageRect,
         bounds: wire::ImageRect,
-        [x, y, width, height]: [f64; 4],
     ) -> Result<()> {
+        let [x, y, width, height] = shape.rectangle();
         // The coverage record owns placement. Analytic and retained-path
         // material coordinates begin in the original shape's local domain.
         let brush = self.material_brush(brush, [x, y, width, height], Affine::default())?;

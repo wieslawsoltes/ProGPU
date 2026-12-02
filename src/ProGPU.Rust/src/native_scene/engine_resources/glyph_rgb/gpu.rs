@@ -175,10 +175,10 @@ impl NativeRgbGlyphEngine {
         if page.mask_resource_index().is_some() != mask.is_some() {
             return Err(Error::UnsupportedExecution);
         }
-        if let Some(mask) = mask {
-            if !Arc::ptr_eq(page, mask.page()) || mask.mask.device() != &self.device {
-                return Err(Error::ResourceDomain);
-            }
+        if let Some(mask) = mask
+            && (!Arc::ptr_eq(page, mask.page()) || mask.mask.device() != &self.device)
+        {
+            return Err(Error::ResourceDomain);
         }
         let l = self.device.limits();
         let fragment = page.engine_flags & ENGINE_GLYPH_RASTER_SHADER_FALLBACK != 0;

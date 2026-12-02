@@ -26,6 +26,10 @@ struct Entry<'a> {
     intrinsic: Affine,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "The stroke inventory owns each Boolean outline inside its existing fallible allocation"
+)]
 enum Body<'a> {
     Path(&'a MilPathGeometry),
     BooleanOutline(MilPathGeometry),
@@ -209,8 +213,7 @@ impl Compiler<'_> {
             return self.paint_sampled_path_pen(
                 pen.brush,
                 bounds,
-                Affine::default(),
-                world,
+                (Affine::default(), world),
                 scope,
                 &outline,
                 style,

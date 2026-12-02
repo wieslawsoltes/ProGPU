@@ -127,12 +127,16 @@ fn spline_capacity(
     Ok((count, capacity))
 }
 
+pub(crate) struct CompiledDirectGeometry {
+    pub(crate) vertices: Vec<VectorVertex>,
+    pub(crate) indices: Vec<u32>,
+    pub(crate) colors: Vec<wire::Color>,
+}
+
 /// Full original direct capacity phase followed by ordered private emission.
 /// No admitted scene, target localization or semantic collapsed-transform early
 /// return is introduced by this shared writer bridge.
-pub(crate) fn compile(
-    g: &NativeDirectGeometry,
-) -> Result<(Vec<VectorVertex>, Vec<u32>, Vec<wire::Color>), Error> {
+pub(crate) fn compile(g: &NativeDirectGeometry) -> Result<CompiledDirectGeometry, Error> {
     for style in &*g.dash_styles {
         let values = selected(&g.doubles, style.interval_offset, style.interval_count)?;
         if values.is_empty()
@@ -229,5 +233,9 @@ pub(crate) fn compile(
             stroke::polyline(&d, &sampled[..=count], &g.doubles, brush, &mut out)?;
         }
     }
-    Ok((out.vertices, out.indices, colors))
+    Ok(CompiledDirectGeometry {
+        vertices: out.vertices,
+        indices: out.indices,
+        colors,
+    })
 }
