@@ -13,6 +13,10 @@ use std::sync::Arc;
 
 /// Twelve panels retain one live tree across resize/re-preparation. No source UI
 /// callback or geometry recording is performed while encoding a completed frame.
+#[expect(
+    clippy::arc_with_non_send_sync,
+    reason = "The visual compositor shares actual scene owners through its renderer-local public API"
+)]
 pub fn visual_scene() -> Result<Visual, Error> {
     let compositor = VisualCompositor::new();
     let root = compositor.create_container_visual();

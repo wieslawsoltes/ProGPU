@@ -131,9 +131,9 @@ impl NativeDirectGallery {
             (size[0] as f32 / dpi - 960.0 * scale) * 0.5,
             (size[1] as f32 / dpi - 640.0 * scale) * 0.5,
         ];
-        for index in 0..6 {
+        for (index, label) in NAMES.into_iter().enumerate() {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(NAMES[index]),
+                label: Some(label),
                 size: wgpu::Extent3d {
                     width: panel_size[0],
                     height: panel_size[1],
@@ -536,47 +536,47 @@ fn glyph_input(
             let mut x = 24.0;
             for ch in text.chars() {
                 let glyph = font.glyph_index(ch as u32)?;
-                if let Some(source) = font.glyph_outline(glyph)? {
-                    if let Some(b) = source.bounds().filter(|b| b[2] > b[0] && b[3] > b[1]) {
-                        let start = segments.len();
-                        for figure in source.figures() {
-                            let mut last = figure.start;
-                            for segment in &figure.segments {
-                                let p = segment.points.map(|p| point(p[0], p[1]));
-                                segments.push(wire::PathSegment {
-                                    p0: p[0],
-                                    p1: p[1],
-                                    p2: p[2],
-                                    p3: p[3],
-                                    kind: segment.kind,
-                                    ..Default::default()
-                                });
-                                last = segment.points[segment.kind as usize + 1];
-                            }
-                            if last != figure.start {
-                                segments.push(line(last, figure.start));
-                            }
-                        }
-                        if segments.len() != start {
-                            let index = outlines.len() as u32;
-                            outlines.push(wire::GlyphOutline {
-                                segment_offset: start as u64,
-                                segment_count: (segments.len() - start) as u64,
-                                min_x: b[0],
-                                min_y: b[1],
-                                max_x: b[2],
-                                max_y: b[3],
-                                raster_scale: scale * frame.dpi_scale,
-                                subpixel_x: 0.0,
+                if let Some(source) = font.glyph_outline(glyph)?
+                    && let Some(b) = source.bounds().filter(|b| b[2] > b[0] && b[3] > b[1])
+                {
+                    let start = segments.len();
+                    for figure in source.figures() {
+                        let mut last = figure.start;
+                        for segment in &figure.segments {
+                            let p = segment.points.map(|p| point(p[0], p[1]));
+                            segments.push(wire::PathSegment {
+                                p0: p[0],
+                                p1: p[1],
+                                p2: p[2],
+                                p3: p[3],
+                                kind: segment.kind,
+                                ..Default::default()
                             });
-                            glyphs.push(positioned(
-                                index,
-                                x,
-                                94.0 + row as f32 * 86.0,
-                                frame.dpi_scale,
-                                ACCENTS[4],
-                            ));
+                            last = segment.points[segment.kind as usize + 1];
                         }
+                        if last != figure.start {
+                            segments.push(line(last, figure.start));
+                        }
+                    }
+                    if segments.len() != start {
+                        let index = outlines.len() as u32;
+                        outlines.push(wire::GlyphOutline {
+                            segment_offset: start as u64,
+                            segment_count: (segments.len() - start) as u64,
+                            min_x: b[0],
+                            min_y: b[1],
+                            max_x: b[2],
+                            max_y: b[3],
+                            raster_scale: scale * frame.dpi_scale,
+                            subpixel_x: 0.0,
+                        });
+                        glyphs.push(positioned(
+                            index,
+                            x,
+                            94.0 + row as f32 * 86.0,
+                            frame.dpi_scale,
+                            ACCENTS[4],
+                        ));
                     }
                 }
                 x += font.advance_width(glyph, em)?;

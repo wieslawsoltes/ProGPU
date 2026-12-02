@@ -605,54 +605,54 @@ fn owned_text(b: &mut NativeSceneBuilder, font: &ManagedFont, dpi: f32) -> Resul
     let mut x = 24.0;
     for ch in "Native scene / owned font / GPU atlas".chars() {
         let glyph = font.glyph_index(ch as u32)?;
-        if let Some(source) = font.glyph_outline(glyph)? {
-            if let Some(bounds) = source.bounds().filter(|r| r[2] > r[0] && r[3] > r[1]) {
-                let start = segments.len();
-                for figure in source.figures() {
-                    let mut last = figure.start;
-                    for segment in &figure.segments {
-                        let p = segment.points.map(|p| point(p[0], p[1]));
-                        segments.push(wire::PathSegment {
-                            p0: p[0],
-                            p1: p[1],
-                            p2: p[2],
-                            p3: p[3],
-                            kind: segment.kind,
-                            ..Default::default()
-                        });
-                        last = segment.points[segment.kind as usize + 1];
-                    }
-                    if last != figure.start {
-                        segments.push(wire::PathSegment {
-                            p0: point(last[0], last[1]),
-                            p1: point(figure.start[0], figure.start[1]),
-                            kind: PATH_SEGMENT_LINE,
-                            ..Default::default()
-                        });
-                    }
-                }
-                if segments.len() > start {
-                    let outline_index = outlines.len() as u32;
-                    outlines.push(wire::GlyphOutline {
-                        segment_offset: start as u64,
-                        segment_count: (segments.len() - start) as u64,
-                        min_x: bounds[0],
-                        min_y: bounds[1],
-                        max_x: bounds[2],
-                        max_y: bounds[3],
-                        raster_scale: scale * dpi,
-                        subpixel_x: 0.0,
+        if let Some(source) = font.glyph_outline(glyph)?
+            && let Some(bounds) = source.bounds().filter(|r| r[2] > r[0] && r[3] > r[1])
+        {
+            let start = segments.len();
+            for figure in source.figures() {
+                let mut last = figure.start;
+                for segment in &figure.segments {
+                    let p = segment.points.map(|p| point(p[0], p[1]));
+                    segments.push(wire::PathSegment {
+                        p0: p[0],
+                        p1: p[1],
+                        p2: p[2],
+                        p3: p[3],
+                        kind: segment.kind,
+                        ..Default::default()
                     });
-                    glyphs.push(wire::PositionedGlyph {
-                        outline_index,
-                        position: point(x, 612.0),
-                        basis_x: point(1.0, 0.0),
-                        basis_y: point(0.0, 1.0),
-                        color: WHITE,
-                        atlas_to_logical_scale: 1.0 / dpi,
+                    last = segment.points[segment.kind as usize + 1];
+                }
+                if last != figure.start {
+                    segments.push(wire::PathSegment {
+                        p0: point(last[0], last[1]),
+                        p1: point(figure.start[0], figure.start[1]),
+                        kind: PATH_SEGMENT_LINE,
                         ..Default::default()
                     });
                 }
+            }
+            if segments.len() > start {
+                let outline_index = outlines.len() as u32;
+                outlines.push(wire::GlyphOutline {
+                    segment_offset: start as u64,
+                    segment_count: (segments.len() - start) as u64,
+                    min_x: bounds[0],
+                    min_y: bounds[1],
+                    max_x: bounds[2],
+                    max_y: bounds[3],
+                    raster_scale: scale * dpi,
+                    subpixel_x: 0.0,
+                });
+                glyphs.push(wire::PositionedGlyph {
+                    outline_index,
+                    position: point(x, 612.0),
+                    basis_x: point(1.0, 0.0),
+                    basis_y: point(0.0, 1.0),
+                    color: WHITE,
+                    atlas_to_logical_scale: 1.0 / dpi,
+                    ..Default::default()
+                });
             }
         }
         x += font.advance_width(glyph, em)?;
