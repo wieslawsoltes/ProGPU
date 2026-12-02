@@ -9,8 +9,13 @@ source files carry the following additional attributions.
 
 Apache PDFBox, Copyright 2014 The Apache Software Foundation
 Includes software developed at The Apache Software Foundation (https://www.apache.org/).
+The upstream CFF files attribute their PDFBox and FontBox lineage to
+www.pdfbox.org, Copyright (c) 2002-2007, and their PaDaF lineage to attributions
+for Atos Worldline SAS, Copyright (c) 2010.
 Apache-2.0 CFF and Type 2 source attributions, 2018, Villu Ruusmann and the Apache PDFBox authors
 Apache-2.0 Type 2 reader attribution, 2018-present, WinterDev
+Apache-2.0 OpenFontSharp reader and SFNT table attributions, 2014-2016,
+Samuel Carlsson and WinterDev, and 2016-present and 2017-present, WinterDev
 MIT CFF evaluator and instruction compacter attributions, 2018-present and 2020-present, WinterDev
 
 OpenFontSharp package license
