@@ -116,7 +116,21 @@ fn build_browser(source: &Path) -> Result<(), String> {
     ] {
         println!("cargo:rerun-if-changed={}", source.join(watched).display());
     }
-    let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join("progpu-native-browser-bridge");
+    println!("cargo:rerun-if-env-changed=EMCC_CFLAGS");
+    println!("cargo:rerun-if-env-changed=CFLAGS_wasm32_unknown_emscripten");
+    println!("cargo:rerun-if-env-changed=CXXFLAGS_wasm32_unknown_emscripten");
+    let target_features = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    let emcc_cflags = env::var("EMCC_CFLAGS").unwrap_or_default();
+    let cxx_flags = env::var("CXXFLAGS_wasm32_unknown_emscripten").unwrap_or_default();
+    let threads = target_features.split(',').any(|feature| feature == "atomics")
+        || emcc_cflags.split_whitespace().any(|flag| flag == "-pthread")
+        || cxx_flags.split_whitespace().any(|flag| flag == "-pthread");
+    let build_dir_name = if threads {
+        "progpu-native-browser-bridge-threads"
+    } else {
+        "progpu-native-browser-bridge"
+    };
+    let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join(build_dir_name);
     fs::create_dir_all(&build).map_err(|error| error.to_string())?;
     let mut configure = Command::new("emcmake");
     configure.env_remove("EMCC_CFLAGS");
@@ -132,6 +146,9 @@ fn build_browser(source: &Path) -> Result<(), String> {
             "-DPROGPU_NATIVE_MINIFY_SHADERS=ON",
         ])
         .arg(format!("-DPROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR={}", headers_dir.display()));
+    if threads {
+        configure.args(["-DCMAKE_C_FLAGS=-pthread", "-DCMAKE_CXX_FLAGS=-pthread"]);
+    }
     run(&mut configure)?;
     let mut compile = Command::new("cmake");
     compile.env_remove("EMCC_CFLAGS");
@@ -153,6 +170,9 @@ fn build_browser(source: &Path) -> Result<(), String> {
         .include(&bridge_include)
         .include("native")
         .flag("-fvisibility=hidden");
+    if threads {
+        abis.flag("-pthread");
+    }
     for name in [
         "progpu_native_scene_builder_c",
         "progpu_native_font_c",

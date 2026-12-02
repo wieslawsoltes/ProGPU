@@ -715,12 +715,16 @@ bool render_browser_frame(double, void*) {
     semantic_frame.generation = native_builder.generation();
     progpu_native_scene_frame_metrics builder_frame_metrics{};
     builder_frame_metrics.struct_size = sizeof(builder_frame_metrics);
+    // The builder scene draws seven distinct primitives: a solid rounded rectangle
+    // (solid-box fast path), a line geometry primitive (vector path), an undashed
+    // polyline stroke (stroke fast path), a boolean path fill (coverage), an image,
+    // a grayscale glyph run, and a color glyph run.
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
             &builder_frame_metrics) != PROGPU_NATIVE_STATUS_SUCCESS ||
         builder_frame_metrics.command_count != 11U ||
-        builder_frame_metrics.draw_call_count != 5U ||
+        builder_frame_metrics.draw_call_count != 7U ||
         builder_frame_metrics.submission_count != 1U ||
         builder_frame_metrics.brush_upload_bytes == 0U ||
         builder_frame_metrics.vertex_upload_bytes == 0U ||
