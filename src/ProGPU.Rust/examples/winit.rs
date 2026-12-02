@@ -393,7 +393,12 @@ impl WindowRenderer {
         } else if self.composite_gallery == CompositeGallery::Series {
             series_sample::series_scene(&mut self.renderer)?
         } else if self.composite_gallery == CompositeGallery::StaticDxf {
-            static_dxf_sample::static_dxf_scene(dpi, self.text_font.clone())?
+            pollster::block_on(static_dxf_sample::static_dxf_scene(
+                &self.device,
+                &self.queue,
+                dpi,
+                self.text_font.clone(),
+            ))?
         } else if self.composite_gallery == CompositeGallery::Archives {
             archive_sample::archive_scene(self.text_font.clone(), dpi)?
         } else if self.composite_gallery == CompositeGallery::BackdropBlends {

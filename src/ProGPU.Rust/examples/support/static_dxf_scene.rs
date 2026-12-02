@@ -7,6 +7,7 @@ use progpu::{
         ArchiveRecorder, StaticDxfBuffer, StaticDxfCompileOptions, StaticHatchViewport,
     },
     scene::{LayerBlend, Scene, StaticDxfDraw, StaticDxfRoute},
+    text::glyph::GlyphAtlas,
     vector::{
         Brush, BrushKind, Matrix4, PathGeometry, PenOptions, VertexColorBlend, VertexMesh,
         VertexMode,
@@ -17,7 +18,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn brush(color: [f32; 4]) -> Arc<ArchiveBrush> {
     Arc::new(ArchiveBrush::from(Brush::new(BrushKind::Solid(color))))
 }
-fn mixed_source(dpi: f32, font: Option<ManagedFont>) -> Result<StaticDxfBuffer> {
+async fn mixed_source(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    dpi: f32,
+    font: Option<ManagedFont>,
+) -> Result<StaticDxfBuffer> {
     let mut source = ArchiveRecorder::new();
     let cyan = brush([0.1, 0.76, 0.92, 0.9]);
     let coral = brush([0.98, 0.38, 0.24, 0.85]);
@@ -105,6 +111,7 @@ fn mixed_source(dpi: f32, font: Option<ManagedFont>) -> Result<StaticDxfBuffer> 
         is_pen_thickness_local: true,
         ..Default::default()
     })?;
+    let has_text = font.is_some();
     if let Some(font) = font {
         let indices = "Retained Rust"
             .chars()
@@ -123,19 +130,31 @@ fn mixed_source(dpi: f32, font: Option<ManagedFont>) -> Result<StaticDxfBuffer> 
             ..Default::default()
         })?;
     }
-    Ok(StaticDxfBuffer::compile(
-        Arc::new(source.finish()),
-        StaticDxfCompileOptions {
-            dpi_scale: dpi,
-            ..Default::default()
-        },
-    )?)
+    let source = Arc::new(source.finish());
+    let options = StaticDxfCompileOptions {
+        dpi_scale: dpi,
+        ..Default::default()
+    };
+    let result = if has_text {
+        let atlas = GlyphAtlas::new(device, queue, Default::default())
+            .await
+            .map_err(|error| format!("Static DXF glyph atlas creation failed ({error})"))?;
+        StaticDxfBuffer::compile_with_glyph_atlas(source, options, atlas).await
+    } else {
+        StaticDxfBuffer::compile(source, options)
+    };
+    Ok(result.map_err(|error| format!("Static DXF source compilation failed ({error})"))?)
 }
 
 /// Six independently prepared targets share one immutable static source. Panels
 /// cover extension/legacy routes, zoom/pan, fixed blends and actual outer clips.
-pub fn static_dxf_scene(dpi: f32, font: Option<ManagedFont>) -> Result<Scene> {
-    let buffer = mixed_source(dpi, font)?;
+pub async fn static_dxf_scene(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    dpi: f32,
+    font: Option<ManagedFont>,
+) -> Result<Scene> {
+    let buffer = mixed_source(device, queue, dpi, font).await?;
     let mut scene = Scene::default();
     for panel in 0..6 {
         let x = 16.0 + (panel % 3) as f32 * 310.0;

@@ -2765,8 +2765,14 @@ mod web {
                 )
             } else if self.static_dxf_scene {
                 (
-                    super::static_dxf_sample::static_dxf_scene(dpi, self.text_font.clone())
-                        .map_err(error)?,
+                    super::static_dxf_sample::static_dxf_scene(
+                        &self.device,
+                        &self.queue,
+                        dpi,
+                        self.text_font.clone(),
+                    )
+                    .await
+                    .map_err(error)?,
                     Default::default(),
                 )
             } else if self.archive_scene {
