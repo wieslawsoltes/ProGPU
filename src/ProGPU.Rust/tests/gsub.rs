@@ -171,7 +171,7 @@ fn original_bulk_and_at_filters_are_distinct() {
     );
 }
 #[test]
-fn nested_no_match_continues_at_the_original_storage_slot() {
+fn nested_deletion_preserves_the_matched_context() {
     let one = words(&[3, 1, 2, 16, 0, 1, 0, 1, 1, 1, 10]);
     let bytes = table(&[
         (
@@ -182,15 +182,43 @@ fn nested_no_match_continues_at_the_original_storage_slot() {
         (2, 0, vec![multiple(&[])]),
     ]);
     let mut storage = [glyph(10, 7), glyph(999, 8)];
+    let original = storage;
     let mut s = state(1);
     LayoutTable::parse(&bytes)
         .unwrap()
         .apply_gsub(0, None, &mut storage, GsubOptions::default(), &mut s)
         .unwrap();
     assert!(s.applied);
-    assert_eq!(s.glyph_count, 1);
-    assert_eq!(storage[0].glyph_id, 100);
-    assert_eq!(storage[1].glyph_id, 101);
+    assert_eq!(s.glyph_count, 0);
+    assert_eq!(storage, original);
+}
+#[test]
+fn matching_context_without_substitution_ends_the_lookup() {
+    let exception = words(&[3, 2, 0, 10, 10, 1, 1, 10]);
+    let bytes = table(&[(
+        7,
+        0,
+        vec![
+            extension(5, &exception),
+            extension(2, &multiple(&[100, 101])),
+        ],
+    )]);
+    let table = LayoutTable::parse(&bytes).unwrap();
+    let original = [glyph(10, 7), glyph(10, 7), glyph(999, 8)];
+    for position in [None, Some(0)] {
+        let mut storage = original;
+        let mut s = GsubState {
+            context_match_end: Some(0),
+            ..state(2)
+        };
+        table
+            .apply_gsub(0, position, &mut storage, GsubOptions::default(), &mut s)
+            .unwrap();
+        assert!(!s.applied);
+        assert_eq!(s.glyph_count, 2);
+        assert_eq!(s.context_match_end, Some(0));
+        assert_eq!(storage, original);
+    }
 }
 #[derive(Clone)]
 struct Case {
