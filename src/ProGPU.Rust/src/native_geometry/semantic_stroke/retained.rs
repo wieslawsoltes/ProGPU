@@ -46,6 +46,30 @@ impl NativeDirect2dGeometry {
         dpi: [f32; 2],
         aliased: bool,
     ) -> Result<NativeRetainedStroke, C> {
+        self.compile_retained_stroke_for_paint(width, stroke_style, world, dpi, aliased, false)
+    }
+
+    /// Bitmap paint realizes runs through the original analytic geometry mask.
+    pub fn compile_retained_stroke_mask(
+        &self,
+        width: f32,
+        stroke_style: Option<&NativeStrokeStyle>,
+        world: Affine2d,
+        dpi: [f32; 2],
+        aliased: bool,
+    ) -> Result<NativeRetainedStroke, C> {
+        self.compile_retained_stroke_for_paint(width, stroke_style, world, dpi, aliased, true)
+    }
+
+    fn compile_retained_stroke_for_paint(
+        &self,
+        width: f32,
+        stroke_style: Option<&NativeStrokeStyle>,
+        world: Affine2d,
+        dpi: [f32; 2],
+        aliased: bool,
+        geometry_mask: bool,
+    ) -> Result<NativeRetainedStroke, C> {
         if !width.is_finite() || width < 0.0 {
             return Err(E::InvalidArgument.into());
         }
@@ -86,6 +110,7 @@ impl NativeDirect2dGeometry {
             aliased,
             dash_intervals,
             dash_offset,
+            geometry_mask,
         };
         match plan.semantic(self) {
             Err(C::Geometry(E::Unsupported)) if !hairline => {
@@ -114,6 +139,7 @@ struct Plan {
     aliased: bool,
     dash_intervals: Vec<f64>,
     dash_offset: f64,
+    geometry_mask: bool,
 }
 
 impl Plan {
@@ -136,7 +162,7 @@ impl Plan {
         };
         let miter_extent = self.properties.miter_limit.max(1.0);
         let bounds = self.bounds(local, miter_extent)?;
-        if runs.can_batch_polylines(self.properties.line_join) {
+        if !self.geometry_mask && runs.can_batch_polylines(self.properties.line_join) {
             self.polylines(runs, bounds)
         } else {
             self.primitives(runs, bounds)

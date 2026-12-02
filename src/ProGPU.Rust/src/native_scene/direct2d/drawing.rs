@@ -58,9 +58,13 @@ impl Direct2dStrokeStyle {
     pub fn style(&self) -> &NativeStrokeStyle {
         &self.style
     }
+
+    pub fn factory(&self) -> &Direct2dFactory {
+        &self.factory
+    }
 }
 
-fn from_geometry_rect(rectangle: NativeGeometryRect) -> Direct2dRect {
+pub(super) fn from_geometry_rect(rectangle: NativeGeometryRect) -> Direct2dRect {
     Direct2dRect::new(
         rectangle.left,
         rectangle.top,
@@ -89,7 +93,7 @@ pub(super) fn geometry_error(error: NativeGeometryError) -> Direct2dError {
     }
 }
 
-fn capture_error(error: NativeGeometryCaptureError) -> Direct2dError {
+pub(super) fn capture_error(error: NativeGeometryCaptureError) -> Direct2dError {
     match error {
         NativeGeometryCaptureError::Capacity => D::Failure,
         NativeGeometryCaptureError::Geometry(error) => geometry_error(error),
@@ -429,7 +433,7 @@ impl Direct2dRenderTarget {
 }
 
 impl Recorder {
-    fn primitive_flags(&self) -> u32 {
+    pub(super) fn primitive_flags(&self) -> u32 {
         if self.state.description.antialias == Direct2dAntialiasMode::Aliased {
             PRIMITIVE_FLAG_EDGE_ALIASED
         } else {
@@ -558,10 +562,9 @@ impl Recorder {
             return Err(D::WrongFactory);
         }
         let state = self.state.description;
-        let Some(mut geometry) = capture_geometry(shape, state.transform)? else {
+        let Some(geometry) = capture_geometry(shape, state.transform)? else {
             return Ok(());
         };
-        let count = self.next_draw_count()?;
         let paint = brush
             .realize(factory, state.transform, false)?
             .append(&mut self.builder)?;
@@ -574,21 +577,36 @@ impl Recorder {
                 .builder
                 .add_brush_mask(mask.mask, &mask.paint.stops)
                 .map_err(builder_error)?;
-            let mut state = NativeSceneBuilder::identity_state();
-            state.flags = SCENE_STATE_MASK;
-            state.mask_resource_index = mask;
-            self.builder.add_state(state).map_err(builder_error)?
+            mask_state(&mut self.builder, mask)?
         } else {
             NO_INDEX
         };
-        let [a, b, c, d, _, _] = state.transform.0.map(f64::from);
-        let (transform, bounds) = if state.transform != Affine::IDENTITY && a * d - b * c != 0.0 {
-            geometry.project(state.transform)?;
+        self.append_filled_geometry(
+            geometry,
+            paint,
+            state_index,
+            state.transform,
+            state.antialias,
+        )
+    }
+
+    pub(super) fn append_filled_geometry(
+        &mut self,
+        mut geometry: CapturedGeometry,
+        paint: u32,
+        state_index: u32,
+        world: Affine,
+        antialias: Direct2dAntialiasMode,
+    ) -> Direct2dResult<()> {
+        let count = self.next_draw_count()?;
+        let [a, b, c, d, _, _] = world.0.map(f64::from);
+        let (transform, bounds) = if world != Affine::IDENTITY && a * d - b * c != 0.0 {
+            geometry.project(world)?;
             (Affine::IDENTITY, geometry.target_edges)
         } else {
-            (state.transform, geometry.local_edges)
+            (world, geometry.local_edges)
         };
-        let path = geometry.path_fill(transform, bounds, state.antialias);
+        let path = geometry.path_fill(transform, bounds, antialias);
         self.builder
             .draw_paths(
                 &[path],
@@ -695,4 +713,11 @@ fn repeated_brush(paint: u32, length: usize) -> Direct2dResult<Vec<u32>> {
         .map_err(|_| D::OutOfMemory)?;
     brushes.resize(length, paint);
     Ok(brushes)
+}
+
+pub(super) fn mask_state(builder: &mut NativeSceneBuilder, mask: u32) -> Direct2dResult<u32> {
+    let mut state = NativeSceneBuilder::identity_state();
+    state.flags = SCENE_STATE_MASK;
+    state.mask_resource_index = mask;
+    builder.add_state(state).map_err(builder_error)
 }

@@ -329,6 +329,27 @@ pub fn horizontal_phantom_deltas(
     coordinates: &[i16],
     items: u32,
 ) -> Result<[f32; 2], FontError> {
+    phantom_deltas(face, glyph, coordinates, items, false)
+}
+
+/// Original top/bottom phantom Y deltas after the selected source's strict
+/// vertical directory, instance and item-count preflight.
+pub(crate) fn vertical_phantom_deltas(
+    face: &SfntFace,
+    glyph: u16,
+    coordinates: &[i16],
+    items: u32,
+) -> Result<[f32; 2], FontError> {
+    phantom_deltas(face, glyph, coordinates, items, true)
+}
+
+fn phantom_deltas(
+    face: &SfntFace,
+    glyph: u16,
+    coordinates: &[i16],
+    items: u32,
+    vertical: bool,
+) -> Result<[f32; 2], FontError> {
     if items < 4 {
         return Ok([0.0; 2]);
     }
@@ -338,12 +359,14 @@ pub fn horizontal_phantom_deltas(
     check_coordinates(&font, coordinates)?;
     let prepared = Prepared::new(&font, glyph, items, None)?;
     let mut result = [0.0; 2];
+    let first = items - if vertical { 2 } else { 4 };
     prepared.visit(coordinates, |_, values, scalar| {
-        for (point, x, _) in values {
-            if point == items - 4 {
-                result[0] += f32::from(x) * scalar;
-            } else if point == items - 3 {
-                result[1] += f32::from(x) * scalar;
+        for (point, x, y) in values {
+            let delta = if vertical { y } else { x };
+            if point == first {
+                result[0] += f32::from(delta) * scalar;
+            } else if point == first + 1 {
+                result[1] += f32::from(delta) * scalar;
             }
         }
         Ok(())

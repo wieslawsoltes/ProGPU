@@ -56,7 +56,23 @@ impl Font {
         glyph: u32,
         transform: Option<OutlineTransform>,
     ) -> Result<Outline, FontError> {
+        Ok(Outline {
+            source: self.clone(),
+            glyph,
+            segments: self.decode_segments(glyph, transform, usize::MAX)?,
+        })
+    }
+
+    pub(crate) fn decode_segments(
+        &self,
+        glyph: u32,
+        transform: Option<OutlineTransform>,
+        capacity: usize,
+    ) -> Result<Vec<Segment>, FontError> {
         let count = self.evaluate(glyph, transform, None)?;
+        if count as usize > capacity {
+            return Err(FontError::Capacity);
+        }
         let mut segments = Vec::new();
         segments
             .try_reserve_exact(count as usize)
@@ -65,11 +81,7 @@ impl Font {
         if written != count {
             return Err(FontError::InvalidGlyph);
         }
-        Ok(Outline {
-            source: self.clone(),
-            glyph,
-            segments,
-        })
+        Ok(segments)
     }
     fn evaluate(
         &self,
@@ -142,25 +154,38 @@ impl Font2 {
     }
     /// Execute and publish an owned unhinted CFF2 outline after complete preflight.
     pub fn outline(&self, glyph: u32, coordinates: &[i16]) -> Result<Outline2, FontError> {
-        let count = self.evaluate(glyph, coordinates, None)?;
-        let mut segments = Vec::new();
-        segments
-            .try_reserve_exact(count as usize)
-            .map_err(|_| FontError::Capacity)?;
+        let segments = self.decode_segments(glyph, coordinates, usize::MAX)?;
         let mut owned_coordinates = Vec::new();
         owned_coordinates
             .try_reserve_exact(coordinates.len())
             .map_err(|_| FontError::Capacity)?;
         owned_coordinates.extend_from_slice(coordinates);
-        if self.evaluate(glyph, &owned_coordinates, Some((&mut segments, count)))? != count {
-            return Err(FontError::InvalidGlyph);
-        }
         Ok(Outline2 {
             source: self.clone(),
             glyph,
             coordinates: owned_coordinates,
             segments,
         })
+    }
+
+    pub(crate) fn decode_segments(
+        &self,
+        glyph: u32,
+        coordinates: &[i16],
+        capacity: usize,
+    ) -> Result<Vec<Segment>, FontError> {
+        let count = self.evaluate(glyph, coordinates, None)?;
+        if count as usize > capacity {
+            return Err(FontError::Capacity);
+        }
+        let mut segments = Vec::new();
+        segments
+            .try_reserve_exact(count as usize)
+            .map_err(|_| FontError::Capacity)?;
+        if self.evaluate(glyph, coordinates, Some((&mut segments, count)))? != count {
+            return Err(FontError::InvalidGlyph);
+        }
+        Ok(segments)
     }
     fn evaluate(
         &self,

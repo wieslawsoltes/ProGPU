@@ -118,19 +118,9 @@ impl Direct2dRenderTarget {
                 return Err(D::WrongFactory);
             }
             let triangles = mesh.triangles(self)?;
-            let Some(first) = triangles.first() else {
+            let Some(local) = mesh_bounds(&triangles)? else {
                 return Ok(());
             };
-            let mut local = Direct2dRect::new(first[0].x, first[0].y, first[0].x, first[0].y);
-            for &point in triangles.iter().flatten() {
-                local.left = local.left.min(point.x);
-                local.right = local.right.max(point.x);
-                local.top = local.top.min(point.y);
-                local.bottom = local.bottom.max(point.y);
-            }
-            if layers::empty(local.bounds()?) {
-                return Ok(());
-            }
             let count = recorder.next_draw_count()?;
             let transform = wire_transform(state.transform);
             let mut segments = Vec::new();
@@ -188,4 +178,76 @@ impl Direct2dRenderTarget {
             Ok(())
         })
     }
+
+    pub fn fill_mesh_with_bitmap_brush(
+        &self,
+        mesh: &Direct2dMesh,
+        brush: &Direct2dBitmapBrush,
+    ) -> Direct2dResult<()> {
+        self.draw_from_source(
+            || {
+                if self.drawing_state()?.antialias != Direct2dAntialiasMode::Aliased {
+                    return Err(D::WrongState);
+                }
+                let triangles = mesh.triangles(self)?;
+                let Some(local) = mesh_bounds(&triangles)? else {
+                    return Ok(None);
+                };
+                Ok(Some((triangles, local, brush.capture(self)?)))
+            },
+            |recorder, capture| {
+                let state = recorder.state.description;
+                if state.antialias != Direct2dAntialiasMode::Aliased {
+                    return Err(D::WrongState);
+                }
+                let Some((triangles, local, paint)) = capture else {
+                    return Ok(());
+                };
+                let mut segments = Vec::new();
+                let count = triangles.len().checked_mul(3).ok_or(D::OutOfMemory)?;
+                segments
+                    .try_reserve_exact(count)
+                    .map_err(|_| D::OutOfMemory)?;
+                for [a, b, c] in triangles.iter().copied() {
+                    segments.extend([(a, b), (b, c), (c, a)].map(|(p0, p1)| wire::PathSegment {
+                        p0,
+                        p1,
+                        kind: PATH_SEGMENT_LINE,
+                        ..Default::default()
+                    }));
+                }
+                let path = wire::ClipPath {
+                    segment_count: segments.len() as u64,
+                    min_x: local.left,
+                    min_y: local.top,
+                    max_x: local.right,
+                    max_y: local.bottom,
+                    transform: wire_transform(state.transform),
+                    fill_rule: FILL_RULE_NON_ZERO,
+                    sample_grid: 1,
+                    operation: CLIP_INTERSECT,
+                    ..Default::default()
+                };
+                let mask = recorder
+                    .builder
+                    .add_vector_clip_mask(&[path], &segments, &[], 1.0, false)
+                    .map_err(builder_error)?;
+                recorder.append_bitmap_brush_draw(&paint, local, mask)
+            },
+        )
+    }
+}
+
+fn mesh_bounds(triangles: &[Direct2dTriangle]) -> Direct2dResult<Option<Direct2dRect>> {
+    let Some(first) = triangles.first() else {
+        return Ok(None);
+    };
+    let mut bounds = Direct2dRect::new(first[0].x, first[0].y, first[0].x, first[0].y);
+    for &point in triangles.iter().flatten() {
+        bounds.left = bounds.left.min(point.x);
+        bounds.top = bounds.top.min(point.y);
+        bounds.right = bounds.right.max(point.x);
+        bounds.bottom = bounds.bottom.max(point.y);
+    }
+    Ok((!layers::empty(bounds.bounds()?)).then_some(bounds))
 }

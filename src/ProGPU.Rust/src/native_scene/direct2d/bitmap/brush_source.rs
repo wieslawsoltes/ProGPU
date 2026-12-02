@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_geometry::NativeDirect2dGeometry;
+use crate::native_scene::NativeSceneCompositeMask;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dBitmapBrushProperties {
@@ -20,6 +21,12 @@ pub struct Direct2dBitmapBrush {
     state: Arc<Mutex<BitmapBrushState>>,
 }
 
+pub(in crate::native_scene::direct2d) struct BitmapPaint {
+    image: Direct2dBitmapBrushProperties,
+    brush: Direct2dBrushProperties,
+    snapshot: Snapshot,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Direct2dBitmapBrushShape<'a> {
     Rectangle(Direct2dRect),
@@ -32,6 +39,17 @@ pub enum Direct2dBitmapBrushShape<'a> {
         radii: [f32; 2],
     },
     Geometry(&'a Direct2dGeometry),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Direct2dOpacityBrush<'a> {
+    Material(&'a Direct2dBrush),
+    Bitmap(&'a Direct2dBitmapBrush),
+}
+
+enum OpacityPaint<'a> {
+    Material(&'a Direct2dBrush),
+    Bitmap(Box<BitmapPaint>),
 }
 
 impl Direct2dBitmapBrush {
@@ -59,6 +77,25 @@ impl Direct2dBitmapBrush {
         state.image = image;
         state.brush = brush;
         Ok(())
+    }
+
+    pub(in crate::native_scene::direct2d) fn capture(
+        &self,
+        target: &Direct2dRenderTarget,
+    ) -> Direct2dResult<BitmapPaint> {
+        if !self.factory.same(&target.factory) {
+            return Err(D::WrongFactory);
+        }
+        let state = locked(&self.state)?.clone();
+        let bitmap = state.bitmap.ok_or(D::InvalidArgument)?;
+        if bitmap.storage.is_target(target) {
+            return Err(D::WrongState);
+        }
+        Ok(BitmapPaint {
+            image: state.image,
+            brush: state.brush,
+            snapshot: bitmap.snapshot()?,
+        })
     }
 }
 
@@ -92,30 +129,135 @@ impl Direct2dRenderTarget {
         brush: &Direct2dBitmapBrush,
         shape: Direct2dBitmapBrushShape<'_>,
     ) -> Direct2dResult<()> {
-        let generation = {
-            let mut recorder = locked(&self.recorder)?;
-            recorder.can_draw()?;
-            if !brush.factory.same(&self.factory) {
-                return recorder.latch(D::WrongFactory);
-            }
-            recorder.builder.generation()
-        };
-        // Resolve external bitmap storage before reacquiring the receiving
-        // recorder. Two targets may safely select each other's old generations.
-        let state = locked(&brush.state)?.clone();
-        let snapshot = match &state.bitmap {
-            Some(bitmap) if bitmap.storage.is_target(self) => Err(D::WrongState),
-            Some(bitmap) => bitmap.snapshot(),
-            None => Err(D::InvalidArgument),
-        };
-        let mut recorder = locked(&self.recorder)?;
-        if recorder.builder.generation() != generation {
-            return Err(D::WrongState);
-        }
-        recorder.can_draw()?;
-        let result = snapshot
-            .and_then(|snapshot| recorder.bitmap_brush_draw(&self.factory, state, snapshot, shape));
-        result.or_else(|error| recorder.latch(error))
+        self.draw_from_source(
+            || brush.capture(self),
+            |recorder, paint| recorder.bitmap_brush_draw(&self.factory, &paint, shape),
+        )
+    }
+
+    pub fn fill_geometry_with_bitmap_opacity(
+        &self,
+        geometry: &Direct2dGeometry,
+        brush: &Direct2dBrush,
+        opacity: &Direct2dBitmapBrush,
+    ) -> Direct2dResult<()> {
+        self.draw_from_source(
+            || opacity.capture(self),
+            |recorder, opacity| {
+                if !geometry.factory().same(&self.factory) || !brush.factory().same(&self.factory) {
+                    return Err(D::WrongFactory);
+                }
+                let state = recorder.state.description;
+                let Some(geometry) =
+                    drawing::capture_geometry(geometry.geometry(), state.transform)?
+                else {
+                    return Ok(());
+                };
+                let paint = brush
+                    .realize(&self.factory, state.transform, false)?
+                    .append(&mut recorder.builder)?;
+                let Some(mask) = opacity.add_opacity_mask(
+                    &mut recorder.builder,
+                    geometry.local_edges,
+                    state.transform,
+                    &[],
+                    &[],
+                )?
+                else {
+                    return Ok(());
+                };
+                let state_index = drawing::mask_state(&mut recorder.builder, mask)?;
+                recorder.append_filled_geometry(
+                    geometry,
+                    paint,
+                    state_index,
+                    state.transform,
+                    state.antialias,
+                )
+            },
+        )
+    }
+
+    pub fn fill_geometry_with_bitmap_brush(
+        &self,
+        geometry: &Direct2dGeometry,
+        brush: &Direct2dBitmapBrush,
+        opacity: Option<Direct2dOpacityBrush<'_>>,
+    ) -> Direct2dResult<()> {
+        self.draw_from_source(
+            || {
+                if !geometry.factory().same(&self.factory) {
+                    return Err(D::WrongFactory);
+                }
+                let brush = brush.capture(self)?;
+                let opacity = match opacity {
+                    Some(Direct2dOpacityBrush::Material(brush)) => {
+                        Some(OpacityPaint::Material(brush))
+                    }
+                    Some(Direct2dOpacityBrush::Bitmap(bitmap)) => {
+                        Some(OpacityPaint::Bitmap(Box::new(bitmap.capture(self)?)))
+                    }
+                    None => None,
+                };
+                Ok((brush, opacity))
+            },
+            |recorder, (paint, opacity)| {
+                let state = recorder.state.description;
+                let Some(geometry) =
+                    drawing::capture_geometry(geometry.geometry(), state.transform)?
+                else {
+                    return Ok(());
+                };
+                let path = geometry.clip_path(state.transform, state.antialias);
+                let mask = match opacity {
+                    Some(OpacityPaint::Bitmap(bitmap)) => bitmap.add_opacity_mask(
+                        &mut recorder.builder,
+                        geometry.local_edges,
+                        state.transform,
+                        &[path],
+                        &geometry.segments,
+                    )?,
+                    Some(OpacityPaint::Material(brush)) => {
+                        let native = brush.opacity_mask(
+                            &self.factory,
+                            geometry.local_edges,
+                            state.transform,
+                        )?;
+                        if let Some(native) = native {
+                            Some(
+                                recorder
+                                    .builder
+                                    .add_composite_mask(NativeSceneCompositeMask {
+                                        brush_masks: std::slice::from_ref(&native.mask),
+                                        geometry_masks: &[],
+                                        geometry_primitives: &[],
+                                        picture_masks: &[],
+                                        picture_streams: &[],
+                                        paths: std::slice::from_ref(&path),
+                                        segments: &geometry.segments,
+                                        boolean_nodes: &[],
+                                        gradient_stops: &native.paint.stops,
+                                        opacity: 1.0,
+                                    })
+                                    .map_err(builder_error)?,
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                    None => Some(
+                        recorder
+                            .builder
+                            .add_vector_clip_mask(&[path], &geometry.segments, &[], 1.0, false)
+                            .map_err(builder_error)?,
+                    ),
+                };
+                if let Some(mask) = mask {
+                    recorder.append_bitmap_brush_draw(&paint, geometry.local_edges, mask)?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 
@@ -123,8 +265,7 @@ impl Recorder {
     fn bitmap_brush_draw(
         &mut self,
         factory: &Direct2dFactory,
-        brush: BitmapBrushState,
-        snapshot: Snapshot,
+        paint: &BitmapPaint,
         shape: Direct2dBitmapBrushShape<'_>,
     ) -> Direct2dResult<()> {
         let mode = self.state.description.antialias;
@@ -211,11 +352,82 @@ impl Recorder {
         let Some((local, mask)) = mask else {
             return Ok(());
         };
+        self.append_bitmap_brush_draw(paint, local, mask)
+    }
+
+    pub(in crate::native_scene::direct2d) fn append_bitmap_brush_draw(
+        &mut self,
+        paint: &BitmapPaint,
+        local: Direct2dRect,
+        mask: u32,
+    ) -> Direct2dResult<()> {
         let count = self.next_draw_count()?;
-        let resource = self.bitmap_resource(&snapshot)?;
-        let inverse = layers::inverse_transform(brush.brush.transform).ok_or(D::InvalidArgument)?;
+        let world = self.state.description.transform;
+        let resource = self.bitmap_resource(&paint.snapshot)?;
+        paint.append(&mut self.builder, resource, local, world, mask)?;
+        self.draw_count = count;
+        Ok(())
+    }
+}
+
+impl BitmapPaint {
+    pub(in crate::native_scene::direct2d) fn add_opacity_mask(
+        &self,
+        builder: &mut NativeSceneBuilder,
+        local: Direct2dRect,
+        world: Affine,
+        paths: &[wire::ClipPath],
+        segments: &[wire::PathSegment],
+    ) -> Direct2dResult<Option<u32>> {
+        if layers::empty(local.bounds()?) {
+            return Ok(None);
+        }
+        let mut nested = NativeSceneBuilder::new(builder.scene_id(), builder.generation())
+            .map_err(builder_error)?;
+        let resource = self.snapshot.append(&mut nested)?;
+        self.append(&mut nested, resource, local, world, NO_INDEX)?;
+        let (bytes, _) = nested.build().map_err(builder_error)?;
+        let mask = wire::LayerPictureMask {
+            struct_size: wire::LayerPictureMask::WIRE_SIZE as u32,
+            kind: SCENE_LAYER_MASK_PICTURE,
+            stream_size: bytes.len() as u32,
+            bounds: local.transformed(world)?,
+            transform: NativeSceneBuilder::identity_transform(),
+            opacity: 1.0,
+            ..Default::default()
+        };
+        let result = if paths.is_empty() {
+            builder.add_picture_mask(mask, &bytes)
+        } else {
+            builder.add_composite_mask(NativeSceneCompositeMask {
+                brush_masks: &[],
+                geometry_masks: &[],
+                geometry_primitives: &[],
+                picture_masks: std::slice::from_ref(&mask),
+                picture_streams: &bytes,
+                paths,
+                segments,
+                boolean_nodes: &[],
+                gradient_stops: &[],
+                opacity: 1.0,
+            })
+        }
+        .map_err(builder_error)?;
+        Ok(Some(result))
+    }
+
+    fn append(
+        &self,
+        builder: &mut NativeSceneBuilder,
+        resource: u32,
+        local: Direct2dRect,
+        world: Affine,
+        mask: u32,
+    ) -> Direct2dResult<()> {
+        let snapshot = &self.snapshot;
+        let inverse = layers::inverse_transform(self.brush.transform).ok_or(D::InvalidArgument)?;
         let image_bounds = brush_bounds(local, inverse)?;
-        let transform = layers::compose_transform(brush.brush.transform, transform);
+        let transform = layers::compose_transform(self.brush.transform, world);
         if !finite_transform(transform) {
             return Err(D::InvalidArgument);
         }
@@ -236,18 +448,22 @@ impl Recorder {
             snapshot.picture(),
         );
         image.flags |= SCENE_IMAGE_EXTENDED_SOURCE_RECT
-            | address(brush.image.extend[0]) << SCENE_IMAGE_ADDRESS_U_SHIFT
-            | address(brush.image.extend[1]) << SCENE_IMAGE_ADDRESS_V_SHIFT;
+            | address(self.image.extend[0]) << SCENE_IMAGE_ADDRESS_U_SHIFT
+            | address(self.image.extend[1]) << SCENE_IMAGE_ADDRESS_V_SHIFT;
         image.transform = wire_transform(transform);
-        image.sampling = brush.image.interpolation.sampling();
-        image.opacity = brush.brush.opacity;
-        let bounds = local.transformed(self.state.description.transform)?;
+        image.sampling = self.image.interpolation.sampling();
+        image.opacity = self.brush.opacity;
+        let bounds = local.transformed(world)?;
         let mut state = NativeSceneBuilder::identity_state();
-        state.flags = SCENE_STATE_MASK;
+        state.flags = if mask == NO_INDEX {
+            0
+        } else {
+            SCENE_STATE_MASK
+        };
         state.mask_resource_index = mask;
-        let state = self.builder.add_state(state).map_err(builder_error)?;
+        let state = builder.add_state(state).map_err(builder_error)?;
         let matrix = alpha_matrix(properties.format, snapshot.picture());
-        self.builder
+        builder
             .draw_image(
                 resource,
                 image,
@@ -258,11 +474,11 @@ impl Recorder {
                     ..Default::default()
                 },
             )
-            .map_err(builder_error)?;
-        self.draw_count = count;
-        Ok(())
+            .map_err(builder_error)
     }
+}
 
+impl Recorder {
     fn bitmap_geometry_mask(
         &mut self,
         shape: &NativeDirect2dGeometry,
@@ -303,7 +519,7 @@ impl Recorder {
     }
 }
 
-fn white_brush() -> wire::Brush {
+pub(super) fn white_brush() -> wire::Brush {
     let mut brush = wire::Brush {
         kind: SCENE_BRUSH_SOLID,
         opacity: 1.0,

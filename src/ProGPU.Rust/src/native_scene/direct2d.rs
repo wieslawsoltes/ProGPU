@@ -8,15 +8,18 @@ use wire::constants::*;
 mod bitmap;
 mod brush;
 mod drawing;
+mod glyph_target;
 mod layers;
 mod mesh;
 mod state;
+mod text;
 pub use bitmap::*;
 pub use brush::*;
 pub use drawing::{Direct2dGeometry, Direct2dStrokeStyle};
 pub use layers::*;
 pub use mesh::*;
 pub use state::*;
+pub use text::*;
 
 pub type Direct2dResult<T> = Result<T, Direct2dError>;
 
@@ -131,6 +134,10 @@ impl Direct2dRect {
     }
 
     fn transformed(self, transform: Affine) -> Direct2dResult<wire::ImageRect> {
+        self.transformed_edges(transform)?.bounds()
+    }
+
+    fn transformed_edges(self, transform: Affine) -> Direct2dResult<Self> {
         if !self.valid() || !finite_transform(transform) {
             return Err(D::InvalidArgument);
         }
@@ -161,7 +168,7 @@ impl Direct2dRect {
             right = right.max(x);
             bottom = bottom.max(y);
         }
-        Self::new(left, top, right, bottom).bounds()
+        Ok(Self::new(left, top, right, bottom))
     }
 }
 
@@ -320,6 +327,7 @@ impl Direct2dFactory {
 #[derive(Clone, Debug)]
 pub struct Direct2dRenderTarget {
     factory: Direct2dFactory,
+    identity: Arc<()>,
     recorder: Arc<Mutex<Recorder>>,
 }
 
@@ -347,6 +355,9 @@ struct Recorder {
     scopes: Vec<layers::Scope>,
     bitmap_resources: Vec<bitmap::ResourceEntry>,
     exported: Option<Direct2dScene>,
+    glyph_capture: Option<u64>,
+    glyph_serial: u64,
+    glyph_prepared: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -439,6 +450,7 @@ impl Direct2dRenderTarget {
             .map_err(|_| D::InvalidArgument)?;
         Ok(Self {
             factory,
+            identity: Arc::new(()),
             recorder: Arc::new(Mutex::new(Recorder {
                 builder,
                 state: state::State::default(),
@@ -455,6 +467,9 @@ impl Direct2dRenderTarget {
                 scopes: Vec::new(),
                 bitmap_resources: Vec::new(),
                 exported: None,
+                glyph_capture: None,
+                glyph_serial: 0,
+                glyph_prepared: false,
             })),
         })
     }
@@ -527,6 +542,7 @@ impl Direct2dRenderTarget {
 
     pub fn set_dpi(&self, mut dpi: [f32; 2]) -> Direct2dResult<()> {
         let mut recorder = locked(&self.recorder)?;
+        recorder.reject_glyph_mutation()?;
         if dpi == [0.0; 2] {
             dpi = [96.0; 2];
         }
@@ -581,6 +597,9 @@ impl Direct2dRenderTarget {
 
     pub fn end_draw(&self) -> Direct2dResult<Direct2dDrawReport> {
         let mut recorder = locked(&self.recorder)?;
+        if recorder.reject_glyph_mutation().is_err() {
+            return Ok(recorder.report(None));
+        }
         if recorder.phase != Phase::Drawing {
             return Ok(recorder.report(Some(D::WrongState)));
         }
@@ -606,6 +625,27 @@ impl Direct2dRenderTarget {
         recorder.can_draw()?;
         operation(&mut recorder).or_else(|error| recorder.latch(error))
     }
+
+    fn draw_from_source<T>(
+        &self,
+        capture: impl FnOnce() -> Direct2dResult<T>,
+        operation: impl FnOnce(&mut Recorder, T) -> Direct2dResult<()>,
+    ) -> Direct2dResult<()> {
+        let generation = {
+            let mut recorder = locked(&self.recorder)?;
+            recorder.can_draw()?;
+            recorder.builder.generation()
+        };
+        let capture = capture();
+        let mut recorder = locked(&self.recorder)?;
+        if recorder.builder.generation() != generation {
+            return Err(D::WrongState);
+        }
+        recorder.can_draw()?;
+        capture
+            .and_then(|source| operation(&mut recorder, source))
+            .or_else(|error| recorder.latch(error))
+    }
 }
 
 impl Recorder {
@@ -619,6 +659,7 @@ impl Recorder {
     }
 
     fn can_draw(&mut self) -> Direct2dResult<()> {
+        self.reject_glyph_mutation()?;
         if self.phase != Phase::Drawing {
             return self.latch(D::WrongState);
         }
@@ -633,6 +674,7 @@ impl Recorder {
     }
 
     fn begin(&mut self) -> Direct2dResult<()> {
+        self.reject_glyph_mutation()?;
         if self.phase == Phase::Drawing {
             return self.latch(D::WrongState);
         }
@@ -674,6 +716,13 @@ impl Recorder {
         self.exported = None;
         self.failure = None;
         self.phase = Phase::Drawing;
+        Ok(())
+    }
+
+    fn reject_glyph_mutation(&mut self) -> Direct2dResult<()> {
+        if self.glyph_capture.is_some() {
+            return self.latch(D::WrongState);
+        }
         Ok(())
     }
 

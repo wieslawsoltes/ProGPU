@@ -3,7 +3,12 @@ use crate::native_scene::NativeSceneImageOptions;
 use layers::Scope;
 use std::sync::Weak;
 mod brush_source;
+mod lock_storage;
+mod stroke;
+pub(super) use brush_source::BitmapPaint;
 pub use brush_source::*;
+pub use lock_storage::Direct2dBitmapLock;
+pub use stroke::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Direct2dPixelRect {
@@ -127,6 +132,7 @@ pub struct Direct2dBitmap {
 #[derive(Clone, Debug)]
 enum Storage {
     Memory(Arc<MemoryStorage>),
+    Locked(lock_storage::LockedStorage),
     Scene(Direct2dRenderTarget),
 }
 
@@ -153,6 +159,7 @@ enum MemoryContent {
 #[derive(Clone, Debug)]
 enum ResourceOwner {
     Memory(Arc<MemoryStorage>),
+    Locked(Direct2dBitmapLock),
     Scene(Weak<Mutex<Recorder>>),
 }
 
@@ -160,6 +167,7 @@ impl ResourceOwner {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Memory(a), Self::Memory(b)) => Arc::ptr_eq(a, b),
+            (Self::Locked(a), Self::Locked(b)) => a.same(b),
             (Self::Scene(a), Self::Scene(b)) => Weak::ptr_eq(a, b),
             _ => false,
         }
@@ -181,6 +189,7 @@ struct Snapshot {
     generation: u64,
     row_bytes: u32,
     content: Content,
+    preserve_raw_alpha: bool,
 }
 
 enum Content {
@@ -236,7 +245,7 @@ impl Snapshot {
             extent,
             format,
         );
-        if format.alpha == Direct2dAlphaMode::Ignore {
+        if !self.preserve_raw_alpha && format.alpha == Direct2dAlphaMode::Ignore {
             for row in 0..extent[1] as usize {
                 let start = row * row_bytes as usize;
                 for pixel in destination[start..start + extent[0] as usize * 4].chunks_exact_mut(4)
@@ -508,23 +517,48 @@ impl Direct2dRenderTarget {
             return recorder.latch(D::WrongState);
         }
         let result = capture.and_then(|capture| {
-            let bitmap = Direct2dRect::from_size(size);
-            let source = source.unwrap_or(bitmap);
-            let destination = destination.unwrap_or_else(|| {
-                Direct2dRect::from_size([source.right - source.left, source.bottom - source.top])
-            });
-            if !source.valid()
-                || !destination.valid()
-                || source.left < 0.0
-                || source.top < 0.0
-                || source.right > bitmap.right
-                || source.bottom > bitmap.bottom
-            {
-                return Err(D::InvalidArgument);
-            }
+            let (destination, source) = opacity_rectangles(size, destination, source)?;
             recorder.fill_bitmap_mask(capture, brush, &self.factory, destination, source)
         });
         result.or_else(|error| recorder.latch(error))
+    }
+
+    pub fn fill_opacity_mask_with_bitmap_brush(
+        &self,
+        mask: &Direct2dBitmap,
+        brush: &Direct2dBitmapBrush,
+        _content: Direct2dOpacityMaskContent,
+        destination: Option<Direct2dRect>,
+        source: Option<Direct2dRect>,
+    ) -> Direct2dResult<()> {
+        self.draw_from_source(
+            || {
+                if self.drawing_state()?.antialias != Direct2dAntialiasMode::Aliased
+                    || mask.storage.is_target(self)
+                {
+                    return Err(D::WrongState);
+                }
+                if !mask.factory.same(&self.factory) {
+                    return Err(D::WrongFactory);
+                }
+                Ok((mask.snapshot()?, brush.capture(self)?))
+            },
+            |recorder, (capture, paint)| {
+                let state = recorder.state.description;
+                if state.antialias != Direct2dAntialiasMode::Aliased {
+                    return Err(D::WrongState);
+                }
+                let (destination, source) = opacity_rectangles(mask.size(), destination, source)?;
+                let bounds = destination.transformed(state.transform)?;
+                if layers::empty(bounds) {
+                    return Ok(());
+                }
+                let count = recorder.next_draw_count()?;
+                let mask =
+                    recorder.add_bitmap_mask(&capture, destination, source, bounds, count)?;
+                recorder.append_bitmap_brush_draw(&paint, destination, mask)
+            },
+        )
     }
 
     pub fn copy_from_memory(
@@ -627,6 +661,10 @@ impl Storage {
             Self::Memory(memory) => (
                 memory.descriptor.pixel_size,
                 memory.descriptor.properties.format.format,
+            ),
+            Self::Locked(lock) => (
+                lock.descriptor.pixel_size,
+                lock.descriptor.properties.format.format,
             ),
             Self::Scene(target) => {
                 if !target.factory.same(factory) {
@@ -734,6 +772,7 @@ impl Direct2dBitmap {
                     Content::Picture(scene),
                 )
             }
+            Storage::Locked(lock) => return lock.snapshot(self.descriptor),
         };
         let scene_id = match &content {
             Content::Raw(_) => 0,
@@ -746,6 +785,7 @@ impl Direct2dBitmap {
             generation,
             row_bytes,
             content,
+            preserve_raw_alpha: false,
         })
     }
 
@@ -769,6 +809,7 @@ impl Direct2dBitmap {
     ) -> Direct2dResult<()> {
         match &self.storage {
             Storage::Memory(memory) => memory.write(destination, bytes, row_bytes),
+            Storage::Locked(lock) => lock.write(destination, bytes, row_bytes),
             Storage::Scene(target) => target.copy_from_memory(destination, bytes, row_bytes),
         }
     }
@@ -784,29 +825,20 @@ impl Direct2dBitmap {
         }
         let memory = match &self.storage {
             Storage::Memory(memory) => memory,
+            Storage::Locked(lock) => {
+                let capture = source.snapshot()?;
+                let (rectangle, pixels, pitch) =
+                    stage_bitmap_rows(&capture, lock.descriptor, destination, region)?;
+                return lock.write(Some(rectangle), &pixels, pitch);
+            }
             Storage::Scene(target) => return target.copy_from_bitmap(destination, source, region),
         };
-        if let Storage::Memory(_) = &source.storage {
+        if !matches!(source.storage, Storage::Scene(_)) {
             let capture = source.snapshot()?;
             if matches!(capture.content, Content::Raw(_)) {
-                let (rectangle, size, point) = copy_extent(
-                    capture.descriptor,
-                    memory.descriptor.pixel_size,
-                    memory.descriptor.properties.format,
-                    destination,
-                    region,
-                )?;
-                let pitch = size[0] * pixel_bytes(capture.descriptor.properties.format);
-                let mut bytes = allocate_bytes(pitch as usize * size[1] as usize)?;
-                bytes.resize(pitch as usize * size[1] as usize, 0);
-                capture.copy_pixels(rectangle, &mut bytes, pitch)?;
-                let destination = Direct2dPixelRect::new(
-                    point[0],
-                    point[1],
-                    point[0] + size[0],
-                    point[1] + size[1],
-                );
-                return memory.write(Some(destination), &bytes, pitch);
+                let (rectangle, pixels, pitch) =
+                    stage_bitmap_rows(&capture, memory.descriptor, destination, region)?;
+                return memory.write(Some(rectangle), &pixels, pitch);
             }
         }
         memory.write_capture(source.capture_for_copy()?, destination, region)
@@ -818,6 +850,9 @@ impl Direct2dBitmap {
         source: &Direct2dRenderTarget,
         region: Option<Direct2dPixelRect>,
     ) -> Direct2dResult<()> {
+        if matches!(self.storage, Storage::Locked(_)) {
+            return Err(D::NotImplemented);
+        }
         let source = source.scene_bitmap(&locked(&source.recorder)?);
         self.copy_from_bitmap(destination, &source, region)
     }
@@ -825,6 +860,17 @@ impl Direct2dBitmap {
     fn capture_for_copy(&self) -> Direct2dResult<CopyCapture> {
         let mut staging = NativeSceneBuilder::new(1, 1).map_err(builder_error)?;
         match &self.storage {
+            Storage::Locked(lock) => {
+                let capture = lock.snapshot(self.descriptor)?;
+                let resource = capture.append(&mut staging)?;
+                Ok(CopyCapture::new(
+                    staging,
+                    resource,
+                    capture.descriptor,
+                    capture.row_bytes,
+                    false,
+                ))
+            }
             Storage::Memory(memory) => {
                 let state = locked(&memory.state)?;
                 match &state.content {
@@ -836,6 +882,7 @@ impl Direct2dBitmap {
                             generation: state.generation,
                             row_bytes: state.row_bytes,
                             content: Content::Raw(bytes.clone()),
+                            preserve_raw_alpha: false,
                         };
                         let resource = capture.append(&mut staging)?;
                         Ok(CopyCapture::new(
@@ -900,6 +947,29 @@ impl Direct2dBitmap {
     }
 }
 
+fn stage_bitmap_rows(
+    capture: &Snapshot,
+    destination: Direct2dBitmapDescriptor,
+    origin: Option<[u32; 2]>,
+    region: Option<Direct2dPixelRect>,
+) -> Direct2dResult<(Direct2dPixelRect, Vec<u8>, u32)> {
+    let (rectangle, size, point) = copy_extent(
+        capture.descriptor,
+        destination.pixel_size,
+        destination.properties.format,
+        origin,
+        region,
+    )?;
+    let pitch = size[0] * pixel_bytes(capture.descriptor.properties.format);
+    let length = byte_extent(size, pitch, capture.descriptor.properties.format)?;
+    let mut bytes = allocate_bytes(length)?;
+    bytes.resize(length, 0);
+    capture.copy_pixels(rectangle, &mut bytes, pitch)?;
+    let destination =
+        Direct2dPixelRect::new(point[0], point[1], point[0] + size[0], point[1] + size[1]);
+    Ok((destination, bytes, pitch))
+}
+
 impl Recorder {
     fn admit_capture(&self, for_copy: bool) -> Direct2dResult<()> {
         if for_copy {
@@ -930,15 +1000,17 @@ impl Recorder {
         if let Some(error) = self.failure {
             return Err(error);
         }
-        if self.scopes.iter().any(|scope| {
-            !matches!(
-                scope,
-                Scope::Clip {
-                    antialiased: false,
-                    ..
-                }
-            )
-        }) {
+        if self.glyph_capture.is_some()
+            || self.scopes.iter().any(|scope| {
+                !matches!(
+                    scope,
+                    Scope::Clip {
+                        antialiased: false,
+                        ..
+                    }
+                )
+            })
+        {
             return Err(D::WrongState);
         }
         Ok(())
@@ -1104,6 +1176,41 @@ impl Recorder {
             return Ok(());
         }
         let count = self.next_draw_count()?;
+        let local = destination.bounds()?;
+        let mask = self.add_bitmap_mask(&capture, destination, source, bounds, count)?;
+        let paint = brush
+            .realize(factory, transform, false)?
+            .append(&mut self.builder)?;
+        let mut state = NativeSceneBuilder::identity_state();
+        state.flags = SCENE_STATE_MASK;
+        state.mask_resource_index = mask;
+        let state = self.builder.add_state(state).map_err(builder_error)?;
+        let primitive = wire::AnalyticPrimitive {
+            kind: PRIMITIVE_RECTANGLE,
+            flags: PRIMITIVE_FLAG_EDGE_ALIASED,
+            x: local.x,
+            y: local.y,
+            width: local.width,
+            height: local.height,
+            color: drawing::WHITE,
+            transform: wire_transform(transform),
+            ..Default::default()
+        };
+        self.builder
+            .draw_analytic(&[primitive], &[paint], bounds, state)
+            .map_err(builder_error)?;
+        self.draw_count = count;
+        Ok(())
+    }
+    fn add_bitmap_mask(
+        &mut self,
+        capture: &Snapshot,
+        destination: Direct2dRect,
+        source: Direct2dRect,
+        bounds: wire::ImageRect,
+        count: u32,
+    ) -> Direct2dResult<u32> {
+        let transform = self.state.description.transform;
         let scene_id = self.builder.scene_id() ^ 0xD2D1_0000_0000_0000 ^ u64::from(count);
         let mut nested =
             NativeSceneBuilder::new(scene_id, self.builder.generation()).map_err(builder_error)?;
@@ -1150,33 +1257,9 @@ impl Recorder {
             opacity: 1.0,
             ..Default::default()
         };
-        let mask = self
-            .builder
-            .add_picture_mask(mask, &bytes)
-            .map_err(builder_error)?;
-        let paint = brush
-            .realize(factory, transform, false)?
-            .append(&mut self.builder)?;
-        let mut state = NativeSceneBuilder::identity_state();
-        state.flags = SCENE_STATE_MASK;
-        state.mask_resource_index = mask;
-        let state = self.builder.add_state(state).map_err(builder_error)?;
-        let primitive = wire::AnalyticPrimitive {
-            kind: PRIMITIVE_RECTANGLE,
-            flags: PRIMITIVE_FLAG_EDGE_ALIASED,
-            x: local.x,
-            y: local.y,
-            width: local.width,
-            height: local.height,
-            color: drawing::WHITE,
-            transform: wire_transform(transform),
-            ..Default::default()
-        };
         self.builder
-            .draw_analytic(&[primitive], &[paint], bounds, state)
-            .map_err(builder_error)?;
-        self.draw_count = count;
-        Ok(())
+            .add_picture_mask(mask, &bytes)
+            .map_err(builder_error)
     }
 }
 
@@ -1592,6 +1675,28 @@ fn pixel_bytes(format: Direct2dPixelFormat) -> u32 {
     } else {
         4
     }
+}
+
+fn opacity_rectangles(
+    size: [f32; 2],
+    destination: Option<Direct2dRect>,
+    source: Option<Direct2dRect>,
+) -> Direct2dResult<(Direct2dRect, Direct2dRect)> {
+    let bitmap = Direct2dRect::from_size(size);
+    let source = source.unwrap_or(bitmap);
+    let destination = destination.unwrap_or_else(|| {
+        Direct2dRect::from_size([source.right - source.left, source.bottom - source.top])
+    });
+    if !source.valid()
+        || !destination.valid()
+        || source.left < 0.0
+        || source.top < 0.0
+        || source.right > bitmap.right
+        || source.bottom > bitmap.bottom
+    {
+        return Err(D::InvalidArgument);
+    }
+    Ok((destination, source))
 }
 
 fn byte_extent(

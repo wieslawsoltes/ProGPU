@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_scene::{NativeSceneCompositeMask, NativeSceneSaveOptions};
+use bitmap::BitmapPaint;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direct2dLayerOptions {
@@ -91,6 +92,7 @@ pub(super) enum Scope {
     Layer {
         bounds: wire::ImageRect,
         initialization: u32,
+        source_coverage: bool,
         _owner: Option<LayerLease>,
     },
 }
@@ -142,7 +144,26 @@ impl Direct2dRenderTarget {
         parameters: Direct2dLayerParameters<'_>,
         layer: Option<&Direct2dLayer>,
     ) -> Direct2dResult<()> {
-        self.draw(|recorder| recorder.push_source_layer(parameters, layer, &self.factory))
+        self.draw(|recorder| recorder.push_source_layer(parameters, layer, &self.factory, None))
+    }
+
+    pub fn push_layer_with_bitmap_opacity(
+        &self,
+        parameters: Direct2dLayerParameters<'_>,
+        layer: Option<&Direct2dLayer>,
+        brush: &Direct2dBitmapBrush,
+    ) -> Direct2dResult<()> {
+        self.draw_from_source(
+            || {
+                if parameters.opacity_brush.is_some() {
+                    return Err(D::InvalidArgument);
+                }
+                brush.capture(self)
+            },
+            |recorder, paint| {
+                recorder.push_source_layer(parameters, layer, &self.factory, Some(&paint))
+            },
+        )
     }
 
     pub fn pop_layer(&self) -> Direct2dResult<()> {
@@ -223,6 +244,7 @@ impl Recorder {
         parameters: Direct2dLayerParameters<'_>,
         layer: Option<&Direct2dLayer>,
         factory: &Direct2dFactory,
+        bitmap: Option<&BitmapPaint>,
     ) -> Direct2dResult<()> {
         if !parameters.bounds.valid()
             || !finite_transform(parameters.mask_transform)
@@ -258,7 +280,7 @@ impl Recorder {
             Some(parameters.bounds.transformed(draw_transform)?)
         };
         let mut opacity_bounds = parameters.bounds;
-        if parameters.opacity_brush.is_some() {
+        if parameters.opacity_brush.is_some() || bitmap.is_some() {
             if full {
                 let size = std::array::from_fn(|axis| {
                     f64::from(self.pixel_size[axis]) * 96.0 / f64::from(self.dpi[axis])
@@ -291,7 +313,20 @@ impl Recorder {
                     let path = geometry.clip_path(transform, parameters.mask_antialias);
                     bounds =
                         Some(bounds.map_or(geometry.target, |old| intersect(old, geometry.target)));
-                    if let Some(brush) = parameters.opacity_brush {
+                    if let Some(bitmap) = bitmap {
+                        if let Some(mask) = bitmap.add_opacity_mask(
+                            &mut self.builder,
+                            opacity_bounds,
+                            draw_transform,
+                            &[path],
+                            &geometry.segments,
+                        )? {
+                            mask
+                        } else {
+                            bounds = Some(Default::default());
+                            NO_INDEX
+                        }
+                    } else if let Some(brush) = parameters.opacity_brush {
                         let native = brush.opacity_mask(factory, opacity_bounds, draw_transform)?;
                         if let Some(native) = native {
                             self.builder
@@ -322,6 +357,19 @@ impl Recorder {
                     bounds = Some(Default::default());
                     NO_INDEX
                 }
+            }
+        } else if let Some(bitmap) = bitmap {
+            if let Some(mask) = bitmap.add_opacity_mask(
+                &mut self.builder,
+                opacity_bounds,
+                draw_transform,
+                &[],
+                &[],
+            )? {
+                mask
+            } else {
+                bounds = Some(Default::default());
+                NO_INDEX
             }
         } else if let Some(brush) = parameters.opacity_brush {
             if let Some(native) = brush.opacity_mask(factory, opacity_bounds, draw_transform)? {
@@ -354,6 +402,7 @@ impl Recorder {
         self.scopes.push(Scope::Layer {
             bounds: target_bounds,
             initialization,
+            source_coverage: mask == NO_INDEX && initialization == 0,
             _owner: owner,
         });
         Ok(())

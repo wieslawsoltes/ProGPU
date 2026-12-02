@@ -67,7 +67,7 @@ pub struct Direct2dTextRenderingParameters {
 #[derive(Clone, Debug, Default)]
 pub(super) struct State {
     pub description: Direct2dDrawingState,
-    text: Option<Arc<Direct2dTextRenderingParameters>>,
+    pub text: Option<Arc<Direct2dTextRenderingParameters>>,
 }
 
 #[derive(Debug, Default)]
@@ -164,6 +164,7 @@ impl Direct2dRenderTarget {
 
     pub fn set_transform(&self, transform: Affine) -> Direct2dResult<()> {
         let mut recorder = locked(&self.recorder)?;
+        recorder.reject_glyph_mutation()?;
         if !finite_transform(transform) {
             return recorder.latch(D::InvalidArgument);
         }
@@ -185,7 +186,9 @@ impl Direct2dRenderTarget {
     }
 
     pub fn set_tags(&self, tags: [u64; 2]) -> Direct2dResult<()> {
-        locked(&self.recorder)?.state.description.tags = tags;
+        let mut recorder = locked(&self.recorder)?;
+        recorder.reject_glyph_mutation()?;
+        recorder.state.description.tags = tags;
         Ok(())
     }
 
@@ -199,7 +202,11 @@ impl Direct2dRenderTarget {
         &self,
         parameters: Option<Arc<Direct2dTextRenderingParameters>>,
     ) -> Direct2dResult<()> {
-        locked(&self.recorder)?.state.text = parameters;
+        let mut recorder = locked(&self.recorder)?;
+        if recorder.glyph_prepared {
+            return recorder.latch(D::WrongState);
+        }
+        recorder.state.text = parameters;
         Ok(())
     }
 
@@ -216,7 +223,9 @@ impl Direct2dRenderTarget {
             let state = locked(&block.state)?;
             (state.drawing.drawing, state.text.clone())
         };
-        locked(&self.recorder)?.state = State { description, text };
+        let mut recorder = locked(&self.recorder)?;
+        recorder.reject_glyph_mutation()?;
+        recorder.state = State { description, text };
         Ok(())
     }
 }

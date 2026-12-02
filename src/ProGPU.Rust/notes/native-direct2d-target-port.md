@@ -14,11 +14,15 @@ straight clear for their own raster boundary.
 | Clips, layers and Clear | Pixel-center binary clips, independent AA area masks, geometric and brush masks, scoped layer leases, Options1 alpha/background, target-storage Clear |
 | Compatible targets and bitmaps | Independent-axis sizing, retained drawing history, format and alpha admission, decoded bitmap sources, immutable raw and scene bitmap generations |
 | Bitmap drawing and copies | Original pitch/alpha/channel mapping, source DIP rectangles, extended brush addressing, opacity mask pictures, scoped physical-pixel copies and full-copy recognition |
+| Mutable bitmap lock | Shared physical backing and generation, no-conversion format rules, exact pitch reads, immutable draw capture and physical writes through both source and bitmap handles |
+| Bitmap brush combinations | Primitive and styled stroke coverage, path and mesh masks, bitmap-on-bitmap opacity, nested layer opacity and native alpha-only image handling |
+| Prepared glyph drawing | Exclusive, generation-checked source capture, proven physical mesh or path coverage, original geometry fallback and bitmap brush masks |
 | Sharing and publication | HRESULT-controlled query and fallback, exact owner identity, captured source leases, immutable output arcs, generation-checked commit |
 
-Source-specific text layout and glyph capture adapters, external WIC lock
-storage and the remaining bitmap brush combinations require separate
-integration. The Rust API uses owned resources and typed provider calls.
+The mutable lock route takes ownership of an actual provider byte allocation
+and exposes it through a shared Rust handle. Native source draw callbacks and
+layout forwarding use independent source adapters. The Rust API uses owned
+resources and typed provider calls.
 Native Windows COM interoperability and original provider/application pixel
 qualification remain separate gates.
 
