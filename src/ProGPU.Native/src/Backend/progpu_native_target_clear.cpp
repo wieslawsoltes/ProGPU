@@ -121,7 +121,7 @@ progpu_native_status encode_target_clear(progpu_native_engine& engine,
 progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,
     WGPURenderPassEncoder pass, std::uint32_t width, std::uint32_t height,
     const semantic::scissor& scissor, const progpu_native_color& straight_color,
-    bool ignores_alpha) {
+    bool ignores_alpha, std::uint64_t& uniform_upload_bytes) {
     if (pass == nullptr || width == 0U || height == 0U ||
         !scissor.drawable || scissor.width == 0U || scissor.height == 0U ||
         scissor.x >= width || scissor.y >= height || scissor.width > width - scissor.x ||
@@ -138,6 +138,10 @@ progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,
     WGPUBindGroup bind_group = nullptr;
     for (const auto& binding : owned.colors) {
         if (binding.bind_group != nullptr && std::memcmp(binding.color, color, sizeof(color)) == 0) {
+            // The retained buffer receives the replay's own color again, as
+            // every Clear uploads its color: queue writes precede the frame's
+            // commands, so a buffer holds one color for the whole frame.
+            wgpuQueueWriteBuffer(engine.queue, binding.buffer, 0U, color, sizeof(color));
             bind_group = binding.bind_group;
             break;
         }
@@ -173,6 +177,7 @@ progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,
     wgpuRenderPassEncoderSetBindGroup(pass, 0U, bind_group, 0U, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, scissor.x, scissor.y, scissor.width, scissor.height);
     wgpuRenderPassEncoderDraw(pass, 3U, 1U, 0U, 0U);
+    uniform_upload_bytes += sizeof(color);
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 

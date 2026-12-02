@@ -20,7 +20,6 @@
 #include <cstring>
 #include <span>
 
-
 namespace progpu::native::execution {
 
 namespace {
@@ -9027,7 +9026,7 @@ progpu_native_status render_scene(
                     const auto clear_status = encode_target_clear_in_pass(*engine, pass,
                         operation.target_width, operation.target_height,
                         {operation.clip_x, operation.clip_y, operation.clip_width, operation.clip_height, true},
-                        operation.clear_color, operation.target_ignores_alpha);
+                        operation.clear_color, operation.target_ignores_alpha, uniform_upload_bytes);
                     if (clear_status != PROGPU_NATIVE_STATUS_SUCCESS) {
                         finish_pass();
                         discard_encoder();
