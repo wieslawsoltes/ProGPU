@@ -72,7 +72,11 @@ replace `cs_main_single_path`, `cs_main_linear_path` and `cs_main_cubic_path` fo
 in path fills and in clip paths. The dispatch is unchanged: a workgroup of 16 x 16 invocations owns a
 tile of 64 x 16 texels.
 
-1. The workgroup computes the Y of the tile's sample rows once.
+1. The workgroup clears its counts and sums and computes the Y of the tile's sample rows once. The
+   clear is the pass's own: WGSL zero-initializes workgroup memory, but a WebGPU implementation may
+   compile compute pipelines without that initialization (wgpu-native does, and the engine runs on
+   it when a host resolves its procedures), and a pass would then start from what an earlier
+   workgroup left in the same memory.
 2. Its invocations visit the path's segments once, together, and sort each against the tile's
    sample bounds:
    - a segment above, below or left of every sample of the tile adds nothing to it;

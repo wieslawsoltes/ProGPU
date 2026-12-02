@@ -12,6 +12,7 @@
 #include "progpu_native_mil_image_brush_fixture.hpp"
 #include "progpu_native_mil_path_join_fixture.hpp"
 #include "progpu_native_semantic_glyph_sharing_fixture.hpp"
+#include "progpu_native_path_fill_fixture.hpp"
 #include "progpu_native_path_pixel_mapping_fixture.hpp"
 #include "progpu_native_picture_axis_fixture.hpp"
 #include "progpu_native_shader_effect_pixel_fixture.hpp"
@@ -3806,6 +3807,13 @@ int main(int argc, char** argv)
             return render_scene(gpu, engine, nullptr, 1U, header.command_count, 1U,
                 stream, header.scene_id, header.generation, &metrics);
         }, require);
+    progpu::native::tests::verify_path_fills(
+        [&](const auto& stream, const progpu_native_scene_header& header, std::uint32_t draws,
+            progpu_native_scene_frame_metrics& metrics) {
+            return render_scene(gpu, engine, nullptr, draws, header.command_count, 1U,
+                stream, header.scene_id, header.generation, &metrics);
+        }, require);
+    phase("path fills after a covering path passed");
 
     auto* picture_reference_engine = create_engine(gpu);
     const auto render_picture =
