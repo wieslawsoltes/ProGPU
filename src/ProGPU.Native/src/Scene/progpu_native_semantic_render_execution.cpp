@@ -5986,7 +5986,8 @@ progpu_native_status render_scene(
         // draws are. Every other span records its commands: they are
         // replayed into the pass, or come from a bundle kept for them.
         WGPURenderBundleEncoder bundle_encoder = nullptr;
-        semantic_span_command_store compiled_commands;
+        compiled.span_commands.clear();
+        auto& compiled_commands = compiled.span_commands;
         bool recording_span = false;
         compiled.span_bundles.begin_compile();
         std::uint32_t semantic_effect_uniform_cursor = 0U;
@@ -5999,59 +6000,9 @@ progpu_native_status render_scene(
         std::uint32_t active_mask_resource_index =
             PROGPU_NATIVE_SCENE_NO_INDEX;
         semantic_render_bundle_span active_mask{};
-        enum class pending_draw_kind : std::uint8_t {
-            none,
-            analytic,
-            solid_box,
-            stroke,
-            path,
-            glyph,
-            image,
-        };
-        // An image draw of the page waiting in the batches; it joins none.
-        struct pending_image {
-            std::uint32_t index = 0U;
-        };
-        // The draws of the active span, encoded when the span ends. A span whose
-        // draws may be reordered draws them by levels (the scheme of the group
-        // pages): a draw's level is above that of every earlier draw of another
-        // batch it touches and not below one of its own batch, by the pixels it
-        // can touch (progpu_native_semantic_draw_bounds.hpp); a draw without
-        // bounds is above everything before it. Each level draws one batch per
-        // family (pipeline and bindings), its draws in drawing order: the indices
-        // of an analytic or path batch whose records are apart in the page are
-        // gathered into the compile's batched index buffer, glyph and image draws
-        // join where their records follow each other. Draws of different batches
-        // in one level touch no common pixel, so the pixels are those of the
-        // drawing order. The compiles of retained groups (whose command lists the
-        // root pass of the tree batches) and late-translated scenes keep the
-        // drawing order, merging only draws whose records follow.
-        //
-        // Levels reach across spans: the consecutive spans of one target that
-        // differ only in their scissor or mask are one run, each with its state
-        // (see run_state), and a draw's state is part of its batch key. Draws of
-        // one state at one level join one batch even when spans of other states
-        // came between them; the run is written as one span for each change of
-        // state in the order of the levels.
-        struct pending_batch {
-            pending_draw_kind kind = pending_draw_kind::none;
-            semantic_analytic_draw analytic{};
-            semantic_solid_box_draw solid_box{};
-            semantic_stroke_draw stroke{};
-            semantic_path_draw path{};
-            semantic_glyph_draw glyph{};
-            pending_image image{};
-            progpu::native::draw_bounds::pixel_bounds bounds{};
-            bool bounded = false;
-            // Whether the draw reads the batched index buffer.
-            bool batched = false;
-            std::uint32_t key = 0U;
-            // The run state of the span the draw came in.
-            std::uint32_t state = 0U;
-            // Tight pre-inline-clip scissor of the draw(s) in this batch, used to
-            // keep hardware SetScissorRect tight when inline clips widen the span.
-            semantic_scissor draw_scissor{};
-        };
+        using pending_draw_kind = semantic_pending_draw_kind;
+        using pending_image = semantic_pending_image;
+        using pending_batch = semantic_pending_batch;
         // A scissor and a mask of the active run. A state without a mask is found
         // again when a later span of the run has its scissor; a mask is bound for
         // each span that names it, as before. The state owns its mask resources
@@ -6114,14 +6065,19 @@ progpu_native_status render_scene(
                 static_cast<std::uint32_t>(y1 - y0),
                 true};
         };
-        std::vector<std::array<std::uint32_t, 4U>> run_sort;
-        std::vector<pending_batch> span_draws;
+        auto& run_sort = engine->scratch_run_sort;
+        auto& span_draws = engine->scratch_span_draws;
+        run_sort.clear();
+        span_draws.clear();
         pending_batch single_draw{};
         bool has_single_draw = false;
-        std::vector<std::uint32_t> span_levels;
-        std::vector<std::array<std::uint32_t, 3U>> span_order;
-        std::vector<std::uint32_t> span_group_starts;
-        progpu::native::draw_bounds::level_grid reusable_level_grid;
+        auto& span_levels = engine->scratch_span_levels;
+        auto& span_order = engine->scratch_span_order;
+        auto& span_group_starts = engine->scratch_span_group_starts;
+        auto& reusable_level_grid = engine->scratch_level_grid;
+        span_levels.clear();
+        span_order.clear();
+        span_group_starts.clear();
         const bool batches_reorder = !engine->semantic_compile_only && !compiled.late_translation;
         bool used_raw_analytic_indices = false;
         bool used_raw_solid_box = false;
@@ -6323,6 +6279,7 @@ progpu_native_status render_scene(
                 saved.active = false;
             }
             release_compiled_spans();
+            compiled_commands.clear();
             discard_encoder();
             return status;
         };
@@ -8984,7 +8941,6 @@ progpu_native_status render_scene(
                 "The commands of the semantic clip spans could not be retained."));
         }
         compiled.render_bundle_spans = std::move(compiled_spans);
-        compiled.span_commands = std::move(compiled_commands);
         compiled.span_bundles.end_compile();
         compiled.span_promotion_pending = true;
         compiled.effect_dispatches =

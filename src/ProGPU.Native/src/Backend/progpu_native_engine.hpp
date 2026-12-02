@@ -19,7 +19,9 @@
 #include "progpu_native_semantic_text_style.hpp"
 #include "progpu_webgpu_compat.hpp"
 #include "progpu_native_group_tree.hpp"
+#include "progpu_native_semantic_draw_bounds.hpp"
 #include "progpu_native_semantic_replay.hpp"
+#include "progpu_native_semantic_state.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_submission_resources.hpp"
 #include "progpu_native_webgpu_resources.hpp"
@@ -115,6 +117,40 @@ struct semantic_retained_scene {
     progpu::native::semantic::semantic_content_hashes hashes{};
     progpu_native_scene_header header{};
     progpu_native_scene_metrics metrics{};
+};
+
+enum class semantic_pending_draw_kind : std::uint8_t {
+    none,
+    analytic,
+    solid_box,
+    stroke,
+    path,
+    glyph,
+    image,
+};
+
+struct semantic_pending_image {
+    std::uint32_t index = 0U;
+};
+
+struct semantic_pending_batch {
+    semantic_pending_draw_kind kind = semantic_pending_draw_kind::none;
+    bool bounded = false;
+    bool batched = false;
+    std::uint32_t key = 0U;
+    std::uint32_t state = 0U;
+    progpu::native::draw_bounds::pixel_bounds bounds{};
+    progpu::native::semantic::scissor draw_scissor{};
+    union {
+        semantic_analytic_draw analytic;
+        semantic_solid_box_draw solid_box;
+        semantic_stroke_draw stroke;
+        semantic_path_draw path;
+        semantic_glyph_draw glyph;
+        semantic_pending_image image;
+    };
+
+    semantic_pending_batch() noexcept : analytic{} {}
 };
 
 // What render_scene compiles from a scene: the family pages, the spans of the root pass
@@ -1052,6 +1088,14 @@ struct progpu_native_engine {
     const std::byte* borrowed_scene_bytes = nullptr;
     std::size_t borrowed_scene_size = 0U;
     bool registered_shared_pipeline_cache = false;
+    // Reusable per-frame level-batching scratch buffers: eliminates per-frame MALLOC_LARGE
+    // alloc/free churn across band workers; released on trim_memory().
+    std::vector<semantic_pending_batch> scratch_span_draws;
+    std::vector<std::array<std::uint32_t, 4U>> scratch_run_sort;
+    std::vector<std::uint32_t> scratch_span_levels;
+    std::vector<std::array<std::uint32_t, 3U>> scratch_span_order;
+    std::vector<std::uint32_t> scratch_span_group_starts;
+    progpu::native::draw_bounds::level_grid scratch_level_grid;
 
     const std::byte* active_scene_data() const noexcept {
         return borrowed_scene_bytes != nullptr
@@ -1161,6 +1205,13 @@ struct progpu_native_engine {
         scene.analytic_cache.vertex_mirror.trim();
         scene.analytic_cache.index_mirror.trim();
         scene.image_cache.vertex_mirror.trim();
+        scene.span_commands.trim();
+        free_vec(scratch_span_draws);
+        free_vec(scratch_run_sort);
+        free_vec(scratch_span_levels);
+        free_vec(scratch_span_order);
+        free_vec(scratch_span_group_starts);
+        scratch_level_grid = {};
         scene.hashes = {};
     }
     std::uint64_t semantic_scene_id = 0U;

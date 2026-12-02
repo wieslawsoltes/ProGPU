@@ -292,6 +292,14 @@ public:
         forget();
     }
 
+    // Releases every reference and frees backing heap buffers.
+    void trim() noexcept {
+        clear();
+        std::vector<std::uint64_t>().swap(words_);
+        std::vector<held_handle>().swap(held_);
+        held_set_.clear();
+    }
+
     // True once a list could not be stored. Such a store must not be replayed.
     bool failed() const noexcept {
         return failed_;
