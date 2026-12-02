@@ -35,6 +35,10 @@ namespace progpu::native {
 //
 // The pool is not reentrant: one thread calls `run`, one run at a time. A job
 // must not throw.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 class worker_pool final {
 public:
     // `threads` counts the caller: 1 runs everything on it.
@@ -250,5 +254,8 @@ private:
     std::atomic<bool> stop_{false};
 #endif
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 } // namespace progpu::native

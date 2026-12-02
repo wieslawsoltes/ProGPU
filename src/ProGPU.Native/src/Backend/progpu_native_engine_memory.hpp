@@ -67,6 +67,12 @@ inline void collect_memory(gpu_memory_inventory& inventory, const semantic_compi
     inventory.buffer(value.batched_analytic_index_buffer);
     inventory.buffer(value.batched_path_index_buffer);
     inventory.buffer(value.batched_glyph_buffer);
+    inventory.buffer(value.batched_upright_glyph_buffer);
+    inventory.buffer(value.inline_analytic_clip_buffer);
+    inventory.buffer(value.solid_box_buffer);
+    inventory.buffer(value.batched_solid_box_buffer);
+    inventory.buffer(value.stroke_buffer);
+    inventory.buffer(value.batched_stroke_buffer);
     inventory.buffer(value.transform_uniform_buffer);
     inventory.buffer(value.analytic_cache.vertex_buffer);
     inventory.buffer(value.analytic_cache.index_buffer);

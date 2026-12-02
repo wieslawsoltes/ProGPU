@@ -7201,7 +7201,8 @@ public class NativeRendererInteropTests
             "target_link_libraries(progpu_native_dawn PRIVATE\n" +
             "        progpu_native_mil\n" +
             "        progpu_native_text\n" +
-            "        progpu_native_geometry)",
+            "        progpu_native_geometry\n" +
+            "        Threads::Threads)",
             cmake,
             StringComparison.Ordinal);
         Assert.DoesNotContain(

@@ -17,11 +17,9 @@ WGPUShaderModule create_wgsl_module(
     const unsigned char* bytes,
     std::size_t size,
     const char* label) {
-    WGPUShaderSourceWGSL wgsl{};
-    wgsl.chain.sType = WGPUSType_ShaderSourceWGSL;
-    wgsl.code = progpu::native::webgpu::string_view(bytes, size);
+    progpu::native::webgpu::wgsl_source wgsl(bytes, size);
     WGPUShaderModuleDescriptor descriptor{};
-    descriptor.nextInChain = &wgsl.chain;
+    descriptor.nextInChain = wgsl.chain();
     descriptor.label = progpu::native::webgpu::string_view(label);
     return wgpuDeviceCreateShaderModule(device, &descriptor);
 }

@@ -974,6 +974,21 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the split native layer-effect material-noise shader"
     VERBATIM)
+set(generated_native_path_scatter_shader
+    "${generated_directory}/NativePathScatterWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_path_scatter_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativePathScatter.wgsl"
+        "-DOUTPUT=${generated_native_path_scatter_shader}"
+        "-DSYMBOL=native_path_scatter_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativePathScatter.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native path coverage scatter shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -1013,6 +1028,7 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_stroke_shader}"
         "${generated_native_text_clip_shader}"
         "${generated_native_text_upright_shader}"
+        "${generated_native_path_scatter_shader}"
         "${generated_native_vector_solid_rect_shader}"
         "${generated_native_vector_solid_box_family_shader}"
         "${generated_native_texture_retained_unmasked_shader}"

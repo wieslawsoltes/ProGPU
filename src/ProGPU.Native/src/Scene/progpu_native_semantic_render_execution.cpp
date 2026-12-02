@@ -6144,12 +6144,16 @@ progpu_native_status render_scene(
             return true;
         };
         if (batches_reorder && semantic_draw_count > 0U) {
-            ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
-                compiled.indices.size() * sizeof(std::uint32_t),
-                WGPUBufferUsage_Index, "ProGPU semantic batched analytic indices");
-            ensure_batched_buffer(compiled.batched_path_index_buffer, compiled.batched_path_index_capacity,
-                compiled.path_indices.size() * sizeof(std::uint32_t),
-                WGPUBufferUsage_Index, "ProGPU semantic batched path indices");
+            if (ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
+                    compiled.indices.size() * sizeof(std::uint32_t),
+                    WGPUBufferUsage_Index, "ProGPU semantic batched analytic indices")) {
+                compiled.batched_analytic_index_mirror.invalidate();
+            }
+            if (ensure_batched_buffer(compiled.batched_path_index_buffer, compiled.batched_path_index_capacity,
+                    compiled.path_indices.size() * sizeof(std::uint32_t),
+                    WGPUBufferUsage_Index, "ProGPU semantic batched path indices")) {
+                compiled.batched_path_index_mirror.invalidate();
+            }
             if (!compiled.glyph_instances.empty()) {
                 ensure_batched_buffer(compiled.batched_glyph_buffer, compiled.batched_glyph_capacity,
                     compiled.glyph_instances.size() * sizeof(gpu_glyph_instance),
@@ -8812,8 +8816,24 @@ progpu_native_status render_scene(
                 }
                 return bytes;
             };
-            index_upload_bytes += write(compiled.batched_analytic_index_buffer, compiled.batched_analytic_indices);
-            index_upload_bytes += write(compiled.batched_path_index_buffer, compiled.batched_path_indices);
+            if (!compiled.batched_analytic_indices.empty() && compiled.batched_analytic_index_buffer != nullptr) {
+                index_upload_bytes += compiled.batched_analytic_index_mirror.upload(
+                    std::as_bytes(std::span(compiled.batched_analytic_indices)),
+                    [engine, buf = compiled.batched_analytic_index_buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                        wgpuQueueWriteBuffer(engine->queue, buf, offset, data, size);
+                    },
+                    engine->counted_uploads,
+                    progpu::native::range_upload_content::indices);
+            }
+            if (!compiled.batched_path_indices.empty() && compiled.batched_path_index_buffer != nullptr) {
+                index_upload_bytes += compiled.batched_path_index_mirror.upload(
+                    std::as_bytes(std::span(compiled.batched_path_indices)),
+                    [engine, buf = compiled.batched_path_index_buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                        wgpuQueueWriteBuffer(engine->queue, buf, offset, data, size);
+                    },
+                    engine->counted_uploads,
+                    progpu::native::range_upload_content::indices);
+            }
             const auto bg_bytes = write(compiled.batched_glyph_buffer, compiled.batched_glyph_instances);
             const auto bug_bytes = write(compiled.batched_upright_glyph_buffer, compiled.batched_upright_glyph_instances);
             std::uint64_t bsb_bytes = 0U;

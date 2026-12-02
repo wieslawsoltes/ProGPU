@@ -3,6 +3,21 @@
 #include "progpu_native_webgpu_synchronization.hpp"
 
 #include <webgpu.h>
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+#include <wgpu.h>
+#ifndef wgpuRenderPipelineAddRef
+#define wgpuRenderPipelineAddRef wgpuRenderPipelineReference
+#endif
+#ifndef wgpuBindGroupAddRef
+#define wgpuBindGroupAddRef wgpuBindGroupReference
+#endif
+#ifndef wgpuBufferAddRef
+#define wgpuBufferAddRef wgpuBufferReference
+#endif
+#ifndef wgpuRenderBundleAddRef
+#define wgpuRenderBundleAddRef wgpuRenderBundleReference
+#endif
+#endif
 
 #include <atomic>
 #include <chrono>

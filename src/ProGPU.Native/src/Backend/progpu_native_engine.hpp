@@ -269,6 +269,8 @@ struct semantic_compiled_scene {
     WGPUBuffer batched_path_index_buffer = nullptr;
     std::uint64_t batched_analytic_index_capacity = 0U;
     std::uint64_t batched_path_index_capacity = 0U;
+    progpu::native::range_upload_mirror batched_analytic_index_mirror;
+    progpu::native::range_upload_mirror batched_path_index_mirror;
     // The same for the instances of glyph draws (each instance is one glyph).
     std::vector<gpu_glyph_instance> batched_glyph_instances;
     WGPUBuffer batched_glyph_buffer = nullptr;
@@ -1198,6 +1200,8 @@ struct progpu_native_engine {
         scene.text_vertex_mirror.trim();
         scene.path_vertex_mirror.trim();
         scene.path_index_mirror.trim();
+        scene.batched_analytic_index_mirror.trim();
+        scene.batched_path_index_mirror.trim();
         scene.batched_upright_glyph_mirror.trim();
         scene.inline_analytic_clip_mirror.trim();
         scene.batched_solid_box_mirror.trim();
@@ -2351,6 +2355,12 @@ struct progpu_native_engine {
         scene.text_vertex_mirror.invalidate();
         scene.path_vertex_mirror.invalidate();
         scene.path_index_mirror.invalidate();
+        scene.batched_analytic_index_mirror.invalidate();
+        scene.batched_path_index_mirror.invalidate();
+        scene.batched_upright_glyph_mirror.invalidate();
+        scene.inline_analytic_clip_mirror.invalidate();
+        scene.batched_solid_box_mirror.invalidate();
+        scene.batched_stroke_mirror.invalidate();
         scene.geometry_cache_valid = false;
         scene.geometry_gpu_cache_valid = false;
         scene.path_cache_valid = false;
@@ -3635,6 +3645,19 @@ struct progpu_native_engine {
     // number (1: the engine's thread alone); without it the engine takes its
     // performance cores, at most four.
     static std::uint32_t configured_group_compile_threads() noexcept {
+#if defined(_WIN32)
+        char* value = nullptr;
+        std::size_t length = 0U;
+        if (_dupenv_s(&value, &length, "PROGPU_NATIVE_GROUP_COMPILE_THREADS") == 0 && value != nullptr) {
+            char* end = nullptr;
+            const unsigned long threads = std::strtoul(value, &end, 10);
+            const bool valid = end != value && *end == '\0' && threads >= 1UL && threads <= 64UL;
+            std::free(value);
+            if (valid) {
+                return static_cast<std::uint32_t>(threads);
+            }
+        }
+#else
         if (const char* value = std::getenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS"); value != nullptr) {
             char* end = nullptr;
             const unsigned long threads = std::strtoul(value, &end, 10);
@@ -3642,6 +3665,7 @@ struct progpu_native_engine {
                 return static_cast<std::uint32_t>(threads);
             }
         }
+#endif
         return progpu::native::worker_pool::default_threads(4U);
     }
     std::uint32_t group_compile_threads = configured_group_compile_threads();
@@ -3683,8 +3707,19 @@ struct progpu_native_engine {
     // PROGPU_NATIVE_GROUP_SHARED_PAGE=0, read when an engine is made, every tree is
     // drawn from its groups' own buffers: for tests of that root pass.
     static bool configured_group_shared_page() noexcept {
+#if defined(_WIN32)
+        char* value = nullptr;
+        std::size_t length = 0U;
+        if (_dupenv_s(&value, &length, "PROGPU_NATIVE_GROUP_SHARED_PAGE") != 0 || value == nullptr) {
+            return true;
+        }
+        const bool enabled = std::strcmp(value, "0") != 0;
+        std::free(value);
+        return enabled;
+#else
         const char* value = std::getenv("PROGPU_NATIVE_GROUP_SHARED_PAGE");
         return value == nullptr || std::strcmp(value, "0") != 0;
+#endif
     }
     bool group_shared_page = configured_group_shared_page();
 };
