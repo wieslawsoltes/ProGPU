@@ -4,6 +4,8 @@ mod adapters;
 mod jpeg_encode;
 mod png_encode;
 mod raster_decode;
+#[cfg(test)]
+mod tests;
 pub use adapters::{NativeRasterCodec, NativeRasterEncoder};
 pub use jpeg_encode::encode_jpeg_rgba;
 pub use png_encode::{PngCompression, encode_png_rgba};
