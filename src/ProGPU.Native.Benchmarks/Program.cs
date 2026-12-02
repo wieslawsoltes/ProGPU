@@ -1753,11 +1753,16 @@ if (forceAtlasGrowth && useGlyphScene && nativeAtlasGrowthCount == 0U)
 // oracle. Bound those final antialiasing ties here; coverage arithmetic remains
 // byte-exact in the dedicated compute-policy differential tests.
 bool allowsGlyphFramePipelineTies = useGlyphScene;
+// Native compiles the split 3.8 KB NativeVectorSolidRect.wgsl (5 varyings)
+// while managed compiles Vector.wgsl (14 varyings). On software AVX2 LLVM 21
+// llvmpipe, FMA contraction on antialiased rectangle edge ties can differ by
+// 1/255 with zero pixels over tolerance.
+bool allowsSolidRectSplitShaderTies = !useSemanticScene &&
+    !useImageScene && !useGlyphScene && !useAnalyticScene &&
+    !useGeometryScene && !usePathScene && dpiScale == 1f;
 bool requiresExactPixels = !useSemanticScene &&
     ((useImageScene && !useMaskedImageScene) ||
-    (useGlyphScene && !allowsGlyphFramePipelineTies) ||
-    (!useImageScene && !useGlyphScene && !useAnalyticScene &&
-     !useGeometryScene && !usePathScene && dpiScale == 1f));
+    (useGlyphScene && !allowsGlyphFramePipelineTies));
 bool usesGeometryDifferential = useSemanticScene || useGeometryScene || usePathScene;
 bool usesTightDifferential =
     (useAnalyticScene && analyticKind is 1 or 2) ||
@@ -1791,6 +1796,7 @@ int maximumAllowedDifference = usesDrawStateClipImage
     ? 1
     : usesCommonMaskDifferential ? 3
     : requiresExactPixels ? 0
+    : allowsSolidRectSplitShaderTies ? 1
     : usesGeometryDifferential ? 204 : usesTightDifferential ? 3 : 96;
 int maximumAllowedPixelsOverTolerance =
     usesDrawStateClipImage
@@ -1857,6 +1863,7 @@ double maximumAllowedMeanAbsoluteDifference = usesDrawStateClipImage
     : useRoundedGroupMask
     ? 0.05
     : requiresExactPixels ? 0.0
+    : allowsSolidRectSplitShaderTies ? 0.002
     // The independently expanded paths can differ by one byte on shared AA
     // edge ties. Keep the aggregate budget below 0.004/255 per channel while
     // retaining the stricter high-difference pixel limit above.

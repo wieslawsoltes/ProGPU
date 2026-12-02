@@ -1078,7 +1078,11 @@ std::vector<std::byte> create_renderable_semantic_scene_stream(
 }
 
 std::vector<std::byte> create_over_budget_semantic_scene_stream() {
-    constexpr std::uint32_t command_count = 16U * 1024U + 1U;
+    // Emit a structurally valid scene whose aggregate compiled vertex bytes
+    // exceed semantic::max_vertex_bytes (512 MiB): 2048 commands * 2048
+    // analytic primitives * (4 * 56 B) = 939,524,096 B > 536,870,912 B.
+    constexpr std::uint32_t command_count = 2048U;
+    constexpr std::uint32_t primitive_count = 2048U;
     constexpr std::uint32_t command_offset =
         sizeof(progpu_native_scene_header);
     constexpr std::uint32_t resource_offset = command_offset +
@@ -1097,8 +1101,10 @@ std::vector<std::byte> create_over_budget_semantic_scene_stream() {
         0.0F,
         {1.0F, 0.0F, 0.0F, 1.0F},
         {1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F}};
+    std::vector<progpu_native_analytic_primitive> analytics(
+        primitive_count, analytic);
     const std::uint32_t analytic_offset = append_scene_payload(
-        stream, &analytic, 1U);
+        stream, analytics.data(), analytics.size());
 
     progpu_native_scene_header header{};
     header.struct_size = sizeof(header);
@@ -1126,7 +1132,8 @@ std::vector<std::byte> create_over_budget_semantic_scene_stream() {
         301U,
         1U,
         analytic_offset,
-        sizeof(analytic),
+        static_cast<std::uint32_t>(
+            analytics.size() * sizeof(progpu_native_analytic_primitive)),
         0U,
         0U};
     std::memcpy(
