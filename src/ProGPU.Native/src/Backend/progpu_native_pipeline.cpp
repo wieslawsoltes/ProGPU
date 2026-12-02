@@ -102,7 +102,10 @@ bool create_pipeline(progpu_native_engine& engine) {
         engine.pipeline = cached;
         engine.uniform_layout = wgpuRenderPipelineGetBindGroupLayout(
             engine.pipeline, 0U);
-        return engine.uniform_layout != nullptr;
+        if (engine.uniform_layout == nullptr) {
+            return false;
+        }
+        return create_frame_uniform_binding(engine);
     }
     if (engine.solid_rect_shader == nullptr) {
         progpu::native::webgpu::wgsl_source wgsl(
