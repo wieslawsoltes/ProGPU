@@ -44,8 +44,8 @@ impl GeometryQueryFigure {
     }
 }
 
-/// Native geometry-query failures. The short-output case retains the required
-/// segment count while mapping to the original invalid-argument status.
+/// Native geometry-query failures. Short outputs retain the complete required
+/// count. Copy behavior is defined by each query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeGeometryError {
     /// A source record, geometry argument or query index is invalid.
@@ -58,9 +58,9 @@ pub enum NativeGeometryError {
     #[error("native geometry storage capacity exceeded")]
     OutOfMemory,
     /// Caller output is too short for the complete result.
-    #[error("native geometry output requires {required} segments")]
+    #[error("native geometry output requires {required} elements")]
     InsufficientBuffer {
-        /// Complete segment count before the first write.
+        /// Complete element count of the requested output.
         required: usize,
     },
 }

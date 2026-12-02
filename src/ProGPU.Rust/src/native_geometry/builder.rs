@@ -265,4 +265,26 @@ impl NativeRecordedPath {
         self.path
             .fill_contains(self.fill.fill_rule(), point, tolerance, world)
     }
+
+    /// Tessellate this generation with its original captured fill mode.
+    pub fn tessellate(
+        &self,
+        tolerance: f32,
+        world: Option<Affine2d>,
+    ) -> Result<Vec<[Point; 3]>, E> {
+        self.path
+            .tessellate(self.fill.fill_rule(), tolerance, world)
+    }
+
+    /// Copy the native triangle prefix and report the full count on a short
+    /// destination.
+    pub fn tessellate_into(
+        &self,
+        tolerance: f32,
+        world: Option<Affine2d>,
+        destination: &mut [[Point; 3]],
+    ) -> Result<usize, E> {
+        self.path
+            .tessellate_into(self.fill.fill_rule(), tolerance, world, destination)
+    }
 }

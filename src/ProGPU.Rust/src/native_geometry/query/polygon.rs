@@ -121,12 +121,8 @@ pub(super) fn classify(points: &[Point], point: Point, scale: f64) -> Relation {
     for index in 0..points.len() {
         let start = points[(index + points.len() - 1) % points.len()];
         let end = points[index];
-        if (start.y > point.y) != (end.y > point.y) {
-            let [x, y] = delta(end, start);
-            let crossing = f64::from(start.x) + (f64::from(point.y) - f64::from(start.y)) * x / y;
-            if crossing > f64::from(point.x) {
-                inside = !inside;
-            }
+        if horizontal_crossing([start, end], point.y).is_some_and(|x| x > f64::from(point.x)) {
+            inside = !inside;
         }
     }
     if inside {
@@ -134,6 +130,14 @@ pub(super) fn classify(points: &[Point], point: Point, scale: f64) -> Relation {
     } else {
         Relation::Outside
     }
+}
+
+pub(super) fn horizontal_crossing([start, end]: Segment, y: f32) -> Option<f64> {
+    if (start.y > y) == (end.y > y) {
+        return None;
+    }
+    let [dx, dy] = delta(end, start);
+    Some(f64::from(start.x) + (f64::from(y) - f64::from(start.y)) * dx / dy)
 }
 
 pub(super) fn drop_closure(points: &mut Vec<Point>) {

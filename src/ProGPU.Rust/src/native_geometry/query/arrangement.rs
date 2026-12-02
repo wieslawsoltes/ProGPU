@@ -12,6 +12,7 @@ use crate::native_scene::wire::constants::{
 mod boundary;
 mod interacting;
 mod self_crossing;
+mod tessellation;
 
 use super::polygon::{self, EdgeCandidates, Relation};
 use flatten::delta;
