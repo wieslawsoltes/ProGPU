@@ -4,7 +4,6 @@ use crate::native_scene::semantic::{image_payload, values};
 mod dash;
 mod math;
 mod shapes;
-mod tree;
 mod triangles;
 mod walk;
 const EXACT_LIMIT: usize = 1 << 24;
@@ -111,13 +110,17 @@ impl NativeSceneBuilder {
             .clip_starts
             .resize(self.resources.len() + 1, ClipEntry::default());
         capture.walk()?;
-        let (nodes, indices) = tree::build(&capture.primitives)?;
         let Capture {
             primitives,
             segments,
             ..
         } = capture;
-        self.add_hit_test_index(&primitives, &nodes, &indices, &segments)
+        let index = NativeHitTestIndex::from_owned(primitives, segments, Default::default())
+            .map_err(|error| match error {
+                NativeHitTestBuildError::OutOfMemory => B::OutOfMemory,
+                _ => B::CapacityExceeded,
+            })?;
+        self.add_built_hit_test_index(&index)
     }
 }
 impl Capture<'_> {

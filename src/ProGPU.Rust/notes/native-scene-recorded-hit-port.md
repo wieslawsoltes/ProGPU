@@ -1,7 +1,7 @@
 # Native recorded source hit capture
 
 `NativeSceneBuilder::add_recorded_hit_test_index(opacity_mode)` ports the original
-native retained-command producer into `builder/hit_capture.rs` and six children.
+native retained-command producer into `builder/hit_capture.rs` and five children.
 It consumes the actual builder resources, owner boundaries, ink rectangles,
 point/region scopes, render-only ranges and explicitly admitted source layers.
 The completed primitive/path/node/index arrays enter the existing direct index
@@ -29,19 +29,24 @@ the source preprocessing route on Wasm or unqualified scalar architectures.
 The existing pinned dependency is used as a SIMD API only. No foreign geometry,
 shaper or hit-test implementation is copied.
 
-The native quadtree preserves the original default depth 8 / leaf threshold 32,
-primitive order, fixed child order, first-containing-child admission, bounded
-capacity estimate, leaf collapse, and empty root. Input source records are
-captured once, then the completed index publishes atomically. Allocation failures
-remain separate from unsupported input and capacity failures. No unsupported
-command is approximated by its culling/raster envelope.
+`NativeHitTestIndex::build` exposes the original owned quadtree with immutable
+primitive, node, index and path inventories. It takes explicit maximum depth
+0–64 and a positive per-node subdivision threshold, defaulting to 8 and 32.
+Construction validates the original broad-phase bounds and preserves source
+record bits, stable primitive order, fixed child order, first-containing-child
+admission, bounded allocation estimate, leaf collapse and the empty root.
+`NativeSceneBuilder::add_built_hit_test_index` sends the result through the
+original geometry, clip, DAG and wire publication gates. Recorded capture uses
+the same builder, transferring its existing inventories and mapping failures to
+the original recorded-build categories before publication.
 
 Original sources and SHA-256, relative to `src/ProGPU.Native/src`:
 
 | Source | SHA-256 |
 |---|---|
-| `Scene/Builder/progpu_native_scene_builder_hit_test_capture.cpp` | `75c6f81fec88fda5f3c08d514d9516d5d4e72233fd967867711619f7b413c8d4` |
+| `Scene/Builder/progpu_native_scene_builder_hit_test_capture.cpp` | `744c8ff27b9aec26b2ff174245b1821630ed08087d38995d5f713edc6455ee21` |
 | `HitTesting/progpu_native_hit_testing.cpp` | `b20379dca240100ff2ba7eeaacddaca848459d821c2a987fcf15fddb77582008` |
+| `../include/progpu_native_hit_testing.hpp` | `2cb8f4d2afe3815e806b36c0030b1c4a8ed19c5a3116f511ed86b0ca49e6a67c` |
 | `Backend/progpu_native_geometry_dash.hpp` | `5428174d631ee418b246c83c3e1d0210bc887a3379978a61b1e7ca998132b411` |
 | `Backend/progpu_native_geometry_stroke.hpp` | `3dbf20d4d9d9fbd9e37e7449cf4ab837c39c8dff8e0704190e49de5dc2a21da4` |
 | `Backend/progpu_native_geometry_base.hpp` | `85f794649c452e40c177d06aedd341098f0c73cbb56bfe1aabed4b907128a672` |

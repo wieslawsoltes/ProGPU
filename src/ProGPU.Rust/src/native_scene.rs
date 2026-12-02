@@ -8,7 +8,8 @@
 use std::sync::Arc;
 pub mod builder;
 pub use builder::{
-    NativeSceneBuildError, NativeSceneBuildMetrics, NativeSceneBuilder, NativeSceneCompositeMask,
+    NativeHitTestBuildError, NativeHitTestBuildOptions, NativeHitTestIndex, NativeSceneBuildError,
+    NativeSceneBuildMetrics, NativeSceneBuilder, NativeSceneCompositeMask,
     NativeSceneFullImageCopy, NativeSceneHitTestOpacityMode, NativeSceneImageOptions,
     NativeSceneLayerHitTestMode, NativeSceneSaveOptions, NativeShapedTextSceneOptions,
 };

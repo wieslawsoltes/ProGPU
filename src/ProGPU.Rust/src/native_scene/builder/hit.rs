@@ -30,6 +30,16 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Validate and add the owned index as an original retained hit-test page.
+    pub fn add_built_hit_test_index(&mut self, index: &NativeHitTestIndex) -> BuildResult<u32> {
+        self.add_hit_test_index(
+            index.primitives(),
+            index.nodes(),
+            index.primitive_indices(),
+            index.path_segments(),
+        )
+    }
+
     pub fn add_hit_test_index(
         &mut self,
         primitives: &[wire::HitTestPrimitive],

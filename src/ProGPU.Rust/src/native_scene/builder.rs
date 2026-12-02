@@ -5,20 +5,22 @@
 //! Related record publication follows each original producer's allocation
 //! preflight; retained capacities may grow after a failed operation. Multi-step
 //! 3D material appends retain the native producer's separate failure contract.
-use super::{wire, MAX_COMMANDS, MAX_RESOURCES, MAX_STACK_DEPTH, MAX_STREAM_BYTES, NO_INDEX};
-use wire::{constants::*, WireRecord};
+use super::{MAX_COMMANDS, MAX_RESOURCES, MAX_STACK_DEPTH, MAX_STREAM_BYTES, NO_INDEX, wire};
 use NativeSceneBuildError as B;
+use wire::{WireRecord, constants::*};
 
 mod brush;
 mod geometry;
 mod glyph;
 mod hit;
 mod hit_capture;
+mod hit_index;
 mod image;
 mod layer;
 mod path;
 mod text;
 mod three_d;
+pub use hit_index::{NativeHitTestBuildError, NativeHitTestBuildOptions, NativeHitTestIndex};
 pub use image::{NativeSceneFullImageCopy, NativeSceneImageOptions};
 pub use layer::NativeSceneCompositeMask;
 pub use text::NativeShapedTextSceneOptions;
