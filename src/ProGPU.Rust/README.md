@@ -69,18 +69,23 @@ Current implementation checkpoint (2026-12-02):
 
 | Completion measure | Estimate |
 | --- | ---: |
-| Overall goal | 92% |
+| Overall goal | 96% |
 | Implementation authored | 100% |
-| Validation and qualification | 69% |
+| Validation and qualification | 84% |
 
 These estimates use `main` at `8ba5a217d` as the source baseline. The first builds
-followed the implementation pass. The CPU-only suite passed 106 tests. Apple M3
-Pro Metal passed six GPU pixel and lifetime tests and presented all 31 winit
-gallery modes. Both MIL controls picked visual 11 and reused warm draw data
-without vertex, index, texture, uniform or coverage uploads. Three native codec
-tests, signed FreeType paired replay and the three Cargo package builds also
-passed locally. The matched font benchmark produced identical Rust and C# bytes
-in 32 workloads. The original source, browser and platform gates continue.
+followed the implementation pass. The all-feature workspace passed 117 tests.
+Apple M3 Pro Metal passed six GPU pixel and lifetime tests and presented all 31
+winit gallery modes. Chromium 151 passed 33 shader modules and 102,400 pixel
+checks at each of DPR 1 and 2. Both MIL hosts picked visual 11, and Chromium
+also verified the ordered list `[11, 10]` and the presented pixels. Three
+native codec tests, signed FreeType paired replay and three Cargo package builds
+passed locally. Original source and hosted platform gates continue.
+
+| Local release benchmark | Result |
+| --- | --- |
+| Analytic and mixed paths, 4,096 primitives | Median CPU submission 193 and 189 µs with zero warm geometry uploads |
+| Matched original C# font benchmark | 32 workloads and 15,496 identical output bytes, with construction p50 medians of 3.35 µs in Rust and 9.94 µs in C# |
 
 The connected native renderer is described in [its source provenance](notes/native-scene-renderer-port.md),
 [ordered replay](notes/native-scene-replay-plan-port.md),
