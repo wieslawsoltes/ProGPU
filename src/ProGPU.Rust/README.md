@@ -30,6 +30,7 @@ Latest connected continuation (2026-11-10), implementation only:
 | Native nested pictures and shader effects | Same-renderer child execution, actual shared pipeline owners, exact source-format captures, bounded image/mask caches, append-copy suffixes and v1–v6 shader replay | Original numeric, device, cache/lifetime, browser, source and performance qualification |
 | Native explicit CPU glyph coverage | Original scalar and cached SIMD coverage, exact padded arena/atlas writes, explicit flags and actual ISA reporting | Original numerical/coverage/provider/browser/performance controls; binary/RGB restrictions preserved |
 | Native warm replay and hosts | Submitted same-owner bundles/parameters and independent cross-generation material/vector/path/glyph/image GPU reuse, current CPU owners, fresh RGB and live blur; actual winit/browser native gallery | Cross-generation ordered bundle reuse and all original source/runtime/browser/performance qualification; authored hosts have not run |
+| Native direct-frame APIs | Owned solid/analytic/geometry/path/glyph/image input, original draw-state/group/cache policies, canonical GPU coverage/draws, retained masks/effects and fixed/advanced composition | Geometric buffer reuse/lazy resource details and direct host gallery integration continue; all original qualification |
 | Native document flow | Nested blocks, shared table tracks/cells, exact width/anchor/collision passes, page/column breaks, retained paragraph generations and atomic import/copy/reflow | Original source/error/lifetime/browser/performance controls |
 | Native hinted font producer | Optional original signed FreeType dependency, exclusive safe library/face ownership, interpreter/MM/nominal-size/phase control, checked owned slots and existing cache/shaper/replay integration | Six-RID ABI, native dependency provisioning, original source/pixel/lifetime/package/performance gates; portable/browser providers remain independent |
 | Native font providers and catalog | Exact host/browser callback selection/cache, raw fallback preferences and fixed style variations; separate native metadata discovery, nominal cmap matching, file ownership, names/style/embedding and resident SFNT/SBIX writers | Native mmap/path-encoding host adapters and all original byte/error/callback/lifetime/browser/performance qualification |
@@ -62,7 +63,7 @@ Latest connected continuation (2026-11-10), implementation only:
 | CustomGrid and spline extension | Original fullscreen grid shader/quad, and compile-only/no-draw spline extension4 behavior | Original primary multisample, source/runtime/browser/pixel/performance controls |
 
 
-Estimated scope completion: **overall about 72%, implementation about 91%, validation
+Estimated scope completion: **overall about 73%, implementation about 92%, validation
 and qualification about 20%**. These are judgment estimates, not measured coverage.
 
 The connected native renderer is described in [its source provenance](notes/native-scene-renderer-port.md),
@@ -84,6 +85,17 @@ CPU scene/material state and requires a new actual device; GPU resources and
 external bindings are not copied. TIFF remains an explicit provider capability,
 matching the original default decoder's selected-source miss. These additions
 have only been source formatted.
+
+The original direct-frame API now has separate owned inputs and actual GPU
+execution for all six families. It preserves source count gates before group
+cache lookup, lazy detailed payload compilation, independent image/content
+revisions, retained atlas generations and post-submission ownership. See
+[direct state and images](notes/native-direct-state-image-port.md),
+[vector producers](notes/native-direct-vector-port.md) and
+[path execution](notes/native-direct-path-gpu-port.md). Canonical shaders and
+explicit glyph scalar/SIMD policies are shared with actual retained owners;
+direct callers do not acquire fabricated scene or shaping records. These
+additions are uncompiled and unexecuted.
 
 The shared `--series` / browser `?scene=series` gallery authors twelve panels for
 both original line/scatter shader families, explicit and packed scatter radii,

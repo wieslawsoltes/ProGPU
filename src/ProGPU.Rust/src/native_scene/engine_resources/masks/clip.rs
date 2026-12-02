@@ -17,7 +17,7 @@ struct Key {
 }
 #[derive(Debug)]
 pub(crate) struct ClipPlan {
-    source: VectorMask,
+    segments: Arc<[wire::PathSegment]>,
     rasters: Vec<NativePathRaster>,
     records: Vec<GpuPathRecord>,
     uniforms: Vec<NativePathUniforms>,
@@ -66,19 +66,79 @@ pub(super) fn plan_with_atlas(
     target: NativeMaskTarget,
     retained_atlas_size: u32,
 ) -> Result<ClipPlan, Error> {
+    plan_arrays(
+        &source.paths,
+        &source.segments,
+        &source.nodes,
+        target,
+        retained_atlas_size,
+        false,
+        true,
+    )
+}
+/// Actual direct clip inventory, without a retained-scene resource wrapper or
+/// target localization of its original raw transform.
+pub(crate) fn direct_plan(
+    source: &crate::native_scene::direct::NativeDirectClipChain,
+    size: [u32; 2],
+    dpi: f32,
+    retained_atlas_size: u32,
+) -> Result<ClipPlan, Error> {
+    if source.flags & !CLIP_CHAIN_STAGED_SIGNED_WINDING != 0 {
+        return Err(Error::InvalidInput);
+    }
+    let target = NativeMaskTarget {
+        extent: NativeScissor {
+            x: 0,
+            y: 0,
+            width: size[0],
+            height: size[1],
+            drawable: true,
+        },
+        presentation: wire::Presentation {
+            struct_size: wire::Presentation::WIRE_SIZE as u32,
+            viewport_width: size[0],
+            viewport_height: size[1],
+            dpi_scale_x: dpi,
+            dpi_scale_y: dpi,
+            ..Default::default()
+        },
+        dpi_scale: dpi,
+        source_state_dpi: [dpi; 2],
+    };
+    target.validate()?;
+    plan_arrays(
+        &source.paths,
+        &source.segments,
+        &source.boolean_nodes,
+        target,
+        retained_atlas_size,
+        source.flags & CLIP_CHAIN_STAGED_SIGNED_WINDING != 0,
+        false,
+    )
+}
+fn plan_arrays(
+    paths: &Arc<[wire::ClipPath]>,
+    segments: &Arc<[wire::PathSegment]>,
+    nodes: &Arc<[wire::PathBooleanNode]>,
+    target: NativeMaskTarget,
+    retained_atlas_size: u32,
+    staged_signed_winding: bool,
+    localize: bool,
+) -> Result<ClipPlan, Error> {
     if !matches!(retained_atlas_size, 1024 | 2048 | 4096) {
         return Err(Error::InvalidInput);
     }
-    if source.paths.is_empty()
-        || source.paths.len() > 1 << 16
-        || source.segments.is_empty()
-        || source.segments.len() > 1 << 24
-        || source.nodes.len() > 1 << 22
+    if paths.is_empty()
+        || paths.len() > 1 << 16
+        || segments.is_empty()
+        || segments.len() > 1 << 24
+        || nodes.len() > 1 << 22
     {
         return Err(Error::InvalidInput);
     }
     let (mut only_lines, mut only_lines_or_cubics) = (true, true);
-    for segment in source.segments.iter() {
+    for segment in segments.iter() {
         if !values::segment(segment, true) {
             return Err(Error::InvalidInput);
         }
@@ -110,15 +170,32 @@ pub(super) fn plan_with_atlas(
     ) = (Vec::new(), Vec::new());
     let mut retained = HashMap::<Key, usize>::new();
     retained
-        .try_reserve(source.paths.len())
+        .try_reserve(paths.len())
         .map_err(|_| Error::Capacity)?;
     let (mut atlas_size, mut x, mut y, mut row, mut output) =
         (retained_atlas_size, 2u32, 2u32, 0u32, 0u32);
     let (mut inline_operations, mut inline_signed) = (false, false);
-    // Semantic vector-mask resources set the original clip-chain flags to zero.
-    let staged_signed_winding = false;
     let mut expected_nodes = 0u64;
-    for (index, path) in source.paths.iter().enumerate() {
+    for (index, path) in paths.iter().enumerate() {
+        let t = path.transform;
+        if path.segment_count == 0
+            || path.segment_offset > segments.len() as u64
+            || path.segment_count > segments.len() as u64 - path.segment_offset
+            || [
+                path.min_x, path.min_y, path.max_x, path.max_y, t.m11, t.m12, t.m21, t.m22, t.m31,
+                t.m32,
+            ]
+            .into_iter()
+            .any(|v| !v.is_finite())
+            || path.max_x <= path.min_x
+            || path.max_y <= path.min_y
+            || path.fill_rule > FILL_RULE_EVEN_ODD
+            || !matches!(path.sample_grid, 1 | 4 | 8)
+            || path.operation > CLIP_DIFFERENCE
+            || path.reserved != 0
+        {
+            return Err(Error::InvalidInput);
+        }
         if path.boolean_node_count != 0 && path.boolean_node_offset != expected_nodes {
             return Err(Error::InvalidInput);
         }
@@ -142,16 +219,20 @@ pub(super) fn plan_with_atlas(
             path.boolean_node_offset,
             path.boolean_node_count,
             path.fill_rule,
-            &source.nodes,
+            nodes,
         ) {
             return Err(Error::InvalidInput);
         }
-        let t = localize_transform(
-            path.transform,
-            target.extent,
-            target.presentation,
-            target.dpi_scale,
-        );
+        let t = if localize {
+            localize_transform(
+                path.transform,
+                target.extent,
+                target.presentation,
+                target.dpi_scale,
+            )
+        } else {
+            path.transform
+        };
         let [maximum, _] = Affine([t.m11, t.m12, t.m21, t.m22, t.m31, t.m32]).scales()?;
         let scale = maximum * target.dpi_scale;
         if !scale.is_finite() || scale <= 0.0 {
@@ -235,8 +316,7 @@ pub(super) fn plan_with_atlas(
                     subpixel_y: phase[1],
                 },
             )?;
-            let program =
-                program::append(&path_record, &source.nodes, &source.segments, &mut records)?;
+            let program = program::append(&path_record, nodes, segments, &mut records)?;
             let signed = program.operation_kind & program::SIGNED != 0;
             let base = NativePathUniforms {
                 origin: [min[0] - phase[0], min[1] - phase[1]],
@@ -390,7 +470,7 @@ pub(super) fn plan_with_atlas(
         }
         push(&mut compose, uniform)?;
     }
-    if expected_nodes != source.nodes.len() as u64 {
+    if expected_nodes != nodes.len() as u64 {
         return Err(Error::InvalidInput);
     }
     let inverse = 1.0 / atlas_size as f32;
@@ -407,7 +487,7 @@ pub(super) fn plan_with_atlas(
         signed.push(Arc::from(leaf));
     }
     Ok(ClipPlan {
-        source: source.clone(),
+        segments: segments.clone(),
         rasters,
         records,
         uniforms,
@@ -429,7 +509,7 @@ pub(super) fn plan_with_atlas(
 #[cfg(feature = "gpu")]
 impl crate::native_scene::engine_resources::path::gpu::NativeRasterPlan for ClipPlan {
     fn segments(&self) -> &[wire::PathSegment] {
-        &self.source.segments
+        &self.segments
     }
     fn records(&self) -> &[GpuPathRecord] {
         &self.records

@@ -7,15 +7,17 @@ use crate::native_scene::{
 };
 mod compile;
 mod cpu;
+pub(crate) mod plan;
 pub use cpu::{
-    NativeGlyphCpuCoverage, NativeGlyphCpuImplementation, NativeGlyphCpuMetrics,
-    NativeGlyphCpuPolicy, NativeGlyphCpuUpload,
+    NativeGlyphCoverage, NativeGlyphCpuCoverage, NativeGlyphCpuImplementation,
+    NativeGlyphCpuMetrics, NativeGlyphCpuPolicy, NativeGlyphCpuUpload,
 };
+pub use plan::NativeGlyphRasterPlan;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod raster;
 #[cfg(feature = "gpu")]
-pub use gpu::{NativeGlyphPageEngine, PreparedNativeGlyphPage};
+pub use gpu::{NativeGlyphPageEngine, PreparedNativeGlyph, PreparedNativeGlyphPage};
 #[cfg(feature = "gpu")]
 mod paint;
 #[cfg(feature = "gpu")]

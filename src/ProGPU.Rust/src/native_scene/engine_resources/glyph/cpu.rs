@@ -79,16 +79,17 @@ pub struct NativeGlyphCpuMetrics {
 /// An immutable generation containing only coverage, never recreated placement.
 /// Source aliases, no-ink slots and original coordinates stay in `page`.
 #[derive(Clone, Debug)]
-pub struct NativeGlyphCpuCoverage {
-    page: Arc<NativeGlyphRasterPage>,
+pub struct NativeGlyphCoverage<P: NativeGlyphRasterPlan> {
+    page: Arc<P>,
     policy: NativeGlyphCpuPolicy,
     bytes: Arc<[u8]>,
     uploads: Arc<[NativeGlyphCpuUpload]>,
     metrics: NativeGlyphCpuMetrics,
 }
-impl NativeGlyphCpuCoverage {
-    pub fn compile(page: Arc<NativeGlyphRasterPage>) -> Result<Self, Error> {
-        let policy = NativeGlyphCpuPolicy::from_engine_flags(page.source().engine_flags())?
+pub type NativeGlyphCpuCoverage = NativeGlyphCoverage<NativeGlyphRasterPage>;
+impl<P: NativeGlyphRasterPlan> NativeGlyphCoverage<P> {
+    pub fn compile(page: Arc<P>) -> Result<Self, Error> {
+        let policy = NativeGlyphCpuPolicy::from_engine_flags(page.engine_flags())?
             .ok_or(Error::UnsupportedExecution)?;
         if page.has_binary_glyphs() {
             return Err(Error::UnsupportedExecution);
@@ -120,7 +121,7 @@ impl NativeGlyphCpuCoverage {
             if raster.width == 0
                 || raster.output_bytes_per_row < raster.width
                 || u64::from(raster.output_offset) + source_bytes > size as u64
-                || end > page.source().segments().len() as u64
+                || end > page.segments().len() as u64
                 || record.padding[0] != 0
             {
                 return Err(Error::InvalidInput);
@@ -140,7 +141,7 @@ impl NativeGlyphCpuCoverage {
         }
         let mut bytes = allocate(size)?;
         bytes.resize(size, 0);
-        scan::rasterize(&page, policy, &mut bytes)?;
+        scan::rasterize(page.as_ref(), policy, &mut bytes)?;
         Ok(Self {
             page,
             policy,
@@ -149,7 +150,7 @@ impl NativeGlyphCpuCoverage {
             metrics,
         })
     }
-    pub fn page(&self) -> &Arc<NativeGlyphRasterPage> {
+    pub fn page(&self) -> &Arc<P> {
         &self.page
     }
     pub fn policy(&self) -> NativeGlyphCpuPolicy {

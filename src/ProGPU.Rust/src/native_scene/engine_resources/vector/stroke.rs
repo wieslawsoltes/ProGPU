@@ -81,12 +81,31 @@ pub(super) fn append(
     spline::sample(s, points, knots, weights, count, &mut sampled)?;
     polyline(s, &sampled[..=count], values, brush, output)
 }
-fn polyline(
+pub(super) fn polyline(
     s: &wire::Stroke,
     points: &[wire::Point],
     values: &[f64],
     brush: f32,
     output: &mut Output,
+) -> Result<(), Error> {
+    polyline_impl(s, points, values, brush, output, false)
+}
+pub(super) fn polyline_prevalidated(
+    s: &wire::Stroke,
+    points: &[wire::Point],
+    values: &[f64],
+    brush: f32,
+    output: &mut Output,
+) -> Result<(), Error> {
+    polyline_impl(s, points, values, brush, output, true)
+}
+fn polyline_impl(
+    s: &wire::Stroke,
+    points: &[wire::Point],
+    values: &[f64],
+    brush: f32,
+    output: &mut Output,
+    capacity_prevalidated: bool,
 ) -> Result<(), Error> {
     let hairline = s.flags & POLYLINE_FLAG_HAIRLINE != 0;
     let fixed = s.flags & POLYLINE_FLAG_FIXED_DEVICE_STROKE != 0;
@@ -116,8 +135,10 @@ fn polyline(
     {
         return Err(Error::InvalidInput);
     }
-    let (v, i) = dash::capacity(s, points, values)?;
-    output.reserve(v, i)?;
+    if !capacity_prevalidated {
+        let (v, i) = dash::capacity(s, points, values)?;
+        output.reserve(v, i)?;
+    }
     let initial = (output.vertices.len(), output.indices.len());
     let maximum = affine(s.transform).scales()?[0];
     let outline = !hairline && !fixed && affine_stroke(s.transform);

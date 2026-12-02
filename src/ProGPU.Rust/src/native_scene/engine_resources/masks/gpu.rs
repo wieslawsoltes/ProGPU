@@ -7,6 +7,7 @@ use std::{future::Future, pin::Pin};
 use wgpu::util::DeviceExt;
 mod clip;
 mod compose;
+mod direct;
 mod paint;
 mod picture_cache;
 /// The command engine must render this exact owned nested source into the

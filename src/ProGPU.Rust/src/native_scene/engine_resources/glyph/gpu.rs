@@ -28,9 +28,10 @@ pub struct NativeGlyphPageEngine {
     binary: Option<Binary>,
     fragment: Option<Fragment>,
 }
-pub struct PreparedNativeGlyphPage {
+pub type PreparedNativeGlyphPage = PreparedNativeGlyph<NativeGlyphRasterPage>;
+pub struct PreparedNativeGlyph<P: NativeGlyphRasterPlan> {
     device: wgpu::Device,
-    page: Arc<NativeGlyphRasterPage>,
+    page: Arc<P>,
     gray: wgpu::Texture,
     gray_view: wgpu::TextureView,
     color: wgpu::Texture,
@@ -66,7 +67,13 @@ impl NativeGlyphPageEngine {
         &self,
         page: &NativeGlyphRasterPage,
     ) -> Result<NativeRasterResourceMetrics, Error> {
-        let source = page.source();
+        self.preflight_plan(page)
+    }
+    pub(crate) fn preflight_plan<P: NativeGlyphRasterPlan>(
+        &self,
+        page: &P,
+    ) -> Result<NativeRasterResourceMetrics, Error> {
+        let source = page;
         let flags = source.engine_flags();
         let fragment = flags & ENGINE_GLYPH_RASTER_SHADER_FALLBACK != 0;
         if NativeGlyphCpuPolicy::from_engine_flags(flags)?.is_some() {
@@ -161,11 +168,27 @@ impl NativeGlyphPageEngine {
         &mut self,
         page: Arc<NativeGlyphRasterPage>,
     ) -> Result<Arc<PreparedNativeGlyphPage>, Error> {
-        let metrics = self.preflight(&page)?;
-        if NativeGlyphCpuPolicy::from_engine_flags(page.source().engine_flags())?.is_some() {
-            return self.prepare_cpu(page, metrics).await;
+        self.prepare_plan(page).await
+    }
+    pub(crate) async fn prepare_plan<P: NativeGlyphRasterPlan + 'static>(
+        &mut self,
+        page: Arc<P>,
+    ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
+        self.prepare_plan_reusing(page, None).await
+    }
+    pub(crate) async fn prepare_plan_reusing<P: NativeGlyphRasterPlan + 'static>(
+        &mut self,
+        page: Arc<P>,
+        prior: Option<&PreparedNativeGlyph<P>>,
+    ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
+        let mut metrics = self.preflight_plan(page.as_ref())?;
+        if prior.is_some_and(|p| p.device() != &self.device) {
+            return Err(Error::ResourceDomain);
         }
-        let fragment = page.source().engine_flags() & ENGINE_GLYPH_RASTER_SHADER_FALLBACK != 0;
+        if NativeGlyphCpuPolicy::from_engine_flags(page.engine_flags())?.is_some() {
+            return self.prepare_cpu(page, metrics, prior).await;
+        }
+        let fragment = page.engine_flags() & ENGINE_GLYPH_RASTER_SHADER_FALLBACK != 0;
         if page.has_vector_glyphs() {
             self.prepare_vector(fragment).await?;
         }
@@ -181,15 +204,10 @@ impl NativeGlyphPageEngine {
         {
             b[..48].copy_from_slice(bytemuck::bytes_of(u));
         }
-        let segment_bytes = common::encode_segments(page.source().segments())?;
-        let mut paint_bytes = allocate(page.source().paints().len() * 96)?;
-        paint_bytes.resize(page.source().paints().len() * 96, 0);
-        for (p, b) in page
-            .source()
-            .paints()
-            .iter()
-            .zip(paint_bytes.chunks_exact_mut(96))
-        {
+        let segment_bytes = common::encode_segments(page.segments())?;
+        let mut paint_bytes = allocate(page.paints().len() * 96)?;
+        paint_bytes.resize(page.paints().len() * 96, 0);
+        for (p, b) in page.paints().iter().zip(paint_bytes.chunks_exact_mut(96)) {
             p.write_into(b).map_err(|_| Error::InvalidInput)?;
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -327,31 +345,14 @@ impl NativeGlyphPageEngine {
         } else {
             None
         };
-        let gray = common::texture(
-            &self.device,
-            page.atlas_size(),
-            wgpu::TextureFormat::R8Unorm,
-        );
-        let gray_view = gray.create_view(&Default::default());
-        let color = common::texture(
-            &self.device,
-            page.color_atlas_size().max(1),
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
-        let color_view = color.create_view(&Default::default());
-        let sampler = common::sampler(&self.device);
-        for (bitmap, raster) in page
-            .source()
-            .color_bitmaps()
-            .iter()
-            .zip(page.color_rasters())
-        {
+        let (gray, gray_view, color, color_view, sampler) =
+            atlas_resources(&self.device, page.as_ref(), prior, &mut metrics);
+        for (bitmap, raster) in page.color_bitmaps().iter().zip(page.color_rasters()) {
             let count = u64::from(bitmap.row_bytes) * u64::from(bitmap.height - 1)
                 + u64::from(bitmap.width) * 4;
             let start = usize::try_from(bitmap.pixel_offset).map_err(|_| Error::Capacity)?;
             let count = usize::try_from(count).map_err(|_| Error::Capacity)?;
             let pixels = page
-                .source()
                 .color_pixels()
                 .get(start..start.checked_add(count).ok_or(Error::Capacity)?)
                 .ok_or(Error::InvalidInput)?;
@@ -386,7 +387,7 @@ impl NativeGlyphPageEngine {
         if let Some(h) = horizontal {
             buffers.push(h);
         }
-        Ok(Arc::new(PreparedNativeGlyphPage {
+        Ok(Arc::new(PreparedNativeGlyph {
             device: self.device.clone(),
             page,
             gray,
@@ -509,10 +510,34 @@ impl NativeGlyphPageEngine {
         Ok(())
     }
 }
-impl PreparedNativeGlyphPage {
+impl<P: NativeGlyphRasterPlan + 'static> PreparedNativeGlyph<P> {
+    /// Reuse an actually submitted atlas while replacing original positioned
+    /// instances. The caller must hold the exact source raster cache receipt.
+    pub(crate) async fn rebind_instances_completed(&self, page: Arc<P>) -> Result<Self, Error> {
+        let bytes = bytemuck::cast_slice(page.instances());
+        if bytes.len() as u64 > self.device.limits().max_buffer_size {
+            return Err(Error::Capacity);
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let instances = common::buffer(
+            &self.device,
+            "Native direct changed glyph instances",
+            bytes,
+            wgpu::BufferUsages::VERTEX,
+            4,
+        );
+        if let Some(error) = scope.pop().await {
+            return Err(error.into());
+        }
+        let upload = bytes.len() as u64;
+        let mut result = self.rebind_completed(page);
+        result.instances = instances;
+        result.metrics.instance_upload_bytes = upload;
+        Ok(result)
+    }
     /// New source metadata with genuinely retained submitted atlas/paint data.
     /// Admission belongs to the original family-key cache, not to caller hashes.
-    pub(crate) fn rebind_completed(&self, page: Arc<NativeGlyphRasterPage>) -> Self {
+    pub(crate) fn rebind_completed(&self, page: Arc<P>) -> Self {
         Self {
             device: self.device.clone(),
             page,
@@ -537,7 +562,7 @@ impl PreparedNativeGlyphPage {
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
-    pub fn page(&self) -> &Arc<NativeGlyphRasterPage> {
+    pub fn page(&self) -> &Arc<P> {
         &self.page
     }
     pub fn gray_texture(&self) -> &wgpu::Texture {
@@ -718,4 +743,48 @@ fn layout(device: &wgpu::Device, binary: bool, fragment: bool) -> wgpu::BindGrou
         label: Some("ProGPU native glyph raster bindings"),
         entries: &entries,
     })
+}
+
+fn atlas_resources<P: NativeGlyphRasterPlan>(
+    device: &wgpu::Device,
+    page: &P,
+    prior: Option<&PreparedNativeGlyph<P>>,
+    metrics: &mut NativeRasterResourceMetrics,
+) -> (
+    wgpu::Texture,
+    wgpu::TextureView,
+    wgpu::Texture,
+    wgpu::TextureView,
+    wgpu::Sampler,
+) {
+    let gray = prior
+        .filter(|old| old.page.atlas_size() == page.atlas_size())
+        .map(|old| old.gray.clone());
+    let color = prior
+        .filter(|old| old.page.color_atlas_size() == page.color_atlas_size())
+        .map(|old| old.color.clone());
+    metrics.texture_bytes = u64::from(gray.is_none()) * u64::from(page.atlas_size()).pow(2)
+        + u64::from(color.is_none()) * u64::from(page.color_atlas_size().max(1)).pow(2) * 4;
+    let gray = gray.unwrap_or_else(|| {
+        common::texture(device, page.atlas_size(), wgpu::TextureFormat::R8Unorm)
+    });
+    let color = color.unwrap_or_else(|| {
+        common::texture(
+            device,
+            page.color_atlas_size().max(1),
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+    });
+    let gray_view = prior
+        .filter(|old| old.gray == gray)
+        .map(|old| old.gray_view.clone())
+        .unwrap_or_else(|| gray.create_view(&Default::default()));
+    let color_view = prior
+        .filter(|old| old.color == color)
+        .map(|old| old.color_view.clone())
+        .unwrap_or_else(|| color.create_view(&Default::default()));
+    let sampler = prior
+        .map(|old| old.sampler.clone())
+        .unwrap_or_else(|| common::sampler(device));
+    (gray, gray_view, color, color_view, sampler)
 }

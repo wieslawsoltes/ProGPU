@@ -1,6 +1,6 @@
 use super::*;
-pub(super) fn rasterize(
-    page: &NativeGlyphRasterPage,
+pub(super) fn rasterize<P: NativeGlyphRasterPlan>(
+    page: &P,
     policy: NativeGlyphCpuPolicy,
     coverage_bytes: &mut [u8],
 ) -> Result<(), Error> {
@@ -8,7 +8,7 @@ pub(super) fn rasterize(
     let mut metadata = Vec::new();
     let intrinsic = policy == NativeGlyphCpuPolicy::IntrinsicSimd;
     let cached_scalar = policy.implementation() == NativeGlyphCpuImplementation::CachedScalar;
-    let segments = page.source().segments();
+    let segments = page.segments();
     if intrinsic {
         let mut maximum_segments = 0u32;
         for &index in page.work_indices() {

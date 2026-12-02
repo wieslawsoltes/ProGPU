@@ -26,10 +26,10 @@ pub(super) fn count(s: &wire::Stroke, points: &[wire::Point]) -> Result<usize, E
         if !finite_point(p) || !finite_point(screen) {
             return Err(Error::InvalidInput);
         }
-        min.x = min.x.min(screen.x);
-        min.y = min.y.min(screen.y);
-        max.x = max.x.max(screen.x);
-        max.y = max.y.max(screen.y);
+        min.x = ordered_min(min.x, screen.x);
+        min.y = ordered_min(min.y, screen.y);
+        max.x = ordered_max(max.x, screen.x);
+        max.y = ordered_max(max.y, screen.y);
     }
     let extent = (max.x - min.x).hypot(max.y - min.y);
     if !extent.is_finite() {
@@ -109,6 +109,18 @@ pub(super) fn sample(
     count: usize,
     out: &mut [wire::Point; 101],
 ) -> Result<(), Error> {
+    let mut work = Vec::new();
+    sample_with_work(s, points, knots, weights, count, out, &mut work)
+}
+pub(super) fn sample_with_work(
+    s: &wire::Stroke,
+    points: &[wire::Point],
+    knots: &[f64],
+    weights: &[f64],
+    count: usize,
+    out: &mut [wire::Point; 101],
+    work: &mut Vec<[f32; 3]>,
+) -> Result<(), Error> {
     if count == 0 {
         return Ok(());
     }
@@ -116,18 +128,15 @@ pub(super) fn sample(
     if count >= out.len() {
         return Err(Error::InvalidInput);
     }
-    let mut work = allocate(s.degree as usize + 1)?;
-    work.resize(s.degree as usize + 1, [0.0; 3]);
+    let required = s.degree as usize + 1;
+    if required > work.len() {
+        work.try_reserve(required - work.len())
+            .map_err(|_| Error::Capacity)?;
+    }
+    work.resize(required, [0.0; 3]);
     let delta = (b - a) / count as f64;
     for (index, p) in out[..=count].iter_mut().enumerate() {
-        *p = evaluate(
-            s,
-            points,
-            knots,
-            weights,
-            a + index as f64 * delta,
-            &mut work,
-        )?;
+        *p = evaluate(s, points, knots, weights, a + index as f64 * delta, work)?;
     }
     Ok(())
 }

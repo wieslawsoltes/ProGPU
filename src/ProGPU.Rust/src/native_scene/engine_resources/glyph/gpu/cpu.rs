@@ -1,16 +1,16 @@
 //! Original explicit cold CPU arena uploads into a privately owned atlas.
 use super::*;
 impl NativeGlyphPageEngine {
-    pub(super) fn preflight_cpu(
+    pub(super) fn preflight_cpu<P: NativeGlyphRasterPlan>(
         &self,
-        page: &NativeGlyphRasterPage,
+        page: &P,
     ) -> Result<NativeRasterResourceMetrics, Error> {
         if page.has_binary_glyphs() {
             return Err(Error::UnsupportedExecution);
         }
         let limits = self.device.limits();
         let instances = page.instances().len() as u64 * 96;
-        let paints = page.source().paints().len() as u64 * 96;
+        let paints = page.paints().len() as u64 * 96;
         if page.atlas_size() > limits.max_texture_dimension_2d
             || page.color_atlas_size() > limits.max_texture_dimension_2d
             || instances > limits.max_buffer_size
@@ -23,7 +23,7 @@ impl NativeGlyphPageEngine {
             return Err(Error::Capacity);
         }
         let mut color_bytes = 0u64;
-        for bitmap in page.source().color_bitmaps() {
+        for bitmap in page.color_bitmaps() {
             color_bytes = color_bytes
                 .checked_add(
                     u64::from(bitmap.row_bytes) * u64::from(bitmap.height - 1)
@@ -46,50 +46,35 @@ impl NativeGlyphPageEngine {
             ..Default::default()
         })
     }
-    pub(super) async fn prepare_cpu(
+    pub(super) async fn prepare_cpu<P: NativeGlyphRasterPlan + 'static>(
         &mut self,
-        page: Arc<NativeGlyphRasterPage>,
-        metrics: NativeRasterResourceMetrics,
-    ) -> Result<Arc<PreparedNativeGlyphPage>, Error> {
+        page: Arc<P>,
+        mut metrics: NativeRasterResourceMetrics,
+        prior: Option<&PreparedNativeGlyph<P>>,
+    ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
         // Complete all original crossings, row/record padding and owned source
         // ranges before any atlas mutation. No binary or RGB scalar substitution.
-        let coverage = NativeGlyphCpuCoverage::compile(page.clone())?;
-        let mut paint_bytes = allocate(page.source().paints().len() * 96)?;
-        paint_bytes.resize(page.source().paints().len() * 96, 0);
-        for (paint, bytes) in page
-            .source()
-            .paints()
-            .iter()
-            .zip(paint_bytes.chunks_exact_mut(96))
-        {
+        let coverage = NativeGlyphCoverage::compile(page.clone())?;
+        let mut paint_bytes = allocate(page.paints().len() * 96)?;
+        paint_bytes.resize(page.paints().len() * 96, 0);
+        for (paint, bytes) in page.paints().iter().zip(paint_bytes.chunks_exact_mut(96)) {
             paint.write_into(bytes).map_err(|_| Error::InvalidInput)?;
         }
-        let mut colors = allocate(page.source().color_bitmaps().len())?;
-        for bitmap in page.source().color_bitmaps() {
+        let mut colors = allocate(page.color_bitmaps().len())?;
+        for bitmap in page.color_bitmaps() {
             let count = u64::from(bitmap.row_bytes) * u64::from(bitmap.height - 1)
                 + u64::from(bitmap.width) * 4;
             let start = usize::try_from(bitmap.pixel_offset).map_err(|_| Error::Capacity)?;
             let count = usize::try_from(count).map_err(|_| Error::Capacity)?;
             let end = start.checked_add(count).ok_or(Error::Capacity)?;
-            if end > page.source().color_pixels().len() {
+            if end > page.color_pixels().len() {
                 return Err(Error::InvalidInput);
             }
             colors.push(start..end);
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let gray = common::texture(
-            &self.device,
-            page.atlas_size(),
-            wgpu::TextureFormat::R8Unorm,
-        );
-        let gray_view = gray.create_view(&Default::default());
-        let color = common::texture(
-            &self.device,
-            page.color_atlas_size().max(1),
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
-        let color_view = color.create_view(&Default::default());
-        let sampler = common::sampler(&self.device);
+        let (gray, gray_view, color, color_view, sampler) =
+            atlas_resources(&self.device, page.as_ref(), prior, &mut metrics);
         let instances = common::buffer(
             &self.device,
             "ProGPU native CPU glyph instances",
@@ -132,7 +117,6 @@ impl NativeGlyphPageEngine {
             );
         }
         for ((bitmap, raster), range) in page
-            .source()
             .color_bitmaps()
             .iter()
             .zip(page.color_rasters())
@@ -149,7 +133,7 @@ impl NativeGlyphPageEngine {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &page.source().color_pixels()[range],
+                &page.color_pixels()[range],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bitmap.row_bytes),
@@ -165,7 +149,7 @@ impl NativeGlyphPageEngine {
         if let Some(error) = scope.pop().await {
             return Err(error.into());
         }
-        Ok(Arc::new(PreparedNativeGlyphPage {
+        Ok(Arc::new(PreparedNativeGlyph {
             device: self.device.clone(),
             page,
             gray,

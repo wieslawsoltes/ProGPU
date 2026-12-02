@@ -7,6 +7,7 @@ use crate::native_scene::{
 use std::f32::consts::PI;
 mod caps;
 mod dash;
+pub(crate) mod direct_support;
 mod geometry;
 mod joins;
 mod mesh;
