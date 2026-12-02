@@ -102,7 +102,7 @@ impl TransferFunction {
                     )
             }
             HlgInverse => {
-                v = v / (f + V::ONE);
+                v /= f + V::ONE;
                 sign * select(
                     v.to_array().map(|v| v <= 1.0),
                     a * fast_pow(v, b),
@@ -205,7 +205,7 @@ fn fast_log2(value: V) -> V {
         - V::splat(1.725879990) / (V::splat(0.3520887068) + mantissa)
 }
 fn fast_log(value: V) -> V {
-    V::splat(0.69314718) * fast_log2(value)
+    V::splat(std::f32::consts::LN_2) * fast_log2(value)
 }
 fn fast_exp2(value: V) -> V {
     let fraction = value - value.floor();
@@ -225,7 +225,7 @@ fn fast_exp2(value: V) -> V {
     }))
 }
 fn fast_exp(value: V) -> V {
-    fast_exp2(V::splat(1.4426950408889634074) * value)
+    fast_exp2(V::splat(std::f32::consts::LOG2_E) * value)
 }
 fn fast_pow(value: V, power: V) -> V {
     let values = value.to_array();

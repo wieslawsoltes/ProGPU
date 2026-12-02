@@ -96,7 +96,7 @@ impl Shader {
         }
         let blank = TextureImage::from_picture(
             context,
-            Arc::new(Scene::default()),
+            Scene::default().into_shared(),
             size,
             Matrix4::IDENTITY,
         )
@@ -120,6 +120,6 @@ impl Shader {
         filter_transform: CanvasMatrix,
     ) -> Result<TextureImage, ImageResourceError> {
         let scene = self.prepare_scene(context, size, filter_transform).await?;
-        TextureImage::from_picture(context, Arc::new(scene), size, Matrix4::IDENTITY).await
+        TextureImage::from_picture(context, scene.into_shared(), size, Matrix4::IDENTITY).await
     }
 }

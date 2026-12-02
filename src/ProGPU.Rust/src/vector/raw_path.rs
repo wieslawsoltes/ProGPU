@@ -210,7 +210,12 @@ fn arc_run(
         let PathSegmentKind::Arc(next) = segment.kind else {
             break;
         };
-        if next.sweep != arc.sweep || !((next.rotation - arc.rotation).abs() <= 0.0001) {
+        if next.sweep != arc.sweep
+            || !matches!(
+                (next.rotation - arc.rotation).abs().partial_cmp(&0.0001),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            )
+        {
             break;
         }
         let Some(other) = next.center(end) else {
@@ -395,7 +400,10 @@ impl PathIterator {
             }
             if closes {
                 let end = figure.segments.last().map_or(figure.start, |s| s.end());
-                let synthetic = !(squared(end, figure.start) <= EPS * EPS);
+                let synthetic = !matches!(
+                    squared(end, figure.start).partial_cmp(&(EPS * EPS)),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                );
                 if synthetic {
                     let mut operation = Operation::new(
                         PathVerb::Line,

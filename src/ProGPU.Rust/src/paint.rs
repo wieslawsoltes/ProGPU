@@ -81,7 +81,7 @@ impl Default for Paint {
 }
 /// Frozen exact paint generation; cloning is O(1) and has no source callbacks.
 #[derive(Clone, Debug)]
-pub struct PaintSnapshot(Arc<Paint>);
+pub struct PaintSnapshot(std::rc::Rc<Paint>);
 impl Deref for PaintSnapshot {
     type Target = Paint;
     fn deref(&self) -> &Paint {
@@ -95,7 +95,7 @@ impl Paint {
     }
     /// Freeze all original scalar state and independently shared source owners.
     pub fn snapshot(&self) -> PaintSnapshot {
-        PaintSnapshot(Arc::new(self.clone()))
+        PaintSnapshot(std::rc::Rc::new(self.clone()))
     }
     /// Original nonnegative setter: NaN and negative inputs become zero.
     pub fn set_stroke_width(&mut self, value: f32) {
@@ -227,10 +227,11 @@ impl Paint {
     pub fn shader_source(&self) -> Option<Arc<FilterShaderSource>> {
         self.shader.as_ref().map(|shader| {
             if let Some(filter) = &self.color_filter {
-                Arc::new(FilterShaderSource::ColorFilter {
+                FilterShaderSource::ColorFilter {
                     source: shader.clone(),
                     filter: filter.clone(),
-                })
+                }
+                .into_shared()
             } else {
                 shader.clone()
             }
@@ -244,10 +245,11 @@ impl Paint {
                 self.filtered_color().map(|v| f32::from(v) / 255.0),
             )),
             Some(source) => {
-                if let FilterShaderSource::Brush(brush) = source {
-                    if self.color_filter.is_none() && self.color[3] == 255 {
-                        return Ok(brush.clone());
-                    }
+                if let FilterShaderSource::Brush(brush) = source
+                    && self.color_filter.is_none()
+                    && self.color[3] == 255
+                {
+                    return Ok(brush.clone());
                 }
                 let mut brush = crate::shader::canvas_brush(source)?;
                 if let Some(filter) = &self.color_filter {

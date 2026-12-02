@@ -144,12 +144,10 @@ impl ManagedCaptureFrame {
     ) -> Result<Self, Error> {
         let padding = if let Some(value) = raster_override {
             raster_padding(value)
+        } else if shader_padding.is_nan() {
+            f32::NAN
         } else {
-            if shader_padding.is_nan() {
-                f32::NAN
-            } else {
-                shader_padding.max(0.0).ceil()
-            }
+            shader_padding.max(0.0).ceil()
         };
         if bounds.iter().any(|v| !v.is_finite())
             || bounds[2] <= 0.0

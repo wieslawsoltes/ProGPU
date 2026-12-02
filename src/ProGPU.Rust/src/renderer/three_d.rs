@@ -21,17 +21,10 @@ pub(super) struct ThreeDPipeline {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
 }
+#[derive(Default)]
 pub(super) struct ThreeDState {
     line: Option<ThreeDPipeline>,
     acis: Option<ThreeDPipeline>,
-}
-impl Default for ThreeDState {
-    fn default() -> Self {
-        Self {
-            line: None,
-            acis: None,
-        }
-    }
 }
 struct Binding {
     pipeline: wgpu::RenderPipeline,
@@ -165,9 +158,7 @@ impl Renderer {
             std::mem::size_of_val(compiled.three_d.edges.as_slice()),
         ] {
             let size = size as u64;
-            if size > limits.max_buffer_size
-                || size > u64::from(limits.max_storage_buffer_binding_size)
-            {
+            if size > limits.max_buffer_size || size > limits.max_storage_buffer_binding_size {
                 return Err(Error::Capacity);
             }
         }

@@ -374,6 +374,10 @@ impl Renderer {
         }
         Ok(())
     }
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The cache and submitted draw retain the same resolved target owner and its source leases"
+    )]
     async fn prepare_owned_shader(
         &mut self,
         recording: &OwnedShaderEffectRecording,

@@ -234,6 +234,15 @@ pub enum FilterShaderSource {
     Runtime(crate::runtime_effect::RuntimeEffectInstance),
 }
 impl FilterShaderSource {
+    /// Retain the immutable source for consumers of the shared filter graph.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Typed paint and filter recipes use the same Arc source identity and remain renderer-thread confined"
+    )]
+    pub(crate) fn into_shared(self) -> Arc<Self> {
+        Arc::new(self)
+    }
+
     /// Original shader-composition factory: fixed modes and arithmetic are
     /// admitted independently; a runtime blender rejects before publication.
     pub fn blend(
@@ -603,7 +612,7 @@ struct Node {
 }
 /// Immutable actual original filter generation; public factories never realize GPU work.
 #[derive(Clone, Debug)]
-pub struct ImageFilter(Arc<Node>);
+pub struct ImageFilter(std::rc::Rc<Node>);
 impl ImageFilter {
     /// Retain a complete original descriptor with bounded owned nesting. Unknown
     /// runtime source ownership stays explicit and is never evaluated as identity.
@@ -687,7 +696,7 @@ impl ImageFilter {
         if depth >= 256 {
             return Err(Error::Capacity);
         }
-        Ok(Self(Arc::new(Node {
+        Ok(Self(std::rc::Rc::new(Node {
             kind,
             input,
             crop,
@@ -786,7 +795,7 @@ impl ImageFilter {
         self.0.crop
     }
     pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        std::rc::Rc::as_ptr(&self.0) as usize
     }
     /// Original two-axis blur factory; tile mode stays retained even though the
     /// original retained blur evaluator uses its fixed edge policy.
@@ -916,7 +925,7 @@ impl ImageFilter {
     }
     /// Original Empty factory is an empty shader source, not the bound source.
     pub fn empty() -> Self {
-        Self(Arc::new(Node {
+        Self(std::rc::Rc::new(Node {
             kind: ImageFilterKind::Shader {
                 source: None,
                 dither: false,

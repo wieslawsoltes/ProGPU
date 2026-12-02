@@ -34,9 +34,7 @@ impl BoundedMaskPipelines {
             let (family, blend) = match draw {
                 DrawRange::Vector(_) => (Family::Vector, blend),
                 DrawRange::Text(_) => (Family::Text, blend),
-                DrawRange::HintedText(_, vertices, _) if matches!(vertices, 6 | 12) => {
-                    (Family::Hinted, blend)
-                }
+                DrawRange::HintedText(_, 6 | 12, _) => (Family::Hinted, blend),
                 DrawRange::Image(_, _, blend) => (Family::Image, *blend),
                 // Original mask render passes have only these four painter families.
                 // Other source operators must lower to a genuine supported draw.

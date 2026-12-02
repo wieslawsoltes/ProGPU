@@ -565,32 +565,30 @@ impl Renderer {
             })
             .collect();
         for draw in &compiled.draws {
-            if let DrawRange::ImageColor(_, source, matrix) = draw {
-                if !color_bindings.contains_key(&(*source, *matrix)) {
-                    let view = views.get(*source).ok_or(Error::ResourceDomain)?;
-                    let matrix_buffer = matrices.get(*matrix).ok_or(Error::ResourceDomain)?;
-                    color_bindings.insert(
-                        (*source, *matrix),
-                        device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("ProGPU retained image matrix ownership"),
-                            layout: &matrix_layout,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: wgpu::BindingResource::Sampler(&matrix_sampler),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::TextureView(view),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 2,
-                                    resource: matrix_buffer.as_entire_binding(),
-                                },
-                            ],
-                        }),
-                    );
-                }
+            if let DrawRange::ImageColor(_, source, matrix) = draw
+                && let std::collections::hash_map::Entry::Vacant(entry) =
+                    color_bindings.entry((*source, *matrix))
+            {
+                let view = views.get(*source).ok_or(Error::ResourceDomain)?;
+                let matrix_buffer = matrices.get(*matrix).ok_or(Error::ResourceDomain)?;
+                entry.insert(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU retained image matrix ownership"),
+                    layout: &matrix_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Sampler(&matrix_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: matrix_buffer.as_entire_binding(),
+                        },
+                    ],
+                }));
             }
         }
         prepared.metrics.uniform_bytes += matrices.len() as u64 * 96;

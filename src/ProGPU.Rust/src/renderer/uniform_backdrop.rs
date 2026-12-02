@@ -139,12 +139,11 @@ impl UniformBackdropEngine {
         if source.alpha() != ImageAlpha::Premultiplied || source.texture().format() != self.format {
             return Err(Error::UnsupportedExecution);
         }
-        if let Some([x, y, w, h]) = scissor {
-            if x.checked_add(w).is_none_or(|v| v > width)
-                || y.checked_add(h).is_none_or(|v| v > height)
-            {
-                return Err(Error::InvalidInput);
-            }
+        if let Some([x, y, w, h]) = scissor
+            && (x.checked_add(w).is_none_or(|v| v > width)
+                || y.checked_add(h).is_none_or(|v| v > height))
+        {
+            return Err(Error::InvalidInput);
         }
         let bytes = u64::from(width) * u64::from(height) * 4;
         if bytes > 256 * 1024 * 1024 {

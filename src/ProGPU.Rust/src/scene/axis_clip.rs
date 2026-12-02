@@ -220,7 +220,7 @@ mod tests {
     fn explicit_group_retains_original_bits_and_source_generation() {
         let mut source = Scene::default();
         source.clear_target([0.0; 4]).unwrap();
-        let frozen = Arc::new(source.clone());
+        let frozen = source.clone().into_shared();
         let mut target = Scene::default();
         let bounds = [-0.0, 0.25, 0.0, 1.0];
         target.draw_axis_clip(bounds, frozen.clone()).unwrap();

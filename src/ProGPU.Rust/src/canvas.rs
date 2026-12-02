@@ -137,7 +137,7 @@ pub(crate) enum Command {
         options: crate::picture_archive::ArchiveReplayOptions,
     },
     Leaf(Scene),
-    Layer(Arc<Layer>),
+    Layer(std::rc::Rc<Layer>),
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Layer {
@@ -337,7 +337,7 @@ impl Canvas {
                     .as_ref()
                     .is_some_and(|p| p.color_filter.is_some() || p.image_filter.is_some());
             if valid(layer.bounds) && (generates || !source.is_empty()) {
-                self.push(Command::Layer(Arc::new(Layer {
+                self.push(Command::Layer(std::rc::Rc::new(Layer {
                     source,
                     prior: layer.prior,
                     clips: layer.clips,

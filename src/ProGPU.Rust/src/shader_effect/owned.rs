@@ -29,7 +29,7 @@ pub trait ShaderEffectPreparation {
 /// Independent lease on one immutable source identity, original capture metadata
 /// and preparation recipe. Dropping a caller lease cannot retire recorded users.
 #[derive(Clone)]
-pub struct OwnedShaderEffectSource(Arc<SourceGeneration>);
+pub struct OwnedShaderEffectSource(std::rc::Rc<SourceGeneration>);
 struct SourceGeneration {
     capture: SourceCapture,
     translation: [f32; 2],
@@ -55,7 +55,7 @@ impl OwnedShaderEffectSource {
         if translation.iter().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput);
         }
-        Ok(Self(Arc::new(SourceGeneration {
+        Ok(Self(std::rc::Rc::new(SourceGeneration {
             capture,
             translation,
             preparation,
@@ -71,10 +71,10 @@ impl OwnedShaderEffectSource {
     }
     /// Actual source owner identity, independent of later target variants.
     pub fn same_source(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        std::rc::Rc::as_ptr(&self.0) as usize
     }
     pub(crate) fn preparation(&self) -> &dyn ShaderEffectPreparation {
         self.0.preparation.as_ref()
@@ -84,7 +84,7 @@ impl OwnedShaderEffectSource {
 /// Independently leased ordered source picture and recipe. The original source
 /// recording stays intact while each physical target realizes its own captures.
 #[derive(Clone)]
-pub struct OwnedShaderEffectRecording(Arc<RecordingGeneration>);
+pub struct OwnedShaderEffectRecording(std::rc::Rc<RecordingGeneration>);
 struct RecordingGeneration {
     scene: Arc<Scene>,
     source: OwnedShaderEffectSource,
@@ -105,7 +105,10 @@ impl OwnedShaderEffectRecording {
     ) -> Result<Self, Error> {
         let scene = scene.into();
         scene.validate_owned_shader_source()?;
-        Ok(Self(Arc::new(RecordingGeneration { scene, source })))
+        Ok(Self(std::rc::Rc::new(RecordingGeneration {
+            scene,
+            source,
+        })))
     }
     /// Original source picture, before any outer target placement.
     pub fn scene(&self) -> &Arc<Scene> {
@@ -117,10 +120,10 @@ impl OwnedShaderEffectRecording {
     }
     /// Whether two leases retain precisely the same recorded generation.
     pub fn same_recording(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        std::rc::Rc::as_ptr(&self.0) as usize
     }
 }
 
@@ -131,7 +134,11 @@ impl OwnedShaderEffectRecording {
 /// This does not freeze external aliases that callers previously retained.
 /// Once published, callers must not mutate or explicitly destroy its texture.
 #[derive(Clone)]
-pub struct OwnedShaderEffectTexture(Arc<TextureGeneration>);
+pub struct OwnedShaderEffectTexture(std::rc::Rc<TextureGeneration>);
+#[expect(
+    clippy::large_enum_variant,
+    reason = "A single outer Rc owns each complete capture generation"
+)]
 enum TextureGeneration {
     Capture(CapturedScene),
     Source(CapturedSourceScene),
@@ -147,16 +154,16 @@ impl std::fmt::Debug for OwnedShaderEffectTexture {
 impl OwnedShaderEffectTexture {
     /// Transfer an actual independently allocated completed scene capture.
     pub fn from_capture(capture: CapturedScene) -> Self {
-        Self(Arc::new(TextureGeneration::Capture(capture)))
+        Self(std::rc::Rc::new(TextureGeneration::Capture(capture)))
     }
     /// Transfer exact source picture, frame and completed source pixels together.
     pub fn from_source_capture(capture: CapturedSourceScene) -> Self {
-        Self(Arc::new(TextureGeneration::Source(capture)))
+        Self(std::rc::Rc::new(TextureGeneration::Source(capture)))
     }
     /// Retain actual raw-cache pixels, source identity/revision and raster policy.
     /// Cloned cache tokens remain leases on the same completed immutable owner.
     pub fn from_cache_sampler(capture: CacheSamplerRaster) -> Self {
-        Self(Arc::new(TextureGeneration::Cache(capture)))
+        Self(std::rc::Rc::new(TextureGeneration::Cache(capture)))
     }
     /// Borrow the exact completed image. Do not mutate or destroy its texture.
     pub fn image(&self) -> &GpuImage {
@@ -187,7 +194,7 @@ impl OwnedShaderEffectTexture {
     }
     /// Whether these leases retain the same completed producer token.
     pub fn same_generation(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
     }
 }
 impl From<CapturedScene> for OwnedShaderEffectTexture {

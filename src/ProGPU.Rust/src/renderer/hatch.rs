@@ -139,9 +139,7 @@ impl Renderer {
             std::mem::size_of_val(compiled.hatches.segments.as_slice()),
         ] {
             let size = u64::try_from(size).map_err(|_| Error::Capacity)?;
-            if size > limits.max_buffer_size
-                || size > u64::from(limits.max_storage_buffer_binding_size)
-            {
+            if size > limits.max_buffer_size || size > limits.max_storage_buffer_binding_size {
                 return Err(Error::Capacity);
             }
         }

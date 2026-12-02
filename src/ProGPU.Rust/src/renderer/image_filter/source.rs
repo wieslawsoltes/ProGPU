@@ -92,10 +92,10 @@ fn preflight_inner(
             arithmetic,
             ..
         } => {
-            if let Some(p) = arithmetic {
-                if p.coefficients.iter().any(|v| !v.is_finite()) {
-                    return Err(Error::InvalidInput);
-                }
+            if let Some(p) = arithmetic
+                && p.coefficients.iter().any(|v| !v.is_finite())
+            {
+                return Err(Error::InvalidInput);
             }
             cost = preflight_inner(
                 renderer,
@@ -174,6 +174,10 @@ fn preflight_inner(
     Ok(cost)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The selected kernel source, capture frame, visit state and parent owner are independent"
+)]
 pub(super) async fn prepare(
     renderer: &Renderer,
     state: &mut ImageFilterState,
@@ -269,18 +273,17 @@ fn prepare_inner<'a>(
                     && !has_filter(foreground)
                     && arithmetic.is_none()
                     && *mode == LayerBlend::SrcOver
+                    && let Some(brush) = composed_conical(background, foreground, local)?
                 {
-                    if let Some(brush) = composed_conical(background, foreground, local)? {
-                        return scene_pass(
-                            renderer,
-                            brush_scene(brush, size)?,
-                            size,
-                            None,
-                            sampling,
-                            metrics,
-                        )
-                        .await;
-                    }
+                    return scene_pass(
+                        renderer,
+                        brush_scene(brush, size)?,
+                        size,
+                        None,
+                        sampling,
+                        metrics,
+                    )
+                    .await;
                 }
                 let background = prepare_inner(
                     renderer,
@@ -378,10 +381,10 @@ fn prepare_inner<'a>(
                     passes,
                 )
                 .await?;
-                if !*is_raw {
-                    if let Some(color) = source.color_space.as_ref().filter(|c| !c.is_srgb()) {
-                        input = transfer(state, input, color, metrics, passes).await?;
-                    }
+                if !*is_raw
+                    && let Some(color) = source.color_space.as_ref().filter(|c| !c.is_srgb())
+                {
+                    input = transfer(state, input, color, metrics, passes).await?;
                 }
                 let rect = FilterRect::texture(source.image.size());
                 let local = concat(local, *matrix)?;
@@ -452,10 +455,14 @@ async fn scene_pass(
     sampling: ImageSamplingPath,
     metrics: &mut ImageFilterMetrics,
 ) -> Result<Pass, Error> {
-    let p = capture::prepare(renderer, Arc::new(scene), size, frame, sampling, true).await?;
+    let p = capture::prepare(renderer, scene.into_shared(), size, frame, sampling, true).await?;
     p.add_metrics(metrics)?;
     Ok(Pass::Scene(p))
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The source image placement and complete target/capture policy are independent"
+)]
 async fn source_image(
     renderer: &Renderer,
     state: &mut ImageFilterState,
@@ -608,13 +615,11 @@ fn placed_brush(
 ) -> Result<Brush, Error> {
     let mut brush = brush.clone();
     preflight::finite_matrix(local)?;
-    if direct {
-        if let BrushKind::PerlinNoise(noise) = &mut brush.kind {
-            if let Some(inverse) = filter.inverse_effective() {
-                noise.transform = FilterTransform::new(inverse).concatenate(noise.transform);
-            }
-            return Ok(brush);
+    if direct && let BrushKind::PerlinNoise(noise) = &mut brush.kind {
+        if let Some(inverse) = filter.inverse_effective() {
+            noise.transform = FilterTransform::new(inverse).concatenate(noise.transform);
         }
+        return Ok(brush);
     }
     if matches!(brush.kind, BrushKind::Solid(_)) {
         return Ok(brush);

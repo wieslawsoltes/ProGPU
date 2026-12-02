@@ -79,6 +79,14 @@ impl VisualShaderTarget {
     }
 }
 impl Builder<'_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The original source frame, capture scopes, visual identity and shader draw frame remain independent"
+    )]
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The cached target and shader draw share the exact thread-affine source recording"
+    )]
     pub(super) async fn shader(
         &mut self,
         node: &VisualSnapshot,
@@ -341,6 +349,10 @@ fn target_context(
         suppress_cached_cleartype: suppress,
     }))
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Reuse compares independent source, clip, target and producer identities"
+)]
 fn unchanged(
     renderer: &Renderer,
     owner: &Arc<()>,

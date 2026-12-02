@@ -212,7 +212,7 @@ impl RuntimeEffect {
         } else {
             local_matrix
         };
-        Ok(RuntimeEffectInstance(Arc::new(Instance {
+        Ok(RuntimeEffectInstance(std::rc::Rc::new(Instance {
             effect: self.clone(),
             uniforms: uniforms.snapshot(),
             children: children.snapshot(),
@@ -388,7 +388,7 @@ impl RuntimeEffectChild {
 }
 impl From<FilterShaderSource> for RuntimeEffectChild {
     fn from(value: FilterShaderSource) -> Self {
-        Self::Shader(Arc::new(value))
+        Self::Shader(value.into_shared())
     }
 }
 impl From<Arc<FilterShaderSource>> for RuntimeEffectChild {
@@ -417,7 +417,7 @@ struct Instance {
 /// Immutable original instance, retaining source, exact uniform bytes, ordered
 /// null/typed children and local transform beyond all builder mutations.
 #[derive(Clone, Debug)]
-pub struct RuntimeEffectInstance(Arc<Instance>);
+pub struct RuntimeEffectInstance(std::rc::Rc<Instance>);
 impl RuntimeEffectInstance {
     /// Actual immutable declaration owner.
     pub fn effect(&self) -> &RuntimeEffect {
@@ -441,10 +441,10 @@ impl RuntimeEffectInstance {
     }
     /// Actual immutable instance owner, independent of source or binding equality.
     pub fn same_owner(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        std::rc::Rc::as_ptr(&self.0) as usize
     }
 }
 

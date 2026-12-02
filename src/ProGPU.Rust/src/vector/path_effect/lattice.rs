@@ -113,11 +113,13 @@ fn contains(
         });
     Ok(if source.inverse { !inside } else { inside })
 }
+type MeasuredContours = (Vec<Vec<[f32; 2]>>, [f32; 2], [f32; 2]);
+
 fn contours(
     source: &PathEffectSource,
     inverse: EffectMatrix,
     scale: f32,
-) -> Result<Option<(Vec<Vec<[f32; 2]>>, [f32; 2], [f32; 2])>, Error> {
+) -> Result<Option<MeasuredContours>, Error> {
     let mut result = Vec::new();
     let mut min = [f32::INFINITY; 2];
     let mut max = [f32::NEG_INFINITY; 2];

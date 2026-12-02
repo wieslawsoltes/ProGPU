@@ -120,7 +120,7 @@ impl GpuHitIndex {
         }
         let limits = device.limits();
         let compute = HitQueryComputeLimits {
-            max_storage_buffer_binding_size: u64::from(limits.max_storage_buffer_binding_size),
+            max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
             max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage,
             max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
             max_compute_workgroup_size_x: limits.max_compute_workgroup_size_x,
@@ -147,7 +147,7 @@ impl GpuHitIndex {
         ];
         if sizes.iter().any(|&bytes| {
             bytes > limits.max_buffer_size
-                || bytes > u64::from(limits.max_storage_buffer_binding_size)
+                || bytes > limits.max_storage_buffer_binding_size
                 || bytes > u64::from(u32::MAX)
         }) {
             return Err(Error::Capacity.into());

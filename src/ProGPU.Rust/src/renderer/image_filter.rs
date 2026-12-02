@@ -402,9 +402,8 @@ impl Renderer {
                 .clone();
             let mips = if source.draw.sampling.uses_mipmaps() {
                 let format = output.texture().format();
-                if !state.mips.contains_key(&format) {
-                    state.mips.insert(
-                        format,
+                if let std::collections::hash_map::Entry::Vacant(e) = state.mips.entry(format) {
+                    e.insert(
                         image::pipeline(&self.device, format, true, LayerBlend::SrcOver, false)
                             .await?,
                     );
@@ -470,6 +469,10 @@ impl Renderer {
         prepared.image_filters = Some(PreparedImageFilteredImages { draws, metrics });
         Ok(())
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "An operation owns distinct input images, output geometry and per-plan state"
+    )]
     async fn prepare_filter_operation(
         &self,
         state: &mut ImageFilterState,

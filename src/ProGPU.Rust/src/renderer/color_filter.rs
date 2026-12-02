@@ -287,10 +287,10 @@ impl Renderer {
         {
             return Err(Error::Capacity);
         }
-        if let ImageSource::Gpu(i) = &draw.draw.image {
-            if i.device() != &self.device {
-                return Err(Error::ResourceDomain);
-            }
+        if let ImageSource::Gpu(i) = &draw.draw.image
+            && i.device() != &self.device
+        {
+            return Err(Error::ResourceDomain);
         }
         if limits.max_compute_invocations_per_workgroup < 256
             || limits.max_compute_workgroup_size_x < 16

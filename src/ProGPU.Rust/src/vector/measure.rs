@@ -306,10 +306,8 @@ impl PathMeasure {
         let mut current = [0.0; 2];
         for command in path.commands.iter() {
             if let MeasureCommand::Move(point) = *command {
-                if force_closed {
-                    if let Some(index) = contour {
-                        self.storage.contours[index].close()?;
-                    }
+                if force_closed && let Some(index) = contour {
+                    self.storage.contours[index].close()?;
                 }
                 current = point;
                 contour = Some(self.storage.contour(point)?);
@@ -338,10 +336,8 @@ impl PathMeasure {
             self.storage.contours[index].add(curve, count)?;
             current = curve.end();
         }
-        if force_closed {
-            if let Some(index) = contour {
-                self.storage.contours[index].close()?;
-            }
+        if force_closed && let Some(index) = contour {
+            self.storage.contours[index].close()?;
         }
         self.current = (self.storage.count != 0).then_some(0);
         Ok(())
@@ -493,10 +489,10 @@ impl Drop for PathMeasure {
         storage.reset();
         if storage.can_retain() {
             STORAGE.with(|pool| {
-                if let Ok(mut pool) = pool.try_borrow_mut() {
-                    if pool.is_none() {
-                        *pool = Some(storage);
-                    }
+                if let Ok(mut pool) = pool.try_borrow_mut()
+                    && pool.is_none()
+                {
+                    *pool = Some(storage);
                 }
             });
         }

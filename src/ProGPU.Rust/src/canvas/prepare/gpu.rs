@@ -414,10 +414,10 @@ impl CanvasPicture {
     }
 }
 fn source_device(source: &ImageSource, context: &ImageContext) -> Result<()> {
-    if let ImageSource::Gpu(image) = source {
-        if image.device() != context.device() {
-            return Err(Error::ResourceDomain.into());
-        }
+    if let ImageSource::Gpu(image) = source
+        && image.device() != context.device()
+    {
+        return Err(Error::ResourceDomain.into());
     }
     Ok(())
 }
@@ -528,7 +528,7 @@ async fn capture_format(
 ) -> Result<TextureImage> {
     admit_capture(size, format)?;
     captures
-        .capture(Arc::new(scene), size, Matrix4::IDENTITY, format)
+        .capture(scene.into_shared(), size, Matrix4::IDENTITY, format)
         .await
 }
 async fn capture(
@@ -743,7 +743,7 @@ async fn prepare_painted(
                 path_compiler,
             )?;
             source.push_mask(Mask::Source(crate::mask::SourceMask::new(
-                Arc::new(mask),
+                mask.into_shared(),
                 Matrix4::IDENTITY,
             )?))?;
             let mut draw = shader.draw([

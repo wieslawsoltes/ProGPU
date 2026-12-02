@@ -398,7 +398,7 @@ fn dash(
     phase: f32,
     scale: f32,
 ) -> Result<(bool, PathEffectSource), Error> {
-    if intervals.is_empty() || intervals.len() % 2 != 0 || !phase.is_finite() {
+    if intervals.is_empty() || !intervals.len().is_multiple_of(2) || !phase.is_finite() {
         return Ok(rejected(source));
     }
     let mut total = 0.0;

@@ -136,7 +136,7 @@ impl HintedPaintState {
         for payload in payloads {
             if payload.is_empty()
                 || payload.len() as u64 > limits.max_buffer_size
-                || payload.len() as u64 > u64::from(limits.max_storage_buffer_binding_size)
+                || payload.len() as u64 > limits.max_storage_buffer_binding_size
             {
                 return Err(Error::Capacity);
             }
@@ -196,6 +196,10 @@ impl HintedPaintState {
             layout: self.pipelines[0].get_bind_group_layout(0),
         })
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The original hinted raster draw consumes independent target, draw and mask bindings"
+    )]
     pub(in crate::renderer) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,

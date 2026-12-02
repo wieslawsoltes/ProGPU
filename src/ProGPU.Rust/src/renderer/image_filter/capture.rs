@@ -220,7 +220,7 @@ pub(super) async fn operation(
     }
     prepare(
         renderer,
-        Arc::new(scene),
+        scene.into_shared(),
         size,
         frame,
         sampling,

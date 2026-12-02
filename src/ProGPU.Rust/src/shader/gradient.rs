@@ -3,6 +3,7 @@ use crate::vector::{
     GradientInterpolation, GradientOptions, GradientSpread, GradientStop, LinearGradient,
     RadialGradient, SweepGradient, TwoPointConicalGradient,
 };
+use std::sync::OnceLock;
 use wide::f32x4 as V;
 /// Immutable original small-inline gradient stop inventory. No sorting,
 /// monotonicity repair or premultiplication is performed by the factory.

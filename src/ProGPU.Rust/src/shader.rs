@@ -12,7 +12,7 @@ use crate::{
     scene::LayerBlend,
     vector::{Brush, BrushKind, Matrix4},
 };
-use std::sync::{Arc, OnceLock};
+use std::{cell::OnceCell, rc::Rc, sync::Arc};
 mod brush;
 #[cfg(feature = "gpu")]
 mod gpu;
@@ -25,28 +25,28 @@ pub type ShaderSampling = FilterSampling;
 #[derive(Debug)]
 struct ShaderOwner {
     source: Arc<FilterShaderSource>,
-    material: OnceLock<Option<Arc<Brush>>>,
+    material: OnceCell<Option<Arc<Brush>>>,
 }
 /// One immutable original shader generation. Clone retains actual image/picture,
 /// runtime uniforms, child shaders and filter owners without executing callbacks.
 #[derive(Clone, Debug)]
-pub struct Shader(Arc<ShaderOwner>);
+pub struct Shader(Rc<ShaderOwner>);
 impl Shader {
     /// Retain a complete typed source graph after bounded ownership admission.
     /// A runtime source remains a real unsupported execution category.
     pub fn from_source(source: Arc<FilterShaderSource>) -> Result<Self, Error> {
         source.runtime_support()?;
-        Ok(Self(Arc::new(ShaderOwner {
+        Ok(Self(Rc::new(ShaderOwner {
             source,
-            material: OnceLock::new(),
+            material: OnceCell::new(),
         })))
     }
     fn material(brush: Brush) -> Self {
         let brush = Arc::new(brush);
-        let material = OnceLock::new();
+        let material = OnceCell::new();
         let _ = material.set(Some(brush.clone()));
-        Self(Arc::new(ShaderOwner {
-            source: Arc::new(FilterShaderSource::Brush(brush)),
+        Self(Rc::new(ShaderOwner {
+            source: FilterShaderSource::Brush(brush).into_shared(),
             material,
         }))
     }
@@ -101,27 +101,32 @@ impl Shader {
         background: &Self,
         foreground: &Self,
     ) -> Result<Self, Error> {
-        Self::from_source(Arc::new(FilterShaderSource::blend(
-            blender,
-            background.source(),
-            foreground.source(),
-        )?))
+        Self::from_source(
+            FilterShaderSource::blend(blender, background.source(), foreground.source())?
+                .into_shared(),
+        )
     }
     /// Original wrapper retains the child's identity and complete local matrix.
     /// It is not flattened into gradient stops, image source or picture metadata.
     pub fn with_local_matrix(&self, matrix: CanvasMatrix) -> Result<Self, Error> {
-        Self::from_source(Arc::new(FilterShaderSource::LocalMatrix {
-            source: self.source(),
-            matrix: matrix.matrix4(),
-        }))
+        Self::from_source(
+            FilterShaderSource::LocalMatrix {
+                source: self.source(),
+                matrix: matrix.matrix4(),
+            }
+            .into_shared(),
+        )
     }
     /// Original shader color-filter wrapper. Canvas executes this as a separate
     /// image filter; public to_brush keeps its independent stop-filter policy.
     pub fn with_color_filter(&self, filter: ColorFilter) -> Result<Self, Error> {
-        Self::from_source(Arc::new(FilterShaderSource::ColorFilter {
-            source: self.source(),
-            filter,
-        }))
+        Self::from_source(
+            FilterShaderSource::ColorFilter {
+                source: self.source(),
+                filter,
+            }
+            .into_shared(),
+        )
     }
     /// Explicit already-retained immutable image producer. Public texture-image
     /// factories separately make the original owned base-level copy.
@@ -132,13 +137,16 @@ impl Shader {
         matrix: CanvasMatrix,
         is_raw: bool,
     ) -> Result<Self, Error> {
-        Self::from_source(Arc::new(FilterShaderSource::Image {
-            source,
-            tile,
-            sampling,
-            matrix: matrix.matrix4(),
-            is_raw,
-        }))
+        Self::from_source(
+            FilterShaderSource::Image {
+                source,
+                tile,
+                sampling,
+                matrix: matrix.matrix4(),
+                is_raw,
+            }
+            .into_shared(),
+        )
     }
     /// Explicit immutable CPU pixel source with deferred canonical GPU upload.
     /// The optional selected transfer remains distinct from raw-image bypass.
@@ -177,13 +185,16 @@ impl Shader {
             return Err(Error::InvalidInput);
         }
         let tile = tile.unwrap_or(source.target);
-        Self::from_source(Arc::new(FilterShaderSource::Picture {
-            source,
-            matrix: matrix.matrix4(),
-            tile,
-            tile_modes,
-            sampling,
-        }))
+        Self::from_source(
+            FilterShaderSource::Picture {
+                source,
+                matrix: matrix.matrix4(),
+                tile,
+                tile_modes,
+                sampling,
+            }
+            .into_shared(),
+        )
     }
     /// Actual reflected runtime instance and immutable child/uniform generation.
     /// Existing runtime source-language execution gates remain unchanged.
@@ -191,7 +202,7 @@ impl Shader {
         if instance.program().kind() != crate::runtime_effect::RuntimeEffectKind::Shader {
             return Err(Error::InvalidInput);
         }
-        Self::from_source(Arc::new(FilterShaderSource::Runtime(instance)))
+        Self::from_source(FilterShaderSource::Runtime(instance).into_shared())
     }
     /// O(1) exact graph owner for Paint and canonical image-filter execution.
     pub fn source(&self) -> Arc<FilterShaderSource> {
@@ -203,7 +214,7 @@ impl Shader {
     }
     /// Original owner identity, independent of structural/color equality.
     pub fn same_owner(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.0, &other.0)
     }
     /// Independent original public vector-brush conversion. Returned mutable
     /// gradient arrays are copies; shader/image/picture ownership stays frozen.

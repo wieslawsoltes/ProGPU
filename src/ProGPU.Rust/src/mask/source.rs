@@ -72,7 +72,7 @@ impl SourceMask {
             Matrix4::IDENTITY,
             1.0,
         )?)?;
-        let mut result = Self::bounded(Arc::new(scene), bounds, transform)?;
+        let mut result = Self::bounded(scene.into_shared(), bounds, transform)?;
         if let BrushKind::Solid(color) = &brush.kind {
             let alpha = color[3] * brush.opacity;
             result.solid_alpha = Some(if alpha.is_finite() {

@@ -233,6 +233,10 @@ impl Renderer {
             .await
     }
     /// Prepare original visual ordering, source scopes, effects and cache policy.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The visual API retains one shared immutable snapshot with thread-affine descendants"
+    )]
     pub async fn prepare_visual_with_options(
         &mut self,
         visual: &Visual,
@@ -249,6 +253,10 @@ impl Renderer {
     /// Prepare an already frozen generation without executing any UI/source callback
     /// from the visual tree. Typed nested CachedPicture sources retain their own
     /// explicitly preparation-only refresh contract.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Prepared visuals retain the shared recording generation used by interaction and replay"
+    )]
     pub async fn prepare_visual_snapshot(
         &mut self,
         snapshot: Arc<VisualSnapshot>,
@@ -339,6 +347,10 @@ struct Builder<'a> {
     depth: u8,
 }
 impl Builder<'_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Visual traversal carries independent inherited transforms, clipping and backdrop state"
+    )]
     fn node<'a>(
         &'a mut self,
         node: &'a VisualSnapshot,
@@ -517,6 +529,14 @@ impl Builder<'_> {
             Ok(scene)
         })
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Isolated capture keeps the source visual and its materialized frame independent"
+    )]
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Retained visual replay and caches use the same shared generation and actual thread-affine sources"
+    )]
     async fn isolated(
         &mut self,
         node: &VisualSnapshot,
@@ -820,6 +840,10 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The original ordered clip, opacity, mask and effect scopes have independent inputs"
+    )]
     async fn scopes(
         &mut self,
         scene: &mut Scene,

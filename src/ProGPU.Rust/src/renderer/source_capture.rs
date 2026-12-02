@@ -125,7 +125,7 @@ impl CaptureSourceIdentity {
 /// Cloning retains the original recording, texture, device and request together.
 /// Sampling does not apply consumer brush opacity, transform or effect bounds.
 #[derive(Clone)]
-pub struct CacheSamplerRaster(Arc<CacheSamplerGeneration>);
+pub struct CacheSamplerRaster(std::rc::Rc<CacheSamplerGeneration>);
 struct CacheSamplerGeneration {
     capture: CapturedSourceScene,
     source: CaptureSourceIdentity,
@@ -203,13 +203,15 @@ impl Renderer {
         if capture.image().device() != &actual_device || self.device != actual_device {
             return Err(Error::ResourceDomain);
         }
-        Ok(CacheSamplerRaster(Arc::new(CacheSamplerGeneration {
-            capture,
-            source: identity,
-            revision,
-            enable_cleartype,
-            frame,
-        })))
+        Ok(CacheSamplerRaster(std::rc::Rc::new(
+            CacheSamplerGeneration {
+                capture,
+                source: identity,
+                revision,
+                enable_cleartype,
+                frame,
+            },
+        )))
     }
 }
 

@@ -331,18 +331,15 @@ impl Renderer {
         }
         let size = draw.source.size();
         let managed_bpp = match &draw.source {
-            ImageEffectSource::Rgb(source) => {
-                let bpp = match source {
-                    ImageSource::Pixels(i) => u64::from(i.format().bytes_per_pixel()),
-                    ImageSource::Gpu(i) => {
-                        if i.device() != &self.device {
-                            return Err(Error::ResourceDomain);
-                        }
-                        BlurInput::image(i).managed_bytes_per_pixel()
+            ImageEffectSource::Rgb(source) => match source {
+                ImageSource::Pixels(i) => u64::from(i.format().bytes_per_pixel()),
+                ImageSource::Gpu(i) => {
+                    if i.device() != &self.device {
+                        return Err(Error::ResourceDomain);
                     }
-                };
-                bpp
-            }
+                    BlurInput::image(i).managed_bytes_per_pixel()
+                }
+            },
             ImageEffectSource::Gpu(source) => {
                 if source.device() != &self.device {
                     return Err(Error::ResourceDomain);
@@ -382,6 +379,10 @@ impl Renderer {
             Ok((0, 1))
         }
     }
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "The preflight hashes immutable texture identity and explicit captured generations"
+    )]
     pub(super) fn preflight_image_effects(&self, scene: &Scene) -> Result<(u64, u32), Error> {
         let mut bytes = 0u64;
         let mut passes = 0u32;
@@ -397,6 +398,10 @@ impl Renderer {
         }
         Ok((bytes, passes))
     }
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "The preflight hashes immutable texture identity and explicit captured generations"
+    )]
     pub(super) fn validate_image_effects(
         &self,
         compiled: &CompiledScene,
@@ -457,6 +462,10 @@ impl Renderer {
         }
         Ok((texture_bytes, passes))
     }
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "Deduplication only compares immutable texture identities and captured sampling descriptors"
+    )]
     pub(super) async fn prepare_image_effects(
         &mut self,
         compiled: &CompiledScene,

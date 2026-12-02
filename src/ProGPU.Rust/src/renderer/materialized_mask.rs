@@ -1025,7 +1025,7 @@ fn resolve_geometry(
                     sampling: Default::default(),
                 })?;
             }
-            let scene = Arc::new(scene);
+            let scene = scene.into_shared();
             Mask::Source(if let Some([l, t, r, b]) = geometry.geometry.bounds() {
                 crate::mask::SourceMask::bounded(scene, [l, t, r - l, b - t], matrix)?
             } else {

@@ -79,10 +79,10 @@ impl ImageFilteredImageDraw {
     /// Check every actual retained source image and nested picture generation,
     /// including branches that an eventual identity/empty result does not paint.
     pub fn preflight_source_devices(&self, device: &wgpu::Device) -> Result<(), Error> {
-        if let ImageSource::Gpu(image) = &self.draw.image {
-            if image.device() != device {
-                return Err(Error::ResourceDomain);
-            }
+        if let ImageSource::Gpu(image) = &self.draw.image
+            && image.device() != device
+        {
+            return Err(Error::ResourceDomain);
         }
         self.filter
             .preflight_source_devices(device, self.request.maximum_steps)
@@ -98,10 +98,10 @@ impl ImageFilter {
         maximum_steps: usize,
     ) -> Result<(), Error> {
         fn image(source: &ImageSource, device: &wgpu::Device) -> Result<(), Error> {
-            if let ImageSource::Gpu(image) = source {
-                if image.device() != device {
-                    return Err(Error::ResourceDomain);
-                }
+            if let ImageSource::Gpu(image) = source
+                && image.device() != device
+            {
+                return Err(Error::ResourceDomain);
             }
             Ok(())
         }

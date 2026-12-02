@@ -320,6 +320,15 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Share a frozen scene with the existing retained replay and capture APIs.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The replay API shares Arc scenes on the renderer thread and retains their original source owners"
+    )]
+    pub(crate) fn into_shared(self) -> Arc<Self> {
+        Arc::new(self)
+    }
+
     #[cfg(feature = "gpu")]
     pub(crate) fn commands(&self) -> &[Command] {
         &self.commands
@@ -881,7 +890,7 @@ impl Scene {
                     _ => None,
                 })
             })
-            .last();
+            .next_back();
         let mut image_mesh = Mesh::default();
         let mut images = Vec::new();
         let mut image_bindings = HashMap::new();

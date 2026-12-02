@@ -218,6 +218,10 @@ impl ManagedPathAtlas {
         Ok(())
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "Atlas equality uses immutable path bytes and raster parameters independently of the memoized hash"
+    )]
     pub fn plan(
         &self,
         rasters: &[ScenePathRaster],
@@ -310,6 +314,10 @@ impl ManagedPathAtlas {
         ))
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "Atlas equality uses immutable path bytes and raster parameters independently of the memoized hash"
+    )]
     fn recover(&self, keys: &[Key], frame: u64) -> Result<(AtlasLayout, Plan), Error> {
         let current: HashSet<_> = keys.iter().collect();
         let recent = self
@@ -347,6 +355,10 @@ impl ManagedPathAtlas {
         ))
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "Atlas equality uses immutable path bytes and raster parameters independently of the memoized hash"
+    )]
     fn replacement_plan(
         allocator: Allocator,
         new_tiles: Vec<(Key, Tile)>,
@@ -376,6 +388,10 @@ impl ManagedPathAtlas {
         )
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "Atlas equality uses immutable path bytes and raster parameters independently of the memoized hash"
+    )]
     fn repack(
         &self,
         mut keys: Vec<Key>,
@@ -401,6 +417,10 @@ impl ManagedPathAtlas {
         Some((allocator, entries))
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "Atlas equality uses immutable path bytes and raster parameters independently of the memoized hash"
+    )]
     pub async fn realize(
         &mut self,
         rasterizer: &mut PathRasterizer,

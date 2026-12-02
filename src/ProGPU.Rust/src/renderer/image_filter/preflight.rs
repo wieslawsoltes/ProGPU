@@ -124,16 +124,13 @@ fn draw_cost(
                 if parameters.iter().all(|p| p.radius == 0)
                     && step.inputs.first() == Some(&0)
                     && !ImageFilteredImageDraw::needs_normalization(&draw.draw.image)
+                    && let ImageSource::Gpu(source) = &draw.draw.image
+                    && !source
+                        .texture()
+                        .usage()
+                        .contains(wgpu::TextureUsages::COPY_SRC)
                 {
-                    if let ImageSource::Gpu(source) = &draw.draw.image {
-                        if !source
-                            .texture()
-                            .usage()
-                            .contains(wgpu::TextureUsages::COPY_SRC)
-                        {
-                            return Err(Error::ResourceDomain);
-                        }
-                    }
+                    return Err(Error::ResourceDomain);
                 }
             }
             Operation::Convolution { parameters, kernel } => {
@@ -143,7 +140,7 @@ fn draw_cost(
                 if kernel.len() < count {
                     return Err(Error::InvalidInput);
                 }
-                if count as u64 * 4 > u64::from(limits.max_storage_buffer_binding_size) {
+                if count as u64 * 4 > limits.max_storage_buffer_binding_size {
                     return Err(Error::Capacity);
                 }
             }
@@ -266,16 +263,15 @@ fn draw_cost(
         }
     }
     if draw.draw.sampling.uses_mipmaps() {
-        if plan.output() == 0 && !ImageFilteredImageDraw::needs_normalization(&draw.draw.image) {
-            if let ImageSource::Gpu(image) = &draw.draw.image {
-                if !image
-                    .texture()
-                    .usage()
-                    .contains(wgpu::TextureUsages::COPY_SRC)
-                {
-                    return Err(Error::ResourceDomain);
-                }
-            }
+        if plan.output() == 0
+            && !ImageFilteredImageDraw::needs_normalization(&draw.draw.image)
+            && let ImageSource::Gpu(image) = &draw.draw.image
+            && !image
+                .texture()
+                .usage()
+                .contains(wgpu::TextureUsages::COPY_SRC)
+        {
+            return Err(Error::ResourceDomain);
         }
         let (bytes, levels) = cf::mip_storage(plan.output_size());
         let bytes = bytes

@@ -47,6 +47,10 @@ impl Scene {
     }
 }
 
+#[expect(
+    clippy::arc_with_non_send_sync,
+    reason = "Static DXF capture retains the exact shared draw generation and its thread-affine atlas source"
+)]
 fn place_scene(
     source: &Scene,
     frame: SourceRenderFrame,
@@ -177,7 +181,7 @@ fn place_scene(
                     .map(|edges| storage_edges(edges, transform))
                     .transpose()?;
                 let mut placed = layer.as_ref().clone();
-                placed.scene = Arc::new(child);
+                placed.scene = child.into_shared();
                 placed.place_bounds(edges);
                 Command::Layer(Box::new(placed))
             }
@@ -187,7 +191,7 @@ fn place_scene(
                 }
                 let edges = place_edges(axis.bounds_edges(), transform)?;
                 let child = place_scene(axis.scene(), frame, depth + 1, inverse)?;
-                Command::AxisClip(Box::new(axis.placed(Arc::new(child), edges)))
+                Command::AxisClip(Box::new(axis.placed(child.into_shared(), edges)))
             }
             #[cfg(feature = "gpu")]
             Command::BackdropMaterial(draw) => {
@@ -714,10 +718,10 @@ fn preflight_devices(
                 }
             }
             Command::Series(draw) => {
-                if let crate::series::SeriesSource::Gpu(buffer) = &draw.source {
-                    if !buffer.is_owned_by(device) {
-                        return Err(Error::ResourceDomain);
-                    }
+                if let crate::series::SeriesSource::Gpu(buffer) = &draw.source
+                    && !buffer.is_owned_by(device)
+                {
+                    return Err(Error::ResourceDomain);
                 }
             }
             Command::ImageEffect(draw) => {
@@ -899,7 +903,7 @@ fn apply_opacity(scene: &mut Scene, opacity: f32) -> Result<(), Error> {
             Command::AxisClip(v) => {
                 let mut child = v.scene().clone();
                 apply_opacity(&mut child, opacity)?;
-                **v = v.placed(Arc::new(child), v.bounds_edges());
+                **v = v.placed(child.into_shared(), v.bounds_edges());
             }
             #[cfg(feature = "gpu")]
             Command::ShaderEffect(_)

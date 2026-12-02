@@ -88,6 +88,10 @@ impl StaticDxfDraw {
 }
 impl Scene {
     /// Validate and append the owned static DXF draw in painter order.
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The public compiled scene API retains original static DXF draws through a shared Arc generation"
+    )]
     pub fn draw_static_dxf(&mut self, draw: StaticDxfDraw) -> Result<(), Error> {
         draw.validate()?;
         self.commands.try_reserve(1).map_err(|_| Error::Capacity)?;

@@ -44,10 +44,10 @@ mod device {
             match owner {
                 Owner::Shader(shader) => match shader {
                     FilterShaderSource::Image { source, .. } => {
-                        if let ImageSource::Gpu(image) = &source.image {
-                            if image.device() != device {
-                                return Err(Error::ResourceDomain);
-                            }
+                        if let ImageSource::Gpu(image) = &source.image
+                            && image.device() != device
+                        {
+                            return Err(Error::ResourceDomain);
                         }
                     }
                     FilterShaderSource::Picture { source, .. } => {

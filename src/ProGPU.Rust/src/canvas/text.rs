@@ -163,6 +163,10 @@ impl Canvas {
     }
     /// Original first-contour placement: either morph actual glyph controls or
     /// place their retained rotation-scale matrices at original advance midpoints.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The original text-on-path overload takes independent placement, flags and paint inputs"
+    )]
     pub fn draw_string_on_path(
         &mut self,
         text: &str,

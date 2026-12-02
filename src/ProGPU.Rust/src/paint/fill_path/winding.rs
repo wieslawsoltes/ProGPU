@@ -21,8 +21,10 @@ pub(super) fn normalize(
         }
     }
     let negative = dominant < 0.0;
-    let mut geometry = PathGeometry::default();
-    geometry.fill_rule = original.fill_rule;
+    let mut geometry = PathGeometry {
+        fill_rule: original.fill_rule,
+        ..PathGeometry::default()
+    };
     geometry
         .figures
         .try_reserve_exact(original.figures.len())

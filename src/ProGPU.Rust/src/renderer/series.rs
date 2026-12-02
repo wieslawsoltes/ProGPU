@@ -178,16 +178,15 @@ impl SeriesState {
                 0
             },
         };
-        if let Some(entry) = self.buffers.get_mut(&key) {
-            if entry
+        if let Some(entry) = self.buffers.get_mut(&key)
+            && entry
                 .source
                 .upgrade()
                 .is_some_and(|owner| Arc::ptr_eq(&owner, data.owner()))
-            {
-                entry.frame = self.frame;
-                metrics.point_reuses += 1;
-                return Ok(entry.buffer.clone());
-            }
+        {
+            entry.frame = self.frame;
+            metrics.point_reuses += 1;
+            return Ok(entry.buffer.clone());
         }
         let required = u64::from(data.point_count())
             .checked_mul(if expands {
@@ -199,7 +198,7 @@ impl SeriesState {
         let size = required.max(64);
         if size > device.limits().max_buffer_size
             || (draw.kind == SeriesKind::Line
-                && size > u64::from(device.limits().max_storage_buffer_binding_size))
+                && size > device.limits().max_storage_buffer_binding_size)
         {
             return Err(Error::Capacity);
         }

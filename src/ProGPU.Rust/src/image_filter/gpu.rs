@@ -613,13 +613,13 @@ fn plan<'a>(
                     kernel.input_count() + 2
                 }
             || kernel.parameter_size() > limits.max_buffer_size
-            || kernel.parameter_size() > u64::from(limits.max_uniform_buffer_binding_size)
+            || kernel.parameter_size() > limits.max_uniform_buffer_binding_size
             || workgroups
                 .iter()
                 .any(|v| *v > limits.max_compute_workgroups_per_dimension)
             || kernel.has_kernel()
                 && (limits.max_storage_buffers_per_shader_stage < 1
-                    || kernel_bytes > u64::from(limits.max_storage_buffer_binding_size)
+                    || kernel_bytes > limits.max_storage_buffer_binding_size
                     || kernel_bytes > limits.max_buffer_size)
         {
             return Err(Error::Capacity);
@@ -695,6 +695,10 @@ fn allocate_texture(
     });
     GpuImage::from_texture(device, &texture, ImageAlpha::Premultiplied)
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The kernel has distinct source, displacement, output, parameter and weight binding positions"
+)]
 fn binding(
     device: &wgpu::Device,
     pipeline: &Pipeline,

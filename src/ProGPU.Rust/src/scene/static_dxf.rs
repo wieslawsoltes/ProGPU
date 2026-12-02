@@ -34,36 +34,34 @@ impl Scene {
                     && draw.command().kind != ArchiveCommandKind::DrawSpline
                     && draw.command().brush.is_some()
                     && let Some([left, top, width, height]) = clip
-                {
-                    if let Some(fill) = child
+                    && let Some(fill) = child
                         .commands
                         .iter()
                         .find(|c| matches!(c, Command::TextPath(..)))
+                {
+                    let Command::TextPath(path, _, policy) = fill else {
+                        return Err(Error::ResourceDomain);
+                    };
+                    let placement = text::placement(path, *policy)?;
+                    let vertices = text::vertices(&placement, path, *policy, [0; 2], dpi);
+                    let p = vertices.map(|v| v.position);
+                    let min_x = p[0][0].min(p[1][0]).min(p[2][0].min(p[3][0]));
+                    let max_x = p[0][0].max(p[1][0]).max(p[2][0].max(p[3][0]));
+                    let min_y = p[0][1].min(p[1][1]).min(p[2][1].min(p[3][1]));
+                    let max_y = p[0][1].max(p[1][1]).max(p[2][1].max(p[3][1]));
+                    if max_x <= left
+                        || min_x >= left + width
+                        || max_y <= top
+                        || min_y >= top + height
                     {
-                        let Command::TextPath(path, _, policy) = fill else {
-                            return Err(Error::ResourceDomain);
-                        };
-                        let placement = text::placement(path, *policy)?;
-                        let vertices = text::vertices(&placement, path, *policy, [0; 2], dpi);
-                        let p = vertices.map(|v| v.position);
-                        let min_x = p[0][0].min(p[1][0]).min(p[2][0].min(p[3][0]));
-                        let max_x = p[0][0].max(p[1][0]).max(p[2][0].max(p[3][0]));
-                        let min_y = p[0][1].min(p[1][1]).min(p[2][1].min(p[3][1]));
-                        let max_y = p[0][1].max(p[1][1]).max(p[2][1].max(p[3][1]));
-                        if max_x <= left
-                            || min_x >= left + width
-                            || max_y <= top
-                            || min_y >= top + height
-                        {
-                            // CompilePathCommand requests the atlas/registers
-                            // its fill brush before this early return. Preserve
-                            // that work, but omit the subsequent source stroke.
-                            let fill = fill.clone();
-                            child.commands.clear();
-                            child
-                                .commands
-                                .push(Command::CompileOnly(Box::new(fill), draw.clone()));
-                        }
+                        // CompilePathCommand requests the atlas/registers
+                        // its fill brush before this early return. Preserve
+                        // that work, but omit the subsequent source stroke.
+                        let fill = fill.clone();
+                        child.commands.clear();
+                        child
+                            .commands
+                            .push(Command::CompileOnly(Box::new(fill), draw.clone()));
                     }
                 }
                 child.final_target_paths |= final_target;

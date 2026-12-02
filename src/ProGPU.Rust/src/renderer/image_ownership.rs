@@ -14,6 +14,10 @@ pub(super) struct ImageSourceOwners {
     _managed: Vec<crate::scene::ManagedShaderEffectDraw>,
 }
 impl ImageSourceOwners {
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The captured image lease shares immutable source owners through the existing image owner API"
+    )]
     pub(super) fn capture(source: &CompiledScene) -> Arc<Self> {
         Arc::new(Self {
             _images: source.images.iter().map(|v| v.image.clone()).collect(),

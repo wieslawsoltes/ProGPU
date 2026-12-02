@@ -518,15 +518,19 @@ pub(super) fn copy_figures(source: &PathGeometry, target: &mut PathGeometry) -> 
             .segments
             .try_reserve_exact(original.segments.len())
             .map_err(|_| Error::Capacity)?;
-        figure
-            .segments
-            .extend(original.segments.iter().cloned().filter(|s| {
-                !matches!(
-                    s.kind,
-                    PathSegmentKind::RationalQuadratic { .. }
-                        | PathSegmentKind::RationalCubic { .. }
-                )
-            }));
+        figure.segments.extend(
+            original
+                .segments
+                .iter()
+                .filter(|s| {
+                    !matches!(
+                        s.kind,
+                        PathSegmentKind::RationalQuadratic { .. }
+                            | PathSegmentKind::RationalCubic { .. }
+                    )
+                })
+                .cloned(),
+        );
         target.figures.push(figure);
     }
     Ok(())

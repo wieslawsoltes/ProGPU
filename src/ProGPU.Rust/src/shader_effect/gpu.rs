@@ -705,10 +705,10 @@ impl ShaderEffectEngine {
         }
         let source = sampler.unwrap_or(input);
         self.source(source)?;
-        if let Some(mask) = vector_mask {
-            if !Arc::ptr_eq(&self.owner, &mask.owner) || mask.target != target {
-                return Err(Error::ResourceDomain);
-            }
+        if let Some(mask) = vector_mask
+            && (!Arc::ptr_eq(&self.owner, &mask.owner) || mask.target != target)
+        {
+            return Err(Error::ResourceDomain);
         }
         let (projection, reciprocal) = frame.project(target)?;
         let mut uniforms = AffineUniforms::zeroed();
@@ -770,7 +770,7 @@ impl ShaderEffectEngine {
                 layout: program.mask_layout.as_ref().ok_or(Error::ResourceDomain)?,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(view),
                 }],
             }))
         } else {
@@ -869,7 +869,7 @@ impl PreparedShaderEffect {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ProGPU original bytecode capture pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {

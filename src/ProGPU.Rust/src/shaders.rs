@@ -170,6 +170,7 @@ pub const HATCH: &str = include_str!("../../ProGPU.Scene/Shaders/Hatch.wgsl");
 pub const LINE_3D: &str = include_str!("../../ProGPU.Scene/Shaders/Line3D.wgsl");
 /// Original native scene 3D storage, camera, material and light execution.
 pub const NATIVE_3D: &str = include_str!("../../ProGPU.Scene/Shaders/Native3D.wgsl");
+/// Original ACIS solid and edge shader.
 pub const ACIS_SOLID: &str = include_str!("../../ProGPU.Scene/Shaders/AcisSolid.wgsl");
 
 /// Named modules available for validation. Inclusion does not qualify host replay.

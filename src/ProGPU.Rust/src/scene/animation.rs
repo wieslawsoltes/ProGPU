@@ -53,6 +53,10 @@ impl CubicBezierEasingFunction {
             + 6.0 * inverse * t * (self.control_point2[0] - self.control_point1[0])
             + 3.0 * t * t * (1.0 - self.control_point2[0])
     }
+    #[expect(
+        clippy::manual_range_contains,
+        reason = "The original comparisons preserve the unordered result of Newton iteration"
+    )]
     fn parameter(self, x: f32) -> f32 {
         let mut t = x;
         for _ in 0..8 {

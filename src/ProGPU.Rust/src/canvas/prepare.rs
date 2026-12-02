@@ -244,6 +244,10 @@ fn effect(
     }
     Ok((geometry.clone(), paint, inverse))
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Path preparation keeps source geometry, output frame and optional text policy independent"
+)]
 fn path(
     scene: &mut Scene,
     geometry: Arc<PathGeometry>,
@@ -351,11 +355,12 @@ fn push_clip(
         );
     }
     let transform = clip.matrix.affine()?;
-    if let Some(rect) = clip.rect {
-        if clip.matrix.0[1] == 0.0 && clip.matrix.0[3] == 0.0 {
-            let b = clip.matrix.map_rect(rect);
-            return scene.push_clip_rect(drawing::xywh(b));
-        }
+    if let Some(rect) = clip.rect
+        && clip.matrix.0[1] == 0.0
+        && clip.matrix.0[3] == 0.0
+    {
+        let b = clip.matrix.map_rect(rect);
+        return scene.push_clip_rect(drawing::xywh(b));
     }
     let path = if let Some(cache) = path_compiler {
         cache.fill(&clip.geometry)?

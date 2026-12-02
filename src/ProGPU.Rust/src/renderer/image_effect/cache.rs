@@ -52,6 +52,10 @@ impl BlurKey {
     }
 }
 #[derive(PartialEq, Eq, Hash)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "The preflight keeps the actual GPU handles inline for identity and allocation-free key construction"
+)]
 pub(super) enum PreflightBlurKey {
     Pixels((u8, usize), u32, bool),
     Gpu(BlurKey),
@@ -75,6 +79,10 @@ impl PreflightBlurKey {
         }
     }
 }
+#[expect(
+    clippy::mutable_key_type,
+    reason = "The retained texture handles contribute only their immutable GPU identities"
+)]
 pub(super) fn distinct_cost(
     draw: &crate::image_effect::ImageEffectDraw,
     cost: (u64, u32),
@@ -260,6 +268,10 @@ impl Resources {
         self.used_storage += 1;
         Ok(())
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The texture group is keyed by exact color, chroma and mask views with independent sampling state"
+    )]
     pub fn textures(
         &mut self,
         device: &wgpu::Device,

@@ -245,7 +245,7 @@ impl PreparedScene {
                 blend = state.blend;
             } else if drawable
                 && !matches!(draw, DrawRange::Advanced(_))
-                && !(matches!(draw, DrawRange::HintedText(_, _, Some(_))) && !blend.is_fixed())
+                && (!matches!(draw, DrawRange::HintedText(_, _, Some(_))) || blend.is_fixed())
             {
                 let draws = if let DrawRange::Axis(i) = draw {
                     let child = self.groups.children.get(*i).ok_or(Error::ResourceDomain)?;
@@ -1673,6 +1673,23 @@ impl Renderer {
     }
 }
 
+/// Actual admitted color-target storage, independent of R8 coverage and the
+/// original fixed RGBA8 compute-filter outputs. Overflow rejects before allocation.
+fn target_texture_bytes(format: wgpu::TextureFormat, size: [u32; 2]) -> Result<u64, Error> {
+    let texel = match format {
+        wgpu::TextureFormat::Rgba16Float => 8,
+        wgpu::TextureFormat::Rgba8Unorm
+        | wgpu::TextureFormat::Bgra8Unorm
+        | wgpu::TextureFormat::Rgba8UnormSrgb
+        | wgpu::TextureFormat::Bgra8UnormSrgb => 4,
+        _ => return Err(Error::UnsupportedExecution),
+    };
+    u64::from(size[0])
+        .checked_mul(u64::from(size[1]))
+        .and_then(|v| v.checked_mul(texel))
+        .ok_or(Error::Capacity)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1693,21 +1710,4 @@ mod tests {
         assert!(Frame { width: 0, ..frame }.uniforms(8192).is_err());
         assert!(frame.uniforms(32).is_err());
     }
-}
-
-/// Actual admitted color-target storage, independent of R8 coverage and the
-/// original fixed RGBA8 compute-filter outputs. Overflow rejects before allocation.
-fn target_texture_bytes(format: wgpu::TextureFormat, size: [u32; 2]) -> Result<u64, Error> {
-    let texel = match format {
-        wgpu::TextureFormat::Rgba16Float => 8,
-        wgpu::TextureFormat::Rgba8Unorm
-        | wgpu::TextureFormat::Bgra8Unorm
-        | wgpu::TextureFormat::Rgba8UnormSrgb
-        | wgpu::TextureFormat::Bgra8UnormSrgb => 4,
-        _ => return Err(Error::UnsupportedExecution),
-    };
-    u64::from(size[0])
-        .checked_mul(u64::from(size[1]))
-        .and_then(|v| v.checked_mul(texel))
-        .ok_or(Error::Capacity)
 }

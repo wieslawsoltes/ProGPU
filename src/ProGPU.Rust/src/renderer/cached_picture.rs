@@ -33,7 +33,7 @@ struct Raster {
 /// Independently owned ordinary cached-picture result. Source callbacks and live
 /// mutable lookup entries are never consulted while replaying this capture.
 #[derive(Clone)]
-pub struct CachedPictureRaster(Arc<Raster>);
+pub struct CachedPictureRaster(std::rc::Rc<Raster>);
 impl CachedPictureRaster {
     /// Exact original recording/policy generation retained by this capture.
     pub fn generation(&self) -> &CachedPictureGeneration {
@@ -228,7 +228,7 @@ impl Renderer {
         {
             return Err(Error::ResourceDomain);
         }
-        let raster = CachedPictureRaster(Arc::new(Raster {
+        let raster = CachedPictureRaster(std::rc::Rc::new(Raster {
             generation,
             capture,
             owner: guard.owner.clone(),

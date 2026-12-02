@@ -6,17 +6,14 @@ use crate::{
 };
 use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 
+type Mesh3DPlanEntry = (
+    Arc<crate::scene::Mesh3DViewportDraw>,
+    Arc<crate::mesh3d::Mesh3DResourcePlan>,
+);
+
 #[derive(Default)]
 pub(super) struct Mesh3DPlans {
-    entries: RefCell<
-        HashMap<
-            usize,
-            (
-                Arc<crate::scene::Mesh3DViewportDraw>,
-                Arc<crate::mesh3d::Mesh3DResourcePlan>,
-            ),
-        >,
-    >,
+    entries: RefCell<HashMap<usize, Mesh3DPlanEntry>>,
 }
 impl Mesh3DPlans {
     pub(super) fn clear(&mut self) {

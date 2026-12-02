@@ -2,7 +2,12 @@
 use crate::Error;
 const LANES: [char; 4] = ['x', 'y', 'z', 'w'];
 const SINCOS: [[f32; 4]; 2] = [
-    [-1.5500992e-6, -2.1701389e-5, 0.0026041667, 0.00026041668],
+    [
+        -1.5500992e-6,
+        f32::from_bits(0xb7b60b61),
+        0.0026041667,
+        0.00026041668,
+    ],
     [-0.020833334, -0.125, 1.0, 0.5],
 ];
 fn register(token: u32) -> u32 {
@@ -24,7 +29,10 @@ fn modified(mut expression: String, modifier: u32) -> String {
 /// Output is published only after exact END, complete color writes and a sample.
 /// Unsupported numeric domains and resource forms reject without substitution.
 pub fn translate(bytecode: &[u8], source_sampler: u32) -> Result<String, Error> {
-    if !(8..=65536).contains(&bytecode.len()) || bytecode.len() % 4 != 0 || source_sampler >= 16 {
+    if !(8..=65536).contains(&bytecode.len())
+        || !bytecode.len().is_multiple_of(4)
+        || source_sampler >= 16
+    {
         return Err(Error::InvalidInput);
     }
     let word = |i: usize| u32::from_le_bytes(bytecode[i * 4..i * 4 + 4].try_into().unwrap());
@@ -310,10 +318,10 @@ pub fn translate(bytecode: &[u8], source_sampler: u32) -> Result<String, Error> 
                 mask
             };
             if opcode == 33 {
-                for lane in 0..3 {
+                for (lane, component) in LANES.iter().take(3).enumerate() {
                     if required & (1 << lane) != 0 {
                         cross[index][lane] =
-                            modified(format!("{expression}.{}", LANES[lane]), source_modifier);
+                            modified(format!("{expression}.{component}"), source_modifier);
                     }
                 }
             }

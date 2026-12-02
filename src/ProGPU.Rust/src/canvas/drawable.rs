@@ -34,7 +34,7 @@ struct Data {
 /// Shared actual drawable owner. Invalidation changes only its generation;
 /// snapshots already returned retain their immutable command/resource owners.
 #[derive(Clone)]
-pub struct CanvasDrawable(Arc<Data>);
+pub struct CanvasDrawable(std::rc::Rc<Data>);
 /// Actual immutable recorded picture and its original independent cull rectangle.
 #[derive(Clone, Debug)]
 pub struct DrawableSnapshot {
@@ -50,7 +50,7 @@ impl CanvasDrawable {
     }
     /// Retain an existing actual producer identity.
     pub fn from_source(source: Arc<dyn CanvasDrawableSource>) -> Self {
-        Self(Arc::new(Data {
+        Self(std::rc::Rc::new(Data {
             source,
             generation: AtomicU32::new(1),
         }))

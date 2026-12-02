@@ -571,13 +571,13 @@ impl RoundRect {
             let arc = if clockwise {
                 index % 2 == 1
             } else {
-                index % 2 == 0
+                index.is_multiple_of(2)
             };
             if edge == 8 && !arc {
                 break;
             }
             let corner = if clockwise {
-                (index + 1) / 2 % 4
+                index.div_ceil(2) % 4
             } else {
                 index / 2
             };

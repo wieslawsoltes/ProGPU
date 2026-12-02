@@ -12,7 +12,7 @@ struct Data {
 /// Actual immutable recording with original cull bounds and nonzero identity.
 /// Cloning shares this generation; a new recording always gets a new identity.
 #[derive(Clone, Debug)]
-pub struct RecordedPicture(Arc<Data>);
+pub struct RecordedPicture(std::rc::Rc<Data>);
 impl RecordedPicture {
     fn new(picture: CanvasPicture, bounds: [f32; 4]) -> Self {
         let bounds = if picture.is_empty() { [0.0; 4] } else { bounds };
@@ -28,7 +28,7 @@ impl RecordedPicture {
                 break id;
             }
         };
-        Self(Arc::new(Data {
+        Self(std::rc::Rc::new(Data {
             picture,
             bounds,
             id,
