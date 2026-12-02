@@ -719,7 +719,7 @@ struct progpu_native_engine {
                                 std::uint32_t x, std::uint32_t y,
                                 std::uint32_t z) noexcept {
         if (!compute_trace.enabled()) return;
-        const std::pair<WGPUComputePipeline, const char*> pipelines[]{
+        const std::pair<WGPUComputePipeline, const char*> traced[]{
             {path_raster_pipeline, "path_signed"},
             {path_raster_single_path_pipeline, "path_single"},
             {path_raster_linear_path_pipeline, "path_linear"},
@@ -742,7 +742,7 @@ struct progpu_native_engine {
         const char* name = "unknown";
         std::uint32_t slot = 0U;
         if (selected != nullptr) {
-            for (const auto& [owned_pipeline, key] : pipelines) {
+            for (const auto& [owned_pipeline, key] : traced) {
                 if (owned_pipeline == selected) { name = key; break; }
             }
             for (std::uint32_t index = 0U;
