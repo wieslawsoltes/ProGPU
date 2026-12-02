@@ -117,6 +117,65 @@ async function waitFor(check) {
   }
   throw new Error('Timed out waiting for retained browser frame');
 }
+
+async function validateMilGallery(page, dpr) {
+  const url = new URL(process.env.PROGPU_RUST_BROWSER_URL ?? 'http://127.0.0.1:4174');
+  url.searchParams.set('scene', 'native-mil');
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.evaluate(() => window.progpuReady);
+  const metrics = await waitFor(() => page.evaluate(async () => {
+    const app = await window.progpuReady;
+    return app.exclusive(() => {
+      const current = app.renderer.metrics();
+      return current.frames >= 2 && current.nativeMil ? current : false;
+    });
+  }));
+  assert.equal(metrics.milTargetWidth, 960 * dpr);
+  assert.equal(metrics.milTargetHeight, 640 * dpr);
+  assert.equal(metrics.milVisuals, 4);
+  assert.ok(metrics.milSceneBytes > 0);
+  assert.ok(metrics.milDraws > 0 && metrics.milColdDraws > 0);
+  assert.ok(metrics.milSubmissions > 0);
+
+  const token = await page.evaluate(async () => {
+    const app = await window.progpuReady;
+    return app.exclusive(() => app.renderer.begin_native_hit_test(214, 303, 4));
+  });
+  const hit = await waitFor(() => page.evaluate(async token => {
+    const app = await window.progpuReady;
+    return app.exclusive(() => app.renderer.poll_native_hit_test(token));
+  }, token));
+  assert.equal(hit.hit, 1);
+  assert.equal(hit.id, 11);
+  assert.equal(hit.orderedResults[0]?.id, 11);
+
+  await page.evaluate(async () => (await window.progpuReady).pause());
+  await waitFor(() => page.evaluate(async () => {
+    const app = await window.progpuReady;
+    return app.exclusive(() => app.renderer.capture_ready());
+  }));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const bounds = await page.locator('canvas').boundingBox();
+  assert.ok(bounds);
+  const scale = Math.min(bounds.width / 960, bounds.height / 640);
+  const left = bounds.x + (bounds.width - 960 * scale) / 2;
+  const top = bounds.y + (bounds.height - 640 * scale) / 2;
+  const image = PNG.sync.read(await page.screenshot());
+  const pixel = (x, y) => {
+    const offset = (Math.floor((top + y * scale) * dpr) * image.width + Math.floor((left + x * scale) * dpr)) * 4;
+    return [...image.data.subarray(offset, offset + 4)];
+  };
+  const background = pixel(8, 8);
+  const mint = pixel(56, 61);
+  const shore = pixel(214, 303);
+  assert.ok(background[2] > background[0] && background[2] > 5, `MIL target clear: ${background}`);
+  assert.ok(mint[1] > mint[0] + 80 && mint[2] > mint[0] + 60, `MIL solid source brush: ${mint}`);
+  assert.ok(Math.max(shore[1], shore[2]) > shore[0] + 55, `MIL path gradient: ${shore}`);
+  const errors = await page.evaluate(async () => [...(await window.progpuReady).errors]);
+  assert.deepEqual(errors, []);
+  return { draws: metrics.milDraws, visuals: metrics.milVisuals, hit, background, mint, shore };
+}
+
 try {
   for (const dpr of [1, 2]) {
     const context = await browser.newContext({ viewport: { width: 960, height: 680 }, deviceScaleFactor: dpr });
@@ -895,6 +954,10 @@ try {
     assert.ok(curve[0]>curve[2]+60 && curve[0]>curve[1]+60,`canvas computed path: ${curve}`);
     assert.deepEqual(errors,[]);
     if(diagnosticsEnabled)entry.gpuDiagnostics=await page.evaluate(()=>window.progpuGpuDiagnostics?.());
+    entry.stage = 'native MIL presentation and picking';
+    console.log(`[DPR ${dpr}] validating native MIL presentation and picking`);
+    entry.nativeMil = await validateMilGallery(page, dpr);
+    assert.deepEqual(errors, []);
     entry.stage='passed';
     await context.close();
     activePage=undefined;activeEntry=undefined;

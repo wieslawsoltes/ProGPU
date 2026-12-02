@@ -2466,7 +2466,8 @@ mod web {
             let result = native_hit_record(status.summary)?;
             let ordered = Array::new();
             for hit in &hits[..status.result_count as usize] {
-                ordered.push(&native_hit_record(*hit)?);
+                let record = native_hit_record(*hit)?;
+                ordered.push(record.as_ref());
             }
             Reflect::set(&result, &JsValue::from_str("orderedResults"), &ordered)?;
             Ok(result.into())
