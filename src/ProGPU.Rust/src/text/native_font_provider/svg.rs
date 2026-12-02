@@ -33,12 +33,16 @@ fn copy<T: Copy>(values: &[T]) -> Result<Vec<T>> {
     output.extend_from_slice(values);
     Ok(output)
 }
-/// Arithmetic actually selected by this safe portable implementation. The native
-/// source's platform `long double` pow/narrowing is a separate qualification gate.
+/// Selected decimal intermediate arithmetic. Extended modes round exact
+/// decimal powers before multiplying at the selected native precision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeSvgNumberArithmetic {
-    /// Host double-precision parsing before narrowing to the layer's float fields.
+    /// Host double-precision power and product before rounding to the layer's floats.
     HostF64,
+    /// Owned 64-bit intermediate significands for x86 extended precision.
+    Binary80,
+    /// Owned 113-bit intermediate significands for binary128 precision.
+    Binary128,
 }
 /// Complete native auto-closed path inventory and original control-point bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,7 +181,7 @@ impl NativeSvgGlyph {
     }
     /// Report the number arithmetic used by this decoded generation.
     pub fn arithmetic(&self) -> NativeSvgNumberArithmetic {
-        NativeSvgNumberArithmetic::HostF64
+        number::ARITHMETIC
     }
     /// Check whether both views retain the same decoded glyph owner.
     pub fn same_generation(&self, other: &Self) -> bool {
