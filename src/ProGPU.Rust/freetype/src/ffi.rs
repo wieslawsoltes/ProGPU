@@ -10,6 +10,30 @@ use std::{
     sync::Arc,
 };
 
+// FreeType's signed long is 32 bits on Windows and 64 bits on the admitted
+// Linux and macOS targets. Keep the public copied records fixed-width.
+fn widen_long(value: c_long) -> i64 {
+    #[cfg(windows)]
+    {
+        i64::from(value)
+    }
+    #[cfg(not(windows))]
+    {
+        value
+    }
+}
+
+fn narrow_long(value: i64) -> Result<c_long> {
+    #[cfg(windows)]
+    {
+        c_long::try_from(value).map_err(|_| Error::InvalidArgument)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(value)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Vector {
@@ -471,7 +495,7 @@ impl Face {
             true_type_format,
             scalable: face.face_flags & 1 != 0,
             color: face.face_flags & (1 << 14) != 0,
-            glyph_count: face.num_glyphs as i64,
+            glyph_count: widen_long(face.num_glyphs),
             multiple_masters: face.face_flags & (1 << 8) != 0,
         }
     }
@@ -500,9 +524,9 @@ impl Face {
         // allocation until the guard retires after the full snapshot is copied.
         for axis in unsafe { std::slice::from_raw_parts(descriptor.axes, count) } {
             axes.push(VariationAxis {
-                minimum: axis.minimum as i64,
-                default: axis.default as i64,
-                maximum: axis.maximum as i64,
+                minimum: widen_long(axis.minimum),
+                default: widen_long(axis.default),
+                maximum: widen_long(axis.maximum),
             });
         }
         self.axes = axes;
@@ -529,7 +553,10 @@ impl Face {
         }
         let count = c_uint::try_from(coordinates.len()).map_err(|_| Error::InvalidArgument)?;
         let mut native = allocate(coordinates.len())?;
-        native.extend(coordinates.iter().map(|&v| c_long::from(v)));
+        #[cfg(windows)]
+        native.extend_from_slice(coordinates);
+        #[cfg(not(windows))]
+        native.extend(coordinates.iter().copied().map(c_long::from));
         // SAFETY: the complete axis-order native fixed array is valid for this
         // synchronous call. No pointer is retained by FreeType after selection.
         ft_status(unsafe { FT_Set_Var_Design_Coordinates(self.raw, count, native.as_mut_ptr()) })
@@ -559,12 +586,12 @@ impl Face {
         Ok(DeviceMetrics {
             units_per_em: face.units_per_em,
             pixels_per_em: [size.x_ppem.into(), size.y_ppem.into()],
-            scale_16_16: [size.x_scale as i64, size.y_scale as i64],
+            scale_16_16: [widen_long(size.x_scale), widen_long(size.y_scale)],
             driver_line_metrics_26_6: [
-                size.ascender as i64,
-                size.descender as i64,
-                size.height as i64,
-                size.max_advance as i64,
+                widen_long(size.ascender),
+                widen_long(size.descender),
+                widen_long(size.height),
+                widen_long(size.max_advance),
             ],
             design_line_metrics: [
                 face.ascender.into(),
@@ -597,7 +624,7 @@ impl Face {
     /// Transfer one checked immediate snapshot without copying its arrays again.
     /// The native slot remains exclusive and no borrowed pointer is published.
     pub fn capture_glyph(&mut self, glyph: u32, target: OutlineTarget) -> Result<CapturedGlyph> {
-        if i64::from(glyph) >= self.record().num_glyphs as i64 {
+        if i64::from(glyph) >= widen_long(self.record().num_glyphs) {
             return Err(Error::InvalidArgument);
         }
         // SAFETY: exclusive face, admitted ID and exact original outline-only flags.
@@ -633,7 +660,7 @@ impl Face {
             // were admitted above; the checked outline owns both exact arrays.
             let positions = unsafe { std::slice::from_raw_parts(outline.points, n) };
             let source_tags = unsafe { std::slice::from_raw_parts(outline.tags.cast::<u8>(), n) };
-            points.extend(positions.iter().map(|p| [p.x as i64, p.y as i64]));
+            points.extend(positions.iter().map(|p| [widen_long(p.x), widen_long(p.y)]));
             tags.extend_from_slice(source_tags);
         }
         if c != 0 {
@@ -644,17 +671,23 @@ impl Face {
         let captured = CapturedGlyph {
             glyph_id: glyph,
             metrics: SlotMetrics {
-                advance_26_6: [source.advance.x as i64, source.advance.y as i64],
-                horizontal_bearing_26_6: [m.hori_bearing_x as i64, m.hori_bearing_y as i64],
-                size_26_6: [m.width as i64, m.height as i64],
-                horizontal_advance_26_6: m.hori_advance as i64,
-                vertical_bearing_26_6: [m.vert_bearing_x as i64, m.vert_bearing_y as i64],
-                vertical_advance_26_6: m.vert_advance as i64,
-                linear_advances_16_16: [
-                    source.linear_hori_advance as i64,
-                    source.linear_vert_advance as i64,
+                advance_26_6: [widen_long(source.advance.x), widen_long(source.advance.y)],
+                horizontal_bearing_26_6: [
+                    widen_long(m.hori_bearing_x),
+                    widen_long(m.hori_bearing_y),
                 ],
-                side_bearing_deltas_26_6: [source.lsb_delta as i64, source.rsb_delta as i64],
+                size_26_6: [widen_long(m.width), widen_long(m.height)],
+                horizontal_advance_26_6: widen_long(m.hori_advance),
+                vertical_bearing_26_6: [widen_long(m.vert_bearing_x), widen_long(m.vert_bearing_y)],
+                vertical_advance_26_6: widen_long(m.vert_advance),
+                linear_advances_16_16: [
+                    widen_long(source.linear_hori_advance),
+                    widen_long(source.linear_vert_advance),
+                ],
+                side_bearing_deltas_26_6: [
+                    widen_long(source.lsb_delta),
+                    widen_long(source.rsb_delta),
+                ],
             },
             outline_flags: outline.flags,
             points_26_6: points,
@@ -665,14 +698,17 @@ impl Face {
     }
     /// Original nominal character mapping from this actual selected face.
     pub fn character_index(&mut self, scalar: u32) -> u32 {
+        #[cfg(not(windows))]
+        let scalar = c_ulong::from(scalar);
         // SAFETY: live exclusive face and a representable native unsigned long.
-        unsafe { FT_Get_Char_Index(self.raw, scalar.into()) }
+        unsafe { FT_Get_Char_Index(self.raw, scalar) }
     }
     /// Actual dependency fixed multiplication, preserving native long admission.
     pub fn multiply_fixed(&self, value: i64, scale: i64) -> Result<i64> {
-        let value = c_long::try_from(value).map_err(|_| Error::InvalidArgument)?;
-        let scale = c_long::try_from(scale).map_err(|_| Error::InvalidArgument)?;
+        let value = narrow_long(value)?;
+        let scale = narrow_long(scale)?;
         // SAFETY: scalar public arithmetic has no pointer or owner preconditions.
-        Ok(unsafe { FT_MulFix(value, scale) } as i64)
+        let product = unsafe { FT_MulFix(value, scale) };
+        Ok(widen_long(product))
     }
 }
