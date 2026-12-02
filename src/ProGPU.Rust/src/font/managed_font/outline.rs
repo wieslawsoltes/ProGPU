@@ -95,8 +95,8 @@ impl ManagedFont {
         self.outline_internal(glyph, &mut Vec::new(), &mut cache)
     }
     /// Original outline selection: TrueType first, then the owned managed CFF1
-    /// reader. A program requiring the separate legacy fallback returns
-    /// UnsupportedOutline; successful empty geometry remains independently None.
+    /// reader and its lazily loaded legacy fallback. An admitted empty primary
+    /// result is cached without loading the fallback.
     pub fn glyph_outline(&self, glyph: u16) -> Result<Option<Arc<ManagedGlyphOutline>>, FontError> {
         if glyph >= self.metadata().glyph_count {
             return Ok(None);
@@ -119,18 +119,33 @@ impl ManagedFont {
             crate::font::cff::ManagedCff::new(self.source().clone(), self.metadata().glyph_count)
                 .map(Some)
         });
-        let cff = cff.as_ref().map_err(|e| *e)?;
-        let outline = match cff {
-            Some(cff) => cff.outline(glyph)?.map(|figures| {
-                Arc::new(ManagedGlyphOutline {
-                    source: self.source().clone(),
-                    glyph,
-                    figures,
-                    points: Vec::new(),
-                })
-            }),
-            None => None,
+        let selected = match cff {
+            Ok(Some(primary)) => primary.outline(glyph),
+            Ok(None) => Ok(None),
+            Err(error) => Err(*error),
         };
+        let figures = match selected {
+            Err(FontError::UnsupportedOutline) => {
+                let fallback = self
+                    .root
+                    .cff_fallback
+                    .get_or_init(|| crate::font::cff::ManagedCffFallback::load(self.source()));
+                match fallback {
+                    Ok(Some(fallback)) => fallback.outline(glyph)?,
+                    Ok(None) => None,
+                    Err(error) => return Err(*error),
+                }
+            }
+            result => result?,
+        };
+        let outline = figures.map(|figures| {
+            Arc::new(ManagedGlyphOutline {
+                source: self.source().clone(),
+                glyph,
+                figures,
+                points: Vec::new(),
+            })
+        });
         cache
             .glyphs
             .try_reserve(1)

@@ -99,6 +99,7 @@ struct Root {
     base: Arc<State>,
     data: OnceLock<Option<ManagedVariationData>>,
     cff: OnceLock<Result<Option<crate::font::cff::ManagedCff>, FontError>>,
+    cff_fallback: OnceLock<Result<Option<crate::font::cff::ManagedCffFallback>, FontError>>,
     cache: Mutex<Cache>,
     resident: Option<Arc<super::resident::ResidentFontState>>,
 }
@@ -154,6 +155,7 @@ impl ManagedFont {
                 base: state.clone(),
                 data: OnceLock::new(),
                 cff: OnceLock::new(),
+                cff_fallback: OnceLock::new(),
                 cache: Mutex::new(Cache::default()),
                 resident: None,
             }),

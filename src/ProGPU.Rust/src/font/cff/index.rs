@@ -14,6 +14,14 @@ pub(super) struct IndexLayout {
     end: usize,
     count: u32,
     width: u8,
+    origin: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Cff1,
+    Cff2,
+    Managed,
+    Legacy,
 }
 impl IndexLayout {
     pub(super) fn view(self, bytes: &[u8]) -> Index<'_> {
@@ -27,19 +35,25 @@ impl<'a> Index<'a> {
     /// Parse an original CFF1 INDEX (16-bit item count).
     /// On failure, cursor retains the native parser's already-consumed header bytes.
     pub fn read(bytes: &'a [u8], cursor: &mut usize) -> Result<Self, FontError> {
-        Self::read_core(bytes, cursor, false, false).ok_or(FontError::InvalidFace)
+        Self::read_core(bytes, cursor, Encoding::Cff1).ok_or(FontError::InvalidFace)
     }
     /// Parse an original CFF2 INDEX (32-bit item count).
     /// All offsets and the final data extent are validated before returning a view.
     pub fn read_cff2(bytes: &'a [u8], cursor: &mut usize) -> Result<Self, FontError> {
-        Self::read_core(bytes, cursor, true, false).ok_or(FontError::InvalidFace)
+        Self::read_core(bytes, cursor, Encoding::Cff2).ok_or(FontError::InvalidFace)
     }
     // Original Cff1OutlineSource accepts an initial encoded offset above one.
     // Native CFF1/CFF2 keep their independent exact-one requirement.
     pub(crate) fn read_managed(bytes: &'a [u8], cursor: &mut usize) -> Result<Self, FontError> {
-        Self::read_core(bytes, cursor, false, true).ok_or(FontError::InvalidFace)
+        Self::read_core(bytes, cursor, Encoding::Managed).ok_or(FontError::InvalidFace)
     }
-    fn read_core(data: &'a [u8], cursor: &mut usize, cff2: bool, managed: bool) -> Option<Self> {
+    // The pinned OpenFontSharp reader consumes consecutive item lengths. Its
+    // first encoded offset does not skip any bytes in the original input.
+    pub(super) fn read_legacy(bytes: &'a [u8], cursor: &mut usize) -> Result<Self, FontError> {
+        Self::read_core(bytes, cursor, Encoding::Legacy).ok_or(FontError::InvalidFace)
+    }
+    fn read_core(data: &'a [u8], cursor: &mut usize, encoding: Encoding) -> Option<Self> {
+        let cff2 = encoding == Encoding::Cff2;
         let count = if cff2 {
             bytes::u32(data, *cursor)?
         } else {
@@ -55,6 +69,7 @@ impl<'a> Index<'a> {
                     end: *cursor,
                     count: 0,
                     width: 0,
+                    origin: 1,
                 },
             });
         }
@@ -76,20 +91,35 @@ impl<'a> Index<'a> {
                 end: start,
                 count,
                 width,
+                origin: 1,
             },
         };
         let mut previous = result.offset(0)?;
-        if previous < 1 || !managed && previous != 1 {
+        let legacy = encoding == Encoding::Legacy;
+        if legacy {
+            result.layout.origin = previous;
+        } else if previous < 1 || encoding != Encoding::Managed && previous != 1 {
             return None;
         }
+        let mut legacy_size = 0usize;
         for item in 1..=count {
             let next = result.offset(item)?;
-            if next < previous {
+            if legacy {
+                let length = usize::try_from(next.wrapping_sub(previous) as i32).ok()?;
+                legacy_size = legacy_size.checked_add(length)?;
+                if legacy_size > i32::MAX as usize {
+                    return None;
+                }
+            } else if next < previous {
                 return None;
             }
             previous = next;
         }
-        let size = (previous - 1) as usize;
+        let size = if legacy {
+            legacy_size
+        } else {
+            (previous - 1) as usize
+        };
         bytes::bytes(data, start, size)?;
         result.layout.end = start + size;
         *cursor = result.layout.end;
@@ -128,15 +158,14 @@ impl<'a> Index<'a> {
         }
         let start = self.offset(item).ok_or(FontError::InvalidFace)?;
         let end = self.offset(item + 1).ok_or(FontError::InvalidFace)?;
-        if start < 1 || end < start {
-            return Err(FontError::InvalidFace);
-        }
+        // Every item difference and the full extent were admitted by read_core.
+        // Legacy's signed per-item lengths can cross the encoded u32 boundary.
         let offset = self
             .layout
             .data
-            .checked_add((start - 1) as usize)
+            .checked_add(start.wrapping_sub(self.layout.origin) as usize)
             .ok_or(FontError::InvalidFace)?;
-        let length = (end - start) as usize;
+        let length = end.wrapping_sub(start) as usize;
         if offset > self.layout.end || length > self.layout.end - offset {
             return Err(FontError::InvalidFace);
         }

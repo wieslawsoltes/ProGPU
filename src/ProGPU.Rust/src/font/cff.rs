@@ -2,10 +2,12 @@
 //! Container access and unhinted Type 2 execution retain independent validation.
 use super::{FontError, SfntFace, Span, Tag, bytes};
 mod dictionary;
+mod fallback;
 mod fd_select;
 mod font2;
 mod index;
 mod managed;
+pub(crate) use fallback::ManagedCffFallback;
 pub(crate) use managed::ManagedCff;
 mod type2;
 pub use dictionary::{TopDictionary, TopDictionary2, read_number};

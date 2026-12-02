@@ -267,7 +267,7 @@ the pre-positioning sequence, and plans can be reused for their selected script.
 | Current connected port | Implementation | Validation still required |
 | --- | --- | --- |
 | Managed shaping orchestration | Original complete stage and feature ordering | Matched whole-pipeline source corpus, browser and performance |
-| Managed TrueType/CFF1 outlines | Float contours, composite attachment, selected variations, managed CFF INDEX/DICT/FDSelect and Type 2 policy, owned outline/flipped caches | Original geometry/error/cache/float controls; independent legacy CFF fallback remains unfinished |
+| Managed TrueType/CFF1 outlines | Float contours, composite attachment, selected variations, managed CFF INDEX/DICT/FDSelect and Type 2 policy, lazy OpenFontSharp-compatible fallback, owned outline/flipped caches | Original geometry/error/cache/float controls and full legacy font corpus |
 | Managed positioning/output | Metrics/ignorables/spaces, vertical origins, GPOS, kern, marks, direction, stretch, Verify, scaled/design-unit output and typed font-face boundary | Complete original positioned records, scaling and text pixels |
 | Paragraph bidi | Original UTF-16 levels/runs, inline isolates, line L1 and cluster-group L2 visual ordering | Full managed paragraph source controls |
 | Native source paragraph widths | Original source-double and SourceIdealUnits fitting with separate integer measures, actual GPOS slice witnesses, soft-wrap space frames, double writer/interaction/reflow and paired version-two resource import/copy through captured geometry | Unvalidated; original nominal GlyphRun raw/source frame admission and selected replay implemented; generic/fragment/vertical paragraphs, actual verified FreeType backend and full source/default-runtime/pixel/performance gates |
@@ -475,9 +475,12 @@ At the user's request, implementation proceeds in connected batches with
 compile/static checks; exhaustive differential/browser/performance/package
 validation is deferred until assembly. These additions are **not parity-qualified**.
 Managed CFF admission/figure semantics remain separate from native CFF1/CFF2.
-Programs requiring the unported legacy CFF fallback return `UnsupportedOutline`;
-they are not published as empty glyphs. Earlier measurements below describe their
-named checkpoints and do not validate this new connected pipeline.
+Primary declines load the legacy CFF1 face once for the exact managed font root.
+The loader preflights every charstring with the original literal subroutine and
+CID selection rules. Replay uses the original 50-slot stack, split-signed fixed
+values, operator behavior and implicitly closed figures. Successful primary
+empty glyphs require no fallback load. The pinned OpenFontSharp source and
+attribution are recorded in [OPENFONTSHARP-NOTICES.txt](OPENFONTSHARP-NOTICES.txt).
 
 `text::layout::ManagedTextLayout::new` connects the original basic paragraph
 writer to the owned shaper. It takes an explicit `ManagedFontFallback` resolver;

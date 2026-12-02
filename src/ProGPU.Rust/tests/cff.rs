@@ -1,6 +1,6 @@
 //! Original encoded CFF inventory and numeric parsing controls.
 use progpu::font::{
-    FontError, SfntFace,
+    FontError, ManagedFont, SfntFace,
     cff::{FdSelect, Index, TopDictionary, TopDictionary2, read_number},
 };
 #[path = "support/cff_execution.rs"]
@@ -112,6 +112,101 @@ fn font(cid: bool) -> Vec<u8> {
     }
     fixture::sfnt(&[(*b"CFF ", table)], 0)
 }
+
+fn fallback_font(programs: &[Vec<u8>], zero_name_origin: bool, collection: bool) -> Vec<u8> {
+    let mut cff = vec![0; 192];
+    cff[..4].copy_from_slice(&[1, 0, 4, 4]);
+    let mut name = index(&[b"Fallback test".to_vec()], false, 1);
+    if zero_name_origin {
+        name[3] -= 1;
+        name[4] -= 1;
+    }
+    let mut top = integer(64);
+    top.push(17);
+    top.extend(integer(160));
+    top.push(15);
+    let mut prefix = name;
+    prefix.extend(index(&[top], false, 1));
+    prefix.extend([0; 4]);
+    cff[4..4 + prefix.len()].copy_from_slice(&prefix);
+    let strings = index(programs, false, 1);
+    cff[64..64 + strings.len()].copy_from_slice(&strings);
+    // Charset format zero, followed by legacy encoding format zero/count zero.
+    let mut tables = fixture::tables(fixture::cmap(&[(3, 1, fixture::format4(false, false))]));
+    tables.retain(|(tag, _)| tag != b"loca" && tag != b"glyf");
+    for (tag, table) in &mut tables {
+        match &*tag {
+            b"maxp" => {
+                fixture::u32_at(table, 0, 0x0000_5000);
+                fixture::u16_at(table, 4, programs.len() as u16);
+            }
+            b"head" | b"hhea" => fixture::u32_at(table, 0, 0x0001_0000),
+            _ => {}
+        }
+    }
+    tables.push((*b"OS/2", vec![0; 78]));
+    tables.push((*b"CFF ", cff));
+    let face_offset = if collection { 32 } else { 0 };
+    let mut data = fixture::sfnt(&tables, face_offset);
+    data[face_offset..face_offset + 4].copy_from_slice(b"OTTO");
+    if collection {
+        data[..4].copy_from_slice(b"ttcf");
+        fixture::u32_at(&mut data, 4, 0x0001_0000);
+        fixture::u32_at(&mut data, 8, 1);
+        fixture::u32_at(&mut data, 12, face_offset as u32);
+    }
+    data
+}
+
+#[test]
+fn managed_fallback_replays_legacy_program_and_retains_the_selected_owner() {
+    // Legacy ignores reserved 9, adds its signed fixed halves, and leaves
+    // both original operands on the stack when encountering escaped add.
+    let program = vec![9, 255, 0, 1, 0xc0, 0, 139, 21, 149, 159, 12, 10, 5, 14];
+    for (zero_origin, collection) in [(false, false), (true, false), (false, true)] {
+        let data = fallback_font(&[vec![14], program.clone()], zero_origin, collection);
+        let font = ManagedFont::new(data, 0).unwrap();
+        assert!(font.glyph_outline(0).unwrap().is_none());
+        let outline = font.glyph_outline(1).unwrap().unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &outline,
+            &font.glyph_outline(1).unwrap().unwrap()
+        ));
+        assert_eq!(
+            outline.source().face_offset(),
+            if collection { 32 } else { 0 }
+        );
+        assert!(outline.points().is_empty());
+        assert_eq!(outline.figures().len(), 1);
+        assert_eq!(outline.figures()[0].start, [0.75, 0.0]);
+        let [line] = outline.figures()[0].segments.as_slice() else {
+            panic!("expected the original single line and implicit closure");
+        };
+        assert_eq!(line.points[..2], [[0.75, 0.0], [10.75, 20.0]]);
+        assert!(font.glyph_outline(2).unwrap().is_none());
+        assert!(
+            font.source()
+                .cff1(2)
+                .and_then(|face| face.outline(1))
+                .is_err()
+        );
+        drop(font);
+        assert_eq!(outline.bounds(), Some([0.75, 0.0, 10.75, 20.0]));
+    }
+}
+
+#[test]
+fn managed_fallback_rejects_an_invalid_neighbor_before_publishing_a_face() {
+    let good = vec![9, 139, 139, 21, 149, 159, 5, 14];
+    // The pinned whole-face reader requires an immediately preceding literal
+    // local subroutine operand even in a glyph that will never be queried.
+    let bad = vec![10, 14];
+    let data = fallback_font(&[vec![14], good, bad], false, false);
+    let font = ManagedFont::new(data, 0).unwrap();
+    assert!(font.glyph_outline(1).unwrap().is_none());
+    assert!(font.glyph_outline(1).unwrap().is_none());
+}
+
 fn variants(cases: &mut Vec<Case>, case: Case) {
     cases.push(case.clone());
     for len in 0..case.data.len() {

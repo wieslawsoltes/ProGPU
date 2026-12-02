@@ -363,7 +363,7 @@ impl Writer<'_> {
         Some(())
     }
 }
-trait OutlineWriter {
+pub(super) trait OutlineWriter {
     const MANAGED: bool;
     fn move_to(&mut self, p: [f64; 2]) -> Option<()>;
     fn line(&mut self, start: [f64; 2], end: [f64; 2]) -> Option<()>;
@@ -868,12 +868,27 @@ fn operand(data: &[u8], cursor: &mut usize, first: u8) -> Option<f64> {
 
 // Original managed OutlineBuilder retains empty/move-only figures, implicit
 // closure and float narrowing even when a resulting coordinate is nonfinite.
-struct ManagedWriter {
+#[derive(Default)]
+pub(super) struct ManagedWriter {
     figures: Vec<crate::font::ManagedOutlineFigure>,
     current: [f32; 2],
     allocation_failed: bool,
 }
 impl ManagedWriter {
+    pub(super) fn finish(
+        self,
+        complete: bool,
+        error: FontError,
+    ) -> Result<Option<Vec<crate::font::ManagedOutlineFigure>>, FontError> {
+        if self.allocation_failed {
+            return Err(FontError::Capacity);
+        }
+        if !complete {
+            return Err(error);
+        }
+        Ok((!self.figures.is_empty()).then_some(self.figures))
+    }
+
     fn ensure(&mut self) -> Option<()> {
         if self.figures.is_empty() {
             self.move_to([0.0; 2])?;
@@ -927,11 +942,7 @@ pub(super) fn managed_outline(
     glyph: u16,
 ) -> Result<Option<Vec<crate::font::ManagedOutlineFigure>>, FontError> {
     let mut evaluator = Evaluator {
-        writer: ManagedWriter {
-            figures: Vec::new(),
-            current: [0.0; 2],
-            allocation_failed: false,
-        },
+        writer: ManagedWriter::default(),
         global,
         local,
         operands: [0.0; 513],
@@ -944,11 +955,7 @@ pub(super) fn managed_outline(
         variation: None,
     };
     let complete = matches!(evaluator.execute(program, 0, false), Some(Flow::End));
-    if evaluator.writer.allocation_failed {
-        return Err(FontError::Capacity);
-    }
-    if !complete {
-        return Err(FontError::UnsupportedOutline);
-    }
-    Ok((!evaluator.writer.figures.is_empty()).then_some(evaluator.writer.figures))
+    evaluator
+        .writer
+        .finish(complete, FontError::UnsupportedOutline)
 }
