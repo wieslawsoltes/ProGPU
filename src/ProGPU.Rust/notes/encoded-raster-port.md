@@ -9,11 +9,16 @@ the original gamma tolerance and selected RGB transfer owner. No selected-frame
 fallback or cursor hotspot ranking is introduced.
 
 `EncodedImageDecoder` keeps original ordinary/embedded-PNG raster decoding behind
-`EncodedRasterDecoder`. The default uses the already-present image crate public
-API; it is not claimed to be StbImageSharp-bit-identical and does not replace the
-independent exact native PNG parser. Unsupported dependency formats, malformed
-admission, 16-bit/HDR narrowing and JPEG output remain backend differential gates.
-No foreign implementation text or new dependency was introduced.
+`EncodedRasterDecoder`. The default routes RGB PSD version 1 to an owned reader
+and other formats through the existing image crate's public API. The owned PSD
+reader follows the pinned StbImageSharp 2.30.15 RGBA8 route, including raw 8/16
+bits per component, plane-bounded PackBits, signed relative section offsets and
+zero reads beyond EOF, absent color/alpha defaults, and white-matte removal.
+Managed bitmap glyphs share the same decoder using the actual selected payload.
+The original graphic tag stays in the source record. A failed selected sbix
+payload does not retry CBDT. Native PNG/JPEG and explicit TIFF provider contracts
+stay independent. Runtime differential coverage of the original Stb backends
+remains separate from the authored cases. See [PSD provenance and license](../STBIMAGE-NOTICES.txt).
 
 `ImageCodec` ports original signature recognition, five-family CPU admission,
 unknown/unimplemented versus malformed/incomplete results, top-left/zero-animation
@@ -73,3 +78,4 @@ benchmark or artifact generation ran; touched files were formatted only.
 | `src/SkiaSharp/SkiaExtensions.cs` | `d073d1c559cf042f7530350ab8eebef330bacf566817d0e4d1c185101d0260f7` |
 | `src/SkiaSharp/SKEncoderOptions.cs` | `4c0ca16ba18da0779e9d1f97e94007845a936f9042a16e943116442c8d8a0241` |
 | `src/SkiaSharp/SKCodecOptions.cs` | `928f2154c79cad7cf4cec3adae8952c0b2f534c9ea8f9b669c8c7d5d54393574` |
+| StbImageSharp 2.30.15 `src/StbImage.Generated.Psd.cs` | `7c1cfa629bd180fb2598dfb34e157b7c1abcf457647facb90a5d0c51e5deb451` |

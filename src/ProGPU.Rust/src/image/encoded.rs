@@ -1,11 +1,11 @@
-//! Original managed encoded-image selection, ICO/CUR decoding and PNG metadata.
-//! Ordinary compressed raster decoding remains an explicit dependency boundary;
-//! the managed producer uses StbImageSharp, not the separate native PNG contract.
+//! Original managed encoded-image selection, ICO/CUR and PSD decoding, and PNG
+//! metadata. Ordinary raster providers are independent of the native codecs.
 use super::{ColorSpace, ColorSpaceTransferFunction, ColorSpaceXyz, Image, ImageAlpha};
 use crate::{Error, path::ExecutionPreference};
 use std::sync::Arc;
 mod codec;
 mod dib;
+mod psd;
 pub use codec::{
     CodecAnimationBlend, CodecAnimationDisposal, CodecError, CodecFrameInfo, CodecOptions,
     CodecResult, CodecScanlineOrder, EncodedImageFormat, EncodedOrigin, ImageCodec,
@@ -127,15 +127,18 @@ pub trait EncodedRasterDecoder {
     /// Decode a complete ordinary raster or selected embedded PNG payload.
     fn decode_rgba(&self, source: &[u8]) -> Result<EncodedRaster, EncodedImageError>;
 }
-/// Already-selected image crate backend, using only its public API. Its format
-/// admission, numeric conversion and malformed-input policy are independent of
-/// StbImageSharp and are not presented as original-decoder qualification.
+/// Default managed raster backend. RGB PSD uses the owned decoder. Other
+/// formats use the image crate's public API with independent format, numeric
+/// conversion and malformed-input policy.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ImageCrateRasterDecoder;
 impl EncodedRasterDecoder for ImageCrateRasterDecoder {
     fn decode_rgba(&self, source: &[u8]) -> Result<EncodedRaster, EncodedImageError> {
         if source.len() > i32::MAX as usize {
             return Err(EncodedImageError::Capacity);
+        }
+        if source.starts_with(b"8BPS") {
+            return psd::decode(source);
         }
         let mut reader = ::image::ImageReader::new(std::io::Cursor::new(source))
             .with_guessed_format()
@@ -267,7 +270,7 @@ impl EncodedImageDecoder {
     pub fn execution_path(self) -> EncodedImageExecution {
         self.execution
     }
-    /// Decode using the existing image dependency's explicit raster boundary.
+    /// Decode with the default managed raster backend.
     pub fn decode(self, source: &[u8]) -> Result<DecodedImage, EncodedImageError> {
         self.decode_with(source, &ImageCrateRasterDecoder)
     }

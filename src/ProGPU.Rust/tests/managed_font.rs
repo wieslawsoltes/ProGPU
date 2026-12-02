@@ -1,5 +1,5 @@
 //! Actual managed font construction, retained identity and ordered query controls.
-use progpu::font::{ManagedFont, ManagedVariationSetting as Setting, SfntFace};
+use progpu::font::{ManagedBitmapGlyph, ManagedFont, ManagedVariationSetting as Setting, SfntFace};
 use std::{
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -12,6 +12,78 @@ mod fixture;
 mod replay;
 use fixture::font;
 use replay::{Case, Op, emit};
+
+#[test]
+fn managed_bitmap_glyph_decodes_selected_bytes_and_preserves_a_failed_selection() {
+    let psd = b"8BPS\0\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\x08\0\x03\
+                \0\0\0\0\0\0\0\0\0\0\0\0\0\0\x09\x28\x59";
+    let make_font = |sbix_payload: Option<&[u8]>| {
+        let mut tables = font::tables(font::cmap(&[(3, 1, font::format4(false, false))]));
+
+        // Glyph zero selects one horizontal CBDT format 17 record.
+        let mut cblc = vec![0; 80];
+        font::u16_at(&mut cblc, 0, 3);
+        font::u32_at(&mut cblc, 4, 1);
+        font::u32_at(&mut cblc, 8, 56);
+        font::u32_at(&mut cblc, 12, 24);
+        font::u32_at(&mut cblc, 16, 1);
+        cblc[53] = 16;
+        cblc[55] = 1;
+        font::u32_at(&mut cblc, 60, 8);
+        font::u16_at(&mut cblc, 64, 1);
+        font::u16_at(&mut cblc, 66, 17);
+        font::u32_at(&mut cblc, 68, 4);
+        font::u32_at(&mut cblc, 76, 9 + psd.len() as u32);
+        let mut cbdt = vec![0, 3, 0, 0, 1, 1, 4, 5, 1, 0, 0, 0, 0];
+        font::u32_at(&mut cbdt, 9, psd.len() as u32);
+        cbdt.extend(psd);
+        tables.extend([(*b"CBLC", cblc), (*b"CBDT", cbdt)]);
+
+        if let Some(payload) = sbix_payload {
+            // Eight glyphs with only the first slot carrying pixels. The
+            // admitted TIFF tag is independent of the actual encoded bytes.
+            let mut sbix = vec![0; 52];
+            font::u16_at(&mut sbix, 0, 1);
+            font::u32_at(&mut sbix, 4, 1);
+            font::u32_at(&mut sbix, 8, 12);
+            font::u16_at(&mut sbix, 12, 16);
+            font::u16_at(&mut sbix, 14, 72);
+            font::u32_at(&mut sbix, 16, 40);
+            for slot in 1..=8 {
+                font::u32_at(&mut sbix, 16 + 4 * slot, 48 + payload.len() as u32);
+            }
+            sbix.extend(&[0xff, 0xfe, 0, 7]);
+            sbix.extend(b"tiff");
+            sbix.extend(payload);
+            tables.push((*b"sbix", sbix));
+        }
+        ManagedFont::new(font::sfnt(&tables, 0), 0).unwrap()
+    };
+
+    let font = make_font(Some(psd));
+    let bitmap = font.decode_bitmap_glyph(0, 16.0).unwrap().unwrap();
+    drop(font);
+    assert_eq!(bitmap.source().graphic_type(), ManagedBitmapGlyph::TIFF);
+    assert_eq!(bitmap.source().data(), psd);
+    assert_eq!(bitmap.pixels(), &[9, 40, 89, 255]);
+    assert_eq!(bitmap.size, [1, 1]);
+    assert_eq!(bitmap.bearing, [2.0, 6.0]);
+
+    let cbdt = make_font(None)
+        .decode_bitmap_glyph(0, 16.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cbdt.source().graphic_type(), ManagedBitmapGlyph::PNG);
+    assert_eq!(cbdt.pixels(), &[9, 40, 89, 255]);
+    assert_eq!(cbdt.bearing, [4.0, -5.0]);
+
+    for payload in [&b"8BPS\0\x02"[..], &b"II\x2a\0\0\0\0\0"[..]] {
+        let font = make_font(Some(payload));
+        assert_eq!(font.bitmap_glyph(0, 16.0).unwrap().data(), payload);
+        assert!(font.decode_bitmap_glyph(0, 16.0).unwrap().is_none());
+    }
+}
+
 fn op(from: usize, value: f32) -> Op {
     Op {
         kind: 0,

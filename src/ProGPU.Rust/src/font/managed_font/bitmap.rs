@@ -168,9 +168,9 @@ impl ManagedFont {
         }
     }
     /// Decode the original selected image and resolve original sbix/CBDT metrics.
-    /// Failed decoding returns None rather than trying another strike/table.
-    /// Resource-capacity failures remain errors. The Rust codec dependency has
-    /// independent byte/error/performance qualification against the managed codec.
+    /// The default backend inspects the selected bytes independently of the
+    /// graphic tag. Failed decoding returns `None` and retains the selection.
+    /// Resource-capacity failures remain errors.
     pub fn decode_bitmap_glyph(
         &self,
         glyph: u16,
