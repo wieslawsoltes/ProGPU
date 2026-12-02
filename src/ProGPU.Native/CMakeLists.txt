@@ -825,6 +825,155 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the compact 32-byte upright text shader"
     VERBATIM)
+set(generated_native_vector_solid_rect_shader
+    "${generated_directory}/NativeVectorSolidRectWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_vector_solid_rect_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVectorSolidRect.wgsl"
+        "-DOUTPUT=${generated_native_vector_solid_rect_shader}"
+        "-DSYMBOL=native_vector_solid_rect_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVectorSolidRect.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native solid-rectangle shader"
+    VERBATIM)
+set(generated_native_vector_solid_box_family_shader
+    "${generated_directory}/NativeVectorSolidBoxFamilyWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_vector_solid_box_family_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVectorSolidBoxFamily.wgsl"
+        "-DOUTPUT=${generated_native_vector_solid_box_family_shader}"
+        "-DSYMBOL=native_vector_solid_box_family_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVectorSolidBoxFamily.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native solid-box family shader"
+    VERBATIM)
+set(generated_native_texture_retained_unmasked_shader
+    "${generated_directory}/NativeTextureRetainedUnmaskedWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_texture_retained_unmasked_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextureRetainedUnmasked.wgsl"
+        "-DOUTPUT=${generated_native_texture_retained_unmasked_shader}"
+        "-DSYMBOL=native_texture_retained_unmasked_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextureRetainedUnmasked.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native unmasked retained-image shader"
+    VERBATIM)
+set(generated_native_layer_effect_color_matrix_shader
+    "${generated_directory}/NativeLayerEffectColorMatrixWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_layer_effect_color_matrix_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectColorMatrix.wgsl"
+        "-DOUTPUT=${generated_native_layer_effect_color_matrix_shader}"
+        "-DSYMBOL=native_layer_effect_color_matrix_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectColorMatrix.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native layer-effect color-matrix shader"
+    VERBATIM)
+set(generated_native_layer_effect_convolution_shader
+    "${generated_directory}/NativeLayerEffectConvolutionWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_layer_effect_convolution_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectConvolution.wgsl"
+        "-DOUTPUT=${generated_native_layer_effect_convolution_shader}"
+        "-DSYMBOL=native_layer_effect_convolution_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectConvolution.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native layer-effect convolution shader"
+    VERBATIM)
+set(generated_native_layer_effect_composite_shader
+    "${generated_directory}/NativeLayerEffectCompositeWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_layer_effect_composite_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectComposite.wgsl"
+        "-DOUTPUT=${generated_native_layer_effect_composite_shader}"
+        "-DSYMBOL=native_layer_effect_composite_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectComposite.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native layer-effect composite shader"
+    VERBATIM)
+set(generated_native_layer_effect_lighting_shader
+    "${generated_directory}/NativeLayerEffectLightingWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_layer_effect_lighting_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectLighting.wgsl"
+        "-DOUTPUT=${generated_native_layer_effect_lighting_shader}"
+        "-DSYMBOL=native_layer_effect_lighting_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectLighting.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native layer-effect lighting shader"
+    VERBATIM)
+set(generated_native_layer_effect_factor_multiply_shader
+    "${generated_directory}/NativeLayerEffectFactorMultiplyWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_layer_effect_factor_multiply_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectFactorMultiply.wgsl"
+        "-DOUTPUT=${generated_native_layer_effect_factor_multiply_shader}"
+        "-DSYMBOL=native_layer_effect_factor_multiply_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectFactorMultiply.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native layer-effect factor-multiply shader"
+    VERBATIM)
+set(generated_native_layer_effect_material_noise_shader
+    "${generated_directory}/NativeLayerEffectMaterialNoiseWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_layer_effect_material_noise_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectMaterialNoise.wgsl"
+        "-DOUTPUT=${generated_native_layer_effect_material_noise_shader}"
+        "-DSYMBOL=native_layer_effect_material_noise_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeLayerEffectMaterialNoise.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the split native layer-effect material-noise shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -863,7 +1012,16 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_solid_box_shader}"
         "${generated_native_stroke_shader}"
         "${generated_native_text_clip_shader}"
-        "${generated_native_text_upright_shader}")
+        "${generated_native_text_upright_shader}"
+        "${generated_native_vector_solid_rect_shader}"
+        "${generated_native_vector_solid_box_family_shader}"
+        "${generated_native_texture_retained_unmasked_shader}"
+        "${generated_native_layer_effect_color_matrix_shader}"
+        "${generated_native_layer_effect_convolution_shader}"
+        "${generated_native_layer_effect_composite_shader}"
+        "${generated_native_layer_effect_lighting_shader}"
+        "${generated_native_layer_effect_factor_multiply_shader}"
+        "${generated_native_layer_effect_material_noise_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp

@@ -675,6 +675,9 @@ struct progpu_native_engine {
     WGPUShaderModule native_stroke_shader = nullptr;
     WGPUShaderModule native_text_clip_shader = nullptr;
     WGPUShaderModule native_text_upright_shader = nullptr;
+    WGPUShaderModule solid_rect_shader = nullptr;
+    WGPUShaderModule solid_box_family_shader = nullptr;
+    WGPUShaderModule image_unmasked_shader = nullptr;
     WGPUBindGroupLayout native_fast_uniform_layout = nullptr;
     WGPUBindGroupLayout native_text_clip_uniform_layout = nullptr;
     WGPURenderPipeline native_solid_box_pipeline = nullptr;
@@ -3344,6 +3347,15 @@ struct progpu_native_engine {
         }
         if (native_text_upright_shader != nullptr) {
             wgpuShaderModuleRelease(native_text_upright_shader);
+        }
+        if (solid_rect_shader != nullptr) {
+            wgpuShaderModuleRelease(solid_rect_shader);
+        }
+        if (solid_box_family_shader != nullptr) {
+            wgpuShaderModuleRelease(solid_box_family_shader);
+        }
+        if (image_unmasked_shader != nullptr) {
+            wgpuShaderModuleRelease(image_unmasked_shader);
         }
         if (semantic_mask_chain_layout != nullptr) {
             wgpuBindGroupLayoutRelease(semantic_mask_chain_layout);

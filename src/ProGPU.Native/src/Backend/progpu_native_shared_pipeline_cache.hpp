@@ -28,6 +28,7 @@ enum class shared_pipeline_kind : std::uint32_t {
     text = 13U,
     text_masked = 14U,
     text_mask_chain = 15U,
+    image_retained_unmasked = 16U,
 };
 
 class shared_device_pipeline_cache final {

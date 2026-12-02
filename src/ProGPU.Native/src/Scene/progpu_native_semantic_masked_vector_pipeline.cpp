@@ -1,4 +1,5 @@
 #include "progpu_native_frame_execution_common.hpp"
+#include "NativeVectorSolidBoxFamilyWgsl.generated.hpp"
 
 bool create_analytic_bind_group_layouts(progpu_native_engine& engine) {
     if (engine.analytic_uniform_layout != nullptr &&
@@ -221,9 +222,9 @@ WGPURenderPipeline create_analytic_fragment_variant(
     vertex_buffer_layout.attributes = attributes.data();
 
     WGPUVertexState vertex_state{};
-    vertex_state.module = engine.shader;
+    vertex_state.module = engine.solid_box_family_shader;
     vertex_state.entryPoint =
-        progpu::native::webgpu::string_view("vs_main");
+        progpu::native::webgpu::string_view("vs_solid_box_family");
     vertex_state.bufferCount = 1U;
     vertex_state.buffers = &vertex_buffer_layout;
 
@@ -241,7 +242,7 @@ WGPURenderPipeline create_analytic_fragment_variant(
     color_target.writeMask = WGPUColorWriteMask_All;
 
     WGPUFragmentState fragment_state{};
-    fragment_state.module = engine.shader;
+    fragment_state.module = engine.solid_box_family_shader;
     fragment_state.entryPoint =
         progpu::native::webgpu::string_view(entry_point);
     fragment_state.targetCount = 1U;
@@ -273,9 +274,38 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
     }
     if ((engine.analytic_pipeline == nullptr &&
             !create_analytic_pipeline(engine)) ||
-        !create_analytic_bind_group_layouts(engine) ||
-        !ensure_vector_shader(engine)) {
+        !create_analytic_bind_group_layouts(engine)) {
         return false;
+    }
+    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
+    if (engine.analytic_solid_box_pipeline == nullptr) {
+        engine.analytic_solid_box_pipeline = cache.get(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::analytic_solid_box);
+    }
+    if (engine.analytic_opaque_pipeline == nullptr) {
+        engine.analytic_opaque_pipeline = cache.get(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::analytic_opaque);
+    }
+    if (engine.analytic_solid_box_pipeline != nullptr &&
+        engine.analytic_opaque_pipeline != nullptr) {
+        return true;
+    }
+    if (engine.solid_box_family_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_vector_solid_box_family_wgsl,
+            progpu::native::generated::native_vector_solid_box_family_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view(
+            "ProGPU NativeVectorSolidBoxFamily.wgsl");
+        engine.solid_box_family_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.solid_box_family_shader == nullptr) {
+            return false;
+        }
     }
     if (engine.analytic_solid_box_pipeline == nullptr) {
         engine.analytic_solid_box_pipeline = create_analytic_fragment_variant(
@@ -283,6 +313,10 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
             "fs_solid_box_unmasked",
             true,
             "ProGPU native solid-box vector pipeline");
+        cache.put(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::analytic_solid_box,
+            engine.analytic_solid_box_pipeline);
     }
     if (engine.analytic_opaque_pipeline == nullptr) {
         engine.analytic_opaque_pipeline = create_analytic_fragment_variant(
@@ -290,6 +324,10 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
             "fs_opaque_fill",
             false,
             "ProGPU native opaque fill vector pipeline");
+        cache.put(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::analytic_opaque,
+            engine.analytic_opaque_pipeline);
     }
     return engine.analytic_solid_box_pipeline != nullptr &&
         engine.analytic_opaque_pipeline != nullptr;

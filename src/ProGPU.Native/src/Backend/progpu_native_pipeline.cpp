@@ -1,6 +1,7 @@
 #include "progpu_native.h"
 #include "progpu_native_geometry_spline.hpp"
 #include "progpu_native_gpu_records.hpp"
+#include "NativeVectorSolidRectWgsl.generated.hpp"
 #include "VectorWgsl.generated.hpp"
 
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
@@ -103,8 +104,19 @@ bool create_pipeline(progpu_native_engine& engine) {
             engine.pipeline, 0U);
         return engine.uniform_layout != nullptr;
     }
-    if (!ensure_vector_shader(engine)) {
-        return false;
+    if (engine.solid_rect_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_vector_solid_rect_wgsl,
+            progpu::native::generated::native_vector_solid_rect_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU NativeVectorSolidRect.wgsl");
+        engine.solid_rect_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.solid_rect_shader == nullptr) {
+            return false;
+        }
     }
 
     const std::array<WGPUVertexAttribute, 8U> attributes{{
@@ -132,7 +144,7 @@ bool create_pipeline(progpu_native_engine& engine) {
     vertex_buffer_layout.attributes = attributes.data();
 
     WGPUVertexState vertex_state{};
-    vertex_state.module = engine.shader;
+    vertex_state.module = engine.solid_rect_shader;
     vertex_state.entryPoint = progpu::native::webgpu::string_view("vs_solid_rect");
     vertex_state.bufferCount = 1U;
     vertex_state.buffers = &vertex_buffer_layout;
@@ -151,7 +163,7 @@ bool create_pipeline(progpu_native_engine& engine) {
     color_target.writeMask = WGPUColorWriteMask_All;
 
     WGPUFragmentState fragment_state{};
-    fragment_state.module = engine.shader;
+    fragment_state.module = engine.solid_rect_shader;
     fragment_state.entryPoint = progpu::native::webgpu::string_view("fs_solid_rect_main_unmasked");
     fragment_state.targetCount = 1U;
     fragment_state.targets = &color_target;

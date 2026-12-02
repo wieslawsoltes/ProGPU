@@ -197,6 +197,9 @@ bool create_image_chain_pipelines(progpu_native_engine& engine) {
         !create_chain_layouts(engine)) {
         return false;
     }
+    if (!ensure_image_shader(engine)) {
+        return false;
+    }
     const std::array<WGPUVertexAttribute, 8U> attributes{{
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 0U, 0U),
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 8U, 1U),
