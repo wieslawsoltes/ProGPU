@@ -1060,7 +1060,10 @@ typedef enum progpu_native_engine_flag {
     /* Skips per-record O(N) stream validation and full-stream content hashing when the host
      * guarantees structurally valid, monotonically advancing streams (e.g., in-process Rust
      * SceneBuilder). Header and table bounds remain checked on every update. */
-    PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM = 128ULL
+    PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM = 128ULL,
+    /* Compact browser memory profile: starts glyph/path/clip atlases at 512x512
+     * instead of 1024x1024 and keeps resident allocations tight for WASM/WebGPU. */
+    PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL
 } progpu_native_engine_flag;
 
 /*

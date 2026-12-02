@@ -82,8 +82,10 @@ fn main() {
 }
 
 /// The archives of the browser engine, in link order (an archive before those it uses).
+/// Uses the WinUI / ProGPU.Browser-style JS-WebGPU binary bridge (`progpu_native_browser_bridge`)
+/// with ZERO `wgpu` crate and ZERO `emdawnwebgpu` Emscripten port.
 const BROWSER_LIBRARIES: [&str; 7] = [
-    "progpu_native_browser",
+    "progpu_native_browser_bridge",
     "progpu_native_scene_builder",
     "progpu_native_hit_testing",
     "progpu_native_text",
@@ -92,20 +94,19 @@ const BROWSER_LIBRARIES: [&str; 7] = [
     "progpu_native_compression",
 ];
 
-/// The port of WebGPU the browser engine is compiled and its final module linked with.
-const WEBGPU_PORT: &str = "--use-port=emdawnwebgpu:cpp_bindings=false";
-
 /// Builds the engine for wasm32-unknown-emscripten with the Emscripten of the environment
-/// (`emcmake`) and compiles the C ABIs. A dependency cannot pass link arguments on: the crate of
-/// the final module adds `--use-port=emdawnwebgpu:cpp_bindings=false` to its link.
+/// (`emcmake`) and compiles the C ABIs against the JS-WebGPU binary bridge (no `emdawnwebgpu`).
 fn build_browser(source: &Path) -> Result<(), String> {
     let native = source.join("src/ProGPU.Native");
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let headers_dir = manifest_dir.join("headers");
     for watched in [
         "src/ProGPU.Native/CMakeLists.txt",
         "src/ProGPU.Native/cmake",
         "src/ProGPU.Native/include",
         "src/ProGPU.Native/src",
         "src/ProGPU.Native/browser/include",
+        "src/ProGPU.Native/browser/Bridge",
         "src/ProGPU.Native/Shaders",
         "src/ProGPU.Backend/Shaders",
         "src/ProGPU.Scene/Shaders",
@@ -115,20 +116,25 @@ fn build_browser(source: &Path) -> Result<(), String> {
     ] {
         println!("cargo:rerun-if-changed={}", source.join(watched).display());
     }
-    let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join("progpu-native-browser");
+    let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join("progpu-native-browser-bridge");
     fs::create_dir_all(&build).map_err(|error| error.to_string())?;
     let mut configure = Command::new("emcmake");
+    configure.env_remove("EMCC_CFLAGS");
     configure.arg("cmake").arg("-S").arg(&native).arg("-B").arg(&build);
     if !build.join("CMakeCache.txt").is_file() && Command::new("ninja").arg("--version").output().is_ok() {
         configure.args(["-G", "Ninja"]);
     }
-    configure.args([
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_TESTING=OFF",
-        "-DPROGPU_NATIVE_BUILD_SAMPLE=OFF",
-    ]);
+    configure
+        .args([
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_TESTING=OFF",
+            "-DPROGPU_NATIVE_BUILD_SAMPLE=OFF",
+            "-DPROGPU_NATIVE_MINIFY_SHADERS=ON",
+        ])
+        .arg(format!("-DPROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR={}", headers_dir.display()));
     run(&mut configure)?;
     let mut compile = Command::new("cmake");
+    compile.env_remove("EMCC_CFLAGS");
     compile.arg("--build").arg(&build);
     for library in BROWSER_LIBRARIES {
         compile.args(["--target", library]);
@@ -139,8 +145,14 @@ fn build_browser(source: &Path) -> Result<(), String> {
     run(&mut compile)?;
 
     let include = native.join("include");
+    let bridge_include = native.join("browser/Bridge");
     let mut abis = cc::Build::new();
-    abis.cpp(true).std("c++20").include(&include).include("native").flag(WEBGPU_PORT).flag("-fvisibility=hidden");
+    abis.cpp(true)
+        .std("c++20")
+        .include(&include)
+        .include(&bridge_include)
+        .include("native")
+        .flag("-fvisibility=hidden");
     for name in [
         "progpu_native_scene_builder_c",
         "progpu_native_font_c",

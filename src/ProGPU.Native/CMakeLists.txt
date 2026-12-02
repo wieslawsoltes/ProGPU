@@ -71,6 +71,11 @@ set(PROGPU_NATIVE_WEBGPU_LIBRARY "" CACHE FILEPATH
     "Exact wgpu-native library consumed by Silk.NET.WebGPU 2.23.0")
 set(PROGPU_NATIVE_DAWN_WEBGPU_INCLUDE_DIR "" CACHE PATH
     "Optional directory containing WebScene's exact modern Dawn webgpu.h")
+set(PROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR "" CACHE PATH
+    "Optional directory containing standard webgpu.h for the JS-WebGPU binary bridge")
+option(PROGPU_NATIVE_MINIFY_SHADERS
+    "Strip WGSL comments and redundant whitespace when embedding shaders"
+    ${EMSCRIPTEN})
 set(PROGPU_NATIVE_WEBSCENE_PROVIDER_INCLUDE_DIR "" CACHE PATH
     "Optional directory containing webscene_gpu_provider.h")
 set(PROGPU_NATIVE_WEBSCENE_PROVIDER_LIBRARY "" CACHE FILEPATH
@@ -156,6 +161,9 @@ option(PROGPU_NATIVE_ENABLE_SANITIZERS
 function(progpu_native_enable_warnings target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4 /WX)
+    elseif(EMSCRIPTEN)
+        target_compile_options(${target_name} PRIVATE
+            -Wall -Wextra -Wpedantic -Werror -Wno-unused-command-line-argument)
     else()
         target_compile_options(${target_name} PRIVATE
             -Wall -Wextra -Wpedantic -Werror)
@@ -285,6 +293,7 @@ add_custom_command(
         "-DOUTPUT=${generated_vector_shader}"
         "-DTHIRD_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
         "-DSYMBOL=vector_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
@@ -302,6 +311,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_GLYPH_RASTERIZER_SHADER}"
         "-DOUTPUT=${generated_glyph_rasterizer_shader}"
         "-DSYMBOL=glyph_rasterizer_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_GLYPH_RASTERIZER_SHADER}"
@@ -316,6 +326,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/BinaryGlyphRasterizer.wgsl"
         "-DOUTPUT=${generated_binary_glyph_rasterizer_shader}"
         "-DSYMBOL=binary_glyph_rasterizer_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/BinaryGlyphRasterizer.wgsl"
@@ -333,6 +344,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TargetClear.wgsl"
         "-DOUTPUT=${generated_target_clear_shader}"
         "-DSYMBOL=target_clear_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TargetClear.wgsl"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
@@ -344,6 +356,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl"
         "-DOUTPUT=${generated_rgb_glyph_rasterizer_shader}"
         "-DSYMBOL=rgb_glyph_rasterizer_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS "${PROGPU_NATIVE_GLYPH_RASTERIZER_SHADER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl"
@@ -356,6 +369,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphRgbComposite.wgsl"
         "-DOUTPUT=${generated_rgb_glyph_composite_shader}"
         "-DSYMBOL=rgb_glyph_composite_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphRgbComposite.wgsl"
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextMaskCommon.wgsl"
@@ -371,6 +385,7 @@ add_custom_command(
         "-DOUTPUT=${generated_text_shader}"
         "-DFOURTH_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
         "-DSYMBOL=text_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
@@ -391,6 +406,7 @@ add_custom_command(
         "-DSECOND_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl"
         "-DOUTPUT=${generated_texture_shader}"
         "-DSYMBOL=texture_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_TEXTURE_SHADER}"
@@ -413,6 +429,7 @@ add_custom_command(
         "-DOUTPUT=${generated_hinted_glyph_paint_shader}"
         "-DSIXTH_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
         "-DSYMBOL=hinted_glyph_paint_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
@@ -433,6 +450,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_IMAGE_EFFECT_SHADER}"
         "-DOUTPUT=${generated_image_effect_shader}"
         "-DSYMBOL=image_effect_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_IMAGE_EFFECT_SHADER}"
@@ -447,6 +465,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl"
         "-DOUTPUT=${generated_wpf_bytecode_effect_shader}"
         "-DSYMBOL=wpf_bytecode_effect_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
@@ -460,6 +479,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Scene/Shaders/WpfBytecodeSampleEffect.wgsl"
         "-DOUTPUT=${generated_wpf_bytecode_sample_effect_shader}"
         "-DSYMBOL=wpf_bytecode_sample_effect_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Scene/Shaders/WpfBytecodeSampleEffect.wgsl"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
@@ -473,6 +493,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl"
         "-DOUTPUT=${generated_wpf_bytecode_affine_effect_shader}"
         "-DSYMBOL=wpf_bytecode_affine_effect_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
@@ -486,6 +507,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_TEXTURE_GAUSSIAN_BLUR_SHADER}"
         "-DOUTPUT=${generated_texture_gaussian_blur_shader}"
         "-DSYMBOL=texture_gaussian_blur_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_TEXTURE_GAUSSIAN_BLUR_SHADER}"
@@ -500,6 +522,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_TEXTURE_GAUSSIAN_BLUR_UNFILTERABLE_SHADER}"
         "-DOUTPUT=${generated_texture_gaussian_blur_unfilterable_shader}"
         "-DSYMBOL=texture_gaussian_blur_unfilterable_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_TEXTURE_GAUSSIAN_BLUR_UNFILTERABLE_SHADER}"
@@ -515,6 +538,7 @@ add_custom_command(
         "-DPREFIX_INPUT=${PROGPU_NATIVE_PATH_RASTERIZER_COMMON_SHADER}"
         "-DOUTPUT=${generated_path_rasterizer_shader}"
         "-DSYMBOL=path_rasterizer_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_PATH_RASTERIZER_SHADER}"
@@ -531,6 +555,7 @@ add_custom_command(
         "-DPREFIX_INPUT=${PROGPU_NATIVE_PATH_RASTERIZER_COMMON_SHADER}"
         "-DOUTPUT=${generated_path_signed_winding_leaf_shader}"
         "-DSYMBOL=path_signed_winding_leaf_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_PATH_SIGNED_WINDING_LEAF_SHADER}"
@@ -546,6 +571,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_PATH_SIGNED_WINDING_EVALUATE_SHADER}"
         "-DOUTPUT=${generated_path_signed_winding_evaluate_shader}"
         "-DSYMBOL=path_signed_winding_evaluate_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_PATH_SIGNED_WINDING_EVALUATE_SHADER}"
@@ -560,6 +586,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_PATH_SIGNED_WINDING_COVERAGE_SHADER}"
         "-DOUTPUT=${generated_path_signed_winding_coverage_shader}"
         "-DSYMBOL=path_signed_winding_coverage_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_PATH_SIGNED_WINDING_COVERAGE_SHADER}"
@@ -576,6 +603,7 @@ add_custom_command(
         "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/SampledMaskCommon.wgsl"
         "-DOUTPUT=${generated_clip_compose_shader}"
         "-DSYMBOL=clip_compose_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_CLIP_COMPOSE_SHADER}"
@@ -592,6 +620,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_GAUSSIAN_BLUR_HORIZONTAL_SHADER}"
         "-DOUTPUT=${generated_gaussian_blur_horizontal_shader}"
         "-DSYMBOL=gaussian_blur_horizontal_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_GAUSSIAN_BLUR_HORIZONTAL_SHADER}"
@@ -606,6 +635,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_GAUSSIAN_BLUR_VERTICAL_SHADER}"
         "-DOUTPUT=${generated_gaussian_blur_vertical_shader}"
         "-DSYMBOL=gaussian_blur_vertical_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_GAUSSIAN_BLUR_VERTICAL_SHADER}"
@@ -620,6 +650,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_GROUP_DROP_SHADOW_COMPOSE_SHADER}"
         "-DOUTPUT=${generated_group_drop_shadow_compose_shader}"
         "-DSYMBOL=group_drop_shadow_compose_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_GROUP_DROP_SHADOW_COMPOSE_SHADER}"
@@ -634,6 +665,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_GROUP_BLEND_SHADER}"
         "-DOUTPUT=${generated_group_blend_shader}"
         "-DSYMBOL=group_blend_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_GROUP_BLEND_SHADER}"
@@ -648,6 +680,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_ADVANCED_BLEND_SHADER}"
         "-DOUTPUT=${generated_advanced_blend_shader}"
         "-DSYMBOL=advanced_blend_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_ADVANCED_BLEND_SHADER}"
@@ -662,6 +695,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_LAYER_EFFECTS_SHADER}"
         "-DOUTPUT=${generated_layer_effects_shader}"
         "-DSYMBOL=layer_effects_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_LAYER_EFFECTS_SHADER}"
@@ -676,6 +710,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_3D_SHADER}"
         "-DOUTPUT=${generated_native_3d_shader}"
         "-DSYMBOL=native_3d_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_3D_SHADER}"
@@ -690,6 +725,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_HIT_TEST_SHADER}"
         "-DOUTPUT=${generated_hit_test_shader}"
         "-DSYMBOL=gpu_hit_testing_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_HIT_TEST_SHADER}"
@@ -704,6 +740,7 @@ add_custom_command(
         "-DINPUT=${PROGPU_NATIVE_HIT_TEST_READBACK_SHADER}"
         "-DOUTPUT=${generated_hit_test_readback_shader}"
         "-DSYMBOL=hit_test_readback_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${PROGPU_NATIVE_HIT_TEST_READBACK_SHADER}"
@@ -719,6 +756,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeSolidBox.wgsl"
         "-DOUTPUT=${generated_native_solid_box_shader}"
         "-DSYMBOL=native_solid_box_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
@@ -735,6 +773,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeStroke.wgsl"
         "-DOUTPUT=${generated_native_stroke_shader}"
         "-DSYMBOL=native_stroke_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
@@ -754,6 +793,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextClip.wgsl"
         "-DOUTPUT=${generated_native_text_clip_shader}"
         "-DSYMBOL=native_text_clip_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphGeometryCommon.wgsl"
@@ -775,6 +815,7 @@ add_custom_command(
         "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/TextUpright.wgsl"
         "-DOUTPUT=${generated_native_text_upright_shader}"
         "-DSYMBOL=native_text_upright_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
@@ -1711,6 +1752,45 @@ if(EMSCRIPTEN)
     # bindings on wasm32-unknown-emscripten). The host links the port of WebGPU.
     add_library(progpu_native_browser STATIC
         $<TARGET_OBJECTS:progpu_native_browser_renderer_objects>)
+
+    # WinUI / ProGPU.Browser-style binary JS-WebGPU bridge archive: compiles the full
+    # native WGSL renderer against standard webgpu.h with ZERO emdawnwebgpu dependency.
+    # Every WebGPU call records into an 8-byte-aligned PGPU packet flushed to navigator.gpu.
+    if(PROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR)
+        if(NOT EXISTS "${PROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR}/webgpu.h")
+            message(FATAL_ERROR
+                "PROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR must contain webgpu.h")
+        endif()
+        add_library(progpu_native_browser_bridge_objects OBJECT
+            ${PROGPU_NATIVE_RENDERER_SOURCES}
+            browser/Bridge/progpu_native_browser_bridge.cpp
+            browser/Bridge/progpu_native_browser_bridge.h)
+        add_dependencies(
+            progpu_native_browser_bridge_objects
+            progpu_native_generated_shaders)
+        target_compile_features(
+            progpu_native_browser_bridge_objects PRIVATE cxx_std_20)
+        target_compile_definitions(
+            progpu_native_browser_bridge_objects PRIVATE
+            PROGPU_NATIVE_BUILD=1
+            PROGPU_NATIVE_DAWN_ABI=1
+            PROGPU_NATIVE_BROWSER=1
+            PROGPU_NATIVE_BROWSER_BRIDGE=1)
+        target_include_directories(
+            progpu_native_browser_bridge_objects PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            ${PROGPU_NATIVE_INTERNAL_INCLUDE_DIRECTORIES}
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/Bridge"
+            "${generated_directory}")
+        target_include_directories(
+            progpu_native_browser_bridge_objects SYSTEM PRIVATE
+            "${PROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR}")
+        progpu_native_enable_warnings(progpu_native_browser_bridge_objects)
+
+        add_library(progpu_native_browser_bridge STATIC
+            $<TARGET_OBJECTS:progpu_native_browser_bridge_objects>)
+    endif()
 
     # Reusable ES-module library: no gallery main, shell, global Module or
     # pre-run side effects. Each async factory owns an independent native host.

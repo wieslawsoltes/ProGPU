@@ -49,8 +49,8 @@ pub mod image {
     include!("image.rs");
 }
 
-/// The device of the page and the swap chain of a canvas, on wasm32-unknown-emscripten. The final
-/// module links with `--use-port=emdawnwebgpu:cpp_bindings=false`.
+/// The JS-WebGPU binary bridge and canvas swap chain on wasm32-unknown-emscripten
+/// (zero `wgpu` crate, zero `emdawnwebgpu`).
 #[cfg(target_os = "emscripten")]
 pub mod browser {
     include!("browser.rs");

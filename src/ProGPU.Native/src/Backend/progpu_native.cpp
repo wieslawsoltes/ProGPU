@@ -47,7 +47,8 @@ constexpr bool valid_engine_flags(std::uint64_t flags) noexcept {
         PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
         PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
         PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
-        PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM;
+        PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
+        PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER;
     return (flags & ~supported_flags) == 0U &&
         std::popcount(flags & glyph_flags) <= 1 &&
         std::popcount(flags & (PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
@@ -72,6 +73,11 @@ progpu_native_status create_engine(
         result->queue = queue;
         result->target_format = target_format;
         result->engine_flags = engine_flags;
+        if ((engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U) {
+            result->path_atlas_size = 512U;
+            result->glyph_atlas_size = 512U;
+            result->clip_atlas_size = 512U;
+        }
         const progpu::native::webgpu::dispatch_scope dispatch_scope(
             &result->webgpu_dispatch);
         if (result->instance != nullptr) {
@@ -443,7 +449,8 @@ progpu_native_status progpu_native_browser_engine_create(
             PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
             PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
             PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
-            PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM)) != 0U ||
+            PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
+            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER)) != 0U ||
         !valid_engine_flags(options->flags) ||
         options->device == 0U ||
         options->queue == 0U ||
