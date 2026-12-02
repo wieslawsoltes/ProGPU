@@ -386,19 +386,16 @@ impl ArchiveHitTestCache {
         }
         // Keep the compiler's distinct failure versus complete-empty result. An
         // unavailable Boolean/operand is never an inherited rectangle fallback.
-        let compiled = match path.compile_path() {
+        let hit = match self.path_compiler.hit(&path) {
             Ok(value) => value,
             Err(Error::InvalidInput | Error::UnsupportedExecution) => {
                 return Err(ArchiveError::Unsupported);
             }
             Err(error) => return Err(error.into()),
         };
+        let compiled = &hit.path;
         if compiled.record.is_none() || compiled.segments.is_empty() {
-            if compiled.record.is_none()
-                && compiled.segments.is_empty()
-                && path.has_complete_hit_test_definition()
-                && geometry.has_complete_hit_test_definition()
-            {
+            if hit.complete_empty && geometry.has_complete_hit_test_definition() {
                 return push(&mut self.clips, Clip::empty());
             }
             return Err(ArchiveError::Unsupported);
@@ -408,7 +405,7 @@ impl ArchiveHitTestCache {
         let count = u32::try_from(compiled.segments.len()).map_err(|_| ArchiveError::Capacity)?;
         start.checked_add(count).ok_or(ArchiveError::Capacity)?;
         reserve(&mut self.segments, compiled.segments.len())?;
-        self.segments.extend(compiled.segments);
+        self.segments.extend_from_slice(&compiled.segments);
         if record.bounds.iter().any(|v| !v.is_finite()) {
             return Err(ArchiveError::Unsupported);
         }

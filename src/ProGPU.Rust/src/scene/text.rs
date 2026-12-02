@@ -38,12 +38,12 @@ pub(super) fn validate_context(context: TextPaintContext) -> Result<(), Error> {
 }
 
 pub(super) fn path_command(paint: VectorGlyphPaint) -> Result<Option<Command>, Error> {
-    path_command_with_source(paint, None)
+    path_command_with_cache(paint, None)
 }
 
-fn path_command_with_source(
+pub(super) fn path_command_with_cache(
     paint: VectorGlyphPaint,
-    compiled: Option<Option<Path>>,
+    compiler: Option<&crate::vector::PathCompilationCache>,
 ) -> Result<Option<Command>, Error> {
     let Some(brush) = paint.brush else {
         return Ok(None);
@@ -58,8 +58,8 @@ fn path_command_with_source(
     {
         return Err(Error::InvalidInput);
     }
-    let Some(path) = (match compiled {
-        Some(path) => path,
+    let Some(path) = (match compiler {
+        Some(compiler) => compiler.fill(&paint.path)?,
         None => paint.path.compile_raster_path()?,
     }) else {
         return Ok(None);
@@ -248,6 +248,7 @@ impl Scene {
         painter: &mut crate::text::paint::TextPainter,
         atlas: &mut crate::text::glyph::GlyphAtlas,
         dpi: f32,
+        path_compiler: &crate::vector::PathCompilationCache,
     ) -> Result<ResolvedSceneText, Error> {
         use crate::text::paint::ResolvedTextCommand;
         let text_error = |error| Error::Text(Box::new(error));
@@ -291,7 +292,6 @@ impl Scene {
             ..Default::default()
         };
         let mut styles = Vec::new();
-        let mut paths = HashMap::new();
         for ((source_command, plan), native_plan) in
             self.commands.iter().zip(plans).zip(native_plans)
         {
@@ -328,27 +328,10 @@ impl Scene {
                                 .push(late_camera::wrap(Command::Glyph(instance), camera));
                         }
                         ResolvedTextCommand::Vector(path) => {
-                            if path.brush.is_none() {
-                                continue;
-                            }
-                            // Retain actual geometry owners while deduplicating
-                            // compilation; allocator address reuse cannot alias.
-                            let key = Arc::as_ptr(&path.path) as usize;
-                            let source = path.path.clone();
-                            let previous = paths.get(&key).map(
-                                |(_, path): &(Arc<crate::vector::PathGeometry>, Option<Path>)| {
-                                    path.clone()
-                                },
-                            );
-                            if let Some(mut command) = path_command_with_source(path, previous)? {
-                                if let Command::TextPath(draw, _, _) = &mut command {
-                                    paths
-                                        .entry(key)
-                                        .or_insert((source, Some(draw.path.clone())));
-                                }
+                            if let Some(command) =
+                                path_command_with_cache(path, Some(path_compiler))?
+                            {
                                 scene.commands.push(late_camera::wrap(command, camera));
-                            } else {
-                                paths.entry(key).or_insert((source, None));
                             }
                         }
                     }

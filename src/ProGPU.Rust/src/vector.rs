@@ -38,6 +38,8 @@ mod dash;
 mod dashed_path;
 mod fill;
 mod hit_test;
+mod path_compilation_cache;
+pub use path_compilation_cache::PathCompilationCache;
 mod linear_coverage;
 mod material;
 mod parse;

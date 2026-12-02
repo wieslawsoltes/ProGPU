@@ -456,9 +456,9 @@ impl ManagedPathAtlas {
                 .map_err(|_| Error::Capacity)?;
         }
         if !work.is_empty() {
-            rasterizer.prepare_programs(&work).await?;
+            rasterizer.prepare_managed_programs(&work).await?;
         }
-        let texture = if replace_texture || !work.is_empty() {
+        let (texture, staging_bytes) = if replace_texture || !work.is_empty() {
             let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
             let result = (|| {
                 let texture = if replace_texture {
@@ -476,19 +476,24 @@ impl ManagedPathAtlas {
                 } else {
                     None
                 };
-                if !work.is_empty() || migration.is_some() {
-                    rasterizer.rasterize_into_atlas(&work, &origins, &texture, migration)?;
-                }
-                Ok::<_, Error>(texture)
+                let staging_bytes = if !work.is_empty() || migration.is_some() {
+                    rasterizer.rasterize_managed_atlas(&work, &origins, &texture, migration)?
+                } else {
+                    0
+                };
+                Ok::<_, Error>((texture, staging_bytes))
             })();
             let validation = scope.pop().await;
-            let texture = result?;
+            let prepared = result?;
             if let Some(error) = validation {
                 return Err(error.into());
             }
-            texture
+            prepared
         } else {
-            self.texture.as_ref().ok_or(Error::ResourceDomain)?.clone()
+            (
+                self.texture.as_ref().ok_or(Error::ResourceDomain)?.clone(),
+                0,
+            )
         };
         let stable_shrink = plan.shrink_probed
             && (plan.replace
@@ -519,6 +524,7 @@ impl ManagedPathAtlas {
             texture,
             tiles,
             rasterized_tiles,
+            staging_bytes,
         })
     }
 }

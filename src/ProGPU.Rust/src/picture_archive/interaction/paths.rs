@@ -2,11 +2,12 @@
 use super::*;
 impl ArchiveHitTestCache {
     pub(super) fn compile_path(&mut self, path: &PathGeometry) -> Result<Option<Compiled>> {
-        let compiled = match path.compile_path() {
+        let compiled = match self.path_compiler.hit(path) {
             Ok(c) => c,
             Err(Error::InvalidInput | Error::UnsupportedExecution) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        let compiled = &compiled.path;
         let Some(record) = compiled.record.filter(|_| !compiled.segments.is_empty()) else {
             return Ok(None);
         };
@@ -14,7 +15,7 @@ impl ArchiveHitTestCache {
         let start = u32::try_from(self.segments.len()).map_err(|_| ArchiveError::Capacity)?;
         start.checked_add(count).ok_or(ArchiveError::Capacity)?;
         reserve(&mut self.segments, compiled.segments.len())?;
-        self.segments.extend(compiled.segments);
+        self.segments.extend_from_slice(&compiled.segments);
         Ok(Some(Compiled {
             bounds: record.bounds,
             start,

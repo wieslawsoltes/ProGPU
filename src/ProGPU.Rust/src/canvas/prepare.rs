@@ -38,7 +38,7 @@ impl CanvasPicture {
                     }
                     scope(&mut scene, *blend, |scene| scene.append(&child))?;
                 }
-                _ => ordinary(&mut scene, command, self.size)?,
+                _ => ordinary(&mut scene, command, self.size, &self.path_compiler)?,
             }
         }
         Ok(scene)
@@ -56,9 +56,14 @@ fn scope(
     operation(scene)?;
     scene.pop_blend()
 }
-fn ordinary(scene: &mut Scene, command: &Command, size: [f32; 2]) -> Result<(), Error> {
+fn ordinary(
+    scene: &mut Scene,
+    command: &Command,
+    size: [f32; 2],
+    path_compiler: &Arc<PathCompilationCache>,
+) -> Result<(), Error> {
     match command {
-        Command::Clip(clip) => push_clip(scene, clip, size),
+        Command::Clip(clip) => push_clip(scene, clip, size, Some(path_compiler)),
         Command::Pop => scene.pop_scope(),
         Command::DeviceColor { color, blend } => scope(scene, *blend, |scene| {
             scene.draw_analytic(AnalyticPrimitive::rectangle(
@@ -78,7 +83,16 @@ fn ordinary(scene: &mut Scene, command: &Command, size: [f32; 2]) -> Result<(), 
             }
             let (geometry, paint, inverse) = effect(geometry, paint, *matrix, *inverse)?;
             scope(scene, paint.canvas_blend()?, |scene| {
-                path(scene, geometry, &paint, *matrix, inverse, size, *text)
+                path(
+                    scene,
+                    geometry,
+                    &paint,
+                    *matrix,
+                    inverse,
+                    size,
+                    *text,
+                    path_compiler,
+                )
             })
         }
         Command::Analytic {
@@ -238,6 +252,7 @@ fn path(
     inverse: bool,
     size: [f32; 2],
     text: Option<text::TextPathInfo>,
+    path_compiler: &Arc<PathCompilationCache>,
 ) -> Result<(), Error> {
     let brush = paint.fill_brush()?;
     if paint.style != PaintStyle::Stroke {
@@ -278,8 +293,9 @@ fn path(
                     coverage_transfer: Default::default(),
                     logical_atlas_resolution: false,
                 },
+                path_compiler.clone(),
             )?;
-        } else if let Some(path) = fill.compile_raster_path()? {
+        } else if let Some(path) = path_compiler.fill(&fill)? {
             scene.draw_material_path(
                 PathDraw {
                     path,
@@ -308,7 +324,12 @@ fn stroke(
     }
     Ok(())
 }
-fn push_clip(scene: &mut Scene, clip: &Clip, size: [f32; 2]) -> Result<(), Error> {
+fn push_clip(
+    scene: &mut Scene,
+    clip: &Clip,
+    size: [f32; 2],
+    path_compiler: Option<&PathCompilationCache>,
+) -> Result<(), Error> {
     if clip.operation == CanvasClipOperation::Difference {
         let whole = Arc::new(PathGeometry::rectangle(0.0, 0.0, size[0], size[1]));
         let excluded = Arc::new(clip.geometry.transformed(clip.matrix.matrix4())?);
@@ -326,6 +347,7 @@ fn push_clip(scene: &mut Scene, clip: &Clip, size: [f32; 2]) -> Result<(), Error
                 rect: None,
             },
             size,
+            path_compiler,
         );
     }
     let transform = clip.matrix.affine()?;
@@ -335,7 +357,12 @@ fn push_clip(scene: &mut Scene, clip: &Clip, size: [f32; 2]) -> Result<(), Error
             return scene.push_clip_rect(drawing::xywh(b));
         }
     }
-    let Some(path) = clip.geometry.compile_raster_path()? else {
+    let path = if let Some(cache) = path_compiler {
+        cache.fill(&clip.geometry)?
+    } else {
+        clip.geometry.compile_raster_path()?
+    };
+    let Some(path) = path else {
         return scene.push_clip_rect(if clip.operation == CanvasClipOperation::Intersect {
             [0.0; 4]
         } else {
@@ -397,6 +424,7 @@ fn image(scene: &mut Scene, mut draw: ImageDraw, paint: Option<&Paint>) -> Resul
                 rect: None,
             },
             [f32::MAX; 2],
+            None,
         )?;
         draw.destination[2] += 0.5;
         draw.destination[3] += 0.5;

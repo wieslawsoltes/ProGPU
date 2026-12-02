@@ -277,7 +277,12 @@ impl Renderer {
         }
         let before = state.atlas.gpu_metrics();
         let resolved = scene
-            .resolve_text(&mut state.painter, &mut state.atlas, frame.dpi_scale)
+            .resolve_text(
+                &mut state.painter,
+                &mut state.atlas,
+                frame.dpi_scale,
+                &self.path_compiler,
+            )
             .await?;
         let (compiled, atlas) = self.compile_managed_scene(&resolved.scene, frame)?;
         if !compiled.hinted_paints.is_empty() && state.hinted.is_none() {

@@ -1,7 +1,7 @@
 //! Original Canvas text-path raster metadata resolved at the actual target.
 use super::*;
 use crate::text::paint::{VectorGlyphRasterInputs, vector_glyph_raster_policy};
-use crate::vector::PathGeometry;
+use crate::vector::{PathCompilationCache, PathGeometry};
 
 #[derive(Clone, Debug)]
 pub(super) struct CanvasTextPath {
@@ -9,6 +9,7 @@ pub(super) struct CanvasTextPath {
     pub brush: Arc<Brush>,
     pub context: TextPaintContext,
     pub inputs: VectorGlyphRasterInputs,
+    pub path_compiler: Arc<PathCompilationCache>,
 }
 impl Scene {
     pub(crate) fn draw_canvas_text_path(
@@ -17,6 +18,7 @@ impl Scene {
         brush: Arc<Brush>,
         context: TextPaintContext,
         inputs: VectorGlyphRasterInputs,
+        path_compiler: Arc<PathCompilationCache>,
     ) -> Result<(), Error> {
         text::validate_context(context)?;
         self.commands.try_reserve(1).map_err(|_| Error::Capacity)?;
@@ -26,6 +28,7 @@ impl Scene {
                 brush,
                 context,
                 inputs,
+                path_compiler,
             })));
         Ok(())
     }
@@ -76,13 +79,16 @@ impl Scene {
             policy.device_phase_grid = 64;
             policy.quantize_scale = false;
             policy.raster_scale = dpi;
-            if let Some(command) = text::path_command(VectorGlyphPaint {
-                path: draw.geometry.clone(),
-                transform: context.transform,
-                brush: Some(draw.brush.clone()),
-                semantic_opacity: context.semantic_opacity,
-                policy,
-            })? {
+            if let Some(command) = text::path_command_with_cache(
+                VectorGlyphPaint {
+                    path: draw.geometry.clone(),
+                    transform: context.transform,
+                    brush: Some(draw.brush.clone()),
+                    semantic_opacity: context.semantic_opacity,
+                    policy,
+                },
+                Some(&draw.path_compiler),
+            )? {
                 candidate.commands.push(command);
             }
         }

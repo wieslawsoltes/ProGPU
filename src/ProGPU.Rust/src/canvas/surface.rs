@@ -103,6 +103,7 @@ impl RootFlush {
             picture: CanvasPicture {
                 size: canvas.size,
                 commands: commands.into(),
+                path_compiler: canvas.path_compiler.clone(),
             },
             layer,
             prefix,

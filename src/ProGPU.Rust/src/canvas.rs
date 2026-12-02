@@ -5,7 +5,10 @@ use crate::{
     image::{ImageDraw, ImageSampling, ImageSource},
     paint::{Paint, PaintSnapshot, PaintStyle},
     scene::{LayerBlend, PathSampling, Scene},
-    vector::{Matrix4, PathEffectKind, PathEffectSource, PathGeometry, Region, RoundRect},
+    vector::{
+        Matrix4, PathCompilationCache, PathEffectKind, PathEffectSource, PathGeometry, Region,
+        RoundRect,
+    },
 };
 use std::sync::Arc;
 mod archive;
@@ -171,6 +174,7 @@ struct ActiveClip {
 pub struct CanvasPicture {
     size: [f32; 2],
     commands: Arc<[Command]>,
+    path_compiler: Arc<PathCompilationCache>,
 }
 impl CanvasPicture {
     /// Original canvas extent, independent of command ink bounds.
@@ -194,6 +198,7 @@ pub struct Canvas {
     opacity: f32,
     clip_state: ClipState,
     commands: Vec<Command>,
+    path_compiler: Arc<PathCompilationCache>,
     context_clip_base: usize,
     saved: Vec<Saved>,
     clips: Vec<ActiveClip>,
@@ -202,6 +207,14 @@ pub struct Canvas {
 impl Canvas {
     /// Create a source recorder with the original whole-canvas clip-state bounds.
     pub fn new(size: [f32; 2]) -> Result<Self, Error> {
+        Self::with_path_compilation_cache(size, Arc::default())
+    }
+
+    /// Use the supplied CPU path compiler across this recorder and its pictures.
+    pub fn with_path_compilation_cache(
+        size: [f32; 2],
+        path_compiler: Arc<PathCompilationCache>,
+    ) -> Result<Self, Error> {
         if size.iter().any(|v| !v.is_finite() || *v < 0.0) {
             return Err(Error::InvalidInput);
         }
@@ -215,6 +228,7 @@ impl Canvas {
                 rect: bounds[2] > 0 && bounds[3] > 0,
             },
             commands: Vec::new(),
+            path_compiler,
             context_clip_base: 0,
             saved: Vec::new(),
             clips: Vec::new(),
@@ -311,6 +325,7 @@ impl Canvas {
             let source = CanvasPicture {
                 size: self.size,
                 commands: std::mem::take(&mut self.commands).into(),
+                path_compiler: self.path_compiler.clone(),
             };
             self.commands = layer.parent;
             self.context_clip_base = layer.parent_clip_base;
@@ -354,6 +369,7 @@ impl Canvas {
         Ok(CanvasPicture {
             size: self.size,
             commands: std::mem::take(&mut self.commands).into(),
+            path_compiler: self.path_compiler.clone(),
         })
     }
     fn snapshot_current(&self) -> CanvasPicture {
@@ -366,6 +382,7 @@ impl Canvas {
         CanvasPicture {
             size: self.size,
             commands: commands.into(),
+            path_compiler: self.path_compiler.clone(),
         }
     }
     fn push(&mut self, command: Command) -> Result<(), Error> {

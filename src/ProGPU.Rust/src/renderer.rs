@@ -12,7 +12,7 @@ use crate::{
     path::{CoverageAtlas, ExecutionPreference, PathRasterizer, managed_atlas},
     scene::{AtlasLayout, CompiledScene, DrawRange, Scene},
     shaders,
-    vector::{GpuBrush, GpuGradientStop, MaterialPage, MaterialTable},
+    vector::{GpuBrush, GpuGradientStop, MaterialPage, MaterialTable, PathCompilationCache},
 };
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -158,6 +158,8 @@ pub struct UploadMetrics {
     pub rasterized_paths: u32,
     /// Owned R8 atlas bytes; zero for analytic-only generations.
     pub atlas_bytes: u64,
+    /// Actual path coverage staging allocation for this preparation.
+    pub atlas_staging_bytes: u64,
     /// Actual 96-byte glyph instances retained by this scene.
     pub glyph_instances: u32,
     /// Actual text style storage uploaded, including its required placeholder.
@@ -332,6 +334,7 @@ pub struct Renderer {
     atlas: wgpu::BindGroup,
     path_rasterizer: Option<PathRasterizer>,
     path_atlas: managed_atlas::ManagedPathAtlas,
+    path_compiler: Arc<PathCompilationCache>,
     signed_winding_policy: crate::path::SignedWindingPolicy,
     materials: MaterialTable,
     text: Option<text::TextState>,
@@ -489,6 +492,7 @@ impl Renderer {
             atlas,
             path_rasterizer: None,
             path_atlas: managed_atlas::ManagedPathAtlas::new(device),
+            path_compiler: Arc::default(),
             signed_winding_policy: Default::default(),
             materials: MaterialTable::default(),
             text: None,
@@ -547,7 +551,9 @@ impl Renderer {
     }
     /// Whether the optional path compute pipeline has been initialized.
     pub fn path_pipeline_is_initialized(&self) -> bool {
-        self.path_rasterizer.is_some()
+        self.path_rasterizer
+            .as_ref()
+            .is_some_and(PathRasterizer::has_pipeline)
     }
 
     /// Configure the maximum dimension of the managed path coverage atlas.
@@ -560,6 +566,11 @@ impl Renderer {
     /// Completed coverage allocations on the actual device owned by this renderer.
     pub fn path_atlas_residency(&self) -> PathAtlasResidency {
         self.path_atlas.residency()
+    }
+
+    /// Share a bounded CPU compiler with canvas and retained input preparation.
+    pub fn set_path_compilation_cache(&mut self, compiler: Arc<PathCompilationCache>) {
+        self.path_compiler = compiler;
     }
 
     /// Create a new managed GPU generation on a replacement device and queue.
@@ -584,6 +595,7 @@ impl Renderer {
         }
         replacement.configure_text_atlas(self.text_options)?;
         replacement.set_signed_winding_policy(self.signed_winding_policy);
+        replacement.set_path_compilation_cache(self.path_compiler.clone());
         if self.image_sampling.is_some() {
             replacement.configure_image_sampling(self.image_preference, adapter)?;
         }
@@ -802,9 +814,12 @@ impl Renderer {
             self.prepare_geometry(&compiled.mesh, frame, None, Some(compiled.materials()))?
         } else {
             if self.path_rasterizer.is_none() {
-                let mut rasterizer =
+                let mut rasterizer = if atlas.is_some() {
+                    PathRasterizer::new_managed(&self.device, &self.queue).await?
+                } else {
                     PathRasterizer::new(&self.device, &self.queue, ExecutionPreference::Automatic)
-                        .await?;
+                        .await?
+                };
                 rasterizer.set_signed_winding_policy(self.signed_winding_policy);
                 self.path_rasterizer = Some(rasterizer);
             }
@@ -1104,6 +1119,7 @@ impl Renderer {
                 atlas_bytes: coverage.map_or(0, |a| {
                     u64::from(a.texture().width()) * u64::from(a.texture().height())
                 }),
+                atlas_staging_bytes: coverage.map_or(0, CoverageAtlas::staging_bytes),
                 ..Default::default()
             },
         })

@@ -233,6 +233,10 @@ pub(super) struct Pipelines {
     pipelines: BTreeMap<Kernel, wgpu::ComputePipeline>,
 }
 impl Pipelines {
+    pub fn has_pipeline(&self) -> bool {
+        !self.pipelines.is_empty()
+    }
+
     pub async fn prepare(
         &mut self,
         device: &wgpu::Device,

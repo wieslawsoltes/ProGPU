@@ -53,7 +53,7 @@ impl CanvasPicture {
                 Command::Clip(clip) => {
                     clip.matrix.affine()?;
                     let mut s = Scene::default();
-                    push_clip(&mut s, clip, self.size)?;
+                    push_clip(&mut s, clip, self.size, Some(&self.path_compiler))?;
                 }
                 Command::DeviceColor { blend, .. } => admit_blend(*blend)?,
                 Command::Path { matrix, paint, .. } | Command::Analytic { matrix, paint, .. } => {
@@ -178,7 +178,7 @@ impl CanvasPicture {
             for command in self.commands.iter() {
                 match command {
                     Command::Clip(clip) => {
-                        push_clip(&mut scene, clip, self.size)?;
+                        push_clip(&mut scene, clip, self.size, Some(&self.path_compiler))?;
                         clips.push(clip.clone());
                     }
                     Command::Pop => {
@@ -202,7 +202,7 @@ impl CanvasPicture {
                         let format = layer_format(layer);
                         let mut source = Scene::default();
                         for clip in layer.clips.iter() {
-                            push_clip(&mut source, clip, self.size)?;
+                            push_clip(&mut source, clip, self.size, Some(&self.path_compiler))?;
                         }
                         let bounded = push_layer_bounds(&mut source, layer, self.size)?;
                         if let Some(prior) = &layer.prior {
@@ -395,10 +395,18 @@ impl CanvasPicture {
                     Command::Path { paint, .. } | Command::Analytic { paint, .. }
                         if paint.mask_filter.is_some() || paint.fill_brush().is_err() =>
                     {
-                        prepare_painted(&mut scene, context, captures, command, &clips, self.size)
-                            .await?;
+                        prepare_painted(
+                            &mut scene,
+                            context,
+                            captures,
+                            command,
+                            &clips,
+                            self.size,
+                            &self.path_compiler,
+                        )
+                        .await?;
                     }
-                    _ => ordinary(&mut scene, command, self.size)?,
+                    _ => ordinary(&mut scene, command, self.size, &self.path_compiler)?,
                 }
             }
             Ok(scene)
@@ -628,6 +636,7 @@ async fn prepare_painted(
     command: &Command,
     clips: &[Clip],
     canvas: [f32; 2],
+    path_compiler: &Arc<PathCompilationCache>,
 ) -> Result<()> {
     let (geometry, paint, matrix, inverse, analytic, text) = match command {
         Command::Path {
@@ -666,7 +675,7 @@ async fn prepare_painted(
     let mut source = Scene::default();
     if paint.mask_filter.is_some() {
         for clip in clips {
-            push_clip(&mut source, clip, canvas)?;
+            push_clip(&mut source, clip, canvas, Some(path_compiler))?;
         }
     }
     if plain.fill_brush().is_ok() {
@@ -683,6 +692,7 @@ async fn prepare_painted(
                     paint: plain.snapshot(),
                 },
                 canvas,
+                path_compiler,
             )?;
         } else {
             path(
@@ -693,6 +703,7 @@ async fn prepare_painted(
                 inverse,
                 canvas,
                 text,
+                path_compiler,
             )?;
         }
     } else {
@@ -729,6 +740,7 @@ async fn prepare_painted(
                 inverse,
                 canvas,
                 None,
+                path_compiler,
             )?;
             source.push_mask(Mask::Source(crate::mask::SourceMask::new(
                 Arc::new(mask),

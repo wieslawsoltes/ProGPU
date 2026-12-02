@@ -30,6 +30,7 @@ pub use source_visual::{
 /// completed indices independently retain all source picture/command owners.
 #[derive(Debug, Default)]
 pub struct ArchiveHitTestCache {
+    path_compiler: Arc<PathCompilationCache>,
     captured: Vec<Arc<CapturedHitCommand>>,
     source_visuals: Vec<Arc<SourceVisualSnapshot>>,
     source_lists: Vec<Arc<SourceCommandList>>,
@@ -73,6 +74,14 @@ impl Clip {
 impl ArchiveHitTestCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Share the selected managed fill/hit CPU cache with drawing preparation.
+    pub fn with_path_compilation_cache(path_compiler: Arc<PathCompilationCache>) -> Self {
+        Self {
+            path_compiler,
+            ..Self::default()
+        }
     }
     pub fn clear(&mut self) {
         self.captured.clear();

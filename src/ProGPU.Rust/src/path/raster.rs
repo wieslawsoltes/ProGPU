@@ -4,6 +4,7 @@ use crate::{Error, shaders};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
+mod managed;
 mod program;
 struct EncodedBatch {
     encoder: wgpu::CommandEncoder,
@@ -47,6 +48,7 @@ pub struct CoverageAtlas {
     pub(super) texture: wgpu::Texture,
     pub(super) tiles: Vec<AtlasTile>,
     pub(super) rasterized_tiles: u32,
+    pub(super) staging_bytes: u64,
 }
 
 pub(super) struct AtlasCopy {
@@ -112,6 +114,10 @@ impl CoverageAtlas {
     pub fn rasterized_tiles(&self) -> u32 {
         self.rasterized_tiles
     }
+    /// Physical output staging allocation for the actual raster batch.
+    pub fn staging_bytes(&self) -> u64 {
+        self.staging_bytes
+    }
 }
 
 #[repr(C)]
@@ -140,6 +146,14 @@ struct Dispatch {
     size: [u32; 3],
 }
 
+struct BatchInput {
+    records: Vec<Record>,
+    segments: Vec<super::Segment>,
+    uniforms: Vec<Uniforms>,
+    program: Option<program::Plan>,
+    output_size: u64,
+}
+
 /// Native-compute path rasterization. Optional and created only on demand.
 ///
 /// Uses the canonical operation-zero kernel for all six segment kinds. Boolean
@@ -148,8 +162,10 @@ struct Dispatch {
 pub struct PathRasterizer {
     pub(super) device: wgpu::Device,
     queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
+    module: wgpu::ShaderModule,
+    pipeline: Option<wgpu::ComputePipeline>,
     boolean_pipeline: Option<wgpu::ComputePipeline>,
+    managed_pipelines: managed::Pipelines,
     programs: program::Pipelines,
     signed_policy: super::SignedWindingPolicy,
 }
@@ -161,6 +177,22 @@ impl PathRasterizer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         preference: ExecutionPreference,
+    ) -> Result<Self, Error> {
+        Self::new_inner(device, queue, preference, true).await
+    }
+
+    pub(crate) async fn new_managed(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Self, Error> {
+        Self::new_inner(device, queue, ExecutionPreference::Automatic, false).await
+    }
+
+    async fn new_inner(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        preference: ExecutionPreference,
+        prepare_single: bool,
     ) -> Result<Self, Error> {
         let limits = device.limits();
         if !matches!(
@@ -178,13 +210,13 @@ impl PathRasterizer {
             label: Some("ProGPU canonical PathRasterizer.wgsl"),
             source: wgpu::ShaderSource::Wgsl(shaders::PATH.into()),
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("ProGPU single path compute"),
-            layout: None,
-            module: &module,
-            entry_point: Some("cs_main_single_path"),
-            compilation_options: Default::default(),
-            cache: None,
+        let pipeline = prepare_single.then(|| {
+            create_pipeline(
+                device,
+                &module,
+                "ProGPU single path compute",
+                "cs_main_single_path",
+            )
         });
         if let Some(error) = scope.pop().await {
             return Err(error.into());
@@ -192,8 +224,10 @@ impl PathRasterizer {
         Ok(Self {
             device: device.clone(),
             queue: queue.clone(),
+            module,
             pipeline,
             boolean_pipeline: None,
+            managed_pipelines: Default::default(),
             programs: Default::default(),
             signed_policy: Default::default(),
         })
@@ -207,27 +241,41 @@ impl PathRasterizer {
             return Ok(());
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ProGPU canonical Boolean path rasterizer"),
-                source: wgpu::ShaderSource::Wgsl(shaders::PATH.into()),
-            });
-        let pipeline = self
-            .device
-            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("ProGPU ordinary Boolean path compute"),
-                layout: None,
-                module: &module,
-                entry_point: Some("cs_main_ordinary"),
-                compilation_options: Default::default(),
-                cache: None,
-            });
+        let pipeline = create_pipeline(
+            &self.device,
+            &self.module,
+            "ProGPU ordinary Boolean path compute",
+            "cs_main_ordinary",
+        );
         if let Some(error) = scope.pop().await {
             return Err(error.into());
         }
         self.boolean_pipeline = Some(pipeline);
         Ok(())
+    }
+
+    async fn prepare_single(&mut self) -> Result<(), Error> {
+        if self.pipeline.is_none() {
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let pipeline = create_pipeline(
+                &self.device,
+                &self.module,
+                "ProGPU single path compute",
+                "cs_main_single_path",
+            );
+            if let Some(error) = scope.pop().await {
+                return Err(error.into());
+            }
+            self.pipeline = Some(pipeline);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_pipeline(&self) -> bool {
+        self.pipeline.is_some()
+            || self.boolean_pipeline.is_some()
+            || self.managed_pipelines.has_pipeline()
+            || self.programs.has_pipeline()
     }
 
     /// Select the original native signed execution policy for future batches.
@@ -247,8 +295,10 @@ impl PathRasterizer {
                 .await
         } else if paths.iter().any(|(p, _)| p.is_boolean()) {
             self.prepare_boolean().await
-        } else {
+        } else if paths.is_empty() {
             Ok(())
+        } else {
+            self.prepare_single().await
         }
     }
 
@@ -275,12 +325,13 @@ impl PathRasterizer {
             .zip(&layout.origins)
             .map(|(&(_, request), &origin)| AtlasTile { origin, request })
             .collect();
-        self.rasterize_into_atlas(paths, &layout.origins, &texture, None)?;
+        let staging_bytes = self.rasterize_into_atlas(paths, &layout.origins, &texture, None)?;
         Ok(CoverageAtlas {
             device: self.device.clone(),
             texture,
             tiles,
             rasterized_tiles: paths.len() as u32,
+            staging_bytes,
         })
     }
 
@@ -309,6 +360,51 @@ impl PathRasterizer {
         origins: &[[u32; 2]],
         texture: &wgpu::Texture,
         migration: Option<AtlasMigration<'_>>,
+    ) -> Result<u64, Error> {
+        Self::validate_atlas_targets(paths, origins, texture, migration.as_ref())?;
+        let previous = migration.as_ref().map(|copy| copy.source().clone());
+        if paths.is_empty() {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("ProGPU retained path atlas residency copy"),
+                });
+            migration
+                .ok_or(Error::InvalidInput)?
+                .encode(&mut encoder, texture);
+            self.queue.submit([encoder.finish()]);
+            crate::submission::retain_submitted(&self.queue, previous);
+            return Ok(0);
+        }
+        let (
+            EncodedBatch {
+                mut encoder,
+                output,
+                preceding,
+            },
+            uniforms,
+        ) = self.encode_batch(paths)?;
+        if let Some(migration) = migration {
+            migration.encode(&mut encoder, texture);
+        }
+        for (&uniform, &origin) in uniforms.iter().zip(origins) {
+            copy_output(&mut encoder, &output, uniform, texture, origin);
+        }
+        for phase in preceding {
+            self.queue.submit([phase]);
+        }
+        self.queue.submit([encoder.finish()]);
+        if let Some(previous) = previous {
+            crate::submission::retain_submitted(&self.queue, previous);
+        }
+        Ok(output.size())
+    }
+
+    fn validate_atlas_targets(
+        paths: &[(&Path, RasterRequest)],
+        origins: &[[u32; 2]],
+        texture: &wgpu::Texture,
+        migration: Option<&AtlasMigration<'_>>,
     ) -> Result<(), Error> {
         if paths.len() != origins.len() || (paths.is_empty() && migration.is_none()) {
             return Err(Error::InvalidInput);
@@ -323,59 +419,8 @@ impl PathRasterizer {
                 return Err(Error::Capacity);
             }
         }
-        if migration
-            .as_ref()
-            .is_some_and(|copy| copy.source() == texture)
-        {
+        if migration.is_some_and(|copy| copy.source() == texture) {
             return Err(Error::InvalidInput);
-        }
-        let previous = migration.as_ref().map(|copy| copy.source().clone());
-        if paths.is_empty() {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("ProGPU retained path atlas residency copy"),
-                });
-            migration
-                .ok_or(Error::InvalidInput)?
-                .encode(&mut encoder, texture);
-            self.queue.submit([encoder.finish()]);
-            crate::submission::retain_submitted(&self.queue, previous);
-            return Ok(());
-        }
-        let (
-            EncodedBatch {
-                mut encoder,
-                output,
-                preceding,
-            },
-            uniforms,
-        ) = self.encode_batch(paths)?;
-        if let Some(migration) = migration {
-            migration.encode(&mut encoder, texture);
-        }
-        for ((&(_, request), uniform), origin) in paths.iter().zip(&uniforms).zip(origins) {
-            let mut destination = texture.as_image_copy();
-            destination.origin = copy_origin(*origin);
-            encoder.copy_buffer_to_texture(
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &output,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: u64::from(uniform.output_offset_words) * 4,
-                        bytes_per_row: Some(uniform.output_row_words * 4),
-                        rows_per_image: Some(request.size[1]),
-                    },
-                },
-                destination,
-                copy_extent(request.size),
-            );
-        }
-        for phase in preceding {
-            self.queue.submit([phase]);
-        }
-        self.queue.submit([encoder.finish()]);
-        if let Some(previous) = previous {
-            crate::submission::retain_submitted(&self.queue, previous);
         }
         Ok(())
     }
@@ -445,15 +490,19 @@ impl PathRasterizer {
         Ok(masks)
     }
 
-    fn encode_batch(
+    fn collect_inputs(
         &self,
         paths: &[(&Path, RasterRequest)],
-    ) -> Result<(EncodedBatch, Vec<Uniforms>), Error> {
+        aggregate_output: bool,
+    ) -> Result<BatchInput, Error> {
         if paths.len() > 1 << 20 {
             return Err(Error::Capacity);
         }
         let mut program_plan =
             program::Plan::needed(paths).then(|| program::Plan::new(paths, self.signed_policy));
+        if !aggregate_output && program_plan.is_some() {
+            return Err(Error::UnsupportedExecution);
+        }
         let limits = self.device.limits();
         let binding_limit = limits
             .max_storage_buffer_binding_size
@@ -504,14 +553,18 @@ impl PathRasterizer {
             }
             let row_bytes = u64::from(width).div_ceil(256) * 256;
             u32::try_from(row_bytes).map_err(|_| Error::Capacity)?;
-            output_size = output_size.checked_add(511).ok_or(Error::Capacity)? & !511;
-            let offset = output_size;
-            output_size = output_size
-                .checked_add(row_bytes * u64::from(height))
-                .ok_or(Error::Capacity)?;
-            if output_size > binding_limit || output_size / 4 > u64::from(u32::MAX) {
-                return Err(Error::Capacity);
-            }
+            let offset = if aggregate_output {
+                let offset = output_size.checked_add(511).ok_or(Error::Capacity)? & !511;
+                output_size = offset
+                    .checked_add(row_bytes * u64::from(height))
+                    .ok_or(Error::Capacity)?;
+                if output_size > binding_limit || output_size / 4 > u64::from(u32::MAX) {
+                    return Err(Error::Capacity);
+                }
+                offset
+            } else {
+                0
+            };
             let segment_count = u32::try_from(path.segments.len()).map_err(|_| Error::Capacity)?;
             let start_segment = u32::try_from(segments.len()).map_err(|_| Error::Capacity)?;
             start_segment
@@ -571,7 +624,27 @@ impl PathRasterizer {
         {
             return Err(Error::Capacity);
         }
-        if let Some(plan) = &program_plan {
+        Ok(BatchInput {
+            records,
+            segments,
+            uniforms,
+            program: program_plan,
+            output_size,
+        })
+    }
+
+    fn encode_batch(
+        &self,
+        paths: &[(&Path, RasterRequest)],
+    ) -> Result<(EncodedBatch, Vec<Uniforms>), Error> {
+        let BatchInput {
+            records,
+            segments,
+            uniforms,
+            program,
+            output_size,
+        } = self.collect_inputs(paths, true)?;
+        if let Some(plan) = &program {
             return Ok((
                 self.programs
                     .encode(&self.device, plan, &records, &segments, output_size)?,
@@ -583,8 +656,12 @@ impl PathRasterizer {
                 .as_ref()
                 .ok_or(Error::UnsupportedExecution)?
         } else {
-            &self.pipeline
+            self.pipeline.as_ref().ok_or(Error::UnsupportedExecution)?
         };
+        let limits = self.device.limits();
+        let binding_limit = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
         let (uniform_bytes, dispatches) = group_dispatches(
             &uniforms,
             limits.max_compute_workgroups_per_dimension,
@@ -672,6 +749,45 @@ impl PathRasterizer {
             uniforms,
         ))
     }
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    label: &str,
+    entry: &str,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        module,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
+fn copy_output(
+    encoder: &mut wgpu::CommandEncoder,
+    buffer: &wgpu::Buffer,
+    uniforms: Uniforms,
+    texture: &wgpu::Texture,
+    origin: [u32; 2],
+) {
+    let mut destination = texture.as_image_copy();
+    destination.origin = copy_origin(origin);
+    encoder.copy_buffer_to_texture(
+        wgpu::TexelCopyBufferInfo {
+            buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: u64::from(uniforms.output_offset_words) * 4,
+                bytes_per_row: Some(uniforms.output_row_words * 4),
+                rows_per_image: Some(uniforms.height),
+            },
+        },
+        destination,
+        copy_extent([uniforms.width, uniforms.height]),
+    );
 }
 
 fn group_dispatches(

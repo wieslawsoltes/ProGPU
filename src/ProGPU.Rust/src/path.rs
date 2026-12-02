@@ -319,6 +319,17 @@ impl Path {
     pub fn segments(&self) -> &[Segment] {
         &self.segments
     }
+
+    pub(crate) fn raster_inventory_bytes(&self) -> usize {
+        std::mem::size_of_val(self.segments.as_ref())
+            + self
+                .program
+                .as_ref()
+                .map_or(size_of::<crate::vector::GpuPathRecord>(), |program| {
+                    std::mem::size_of_val(program.records.as_ref())
+                        + std::mem::size_of_val(program.tokens.as_ref())
+                })
+    }
     /// Original source bounds, unchanged from creation.
     pub fn bounds(&self) -> [f32; 4] {
         self.bounds
