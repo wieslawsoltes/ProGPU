@@ -61,16 +61,17 @@ Current implementation checkpoint (2026-12-02):
 | Retained interaction | Original command cache/quadtree, strict immutable source-Visual/command/glyph ownership, exact clip/template traversal and paragraph-backed hinted interaction | Actual platform producer adapters and all source/input/lifetime qualification |
 | GPU hit queries | Original point/rectangle/ellipse shaders and ordered stages, retained scene query tokens, exact index admission, desktop copy boundary, browser texture packing, and shared winit and browser probes | Original full-result, overflow, tie, runtime, browser, performance and package controls |
 | 3D line and ACIS | Owned source arrays, exact generic/extension dispatch, dedicated pipelines, complete ACIS records and actual target camera generation | General late-camera text/path, static-DXF providers and all runtime/source qualification |
-| Mesh3D viewport | Complete geometry/material/light/edge producers, canonical solid/wireframe/edge pipelines, depth/MSAA, frozen resource budgets, source texture leases, retained output and six native/browser panels | Original compile/byte/pixel/lifetime/runtime/browser/performance controls; encoder-wide blur dedup and actual platform providers |
-| Mesh3D cameras | Original perspective/orthographic projection, raw property/change semantics, view/inverse transform and orbit/pan/wheel/key navigation; shared sample uses both cameras | Exact source/runtime math and host pointer/focus/capture/event dispatch; all pixels and performance |
+| Mesh3D viewport | Geometry, materials, lights, edges, depth/MSAA, frozen resource budgets, source texture leases, retained panels and encoder-wide blur sharing | Original compile, byte, pixel, lifetime, runtime, browser and performance controls |
+| Mesh3D cameras | Original perspective and orthographic cameras, with orbit, pan, wheel, key, focus and pointer capture connected in winit and the browser | Original source math, host event, pixel and performance checks |
+| Native MIL channel | Owned original updates and render packets, full typed visual and resource graph, geometry and glyphs, dynamic guidelines, sampled brushes, shader and filter effects, and local bitmap caches | Exact fixed-shape source cases, shared host sample and original qualification |
 | Archive materials and scopes | Original immutable theme/alias environments, backdrop factory/owned parameters, independent axis/shared-mask restoration and frozen source scissors | Actual platform snapshots/non-string keys/mutation producers and all source/provider/pixel gates |
 | CustomGrid and spline extension | Original fullscreen grid shader/quad, and compile-only/no-draw spline extension4 behavior | Original primary multisample, source/runtime/browser/pixel/performance controls |
 
 
 | Completion measure | Estimate |
 | --- | ---: |
-| Overall goal | 78% |
-| Implementation | 96% |
+| Overall goal | 79% |
+| Implementation | 98% |
 | Validation and qualification | 20% |
 
 These estimates use `main` at `8ba5a217d` as the source baseline. Builds and
@@ -81,6 +82,8 @@ The connected native renderer is described in [its source provenance](notes/nati
 [scene caches](notes/native-scene-cache-port.md),
 [nested pictures](notes/native-picture-runtime-port.md), and
 [explicit CPU glyph coverage](notes/native-scene-cpu-glyph-port.md).
+The WPF MIL channel's [visual capture](notes/native-mil-visual-capture-port.md)
+uses the same retained native renderer.
 Implementation continues before validation under the requested port-first order.
 The native engine gallery is selected with `--native-scene` or browser
 `?scene=native-scene`; it renders an owned native attachment before GPU
