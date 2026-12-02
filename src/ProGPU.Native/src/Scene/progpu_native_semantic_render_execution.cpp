@@ -5407,11 +5407,7 @@ progpu_native_status render_scene(
                     run_sort.resize(span_draws.size());
                     for (std::size_t index = 0U; index < span_draws.size(); ++index) {
                         const auto& draw = span_draws[index];
-                        const std::uint32_t family = draw.kind == pending_draw_kind::analytic ? 0U
-                            : draw.kind == pending_draw_kind::path ? 1U
-                            : draw.kind == pending_draw_kind::glyph &&
-                                    draw.glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX ? 2U : 3U;
-                        run_sort[index] = {span_levels[index], draw.state, family, static_cast<std::uint32_t>(index)};
+                        run_sort[index] = {span_levels[index], draw.state, draw.key, static_cast<std::uint32_t>(index)};
                     }
                     std::sort(run_sort.begin(), run_sort.end());
                     span_order.resize(span_draws.size());
@@ -5445,8 +5441,10 @@ progpu_native_status render_scene(
                 std::size_t first = 0U;
                 while (status == PROGPU_NATIVE_STATUS_SUCCESS && first < span_order.size()) {
                     std::size_t last = first + 1U;
+                    const auto first_state = span_draws[span_order[first][2]].state;
                     while (last < span_order.size() && span_order[last][0] == span_order[first][0] &&
-                        span_order[last][1] == span_order[first][1]) {
+                        span_order[last][1] == span_order[first][1] &&
+                        span_draws[span_order[last][2]].state == first_state) {
                         ++last;
                     }
                     status = encode_level_batch(first, last);
