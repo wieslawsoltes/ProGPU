@@ -41,6 +41,16 @@ pub trait Direct2dSourceFontFace: Send + Sync {
         &self,
         output: &mut [Option<Arc<dyn Direct2dSourceFontFile>>],
     ) -> Direct2dResult<usize>;
+
+    /// Capture the ordinary original outline into the caller's geometry sink.
+    /// This capability is independent of complete file and axis acquisition.
+    fn glyph_run_outline(
+        &self,
+        _glyphs: Direct2dSourceOutlineGlyphs<'_>,
+        _sink: &mut dyn Direct2dSourceOutlineSink,
+    ) -> Direct2dResult<()> {
+        Err(D::NotImplemented)
+    }
 }
 
 pub trait Direct2dSourceFontAxes: Send + Sync {

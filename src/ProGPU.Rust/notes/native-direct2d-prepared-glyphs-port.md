@@ -28,6 +28,14 @@ classifies the original closed cubics and lines into a bounded physical line
 path. Other admitted outlines retain the original winding geometry for draw
 replay.
 
+Ordinary `DrawGlyphRun` captures the selected provider's outline callback into
+the native simplified geometry sink. It snapshots positioned arrays before the
+callback, preserves the provider's error and sink close order, and applies the
+captured baseline before the world transform. Solid, gradient and bitmap paint
+share the target's active capture generation and independent text antialias
+mode. Ordinary drawing also retains the source's text parameter mutation
+behavior during the callback.
+
 The typed provider requires an adapter to supply the original Windows
 DirectWrite interfaces. Native builds, provider and pixel comparison, browser
 execution, and package qualification are pending.

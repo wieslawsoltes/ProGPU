@@ -10,11 +10,14 @@ mod cff_source;
 mod coverage;
 mod font;
 mod metrics;
+mod ordinary;
 mod prepare;
 
 pub use coverage::*;
 pub use font::*;
 pub use metrics::*;
+pub(super) use ordinary::{Direct2dCapturedOutlineRun, validate_rendering_parameters};
+pub use ordinary::{Direct2dSourceOutlineGlyphs, Direct2dSourceOutlineSink};
 pub use prepare::*;
 
 const MAXIMUM_GLYPHS: usize = 1 << 20;
@@ -86,46 +89,31 @@ impl Direct2dOriginalGlyphRequest {
         text: Option<Direct2dTextRenderingParameters>,
         target: Direct2dGlyphTarget,
     ) -> Direct2dResult<Arc<Self>> {
-        let count = run.indices.len();
         if !Arc::ptr_eq(font.face(), run.face)
             || !run.em_size.is_finite()
             || run.em_size <= 0.0
-            || count > MAXIMUM_GLYPHS
             || target.generation == 0
             || target.pixels.contains(&0)
             || target.dpi.iter().any(|v| !v.is_finite() || *v <= 0.0)
             || !finite(target.baseline)
             || target.transform.0.iter().any(|v| !v.is_finite())
-            || run
-                .indices
-                .iter()
-                .any(|&v| v >= font.metadata().glyph_count)
-            || run.advances.is_some_and(|values| {
-                values.len() != count || values.iter().any(|v| !v.is_finite())
-            })
-            || run.offsets.is_some_and(|values| {
-                values.len() != count
-                    || values
-                        .iter()
-                        .any(|v| !finite([v.advance_offset, v.ascender_offset]))
-            })
-            || text.as_ref().is_some_and(|v| {
-                !v.gamma.is_finite()
-                    || v.gamma <= 0.0
-                    || !v.enhanced_contrast.is_finite()
-                    || v.enhanced_contrast < 0.0
-                    || !(0.0..=1.0).contains(&v.cleartype_level)
-                    || v.pixel_geometry > 2
-                    || v.rendering_mode > 6
-            })
         {
             return Err(D::InvalidArgument);
         }
+        let ordinary::CapturedPositions {
+            indices,
+            advances,
+            offsets,
+        } = ordinary::CapturedPositions::new(run)?;
+        if indices.iter().any(|&v| v >= font.metadata().glyph_count) {
+            return Err(D::InvalidArgument);
+        }
+        validate_rendering_parameters(text.as_ref())?;
         Ok(Arc::new(Self {
             font,
-            indices: copy(run.indices)?,
-            advances: run.advances.filter(|_| count != 0).map(copy).transpose()?,
-            offsets: run.offsets.filter(|_| count != 0).map(copy).transpose()?,
+            indices,
+            advances,
+            offsets,
             em_size: run.em_size,
             sideways: run.sideways,
             bidi_level: run.bidi_level,

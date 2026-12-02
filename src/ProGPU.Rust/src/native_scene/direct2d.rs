@@ -8,6 +8,7 @@ use wire::constants::*;
 mod bitmap;
 mod brush;
 mod drawing;
+mod glyph_outline_target;
 mod glyph_target;
 mod layers;
 mod mesh;
