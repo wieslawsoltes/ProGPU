@@ -70,17 +70,15 @@ impl NativeReplayCacheIdentity {
             draw_count,
             inventory,
         };
-        let raw_scene_hash = raw_fnv1a64(plan.scene().envelope().bytes());
+        let raw_scene_hash = plan.scene().raw_content_hash();
         let presented_scene_hash = presented(raw_scene_hash);
-        let mut bundle_hash = append(
+        let mut bundle_hash = append_content_hash64(
             presented_scene_hash,
             &[u8::from(plan.budget().partial_damage)],
         );
         if plan.budget().partial_damage {
             let d = plan.budget().damage;
-            for v in [d.x, d.y, d.width, d.height] {
-                bundle_hash = append(bundle_hash, &v.to_le_bytes());
-            }
+            bundle_hash = append_content_u32s(bundle_hash, &[d.x, d.y, d.width, d.height]);
         }
         let vector = page(h.analytic, counts.vector_draw_count, [0; 7]);
         let path = page(
@@ -121,10 +119,4 @@ impl NativeReplayCacheIdentity {
             },
         }
     }
-}
-fn append(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &byte in bytes {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
-    }
-    hash
 }

@@ -3,6 +3,9 @@ use super::*;
 use crate::native_scene::engine_resources::{
     NativePathCombineUniforms, NativePathRaster, NativePathUniforms,
 };
+use crate::native_scene::identity::{
+    CONTENT_HASH_SEED, append_content_hash64, append_content_u32s,
+};
 use crate::{geometry::VectorVertex, vector::GpuPathRecord};
 mod raster;
 pub use raster::NativeDirectPathRaster;
@@ -177,14 +180,15 @@ impl NativeDirectPathCache {
             brushes.into()
         };
         let mut payload_hash =
-            super::super::identity::raw_fnv1a64(bytemuck::cast_slice(raster.vertices()));
-        payload_hash = append_hash(payload_hash, bytemuck::cast_slice(raster.indices()));
+            append_content_u32s(CONTENT_HASH_SEED, bytemuck::cast_slice(raster.vertices()));
+        payload_hash = append_content_u32s(payload_hash, raster.indices());
         let mut raw = [0u8; 256];
         for brush in brushes.iter() {
             brush
                 .write_into(&mut raw)
                 .map_err(|_| Error::InvalidInput)?;
-            payload_hash = append_hash(payload_hash, &raw);
+            // Brush records have no partial 64-bit word at their boundaries.
+            payload_hash = append_content_hash64(payload_hash, &raw);
         }
         Ok(Arc::new(NativeDirectPathPacket {
             request: input,
@@ -203,12 +207,6 @@ impl NativeDirectPathCache {
         self.retained = (packet.request.flags & GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD != 0)
             .then_some((packet, atlas_generation));
     }
-}
-fn append_hash(mut hash: u64, bytes: &[u8]) -> u64 {
-    for byte in bytes {
-        hash = (hash ^ u64::from(*byte)).wrapping_mul(1099511628211);
-    }
-    hash
 }
 fn allocate<T>(count: usize) -> Result<Vec<T>, Error> {
     let mut result = Vec::new();

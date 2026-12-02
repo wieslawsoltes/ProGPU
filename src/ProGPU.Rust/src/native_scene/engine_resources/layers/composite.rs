@@ -1,4 +1,4 @@
-//! Immutable original layer-quad GPU page and exact raw-FNV warm upload key.
+//! Immutable original layer-quad GPU page and native content reuse key.
 use super::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeLayerCompositeMetrics {
@@ -57,7 +57,10 @@ impl NativeLayerCompositeEngine {
     ) -> Result<PreparedNativeLayerComposite, Error> {
         let capacity = self.preflight(&vertices)?;
         let data = bytemuck::cast_slice(&vertices);
-        let hash = crate::native_scene::identity::raw_fnv1a64(data);
+        let hash = crate::native_scene::identity::append_content_u32s(
+            crate::native_scene::identity::CONTENT_HASH_SEED,
+            bytemuck::cast_slice(&vertices),
+        );
         if let Some(old) = &self.cache {
             if old.hash == hash && old.vertices.len() == vertices.len() {
                 let mut result = old.clone();

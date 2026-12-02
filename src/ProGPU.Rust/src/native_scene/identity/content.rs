@@ -3,13 +3,13 @@ use super::*;
 
 impl NativeScene {
     pub fn content_hashes(&self, resource_scope: u64) -> NativeSceneContentHashes {
-        let mut brush_commands = FNV_OFFSET;
-        let mut style_commands = FNV_OFFSET;
-        let mut analytic_commands = FNV_OFFSET;
-        let mut path_commands = FNV_OFFSET;
-        let mut glyph_commands = FNV_OFFSET;
-        let mut image_commands = FNV_OFFSET;
-        let mut three_d_commands = FNV_OFFSET;
+        let mut brush_commands = CONTENT_HASH_SEED;
+        let mut style_commands = CONTENT_HASH_SEED;
+        let mut analytic_commands = CONTENT_HASH_SEED;
+        let mut path_commands = CONTENT_HASH_SEED;
+        let mut glyph_commands = CONTENT_HASH_SEED;
+        let mut image_commands = CONTENT_HASH_SEED;
+        let mut three_d_commands = CONTENT_HASH_SEED;
         let mut glyph_styles = false;
         let mut glyph_materials = false;
         let mut scopes = [wire::Command::default(); MAX_STACK_DEPTH as usize];
@@ -54,7 +54,7 @@ impl NativeScene {
                     commands::active_layers(analytic_commands, self, &scopes[..depth]);
                 analytic_commands = commands::command(analytic_commands, self, command, false);
                 if kind == SCENE_COMMAND_DRAW_SOURCE_COVERAGE {
-                    analytic_commands = append(
+                    analytic_commands = append_content_hash64(
                         analytic_commands,
                         &command.payload
                             [command.payload.len() - wire::SourceCoverageFrame::WIRE_SIZE..],
@@ -70,7 +70,7 @@ impl NativeScene {
                 path_commands = commands::active_layers(path_commands, self, &scopes[..depth]);
                 path_commands = commands::command(path_commands, self, command, false);
                 if kind == SCENE_COMMAND_DRAW_SOURCE_PATH {
-                    path_commands = append(
+                    path_commands = append_content_hash64(
                         path_commands,
                         &command.payload
                             [command.payload.len() - wire::SourceCoverageFrame::WIRE_SIZE..],
@@ -113,14 +113,14 @@ impl NativeScene {
             glyph_styles |=
                 kind == SCENE_COMMAND_DRAW_GLYPH_RUN && command.record.flags & GLYPH_STYLED != 0;
         }
-        let mut brushes = FNV_OFFSET;
-        let mut styles = FNV_OFFSET;
-        let mut analytics = FNV_OFFSET;
-        let mut paths = FNV_OFFSET;
-        let mut glyphs = FNV_OFFSET;
-        let mut images = FNV_OFFSET;
-        let mut three_d = FNV_OFFSET;
-        let mut hit_tests = FNV_OFFSET;
+        let mut brushes = CONTENT_HASH_SEED;
+        let mut styles = CONTENT_HASH_SEED;
+        let mut analytics = CONTENT_HASH_SEED;
+        let mut paths = CONTENT_HASH_SEED;
+        let mut glyphs = CONTENT_HASH_SEED;
+        let mut images = CONTENT_HASH_SEED;
+        let mut three_d = CONTENT_HASH_SEED;
+        let mut hit_tests = CONTENT_HASH_SEED;
         for view in self.envelope().resources() {
             let r = view.record;
             let selected = match r.kind {
@@ -136,7 +136,7 @@ impl NativeScene {
             };
             *selected = resource_identity(*selected, r);
         }
-        let mut seed = record(FNV_OFFSET, self.envelope().header().scene_id);
+        let mut seed = record(CONTENT_HASH_SEED, self.envelope().header().scene_id);
         if resource_scope != 0 {
             seed = record(seed, resource_scope);
         }
@@ -157,7 +157,7 @@ impl NativeScene {
             path: combine(seed ^ 0x04, path_commands, paths, brush),
             image: combine(seed ^ 0x06, image_commands, images, 0),
             three_d: combine(seed ^ 0x07, three_d_commands, three_d, 0),
-            hit_test: finish(record(record(seed ^ 0x08, FNV_OFFSET), hit_tests)),
+            hit_test: finish(record(record(seed ^ 0x08, CONTENT_HASH_SEED), hit_tests)),
         }
     }
 }

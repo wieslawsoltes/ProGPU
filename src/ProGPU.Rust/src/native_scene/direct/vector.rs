@@ -190,15 +190,10 @@ fn set_opacity(brushes: &mut [u8], opacity: f32) {
     }
 }
 fn hash_payload(geometry: &GeometryBytes, brushes: &[u8]) -> u64 {
-    let mut hash = 14695981039346656037u64;
-    for bytes in [
-        bytemuck::cast_slice(geometry.vertices.as_slice()),
-        bytemuck::cast_slice(geometry.indices.as_slice()),
-        brushes,
-    ] {
-        for byte in bytes {
-            hash = (hash ^ u64::from(*byte)).wrapping_mul(1099511628211);
-        }
-    }
-    hash
+    use crate::native_scene::identity::{
+        CONTENT_HASH_SEED, append_content_hash64, append_content_u32s,
+    };
+    let hash = append_content_u32s(CONTENT_HASH_SEED, bytemuck::cast_slice(&geometry.vertices));
+    let hash = append_content_u32s(hash, &geometry.indices);
+    append_content_hash64(hash, brushes)
 }

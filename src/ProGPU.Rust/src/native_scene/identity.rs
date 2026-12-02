@@ -35,18 +35,15 @@ pub fn presentation_content_hash(
     {
         return hash;
     }
-    let mut result = hash;
-    for value in [
+    let identity = [
         p.viewport_x,
         p.viewport_y,
         p.viewport_width,
         p.viewport_height,
         p.dpi_scale_x.to_bits(),
         p.dpi_scale_y.to_bits(),
-    ] {
-        result = append(result, &value.to_le_bytes());
-    }
-    finish(result)
+    ];
+    finish(append_content_u32s(hash, &identity))
 }
 
 /// Exact alignment-safe independent byte lanes; only the final short tail is
@@ -95,6 +92,12 @@ pub fn scene_bytes_equal(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeScene {
+    /// Full-byte content identity, computed once for the admitted owner.
+    pub fn raw_content_hash(&self) -> u64 {
+        *self
+            .raw_hash
+            .get_or_init(|| content_hash64(self.envelope().bytes()))
+    }
     /// A private nested-picture cache changes scope only on an actual owner or
     /// resource-generation collision. Missing prior capture has no collision.
     pub fn picture_capture_changes_resource_scope(&self, previous: Option<&Self>) -> bool {
@@ -105,39 +108,46 @@ impl NativeScene {
     }
 }
 
-const FNV_OFFSET: u64 = 14695981039346656037;
-/// Original raw composite-buffer key; unlike family identities, zero is retained.
-pub(crate) fn raw_fnv1a64(bytes: &[u8]) -> u64 {
-    append(FNV_OFFSET, bytes)
+pub(crate) const CONTENT_HASH_SEED: u64 = 14695981039346656037;
+/// A raw native content key preserves zero. Family and presentation wrappers
+/// retain their independent nonzero normalization.
+pub(crate) fn content_hash64(bytes: &[u8]) -> u64 {
+    append_content_hash64(CONTENT_HASH_SEED, bytes)
 }
 /// Merged native content hash. Each call preserves its independent short tail;
 /// callers must keep the original ordered inventory boundaries.
 pub(crate) fn append_content_hash64(mut hash: u64, bytes: &[u8]) -> u64 {
     let mut words = bytes.chunks_exact(8);
-    let mut mix = |word| {
-        hash = (hash ^ word).wrapping_mul(0x9E3779B97F4A7C15);
-        hash ^= hash >> 32;
-    };
     for word in &mut words {
-        mix(u64::from_le_bytes(
-            word.try_into().expect("complete hash word"),
-        ));
+        hash = mix_content_word(
+            hash,
+            u64::from_le_bytes(word.try_into().expect("complete hash word")),
+        );
     }
     let tail = words.remainder();
     if !tail.is_empty() {
         let mut word = [0; 8];
         word[..tail.len()].copy_from_slice(tail);
         word[7] = tail.len() as u8;
-        mix(u64::from_le_bytes(word));
+        hash = mix_content_word(hash, u64::from_le_bytes(word));
     }
     hash
 }
-fn append(mut hash: u64, bytes: &[u8]) -> u64 {
-    // FNV is one ordered dependency chain, not an independent data-parallel loop.
-    for &byte in bytes {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+/// Hash one contiguous run of little-endian 32-bit words. Pairing adjacent
+/// words here preserves the source's array append and its single final tail.
+pub(crate) fn append_content_u32s(mut hash: u64, values: &[u32]) -> u64 {
+    let mut pairs = values.chunks_exact(2);
+    for pair in &mut pairs {
+        hash = mix_content_word(hash, u64::from(pair[0]) | (u64::from(pair[1]) << 32));
+    }
+    if let Some(&tail) = pairs.remainder().first() {
+        hash = mix_content_word(hash, u64::from(tail) | (4u64 << 56));
     }
     hash
+}
+fn mix_content_word(hash: u64, word: u64) -> u64 {
+    let mixed = (hash ^ word).wrapping_mul(0x9E3779B97F4A7C15);
+    mixed ^ (mixed >> 32)
 }
 fn finish(hash: u64) -> u64 {
     if hash == 0 { 1 } else { hash }
@@ -148,7 +158,7 @@ fn record<T: WireRecord>(hash: u64, value: T) -> u64 {
     value
         .write_into(&mut bytes)
         .expect("fixed native hash record");
-    append(hash, &bytes[..T::WIRE_SIZE])
+    append_content_hash64(hash, &bytes[..T::WIRE_SIZE])
 }
 fn read<T: WireRecord>(bytes: &[u8]) -> T {
     T::read(bytes).expect("admitted native prefix")

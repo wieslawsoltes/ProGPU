@@ -134,7 +134,7 @@ impl NativeSceneCache {
         }
         let metrics = scene.metrics();
         let snapshot = Arc::new(NativeSceneSnapshot {
-            raw_hash: raw_fnv1a64(scene.envelope().bytes()),
+            raw_hash: scene.raw_content_hash(),
             hashes: scene.content_hashes(self.resource_scope),
             scope: self.resource_scope,
             scene,

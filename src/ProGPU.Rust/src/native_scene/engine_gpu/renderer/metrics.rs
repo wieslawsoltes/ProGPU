@@ -29,7 +29,7 @@ fn frame(plan: &NativeSceneResourcePlan) -> wire::FrameMetrics {
     wire::FrameMetrics {
         struct_size: wire::FrameMetrics::WIRE_SIZE as u32,
         command_count: plan.scene().envelope().header().command_count,
-        payload_hash: crate::native_scene::identity::raw_fnv1a64(plan.scene().envelope().bytes()),
+        payload_hash: plan.scene().raw_content_hash(),
         ..Default::default()
     }
 }

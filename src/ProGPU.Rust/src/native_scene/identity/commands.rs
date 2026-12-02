@@ -18,7 +18,7 @@ pub(super) fn command(
 ) -> u64 {
     let hash = command_record(hash, scene, command.record);
     if include_payload {
-        append(hash, command.payload)
+        append_content_hash64(hash, command.payload)
     } else {
         hash
     }
@@ -29,22 +29,22 @@ pub(super) fn three_d(hash: u64, scene: &NativeScene, command: CommandView<'_>) 
     let camera = wire::Camera3d::WIRE_SIZE;
     let size = wire::Mesh3dMaterials::WIRE_SIZE;
     if command.record.kind != SCENE_COMMAND_DRAW_MESH_3D_BATCH || bytes.len() < camera + size {
-        return append(hash, bytes);
+        return append_content_hash64(hash, bytes);
     }
-    hash = append(hash, &bytes[..camera]);
+    hash = append_content_hash64(hash, &bytes[..camera]);
     let mut materials: wire::Mesh3dMaterials = read(&bytes[camera..]);
     let brush = materials.brush_resource_index;
     materials.brush_resource_index = 0;
     hash = record(hash, materials);
     hash = reference(hash, scene, brush);
-    append(hash, &bytes[camera + size..])
+    append_content_hash64(hash, &bytes[camera + size..])
 }
 pub(super) fn scope(mut hash: u64, scene: &NativeScene, command: wire::Command) -> u64 {
     hash = command_record(hash, scene, command);
     let bytes = &scene.envelope().bytes()
         [command.payload_offset as usize..(command.payload_offset + command.payload_size) as usize];
     if command.kind != SCENE_COMMAND_PUSH_LAYER || bytes.len() < wire::Layer::WIRE_SIZE {
-        return append(hash, bytes);
+        return append_content_hash64(hash, bytes);
     }
     let mut layer: wire::Layer = read(bytes);
     let mask = layer.mask_resource_index;
@@ -103,7 +103,7 @@ pub(super) fn brush_mapping(
     hash = reference(hash, scene, brush);
     let tail = &command.payload[wire::DrawBrushes::WIRE_SIZE..];
     if draw.brush_count as usize <= tail.len() / 4 {
-        hash = append(hash, &tail[..draw.brush_count as usize * 4]);
+        hash = append_content_hash64(hash, &tail[..draw.brush_count as usize * 4]);
     }
     hash
 }
@@ -135,14 +135,14 @@ pub(super) fn glyph(hash: u64, scene: &NativeScene, command: CommandView<'_>) ->
         let paint = draw.paint_resource_index;
         draw.paint_resource_index = 0;
         hash = reference(record(hash, draw), scene, paint);
-        return append(hash, &bytes[wire::PaintedGlyphDraw::WIRE_SIZE..]);
+        return append_content_hash64(hash, &bytes[wire::PaintedGlyphDraw::WIRE_SIZE..]);
     }
     if command.record.flags & GLYPH_STYLED == 0 || bytes.len() < wire::GlyphDraw::WIRE_SIZE {
-        return append(hash, bytes);
+        return append_content_hash64(hash, bytes);
     }
     let mut draw: wire::GlyphDraw = read(bytes);
     let style = draw.style_resource_index;
     draw.style_resource_index = 0;
     hash = reference(record(hash, draw), scene, style);
-    append(hash, &bytes[wire::GlyphDraw::WIRE_SIZE..])
+    append_content_hash64(hash, &bytes[wire::GlyphDraw::WIRE_SIZE..])
 }

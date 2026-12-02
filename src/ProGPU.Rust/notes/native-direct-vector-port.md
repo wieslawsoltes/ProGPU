@@ -14,7 +14,9 @@ must occur only after that lookup misses. `compiler.begin(family)` invalidates t
 geometry CPU cache for solid/analytic calls, including group hits. Geometry retains
 its original revision-only promise, ignores later raw geometry on a matching
 revision, changes only brush opacity when the original float comparison differs,
-and preserves FNV-1a order over vertices, indices and the complete brush inventory.
+and hashes vertices, indices and the complete brush inventory in source order.
+The [merged native content hash](native-content-hashes-port.md) preserves those
+separate inputs.
 Failed cold compilation invalidates future revision lookup without retiring any
 previous independently retained packet.
 

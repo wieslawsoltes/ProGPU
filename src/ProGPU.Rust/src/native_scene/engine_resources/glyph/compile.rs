@@ -1,6 +1,48 @@
 //! Native page preflight and original resource-byte sharing, before publication.
 use super::*;
-use std::collections::HashMap;
+use crate::native_scene::identity::{CONTENT_HASH_SEED, append_content_hash64, scene_bytes_equal};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+};
+
+/// A native inline resource shares a page only on exact descriptor flags and
+/// original outline/segment bytes. Offsets and resource ordinals are separate.
+struct GlyphResourceKey<'a> {
+    flags: u32,
+    outlines: &'a [u8],
+    segments: &'a [u8],
+    hash: u64,
+}
+impl<'a> GlyphResourceKey<'a> {
+    fn new(flags: u32, outlines: &'a [u8], segments: &'a [u8]) -> Self {
+        let hash = append_content_hash64(CONTENT_HASH_SEED, &u64::from(flags).to_le_bytes());
+        let hash = append_content_hash64(hash, &(outlines.len() as u64).to_le_bytes());
+        let hash = append_content_hash64(hash, &(segments.len() as u64).to_le_bytes());
+        let hash = append_content_hash64(hash, outlines);
+        let hash = append_content_hash64(hash, segments);
+        Self {
+            flags,
+            outlines,
+            segments,
+            hash,
+        }
+    }
+}
+impl PartialEq for GlyphResourceKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash
+            && self.flags == other.flags
+            && scene_bytes_equal(self.outlines, other.outlines)
+            && scene_bytes_equal(self.segments, other.segments)
+    }
+}
+impl Eq for GlyphResourceKey<'_> {}
+impl Hash for GlyphResourceKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct Layout {
     compiled: bool,
@@ -89,7 +131,7 @@ impl NativeGlyphPage {
             scene.envelope().header().resource_count as usize,
             Layout::default(),
         );
-        let mut shared: HashMap<(u32, &[u8], &[u8]), u32> = HashMap::new();
+        let mut shared: HashMap<GlyphResourceKey<'_>, u32> = HashMap::new();
         shared
             .try_reserve(frames.len().min(layouts.len()))
             .map_err(|_| Error::Capacity)?;
@@ -196,7 +238,11 @@ impl NativeGlyphPage {
             }
             let mut layout = layouts[slot];
             if !layout.compiled && !color && !keyed {
-                let identity = (resource.record.flags, resource.payload, resource.auxiliary);
+                let identity = GlyphResourceKey::new(
+                    resource.record.flags,
+                    resource.payload,
+                    resource.auxiliary,
+                );
                 if let Some(&existing) = shared.get(&identity) {
                     layout = layouts[existing as usize];
                     add(&mut metrics.shared_outline_count, outline_count as u64)?;

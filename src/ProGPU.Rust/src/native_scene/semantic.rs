@@ -59,6 +59,7 @@ impl NativeSceneAdmissionError {
 pub struct NativeScene {
     envelope: NativeSceneEnvelope,
     metrics: wire::Metrics,
+    pub(super) raw_hash: std::sync::OnceLock<u64>,
 }
 impl NativeScene {
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Result<Self, NativeSceneAdmissionError> {
@@ -66,6 +67,7 @@ impl NativeScene {
         let admitted = admit(&bytes, 0)?;
         Ok(Self {
             envelope: NativeSceneEnvelope::from_admitted(bytes, admitted.header),
+            raw_hash: std::sync::OnceLock::new(),
             metrics: metrics(
                 admitted.header,
                 admitted.draws,

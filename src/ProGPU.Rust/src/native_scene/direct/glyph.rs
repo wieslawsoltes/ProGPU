@@ -2,6 +2,9 @@
 //! fabricated shaping run, font owner, semantic paint or retained Scene.
 use super::*;
 use crate::native_scene::engine_resources::NativeGlyphRaster;
+use crate::native_scene::identity::{
+    CONTENT_HASH_SEED, append_content_hash64, append_content_u32s,
+};
 use crate::text::{
     glyph::{GlyphUniforms, GpuGlyphRecord},
     paint::GlyphInstance,
@@ -115,7 +118,7 @@ impl NativeDirectGlyphPacket {
         } else if self.request.flags & GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD != 0 {
             self.payload_hash
         } else {
-            super::super::identity::raw_fnv1a64(bytemuck::cast_slice(&self.instances))
+            append_content_u32s(CONTENT_HASH_SEED, bytemuck::cast_slice(&self.instances))
         }
     }
 }
@@ -203,7 +206,7 @@ impl NativeDirectGlyphCache {
         let payload_hash = if compiled_payload_hit && !opacity_changed {
             previous.ok_or(Error::ResourceDomain)?.0.payload_hash
         } else {
-            let mut hash = super::super::identity::raw_fnv1a64(bytemuck::cast_slice(&instances));
+            let mut hash = append_content_u32s(CONTENT_HASH_SEED, bytemuck::cast_slice(&instances));
             hash = hash_records(hash, &input.outlines)?;
             hash_records(hash, &input.segments)?
         };
@@ -315,14 +318,15 @@ fn records_equal<T: WireRecord>(a: &[T], b: &[T]) -> Result<bool, Error> {
     Ok(true)
 }
 fn hash_records<T: WireRecord>(mut hash: u64, records: &[T]) -> Result<u64, Error> {
+    // Both glyph outlines and segments occupy whole 64-bit words. Appending
+    // each typed record yields the same hash as the original contiguous span.
+    debug_assert_eq!(T::WIRE_SIZE % 8, 0);
     let mut bytes = [0u8; 48];
     for record in records {
         record
             .write_into(&mut bytes)
             .map_err(|_| Error::InvalidInput)?;
-        for byte in &bytes[..T::WIRE_SIZE] {
-            hash = (hash ^ u64::from(*byte)).wrapping_mul(1099511628211);
-        }
+        hash = append_content_hash64(hash, &bytes[..T::WIRE_SIZE]);
     }
     Ok(hash)
 }

@@ -35,8 +35,8 @@ new plan needs no raster work. Metrics expose distinct kept tiles, migrated
 bytes, DPI resets, full restarts, actual uploads, and texture allocation counts.
 
 Only source formatting ran. Runtime, numerical, pixel, performance, browser,
-and package validation remain open. The broader scene and direct payload hash
-callers have their own implementation scope.
+and package validation remain open. The scene and direct payload callers are
+described in [Native content hashes](native-content-hashes-port.md).
 
 | Source | SHA-256 |
 | --- | --- |

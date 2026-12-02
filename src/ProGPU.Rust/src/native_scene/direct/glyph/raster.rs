@@ -1,6 +1,9 @@
 //! Original standalone glyph raster inventory, raw scan admission and exact sharing.
 use super::*;
-use crate::native_scene::semantic::{glyph_scan, values};
+use crate::native_scene::{
+    engine_resources::glyph::{HashedInlineRaster, InlineRasterKey},
+    semantic::{glyph_scan, values},
+};
 use std::collections::HashMap;
 #[derive(Clone, Debug)]
 pub struct NativeDirectGlyphRaster {
@@ -46,7 +49,7 @@ impl NativeDirectGlyphRaster {
         {
             segment.write_into(bytes).map_err(|_| Error::InvalidInput)?;
         }
-        let mut shared: HashMap<([u32; 6], &[u8]), usize> = HashMap::new();
+        let mut shared: HashMap<HashedInlineRaster<'_>, usize> = HashMap::new();
         shared
             .try_reserve(source.outlines.len())
             .map_err(|_| Error::Capacity)?;
@@ -106,10 +109,15 @@ impl NativeDirectGlyphRaster {
                 outline.subpixel_x,
             ]
             .map(f32::to_bits);
-            let key = (
+            let key = InlineRasterKey {
                 bits,
-                &raw[start * wire::PathSegment::WIRE_SIZE..end * wire::PathSegment::WIRE_SIZE],
-            );
+                segments: &raw
+                    [start * wire::PathSegment::WIRE_SIZE..end * wire::PathSegment::WIRE_SIZE],
+            };
+            let key = HashedInlineRaster {
+                key,
+                hash: key.content_hash(),
+            };
             if let Some(&previous) = shared.get(&key) {
                 rasters.push(rasters[previous]);
                 uniforms.push(uniforms[previous]);

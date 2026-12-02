@@ -55,12 +55,12 @@ impl Shelf {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct InlineRasterKey<'a> {
+pub(crate) struct InlineRasterKey<'a> {
     pub bits: [u32; 6],
     pub segments: &'a [u8],
 }
 #[derive(Clone, Copy, Debug)]
-pub(super) struct HashedInlineRaster<'a> {
+pub(crate) struct HashedInlineRaster<'a> {
     pub key: InlineRasterKey<'a>,
     pub hash: u64,
 }
@@ -79,12 +79,10 @@ impl Hash for HashedInlineRaster<'_> {
 }
 impl InlineRasterKey<'_> {
     pub fn content_hash(self) -> u64 {
-        use crate::native_scene::identity::append_content_hash64;
-        let mut bytes = [0; 24];
-        for (destination, word) in bytes.chunks_exact_mut(4).zip(self.bits) {
-            destination.copy_from_slice(&word.to_le_bytes());
-        }
-        let hash = append_content_hash64(14695981039346656037, &bytes);
+        use crate::native_scene::identity::{
+            CONTENT_HASH_SEED, append_content_hash64, append_content_u32s,
+        };
+        let hash = append_content_u32s(CONTENT_HASH_SEED, &self.bits);
         let hash = append_content_hash64(hash, &(self.segments.len() as u64).to_le_bytes());
         append_content_hash64(hash, self.segments)
     }

@@ -10,8 +10,8 @@ mod atlas;
 mod compile;
 mod cpu;
 pub(crate) mod plan;
-pub(crate) use atlas::NativeGlyphAtlasHistory;
 pub use atlas::NativeGlyphAtlasMetrics;
+pub(crate) use atlas::{HashedInlineRaster, InlineRasterKey, NativeGlyphAtlasHistory};
 pub use cpu::{
     NativeGlyphCoverage, NativeGlyphCpuCoverage, NativeGlyphCpuImplementation,
     NativeGlyphCpuMetrics, NativeGlyphCpuPolicy, NativeGlyphCpuUpload,

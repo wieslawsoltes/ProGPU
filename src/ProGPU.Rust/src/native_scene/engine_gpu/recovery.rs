@@ -5,7 +5,7 @@ use super::*;
 use crate::native_scene::{
     NativeSceneAdmissionError, NativeSceneContentHashes, NativeSceneValidationError,
     engine_materials::{NativeBrushPage, NativeTextStylePage},
-    identity::{raw_fnv1a64, scene_bytes_equal},
+    identity::scene_bytes_equal,
 };
 use std::thread::{self, ThreadId};
 
@@ -187,7 +187,7 @@ impl NativeDeviceRecovery {
             }
         }
         let next = NativeRetainedCpuState {
-            raw_hash: raw_fnv1a64(scene.envelope().bytes()),
+            raw_hash: scene.raw_content_hash(),
             hashes: scene.content_hashes(scope),
             materials: self.brushes().cloned(),
             styles: self.styles().cloned(),

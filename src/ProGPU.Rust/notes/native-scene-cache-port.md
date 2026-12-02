@@ -17,8 +17,9 @@ and actual external-image table. Scene preparation first applies original exact
 byte equality, then full native admission and same-scene/resource generation
 rules. Reused snapshots preserve the original metrics flag; generation rejection
 preserves the successful candidate metrics and changes only its generation/error
-offset diagnostics. Raw whole-stream FNV retains zero, while original family and
-presentation hashes keep their separate policies. Candidate owner/epoch checks
+offset diagnostics. The [merged content hash](native-content-hashes-port.md) for
+the whole stream retains zero. Family and presentation hashes apply their own
+normalization. Candidate owner/epoch checks
 prevent a stale publication after another committed source update.
 
 External candidates reuse `NativeExternalImages` whole-table admission and exact

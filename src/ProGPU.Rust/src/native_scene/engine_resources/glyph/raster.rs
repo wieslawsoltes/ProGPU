@@ -1,5 +1,5 @@
 //! Original native glyph shelf placement and byte-exact coverage sharing.
-use super::atlas::{HashedInlineRaster, InlineRasterKey, NativeGlyphAtlasUpdate, Shelf};
+use super::atlas::{NativeGlyphAtlasUpdate, Shelf};
 use super::*;
 use crate::native_scene::registered_glyphs::RegisteredRasterKey;
 use crate::text::{

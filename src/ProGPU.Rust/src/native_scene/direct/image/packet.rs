@@ -1,4 +1,7 @@
 use super::*;
+use crate::native_scene::identity::{
+    CONTENT_HASH_SEED, append_content_hash64, append_content_u32s,
+};
 
 /// Upload/replacement decision against an actual retained texture, independently
 /// of the content revision that controls the four source vertices.
@@ -86,18 +89,18 @@ impl<T> NativeDirectImagePacket<T> {
                 stroke_thickness: 0.0,
                 shape_type: 0.0,
             });
-            let hash = vertex_bytes_hash(&vertices);
+            let hash = append_content_u32s(CONTENT_HASH_SEED, bytemuck::cast_slice(&vertices));
             (Arc::new(vertices), hash)
         };
         let mut hash = vertex_hash;
-        hash = append(hash, &source.image_revision.to_le_bytes());
-        hash = append(hash, &source.sampling.to_le_bytes());
-        hash = append(hash, &sampler.max_anisotropy.to_le_bytes());
+        hash = append_content_hash64(hash, &source.image_revision.to_le_bytes());
+        hash = append_content_hash64(hash, &source.sampling.to_le_bytes());
+        hash = append_content_hash64(hash, &sampler.max_anisotropy.to_le_bytes());
         if source.sampling == IMAGE_SAMPLING_CUBIC {
-            hash = append(hash, &sampler.cubic[0].to_le_bytes());
-            hash = append(hash, &sampler.cubic[1].to_le_bytes());
+            hash = append_content_hash64(hash, &sampler.cubic[0].to_le_bytes());
+            hash = append_content_hash64(hash, &sampler.cubic[1].to_le_bytes());
         }
-        hash = append(hash, &source.mask.revision.to_le_bytes());
+        hash = append_content_hash64(hash, &source.mask.revision.to_le_bytes());
         Ok(Self {
             source,
             frame,
@@ -192,27 +195,4 @@ fn base_sampling(flags: u64, sampling: u32) -> f32 {
         IMAGE_SAMPLING_LINEAR => -64.0,
         _ => 0.0,
     }
-}
-fn append(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &byte in bytes {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
-    }
-    hash
-}
-fn vertex_bytes_hash(vertices: &[VectorVertex; 4]) -> u64 {
-    let mut hash = 14695981039346656037;
-    for v in vertices {
-        for scalar in v
-            .position
-            .into_iter()
-            .chain(v.color)
-            .chain(v.texture_coordinate)
-            .chain([v.brush_index])
-            .chain(v.shape_size)
-            .chain([v.corner_radius, v.stroke_thickness, v.shape_type])
-        {
-            hash = append(hash, &scalar.to_le_bytes());
-        }
-    }
-    hash
 }

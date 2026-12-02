@@ -11,7 +11,9 @@ use crate::native_scene::{
         NativeReplayLayerPop, NativeReplayLayerPush, NativeSceneCompileOptions, NativeSceneFrame,
         NativeSceneResourcePlan,
     },
-    identity::{presentation_content_hash, raw_fnv1a64, scene_bytes_equal},
+    identity::{
+        append_content_hash64, append_content_u32s, presentation_content_hash, scene_bytes_equal,
+    },
 };
 mod identity;
 mod output;
