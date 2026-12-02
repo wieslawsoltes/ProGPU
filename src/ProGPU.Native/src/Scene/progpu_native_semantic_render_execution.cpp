@@ -5229,7 +5229,13 @@ progpu_native_status render_scene(
                 active_mask.mask_bind_group == nullptr && active_mask.mask_chain_bind_group == nullptr;
             if constexpr (std::is_same_v<draw_type, semantic_analytic_draw>) {
                 entry.analytic = draw;
-                entry.key = 0U;
+                // Each family of analytic draws has its own program: a batch for each
+                // (a gathered batch is drawn with the family of its first draw). The
+                // keys of the solid-box and opaque families are above those of painted
+                // glyph runs.
+                entry.key = draw.family == semantic_analytic_family::general ? 0U
+                    : draw.family == semantic_analytic_family::solid_box ? 0x7FFFFFF4U
+                                                                          : 0x7FFFFFF5U;
             } else if constexpr (std::is_same_v<draw_type, semantic_path_draw>) {
                 entry.path = draw;
                 entry.key = 1U;
