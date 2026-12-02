@@ -11,8 +11,9 @@ catalog keeps its own semantics.
 
 | Public API | Original implementation retained |
 | --- | --- |
-| `NativeSystemFontCatalog::{system_font_directories,discover_system_fonts,discover_fonts}` | Native platform directories, recursive permission handling, no directory-symlink traversal, exact path dedup and final name/path/face ordering; whole discovery publishes atomically |
-| `face_info`, `match_family[_bytes]`, `match_character[_bytes]` | Actual metadata owners, ASCII byte folding/FNV identity, independent catalog style defaults, preferred families then exact-style/all-face passes, excluded source identity and nominal native cmap selection |
+| `NativeSystemFontCatalog::{system_font_directories,discover_system_fonts,discover_fonts}` | Native platform directories, recursive permission handling, regular-file symlinks, exact path dedup and final name/path/face ordering. Whole discovery publishes atomically |
+| `discover_fonts_bytes`, `discover_fonts_with_path_codec`, `discover_system_fonts_with_path_codec` | Original narrow directory and file bytes. The paired codec resolves the selected path retained for lazy cmap and full-file opens |
+| `face_info`, `match_family[_bytes]`, `match_character[_bytes]`, `match_character_native_bytes` | Actual metadata owners, ASCII byte folding/FNV identity, raw language tags, independent catalog style defaults, preferred families then exact-style/all-face passes, excluded source identity and nominal native cmap selection |
 | `load_face`, `load_face_with_mapper`, `NativeLoadedFontFace` | Selected-file-only load, weak whole-file cache, mapper outside the lock followed by exact slot recheck, actual immutable owner shared across collection faces and all downstream native SfntFace clones |
 | `SfntFace::native_name_requirements`, `native_decode_name_into`, `native_name` | Full name inventory admission, first best score, original malformed UTF-8 one-byte consumption, UTF-16 replacement/trim/NUL semantics and original generated BMP letter inventory |
 | `native_face_style`, `native_embedding_rights` | Original OS/2/head precedence, native default/clamp policy and independent missing-versus-zero fsType bits |
@@ -22,9 +23,10 @@ catalog keeps its own semantics.
 Discovery reads only the original 12-byte headers, complete bounded TTC/table
 inventories and selected name/OS2/head payloads. Metadata limits remain 4,096
 faces/tables and 64 MiB per selected payload. One damaged face rejects the whole
-file candidate; malformed files do not become filename-only fallback entries.
-Scan errors retain actual partial counters and the previous catalog. Filename
-fallback applies only after a valid metadata-only face was constructed.
+file candidate. Scan errors retain actual partial counters and the previous
+catalog. Filename fallback applies only after a valid metadata-only face was
+constructed. Discovery follows regular-file symlinks under their named paths
+and leaves directory symlinks outside recursive traversal.
 
 Character lookup lazily freezes each native cmap attempt, including absence and
 failure. Actual allocation failure is reported on that attempt. It deliberately
@@ -47,16 +49,20 @@ failure. Requirements remain independently queryable before caller allocation.
 ## Explicit host boundaries
 
 The built-in safe loader uses the original full owned-file fallback and reports
-`is_memory_mapped() == false`. `NativeFontFileMapper` accepts an actual host-owned
-`NativeMappedFontLease`; no OS mmap implementation or fake mapped evidence is
-introduced. Actual Unix filesystem path bytes are retained. Windows non-ASCII
-`filesystem::path::string()` conversion depends on the original host code page:
-`NativeCatalogPathEncoder` provides that explicit producer. Built-in Windows path
-encoding admits ASCII and otherwise leaves the file skipped, rather than hashing
-invented UTF-8 bytes as source evidence. Raw names and source paths therefore use
-owned bytes with optional UTF-8 accessors; OS file access separately retains the
-actual PathBuf. Browser-owned byte discovery/selection uses the independent native
-font-provider API, not a fabricated system filesystem catalog.
+`is_memory_mapped() == false`. `NativeFontFileMapper` accepts a nonempty
+host-owned immutable mapping and falls back to the original owned read when a
+mapping is unavailable. The path's first live cached owner is retained when
+mapping and file reads race. Replacing an expired weak slot reuses its key.
+
+Actual Unix filesystem path bytes are retained. Windows non-ASCII conversion
+uses the original host code page through `NativeCatalogPathCodec`. The catalog
+retains the converted narrow bytes for sorting, identity and cache lookup, and
+freezes the decoded selected path once per discovered file. Decoding the published
+file path and opening the original discovered path can yield different results.
+The paired codec uses the decoded path for selected reads. Built-in Windows
+path encoding admits ASCII. Windows code-page behavior and mapped file producers
+remain host qualification gates. Browser-owned byte discovery and selection use
+the independent native font-provider API.
 
 Vec/HashMap/VecDeque candidate capacities use fallible reservation. Standard Arc,
 PathBuf and platform directory/environment allocations retain the crate's existing

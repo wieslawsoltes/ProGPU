@@ -10,12 +10,6 @@ pub trait NativeMappedFontLease: FontDataLease + std::fmt::Debug {}
 pub trait NativeFontFileMapper {
     fn try_map_font(&self, path: &Path) -> Option<Arc<dyn NativeMappedFontLease>>;
 }
-struct MappingOwner(Arc<dyn NativeMappedFontLease>);
-impl FontDataLease for MappingOwner {
-    fn bytes(&self) -> &[u8] {
-        self.0.bytes()
-    }
-}
 impl FontDataLease for FileStorage {
     fn bytes(&self) -> &[u8] {
         self.data.as_ref()
@@ -110,29 +104,32 @@ impl NativeSystemFontCatalog {
         catalog_index: u32,
         mapper: Option<&dyn NativeFontFileMapper>,
     ) -> Result<NativeLoadedFontFace, NativeCatalogError> {
-        let entry = &self
+        let entry = self
             .entries
             .get(catalog_index as usize)
-            .ok_or(NativeCatalogError::InvalidArgument)?
-            .info;
+            .ok_or(NativeCatalogError::InvalidArgument)?;
+        let info = &entry.info;
         let cached = self
             .cache()
             .loaded_files
-            .get(&entry.source_path)
+            .get(&info.source_path)
             .and_then(Weak::upgrade);
         let storage = if let Some(storage) = cached {
             storage
         } else {
             // Call a real host mapper outside the catalog lock. After it returns,
             // recheck this path's weak slot and keep an already-published owner.
-            let mapping = mapper.and_then(|mapper| mapper.try_map_font(&entry.file_path));
+            let path = entry.selected_path()?;
+            let mapping = mapper
+                .and_then(|mapper| mapper.try_map_font(path))
+                .filter(|mapping| !mapping.bytes().is_empty());
             let candidate = if let Some(mapping) = mapping {
                 Arc::new(FileStorage {
-                    data: FontData::shared(Arc::new(MappingOwner(mapping))),
+                    data: FontData::shared(mapping),
                     mapped: true,
                 })
             } else {
-                let mut reader = reader::Reader::open(&entry.file_path, None)?;
+                let mut reader = reader::Reader::open(path, None)?;
                 let length =
                     usize::try_from(reader.length).map_err(|_| NativeCatalogError::Filesystem)?;
                 let mut bytes = zeros(length)?;
@@ -145,12 +142,13 @@ impl NativeSystemFontCatalog {
                 })
             };
             let mut cache = self.cache();
-            if let Some(concurrent) = cache
-                .loaded_files
-                .get(&entry.source_path)
-                .and_then(Weak::upgrade)
-            {
-                concurrent
+            if let Some(slot) = cache.loaded_files.get_mut(&info.source_path) {
+                if let Some(concurrent) = slot.upgrade() {
+                    concurrent
+                } else {
+                    *slot = Arc::downgrade(&candidate);
+                    candidate
+                }
             } else {
                 cache
                     .loaded_files
@@ -158,10 +156,10 @@ impl NativeSystemFontCatalog {
                     .map_err(|_| NativeCatalogError::OutOfMemory)?;
                 cache
                     .loaded_files
-                    .insert(entry.source_path.clone(), Arc::downgrade(&candidate));
+                    .insert(info.source_path.clone(), Arc::downgrade(&candidate));
                 candidate
             }
         };
-        NativeLoadedFontFace::new(storage, entry.face_index, catalog_index, entry.identity)
+        NativeLoadedFontFace::new(storage, info.face_index, catalog_index, info.identity)
     }
 }

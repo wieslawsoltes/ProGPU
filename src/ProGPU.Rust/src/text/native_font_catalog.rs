@@ -16,7 +16,7 @@ mod names;
 mod names_data;
 mod reader;
 mod resident;
-pub use discovery::NativeCatalogPathEncoder;
+pub use discovery::{NativeCatalogPathCodec, NativeCatalogPathEncoder};
 pub use loaded::{NativeFontFileMapper, NativeLoadedFontFace, NativeMappedFontLease};
 pub use metadata::NativeFaceStyle;
 pub use names::NativeNameRequirements;
@@ -59,6 +59,7 @@ pub struct NativeCatalogFaceInfo {
     pub family_name: Arc<[u8]>,
     /// Original native narrow path bytes, retained independently of OS path storage.
     pub source_path: Arc<[u8]>,
+    /// Actual absolute path used for metadata discovery.
     pub file_path: PathBuf,
     pub identity: u64,
     pub family_identity: u64,
@@ -78,6 +79,22 @@ impl NativeCatalogFaceInfo {
 #[derive(Debug)]
 struct Entry {
     info: NativeCatalogFaceInfo,
+    selected_path: SelectedPath,
+}
+#[derive(Clone, Debug)]
+enum SelectedPath {
+    Discovered,
+    Narrow(Arc<Path>),
+    Unavailable(NativeCatalogError),
+}
+impl Entry {
+    fn selected_path(&self) -> Result<&Path, NativeCatalogError> {
+        match &self.selected_path {
+            SelectedPath::Discovered => Ok(&self.info.file_path),
+            SelectedPath::Narrow(path) => Ok(path),
+            SelectedPath::Unavailable(error) => Err(*error),
+        }
+    }
 }
 #[derive(Debug, Default)]
 struct CharacterMap {

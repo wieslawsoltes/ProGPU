@@ -1,6 +1,8 @@
 //! Native nominal cmap lookup, ordered family preference and bounded FIFO cache.
 use super::*;
-use crate::text::native_font_provider::fallback_family_preferences;
+use crate::text::native_font_provider::{
+    NativeFallbackPreferences, fallback_family_preferences, fallback_family_preferences_bytes,
+};
 fn normalized(mut request: NativeFontStyleRequest) -> NativeFontStyleRequest {
     if request.weight <= 0 {
         request.weight = 400;
@@ -66,11 +68,11 @@ impl NativeSystemFontCatalog {
         if !cmap.attempted {
             cmap.attempted = true;
             let result = (|| {
-                let entry = &self.entries[index].info;
-                let mut reader = reader::Reader::open(&entry.file_path, None)?;
+                let entry = &self.entries[index];
+                let mut reader = reader::Reader::open(entry.selected_path()?, None)?;
                 let offsets = reader.face_offsets()?;
                 let offset = *offsets
-                    .get(entry.face_index as usize)
+                    .get(entry.info.face_index as usize)
                     .ok_or(NativeCatalogError::InvalidFont)?;
                 reader.compact(offset, &[Tag::new(*b"cmap")])
             })();
@@ -159,6 +161,43 @@ impl NativeSystemFontCatalog {
         code_point: u32,
         excluded_identity: u64,
     ) -> Result<Option<NativeCatalogCharacter>, NativeCatalogError> {
+        self.match_character_with_preferences(
+            family,
+            style,
+            code_point,
+            excluded_identity,
+            language_tags.is_empty(),
+            || fallback_family_preferences(language_tags, code_point),
+        )
+    }
+    /// Use the original byte-oriented family and language arguments, including
+    /// non-UTF-8 language tags. Only an empty language inventory uses the cache.
+    pub fn match_character_native_bytes(
+        &self,
+        family: &[u8],
+        style: NativeFontStyleRequest,
+        language_tags: &[&[u8]],
+        code_point: u32,
+        excluded_identity: u64,
+    ) -> Result<Option<NativeCatalogCharacter>, NativeCatalogError> {
+        self.match_character_with_preferences(
+            family,
+            style,
+            code_point,
+            excluded_identity,
+            language_tags.is_empty(),
+            || fallback_family_preferences_bytes(language_tags, code_point),
+        )
+    }
+    fn match_character_with_preferences(
+        &self,
+        family: &[u8],
+        style: NativeFontStyleRequest,
+        code_point: u32,
+        excluded_identity: u64,
+        use_cache: bool,
+        preferences: impl FnOnce() -> Result<NativeFallbackPreferences, FontError>,
+    ) -> Result<Option<NativeCatalogCharacter>, NativeCatalogError> {
         if code_point > 0x10ffff {
             return Err(NativeCatalogError::InvalidArgument);
         }
@@ -175,7 +214,7 @@ impl NativeSystemFontCatalog {
             width: style.width as u8,
             slant: style.slant as u8,
         };
-        if language_tags.is_empty() {
+        if use_cache {
             if let Some(&cached) = self.cache().characters.get(&key) {
                 return Ok(cached);
             }
@@ -187,8 +226,7 @@ impl NativeSystemFontCatalog {
             self.character_family(family, style, code_point, excluded_identity, &mut visited)?
         };
         if result.is_none() {
-            let preferences =
-                fallback_family_preferences(language_tags, code_point).map_err(map_font_error)?;
+            let preferences = preferences().map_err(map_font_error)?;
             for family in preferences.as_slice() {
                 result = self.character_family(
                     family.as_bytes(),
@@ -223,7 +261,7 @@ impl NativeSystemFontCatalog {
                 }
             }
         }
-        if language_tags.is_empty() {
+        if use_cache {
             let mut cache = self.cache();
             // Cache allocation is optional and cannot turn a genuine match into
             // failure. Reserve both containers before publishing a new FIFO key.
