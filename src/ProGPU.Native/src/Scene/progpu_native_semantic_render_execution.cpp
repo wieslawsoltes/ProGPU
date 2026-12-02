@@ -2813,12 +2813,23 @@ progpu_native_status render_scene(
                             2.0);
                     const semantic_scissor* inline_scissor_ptr =
                         needs_inline_scissor ? &draw_scissor : nullptr;
+                    const bool has_source_mask =
+                        (source_state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) != 0U &&
+                        source_state.mask_resource_index != PROGPU_NATIVE_SCENE_NO_INDEX;
+                    const bool clamp_opaque_to_scissor =
+                        fast_box && opaque && inline_scissor_ptr != nullptr && !has_source_mask &&
+                        frame->dpi_scale == 1.0F &&
+                        target_extent.x == 0U && target_extent.y == 0U &&
+                        target_cursor.current_presentation().viewport_x == 0U &&
+                        target_cursor.current_presentation().viewport_y == 0U;
+                    const semantic_scissor* clip_resolve_scissor =
+                        clamp_opaque_to_scissor ? nullptr : inline_scissor_ptr;
                     if (fast_box &&
                         resolve_inline_clip(
                             source_state,
                             target_extent,
                             target_cursor.current_presentation(),
-                            inline_scissor_ptr,
+                            clip_resolve_scissor,
                             inline_clip_packed)) {
                         const bool inst_opaque = opaque && inline_clip_packed == 0U;
                         const std::uint32_t first_inst =
@@ -2828,6 +2839,14 @@ progpu_native_status render_scene(
                         float bmax_x = -std::numeric_limits<float>::infinity();
                         float bmax_y = -std::numeric_limits<float>::infinity();
                         bool all_valid = true;
+                        const float clamp_x0 = clamp_opaque_to_scissor
+                            ? static_cast<float>(inline_scissor_ptr->x) : 0.0F;
+                        const float clamp_y0 = clamp_opaque_to_scissor
+                            ? static_cast<float>(inline_scissor_ptr->y) : 0.0F;
+                        const float clamp_x1 = clamp_opaque_to_scissor
+                            ? static_cast<float>(inline_scissor_ptr->x + inline_scissor_ptr->width) : 0.0F;
+                        const float clamp_y1 = clamp_opaque_to_scissor
+                            ? static_cast<float>(inline_scissor_ptr->y + inline_scissor_ptr->height) : 0.0F;
                         for (std::size_t primitive_index = 0U;
                              draw_scissor.drawable && primitive_index < primitive_count;
                              ++primitive_index) {
@@ -2835,10 +2854,23 @@ progpu_native_status render_scene(
                             const auto& primitive = prepared.primitive;
                             gpu_solid_box_instance inst{};
                             if (inst_opaque) {
-                                const float cx = 0.5F * (prepared.left + prepared.right);
-                                const float cy = 0.5F * (prepared.top + prepared.bottom);
-                                const float hw = 0.5F * (prepared.right - prepared.left);
-                                const float hh = 0.5F * (prepared.bottom - prepared.top);
+                                float left = prepared.left;
+                                float top = prepared.top;
+                                float right = prepared.right;
+                                float bottom = prepared.bottom;
+                                if (clamp_opaque_to_scissor) {
+                                    left = std::max(left, clamp_x0);
+                                    top = std::max(top, clamp_y0);
+                                    right = std::min(right, clamp_x1);
+                                    bottom = std::min(bottom, clamp_y1);
+                                    if (!(left < right && top < bottom)) {
+                                        continue;
+                                    }
+                                }
+                                const float cx = 0.5F * (left + right);
+                                const float cy = 0.5F * (top + bottom);
+                                const float hw = 0.5F * (right - left);
+                                const float hh = 0.5F * (bottom - top);
                                 inst.center_half[0] = cx;
                                 inst.center_half[1] = cy;
                                 inst.center_half[2] = hw;
@@ -2855,10 +2887,10 @@ progpu_native_status render_scene(
                                 inst.params[1] = 0.0F;
                                 inst.params[2] = 0.0F;
                                 inst.clip_flags = 0U;
-                                bmin_x = std::min(bmin_x, prepared.left);
-                                bmin_y = std::min(bmin_y, prepared.top);
-                                bmax_x = std::max(bmax_x, prepared.right);
-                                bmax_y = std::max(bmax_y, prepared.bottom);
+                                bmin_x = std::min(bmin_x, left);
+                                bmin_y = std::min(bmin_y, top);
+                                bmax_x = std::max(bmax_x, right);
+                                bmax_y = std::max(bmax_y, bottom);
                             } else {
                                 float minimum_scale = 0.0F;
                                 if (!progpu::native::try_get_minimum_scale(
@@ -5541,6 +5573,9 @@ progpu_native_status render_scene(
             std::uint32_t key = 0U;
             // The run state of the span the draw came in.
             std::uint32_t state = 0U;
+            // Tight pre-inline-clip scissor of the draw(s) in this batch, used to
+            // keep hardware SetScissorRect tight when inline clips widen the span.
+            semantic_scissor draw_scissor{};
         };
         // A scissor and a mask of the active run. A state without a mask is found
         // again when a later span of the run has its scissor; a mask is bound for
@@ -5578,6 +5613,32 @@ progpu_native_status render_scene(
         std::uint32_t out_state = 0U;
         bool out_open = false;
         std::size_t out_command_begin = 0U;
+        semantic_scissor out_tight_scissor{};
+        bool out_tight_scissor_valid = false;
+        semantic_scissor active_command_scissor{};
+        const auto union_semantic_scissors = [](
+            const semantic_scissor& a,
+            const semantic_scissor& b) noexcept -> semantic_scissor {
+            if (!a.drawable) {
+                return b;
+            }
+            if (!b.drawable) {
+                return a;
+            }
+            const std::uint32_t x0 = std::min(a.x, b.x);
+            const std::uint32_t y0 = std::min(a.y, b.y);
+            const std::uint64_t x1 = std::max(
+                static_cast<std::uint64_t>(a.x) + a.width,
+                static_cast<std::uint64_t>(b.x) + b.width);
+            const std::uint64_t y1 = std::max(
+                static_cast<std::uint64_t>(a.y) + a.height,
+                static_cast<std::uint64_t>(b.y) + b.height);
+            return semantic_scissor{
+                x0, y0,
+                static_cast<std::uint32_t>(x1 - x0),
+                static_cast<std::uint32_t>(y1 - y0),
+                true};
+        };
         std::vector<std::array<std::uint32_t, 4U>> run_sort;
         std::vector<pending_batch> span_draws;
         pending_batch single_draw{};
@@ -5647,7 +5708,7 @@ progpu_native_status render_scene(
             }
             return true;
         };
-        if (batches_reorder && semantic_draw_count > 1U) {
+        if (batches_reorder && semantic_draw_count > 0U) {
             ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
                 compiled.indices.size() * sizeof(std::uint32_t),
                 WGPUBufferUsage_Index, "ProGPU semantic batched analytic indices");
@@ -5788,6 +5849,8 @@ progpu_native_status render_scene(
             out_state = state;
             out_open = true;
             out_command_begin = compiled_commands.size();
+            out_tight_scissor = semantic_scissor{};
+            out_tight_scissor_valid = false;
             active_bundle_draw_count = 0U;
         };
         const auto close_out_span = [&]() {
@@ -5855,10 +5918,18 @@ progpu_native_status render_scene(
             if (operation.bundle == nullptr) {
                 ++profile_span_direct_count;
             }
-            operation.clip_x = state.scissor.x;
-            operation.clip_y = state.scissor.y;
-            operation.clip_width = state.scissor.width;
-            operation.clip_height = state.scissor.height;
+            semantic_scissor effective_scissor = state.scissor;
+            if (out_tight_scissor_valid) {
+                const semantic_scissor tight = intersect_semantic_scissors(
+                    state.scissor, out_tight_scissor);
+                if (tight.drawable) {
+                    effective_scissor = tight;
+                }
+            }
+            operation.clip_x = effective_scissor.x;
+            operation.clip_y = effective_scissor.y;
+            operation.clip_width = effective_scissor.width;
+            operation.clip_height = effective_scissor.height;
             operation.target_layer = active_target_layer;
             operation.draw_call_count = active_bundle_draw_count;
             operation.uses_depth = false;
@@ -5882,6 +5953,17 @@ progpu_native_status render_scene(
                     }
                 }
                 open_out_span(batch.state);
+            }
+            if (recording_span) {
+                const semantic_scissor contrib = batch.draw_scissor.drawable
+                    ? batch.draw_scissor
+                    : run_at(out_state).scissor;
+                if (!out_tight_scissor_valid) {
+                    out_tight_scissor = contrib;
+                    out_tight_scissor_valid = true;
+                } else {
+                    out_tight_scissor = union_semantic_scissors(out_tight_scissor, contrib);
+                }
             }
             const WGPUBindGroup mask_group = recording_span
                 ? run_at(out_state).mask.mask_bind_group : active_mask.mask_bind_group;
@@ -6081,24 +6163,36 @@ progpu_native_status render_scene(
                     break;
             }
         };
-        const auto merge_pending = [](pending_batch& batch, const pending_batch& next) {
+        const auto merge_pending = [&](pending_batch& batch, const pending_batch& next) {
             if (batch.kind != next.kind || batch.state != next.state || batch.batched || next.batched) {
                 return false;
             }
+            bool merged = false;
             switch (batch.kind) {
                 case pending_draw_kind::analytic:
-                    return try_merge_semantic_analytic_draw(batch.analytic, next.analytic);
+                    merged = try_merge_semantic_analytic_draw(batch.analytic, next.analytic);
+                    break;
                 case pending_draw_kind::solid_box:
-                    return try_merge_semantic_solid_box_draw(batch.solid_box, next.solid_box);
+                    merged = try_merge_semantic_solid_box_draw(batch.solid_box, next.solid_box);
+                    break;
                 case pending_draw_kind::stroke:
-                    return try_merge_semantic_stroke_draw(batch.stroke, next.stroke);
+                    merged = try_merge_semantic_stroke_draw(batch.stroke, next.stroke);
+                    break;
                 case pending_draw_kind::path:
-                    return try_merge_semantic_path_draw(batch.path, next.path);
+                    merged = try_merge_semantic_path_draw(batch.path, next.path);
+                    break;
                 case pending_draw_kind::glyph:
-                    return try_merge_semantic_glyph_draw(batch.glyph, next.glyph);
+                    merged = try_merge_semantic_glyph_draw(batch.glyph, next.glyph);
+                    break;
                 default:
                     return false;
             }
+            if (merged) {
+                batch.draw_scissor = (batch.draw_scissor.drawable && next.draw_scissor.drawable)
+                    ? union_semantic_scissors(batch.draw_scissor, next.draw_scissor)
+                    : semantic_scissor{};
+            }
+            return merged;
         };
         // Encodes draws first..last of `sequence` (indices into span_draws), joining
         // each to the one before where their records follow.
@@ -6138,6 +6232,15 @@ progpu_native_status render_scene(
             }
             pending_batch gathered = span_draws[at(first)];
             gathered.batched = true;
+            for (std::size_t position = first + 1U; position < last; ++position) {
+                const auto& next_sc = span_draws[at(position)].draw_scissor;
+                if (gathered.draw_scissor.drawable && next_sc.drawable) {
+                    gathered.draw_scissor = union_semantic_scissors(gathered.draw_scissor, next_sc);
+                } else {
+                    gathered.draw_scissor = semantic_scissor{};
+                    break;
+                }
+            }
             if (kind == pending_draw_kind::analytic) {
                 auto& target = compiled.batched_analytic_indices;
                 const auto start = target.size();
@@ -6538,6 +6641,7 @@ progpu_native_status render_scene(
             pending_batch entry{};
             entry.kind = kind;
             entry.state = recording_span ? active_run_state : 0U;
+            entry.draw_scissor = active_command_scissor;
             using draw_type = std::decay_t<decltype(draw)>;
             const bool reorder = batches_reorder && recording_span;
             if constexpr (std::is_same_v<draw_type, semantic_analytic_draw>) {
@@ -7852,6 +7956,7 @@ progpu_native_status render_scene(
                     (state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) != 0U)
                 ? state.mask_resource_index
                 : PROGPU_NATIVE_SCENE_NO_INDEX;
+            const semantic_scissor orig_draw_scissor = scissor;
             if (scissor.drawable && command_uses_inline_clip) {
                 scissor = resolve_pass_scissor(
                     target_extent, target_cursor.current_presentation());
@@ -7862,6 +7967,9 @@ progpu_native_status render_scene(
                         semantic_frame_damage);
                 }
             }
+            active_command_scissor = (!compiled.late_translation && orig_draw_scissor.drawable)
+                ? orig_draw_scissor
+                : scissor;
             const bool command_uses_depth =
                 command.kind ==
                     PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH ||
