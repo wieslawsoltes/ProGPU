@@ -44,6 +44,10 @@ pub async fn image_filter_scene() -> Result<Scene> {
         [18.5, 3.5, 24.0, 56.0],
         [1.0, 0.2, 0.35, 0.65],
     ))?;
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "picture filter capture retains the original scene through its public Arc field"
+    )]
     let picture = FilterPictureSource {
         scene: Arc::new(picture),
         target: FilterRect::new(1.25, 2.75, 62.0, 61.0),
@@ -74,6 +78,13 @@ pub async fn image_filter_scene() -> Result<Scene> {
     matrix.0[0][1] = 0.13;
     matrix.0[1][0] = -0.18;
     matrix.0[3][0] = 10.0;
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "the filter shader factory accepts the same shared source as prepared draws"
+    )]
+    let shader = Arc::new(FilterShaderSource::Brush(Arc::new(Brush::solid_rgba(
+        0x26cc73cc,
+    ))));
     let filters = vec![
         blur.clone(),
         ImageFilter::compose(blur.clone(), offset.clone())?,
@@ -147,13 +158,7 @@ pub async fn image_filter_scene() -> Result<Scene> {
         )?,
         ImageFilter::merge(&[Some(offset.clone()), Some(blur), None], crop)?,
         offset,
-        ImageFilter::shader(
-            Some(Arc::new(FilterShaderSource::Brush(Arc::new(
-                Brush::solid_rgba(0x26cc73cc),
-            )))),
-            false,
-            crop,
-        )?,
+        ImageFilter::shader(Some(shader), false, crop)?,
         ImageFilter::picture(picture)?,
         ImageFilter::point_diffuse(point, None, None)?,
         ImageFilter::point_specular(point, None, None)?,

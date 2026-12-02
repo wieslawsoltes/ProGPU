@@ -67,14 +67,14 @@ async fn pattern(renderer: &mut Renderer, size: [u32; 2], seed: usize) -> Result
         [0.12, 0.3, 0.75, 1.0],
     ))?;
     for i in 0..6 {
-        let color = if (i + seed) % 2 == 0 {
+        let color = if (i + seed).is_multiple_of(2) {
             [1.0, 0.4, 0.15, 0.9]
         } else {
             [0.2, 0.95, 0.65, 0.75]
         };
         let mut shape =
             AnalyticPrimitive::rectangle([w * i as f32 / 6.0, h * 0.12, w / 4.0, h * 0.76], color);
-        if (i + seed) % 3 == 0 {
+        if (i + seed).is_multiple_of(3) {
             shape.shape = Shape::Ellipse;
         }
         scene.draw_analytic(shape)?;

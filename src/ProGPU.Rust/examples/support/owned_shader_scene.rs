@@ -83,6 +83,10 @@ fn recording(
 /// Twelve panels reuse exact recording identities across actual root and bounded
 /// child targets; nested recipes materialize their own sources during preparation.
 pub async fn owned_shader_scene() -> Result<Scene> {
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "plain, tinted and sampler captures share the original public scene owner"
+    )]
     let source = Arc::new(source()?);
     let plain = recording(source.clone(), "", None)?;
     let tint = recording(
@@ -92,6 +96,10 @@ pub async fn owned_shader_scene() -> Result<Scene> {
     )?;
     let mut nested = Scene::default();
     nested.draw_owned_shader_effect(OwnedShaderEffectDraw::new(tint.clone()))?;
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "nested shader input and auxiliary sampling retain one actual scene generation"
+    )]
     let nested = Arc::new(nested);
     let outer = recording(nested.clone(), "", None)?;
     let sampler = recording(

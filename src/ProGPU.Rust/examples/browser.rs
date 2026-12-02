@@ -7,18 +7,22 @@ mod archive_sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/axis_clip_scene.rs"]
 mod axis_clip_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/backdrop_blend_scene.rs"]
 mod backdrop_blend_sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/browser_mesh3d_input.rs"]
 mod browser_mesh3d_input;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/cached_picture_scene.rs"]
 mod cached_picture_sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/clear_scene.rs"]
 mod clear_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/color_filter_scene.rs"]
 mod color_filter_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/compositor_scene.rs"]
 mod compositor_sample;
 #[cfg(target_arch = "wasm32")]
@@ -30,6 +34,7 @@ mod font_scene;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/image_effect_scene.rs"]
 mod image_effect_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/image_filter_scene.rs"]
 mod image_filter_sample;
 #[cfg(target_arch = "wasm32")]
@@ -38,6 +43,7 @@ mod image_sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/layer_scene.rs"]
 mod layer_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/managed_shader_scene.rs"]
 mod managed_shader_sample;
 #[cfg(target_arch = "wasm32")]
@@ -52,6 +58,7 @@ mod materialized_mask_sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/mesh3d_scene.rs"]
 mod mesh3d_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/mesh_scene.rs"]
 mod mesh_sample;
 #[cfg(target_arch = "wasm32")]
@@ -63,10 +70,13 @@ mod native_mil_sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/native_scene_gallery.rs"]
 mod native_scene_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/owned_shader_scene.rs"]
 mod owned_shader_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/path_effect_scene.rs"]
 mod path_effect_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/path_program_scene.rs"]
 mod path_program_sample;
 #[cfg(target_arch = "wasm32")]
@@ -78,6 +88,7 @@ mod sample;
 #[cfg(target_arch = "wasm32")]
 #[path = "support/series_scene.rs"]
 mod series_sample;
+#[cfg(target_arch = "wasm32")]
 #[path = "support/shader_effect_scene.rs"]
 mod shader_effect_sample;
 #[cfg(target_arch = "wasm32")]

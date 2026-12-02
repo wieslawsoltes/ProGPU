@@ -15,7 +15,7 @@ pub async fn path_program_scene(
     dpi: f32,
 ) -> Result<Scene> {
     let rectangle = |x: f32, y: f32, w: f32, h: f32, reverse: bool| -> Result<Path> {
-        let mut points = vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let mut points = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
         if reverse {
             points.reverse();
         }

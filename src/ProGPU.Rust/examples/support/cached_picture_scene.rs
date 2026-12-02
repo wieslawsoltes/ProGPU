@@ -21,6 +21,10 @@ pub fn cached_picture_scene() -> Result<Scene, Error> {
             [0.9, 0.18 + i as f32 * 0.13, 0.12, 0.85],
         ))?;
     }
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "all three cache snapshots retain the same public scene owner"
+    )]
     let source = Arc::new(source);
     let mut pictures = Vec::new();
     for scale in [0.75, 1.0, 1.5] {
