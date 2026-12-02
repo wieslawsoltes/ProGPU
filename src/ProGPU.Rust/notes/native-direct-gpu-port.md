@@ -36,15 +36,16 @@ before their single frame-buffer allocation; group glyph frames keep the default
 frame. Actual GPU allocations/uploads, coverage submissions, compute passes and
 render passes remain distinct from original source `FrameMetrics` bookkeeping.
 
-Remaining implementation work: original geometric-capacity buffer growth and
-queue-write reuse for cold/mutable direct geometry, complete lazy empty-family
-frame initialization, unchanged direct mask binding reuse, and exact separate
-single-effect versus chain intermediate pool residency. This increment retains
-safe immutable resources and reports its actual allocations; it does not claim
-those allocation/performance policies are already identical. Direct device-loss
-admission is present; the separate retained renderer owns the previously ported
-CPU recovery/recreation route. No compiler, test, browser, pixel or performance
-qualification was run for this implementation increment.
+Direct vectors, paths, glyphs and images now retain physical draw capacity and
+publish writes in queue order. Frame uniforms follow the separate solid,
+analytic/path, glyph, image and group slots. Empty analytic, geometry, path and
+glyph draws avoid content uniforms and pipelines. See
+[direct buffer residency](native-direct-buffer-residency-port.md).
+
+Direct mask binding reuse and the separate single-effect and chain pools are
+remaining implementation slices. Direct device-loss admission is present. The
+retained renderer owns CPU recovery and recreation. Compiler, browser, pixel
+and performance qualification remain open.
 
 Original source SHA-256 (all paths under `src/ProGPU.Native/src/Backend/`):
 

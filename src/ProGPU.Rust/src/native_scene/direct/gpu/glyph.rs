@@ -30,7 +30,7 @@ pub(super) struct DirectGlyphState {
     engine: NativeGlyphPageEngine,
     prepared: Option<Arc<PreparedNativeDirectGlyph>>,
     material: Option<Arc<GlyphMaterial>>,
-    frame: Option<Arc<FrameBindings>>,
+    buffers: storage::DrawBuffers,
     atlas_size: u32,
     generation: u32,
     growth: u32,
@@ -50,7 +50,7 @@ impl DirectGlyphState {
             engine: NativeGlyphPageEngine::new(device, queue),
             prepared: None,
             material: None,
-            frame: None,
+            buffers: storage::DrawBuffers::default(),
             atlas_size: 1024,
             generation: 0,
             growth: 0,
@@ -85,6 +85,19 @@ impl NativeDirectRenderer {
             self.glyphs.generation,
             self.engine_flags,
         )?;
+        let instance_bytes = std::mem::size_of_val(packet.instances()) as u64;
+        let mut buffers = self.glyphs.buffers.clone();
+        let instances = if instance_bytes != 0 {
+            self.prepare_content_frame(&mut frame).await?;
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let (buffer, _) = buffers.prepare(&self.device, instance_bytes, None)?;
+            if let Some(error) = scope.pop().await {
+                return Err(error.into());
+            }
+            Some(buffer)
+        } else {
+            None
+        };
         let old = self.glyphs.prepared.as_ref().filter(|p| {
             packet.cached_atlas_generation() == Some(self.glyphs.generation)
                 && Arc::ptr_eq(packet.raster(), p.page().raster())
@@ -94,17 +107,15 @@ impl NativeDirectRenderer {
         // admit omission of the original raster work.
         let glyphs = if raster_hit {
             let old = old.ok_or(Error::ResourceDomain)?;
-            Arc::new(
-                if packet.compiled_payload_hit() && !packet.opacity_changed() {
-                    old.rebind_completed(packet.clone())
-                } else {
-                    old.rebind_instances_completed(packet.clone()).await?
-                },
-            )
+            Arc::new(old.rebind_direct(packet.clone(), instances.as_ref()))
         } else {
             self.glyphs
                 .engine
-                .prepare_plan_reusing(packet.clone(), self.glyphs.prepared.as_deref())
+                .prepare_direct(
+                    packet.clone(),
+                    self.glyphs.prepared.as_deref(),
+                    instances.as_ref(),
+                )
                 .await?
         };
         let metrics = glyphs.metrics();
@@ -131,36 +142,50 @@ impl NativeDirectRenderer {
         {
             generation = generation.wrapping_add(1);
         }
-        let (content, bindings, material) = self
-            .prepare_glyph_content(&frame, packet.clone(), glyphs.clone())
-            .await?;
+        let (content, material) = if instance_bytes != 0 {
+            let (content, material) = self
+                .prepare_glyph_content(&frame, packet.clone(), glyphs.clone())
+                .await?;
+            (Some(content), Some(material))
+        } else {
+            (None, None)
+        };
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Native direct original glyph coverage and content"),
             });
         glyphs.encode_coverage(&mut encoder);
+        let instance_upload_bytes = if packet.compiled_payload_hit() && !packet.opacity_changed() {
+            0
+        } else {
+            instance_bytes
+        };
         frame.metrics.frame.payload_hash = packet.payload_hash();
-        frame.metrics.frame.vertex_upload_bytes = metrics.instance_upload_bytes;
-        frame.metrics.frame.uniform_upload_bytes = bindings.upload;
+        frame.metrics.frame.vertex_upload_bytes = instance_upload_bytes;
         frame.metrics.texture_allocations += u64::from(atlas_replaced) + u64::from(color_replaced);
         frame.metrics.texture_bytes += metrics.texture_bytes;
         frame.metrics.render_passes +=
             u32::try_from(metrics.raster_passes).map_err(|_| Error::Capacity)?;
         let outline_upload_bytes = metrics.outline_upload_bytes + metrics.uniform_upload_bytes;
-        let uniform_upload_bytes = if packet.instances().is_empty() {
-            0
-        } else {
-            bindings.upload
-        };
+        let uniform_upload_bytes = frame.metrics.frame.uniform_upload_bytes;
         let result = NativeDirectGlyphRenderMetrics {
-            rendering: self.submit_frame(
+            rendering: self.submit_frame_with_uploads(
                 frame,
-                Some(content),
+                content,
                 Some(NativePathCoverageCommands {
                     preceding: Vec::new(),
                     encoder,
                 }),
+                |queue| {
+                    if instance_upload_bytes != 0 {
+                        queue.write_buffer(
+                            glyphs.instances(),
+                            0,
+                            bytemuck::cast_slice(packet.instances()),
+                        );
+                    }
+                },
             )?,
             glyph_count: u32::try_from(packet.instances().len()).map_err(|_| Error::Capacity)?,
             rasterized_glyph_count: u32::try_from(metrics.raster_count)
@@ -168,7 +193,7 @@ impl NativeDirectRenderer {
             atlas_size,
             atlas_generation: generation,
             atlas_growth_count: growth,
-            instance_upload_bytes: metrics.instance_upload_bytes,
+            instance_upload_bytes,
             outline_upload_bytes,
             coverage_staging_bytes: metrics.coverage_staging_bytes,
             uniform_upload_bytes,
@@ -177,13 +202,20 @@ impl NativeDirectRenderer {
             raster_payload_hit: packet.raster_payload_hit(),
             cpu_implementation: glyphs.cpu_implementation(),
         };
-        self.glyphs.cache.commit_submitted(packet, generation);
+        if instances.is_none() {
+            glyphs.retain_submitted(&self.queue);
+        }
+        self.glyphs
+            .cache
+            .commit_submitted(packet.clone(), generation);
         self.glyphs.generation = generation;
         self.glyphs.growth = growth;
         self.glyphs.atlas_size = atlas_size;
-        self.glyphs.prepared = Some(glyphs);
-        self.glyphs.material = Some(material);
-        self.glyphs.frame = Some(bindings);
+        self.glyphs.prepared = Some(Arc::new(glyphs.rebind_completed(packet)));
+        if let Some(material) = material {
+            self.glyphs.material = Some(material);
+        }
+        self.glyphs.buffers = buffers;
         Ok(result)
     }
     async fn prepare_glyph_content(
@@ -191,14 +223,7 @@ impl NativeDirectRenderer {
         frame: &PreparedDirectFrame,
         packet: Arc<NativeDirectGlyphPacket>,
         glyphs: Arc<PreparedNativeDirectGlyph>,
-    ) -> Result<
-        (
-            PreparedDirectContent,
-            Arc<FrameBindings>,
-            Arc<GlyphMaterial>,
-        ),
-        Error,
-    > {
+    ) -> Result<(PreparedDirectContent, Arc<GlyphMaterial>), Error> {
         let pipelines = self.pipelines.as_mut().ok_or(Error::ResourceDomain)?;
         let pipeline = pipelines
             .prepare(NativeRenderPipeline::Text(NativeMaskMode::None))
@@ -206,7 +231,7 @@ impl NativeDirectRenderer {
             .0;
         // The parent selected the original root certificate or group frame before
         // allocating it. Reuse that exact owner for the text binding.
-        let bindings = frame.bindings.clone();
+        let bindings = frame.bindings()?.clone();
         let device = pipelines.device();
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let material = if let Some(old) = self.glyphs.material.as_ref().filter(|old| {
@@ -276,7 +301,7 @@ impl NativeDirectRenderer {
             pipeline,
             viewport: None,
             bindings: vec![(0, material.text.clone()), (1, material.atlas.clone())],
-            vertices: vec![(0, glyphs.instances().clone())],
+            vertices: vec![(0, glyphs.instances().clone(), u64::from(count) * 96)],
             index: None,
             draw: DirectDraw::Vertices {
                 vertices: 0..6,
@@ -286,6 +311,6 @@ impl NativeDirectRenderer {
             owners: vec![packet, glyphs, bindings.clone(), material.clone()],
             sources: Vec::new(),
         };
-        Ok((content, bindings, material))
+        Ok((content, material))
     }
 }

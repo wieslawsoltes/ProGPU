@@ -24,18 +24,19 @@ pub(super) struct PreparedDirectPath {
     raster: Option<Arc<PreparedNativeRaster<NativeDirectPathPacket>>>,
     atlas: NativeImageTexture,
     sampler: wgpu::Sampler,
+    draw: Option<PathDraw>,
+    generation: u32,
+    resources: NativeRasterResourceMetrics,
+    texture_allocations: u64,
+    texture_bytes: u64,
+}
+struct PathDraw {
     atlas_binding: wgpu::BindGroup,
     material: Arc<DirectMaterial>,
-    vector_binding: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     frame: Arc<FrameBindings>,
-    generation: u32,
-    resources: NativeRasterResourceMetrics,
-    brush_upload: u64,
-    texture_allocations: u64,
-    texture_bytes: u64,
 }
 
 impl NativeDirectRenderer {
@@ -69,26 +70,30 @@ impl NativeDirectRenderer {
         if !packet.compiled_payload_hit() {
             self.path_cache.invalidate();
         }
-        let paths = Arc::new(
-            PreparedDirectPath::prepare(
-                &mut self.path_engine,
-                self.pipelines.as_mut().ok_or(Error::ResourceDomain)?,
-                &self.queue,
-                packet.clone(),
-                self.path_gpu.as_deref(),
-                prepared.bindings.clone(),
-                self.vector_material.as_ref(),
-                self.path_atlas_generation,
-                self.path_draw_invalid,
-            )
-            .await?,
-        );
+        if !packet.vertices().is_empty() {
+            self.prepare_content_frame(&mut prepared).await?;
+        }
+        let mut buffers = self.path_buffers.clone();
+        let (paths, brushes) = PreparedDirectPath::prepare(
+            &mut self.path_engine,
+            self.pipelines.as_mut().ok_or(Error::ResourceDomain)?,
+            &self.queue,
+            packet.clone(),
+            self.path_gpu.as_deref(),
+            prepared.bindings.clone(),
+            self.vector_material.as_ref(),
+            self.path_atlas_generation,
+            self.path_draw_invalid,
+            &mut buffers,
+        )
+        .await?;
+        let paths = Arc::new(paths);
         let work = paths.resources;
         prepared.metrics.vertex_count = packet.vertices().len() as u32;
         prepared.metrics.index_count = packet.indices().len() as u32;
         prepared.metrics.frame.vertex_upload_bytes = work.vertex_upload_bytes;
         prepared.metrics.frame.index_upload_bytes = work.index_upload_bytes;
-        prepared.metrics.frame.brush_upload_bytes = paths.brush_upload;
+        prepared.metrics.frame.brush_upload_bytes = brushes.len() as u64;
         prepared.metrics.frame.coverage_staging_bytes = work.coverage_staging_bytes;
         prepared.metrics.frame.payload_hash = packet.payload_hash();
         prepared.metrics.texture_allocations += paths.texture_allocations;
@@ -103,7 +108,10 @@ impl NativeDirectRenderer {
             None
         };
         let content = paths.content();
-        let rendering = self.submit_frame(prepared, Some(content), coverage)?;
+        let rendering = self.submit_frame_with_uploads(prepared, content, coverage, |queue| {
+            paths.write(queue, &brushes);
+        })?;
+        self.path_buffers = buffers;
         self.path_atlas_size = packet.raster().atlas_size();
         self.path_atlas_generation = paths.generation;
         self.path_cache
@@ -111,9 +119,11 @@ impl NativeDirectRenderer {
         self.path_draw_invalid = false;
         // The original direct families share the analytic material buffer, but
         // retain separate path and generic geometry vertex/index stores.
-        self.vector_material = Some(paths.material.clone());
-        if !packet.vertices().is_empty() {
-            self.vector_gpu = None;
+        if let Some(draw) = &paths.draw {
+            self.vector_material = Some(draw.material.clone());
+            if work.vertex_upload_bytes != 0 {
+                self.vector_gpu = None;
+            }
         }
         let result = NativeDirectPathRenderMetrics {
             rendering,
@@ -135,77 +145,106 @@ impl PreparedDirectPath {
         queue: &wgpu::Queue,
         packet: Arc<NativeDirectPathPacket>,
         prior: Option<&Self>,
-        frame: Arc<FrameBindings>,
+        frame: Option<Arc<FrameBindings>>,
         previous_material: Option<&Arc<DirectMaterial>>,
         current_generation: u32,
         draw_invalid: bool,
-    ) -> Result<Self, Error> {
+        buffers: &mut storage::DrawBuffers,
+    ) -> Result<(Self, Vec<u8>), Error> {
         let device = pipelines.device().clone();
-        let empty = packet.vertices().is_empty();
         let atlas_size = packet.raster().atlas_size();
         if atlas_size > device.limits().max_texture_dimension_2d {
             return Err(Error::Capacity);
         }
-        let brush_size = packet
-            .brushes()
-            .len()
-            .checked_mul(256)
-            .ok_or(Error::Capacity)?;
-        if brush_size as u64 > device.limits().max_buffer_size
-            || brush_size as u64 > device.limits().max_storage_buffer_binding_size
-        {
-            return Err(Error::Capacity);
-        }
-        let retained = prior.filter(|old| {
+        let atlas_owner = prior
+            .filter(|old| old.atlas.size() == [atlas_size; 2] && old.atlas.device() == &device);
+        let retained = atlas_owner.filter(|old| {
             packet.compiled_payload_hit()
                 && packet.cached_atlas_generation() == Some(current_generation)
                 && old.generation == current_generation
                 && Arc::ptr_eq(old.packet.raster(), packet.raster())
-                && old.atlas.device() == &device
         });
-        if retained.is_none() && !empty {
-            engine.preflight_plan(packet.as_ref())?;
+        let generation = current_generation.wrapping_add(u32::from(
+            atlas_owner.is_none() || (retained.is_none() && !packet.request().paths.is_empty()),
+        ));
+        let mut resources = NativeRasterResourceMetrics::default();
+        let mut allocations = u64::from(atlas_owner.is_none());
+        let mut texture_bytes = allocations * u64::from(atlas_size).pow(2);
+        if packet.vertices().is_empty() {
+            let (atlas, sampler) = match atlas_owner {
+                Some(old) => (old.atlas.clone(), old.sampler.clone()),
+                None => (
+                    texture(
+                        &device,
+                        [atlas_size; 2],
+                        wgpu::TextureFormat::R8Unorm,
+                        wgpu::TextureUsages::COPY_DST,
+                    )?,
+                    path_sampler(&device),
+                ),
+            };
+            return Ok((
+                Self {
+                    packet,
+                    raster: None,
+                    atlas,
+                    sampler,
+                    draw: None,
+                    generation,
+                    resources,
+                    texture_allocations: allocations,
+                    texture_bytes,
+                },
+                Vec::new(),
+            ));
         }
+        engine.preflight_plan(packet.as_ref())?;
+        let frame = frame.ok_or(Error::ResourceDomain)?;
         let pipeline = pipelines
             .prepare(NativeRenderPipeline::Vector(NativeMaskMode::None))
             .await?
             .0;
-        let mut resources = NativeRasterResourceMetrics::default();
-        let mut texture_allocations = 0;
-        let mut texture_bytes = 0;
-        let (raster, atlas, sampler, generation) = if let Some(old) = retained {
+        let vertex_bytes = std::mem::size_of_val(packet.vertices()) as u64;
+        let index_bytes = std::mem::size_of_val(packet.indices()) as u64;
+        let brush_bytes = packet
+            .brushes()
+            .len()
+            .checked_mul(wire::Brush::WIRE_SIZE)
+            .ok_or(Error::Capacity)?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let (vertices, indices) = buffers.prepare(&device, vertex_bytes, Some(index_bytes))?;
+        let indices = indices.ok_or(Error::ResourceDomain)?;
+        let material = DirectMaterial::prepare(
+            pipelines,
+            queue,
+            &frame,
+            previous_material,
+            brush_bytes as u64,
+        )?;
+        if previous_material.is_none() {
+            allocations += 1;
+            texture_bytes += 1;
+        }
+        if let Some(error) = scope.pop().await {
+            return Err(error.into());
+        }
+        let (raster, atlas, sampler) = if let Some(old) = retained {
             (
                 old.raster
                     .as_ref()
                     .map(|r| Arc::new(r.rebind_completed(packet.clone()))),
                 old.atlas.clone(),
                 old.sampler.clone(),
-                old.generation,
             )
-        } else if empty {
-            if let Some(old) = prior.filter(|old| old.atlas.size() == [atlas_size; 2]) {
-                (None, old.atlas.clone(), old.sampler.clone(), old.generation)
-            } else {
-                texture_allocations += 1;
-                texture_bytes += u64::from(atlas_size).pow(2);
-                let atlas = texture(
-                    &device,
-                    [atlas_size; 2],
-                    wgpu::TextureFormat::R8Unorm,
-                    wgpu::TextureUsages::COPY_DST,
-                )?;
-                (
-                    None,
-                    atlas,
-                    path_sampler(&device),
-                    current_generation.wrapping_add(1),
-                )
-            }
         } else {
-            let raster = engine.prepare_plan(packet.clone()).await?;
+            let raster = engine
+                .prepare_plan_with_draw_storage(
+                    packet.clone(),
+                    Some((vertices.clone(), indices.clone())),
+                    atlas_owner.map(|old| (old.atlas.texture(), old.atlas.view(), &old.sampler)),
+                )
+                .await?;
             resources = raster.metrics();
-            texture_allocations += 1;
-            texture_bytes += resources.texture_bytes;
             let atlas = NativeImageTexture::from_view(
                 &device,
                 raster.texture(),
@@ -214,116 +253,40 @@ impl PreparedDirectPath {
                 None,
             )?;
             let sampler = raster.sampler().clone();
-            (
-                Some(raster),
-                atlas,
-                sampler,
-                current_generation.wrapping_add(1),
-            )
+            (Some(raster), atlas, sampler)
         };
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let candidate = (|| -> Result<_, Error> {
-            let vertices = if let Some(old) = retained.filter(|_| !draw_invalid) {
-                old.vertices.clone()
-            } else if retained.is_none() && raster.is_some() {
-                raster
-                    .as_ref()
-                    .ok_or(Error::ResourceDomain)?
-                    .vertices()
-                    .clone()
-            } else {
-                let bytes = bytemuck::cast_slice(packet.vertices());
-                resources.vertex_upload_bytes = bytes.len() as u64;
-                upload(
-                    &device,
-                    "Native direct path vertices",
-                    bytes,
-                    wgpu::BufferUsages::VERTEX,
-                )
-            };
-            let indices = if let Some(old) = retained.filter(|_| !draw_invalid) {
-                old.indices.clone()
-            } else if retained.is_none() && raster.is_some() {
-                raster
-                    .as_ref()
-                    .ok_or(Error::ResourceDomain)?
-                    .indices()
-                    .clone()
-            } else {
-                let bytes = bytemuck::cast_slice(packet.indices());
-                resources.index_upload_bytes = bytes.len() as u64;
-                upload(
-                    &device,
-                    "Native direct path indices",
-                    bytes,
-                    wgpu::BufferUsages::INDEX,
-                )
-            };
-            let reuse_material = retained
-                .filter(|_| !draw_invalid && !packet.opacity_changed())
-                .map(|p| &p.material)
-                .filter(|p| previous_material.is_some_and(|m| Arc::ptr_eq(p, m)))
-                .or_else(|| empty.then_some(previous_material).flatten());
-            let mut brush_upload = 0;
-            let material = if let Some(material) = reuse_material {
-                material.clone()
-            } else {
-                let mut bytes = Vec::new();
-                bytes
-                    .try_reserve_exact(if empty { 256 } else { brush_size })
-                    .map_err(|_| Error::Capacity)?;
-                bytes.resize(if empty { 256 } else { brush_size }, 0);
-                if empty {
-                    bytes[4..8].copy_from_slice(&1.0f32.to_le_bytes());
-                } else {
-                    for (brush, out) in packet.brushes().iter().zip(bytes.chunks_exact_mut(256)) {
-                        brush.write_into(out).map_err(|_| Error::InvalidInput)?;
-                    }
-                    brush_upload = bytes.len() as u64;
-                }
-                let brush = upload(
-                    &device,
-                    "Native direct exact path materials",
-                    &bytes,
-                    wgpu::BufferUsages::STORAGE,
-                );
-                let (stops, sentinel, white_binding) = if let Some(old) = previous_material {
-                    (old.stops.clone(), old.sentinel.clone(), old.atlas.clone())
-                } else {
-                    let stops = upload(
-                        &device,
-                        "Native direct path gradient sentinel",
-                        &[0; 32],
-                        wgpu::BufferUsages::STORAGE,
-                    );
-                    let sentinel = white(&device, queue)?;
-                    texture_allocations += 1;
-                    texture_bytes += 1;
-                    let binding = texture_binding(
-                        &device,
-                        &pipelines.layouts().image.texture,
-                        &sentinel,
-                        true,
-                    );
-                    (stops, sentinel, binding)
-                };
-                Arc::new(DirectMaterial {
-                    brush,
-                    stops,
-                    sentinel,
-                    atlas: white_binding,
-                })
-            };
-            let vector_binding = bind(
-                &device,
-                &pipelines.layouts().vector,
-                &[
-                    entry(0, &frame.buffer),
-                    entry(1, &material.brush),
-                    entry(2, &material.stops),
-                ],
-            );
-            let atlas_binding = bind(
+        let write_draw = retained.is_none() || draw_invalid;
+        if write_draw {
+            resources.vertex_upload_bytes = vertex_bytes;
+            resources.index_upload_bytes = index_bytes;
+        }
+        let write_brushes = write_draw
+            || packet.opacity_changed()
+            || retained
+                .and_then(|p| p.draw.as_ref())
+                .is_none_or(|old| !Arc::ptr_eq(&old.material, &material));
+        let brushes = if write_brushes {
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(brush_bytes)
+                .map_err(|_| Error::Capacity)?;
+            bytes.resize(brush_bytes, 0);
+            for (brush, out) in packet
+                .brushes()
+                .iter()
+                .zip(bytes.chunks_exact_mut(wire::Brush::WIRE_SIZE))
+            {
+                brush.write_into(out).map_err(|_| Error::InvalidInput)?;
+            }
+            bytes
+        } else {
+            Vec::new()
+        };
+        let atlas_binding = if let Some(draw) = atlas_owner.and_then(|p| p.draw.as_ref()) {
+            draw.atlas_binding.clone()
+        } else {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let selected = bind(
                 &device,
                 &pipelines.layouts().image.texture,
                 &[
@@ -337,58 +300,80 @@ impl PreparedDirectPath {
                     },
                 ],
             );
-            Ok((
-                vertices,
-                indices,
-                material,
-                vector_binding,
-                atlas_binding,
-                brush_upload,
-            ))
-        })();
-        let gpu_error = scope.pop().await;
-        let (vertices, indices, material, vector_binding, atlas_binding, brush_upload) = candidate?;
-        if let Some(error) = gpu_error {
-            return Err(error.into());
-        }
-        Ok(Self {
-            packet,
-            raster,
-            atlas,
-            sampler,
+            if let Some(error) = scope.pop().await {
+                return Err(error.into());
+            }
+            selected
+        };
+        let draw = PathDraw {
             atlas_binding,
             material,
-            vector_binding,
             pipeline,
             vertices,
             indices,
             frame,
-            generation,
-            resources,
-            brush_upload,
-            texture_allocations,
-            texture_bytes,
-        })
+        };
+        Ok((
+            Self {
+                packet,
+                raster,
+                atlas,
+                sampler,
+                draw: Some(draw),
+                generation,
+                resources,
+                texture_allocations: allocations,
+                texture_bytes,
+            },
+            brushes,
+        ))
     }
-    fn content(self: &Arc<Self>) -> PreparedDirectContent {
+    fn content(self: &Arc<Self>) -> Option<PreparedDirectContent> {
+        let draw = self.draw.as_ref()?;
         let count = self.packet.indices().len() as u32;
-        PreparedDirectContent {
+        Some(PreparedDirectContent {
             viewport: None,
-            pipeline: self.pipeline.clone(),
+            pipeline: draw.pipeline.clone(),
             bindings: vec![
-                (0, self.vector_binding.clone()),
-                (1, self.atlas_binding.clone()),
+                (0, draw.material.binding.clone()),
+                (1, draw.atlas_binding.clone()),
             ],
-            vertices: vec![(0, self.vertices.clone())],
-            index: Some(self.indices.clone()),
+            vertices: vec![(
+                0,
+                draw.vertices.clone(),
+                std::mem::size_of_val(self.packet.vertices()) as u64,
+            )],
+            index: Some((draw.indices.clone(), u64::from(count) * 4)),
             draw: DirectDraw::Indexed {
                 indices: 0..count,
                 base_vertex: 0,
                 instances: 0..1,
             },
             draw_count: u32::from(count != 0),
-            owners: vec![self.clone()],
-            sources: vec![self.atlas.clone(), self.material.sentinel.clone()],
+            owners: vec![self.clone(), draw.frame.clone()],
+            sources: vec![self.atlas.clone(), draw.material.sentinel.clone()],
+        })
+    }
+    fn write(&self, queue: &wgpu::Queue, brushes: &[u8]) {
+        let Some(draw) = &self.draw else {
+            return;
+        };
+        if self.resources.vertex_upload_bytes != 0 {
+            queue.write_buffer(
+                &draw.vertices,
+                0,
+                bytemuck::cast_slice(self.packet.vertices()),
+            );
+        }
+        if self.resources.index_upload_bytes != 0 {
+            queue.write_buffer(
+                &draw.indices,
+                0,
+                bytemuck::cast_slice(self.packet.indices()),
+            );
+        }
+        if !brushes.is_empty() {
+            queue.write_buffer(&draw.material.brush, 0, brushes);
         }
     }
 }

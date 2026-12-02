@@ -230,6 +230,9 @@ impl NativeDirectRenderer {
     }
 }
 impl PreparedGroup {
+    pub(super) fn frame_bindings(&self) -> &Arc<FrameBindings> {
+        &self.frame
+    }
     fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         let Some(pipeline) = &self.pipeline else {
             return;

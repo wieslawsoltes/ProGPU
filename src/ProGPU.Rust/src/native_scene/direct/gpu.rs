@@ -29,6 +29,7 @@ mod image;
 mod mask;
 mod path;
 mod resources;
+mod storage;
 pub use glyph::NativeDirectGlyphRenderMetrics;
 use group::{GroupCache, PreparedGroup};
 pub use image::NativeDirectImageRenderMetrics;
@@ -70,8 +71,10 @@ pub struct NativeDirectRenderer {
     pipelines: Option<NativePipelineCache>,
     vectors: NativeDirectVectorCompiler,
     vector_gpu: Option<Arc<PreparedVector>>,
+    vector_buffers: storage::DrawBuffers,
     vector_material: Option<Arc<DirectMaterial>>,
-    frame_cache: Option<Arc<FrameBindings>>,
+    content_frames: [Option<Arc<FrameBindings>>; 4],
+    group_frame: Option<Arc<FrameBindings>>,
     group: GroupCache,
     masks: NativeMaskEngine,
     clip: Option<mask::ClipCache>,
@@ -81,6 +84,7 @@ pub struct NativeDirectRenderer {
     path_cache: NativeDirectPathCache,
     path_engine: crate::native_scene::engine_resources::path::NativePathPageEngine,
     path_gpu: Option<Arc<path::PreparedDirectPath>>,
+    path_buffers: storage::DrawBuffers,
     path_atlas_size: u32,
     path_atlas_generation: u32,
     path_draw_invalid: bool,
@@ -93,7 +97,7 @@ pub(crate) struct PreparedDirectFrame {
     target: NativeRenderAttachment,
     family: u32,
     group: Option<PreparedGroup>,
-    bindings: Arc<FrameBindings>,
+    bindings: Option<Arc<FrameBindings>>,
     metrics: NativeDirectRenderMetrics,
 }
 impl PreparedDirectFrame {
@@ -106,8 +110,8 @@ impl PreparedDirectFrame {
     pub(crate) fn frame(&self) -> NativeDirectFrame {
         self.frame
     }
-    pub(crate) fn bindings(&self) -> &Arc<FrameBindings> {
-        &self.bindings
+    pub(crate) fn bindings(&self) -> Result<&Arc<FrameBindings>, Error> {
+        self.bindings.as_ref().ok_or(Error::ResourceDomain)
     }
 }
 
@@ -133,8 +137,10 @@ impl NativeDirectRenderer {
             pipelines: None,
             vectors: NativeDirectVectorCompiler::new(),
             vector_gpu: None,
+            vector_buffers: storage::DrawBuffers::default(),
             vector_material: None,
-            frame_cache: None,
+            content_frames: Default::default(),
+            group_frame: None,
             group: GroupCache::default(),
             masks: NativeMaskEngine::new(
                 device,
@@ -151,6 +157,7 @@ impl NativeDirectRenderer {
                 device,
             ),
             path_gpu: None,
+            path_buffers: storage::DrawBuffers::default(),
             path_atlas_size: 1024,
             path_atlas_generation: 0,
             path_draw_invalid: false,
@@ -226,34 +233,46 @@ impl NativeDirectRenderer {
             return Err(Error::Capacity);
         }
         self.initialize().await?;
-        let mut uniforms = frame.uniforms()?;
-        if family == 5 && !group::uses_group(&state) {
-            uniforms.certify_root_glyph_coverage(
-                frame.size,
-                [0.0, 0.0, frame.size[0] as f32, frame.size[1] as f32],
-            );
-        }
-        let bindings = FrameBindings::prepare(
-            self.pipelines.as_ref().ok_or(Error::ResourceDomain)?,
-            uniforms,
-            self.frame_cache.as_ref(),
-        )
-        .await?;
         let mut metrics = NativeDirectRenderMetrics::default();
         metrics.frame.struct_size = wire::FrameMetrics::WIRE_SIZE as u32;
-        metrics.frame.uniform_upload_bytes = bindings.upload;
-        let group = self
-            .prepare_group(frame, &state, family, &bindings, &mut metrics)
+        let group = if group::uses_group(&state) {
+            let bindings = FrameBindings::prepare(
+                self.pipelines.as_ref().ok_or(Error::ResourceDomain)?,
+                frame.uniforms()?,
+                self.group_frame.as_ref(),
+            )
             .await?;
+            metrics.group_uniform_upload_bytes = bindings.upload;
+            self.prepare_group(frame, &state, family, &bindings, &mut metrics)
+                .await?
+        } else {
+            None
+        };
         Ok(PreparedDirectFrame {
             frame,
             state,
             target,
             family,
             group,
-            bindings,
+            bindings: None,
             metrics,
         })
+    }
+    async fn prepare_content_frame(&self, prepared: &mut PreparedDirectFrame) -> Result<(), Error> {
+        let mut uniforms = prepared.frame.uniforms()?;
+        let size = prepared.frame.size;
+        if prepared.family == 5 && prepared.group.is_none() {
+            uniforms.certify_root_glyph_coverage(size, [0.0, 0.0, size[0] as f32, size[1] as f32]);
+        }
+        let bindings = FrameBindings::prepare(
+            self.pipelines.as_ref().ok_or(Error::ResourceDomain)?,
+            uniforms,
+            self.content_frames[content_frame_slot(prepared.family)].as_ref(),
+        )
+        .await?;
+        prepared.metrics.frame.uniform_upload_bytes = bindings.upload;
+        prepared.bindings = Some(bindings);
+        Ok(())
     }
     pub async fn render_vector(
         &mut self,
@@ -280,14 +299,17 @@ impl NativeDirectRenderer {
             prepared.metrics.frame.payload_hash = packet.payload_hash();
             return self.submit_frame(prepared, None, None);
         }
+        self.prepare_content_frame(&mut prepared).await?;
+        let mut buffers = self.vector_buffers.clone();
         let resources = Arc::new(
             PreparedVector::prepare(
                 self.pipelines.as_mut().ok_or(Error::ResourceDomain)?,
                 &self.queue,
                 packet.clone(),
-                prepared.bindings.clone(),
+                prepared.bindings()?.clone(),
                 self.vector_gpu.as_deref(),
                 self.vector_material.as_ref(),
+                &mut buffers,
             )
             .await?,
         );
@@ -298,7 +320,10 @@ impl NativeDirectRenderer {
         prepared.metrics.frame.brush_upload_bytes = resources.brush_upload;
         prepared.metrics.frame.payload_hash = packet.payload_hash();
         let content = resources.content.clone();
-        let result = self.submit_frame(prepared, Some(content), None)?;
+        let result = self.submit_frame_with_uploads(prepared, Some(content), None, |queue| {
+            resources.write(queue);
+        })?;
+        self.vector_buffers = buffers;
         if let Some(material) = &resources.material {
             self.vector_material = Some(material.clone());
         }
@@ -310,6 +335,15 @@ impl NativeDirectRenderer {
         prepared: PreparedDirectFrame,
         content: Option<PreparedDirectContent>,
         coverage: Option<NativePathCoverageCommands>,
+    ) -> Result<NativeDirectRenderMetrics, Error> {
+        self.submit_frame_with_uploads(prepared, content, coverage, |_| {})
+    }
+    fn submit_frame_with_uploads(
+        &mut self,
+        prepared: PreparedDirectFrame,
+        content: Option<PreparedDirectContent>,
+        coverage: Option<NativePathCoverageCommands>,
+        uploads: impl FnOnce(&wgpu::Queue),
     ) -> Result<NativeDirectRenderMetrics, Error> {
         self.require_live()?;
         let mut metrics = prepared.metrics;
@@ -364,6 +398,13 @@ impl NativeDirectRenderer {
             group.encode(self, &mut encoder, &prepared, &mut metrics)?;
         }
         let commands = encoder.finish();
+        if let Some(group) = &prepared.group {
+            group.frame_bindings().write(&self.queue);
+        }
+        if let Some(bindings) = &prepared.bindings {
+            bindings.write(&self.queue);
+        }
+        uploads(&self.queue);
         for commands in preceding {
             self.queue.submit([commands]);
             self.submissions = self.submissions.wrapping_add(1);
@@ -373,8 +414,11 @@ impl NativeDirectRenderer {
         metrics.frame.submission_count = self.submissions;
         if let Some(group) = &prepared.group {
             self.commit_group(group, &prepared);
+            self.group_frame = Some(group.frame_bindings().clone());
         }
-        self.frame_cache = Some(prepared.bindings.clone());
+        if let Some(bindings) = &prepared.bindings {
+            self.content_frames[content_frame_slot(prepared.family)] = Some(bindings.clone());
+        }
         if let Some(content) = &content {
             content.retain_submitted(&self.queue);
         }
@@ -383,6 +427,15 @@ impl NativeDirectRenderer {
             group.retain_submitted(&self.queue);
         }
         Ok(metrics)
+    }
+}
+fn content_frame_slot(family: u32) -> usize {
+    match family {
+        1 => 0,
+        2..=4 => 1,
+        5 => 2,
+        6 => 3,
+        _ => unreachable!("direct family was admitted before allocating frame resources"),
     }
 }
 fn color(c: wire::Color) -> wgpu::Color {

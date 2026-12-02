@@ -24,8 +24,8 @@ pub(crate) enum DirectDraw {
 pub(crate) struct PreparedDirectContent {
     pub pipeline: wgpu::RenderPipeline,
     pub bindings: Vec<(u32, wgpu::BindGroup)>,
-    pub vertices: Vec<(u32, wgpu::Buffer)>,
-    pub index: Option<wgpu::Buffer>,
+    pub vertices: Vec<(u32, wgpu::Buffer, u64)>,
+    pub index: Option<(wgpu::Buffer, u64)>,
     pub draw: DirectDraw,
     pub draw_count: u32,
     pub viewport: Option<[f32; 4]>,
@@ -44,8 +44,8 @@ impl PreparedDirectContent {
         for (slot, binding) in &self.bindings {
             pass.set_bind_group(*slot, binding, &[]);
         }
-        for (slot, buffer) in &self.vertices {
-            pass.set_vertex_buffer(*slot, buffer.slice(..));
+        for (slot, buffer, length) in &self.vertices {
+            pass.set_vertex_buffer(*slot, buffer.slice(..*length));
         }
         match &self.draw {
             DirectDraw::Vertices {
@@ -57,8 +57,8 @@ impl PreparedDirectContent {
                 base_vertex,
                 instances,
             } => {
-                if let Some(index) = &self.index {
-                    pass.set_index_buffer(index.slice(..), wgpu::IndexFormat::Uint32);
+                if let Some((index, length)) = &self.index {
+                    pass.set_index_buffer(index.slice(..*length), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(indices.clone(), *base_vertex, instances.clone());
                 }
             }
@@ -82,22 +82,17 @@ impl FrameBindings {
         prior: Option<&Arc<Self>>,
     ) -> Result<Arc<Self>, Error> {
         let bytes = uniforms.to_bytes();
-        if let Some(p) = prior.filter(|p| p.bytes == bytes) {
+        if let Some(p) = prior {
             return Ok(Arc::new(Self {
                 bytes,
                 buffer: p.buffer.clone(),
                 frame: p.frame.clone(),
-                upload: 0,
+                upload: if p.bytes == bytes { 0 } else { 224 },
             }));
         }
         let d = pipelines.device();
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let buffer = upload(
-            d,
-            "Native direct exact frame",
-            &bytes,
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let buffer = storage::uniform_buffer(d, "Native direct exact frame", 224);
         let frame = bind(d, &pipelines.layouts().frame, &[entry(0, &buffer)]);
         if let Some(e) = scope.pop().await {
             return Err(e.into());
@@ -109,12 +104,63 @@ impl FrameBindings {
             upload: 224,
         }))
     }
+    pub fn write(&self, queue: &wgpu::Queue) {
+        if self.upload != 0 {
+            queue.write_buffer(&self.buffer, 0, &self.bytes);
+        }
+    }
 }
 pub(super) struct DirectMaterial {
     pub(super) brush: wgpu::Buffer,
     pub(super) stops: wgpu::Buffer,
     pub(super) sentinel: NativeImageTexture,
     pub(super) atlas: wgpu::BindGroup,
+    uniform: wgpu::Buffer,
+    pub(super) binding: wgpu::BindGroup,
+}
+impl DirectMaterial {
+    pub(super) fn prepare(
+        pipelines: &NativePipelineCache,
+        queue: &wgpu::Queue,
+        frame: &FrameBindings,
+        previous: Option<&Arc<Self>>,
+        brush_bytes: u64,
+    ) -> Result<Arc<Self>, Error> {
+        if let Some(old) =
+            previous.filter(|old| old.brush.size() >= brush_bytes && old.uniform == frame.buffer)
+        {
+            return Ok(old.clone());
+        }
+        let device = pipelines.device();
+        let brush = storage::brush_buffer(device, previous.map(|p| &p.brush), brush_bytes)?;
+        let (stops, sentinel, atlas) = if let Some(p) = previous {
+            (p.stops.clone(), p.sentinel.clone(), p.atlas.clone())
+        } else {
+            let stops = upload(
+                device,
+                "Native direct gradient sentinel",
+                &[0; 32],
+                wgpu::BufferUsages::STORAGE,
+            );
+            let sentinel = white(device, queue)?;
+            let atlas =
+                texture_binding(device, &pipelines.layouts().image.texture, &sentinel, true);
+            (stops, sentinel, atlas)
+        };
+        let binding = bind(
+            device,
+            &pipelines.layouts().vector,
+            &[entry(0, &frame.buffer), entry(1, &brush), entry(2, &stops)],
+        );
+        Ok(Arc::new(Self {
+            brush,
+            stops,
+            sentinel,
+            atlas,
+            uniform: frame.buffer.clone(),
+            binding,
+        }))
+    }
 }
 pub(super) struct PreparedVector {
     pub content: PreparedDirectContent,
@@ -132,6 +178,7 @@ impl PreparedVector {
         frame: Arc<FrameBindings>,
         prior: Option<&Self>,
         previous_material: Option<&Arc<DirectMaterial>>,
+        buffers: &mut storage::DrawBuffers,
     ) -> Result<Self, Error> {
         let solid = packet.family() == NativeDirectVectorFamily::Solid;
         let pipeline = pipelines
@@ -154,87 +201,36 @@ impl PreparedVector {
         }
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
         let old = prior.filter(|p| packet.compiled_cache_hit() && packet.same_geometry(&p.packet));
-        let vb = old
-            .map(|p| p.content.vertices[0].1.clone())
-            .unwrap_or_else(|| {
-                upload(
-                    d,
-                    "Native direct vector vertices",
-                    vertices,
-                    wgpu::BufferUsages::VERTEX,
-                )
-            });
-        let ib = if packet.indexed() {
-            Some(
-                old.and_then(|p| p.content.index.clone())
-                    .unwrap_or_else(|| {
-                        upload(
-                            d,
-                            "Native direct vector indices",
-                            indices,
-                            wgpu::BufferUsages::INDEX,
-                        )
-                    }),
-            )
-        } else {
-            None
-        };
+        let (vb, ib) = buffers.prepare(
+            d,
+            vertices.len() as u64,
+            packet.indexed().then_some(indices.len() as u64),
+        )?;
         let mut bindings = vec![(0, frame.frame.clone())];
         let mut brush_upload = 0;
         let material = if solid {
             None
         } else {
-            let prior_material = prior
-                .filter(|p| packet.same_materials(&p.packet))
-                .and_then(|p| p.material.as_ref())
-                .or_else(|| {
-                    packet
-                        .brush_bytes()
-                        .is_empty()
-                        .then_some(previous_material)
-                        .flatten()
-                });
-            let material = if let Some(m) = prior_material {
-                m.clone()
-            } else {
-                let mut sentinel = [0u8; 256];
-                sentinel[4..8].copy_from_slice(&1.0f32.to_le_bytes());
-                let data = if packet.brush_bytes().is_empty() {
-                    &sentinel[..]
-                } else {
-                    packet.brush_bytes()
-                };
-                brush_upload = data.len() as u64;
-                let brush = upload(
-                    d,
-                    "Native direct original brush page",
-                    data,
-                    wgpu::BufferUsages::STORAGE,
-                );
-                let stops = upload(
-                    d,
-                    "Native direct gradient sentinel",
-                    &[0; 32],
-                    wgpu::BufferUsages::STORAGE,
-                );
-                let sentinel = white(d, queue)?;
-                let atlas = texture_binding(d, &pipelines.layouts().image.texture, &sentinel, true);
-                Arc::new(DirectMaterial {
-                    brush,
-                    stops,
-                    sentinel,
-                    atlas,
-                })
-            };
-            bindings[0].1 = bind(
-                d,
-                &pipelines.layouts().vector,
-                &[
-                    entry(0, &frame.buffer),
-                    entry(1, &material.brush),
-                    entry(2, &material.stops),
-                ],
-            );
+            let bytes = packet.brush_bytes();
+            let material = DirectMaterial::prepare(
+                pipelines,
+                queue,
+                &frame,
+                previous_material,
+                bytes.len() as u64,
+            )?;
+            let same_brushes = prior.is_some_and(|p| {
+                packet.same_materials(&p.packet)
+                    && p.material
+                        .as_ref()
+                        .is_some_and(|m| Arc::ptr_eq(&material, m))
+            });
+            if bytes.is_empty() {
+                brush_upload = if previous_material.is_none() { 256 } else { 0 };
+            } else if !same_brushes {
+                brush_upload = bytes.len() as u64;
+            }
+            bindings[0].1 = material.binding.clone();
             bindings.push((1, material.atlas.clone()));
             Some(material)
         };
@@ -261,8 +257,8 @@ impl PreparedVector {
         let content = PreparedDirectContent {
             pipeline,
             bindings,
-            vertices: vec![(0, vb)],
-            index: ib,
+            vertices: vec![(0, vb, vertices.len() as u64)],
+            index: ib.map(|b| (b, indices.len() as u64)),
             draw,
             draw_count: u32::from(count != 0),
             viewport: None,
@@ -288,6 +284,37 @@ impl PreparedVector {
             brush_upload,
             packet,
         })
+    }
+    pub(super) fn write(&self, queue: &wgpu::Queue) {
+        if self.vertex_upload != 0 {
+            queue.write_buffer(
+                &self.content.vertices[0].1,
+                0,
+                bytemuck::cast_slice(self.packet.vertices()),
+            );
+        }
+        if self.index_upload != 0 {
+            let (index, _) = self
+                .content
+                .index
+                .as_ref()
+                .expect("indexed packet selected an index buffer");
+            queue.write_buffer(index, 0, bytemuck::cast_slice(self.packet.indices()));
+        }
+        if self.brush_upload != 0 {
+            let brush = &self
+                .material
+                .as_ref()
+                .expect("brush upload selected a material")
+                .brush;
+            if self.packet.brush_bytes().is_empty() {
+                let mut bytes = [0u8; 256];
+                bytes[4..8].copy_from_slice(&1.0f32.to_le_bytes());
+                queue.write_buffer(brush, 0, &bytes);
+            } else {
+                queue.write_buffer(brush, 0, self.packet.brush_bytes());
+            }
+        }
     }
 }
 pub(super) fn upload(

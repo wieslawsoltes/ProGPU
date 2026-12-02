@@ -62,10 +62,10 @@ impl NativeDirectRenderer {
             u64::from(self.engine_flags),
             self.image.as_ref().map(|p| p.packet.as_ref()),
         )?);
+        self.prepare_content_frame(&mut prepared).await?;
         let image = Arc::new(
             PreparedDirectImage::prepare(
                 self.pipelines.as_mut().ok_or(Error::ResourceDomain)?,
-                &self.queue,
                 packet,
                 self.image.as_deref(),
             )
@@ -80,9 +80,11 @@ impl NativeDirectRenderer {
         prepared.metrics.frame.uniform_upload_bytes += image.mask_uniform_upload;
         prepared.metrics.texture_allocations += u64::from(image.allocation_bytes != 0);
         prepared.metrics.texture_bytes += image.allocation_bytes;
-        let content = image.content(&prepared);
+        let content = image.content(prepared.bindings()?);
         let result = NativeDirectImageRenderMetrics {
-            rendering: self.submit_frame(prepared, Some(content), None)?,
+            rendering: self.submit_frame_with_uploads(prepared, Some(content), None, |queue| {
+                image.write(queue);
+            })?,
             texture_generation: image.texture_generation,
             payload_hash: image.packet.payload_hash(),
         };
@@ -93,7 +95,6 @@ impl NativeDirectRenderer {
 impl PreparedDirectImage {
     async fn prepare(
         pipelines: &mut NativePipelineCache,
-        queue: &wgpu::Queue,
         packet: Arc<NativeDirectImagePacket<NativeImageTexture>>,
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
@@ -162,33 +163,6 @@ impl PreparedDirectImage {
                 None,
             )?
         };
-        if upload.upload_bytes != 0 {
-            let count = usize::try_from(upload.upload_bytes).map_err(|_| Error::Capacity)?;
-            let pixels = source
-                .pixels
-                .as_ref()
-                .and_then(|p| p.get(..count))
-                .ok_or(Error::InvalidInput)?;
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: texture.texture(),
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(source.row_bytes),
-                    rows_per_image: Some(source.image_size[1]),
-                },
-                wgpu::Extent3d {
-                    width: source.image_size[0],
-                    height: source.image_size[1],
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
         let sampler_hit = previous.filter(|p| {
             p.packet.source().sampling == source.sampling
                 && p.packet.sampler().max_anisotropy == packet.sampler().max_anisotropy
@@ -213,16 +187,14 @@ impl PreparedDirectImage {
         };
         let vertex_hit =
             previous.filter(|p| Arc::ptr_eq(p.packet.vertices_owner(), packet.vertices_owner()));
-        let vertex = if let Some(p) = vertex_hit {
-            p.vertex.clone()
-        } else {
-            buffer(
-                &device,
-                "Native direct image vertices",
-                bytemuck::cast_slice(packet.vertices()),
-                wgpu::BufferUsages::VERTEX,
-            )
-        };
+        let vertex = previous.map(|p| p.vertex.clone()).unwrap_or_else(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Native direct fixed image vertices"),
+                size: 224,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
         let index = if let Some(p) = previous {
             p.index.clone()
         } else {
@@ -241,17 +213,9 @@ impl PreparedDirectImage {
             let bytes = mask_bytes(record);
             let old = previous.and_then(|p| p.mask.as_ref());
             let same_uniform = old.filter(|p| p.uniforms == bytes);
-            let uniform_buffer = same_uniform.map_or_else(
-                || {
-                    buffer(
-                        &device,
-                        "Native direct image mask",
-                        &bytes,
-                        wgpu::BufferUsages::UNIFORM,
-                    )
-                },
-                |p| p.buffer.clone(),
-            );
+            let uniform_buffer = old.map(|p| p.buffer.clone()).unwrap_or_else(|| {
+                storage::uniform_buffer(&device, "Native direct fixed image mask", 96)
+            });
             let (nearest, linear) = if let Some(old) = old {
                 (old.nearest.clone(), old.linear.clone())
             } else {
@@ -272,8 +236,8 @@ impl PreparedDirectImage {
                     )?,
                 )
             };
-            let bindings = if let Some(old) = same_uniform
-                .filter(|p| p.source.same_view(texture) && p.declared_size == source.mask.size)
+            let bindings = if let Some(old) =
+                old.filter(|p| p.source.same_view(texture) && p.declared_size == source.mask.size)
             {
                 old.bindings.clone()
             } else {
@@ -332,11 +296,50 @@ impl PreparedDirectImage {
             allocation_bytes,
         })
     }
-    fn content(self: &Arc<Self>, frame: &PreparedDirectFrame) -> PreparedDirectContent {
-        let mut bindings = vec![
-            (0, frame.bindings().frame.clone()),
-            (1, self.texture_binding.clone()),
-        ];
+    fn write(&self, queue: &wgpu::Queue) {
+        if self.vertex_upload != 0 {
+            queue.write_buffer(
+                &self.vertex,
+                0,
+                bytemuck::cast_slice(self.packet.vertices()),
+            );
+        }
+        if self.mask_uniform_upload != 0 {
+            let mask = self
+                .mask
+                .as_ref()
+                .expect("admitted mask upload has an actual binding");
+            queue.write_buffer(&mask.buffer, 0, &mask.uniforms);
+        }
+        if self.texture_upload != 0 {
+            let source = self.packet.source();
+            let pixels = &source
+                .pixels
+                .as_ref()
+                .expect("upload admission requires pixels")[..self.texture_upload as usize];
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: self.texture.texture(),
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(source.row_bytes),
+                    rows_per_image: Some(source.image_size[1]),
+                },
+                wgpu::Extent3d {
+                    width: source.image_size[0],
+                    height: source.image_size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+    fn content(self: &Arc<Self>, frame: &FrameBindings) -> PreparedDirectContent {
+        let mut bindings = vec![(0, frame.frame.clone()), (1, self.texture_binding.clone())];
         let mut sources = vec![self.texture.clone()];
         if let Some(mask) = self
             .mask
@@ -356,8 +359,8 @@ impl PreparedDirectImage {
             pipeline: self.pipeline.clone(),
             viewport: None,
             bindings,
-            vertices: vec![(0, self.vertex.clone())],
-            index: Some(self.index.clone()),
+            vertices: vec![(0, self.vertex.clone(), 224)],
+            index: Some((self.index.clone(), 24)),
             draw: DirectDraw::Indexed {
                 indices: 0..6,
                 base_vertex: 0,

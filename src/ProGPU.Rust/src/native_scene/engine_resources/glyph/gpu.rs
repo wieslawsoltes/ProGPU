@@ -54,6 +54,8 @@ struct AtlasAccess<'a, P: NativeGlyphRasterPlan> {
     prior: Option<&'a PreparedNativeGlyph<P>>,
     reuse_color: bool,
     copy_extent: Option<u32>,
+    instances: Option<&'a wgpu::Buffer>,
+    defer_cpu_coverage: bool,
 }
 fn work_kinds(page: &impl NativeGlyphRasterPlan) -> (bool, bool) {
     if page.work_indices().is_empty() {
@@ -226,6 +228,8 @@ impl NativeGlyphPageEngine {
                 prior,
                 reuse_color,
                 copy_extent,
+                instances: None,
+                defer_cpu_coverage: false,
             },
         )
         .await
@@ -247,6 +251,26 @@ impl NativeGlyphPageEngine {
                 prior,
                 reuse_color: true,
                 copy_extent: None,
+                instances: None,
+                defer_cpu_coverage: false,
+            },
+        )
+        .await
+    }
+    pub(crate) async fn prepare_direct<P: NativeGlyphRasterPlan + 'static>(
+        &mut self,
+        page: Arc<P>,
+        prior: Option<&PreparedNativeGlyph<P>>,
+        instances: Option<&wgpu::Buffer>,
+    ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
+        self.prepare_with_atlas(
+            page,
+            AtlasAccess {
+                prior,
+                reuse_color: true,
+                copy_extent: None,
+                instances,
+                defer_cpu_coverage: true,
             },
         )
         .await
@@ -257,6 +281,9 @@ impl NativeGlyphPageEngine {
         atlas: AtlasAccess<'_, P>,
     ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
         let mut metrics = self.preflight_plan(page.as_ref())?;
+        if atlas.instances.is_some() {
+            metrics.instance_upload_bytes = 0;
+        }
         if atlas.prior.is_some_and(|p| p.device() != &self.device) {
             return Err(Error::ResourceDomain);
         }
@@ -313,13 +340,15 @@ impl NativeGlyphPageEngine {
                 ),
             ]
         });
-        let instances = common::buffer(
-            &self.device,
-            "ProGPU native glyph instances",
-            bytemuck::cast_slice(page.instances()),
-            wgpu::BufferUsages::VERTEX,
-            4,
-        );
+        let instances = atlas.instances.cloned().unwrap_or_else(|| {
+            common::buffer(
+                &self.device,
+                "ProGPU native glyph instances",
+                bytemuck::cast_slice(page.instances()),
+                wgpu::BufferUsages::VERTEX,
+                4,
+            )
+        });
         let paints = common::buffer(
             &self.device,
             "ProGPU native glyph paints",
@@ -597,29 +626,14 @@ impl NativeGlyphPageEngine {
     }
 }
 impl<P: NativeGlyphRasterPlan + 'static> PreparedNativeGlyph<P> {
-    /// Reuse an actually submitted atlas while replacing original positioned
-    /// instances. The caller must hold the exact source raster cache receipt.
-    pub(crate) async fn rebind_instances_completed(&self, page: Arc<P>) -> Result<Self, Error> {
-        let bytes = bytemuck::cast_slice(page.instances());
-        if bytes.len() as u64 > self.device.limits().max_buffer_size {
-            return Err(Error::Capacity);
-        }
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let instances = common::buffer(
-            &self.device,
-            "Native direct changed glyph instances",
-            bytes,
-            wgpu::BufferUsages::VERTEX,
-            4,
-        );
-        if let Some(error) = scope.pop().await {
-            return Err(error.into());
-        }
-        let upload = bytes.len() as u64;
+    /// Rebind the actual completed atlas while the direct owner supplies its
+    /// separately retained instance buffer and stages its own upload.
+    pub(crate) fn rebind_direct(&self, page: Arc<P>, instances: Option<&wgpu::Buffer>) -> Self {
         let mut result = self.rebind_completed(page);
-        result.instances = instances;
-        result.metrics.instance_upload_bytes = upload;
-        Ok(result)
+        if let Some(instances) = instances {
+            result.instances = instances.clone();
+        }
+        result
     }
     /// New source metadata with genuinely retained submitted atlas/paint data.
     /// Admission belongs to the original family-key cache, not to caller hashes.

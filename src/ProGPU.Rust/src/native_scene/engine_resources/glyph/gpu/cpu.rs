@@ -54,9 +54,8 @@ impl NativeGlyphPageEngine {
     ) -> Result<Arc<PreparedNativeGlyph<P>>, Error> {
         // Complete all original crossings, row/record padding and owned source
         // ranges before any atlas mutation. No binary or RGB scalar substitution.
-        if atlas.copy_extent.is_some()
-            && page.coverage_staging_bytes() > self.device.limits().max_buffer_size
-        {
+        let defer = atlas.copy_extent.is_some() || atlas.defer_cpu_coverage;
+        if defer && page.coverage_staging_bytes() > self.device.limits().max_buffer_size {
             return Err(Error::Capacity);
         }
         let coverage = NativeGlyphCoverage::compile(page.clone())?;
@@ -80,13 +79,15 @@ impl NativeGlyphPageEngine {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let (gray, gray_view, color, color_view, sampler) =
             atlas_resources(&self.device, page.as_ref(), &atlas, &mut metrics);
-        let instances = common::buffer(
-            &self.device,
-            "ProGPU native CPU glyph instances",
-            bytemuck::cast_slice(page.instances()),
-            wgpu::BufferUsages::VERTEX,
-            4,
-        );
+        let instances = atlas.instances.cloned().unwrap_or_else(|| {
+            common::buffer(
+                &self.device,
+                "ProGPU native CPU glyph instances",
+                bytemuck::cast_slice(page.instances()),
+                wgpu::BufferUsages::VERTEX,
+                4,
+            )
+        });
         let paints = common::buffer(
             &self.device,
             "ProGPU native CPU glyph paints",
@@ -96,10 +97,10 @@ impl NativeGlyphPageEngine {
         );
         // A pending queue write would run before the growth-copy command.
         // Preserve the CPU arena, and place these transfers after migration.
-        let cpu_growth_staging = atlas.copy_extent.map(|_| {
+        let cpu_growth_staging = (defer && !coverage.uploads().is_empty()).then(|| {
             common::buffer(
                 &self.device,
-                "New CPU glyph tiles after atlas growth",
+                "CPU glyph tiles for deferred atlas copies",
                 coverage.bytes(),
                 wgpu::BufferUsages::COPY_SRC,
                 4,

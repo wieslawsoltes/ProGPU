@@ -138,7 +138,17 @@ impl NativePathPageEngine {
         &mut self,
         page: Arc<P>,
     ) -> Result<Arc<PreparedNativeRaster<P>>, Error> {
-        let metrics = self.preflight_plan(page.as_ref())?;
+        self.prepare_plan_with_draw_storage(page, None, None).await
+    }
+    /// Direct frames may use their original independently retained draw buffers
+    /// and a submitted same-size atlas. Coverage is still encoded in source order.
+    pub(crate) async fn prepare_plan_with_draw_storage<P: NativeRasterPlan + 'static>(
+        &mut self,
+        page: Arc<P>,
+        draw: Option<(wgpu::Buffer, wgpu::Buffer)>,
+        atlas: Option<(&wgpu::Texture, &wgpu::TextureView, &wgpu::Sampler)>,
+    ) -> Result<Arc<PreparedNativeRaster<P>>, Error> {
+        let mut metrics = self.preflight_plan(page.as_ref())?;
         let plan = phase::plan(page.as_ref())?;
         self.prepare_pipelines(&plan).await?;
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -243,27 +253,40 @@ impl NativePathPageEngine {
             buffers.push(uniforms);
         }
         buffers.extend([records, segments, dummy_path, dummy_combine]);
-        let vertices = buffer(
-            &self.device,
-            "ProGPU native path vertices",
-            page.vertex_bytes(),
-            wgpu::BufferUsages::VERTEX,
-            4,
-        );
-        let indices = buffer(
-            &self.device,
-            "ProGPU native path indices",
-            page.index_bytes(),
-            wgpu::BufferUsages::INDEX,
-            4,
-        );
-        let texture = texture(
-            &self.device,
-            page.atlas_size(),
-            wgpu::TextureFormat::R8Unorm,
-        );
-        let view = texture.create_view(&Default::default());
-        let sampler = sampler(&self.device);
+        let (vertices, indices) = if let Some(draw) = draw {
+            metrics.vertex_upload_bytes = 0;
+            metrics.index_upload_bytes = 0;
+            draw
+        } else {
+            (
+                buffer(
+                    &self.device,
+                    "ProGPU native path vertices",
+                    page.vertex_bytes(),
+                    wgpu::BufferUsages::VERTEX,
+                    4,
+                ),
+                buffer(
+                    &self.device,
+                    "ProGPU native path indices",
+                    page.index_bytes(),
+                    wgpu::BufferUsages::INDEX,
+                    4,
+                ),
+            )
+        };
+        let (texture, view, sampler) = if let Some((texture, view, sampler)) = atlas {
+            metrics.texture_bytes = 0;
+            (texture.clone(), view.clone(), sampler.clone())
+        } else {
+            let texture = texture(
+                &self.device,
+                page.atlas_size(),
+                wgpu::TextureFormat::R8Unorm,
+            );
+            let view = texture.create_view(&Default::default());
+            (texture, view, sampler(&self.device))
+        };
         if let Some(error) = scope.pop().await {
             return Err(error.into());
         }
