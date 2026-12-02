@@ -7,13 +7,17 @@
 #include "progpu_native_compute_trace.hpp"
 #include "progpu_native_geometry_base.hpp"
 #include "progpu_native_geometry_spline.hpp"
+#include "progpu_native_glyph_outline_registry.hpp"
+#include "progpu_native_glyph_raster_identity.hpp"
 #include "progpu_native_gpu_records.hpp"
+#include "progpu_native_mask_uniform_slots.hpp"
 #include "progpu_native_semantic_effect_cache.hpp"
 #include "progpu_native_semantic_budget.hpp"
 #include "progpu_native_semantic_identity.hpp"
 #include "progpu_native_semantic_text_style.hpp"
 #include "progpu_webgpu_compat.hpp"
 #include "progpu_native_semantic_replay.hpp"
+#include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_submission_resources.hpp"
 #include "progpu_native_webgpu_resources.hpp"
 #include "progpu_native_memory_inventory.hpp"
@@ -45,6 +49,53 @@ using progpu::native::native_glyph_raster;
 using progpu::native::native_initial_atlas_size;
 using progpu::native::native_path_raster;
 using progpu::native::vector_vertex;
+
+// The reference counting of the handles a span command list names.
+struct semantic_span_handle_ops final {
+    using handle_kind = progpu::native::span_commands::handle_kind;
+
+    static void retain(handle_kind kind, std::uintptr_t handle) noexcept {
+        switch (kind) {
+            case handle_kind::pipeline:
+                wgpuRenderPipelineAddRef(
+                    reinterpret_cast<WGPURenderPipeline>(handle));
+                break;
+            case handle_kind::bind_group:
+                wgpuBindGroupAddRef(
+                    reinterpret_cast<WGPUBindGroup>(handle));
+                break;
+            case handle_kind::buffer:
+                wgpuBufferAddRef(reinterpret_cast<WGPUBuffer>(handle));
+                break;
+        }
+    }
+
+    static void release(handle_kind kind, std::uintptr_t handle) noexcept {
+        switch (kind) {
+            case handle_kind::pipeline:
+                wgpuRenderPipelineRelease(
+                    reinterpret_cast<WGPURenderPipeline>(handle));
+                break;
+            case handle_kind::bind_group:
+                wgpuBindGroupRelease(
+                    reinterpret_cast<WGPUBindGroup>(handle));
+                break;
+            case handle_kind::buffer:
+                wgpuBufferRelease(reinterpret_cast<WGPUBuffer>(handle));
+                break;
+        }
+    }
+
+    static void release_bundle(std::uintptr_t bundle) noexcept {
+        wgpuRenderBundleRelease(reinterpret_cast<WGPURenderBundle>(bundle));
+    }
+};
+
+using semantic_span_command_store =
+    progpu::native::span_commands::command_store<semantic_span_handle_ops>;
+using semantic_span_bundle_cache =
+    progpu::native::span_commands::kept_bundle_cache<
+        semantic_span_handle_ops>;
 
 struct progpu_native_engine {
     progpu::native::diagnostics::compute_trace compute_trace;
@@ -202,10 +253,18 @@ struct progpu_native_engine {
     std::vector<gpu_glyph_instance> glyph_instances;
     std::vector<float> glyph_source_alphas;
     std::vector<native_glyph_raster> glyph_rasters;
+    // The coverage the scene path keeps in the atlas across raster rebuilds.
+    progpu::native::glyph_atlas_cache glyph_atlas_cache;
     // Raster identity is independent of positioned instances and scene revision.
     // Own the validated bytes: callers may replace or mutate their next batch.
     std::vector<progpu_native_glyph_outline> glyph_raster_outlines;
     std::vector<progpu_native_path_segment> glyph_raster_segments;
+    // The registry serials of the retained outlines (zero: segments above).
+    std::vector<std::uint64_t> glyph_raster_entries;
+    // The outlines registered by key. Never null. The picture child engine and
+    // a replacement engine after device loss hold the same registry.
+    std::shared_ptr<progpu::native::glyph_outline_registry> glyph_outlines =
+        std::make_shared<progpu::native::glyph_outline_registry>();
     std::uint32_t glyph_raster_generation = 0U;
     float glyph_raster_dpi_scale = 0.0F;
     bool glyph_raster_cache_valid = false;
@@ -307,6 +366,12 @@ struct progpu_native_engine {
     std::uint32_t layer_external_mask_width = 0U;
     std::uint32_t layer_external_mask_height = 0U;
     std::uint32_t layer_mask_bind_group_generation = 0U;
+    // The uniforms of the analytic masks of clip spans: pages of slots, one
+    // buffer per page and one bind group per slot, see
+    // progpu_native_mask_uniform_slots.hpp.
+    progpu::native::mask_slots::slot_table layer_mask_slots;
+    std::vector<WGPUBuffer> layer_mask_slot_pages;
+    std::vector<WGPUBindGroup> layer_mask_slot_bind_groups;
     gpu_mask_sampling_uniforms cached_layer_mask_uniforms{};
     bool layer_mask_uniform_cache_valid = false;
     WGPUShaderModule group_blend_shader = nullptr;
@@ -465,6 +530,7 @@ struct progpu_native_engine {
     semantic_analytic_page semantic_analytic_cache;
     semantic_path_page semantic_path_cache;
     semantic_glyph_page semantic_glyph_cache;
+    semantic_glyph_key_frame semantic_glyph_keys;
     semantic_image_page semantic_image_cache;
     // Small FIFO bounded independently of page-owned picture snapshots.
     std::vector<std::shared_ptr<semantic_picture_backing>> semantic_picture_cache;
@@ -533,6 +599,13 @@ struct progpu_native_engine {
     std::uint32_t semantic_hit_test_path_segment_count = 0U;
     std::uint32_t semantic_hit_test_requested_result_count = 0U;
     std::vector<semantic_render_bundle_span> semantic_render_bundle_spans;
+    // The command lists of the spans above that have no bundle, and the
+    // bundles kept across scene updates for the lists that repeat.
+    semantic_span_command_store semantic_span_commands;
+    semantic_span_bundle_cache semantic_span_bundles;
+    // True until the compiled spans were drawn again unchanged once: that
+    // frame turns the lists worth a bundle into bundles.
+    bool semantic_span_promotion_pending = false;
     std::vector<semantic_effect_dispatch> semantic_effect_dispatches;
     std::array<semantic_layer_slot,
         progpu::native::semantic::layer_slot_count> semantic_layer_slots{};
@@ -698,7 +771,47 @@ struct progpu_native_engine {
         trace_compute_pipeline(selected_pipeline, "encoded-indirect", 0U, 0U, 0U);
     }
 
+    // Sends the staged uniforms of mask slots to their pages. Queue writes
+    // take effect in the order of the submissions, so this runs before each
+    // of them.
+    void flush_layer_mask_slots() noexcept {
+        layer_mask_slots.flush([this](
+            std::uint32_t page,
+            std::uint32_t offset,
+            const std::byte* bytes,
+            std::uint32_t size) noexcept {
+            if (page < layer_mask_slot_pages.size() &&
+                layer_mask_slot_pages[page] != nullptr) {
+                wgpuQueueWriteBuffer(
+                    queue,
+                    layer_mask_slot_pages[page],
+                    offset,
+                    bytes,
+                    size);
+            }
+        });
+    }
+
+    // Only once no span holds a slot any more.
+    void release_layer_mask_slots() noexcept {
+        for (auto& bind_group : layer_mask_slot_bind_groups) {
+            if (bind_group != nullptr) {
+                wgpuBindGroupRelease(bind_group);
+            }
+        }
+        layer_mask_slot_bind_groups.clear();
+        for (auto& page : layer_mask_slot_pages) {
+            if (page != nullptr) {
+                wgpuBufferDestroy(page);
+                wgpuBufferRelease(page);
+            }
+        }
+        layer_mask_slot_pages.clear();
+        layer_mask_slots.clear();
+    }
+
     void submit(WGPUCommandBuffer command) noexcept {
+        flush_layer_mask_slots();
         last_submission_index = progpu::native::webgpu::submit(
             queue,
             1U,
@@ -1306,6 +1419,8 @@ struct progpu_native_engine {
                 wgpuBindGroupRelease(span.mask_bind_group);
                 span.mask_bind_group = nullptr;
             }
+            layer_mask_slots.give(span.mask_slot);
+            span.mask_slot = progpu::native::mask_slots::no_slot;
             if (span.mask_chain_bind_group != nullptr) {
                 wgpuBindGroupRelease(span.mask_chain_bind_group);
                 span.mask_chain_bind_group = nullptr;
@@ -1336,6 +1451,8 @@ struct progpu_native_engine {
             }
         }
         semantic_render_bundle_spans.clear();
+        semantic_span_commands.clear();
+        semantic_span_promotion_pending = false;
         semantic_effect_dispatches.clear();
         semantic_render_bundle_valid = false;
         semantic_render_bundle_scene_hash = 0U;
@@ -1753,6 +1870,7 @@ struct progpu_native_engine {
             retained_raster_resources.clear();
         }
         release_semantic_render_bundle();
+        semantic_span_bundles.clear();
         release_semantic_layer_resources();
         release_semantic_image_page();
         semantic_picture_cache.clear();
@@ -1807,6 +1925,7 @@ struct progpu_native_engine {
         if (layer_analytic_mask_bind_group != nullptr) {
             wgpuBindGroupRelease(layer_analytic_mask_bind_group);
         }
+        release_layer_mask_slots();
         if (layer_mask_dummy_view != nullptr) {
             wgpuTextureViewRelease(layer_mask_dummy_view);
         }

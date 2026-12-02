@@ -3,6 +3,7 @@
 #include "progpu_native_semantic_layer_mask_resources.hpp"
 #include "progpu_native_semantic_layer_mask.hpp"
 #include "progpu_native_semantic_glyph_identity.hpp"
+#include "progpu_native_semantic_glyph_keys.hpp"
 #include "../Text/Font/progpu_native_binary_glyph_contract.hpp"
 #include "progpu_native_semantic_rgb_glyph.hpp"
 #include "progpu_native_target_clear.hpp"
@@ -69,6 +70,9 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_WRONG_THREAD,
             "Semantic scene rendering is owner-thread affine.");
     }
+    // No commands are open between two frames, so the mask uniform slots
+    // that were given back since the last frame began can be used again.
+    engine->layer_mask_slots.recycle();
     if (frame == nullptr ||
         frame->struct_size < legacy_frame_size ||
         frame->width == 0U ||
@@ -870,6 +874,7 @@ progpu_native_status render_scene(
         presentation);
     std::vector<std::uint8_t> semantic_generated_masks_budgeted;
     std::vector<std::uint8_t> semantic_glyph_resources_budgeted;
+    engine->semantic_glyph_keys.reset();
     try {
         semantic_generated_masks_budgeted.resize(header.resource_count, 0U);
         semantic_glyph_resources_budgeted.resize(header.resource_count, 0U);
@@ -1026,6 +1031,7 @@ progpu_native_status render_scene(
         std::uint64_t compiled_texture_bytes = 0U;
         std::uint64_t compiled_coverage_bytes = 0U;
         bool first_semantic_glyph_resource = true;
+        std::uint64_t keyed_new_outline_count = 0U;
         switch (command.kind) {
             case PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC: {
                 valid = span_is_multiple(
@@ -1066,7 +1072,9 @@ progpu_native_status render_scene(
                         apply_semantic_transform(primitive, state);
                         apply_analytic_material(primitive, *brush);
                     }
-                    valid = is_valid_semantic_analytic(primitive);
+                    valid = is_valid_semantic_analytic(primitive) &&
+                        (primitive.kind != PROGPU_NATIVE_PRIMITIVE_SHADOW || brush == nullptr ||
+                            brush->type == PROGPU_NATIVE_SCENE_BRUSH_SOLID);
                 }
                 break;
             }
@@ -1554,6 +1562,10 @@ progpu_native_status render_scene(
                 std::uint32_t glyph_payload_offset = 0U;
                 std::uint32_t glyph_count32 = 0U;
                 const bool color_glyphs = is_color_glyph_resource(resource);
+                // Outlines named by key: the resource is a key table and the
+                // segments are in the engine's registry, not in the frame.
+                const bool keyed_glyphs =
+                    semantic::is_keyed_glyph_resource(resource);
                 valid = try_get_glyph_payload(
                         bytes,
                         command,
@@ -1562,9 +1574,12 @@ progpu_native_status render_scene(
                 const std::uint64_t outline_count = color_glyphs
                     ? resource.payload_size /
                         sizeof(progpu_native_scene_color_glyph_bitmap)
+                    : keyed_glyphs
+                        ? resource.payload_size /
+                            sizeof(progpu_native_scene_glyph_key)
                     : resource.payload_size /
                         sizeof(progpu_native_scene_glyph_outline);
-                const std::uint64_t segment_count = color_glyphs
+                const std::uint64_t segment_count = color_glyphs || keyed_glyphs
                     ? 0U
                     : resource.auxiliary_size /
                         sizeof(progpu_native_path_segment);
@@ -1572,6 +1587,11 @@ progpu_native_status render_scene(
                     ? span_is_multiple(
                         resource.payload_size,
                         sizeof(progpu_native_scene_color_glyph_bitmap))
+                    : keyed_glyphs
+                        ? span_is_multiple(
+                                resource.payload_size,
+                                sizeof(progpu_native_scene_glyph_key)) &&
+                            resource.auxiliary_size == 0U
                     : span_is_multiple(
                             resource.payload_size,
                             sizeof(progpu_native_scene_glyph_outline)) &&
@@ -1592,8 +1612,9 @@ progpu_native_status render_scene(
                     std::memcpy(&draw, bytes + command.payload_offset, sizeof(draw));
                     std::memcpy(&paint, bytes + command.payload_offset + sizeof(draw), sizeof(paint));
                     std::uint32_t error_offset = 0U;
-                    valid = valid && !color_glyphs && semantic::validate_painted_glyph_draw(
-                        bytes, header, command, error_offset);
+                    valid = valid && !color_glyphs && !keyed_glyphs &&
+                        semantic::validate_painted_glyph_draw(
+                            bytes, header, command, error_offset);
                     if (paint.kind == PROGPU_NATIVE_SCENE_GLYPH_PAINT_TEXTURE) {
                         const auto image = read_resource(draw.paint_resource_index);
                         const auto* binding = engine->find_semantic_external_image_binding(
@@ -1636,11 +1657,81 @@ progpu_native_status render_scene(
                     semantic_has_binary_glyphs |= segment.pad0 != 0U;
                     semantic_has_vector_glyphs |= segment.pad0 == 0U;
                 }
+                if (valid && keyed_glyphs && first_semantic_glyph_resource) {
+                    // Resolve every key once per frame. An outline named by
+                    // several resources, or several times by one, is one
+                    // outline of the glyph page and one tile of the atlas, so
+                    // it is counted and budgeted once.
+                    auto& keys = engine->semantic_glyph_keys;
+                    const auto& registry = *engine->glyph_outlines;
+                    try {
+                        if (keys.resource_starts.size() != header.resource_count) {
+                            keys.resource_starts.resize(header.resource_count, 0U);
+                        }
+                        keys.resource_starts[command.resource_index] =
+                            keys.remap.size();
+                        for (std::uint64_t key_index = 0U;
+                             valid && budget_valid && key_index < outline_count;
+                             ++key_index) {
+                            progpu_native_scene_glyph_key key{};
+                            std::memcpy(
+                                &key,
+                                bytes + resource.payload_offset +
+                                    key_index * sizeof(key),
+                                sizeof(key));
+                            const auto serial = registry.find(key.outline);
+                            const auto* registered = registry.get(serial);
+                            if (registered == nullptr) {
+                                return engine->fail(
+                                    PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+                                    "A semantic glyph resource names a glyph outline that is not registered with the engine.");
+                            }
+                            const progpu::native::glyph_atlas_key atlas_key{
+                                serial,
+                                std::bit_cast<std::uint32_t>(key.raster_scale),
+                                std::bit_cast<std::uint32_t>(key.subpixel_x)};
+                            const auto [slot, inserted] = keys.indices.try_emplace(
+                                atlas_key,
+                                static_cast<std::uint32_t>(keys.outlines.size()));
+                            if (inserted) {
+                                const progpu_native_scene_glyph_outline outline{
+                                    0U,
+                                    0U,
+                                    registered->min_x,
+                                    registered->min_y,
+                                    registered->max_x,
+                                    registered->max_y,
+                                    key.raster_scale,
+                                    key.subpixel_x};
+                                keys.outlines.push_back(outline);
+                                keys.serials.push_back(serial);
+                                ++keyed_new_outline_count;
+                                std::uint64_t outline_coverage_bytes = 0U;
+                                valid = semantic::is_valid_semantic_glyph_raster(
+                                    outline, &outline_coverage_bytes);
+                                budget_valid = valid &&
+                                    outline_coverage_bytes <=
+                                        semantic_max_coverage_bytes -
+                                            compiled_coverage_bytes;
+                                if (budget_valid) {
+                                    compiled_coverage_bytes +=
+                                        outline_coverage_bytes;
+                                }
+                            }
+                            keys.remap.push_back(slot->second);
+                        }
+                    } catch (const std::bad_alloc&) {
+                        return engine->fail(
+                            PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                            "The glyph outlines a frame names could not be resolved.");
+                    }
+                    semantic_has_vector_glyphs = true;
+                }
                 for (std::uint64_t outline_index = 0U;
                      valid && budget_valid && first_semantic_glyph_resource &&
                          outline_index < outline_count;
                      ++outline_index) {
-                    if (color_glyphs) {
+                    if (color_glyphs || keyed_glyphs) {
                         continue;
                     }
                     progpu_native_scene_glyph_outline outline{};
@@ -1905,6 +1996,10 @@ progpu_native_status render_scene(
                 semantic_color_glyph_bitmap_count += resource.payload_size /
                     sizeof(progpu_native_scene_color_glyph_bitmap);
                 semantic_color_glyph_pixel_bytes += resource.auxiliary_size;
+            } else if (first_semantic_glyph_resource &&
+                semantic::is_keyed_glyph_resource(resource)) {
+                // Only the outlines no earlier resource of the frame named.
+                semantic_glyph_outline_count += keyed_new_outline_count;
             } else if (first_semantic_glyph_resource) {
                 semantic_glyph_outline_count += resource.payload_size /
                     sizeof(progpu_native_scene_glyph_outline);
@@ -2190,7 +2285,7 @@ progpu_native_status render_scene(
     const auto glyph_replay_hash = semantic::presentation_content_hash(engine->semantic_hashes.glyph, *frame, presentation);
     const auto image_replay_hash = semantic::presentation_content_hash(engine->semantic_hashes.image, *frame, presentation);
     auto semantic_bundle_replay_hash = semantic::presentation_content_hash(engine->semantic_scene_hash, *frame, presentation);
-    semantic_bundle_replay_hash = append_fnv1a64(
+    semantic_bundle_replay_hash = append_content_hash64(
         semantic_bundle_replay_hash,
         &semantic_partial_damage_active,
         sizeof(semantic_partial_damage_active));
@@ -2200,7 +2295,7 @@ progpu_native_status render_scene(
             semantic_frame_damage.y,
             semantic_frame_damage.width,
             semantic_frame_damage.height};
-        semantic_bundle_replay_hash = append_fnv1a64(
+        semantic_bundle_replay_hash = append_content_hash64(
             semantic_bundle_replay_hash,
             damage_identity.data(),
             sizeof(damage_identity));
@@ -2912,6 +3007,7 @@ progpu_native_status render_scene(
         semantic_glyph_page.draws.size() == semantic_glyph_draw_count;
     if (semantic_glyph_draw_count != 0U && !semantic_glyph_page_hit) {
         std::vector<progpu_native_scene_glyph_outline> compiled_outlines;
+        std::vector<std::uint64_t> compiled_outline_entries;
         std::vector<progpu_native_path_segment> compiled_segments;
         std::vector<progpu_native_positioned_glyph> compiled_glyphs;
         std::vector<std::uint32_t> compiled_style_indices;
@@ -2940,6 +3036,18 @@ progpu_native_status render_scene(
         try {
             compiled_outlines.reserve(
                 static_cast<std::size_t>(semantic_glyph_outline_count));
+            // The registered outlines the frame names come first, each once;
+            // the outlines carried by resources follow them.
+            const auto& glyph_keys = engine->semantic_glyph_keys;
+            compiled_outlines.insert(
+                compiled_outlines.end(),
+                glyph_keys.outlines.begin(),
+                glyph_keys.outlines.end());
+            if (!glyph_keys.serials.empty()) {
+                compiled_outline_entries.reserve(
+                    static_cast<std::size_t>(semantic_glyph_outline_count));
+                compiled_outline_entries = glyph_keys.serials;
+            }
             compiled_segments.reserve(
                 static_cast<std::size_t>(semantic_glyph_segment_count));
             compiled_glyphs.reserve(
@@ -2985,9 +3093,11 @@ progpu_native_status render_scene(
                 }
                 const auto resource = read_resource(command.resource_index);
                 const bool color_glyphs = is_color_glyph_resource(resource);
+                const bool keyed_glyphs =
+                    semantic::is_keyed_glyph_resource(resource);
                 auto& resource_layout =
                     compiled_resources[command.resource_index];
-                if (!resource_layout.compiled && !color_glyphs) {
+                if (!resource_layout.compiled && !color_glyphs && !keyed_glyphs) {
                     const semantic::glyph_resource_identity identity{
                         resource.flags,
                         {bytes + resource.payload_offset, resource.payload_size},
@@ -3031,12 +3141,37 @@ progpu_native_status render_scene(
                 const std::size_t outline_count = color_glyphs
                     ? resource.payload_size /
                         sizeof(progpu_native_scene_color_glyph_bitmap)
+                    : keyed_glyphs
+                        ? resource.payload_size /
+                            sizeof(progpu_native_scene_glyph_key)
                     : resource.payload_size /
                         sizeof(progpu_native_scene_glyph_outline);
-                const std::size_t segment_count = color_glyphs
+                const std::size_t segment_count = color_glyphs || keyed_glyphs
                     ? 0U
                     : resource.auxiliary_size /
                         sizeof(progpu_native_path_segment);
+                // Where the keys of a keyed resource start in the frame's
+                // table of distinct registered outlines.
+                const std::uint32_t* keyed_outline_indices = nullptr;
+                if (keyed_glyphs) {
+                    // Only a resource the preflight resolved has a start.
+                    const bool resolved = command.resource_index <
+                            glyph_keys.resource_starts.size() &&
+                        command.resource_index <
+                            semantic_glyph_resources_budgeted.size() &&
+                        semantic_glyph_resources_budgeted[
+                            command.resource_index] != 0U;
+                    const auto key_start = resolved
+                        ? glyph_keys.resource_starts[command.resource_index]
+                        : glyph_keys.remap.size() + 1U;
+                    if (key_start > glyph_keys.remap.size() ||
+                        outline_count > glyph_keys.remap.size() - key_start) {
+                        return engine->fail(
+                            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                            "The registered glyph outlines of a frame changed after validation.");
+                    }
+                    keyed_outline_indices = glyph_keys.remap.data() + key_start;
+                }
                 std::uint32_t glyph_payload_offset = 0U;
                 std::uint32_t glyph_count32 = 0U;
                 if (!try_get_glyph_payload(
@@ -3121,7 +3256,7 @@ progpu_native_status render_scene(
                         bitmap.pixel_offset += color_pixel_start;
                         compiled_color_bitmaps.push_back(bitmap);
                     }
-                } else if (!resource_layout.compiled) {
+                } else if (!resource_layout.compiled && !keyed_glyphs) {
                     const auto* source_segments = reinterpret_cast<
                         const progpu_native_path_segment*>(
                             bytes + resource.auxiliary_offset);
@@ -3164,6 +3299,10 @@ progpu_native_status render_scene(
                             static_cast<std::uint32_t>(
                                 color_bitmap_start + source_index));
                         glyph.outline_index = 0U;
+                    } else if (keyed_outline_indices != nullptr) {
+                        compiled_color_bitmap_indices.push_back(
+                            PROGPU_NATIVE_SCENE_NO_INDEX);
+                        glyph.outline_index = keyed_outline_indices[source_index];
                     } else {
                         compiled_color_bitmap_indices.push_back(
                             PROGPU_NATIVE_SCENE_NO_INDEX);
@@ -3178,6 +3317,9 @@ progpu_native_status render_scene(
                 compiled_draws.push_back({
                     static_cast<std::uint32_t>(glyph_start),
                     static_cast<std::uint32_t>(glyph_count), paint_index});
+            }
+            if (!compiled_outline_entries.empty()) {
+                compiled_outline_entries.resize(compiled_outlines.size(), 0U);
             }
         } catch (const std::bad_alloc&) {
             return engine->fail(
@@ -3203,6 +3345,8 @@ progpu_native_status render_scene(
                 "The semantic glyph packed-page budget did not match compilation.");
         }
         semantic_glyph_page.outlines = std::move(compiled_outlines);
+        semantic_glyph_page.outline_entries =
+            std::move(compiled_outline_entries);
         semantic_glyph_page.segments = std::move(compiled_segments);
         semantic_glyph_page.glyphs = std::move(compiled_glyphs);
         semantic_glyph_page.style_indices =
@@ -3837,6 +3981,8 @@ progpu_native_status render_scene(
 
     const auto discard_encoder = [&]() noexcept {
         // Prepared coverage is not resident if its command encoder is abandoned.
+        // The atlas cache may hold tiles that encoder was to write.
+        engine->glyph_atlas_cache.clear();
         engine->glyph_raster_cache_valid = false;
         engine->glyph_cache_valid = false;
         engine->glyph_gpu_cache_valid = false;
@@ -3901,6 +4047,8 @@ progpu_native_status render_scene(
         engine->semantic_glyph_instance_count = 0U;
     };
 
+    std::uint32_t profile_span_direct_count = 0U;
+    std::uint32_t profile_span_kept_count = 0U;
     std::uint32_t profile_bundle_create_count = 0U;
     std::uint32_t profile_bundle_finish_count = 0U;
     std::uint32_t profile_bundle_release_count = 0U;
@@ -4394,7 +4542,14 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The retained semantic clip-span table could not be allocated.");
         }
+        // A span that uses depth is encoded into a bundle at once, as its
+        // draws are. Every other span records its commands: they are
+        // replayed into the pass, or come from a bundle kept for them.
         WGPURenderBundleEncoder bundle_encoder = nullptr;
+        semantic_span_command_store compiled_commands;
+        bool recording_span = false;
+        std::size_t active_command_begin = 0U;
+        engine->semantic_span_bundles.begin_compile();
         std::uint32_t semantic_effect_uniform_cursor = 0U;
         std::uint32_t active_bundle_draw_count = 0U;
         bool active_bundle_uses_depth = false;
@@ -4415,12 +4570,14 @@ progpu_native_status render_scene(
         semantic_analytic_draw pending_analytic_draw{};
         semantic_path_draw pending_path_draw{};
         semantic_glyph_draw pending_glyph_draw{};
-        const auto release_mask_resources = [](
+        const auto release_mask_resources = [engine](
             semantic_render_bundle_span& span) noexcept {
             if (span.mask_bind_group != nullptr) {
                 wgpuBindGroupRelease(span.mask_bind_group);
                 span.mask_bind_group = nullptr;
             }
+            engine->layer_mask_slots.give(span.mask_slot);
+            span.mask_slot = progpu::native::mask_slots::no_slot;
             if (span.mask_chain_bind_group != nullptr) {
                 wgpuBindGroupRelease(span.mask_chain_bind_group);
                 span.mask_chain_bind_group = nullptr;
@@ -4479,31 +4636,55 @@ progpu_native_status render_scene(
                 ? cpu_clock::now() : cpu_clock::time_point{};
             switch (pending_kind) {
                 case pending_draw_kind::analytic:
-                    status = encode_semantic_analytic_bundle_draw(
-                        *engine,
-                        bundle_encoder,
-                        pending_analytic_draw,
-                        active_target_layer,
-                        active_mask.mask_bind_group,
-                        active_mask.mask_chain_bind_group);
+                    status = recording_span
+                        ? record_semantic_analytic_draw(
+                            *engine,
+                            compiled_commands,
+                            pending_analytic_draw,
+                            active_target_layer,
+                            active_mask.mask_bind_group,
+                            active_mask.mask_chain_bind_group)
+                        : encode_semantic_analytic_bundle_draw(
+                            *engine,
+                            bundle_encoder,
+                            pending_analytic_draw,
+                            active_target_layer,
+                            active_mask.mask_bind_group,
+                            active_mask.mask_chain_bind_group);
                     break;
                 case pending_draw_kind::path:
-                    status = encode_semantic_path_bundle_draw(
-                        *engine,
-                        bundle_encoder,
-                        pending_path_draw,
-                        active_target_layer,
-                        active_mask.mask_bind_group,
-                        active_mask.mask_chain_bind_group);
+                    status = recording_span
+                        ? record_semantic_path_draw(
+                            *engine,
+                            compiled_commands,
+                            pending_path_draw,
+                            active_target_layer,
+                            active_mask.mask_bind_group,
+                            active_mask.mask_chain_bind_group)
+                        : encode_semantic_path_bundle_draw(
+                            *engine,
+                            bundle_encoder,
+                            pending_path_draw,
+                            active_target_layer,
+                            active_mask.mask_bind_group,
+                            active_mask.mask_chain_bind_group);
                     break;
                 case pending_draw_kind::glyph:
-                    status = encode_semantic_glyph_bundle_draw(
-                        *engine,
-                        bundle_encoder,
-                        pending_glyph_draw,
-                        active_target_layer,
-                        active_mask.mask_bind_group,
-                        active_mask.mask_chain_bind_group);
+                    status = recording_span
+                        ? record_semantic_glyph_draw(
+                            *engine,
+                            compiled_commands,
+                            pending_glyph_draw,
+                            active_target_layer,
+                            active_mask.mask_bind_group,
+                            active_mask.mask_chain_bind_group)
+                        : encode_semantic_glyph_bundle_draw(
+                            *engine,
+                            bundle_encoder,
+                            pending_glyph_draw,
+                            active_target_layer,
+                            active_mask.mask_bind_group,
+                            active_mask.mask_chain_bind_group);
                     break;
                 case pending_draw_kind::none:
                     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -4521,43 +4702,108 @@ progpu_native_status render_scene(
             return status;
         };
         const auto finish_active_bundle = [&]() {
-            if (bundle_encoder == nullptr) {
+            if (bundle_encoder == nullptr && !recording_span) {
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             }
             const auto flush_status = flush_pending_draw();
             if (flush_status != PROGPU_NATIVE_STATUS_SUCCESS) {
                 return flush_status;
             }
-            WGPURenderBundleDescriptor finish_descriptor{};
-            finish_descriptor.label = progpu::native::webgpu::string_view(
-                "ProGPU retained semantic clip-span bundle");
-            const auto finish_begin = trace_encode_checkpoints
-                ? cpu_clock::now() : cpu_clock::time_point{};
-            WGPURenderBundle bundle = wgpuRenderBundleEncoderFinish(
-                bundle_encoder,
-                &finish_descriptor);
-            if (trace_encode_checkpoints) {
-                ++profile_bundle_finish_count;
-                profile_bundle_finish_ns += stage_nanoseconds(
-                    finish_begin, cpu_clock::now());
-            }
-            const auto release_begin = trace_encode_checkpoints
-                ? cpu_clock::now() : cpu_clock::time_point{};
-            wgpuRenderBundleEncoderRelease(bundle_encoder);
-            if (trace_encode_checkpoints) {
-                ++profile_bundle_release_count;
-                profile_bundle_release_ns += stage_nanoseconds(
-                    release_begin, cpu_clock::now());
-            }
-            bundle_encoder = nullptr;
-            if (bundle == nullptr) {
-                return engine->fail(
-                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                    "A retained semantic clip-span bundle could not be finished.");
-            }
             semantic_render_bundle_span operation{};
             operation.kind = semantic_replay_kind::bundle;
-            operation.bundle = bundle;
+            if (recording_span) {
+                recording_span = false;
+                const std::size_t command_count =
+                    compiled_commands.size() - active_command_begin;
+                if (compiled_commands.failed() ||
+                    command_count >
+                        std::numeric_limits<std::uint32_t>::max()) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                        "The commands of a semantic clip span could not be retained.");
+                }
+                operation.command_offset = active_command_begin;
+                operation.command_count =
+                    static_cast<std::uint32_t>(command_count);
+                if (active_bundle_draw_count >=
+                    progpu::native::span_commands::kept_bundle_min_draws) {
+                    // Enough draws for a bundle to pay off once the span
+                    // repeats: use the bundle kept for exactly these
+                    // commands, or make it when the compile before this one
+                    // met them too.
+                    const auto* words =
+                        compiled_commands.data() + active_command_begin;
+                    const auto format =
+                        static_cast<std::uint32_t>(engine->target_format);
+                    const auto hash =
+                        progpu::native::span_commands::hash_words(
+                            format, words, command_count);
+                    auto& kept = engine->semantic_span_bundles;
+                    auto bundle = reinterpret_cast<WGPURenderBundle>(
+                        kept.find(hash, format, words, command_count));
+                    if (bundle != nullptr) {
+                        wgpuRenderBundleAddRef(bundle);
+                        ++profile_span_kept_count;
+                    } else if (kept.met_before(hash)) {
+                        const auto finish_begin = trace_encode_checkpoints
+                            ? cpu_clock::now() : cpu_clock::time_point{};
+                        bundle = create_semantic_span_bundle(
+                            *engine, words, command_count);
+                        if (trace_encode_checkpoints) {
+                            ++profile_bundle_create_count;
+                            ++profile_bundle_finish_count;
+                            profile_bundle_finish_ns += stage_nanoseconds(
+                                finish_begin, cpu_clock::now());
+                        }
+                        if (bundle == nullptr) {
+                            return engine->fail(
+                                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                                "A kept semantic clip-span bundle could not be finished.");
+                        }
+                        if (kept.insert(
+                                hash, format, words, command_count,
+                                reinterpret_cast<std::uintptr_t>(bundle))) {
+                            wgpuRenderBundleAddRef(bundle);
+                        }
+                    } else {
+                        kept.note(hash);
+                    }
+                    operation.bundle = bundle;
+                }
+                if (operation.bundle == nullptr) {
+                    ++profile_span_direct_count;
+                }
+            } else {
+                WGPURenderBundleDescriptor finish_descriptor{};
+                finish_descriptor.label =
+                    progpu::native::webgpu::string_view(
+                        "ProGPU retained semantic clip-span bundle");
+                const auto finish_begin = trace_encode_checkpoints
+                    ? cpu_clock::now() : cpu_clock::time_point{};
+                WGPURenderBundle bundle = wgpuRenderBundleEncoderFinish(
+                    bundle_encoder,
+                    &finish_descriptor);
+                if (trace_encode_checkpoints) {
+                    ++profile_bundle_finish_count;
+                    profile_bundle_finish_ns += stage_nanoseconds(
+                        finish_begin, cpu_clock::now());
+                }
+                const auto release_begin = trace_encode_checkpoints
+                    ? cpu_clock::now() : cpu_clock::time_point{};
+                wgpuRenderBundleEncoderRelease(bundle_encoder);
+                if (trace_encode_checkpoints) {
+                    ++profile_bundle_release_count;
+                    profile_bundle_release_ns += stage_nanoseconds(
+                        release_begin, cpu_clock::now());
+                }
+                bundle_encoder = nullptr;
+                if (bundle == nullptr) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                        "A retained semantic clip-span bundle could not be finished.");
+                }
+                operation.bundle = bundle;
+            }
             operation.clip_x = active_scissor.x;
             operation.clip_y = active_scissor.y;
             operation.clip_width = active_scissor.width;
@@ -4572,6 +4818,7 @@ progpu_native_status render_scene(
             operation.mask_texture = active_mask.mask_texture;
             operation.mask_texture_view = active_mask.mask_texture_view;
             operation.mask_bind_group = active_mask.mask_bind_group;
+            operation.mask_slot = active_mask.mask_slot;
             operation.mask_chain_bind_group =
                 active_mask.mask_chain_bind_group;
             operation.mask_uniform_upload_bytes =
@@ -4581,6 +4828,7 @@ progpu_native_status render_scene(
             active_mask.mask_texture = nullptr;
             active_mask.mask_texture_view = nullptr;
             active_mask.mask_bind_group = nullptr;
+            active_mask.mask_slot = progpu::native::mask_slots::no_slot;
             active_mask.mask_chain_bind_group = nullptr;
             active_mask.mask_uniform_upload_bytes = 0U;
             compiled_spans.push_back(operation);
@@ -4596,31 +4844,34 @@ progpu_native_status render_scene(
             semantic_scissor target_extent,
             const progpu_native_scene_presentation& target_presentation,
             bool uses_depth) {
-            WGPURenderBundleEncoderDescriptor bundle_descriptor{};
-            bundle_descriptor.label = progpu::native::webgpu::string_view(
-                uses_depth
-                    ? "ProGPU retained semantic 3D bundle encoder"
-                    : "ProGPU retained semantic 2D bundle encoder");
-            bundle_descriptor.colorFormatCount = 1U;
-            bundle_descriptor.colorFormats = &engine->target_format;
-            bundle_descriptor.depthStencilFormat = uses_depth
-                ? WGPUTextureFormat_Depth24Plus
-                : WGPUTextureFormat_Undefined;
-            bundle_descriptor.sampleCount = 1U;
-            const auto create_begin = trace_encode_checkpoints
-                ? cpu_clock::now() : cpu_clock::time_point{};
-            bundle_encoder = wgpuDeviceCreateRenderBundleEncoder(
-                engine->device,
-                &bundle_descriptor);
-            if (trace_encode_checkpoints) {
-                ++profile_bundle_create_count;
-                profile_bundle_create_ns += stage_nanoseconds(
-                    create_begin, cpu_clock::now());
-            }
-            if (bundle_encoder == nullptr) {
-                return engine->fail(
-                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                    "A retained semantic clip-span encoder could not be created.");
+            if (uses_depth) {
+                WGPURenderBundleEncoderDescriptor bundle_descriptor{};
+                bundle_descriptor.label =
+                    progpu::native::webgpu::string_view(
+                        "ProGPU retained semantic 3D bundle encoder");
+                bundle_descriptor.colorFormatCount = 1U;
+                bundle_descriptor.colorFormats = &engine->target_format;
+                bundle_descriptor.depthStencilFormat =
+                    WGPUTextureFormat_Depth24Plus;
+                bundle_descriptor.sampleCount = 1U;
+                const auto create_begin = trace_encode_checkpoints
+                    ? cpu_clock::now() : cpu_clock::time_point{};
+                bundle_encoder = wgpuDeviceCreateRenderBundleEncoder(
+                    engine->device,
+                    &bundle_descriptor);
+                if (trace_encode_checkpoints) {
+                    ++profile_bundle_create_count;
+                    profile_bundle_create_ns += stage_nanoseconds(
+                        create_begin, cpu_clock::now());
+                }
+                if (bundle_encoder == nullptr) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                        "A retained semantic clip-span encoder could not be created.");
+                }
+            } else {
+                recording_span = true;
+                active_command_begin = compiled_commands.size();
             }
             active_scissor = scissor;
             active_target_layer = target_layer;
@@ -5514,7 +5765,8 @@ progpu_native_status render_scene(
                 try {
                     auto packet = std::make_shared<semantic_rgb_glyph_packet>();
                     packet->policy = {draw.gamma, draw.enhanced_contrast, draw.cleartype_level,
-                        draw.pixel_geometry, rgb_glyph_filter_model::full_pixel_box_8x8};
+                        draw.pixel_geometry, static_cast<rgb_glyph_filter_model>(draw.filter_model),
+                        draw.coverage_transfer};
                     const auto resource = read_resource(command.resource_index);
                     packet->segments.resize(resource.auxiliary_size / sizeof(progpu_native_path_segment));
                     std::memcpy(packet->segments.data(), bytes + resource.auxiliary_offset, resource.auxiliary_size);
@@ -5811,7 +6063,15 @@ progpu_native_status render_scene(
                         if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
                             const auto draw_begin = trace_encode_checkpoints
                                 ? cpu_clock::now() : cpu_clock::time_point{};
-                            status = encode_semantic_image_bundle_draw(
+                            status = recording_span
+                                ? record_semantic_image_draw(
+                                    *engine,
+                                    compiled_commands,
+                                    semantic_image_page.draws[draw_index],
+                                    current_target_layer,
+                                    active_mask.mask_bind_group,
+                                    active_mask.mask_chain_bind_group)
+                                : encode_semantic_image_bundle_draw(
                                     *engine,
                                     bundle_encoder,
                                     semantic_image_page.draws[draw_index],
@@ -5922,7 +6182,7 @@ progpu_native_status render_scene(
             const std::uint64_t layer_vertex_bytes =
                 semantic_layer_vertices.size() *
                 sizeof(progpu::native::vector_vertex);
-            const std::uint64_t layer_vertex_hash = append_fnv1a64(
+            const std::uint64_t layer_vertex_hash = append_content_hash64(
                 14695981039346656037ULL,
                 semantic_layer_vertices.data(),
                 static_cast<std::size_t>(layer_vertex_bytes));
@@ -5956,7 +6216,15 @@ progpu_native_status render_scene(
             semantic_layer_uniform_upload_bytes +=
                 semantic_effect_uniform_data.size();
         }
+        if (compiled_commands.failed()) {
+            return fail_bundle(engine->fail(
+                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                "The commands of the semantic clip spans could not be retained."));
+        }
         engine->semantic_render_bundle_spans = std::move(compiled_spans);
+        engine->semantic_span_commands = std::move(compiled_commands);
+        engine->semantic_span_bundles.end_compile();
+        engine->semantic_span_promotion_pending = true;
         engine->semantic_effect_dispatches =
             std::move(compiled_effect_dispatches);
         engine->semantic_render_bundle_valid = true;
@@ -5973,6 +6241,47 @@ progpu_native_status render_scene(
         draw_calls = engine->semantic_render_bundle_draw_call_count;
         family_switches =
             engine->semantic_render_bundle_family_switch_count;
+        if (engine->semantic_span_promotion_pending) {
+            // The compiled scene is drawn again as it is. Its command lists
+            // repeat from here on, so every list with enough draws becomes
+            // a bundle now. A list that cannot is still replayed directly.
+            engine->semantic_span_promotion_pending = false;
+            auto& kept = engine->semantic_span_bundles;
+            const auto format =
+                static_cast<std::uint32_t>(engine->target_format);
+            for (auto& span : engine->semantic_render_bundle_spans) {
+                if (span.kind != semantic_replay_kind::bundle ||
+                    span.bundle != nullptr ||
+                    span.draw_call_count <
+                        progpu::native::span_commands::
+                            kept_bundle_min_draws) {
+                    continue;
+                }
+                const auto* words = engine->semantic_span_commands.data() +
+                    span.command_offset;
+                const auto hash =
+                    progpu::native::span_commands::hash_words(
+                        format, words, span.command_count);
+                auto bundle = reinterpret_cast<WGPURenderBundle>(
+                    kept.find(hash, format, words, span.command_count));
+                if (bundle != nullptr) {
+                    wgpuRenderBundleAddRef(bundle);
+                    ++profile_span_kept_count;
+                } else {
+                    bundle = create_semantic_span_bundle(
+                        *engine, words, span.command_count);
+                    ++profile_bundle_create_count;
+                    ++profile_bundle_finish_count;
+                    if (bundle != nullptr &&
+                        kept.insert(
+                            hash, format, words, span.command_count,
+                            reinterpret_cast<std::uintptr_t>(bundle))) {
+                        wgpuRenderBundleAddRef(bundle);
+                    }
+                }
+                span.bundle = bundle;
+            }
+        }
     }
     uniform_upload_bytes += semantic_layer_uniform_upload_bytes;
     if (engine->semantic_destination_sampling_active !=
@@ -6001,6 +6310,7 @@ progpu_native_status render_scene(
         std::fprintf(stderr,
             "ProGPU native semantic bundle operations: scene=%llu, "
             "generation=%llu, commands=%u, spans=%zu, "
+            "direct=%u, kept=%u, keptBundles=%zu, "
             "create=%u/%.3fms, draw=%u/%.3fms, finish=%u/%.3fms, "
             "release=%u/%.3fms, mask=%u/%.3fms, "
             "advancedBlend=%u/%.3fms, otherMs=%.3f\n",
@@ -6008,6 +6318,8 @@ progpu_native_status render_scene(
             static_cast<unsigned long long>(frame->generation),
             header.command_count,
             engine->semantic_render_bundle_spans.size(),
+            profile_span_direct_count, profile_span_kept_count,
+            engine->semantic_span_bundles.size(),
             profile_bundle_create_count, to_ms(profile_bundle_create_ns),
             profile_bundle_draw_count, to_ms(profile_bundle_draw_ns),
             profile_bundle_finish_count, to_ms(profile_bundle_finish_ns),
@@ -6041,6 +6353,8 @@ progpu_native_status render_scene(
         bool color_initialized = semantic_preserve_target_active;
         bool depth_initialized = false;
         bool active_pass_uses_depth = false;
+        // What the open pass was last given by the spans replayed into it.
+        progpu::native::span_commands::replay_state direct_state{};
         const auto finish_pass = [&]() noexcept {
             if (pass != nullptr) {
                 wgpuRenderPassEncoderEnd(pass);
@@ -6095,6 +6409,7 @@ progpu_native_status render_scene(
                 color_initialized = true;
                 depth_initialized = depth_initialized || uses_depth;
                 active_pass_uses_depth = uses_depth;
+                direct_state.reset();
             }
             return pass != nullptr;
         };
@@ -6123,8 +6438,24 @@ progpu_native_status render_scene(
                 span.clip_y,
                 span.clip_width,
                 span.clip_height);
-            wgpuRenderPassEncoderExecuteBundles(
-                pass, 1U, &span.bundle);
+            if (span.bundle != nullptr) {
+                wgpuRenderPassEncoderExecuteBundles(
+                    pass, 1U, &span.bundle);
+                // Executing a bundle leaves the pass without a pipeline,
+                // bind groups or buffers.
+                direct_state.reset();
+            } else if (!replay_semantic_span_commands(
+                    pass,
+                    engine->semantic_span_commands.data() +
+                        span.command_offset,
+                    span.command_count,
+                    direct_state)) {
+                finish_pass();
+                discard_encoder();
+                return engine->fail(
+                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "The commands of a semantic clip span could not be replayed.");
+            }
             executed_draw_calls += span.draw_call_count;
         }
         finish_pass();
@@ -6276,8 +6607,12 @@ progpu_native_status render_scene(
             return fail_replay(
                 "The semantic isolated-layer root pass could not be created.");
         }
+        progpu::native::span_commands::replay_state direct_state{};
+        bool last_was_direct = false;
         for (const auto& operation :
              engine->semantic_render_bundle_spans) {
+            const bool previous_was_direct = last_was_direct;
+            last_was_direct = false;
             if (skipped_cached_depth != 0U) {
                 if (operation.kind == semantic_replay_kind::push_layer) {
                     ++skipped_cached_depth;
@@ -6530,6 +6865,7 @@ progpu_native_status render_scene(
                     return fail_replay("The RGB glyph source-order continuation pass could not be created.");
                 continue;
             }
+            bool direct_state_continues = previous_was_direct;
             if (operation.target_layer != active_target_layer ||
                 operation.uses_depth != active_pass_uses_depth) {
                 finish_pass();
@@ -6540,6 +6876,7 @@ progpu_native_status render_scene(
                     return fail_replay(
                         "A semantic isolated-layer continuation pass could not be created.");
                 }
+                direct_state_continues = false;
             }
             wgpuRenderPassEncoderSetScissorRect(
                 pass,
@@ -6547,10 +6884,28 @@ progpu_native_status render_scene(
                 operation.clip_y,
                 operation.clip_width,
                 operation.clip_height);
-            wgpuRenderPassEncoderExecuteBundles(
-                pass,
-                1U,
-                &operation.bundle);
+            if (operation.bundle != nullptr) {
+                wgpuRenderPassEncoderExecuteBundles(
+                    pass,
+                    1U,
+                    &operation.bundle);
+            } else {
+                // The state of the pass is known only while nothing but
+                // directly replayed spans drew into it.
+                if (!direct_state_continues) {
+                    direct_state.reset();
+                }
+                if (!replay_semantic_span_commands(
+                        pass,
+                        engine->semantic_span_commands.data() +
+                            operation.command_offset,
+                        operation.command_count,
+                        direct_state)) {
+                    return fail_replay(
+                        "The commands of a semantic clip span could not be replayed.");
+                }
+                last_was_direct = true;
+            }
             executed_draw_calls += operation.draw_call_count;
         }
         finish_pass();

@@ -215,10 +215,16 @@ bool is_valid_semantic_glyph_outline(
     const progpu_native_scene_glyph_outline& outline,
     std::uint64_t segment_count,
     std::uint64_t* coverage_bytes) noexcept {
-    if (outline.segment_count == 0U ||
-        outline.segment_offset > segment_count ||
-        outline.segment_count > segment_count - outline.segment_offset ||
-        !std::isfinite(outline.min_x) || !std::isfinite(outline.min_y) ||
+    return outline.segment_count != 0U &&
+        outline.segment_offset <= segment_count &&
+        outline.segment_count <= segment_count - outline.segment_offset &&
+        is_valid_semantic_glyph_raster(outline, coverage_bytes);
+}
+
+bool is_valid_semantic_glyph_raster(
+    const progpu_native_scene_glyph_outline& outline,
+    std::uint64_t* coverage_bytes) noexcept {
+    if (!std::isfinite(outline.min_x) || !std::isfinite(outline.min_y) ||
         !std::isfinite(outline.max_x) || !std::isfinite(outline.max_y) ||
         outline.max_x <= outline.min_x || outline.max_y <= outline.min_y ||
         !std::isfinite(outline.raster_scale) ||
@@ -292,7 +298,7 @@ bool is_valid_semantic_text_style(
     const progpu_native_scene_text_style& style) noexcept {
     return is_finite(style.color) &&
         style.text_rendering_mode <= PROGPU_NATIVE_SCENE_TEXT_CLEARTYPE &&
-        style.coverage_transfer <= 13U &&
+        style.coverage_transfer <= 78U &&
         (style.coverage_transfer == 0U || style.text_rendering_mode == PROGPU_NATIVE_SCENE_TEXT_GRAYSCALE) &&
         style.reserved1 == 0U &&
         style.reserved2 == 0U;

@@ -2,6 +2,7 @@
 #include "progpu_native_buffer_capacity.hpp"
 #include "progpu_native_compute_trace.hpp"
 #include "progpu_native_glyph_raster_identity.hpp"
+#include "progpu_native_glyph_outline_registry.hpp"
 #include "progpu_native_effect_plan.hpp"
 #include "progpu_native_geometry_analytic.hpp"
 #include "progpu_native_geometry_dash.hpp"
@@ -19,9 +20,12 @@
 #include "progpu_native_semantic_color_glyph.hpp"
 #include "progpu_native_semantic_effect_cache.hpp"
 #include "progpu_native_semantic_glyph_identity.hpp"
+#include "progpu_native_semantic_glyph_keys.hpp"
 #include "progpu_native_semantic_image_tests.hpp"
+#include "progpu_native_mask_uniform_slots.hpp"
 #include "progpu_native_semantic_layer_mask_tests.hpp"
 #include "progpu_native_semantic_draw_merge.hpp"
+#include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_scene.hpp"
 #include "progpu_native_scene_builder_tests.hpp"
 #include "progpu_native_semantic_state.hpp"
@@ -53,6 +57,7 @@ static_assert(progpu::native::glyph_path_transfer(0xD08U) == -13.0F);
 #include <thread>
 #include <cstdio>
 #include <source_location>
+#include <string>
 #include <unordered_map>
 
 namespace {
@@ -246,6 +251,807 @@ void glyph_raster_identity_uses_exact_selected_bytes_not_arena_offsets() {
     require(table.emplace(changed, 7U).second);
     require(!table.emplace(copy, 9U).second);
     require(table.at(original) == 3U && table.at(changed) == 7U);
+}
+
+void glyph_atlas_cache_keeps_tiles_across_rebuilds_and_restarts_when_full() {
+    using namespace progpu::native;
+    const std::uint32_t maximum = 64U;
+    std::array<progpu_native_path_segment, 3U> segments{};
+    segments[1].p1.x = 1.0F;
+    segments[2].p1.x = 2.0F;
+    const auto outline_of = [](std::size_t segment) {
+        return progpu_native_glyph_outline{
+            segment, 1U, 0.0F, 0.0F, 10.0F, 12.0F, 1.0F, 0.0F};
+    };
+    const auto identity_of = [&](std::size_t segment) {
+        return make_hashed_glyph_raster_identity(make_glyph_raster_identity(
+            outline_of(segment), std::span(segments).subspan(segment, 1U)));
+    };
+
+    // The first rebuild places two tiles; the row wraps before the atlas grows.
+    glyph_atlas_cache cache;
+    require(cache.empty() && cache.cursor().x == 2U && cache.cursor().y == 2U);
+    auto cursor = cache.cursor();
+    std::uint32_t required = 32U;
+    std::uint32_t x = 0U;
+    std::uint32_t y = 0U;
+    const auto first = identity_of(0U);
+    const auto second = identity_of(1U);
+    require(place_glyph_atlas_tile(cursor, 20U, 20U, maximum, required, x, y));
+    require(x == 2U && y == 2U && required == 32U);
+    cache.insert(first.hash, first.identity, {x, y, 20U, 20U, -4.0F, -16.0F});
+    require(place_glyph_atlas_tile(cursor, 20U, 20U, maximum, required, x, y));
+    require(x == 2U && y == 24U && required == 64U);
+    cache.insert(second.hash, second.identity, {x, y, 20U, 20U, -4.0F, -16.0F});
+    cache.set_cursor(cursor);
+    require(cache.size() == 2U);
+
+    // A later rebuild finds both by their bytes (not by their arena offsets)
+    // and places only the new outline, after the tiles the atlas keeps.
+    auto moved_segments = segments;
+    auto moved = outline_of(0U);
+    moved.segment_offset = 77U;
+    const auto first_again = make_hashed_glyph_raster_identity(
+        make_glyph_raster_identity(moved, std::span(moved_segments).subspan(0U, 1U)));
+    const auto* kept = cache.find(first_again.hash, first_again.identity);
+    require(kept != nullptr && kept->atlas_x == 2U && kept->atlas_y == 2U &&
+        kept->x_start == -4.0F && kept->y_start == -16.0F);
+    kept = cache.find(second.hash, second.identity);
+    require(kept != nullptr && kept->atlas_x == 2U && kept->atlas_y == 24U);
+    const auto third = identity_of(2U);
+    require(cache.find(third.hash, third.identity) == nullptr);
+    // An equal hash is not an equal identity.
+    require(cache.find(first.hash, third.identity) == nullptr);
+    auto other_phase = outline_of(0U);
+    other_phase.subpixel_x = 0.25F;
+    const auto phased = make_hashed_glyph_raster_identity(
+        make_glyph_raster_identity(other_phase, std::span(segments).subspan(0U, 1U)));
+    require(cache.find(phased.hash, phased.identity) == nullptr);
+    cursor = cache.cursor();
+    required = 64U;
+    require(place_glyph_atlas_tile(cursor, 20U, 20U, maximum, required, x, y));
+    require(x == 24U && y == 24U && required == 64U);
+    cache.insert(third.hash, third.identity, {x, y, 20U, 20U, -4.0F, -16.0F});
+    cache.set_cursor(cursor);
+    require(cache.find(first.hash, first.identity)->atlas_y == 2U);
+    require(cache.find(second.hash, second.identity)->atlas_y == 24U);
+    require(cache.size() == 3U);
+
+    // The atlas at its largest size has no third row: the caller starts over.
+    cursor = cache.cursor();
+    require(!place_glyph_atlas_tile(cursor, 20U, 20U, maximum, required, x, y));
+    cache.clear();
+    require(cache.empty() && cache.find(first.hash, first.identity) == nullptr);
+    cursor = cache.cursor();
+    required = 64U;
+    require(place_glyph_atlas_tile(cursor, 20U, 20U, maximum, required, x, y));
+    require(x == 2U && y == 2U);
+    // A tile larger than the largest atlas never fits.
+    cursor = {};
+    required = 32U;
+    require(!place_glyph_atlas_tile(cursor, 20U, 61U, maximum, required, x, y));
+}
+
+void glyph_outline_registry_keeps_one_content_per_key() {
+    using namespace progpu::native;
+    const auto line = [](float x0, float y0, float x1, float y1) {
+        return progpu_native_path_segment{
+            {x0, y0}, {x1, y1}, {}, {},
+            PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U};
+    };
+    const std::array segments{
+        line(0.0F, 0.0F, 8.0F, 0.0F),
+        line(8.0F, 0.0F, 8.0F, 10.0F),
+        line(8.0F, 10.0F, 0.0F, 0.0F),
+        line(0.0F, 0.0F, 6.0F, 0.0F),
+        line(6.0F, 0.0F, 0.0F, 9.0F),
+        line(0.0F, 9.0F, 0.0F, 0.0F)};
+    const auto outline_of = [](std::uint64_t face, std::uint32_t glyph,
+            std::uint32_t variant, std::uint64_t offset, float width, float height) {
+        return progpu_native_registered_glyph_outline{
+            {face, glyph, variant}, offset, 3U, 0.0F, 0.0F, width, height};
+    };
+    using result = glyph_outline_registry::result;
+
+    glyph_outline_registry registry;
+    require(registry.size() == 0U);
+    require(registry.find({7U, 1U, 0U}) == 0U && registry.get(0U) == nullptr &&
+        registry.get(1U) == nullptr);
+    const std::array first{
+        outline_of(7U, 1U, 0U, 0U, 8.0F, 10.0F),
+        outline_of(7U, 2U, 0U, 3U, 6.0F, 9.0F)};
+    require(registry.add(first, segments) == result::registered);
+    require(registry.size() == 2U);
+    const auto one = registry.find({7U, 1U, 0U});
+    const auto two = registry.find({7U, 2U, 0U});
+    require(one == 1U && two == 2U);
+    const auto* entry = registry.get(two);
+    require(entry != nullptr && entry->max_x == 6.0F && entry->max_y == 9.0F &&
+        entry->segments.size() == 3U &&
+        std::memcmp(entry->segments.data(), segments.data() + 3U,
+            3U * sizeof(progpu_native_path_segment)) == 0);
+    // The variant and the face are part of the key.
+    require(registry.find({7U, 1U, 1U}) == 0U && registry.find({8U, 1U, 0U}) == 0U);
+
+    // The same content under the same key is not registered a second time,
+    // also when its segments sit at another place of another arena.
+    const std::array moved_segments{
+        segments[3], segments[4], segments[5], segments[0], segments[1], segments[2]};
+    const std::array again{
+        outline_of(7U, 2U, 0U, 0U, 6.0F, 9.0F),
+        outline_of(7U, 1U, 0U, 3U, 8.0F, 10.0F)};
+    require(registry.add(again, moved_segments) == result::registered);
+    require(registry.size() == 2U && registry.find({7U, 1U, 0U}) == one &&
+        registry.get(two) == entry);
+
+    // Other content under a held key is refused, and nothing of that call is
+    // registered: neither other segments, nor other bounds, nor a key that is
+    // twice in one call with two contents.
+    const std::array other_segments{
+        outline_of(9U, 5U, 0U, 0U, 8.0F, 10.0F),
+        outline_of(7U, 1U, 0U, 3U, 8.0F, 10.0F)};
+    require(registry.add(other_segments, segments) == result::other_content);
+    const std::array other_bounds{outline_of(7U, 1U, 0U, 0U, 8.0F, 11.0F)};
+    require(registry.add(other_bounds, segments) == result::other_content);
+    const std::array twice{
+        outline_of(9U, 5U, 0U, 0U, 8.0F, 10.0F),
+        outline_of(9U, 5U, 0U, 3U, 8.0F, 10.0F)};
+    require(registry.add(twice, segments) == result::other_content);
+    require(registry.size() == 2U && registry.find({9U, 5U, 0U}) == 0U);
+    // The same key twice in one call with one content is one outline.
+    const std::array twice_equal{
+        outline_of(9U, 5U, 0U, 0U, 8.0F, 10.0F),
+        outline_of(9U, 5U, 0U, 0U, 8.0F, 10.0F)};
+    require(registry.add(twice_equal, segments) == result::registered);
+    require(registry.size() == 3U && registry.find({9U, 5U, 0U}) == 3U);
+
+    // An invalid outline refuses the whole call.
+    for (unsigned variant = 0U; variant < 9U; ++variant) {
+        std::array candidates{
+            outline_of(11U, 1U, 0U, 0U, 8.0F, 10.0F),
+            outline_of(11U, 2U, 0U, 3U, 6.0F, 9.0F)};
+        auto candidate_segments = segments;
+        auto& bad = candidates[1];
+        switch (variant) {
+            case 0U: bad.segment_count = 0U; break;
+            case 1U: bad.segment_offset = 4U; break;
+            case 2U: bad.segment_offset = 7U; break;
+            case 3U: bad.max_x = bad.min_x; break;
+            case 4U: bad.max_y = std::numeric_limits<float>::infinity(); break;
+            case 5U: bad.min_x = std::numeric_limits<float>::quiet_NaN(); break;
+            case 6U: candidate_segments[4].pad0 = 1U; break;
+            case 7U: candidate_segments[4].kind = 77U; break;
+            case 8U:
+                candidate_segments[5].p1.x = std::numeric_limits<float>::quiet_NaN();
+                break;
+        }
+        require(registry.add(candidates, candidate_segments) == result::invalid_outline);
+        require(registry.size() == 3U && registry.find({11U, 1U, 0U}) == 0U);
+    }
+
+    // A released face is gone, its serials resolve to nothing and are not
+    // given again, and its number is refused afterwards.
+    registry.release_face(7U);
+    require(registry.size() == 1U);
+    require(registry.find({7U, 1U, 0U}) == 0U && registry.find({7U, 2U, 0U}) == 0U);
+    require(registry.get(one) == nullptr && registry.get(two) == nullptr);
+    require(registry.get(3U) != nullptr && registry.find({9U, 5U, 0U}) == 3U);
+    require(registry.add(first, segments) == result::released_face);
+    const std::array later{outline_of(12U, 1U, 0U, 0U, 8.0F, 10.0F)};
+    require(registry.add(later, segments) == result::registered);
+    require(registry.find({12U, 1U, 0U}) == 4U);
+    // Releasing an unknown face only retires its number.
+    registry.release_face(13U);
+    const std::array retired{outline_of(13U, 1U, 0U, 0U, 8.0F, 10.0F)};
+    require(registry.add(retired, segments) == result::released_face);
+    require(registry.size() == 2U);
+    // An empty call registers nothing and succeeds.
+    require(registry.add({}, {}) == result::registered && registry.size() == 2U);
+}
+
+void glyph_atlas_cache_finds_registered_outlines_by_key() {
+    using namespace progpu::native;
+    glyph_atlas_cache cache;
+    const glyph_atlas_key key{
+        5U, std::bit_cast<std::uint32_t>(1.5F), std::bit_cast<std::uint32_t>(0.25F)};
+    require(cache.find(key) == nullptr);
+    cache.insert(key, {2U, 2U, 20U, 24U, -3.0F, -17.0F});
+    require(!cache.empty() && cache.size() == 1U);
+    const auto* tile = cache.find(key);
+    require(tile != nullptr && tile->atlas_x == 2U && tile->height == 24U &&
+        tile->x_start == -3.0F && tile->y_start == -17.0F);
+    // The serial, the raster scale and the subpixel phase each select a tile.
+    auto other = key;
+    other.serial = 6U;
+    require(cache.find(other) == nullptr);
+    other = key;
+    other.raster_scale_bits = std::bit_cast<std::uint32_t>(1.25F);
+    require(cache.find(other) == nullptr);
+    other = key;
+    other.subpixel_bits = std::bit_cast<std::uint32_t>(0.5F);
+    require(cache.find(other) == nullptr);
+    cache.insert(other, {24U, 2U, 20U, 24U, -3.0F, -17.0F});
+    require(cache.size() == 2U && cache.find(other)->atlas_x == 24U &&
+        cache.find(key)->atlas_x == 2U);
+    // Keyed tiles and tiles found by their bytes live in one atlas: a restart
+    // forgets both.
+    std::array<progpu_native_path_segment, 1U> segments{};
+    const progpu_native_glyph_outline outline{0U, 1U, 0.0F, 0.0F, 10.0F, 12.0F, 1.0F, 0.0F};
+    const auto inline_identity = make_hashed_glyph_raster_identity(
+        make_glyph_raster_identity(outline, segments));
+    cache.insert(inline_identity.hash, inline_identity.identity,
+        {2U, 30U, 20U, 20U, -4.0F, -16.0F});
+    require(cache.size() == 3U);
+    cache.clear();
+    require(cache.empty() && cache.find(key) == nullptr && cache.find(other) == nullptr &&
+        cache.find(inline_identity.hash, inline_identity.identity) == nullptr);
+}
+
+void glyph_keys_are_validated_exactly() {
+    using namespace progpu::native;
+    const progpu_native_scene_glyph_key valid{{3U, 9U, 1U}, 1.25F, 0.5F};
+    require(semantic::is_valid_glyph_key(valid));
+    for (const float phase : {0.0F, 0.25F, 0.5F, 0.75F}) {
+        auto key = valid;
+        key.subpixel_x = phase;
+        require(semantic::is_valid_glyph_key(key));
+    }
+    for (const float phase : {-0.0F, -0.25F, 0.1F, 1.0F,
+            std::numeric_limits<float>::quiet_NaN()}) {
+        auto key = valid;
+        key.subpixel_x = phase;
+        require(!semantic::is_valid_glyph_key(key));
+    }
+    for (const float scale : {0.0F, -1.0F,
+            std::numeric_limits<float>::infinity(),
+            std::numeric_limits<float>::quiet_NaN()}) {
+        auto key = valid;
+        key.raster_scale = scale;
+        require(!semantic::is_valid_glyph_key(key));
+    }
+}
+
+// The references a test holds, by handle, and the calls a replay made.
+struct span_test_ops {
+    static inline std::unordered_map<std::uintptr_t, int> references;
+    static inline std::unordered_map<std::uintptr_t, int> bundle_releases;
+
+    static void retain(
+        progpu::native::span_commands::handle_kind,
+        std::uintptr_t handle) noexcept {
+        ++references[handle];
+    }
+    static void release(
+        progpu::native::span_commands::handle_kind,
+        std::uintptr_t handle) noexcept {
+        --references[handle];
+    }
+    static void release_bundle(std::uintptr_t bundle) noexcept {
+        ++bundle_releases[bundle];
+    }
+    static int held(std::uintptr_t handle) {
+        const auto found = references.find(handle);
+        return found == references.end() ? 0 : found->second;
+    }
+    static int released(std::uintptr_t bundle) {
+        const auto found = bundle_releases.find(bundle);
+        return found == bundle_releases.end() ? 0 : found->second;
+    }
+    static void reset() {
+        references.clear();
+        bundle_releases.clear();
+    }
+};
+
+struct span_test_sink {
+    using encoder_type = std::string*;
+
+    static void set_pipeline(std::string* out, std::uintptr_t handle) {
+        *out += "P" + std::to_string(handle) + " ";
+    }
+    static void set_bind_group(
+        std::string* out, std::uint32_t slot, std::uintptr_t handle) {
+        *out += "G" + std::to_string(slot) + ":" + std::to_string(handle) + " ";
+    }
+    static void set_vertex_buffer(
+        std::string* out, std::uintptr_t handle, std::uint64_t size) {
+        *out += "V" + std::to_string(handle) + "/" + std::to_string(size) + " ";
+    }
+    static void set_index_buffer(
+        std::string* out, std::uintptr_t handle, std::uint64_t size) {
+        *out += "I" + std::to_string(handle) + "/" + std::to_string(size) + " ";
+    }
+    static void draw(
+        std::string* out,
+        std::uint32_t vertex_count,
+        std::uint32_t instance_count,
+        std::uint32_t first_vertex,
+        std::uint32_t first_instance) {
+        *out += "D" + std::to_string(vertex_count) + "," +
+            std::to_string(instance_count) + "," +
+            std::to_string(first_vertex) + "," +
+            std::to_string(first_instance) + " ";
+    }
+    static void draw_indexed(
+        std::string* out,
+        std::uint32_t index_count,
+        std::uint32_t first_index,
+        std::int32_t base_vertex) {
+        *out += "X" + std::to_string(index_count) + "," +
+            std::to_string(first_index) + "," +
+            std::to_string(base_vertex) + " ";
+    }
+};
+
+void span_command_lists_hold_one_reference_and_replay_exactly() {
+    using namespace progpu::native::span_commands;
+    using store_type = command_store<span_test_ops>;
+    span_test_ops::reset();
+    {
+        store_type store;
+        // Span one: two draws that share everything but the group of slot 1.
+        store.set_pipeline(10U);
+        store.set_bind_group(0U, 20U);
+        store.set_bind_group(1U, 21U);
+        store.set_vertex_buffer(30U, 4096U);
+        store.set_index_buffer(31U, 512U);
+        store.draw_indexed(6U, 0U, 0);
+        store.set_pipeline(10U);
+        store.set_bind_group(0U, 20U);
+        store.set_bind_group(1U, 22U);
+        store.set_vertex_buffer(30U, 4096U);
+        store.set_index_buffer(31U, 512U);
+        store.draw_indexed(6U, 6U, -4);
+        const std::size_t first_count = store.size();
+        // Span two: the same pipeline and groups, an instanced draw whose
+        // counts use every bit.
+        store.set_pipeline(10U);
+        store.set_bind_group(0U, 20U);
+        store.set_vertex_buffer(30U, 8192U);
+        store.draw(4U, 0xFFFFFFFFU, 0x80000000U, 7U);
+        require(!store.failed());
+        // One reference for every handle, however often it is named.
+        require(store.held_count() == 6U);
+        for (std::uintptr_t handle : {10U, 20U, 21U, 22U, 30U, 31U}) {
+            require(span_test_ops::held(handle) == 1);
+        }
+
+        // A replay into a pass with nothing set gives every command once and
+        // leaves out what is set already.
+        std::string out;
+        replay_state state{};
+        require(replay<span_test_sink>(
+            &out, store.data(), first_count, state));
+        require(out ==
+            "P10 G0:20 G1:21 V30/4096 I31/512 X6,0,0 "
+            "G1:22 X6,6,-4 ");
+        // The next span goes on from the state of the pass. The buffer is the
+        // same one with another size, so it is set again.
+        out.clear();
+        require(replay<span_test_sink>(
+            &out,
+            store.data() + first_count,
+            store.size() - first_count,
+            state));
+        require(out == "V30/8192 D4,4294967295,2147483648,7 ");
+        // After something else drew into the pass nothing is taken as set.
+        out.clear();
+        state.reset();
+        require(replay<span_test_sink>(
+            &out,
+            store.data() + first_count,
+            store.size() - first_count,
+            state));
+        require(out == "P10 G0:20 V30/8192 D4,4294967295,2147483648,7 ");
+
+        // The handles of a list, each once and with its kind.
+        std::vector<held_handle> handles;
+        require(collect_handles(store.data(), first_count, handles));
+        require(handles.size() == 6U);
+        require(handles[0].kind == handle_kind::pipeline &&
+            handles[0].handle == 10U);
+        require(handles[2].kind == handle_kind::bind_group &&
+            handles[2].handle == 21U);
+        require(handles[3].kind == handle_kind::buffer &&
+            handles[3].handle == 30U);
+
+        // A list that was cut short, an unknown command and a slot out of
+        // range are refused and nothing is called for them.
+        out.clear();
+        state.reset();
+        require(!replay<span_test_sink>(
+            &out, store.data(), first_count - 1U, state));
+        const std::array<std::uint64_t, 2U> unknown{9U, 1U};
+        require(!replay<span_test_sink>(
+            &out, unknown.data(), unknown.size(), state));
+        const std::array<std::uint64_t, 2U> bad_slot{
+            op_set_bind_group | (4ULL << 8U), 1U};
+        out.clear();
+        require(!replay<span_test_sink>(
+            &out, bad_slot.data(), bad_slot.size(), state));
+        require(out.empty());
+
+        // The words are the identity of a list: one changed handle or count
+        // is another hash, and the seed keeps target formats apart.
+        const auto hash = hash_words(1U, store.data(), first_count);
+        require(hash == hash_words(1U, store.data(), first_count));
+        require(hash != hash_words(2U, store.data(), first_count));
+        require(first_count > 0U);
+        std::vector<std::uint64_t> changed(
+            store.data(), store.data() + first_count);
+        changed[first_count - 1U] ^= 1U;
+        require(hash != hash_words(1U, changed.data(), changed.size()));
+
+        // A moved store takes the references with it.
+        store_type moved = std::move(store);
+        require(store.size() == 0U && store.held_count() == 0U);
+        require(moved.held_count() == 6U);
+        require(span_test_ops::held(30U) == 1);
+        store_type assigned;
+        assigned.set_pipeline(40U);
+        require(span_test_ops::held(40U) == 1);
+        assigned = std::move(moved);
+        require(span_test_ops::held(40U) == 0);
+        require(assigned.held_count() == 6U);
+        require(span_test_ops::held(22U) == 1);
+        assigned.clear();
+        require(assigned.size() == 0U);
+        for (std::uintptr_t handle : {10U, 20U, 21U, 22U, 30U, 31U}) {
+            require(span_test_ops::held(handle) == 0);
+        }
+
+        // A null handle or a slot the pass does not have marks the store.
+        store_type bad;
+        bad.set_pipeline(0U);
+        require(bad.failed());
+        store_type bad_group;
+        bad_group.set_bind_group(4U, 5U);
+        require(bad_group.failed() && span_test_ops::held(5U) == 0);
+        // The destructor releases what is still held.
+        store_type last;
+        last.set_vertex_buffer(50U, 16U);
+        require(span_test_ops::held(50U) == 1);
+    }
+    require(span_test_ops::held(50U) == 0);
+}
+
+void mask_uniform_slots_keep_given_slots_until_the_frame_begins() {
+    using namespace progpu::native::mask_slots;
+    struct write {
+        std::uint32_t page;
+        std::uint32_t offset;
+        std::uint32_t size;
+        std::vector<std::byte> bytes;
+    };
+    const auto flushed = [](slot_table& table) {
+        std::vector<write> writes;
+        table.flush([&writes](
+            std::uint32_t page, std::uint32_t offset,
+            const std::byte* bytes, std::uint32_t size) {
+            writes.push_back(
+                {page, offset, size,
+                    std::vector<std::byte>(bytes, bytes + size)});
+        });
+        return writes;
+    };
+    std::array<std::uint8_t, 96U> uniforms{};
+    const auto fill = [&uniforms](std::uint8_t value) {
+        uniforms.fill(value);
+        return static_cast<const void*>(uniforms.data());
+    };
+
+    slot_table table;
+    require(table.page_count() == 0U && table.slot_count() == 0U);
+    require(!table.pending());
+    require(flushed(table).empty());
+
+    // Bytes that do not fit a slot, no bytes and a null pointer are refused
+    // and no page is made for them.
+    std::array<std::uint8_t, slot_stride + 1U> large{};
+    require(table.take(large.data(), large.size()) == no_slot);
+    require(table.take(uniforms.data(), 0U) == no_slot);
+    require(table.take(nullptr, uniforms.size()) == no_slot);
+    require(table.page_count() == 0U);
+
+    // The lowest slot first; the first page appears with the first slot.
+    require(table.take(fill(1U), uniforms.size()) == 0U);
+    require(table.take(fill(2U), uniforms.size()) == 1U);
+    require(table.take(fill(3U), uniforms.size()) == 2U);
+    require(table.page_count() == 1U);
+    require(table.slot_count() == slots_per_page);
+    require(table.taken() == 3U && table.pending());
+    require(page_of(2U) == 0U && offset_of(2U) == 2U * slot_stride);
+    require(page_of(slots_per_page + 3U) == 1U);
+    require(offset_of(slots_per_page + 3U) == 3U * slot_stride);
+
+    // One write per page: the slots staged since the last one, each with
+    // its bytes at its offset and zero behind them.
+    auto writes = flushed(table);
+    require(writes.size() == 1U);
+    require(writes[0].page == 0U && writes[0].offset == 0U);
+    require(writes[0].size == 3U * slot_stride);
+    for (std::uint32_t slot = 0U; slot < 3U; ++slot) {
+        const auto* bytes = writes[0].bytes.data() + slot * slot_stride;
+        require(bytes[0] == std::byte(slot + 1U));
+        require(bytes[uniforms.size() - 1U] == std::byte(slot + 1U));
+        require(bytes[uniforms.size()] == std::byte(0U));
+        require(bytes[slot_stride - 1U] == std::byte(0U));
+    }
+    require(!table.pending() && flushed(table).empty());
+
+    // A slot given back stays out of use until the frame begins: commands
+    // encoded with it must still find their bytes.
+    table.give(1U);
+    require(table.taken() == 2U);
+    require(table.take(fill(4U), uniforms.size()) == 3U);
+    writes = flushed(table);
+    require(writes.size() == 1U);
+    require(writes[0].offset == 3U * slot_stride);
+    require(writes[0].size == slot_stride);
+    require(writes[0].bytes[0] == std::byte(4U));
+
+    // A second give, a slot that was never taken and a slot out of range do
+    // no harm.
+    table.give(1U);
+    table.give(200U);
+    table.give(no_slot);
+    table.give(slots_per_page * 9U);
+    require(table.taken() == 3U);
+
+    table.recycle();
+    require(table.take(fill(5U), uniforms.size()) == 1U);
+    require(table.take(fill(6U), uniforms.size()) == 4U);
+    writes = flushed(table);
+    require(writes.size() == 1U);
+    // The range runs from the lowest to the highest staged slot; what lies
+    // between keeps the bytes it had.
+    require(writes[0].offset == slot_stride);
+    require(writes[0].size == 4U * slot_stride);
+    require(writes[0].bytes[0] == std::byte(5U));
+    require(writes[0].bytes[slot_stride] == std::byte(3U));
+    require(writes[0].bytes[2U * slot_stride] == std::byte(4U));
+    require(writes[0].bytes[3U * slot_stride] == std::byte(6U));
+
+    // Slots given back in any order come out lowest first after recycle.
+    table.give(4U);
+    table.give(0U);
+    table.give(2U);
+    table.recycle();
+    require(table.take(fill(7U), uniforms.size()) == 0U);
+    require(table.take(fill(8U), uniforms.size()) == 2U);
+    require(table.take(fill(9U), uniforms.size()) == 4U);
+    require(table.take(fill(10U), uniforms.size()) == 5U);
+    require(flushed(table).size() == 1U);
+
+    // A full page begins the next one; each page is written by itself.
+    for (std::uint32_t slot = 6U; slot < slots_per_page; ++slot) {
+        require(table.take(fill(11U), uniforms.size()) == slot);
+    }
+    require(table.page_count() == 1U);
+    require(table.take(fill(12U), uniforms.size()) == slots_per_page);
+    require(table.take(fill(13U), uniforms.size()) == slots_per_page + 1U);
+    require(table.page_count() == 2U);
+    require(table.slot_count() == 2U * slots_per_page);
+    require(table.taken() == slots_per_page + 2U);
+    writes = flushed(table);
+    require(writes.size() == 2U);
+    require(writes[0].page == 0U && writes[0].offset == 6U * slot_stride);
+    require(writes[0].size == page_bytes - 6U * slot_stride);
+    require(writes[1].page == 1U && writes[1].offset == 0U);
+    require(writes[1].size == 2U * slot_stride);
+    require(writes[1].bytes[0] == std::byte(12U));
+    require(writes[1].bytes[slot_stride] == std::byte(13U));
+
+    // With every slot given back and recycled the table hands out the
+    // first page again and keeps both pages.
+    for (std::uint32_t slot = 0U; slot < slots_per_page + 2U; ++slot) {
+        table.give(slot);
+    }
+    require(table.taken() == 0U);
+    table.recycle();
+    require(table.take(fill(14U), uniforms.size()) == 0U);
+    require(table.page_count() == 2U);
+
+    table.clear();
+    require(table.page_count() == 0U && table.slot_count() == 0U);
+    require(table.taken() == 0U && !table.pending());
+    require(table.take(fill(15U), uniforms.size()) == 0U);
+}
+
+void kept_span_bundles_follow_the_content_of_their_lists() {
+    using namespace progpu::native::span_commands;
+    using store_type = command_store<span_test_ops>;
+    using cache_type = kept_bundle_cache<span_test_ops>;
+    span_test_ops::reset();
+    constexpr std::uint32_t format = 23U;
+    const auto record = [](store_type& store, std::uintptr_t group) {
+        const std::size_t begin = store.size();
+        store.set_pipeline(10U);
+        store.set_bind_group(0U, group);
+        store.set_vertex_buffer(30U, 64U);
+        store.draw(4U, 1U, 0U, 0U);
+        return begin;
+    };
+    {
+        cache_type cache;
+        // What the engine does with the list of a span in one compile.
+        // Returns the bundle the span draws by, zero when it is replayed.
+        std::uintptr_t next_bundle = 1000U;
+        std::uint32_t made = 0U;
+        const auto compile_span = [&](const store_type& store,
+                std::size_t begin, std::size_t count,
+                std::uint32_t list_format) -> std::uintptr_t {
+            const auto* words = store.data() + begin;
+            const auto hash = hash_words(list_format, words, count);
+            if (const auto kept = cache.find(hash, list_format, words, count);
+                kept != 0U) {
+                return kept;
+            }
+            if (cache.met_before(hash)) {
+                const auto bundle = next_bundle++;
+                ++made;
+                require(cache.insert(hash, list_format, words, count, bundle));
+                return bundle;
+            }
+            cache.note(hash);
+            return 0U;
+        };
+
+        // Compile 1: both lists are new and are replayed directly.
+        store_type first;
+        cache.begin_compile();
+        const auto a1 = record(first, 20U);
+        const auto b1 = record(first, 21U);
+        const auto length = b1 - a1;
+        require(compile_span(first, a1, length, format) == 0U);
+        require(compile_span(first, b1, length, format) == 0U);
+        cache.end_compile();
+        require(cache.size() == 0U && made == 0U);
+
+        // Compile 2: the same lists again, so each becomes a bundle. The
+        // entry holds a reference of its own on every handle.
+        store_type second;
+        cache.begin_compile();
+        const auto a2 = record(second, 20U);
+        const auto b2 = record(second, 21U);
+        const auto bundle_a = compile_span(second, a2, length, format);
+        const auto bundle_b = compile_span(second, b2, length, format);
+        cache.end_compile();
+        require(bundle_a == 1000U && bundle_b == 1001U && made == 2U);
+        require(cache.size() == 2U);
+        first.clear();
+        require(span_test_ops::held(20U) == 2);
+        require(span_test_ops::held(21U) == 2);
+        require(span_test_ops::held(10U) == 3);
+
+        // Compile 3: one list changed. The other is found by its content and
+        // nothing is made; the changed one is replayed directly, and the
+        // bundle nobody asked for is released with its references.
+        store_type third;
+        cache.begin_compile();
+        const auto a3 = record(third, 20U);
+        const auto c3 = record(third, 22U);
+        require(compile_span(third, a3, length, format) == bundle_a);
+        require(compile_span(third, c3, length, format) == 0U);
+        cache.end_compile();
+        second.clear();
+        require(made == 2U && cache.size() == 1U);
+        require(span_test_ops::released(bundle_b) == 1);
+        require(span_test_ops::released(bundle_a) == 0);
+        require(span_test_ops::held(21U) == 0);
+        require(span_test_ops::held(20U) == 2);
+
+        // Compile 4: the changed list repeats and becomes a bundle now. The
+        // same words for another target format are another list.
+        store_type fourth;
+        cache.begin_compile();
+        const auto a4 = record(fourth, 20U);
+        const auto c4 = record(fourth, 22U);
+        require(compile_span(fourth, a4, length, format + 1U) == 0U);
+        require(compile_span(fourth, a4, length, format) == bundle_a);
+        const auto bundle_c = compile_span(fourth, c4, length, format);
+        cache.end_compile();
+        third.clear();
+        require(bundle_c == 1002U && made == 3U && cache.size() == 2U);
+
+        // A list that was not met in the compile just before starts again:
+        // being met twice with a compile between does not make a bundle.
+        store_type fifth;
+        cache.begin_compile();
+        const auto d5 = record(fifth, 23U);
+        require(compile_span(fifth, d5, length, format) == 0U);
+        cache.end_compile();
+        require(cache.size() == 0U);
+        require(span_test_ops::released(bundle_a) == 1);
+        require(span_test_ops::released(bundle_c) == 1);
+        store_type sixth;
+        cache.begin_compile();
+        const auto a6 = record(sixth, 20U);
+        require(compile_span(sixth, a6, length, format) == 0U);
+        cache.end_compile();
+        store_type seventh;
+        cache.begin_compile();
+        const auto d7 = record(seventh, 23U);
+        require(compile_span(seventh, d7, length, format) == 0U);
+        const auto a7 = record(seventh, 20U);
+        const auto bundle_a7 = compile_span(seventh, a7, length, format);
+        require(bundle_a7 == 1003U);
+        cache.end_compile();
+        require(cache.size() == 1U);
+
+        // A compile that fails ends without end_compile: what is kept stays
+        // until a compile that completes does not ask for it.
+        cache.begin_compile();
+        cache.begin_compile();
+        store_type eighth;
+        const auto a8 = record(eighth, 20U);
+        require(compile_span(eighth, a8, length, format) == bundle_a7);
+        cache.end_compile();
+        require(cache.size() == 1U);
+        require(span_test_ops::released(bundle_a7) == 0);
+
+        // A list that is not well formed is not kept and its bundle stays
+        // with the caller.
+        const std::array<std::uint64_t, 2U> unknown{9U, 1U};
+        require(!cache.insert(5U, format, unknown.data(), unknown.size(), 77U));
+        require(span_test_ops::released(77U) == 0);
+        fourth.clear();
+        fifth.clear();
+        sixth.clear();
+        seventh.clear();
+        eighth.clear();
+        require(span_test_ops::held(20U) == 1);
+        // The cache releases what it holds when it goes.
+    }
+    require(span_test_ops::released(1003U) == 1);
+    require(span_test_ops::held(20U) == 0);
+    require(span_test_ops::held(10U) == 0);
+    require(span_test_ops::held(30U) == 0);
+}
+
+void content_hash_reads_words_and_keeps_ranges_apart() {
+    using namespace progpu::native;
+    constexpr std::uint64_t seed = 1469598103934665603ULL;
+    std::array<std::uint8_t, 45U> bytes{};
+    for (std::size_t index = 0U; index < bytes.size(); ++index) {
+        bytes[index] = static_cast<std::uint8_t>(index * 37U + 11U);
+    }
+    const auto whole = append_content_hash64(seed, bytes.data(), bytes.size());
+    require(whole == append_content_hash64(seed, bytes.data(), bytes.size()));
+    // An empty range leaves the value as it is.
+    require(append_content_hash64(seed, bytes.data(), 0U) == seed);
+    // A range split at a multiple of eight bytes gives the value of the range;
+    // the reads do not depend on the alignment of the bytes.
+    for (const std::size_t split : {8U, 16U, 40U}) {
+        const auto head = append_content_hash64(seed, bytes.data(), split);
+        require(append_content_hash64(
+            head, bytes.data() + split, bytes.size() - split) == whole);
+    }
+    std::array<std::uint8_t, 46U> shifted{};
+    std::memcpy(shifted.data() + 1U, bytes.data(), bytes.size());
+    require(append_content_hash64(seed, shifted.data() + 1U, bytes.size()) == whole);
+    // Every byte and the length take part, also in the tail.
+    for (std::size_t index = 0U; index < bytes.size(); ++index) {
+        auto changed = bytes;
+        changed[index] ^= 0x80U;
+        require(append_content_hash64(seed, changed.data(), changed.size()) != whole);
+    }
+    for (std::size_t size = 0U; size < bytes.size(); ++size) {
+        require(append_content_hash64(seed, bytes.data(), size) != whole);
+    }
+    // A short tail is not the same bytes followed by zeros.
+    std::array<std::uint8_t, 16U> zeros{};
+    zeros[0] = 1U;
+    std::uint64_t previous = append_content_hash64(seed, zeros.data(), 1U);
+    for (std::size_t size = 2U; size <= zeros.size(); ++size) {
+        const auto next = append_content_hash64(seed, zeros.data(), size);
+        require(next != previous);
+        previous = next;
+    }
+    require(append_content_hash64(seed, zeros.data(), 9U) !=
+        append_content_hash64(seed, zeros.data(), 8U));
+    // The seed takes part.
+    require(append_content_hash64(seed + 1U, bytes.data(), bytes.size()) != whole);
 }
 
 void native_texture_copy_staging_uses_portable_d3d12_alignment() {
@@ -1288,8 +2094,18 @@ void semantic_text_style_page_is_validated_deduplicated_and_retained() {
         std::memcpy(storage.data() + style_resource.payload_offset, &explicit_style, sizeof(explicit_style));
         require(!progpu::native::semantic::validate_text_style_table(storage.data(), style_resource, error_offset));
     }
+    for (std::uint32_t power = 14U; power <= 78U; ++power) {
+        auto power_style = style;
+        power_style.text_rendering_mode = PROGPU_NATIVE_SCENE_TEXT_GRAYSCALE;
+        power_style.coverage_transfer = power;
+        std::memcpy(storage.data() + style_resource.payload_offset, &power_style, sizeof(power_style));
+        require(progpu::native::semantic::validate_text_style_table(storage.data(), style_resource, error_offset));
+        power_style.text_rendering_mode = PROGPU_NATIVE_SCENE_TEXT_CLEARTYPE;
+        std::memcpy(storage.data() + style_resource.payload_offset, &power_style, sizeof(power_style));
+        require(!progpu::native::semantic::validate_text_style_table(storage.data(), style_resource, error_offset));
+    }
     auto invalid_style = style;
-    invalid_style.coverage_transfer = 14U;
+    invalid_style.coverage_transfer = 79U;
     std::memcpy(storage.data() + style_resource.payload_offset, &invalid_style, sizeof(invalid_style));
     require(!progpu::native::semantic::validate_text_style_table(storage.data(), style_resource, error_offset));
     invalid_style = style;
@@ -2277,10 +3093,10 @@ void draw_state_resolution_is_cpu_only_and_bounded() {
 
     constexpr std::uint64_t seed = 1469598103934665603ULL;
     const std::array<std::uint32_t, 3U> words{1U, 2U, 3U};
-    const auto first = append_fnv1a64(seed, words.data(), sizeof(words));
-    const auto second = append_fnv1a64(seed, words.data(), sizeof(words));
+    const auto first = append_content_hash64(seed, words.data(), sizeof(words));
+    const auto second = append_content_hash64(seed, words.data(), sizeof(words));
     require(first == second);
-    require(first != append_fnv1a64(seed, words.data(), sizeof(words[0])));
+    require(first != append_content_hash64(seed, words.data(), sizeof(words[0])));
 }
 
 } // namespace
@@ -2398,6 +3214,8 @@ int main() {
     require(progpu::native::tests::
         semantic_scene_builder_shares_glyph_segments_across_raster_sizes());
     require(progpu::native::tests::
+        semantic_scene_builder_records_keyed_glyph_runs());
+    require(progpu::native::tests::
         semantic_scene_builder_records_native_shaped_runs());
     require(progpu::native::tests::
         semantic_scene_builder_records_color_bitmap_glyphs());
@@ -2418,6 +3236,14 @@ int main() {
     semantic_glyph_resource_identity_requires_exact_raster_bytes();
     path_size_batches_keep_original_uniforms_and_bound_work();
     glyph_raster_identity_uses_exact_selected_bytes_not_arena_offsets();
+    glyph_atlas_cache_keeps_tiles_across_rebuilds_and_restarts_when_full();
+    glyph_outline_registry_keeps_one_content_per_key();
+    glyph_atlas_cache_finds_registered_outlines_by_key();
+    glyph_keys_are_validated_exactly();
+    content_hash_reads_words_and_keeps_ranges_apart();
+    span_command_lists_hold_one_reference_and_replay_exactly();
+    kept_span_bundles_follow_the_content_of_their_lists();
+    mask_uniform_slots_keep_given_slots_until_the_frame_begins();
     semantic_color_glyph_resource_is_strictly_validated();
     semantic_effect_output_cache_requires_exact_retained_identity();
     gpu_records_preserve_alignment_phase_and_cache_identity();
