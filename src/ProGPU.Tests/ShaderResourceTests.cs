@@ -29,8 +29,12 @@ public class ShaderResourceTests
         Assert.Contains("fn fs_rgb(", extension, StringComparison.Ordinal);
         Assert.Contains("glyph_sample_row(px - 1.0 / 3.0)", extension, StringComparison.Ordinal);
         Assert.Contains("glyph_sample_row(px + 1.0 / 3.0)", extension, StringComparison.Ordinal);
-        Assert.Contains("red = select(left, right, rgbGlyphPolicy.pixelGeometry == 2u)", extension, StringComparison.Ordinal);
-        Assert.Contains("blue = select(right, left, rgbGlyphPolicy.pixelGeometry == 2u)", extension, StringComparison.Ordinal);
+        Assert.Contains("glyph_sample_row(px - 2.0 / 3.0)", extension, StringComparison.Ordinal);
+        Assert.Contains("glyph_sample_row(px + 2.0 / 3.0)", extension, StringComparison.Ordinal);
+        Assert.Contains("(208u * center + 24u * before + 24u * after + 128u) / 256u", extension, StringComparison.Ordinal);
+        Assert.Contains("if (rgbGlyphPolicy.filterModel == 2u)", extension, StringComparison.Ordinal);
+        Assert.Contains("red = select(first, last, rgbGlyphPolicy.pixelGeometry == 2u)", extension, StringComparison.Ordinal);
+        Assert.Contains("blue = select(last, first, rgbGlyphPolicy.pixelGeometry == 2u)", extension, StringComparison.Ordinal);
         Assert.DoesNotContain("textureLoad", extension, StringComparison.Ordinal);
         Assert.DoesNotContain("textureSample", extension, StringComparison.Ordinal);
         Assert.DoesNotContain("pow(", extension, StringComparison.Ordinal);
@@ -50,7 +54,10 @@ public class ShaderResourceTests
         Assert.Contains("rgb_channel_output(input, 1u, 1.0, 1.0)", source, StringComparison.Ordinal);
         Assert.Contains("rgb_channel_output(input, 2u, 1.0, 1.0)", source, StringComparison.Ordinal);
         Assert.DoesNotContain("textureSample", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("pow(", source, StringComparison.Ordinal);
+        // The only power is the coverage transfer of grey text, and only when a draw asks for it.
+        Assert.Single(Regex.Matches(source, "pow\\("));
+        Assert.Contains("if (uniforms.coverageTransfer.x != 0u)", source, StringComparison.Ordinal);
+        Assert.Contains("pow(clamp(1.0 - coverage, 0.0, 1.0), exponent)", source, StringComparison.Ordinal);
         Assert.DoesNotContain("max(", source, StringComparison.Ordinal);
         Assert.Contains("let primary = sample_mask_alpha(input.position.xy)", source, StringComparison.Ordinal);
         Assert.Contains("let chain = sample_mask_chain_alpha(input.position.xy)", source, StringComparison.Ordinal);
