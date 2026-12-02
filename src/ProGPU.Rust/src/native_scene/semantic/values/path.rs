@@ -60,16 +60,6 @@ pub(crate) fn segment(segment: &wire::PathSegment, allow_arc: bool) -> bool {
                 && f64::from(weight2) <= cubic_limit
                 && segment.pad2 == 0))
 }
-pub(crate) fn path_boolean(path: &wire::PathFill, nodes: &[wire::PathBooleanNode]) -> bool {
-    boolean(
-        path.segment_offset,
-        path.segment_count,
-        path.boolean_node_offset,
-        path.boolean_node_count,
-        path.fill_rule,
-        nodes,
-    )
-}
 pub(crate) fn boolean(
     segment_offset: u64,
     segment_count: u64,

@@ -134,37 +134,3 @@ pub(crate) fn validate_painted_glyph_draw(
     }
     Ok(())
 }
-/// Original common prefix reader; semantic style/paint gates remain separate.
-pub(crate) fn glyph_payload(input: &Input<'_>, c: &wire::Command) -> TransportResult<(u32, u32)> {
-    let bad = || error(E::Value, c.payload_offset);
-    if c.kind == 26 {
-        if c.payload_size < 128 {
-            return Err(bad());
-        }
-        let d: wire::PaintedGlyphDraw = input.read(c.payload_offset)?;
-        if d.struct_size != 32
-            || d.glyph_count == 0
-            || 128 + u64::from(d.glyph_count) * 64 != u64::from(c.payload_size)
-        {
-            return Err(bad());
-        }
-        return Ok((c.payload_offset + 128, d.glyph_count));
-    }
-    if c.flags & GLYPH_STYLED == 0 {
-        if c.payload_size == 0 || c.payload_size % 64 != 0 {
-            return Err(bad());
-        }
-        return Ok((c.payload_offset, c.payload_size / 64));
-    }
-    if c.payload_size < 24 {
-        return Err(bad());
-    }
-    let d: wire::GlyphDraw = input.read(c.payload_offset)?;
-    if d.struct_size != 24
-        || d.glyph_count == 0
-        || 24 + u64::from(d.glyph_count) * 64 != u64::from(c.payload_size)
-    {
-        return Err(bad());
-    }
-    Ok((c.payload_offset + 24, d.glyph_count))
-}

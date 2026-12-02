@@ -16,7 +16,12 @@ pub enum MeasureCommand {
     /// Original quadratic control and endpoint.
     Quadratic([[f32; 2]; 2]),
     /// Original rational quadratic control/endpoint and unmodified weight.
-    Conic { points: [[f32; 2]; 2], weight: f32 },
+    Conic {
+        /// Quadratic control and endpoint in source coordinates.
+        points: [[f32; 2]; 2],
+        /// Exact original rational weight.
+        weight: f32,
+    },
     /// Original cubic controls and endpoint.
     Cubic([[f32; 2]; 3]),
     /// Close the current contour without inventing a new Move command.

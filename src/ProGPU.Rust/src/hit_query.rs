@@ -7,38 +7,54 @@ mod gpu;
 #[cfg(feature = "gpu")]
 pub use gpu::{GpuHitIndex, HitQueryMetrics, HitQueryOutput, HitQueryWork};
 
+/// Maximum ordered output capacity, excluding the summary record.
 pub const MAX_HIT_RESULTS: usize = 256;
 
+/// Original region-intersection classification carried in a hit record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum HitIntersectionDetail {
+    /// The query did not request region classification.
     NotCalculated = 0,
+    /// The tested regions do not intersect.
     Empty = 1,
+    /// The tested primitive lies entirely inside the query region.
     FullyInside = 2,
+    /// The tested primitive contains the query region.
     FullyContains = 3,
+    /// The tested regions intersect with neither containing the other.
     Intersects = 4,
 }
 
+/// Admission, execution and readback failures for a hit query.
 #[derive(Debug, thiserror::Error)]
 pub enum HitQueryError {
+    /// The original source or GPU draw domain could not be admitted.
     #[error(transparent)]
     Drawing(#[from] crate::Error),
+    /// The requested explicit execution policy is unknown.
     #[error("invalid hit-query execution preference")]
     InvalidPreference,
+    /// Staged candidate storage overflowed before result publication.
     #[error("GPU hit-query candidate capacity overflow; no results published")]
     CandidateOverflow,
+    /// The submitted result could not be read from its original GPU owner.
     #[error("GPU hit-query readback failed: {0}")]
     Readback(String),
 }
+/// Result of an original retained hit-query operation.
 pub type Result<T> = std::result::Result<T, HitQueryError>;
 
 /// Original compute algorithms. Ordered stages preserve the single-pass order
 /// and geometry; they never substitute a CPU or bounds-only query.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HitQueryExecution {
+    /// Resolve from the creating device's explicit compiler provenance.
     #[default]
     Automatic,
+    /// Execute the original single compute pass.
     SinglePass,
+    /// Execute ordered candidate collection and classification passes.
     OrderedStages,
 }
 impl std::str::FromStr for HitQueryExecution {
@@ -61,6 +77,7 @@ impl HitQueryExecution {
             Err(_) => Err(HitQueryError::InvalidPreference),
         }
     }
+    /// Resolve automatic execution and preserve an explicit caller selection.
     pub fn resolve(self, identity: HitQueryDeviceIdentity) -> Self {
         match self {
             Self::Automatic if identity.is_owned_d3d12() => Self::OrderedStages,
@@ -75,10 +92,14 @@ impl HitQueryExecution {
 /// adapter names or the success of a previous shader compilation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HitQueryDeviceIdentity {
+    /// The renderer does not own the original backend/compiler selection.
     #[default]
     Unknown,
+    /// The creator selected a backend outside the explicit D3D12 policies.
     OtherBackend,
+    /// The creator owns the D3D12 device and its FXC compiler selection.
     OwnedD3d12Fxc,
+    /// The creator owns the D3D12 device and its DXC compiler selection.
     OwnedD3d12Dxc,
 }
 impl HitQueryDeviceIdentity {
@@ -87,15 +108,22 @@ impl HitQueryDeviceIdentity {
     }
 }
 
+/// Actual device limits consulted by ordered candidate admission.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HitQueryComputeLimits {
+    /// Largest permitted storage binding, in bytes.
     pub max_storage_buffer_binding_size: u64,
+    /// Storage bindings allowed in one compute stage.
     pub max_storage_buffers_per_shader_stage: u32,
+    /// Total invocations allowed in one workgroup.
     pub max_compute_invocations_per_workgroup: u32,
+    /// Workgroup invocations allowed along X.
     pub max_compute_workgroup_size_x: u32,
+    /// Workgroups allowed in a single dispatch dimension.
     pub max_compute_workgroups_per_dimension: u32,
 }
 impl HitQueryComputeLimits {
+    /// Check the full candidate-reference storage and dispatch against the actual device.
     pub fn admits_ordered(self, references: u32, max_buffer_size: u64) -> bool {
         let bytes = 32 + 8 * u64::from(references);
         references != 0
@@ -111,11 +139,25 @@ impl HitQueryComputeLimits {
     }
 }
 
+/// Query geometry in the retained index's coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HitQueryShape {
+    /// Exact point in index coordinates.
     Point([f32; 2]),
-    Bounds { min: [f32; 2], max: [f32; 2] },
-    Ellipse { min: [f32; 2], max: [f32; 2] },
+    /// Closed axis-aligned rectangular region.
+    Bounds {
+        /// Lower corner of the original query rectangle.
+        min: [f32; 2],
+        /// Upper corner of the original query rectangle.
+        max: [f32; 2],
+    },
+    /// Ellipse inscribed in the supplied axis-aligned bounds.
+    Ellipse {
+        /// Lower corner of the ellipse bounds.
+        min: [f32; 2],
+        /// Upper corner of the ellipse bounds.
+        max: [f32; 2],
+    },
 }
 impl HitQueryShape {
     #[cfg(feature = "gpu")]
@@ -133,16 +175,25 @@ impl HitQueryShape {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct HitResult {
+    /// Hit indicator for an entry, or original hit count for a list summary.
     pub hit: u32,
+    /// Signed owner ID stored in the indexed primitive.
     pub id: i32,
+    /// Original primitive slot used to resolve the retained source.
     pub primitive_index: u32,
+    /// Original depth in painter-order comparison.
     pub z_index: f32,
+    /// Candidate references observed by the query.
     pub candidate_count: u32,
+    /// Index nodes visited during traversal.
     pub nodes_visited: u32,
+    /// Exact primitive tests performed after bounds admission.
     pub precise_tests: u32,
+    /// Raw original intersection classification.
     pub intersection_detail: u32,
 }
 impl HitResult {
+    /// Canonical initialized miss with absent owner and primitive identifiers.
     pub const MISS: Self = Self {
         hit: 0,
         id: -1,
@@ -153,9 +204,11 @@ impl HitResult {
         precise_tests: 0,
         intersection_detail: 0,
     };
+    /// Whether this record reports at least one hit.
     pub fn has_hit(self) -> bool {
         self.hit != 0
     }
+    /// Decode the original classification, returning no value for an unknown word.
     pub fn detail(self) -> Option<HitIntersectionDetail> {
         use HitIntersectionDetail as D;
         match self.intersection_detail {

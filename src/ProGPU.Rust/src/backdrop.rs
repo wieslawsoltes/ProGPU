@@ -6,19 +6,27 @@ use crate::{Error, vector::Matrix4};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum BackdropMaterialKind {
+    /// Acrylic sampling with independent color and noise inputs.
     #[default]
     Acrylic = 0,
+    /// Mica sampling with independent luminosity and tint inputs.
     Mica = 1,
+    /// Blurred source sample.
     Blur = 2,
+    /// Explicit tint material.
     Tint = 3,
+    /// Explicit fallback color material.
     Fallback = 4,
 }
 /// Original independent backdrop source policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum BackdropMaterialSource {
+    /// No sampled source is requested.
     None = 0,
+    /// Sample the caller's retained texture source.
     Texture = 1,
+    /// Capture the prior contents of the actual rendering target.
     #[default]
     HostBackdrop = 2,
 }

@@ -134,9 +134,6 @@ impl PreparedDirectFrame {
     pub(crate) fn state(&self) -> &NativeResolvedDirectState<NativeImageTexture> {
         &self.state
     }
-    pub(crate) fn frame(&self) -> NativeDirectFrame {
-        self.frame
-    }
     pub(crate) fn bindings(&self) -> Result<&Arc<FrameBindings>, Error> {
         self.bindings.as_ref().ok_or(Error::ResourceDomain)
     }

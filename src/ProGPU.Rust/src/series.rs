@@ -8,10 +8,13 @@ use std::{ops::Range, sync::Arc};
 /// Original point record shape. Radii are physical pixels in the scatter shader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SeriesLayout {
+    /// Two source coordinates per point.
     Xy,
+    /// Two source coordinates and a physical scatter radius per point.
     XyRadius,
 }
 impl SeriesLayout {
+    /// Number of floats in one original source record.
     pub fn stride(self) -> usize {
         match self {
             Self::Xy => 2,
@@ -29,9 +32,11 @@ pub struct SeriesData {
     layout: SeriesLayout,
 }
 impl SeriesData {
+    /// Select `count` records from the beginning of the immutable source.
     pub fn new(values: Arc<[f32]>, count: u32, layout: SeriesLayout) -> Result<Self, Error> {
         Self::slice(values, 0, count, layout)
     }
+    /// Select complete records at a float offset while retaining the whole source owner.
     pub fn slice(
         values: Arc<[f32]>,
         offset: usize,
@@ -52,18 +57,23 @@ impl SeriesData {
             layout,
         })
     }
+    /// Borrow the exact selected float range without unpacking the records.
     pub fn values(&self) -> &[f32] {
         &self.values[self.range.clone()]
     }
+    /// Number of selected point records.
     pub fn point_count(&self) -> u32 {
         self.count
     }
+    /// Layout of the selected records.
     pub fn layout(&self) -> SeriesLayout {
         self.layout
     }
+    /// Borrow the original owner for identity-preserving retention.
     pub fn owner(&self) -> &Arc<[f32]> {
         &self.values
     }
+    /// Float offset of the selected range within the original owner.
     pub fn offset(&self) -> usize {
         self.range.start
     }
@@ -72,31 +82,42 @@ impl SeriesData {
 /// built-in chart line coverage, even though their uniform layouts are identical.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SeriesShader {
+    /// Built-in chart shader and original coverage policy.
     #[default]
     BuiltIn,
+    /// Dedicated source extension shader and original extension coverage policy.
     Extension,
 }
+/// Instanced interpretation of an owned point series.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SeriesKind {
+    /// Connect adjacent XY positions into line segments.
     Line,
+    /// Draw independent point instances with source or constant radii.
     Scatter,
 }
 /// Actual packing work, independent of the canonical GPU rendering stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeriesPackingPath {
+    /// Source records already match the shader input layout.
     DirectUpload,
+    /// CPU SIMD insertion of a common radius into XY records.
     CpuSimd,
+    /// Explicit scalar reference insertion of the same radius.
     ScalarReference,
 }
 
 /// Source CPU generation or an explicitly uploaded same-device static generation.
 #[derive(Clone, Debug)]
 pub enum SeriesSource {
+    /// CPU source whose immutable generation is retained across preparation.
     Data(SeriesData),
+    /// Already-uploaded source from the actual rendering device.
     #[cfg(feature = "gpu")]
     Gpu(crate::renderer::GpuSeriesBuffer),
 }
 impl SeriesSource {
+    /// Borrow the source float records when the source is CPU-owned.
     pub fn as_data(&self) -> Option<&SeriesData> {
         match self {
             Self::Data(data) => Some(data),
@@ -105,6 +126,7 @@ impl SeriesSource {
         }
     }
 
+    /// Number of original point records in this source generation.
     pub fn point_count(&self) -> u32 {
         match self {
             Self::Data(d) => d.point_count(),
@@ -112,6 +134,7 @@ impl SeriesSource {
             Self::Gpu(d) => d.point_count(),
         }
     }
+    /// Exact point record layout in the retained source.
     pub fn layout(&self) -> SeriesLayout {
         match self {
             Self::Data(d) => d.layout(),
@@ -130,20 +153,30 @@ impl From<SeriesData> for SeriesSource {
 /// complete matrix and target projection; no CPU geometry expansion is performed.
 #[derive(Clone, Debug)]
 pub struct SeriesDraw {
+    /// Immutable CPU or same-device GPU point generation.
     pub source: SeriesSource,
+    /// Whether the records form line or scatter instances.
     pub kind: SeriesKind,
+    /// Built-in or extension shader identity.
     pub shader: SeriesShader,
+    /// Full caller transform applied after the data-coordinate mapping.
     pub transform: Matrix4,
+    /// Independent source X and Y scale.
     pub scale: [f32; 2],
+    /// Independent source X and Y translation.
     pub translate: [f32; 2],
+    /// Physical common scatter radius or line width.
     pub radius_or_width: f32,
+    /// Retained source brush used to resolve the series color.
     pub brush: Option<Arc<Brush>>,
+    /// Effective semantic opacity at this draw occurrence.
     pub semantic_opacity: f32,
     /// Policy only for the original XY-to-XYR packing operation. Forced GPU
     /// packing rejects until an equivalent owned producer exists; drawing stays GPU.
     pub packing: crate::path::ExecutionPreference,
 }
 impl SeriesDraw {
+    /// Create a built-in draw with identity transforms and a unit width or radius.
     pub fn new(kind: SeriesKind, source: impl Into<SeriesSource>) -> Self {
         Self {
             source: source.into(),
@@ -158,6 +191,7 @@ impl SeriesDraw {
             packing: crate::path::ExecutionPreference::Automatic,
         }
     }
+    /// Validate source layout and requested packing before preparation.
     pub fn validate(&self) -> Result<(), Error> {
         // Original line storage is XY. Scatter may expand XY or retain XYZ.
         if self.kind == SeriesKind::Line && self.source.layout() != SeriesLayout::Xy {
@@ -176,6 +210,7 @@ impl SeriesDraw {
         self.packing_path()?;
         Ok(())
     }
+    /// Resolve any required XY-to-XYR packing under the explicit caller policy.
     pub fn packing_path(&self) -> Result<SeriesPackingPath, Error> {
         if self.kind != SeriesKind::Scatter || self.source.layout() != SeriesLayout::Xy {
             return Ok(SeriesPackingPath::DirectUpload);
@@ -187,6 +222,7 @@ impl SeriesDraw {
             P::NativeCompute | P::GpuShader => Err(Error::UnsupportedExecution),
         }
     }
+    /// Whether the point count satisfies the selected family's minimum.
     pub fn is_renderable(&self) -> bool {
         self.source.point_count() >= if self.kind == SeriesKind::Line { 2 } else { 1 }
     }
@@ -200,11 +236,13 @@ impl SeriesDraw {
         color[3] *= self.brush.as_ref().map_or(1.0, |b| b.opacity) * self.semantic_opacity;
         color
     }
+    /// Compose an outer placement while retaining the same source generation.
     pub fn placed(&self, transform: Matrix4) -> Self {
         let mut result = self.clone();
         result.transform = result.transform * transform;
         result
     }
+    /// Apply a new opacity factor and validate the resulting draw.
     pub fn with_opacity(&self, opacity: f32) -> Result<Self, Error> {
         let mut result = self.clone();
         result.semantic_opacity *= opacity;

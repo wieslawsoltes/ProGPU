@@ -11,18 +11,23 @@ pub struct HitQueryOutput {
     execution: HitQueryExecution,
 }
 impl HitQueryOutput {
+    /// Original source retained until the result and all its views are retired.
     pub fn index(&self) -> &Arc<ArchiveHitIndex> {
         &self.index
     }
+    /// Winning primitive and original traversal counters.
     pub fn summary(&self) -> HitResult {
         self.records[0]
     }
+    /// Full original allocation, including unused capacity and the summary.
     pub fn raw_records(&self) -> &[HitResult] {
         &self.records
     }
+    /// Compute execution path selected for the completed query.
     pub fn execution(&self) -> HitQueryExecution {
         self.execution
     }
+    /// Ordered live entries within the requested capacity.
     pub fn hits(&self) -> &[HitResult] {
         let values = if self.list {
             &self.records[1..]

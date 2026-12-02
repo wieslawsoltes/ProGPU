@@ -18,15 +18,19 @@ pub struct GpuSeriesBuffer {
     layout: SeriesLayout,
 }
 impl GpuSeriesBuffer {
+    /// Number of immutable point records uploaded to this buffer.
     pub fn point_count(&self) -> u32 {
         self.count
     }
+    /// Original point record layout in GPU storage.
     pub fn layout(&self) -> SeriesLayout {
         self.layout
     }
+    /// Actual allocation size reported by the GPU buffer.
     pub fn allocated_bytes(&self) -> u64 {
         self.buffer.size()
     }
+    /// Check the provenance of the GPU buffer against the actual candidate device.
     pub fn is_owned_by(&self, device: &wgpu::Device) -> bool {
         self.device == *device
     }
@@ -39,14 +43,23 @@ impl From<GpuSeriesBuffer> for SeriesSource {
 /// Actual resources produced during one preparation, never inferred cache hits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SeriesMetrics {
+    /// Drawable series occurrences prepared for GPU replay.
     pub draws: u32,
+    /// Actual point uploads in bytes.
     pub point_upload_bytes: u64,
+    /// Point buffers allocated during preparation.
     pub point_allocations: u32,
+    /// Draws using an existing point generation.
     pub point_reuses: u32,
+    /// Actual uniform storage produced for the draws.
     pub uniform_bytes: u64,
+    /// Records packed through the CPU SIMD policy.
     pub simd_packed_points: u64,
+    /// Records packed through the explicit scalar policy.
     pub scalar_packed_points: u64,
+    /// Live point generations in the renderer's bounded cache.
     pub cached_buffers: u32,
+    /// Actual retained point buffer bytes in that cache.
     pub cached_bytes: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -124,6 +137,7 @@ impl PreparedSeries {
     }
 }
 impl PreparedScene {
+    /// Work recorded when preparing the scene's point-series draws.
     pub fn series_metrics(&self) -> SeriesMetrics {
         self.series
             .as_ref()

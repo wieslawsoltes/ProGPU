@@ -107,43 +107,6 @@ pub struct ImageFilterComputeMetrics {
     /// Exact GPU copy bytes for the original zero-radius morphology route.
     pub texture_copy_bytes: u64,
 }
-impl ImageFilterComputeMetrics {
-    /// Combine complete graph inventories with atomic overflow rejection.
-    pub(crate) fn merge(&mut self, value: Self) -> Result<(), Error> {
-        let merged = Self {
-            compute_passes: self
-                .compute_passes
-                .checked_add(value.compute_passes)
-                .ok_or(Error::Capacity)?,
-            parameter_bytes: self
-                .parameter_bytes
-                .checked_add(value.parameter_bytes)
-                .ok_or(Error::Capacity)?,
-            kernel_bytes: self
-                .kernel_bytes
-                .checked_add(value.kernel_bytes)
-                .ok_or(Error::Capacity)?,
-            texture_allocations: self
-                .texture_allocations
-                .checked_add(value.texture_allocations)
-                .ok_or(Error::Capacity)?,
-            texture_bytes: self
-                .texture_bytes
-                .checked_add(value.texture_bytes)
-                .ok_or(Error::Capacity)?,
-            workgroups: self
-                .workgroups
-                .checked_add(value.workgroups)
-                .ok_or(Error::Capacity)?,
-            texture_copy_bytes: self
-                .texture_copy_bytes
-                .checked_add(value.texture_copy_bytes)
-                .ok_or(Error::Capacity)?,
-        };
-        *self = merged;
-        Ok(())
-    }
-}
 #[derive(Clone, Copy)]
 enum Kernel {
     Morphology,

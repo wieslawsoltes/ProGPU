@@ -13,14 +13,22 @@ mod readback;
 use native_readback::NativeReadback;
 pub use readback::{HitQueryOutput, HitQueryWork};
 
+/// Recorded GPU allocation, upload and submission work for a retained index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HitQueryMetrics {
+    /// Original index bytes uploaded to the GPU.
     pub index_upload_bytes: u64,
+    /// Bytes reserved for retained index and query buffers.
     pub index_buffer_bytes: u64,
+    /// Bytes written for submitted query parameters.
     pub query_upload_bytes: u64,
+    /// Bytes copied into host-readable result storage.
     pub readback_bytes: u64,
+    /// Actual compute passes dispatched.
     pub compute_passes: u64,
+    /// Actual queue submissions.
     pub submissions: u64,
+    /// Lazily created compute pipelines.
     pub pipeline_creations: u32,
 }
 
@@ -57,6 +65,7 @@ struct Resources {
     counts: [u32; 4],
 }
 impl GpuHitIndex {
+    /// Upload the original index into the creating device and select its query policy.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -280,6 +289,7 @@ impl GpuHitIndex {
             native_readback,
         })
     }
+    /// Borrow the immutable original index generation retained by this owner.
     pub fn index(&self) -> &Arc<ArchiveHitIndex> {
         &self.resources.index
     }
@@ -287,12 +297,15 @@ impl GpuHitIndex {
         let index = Arc::new(self.resources.index.rebind_native_owner(scene));
         Arc::make_mut(&mut self.resources).index = index;
     }
+    /// Resolved compute execution policy for this device and index.
     pub fn execution(&self) -> HitQueryExecution {
         self.path
     }
+    /// Return the accumulated work recorded by this GPU index.
     pub fn metrics(&self) -> HitQueryMetrics {
         self.metrics
     }
+    /// Check whether the candidate is the actual creating device.
     pub fn is_owned_by(&self, device: &wgpu::Device) -> bool {
         self.device == *device
     }
