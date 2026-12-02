@@ -1502,25 +1502,7 @@ progpu_native_status render_glyphs(
                 engine->compiled->glyph_content_revision = frame->content_revision;
                 engine->compiled->glyph_dpi_scale = frame->dpi_scale;
                 engine->compiled->glyph_opacity = draw_state.opacity;
-                engine->compiled->glyph_payload_hash = append_content_hash64(
-                    14695981039346656037ULL,
-                    engine->compiled->glyph_instances.data(),
-                    engine->compiled->glyph_instances.size() *
-                        sizeof(gpu_glyph_instance));
-                engine->compiled->glyph_payload_hash = append_content_hash64(
-                    engine->compiled->glyph_payload_hash,
-                    frame->outlines,
-                    frame->outline_count *
-                        sizeof(progpu_native_glyph_outline));
-                engine->compiled->glyph_payload_hash = append_content_hash64(
-                    engine->compiled->glyph_payload_hash,
-                    frame->segments,
-                    frame->segment_count *
-                        sizeof(progpu_native_path_segment));
-                engine->compiled->glyph_payload_hash = append_content_hash64(
-                    engine->compiled->glyph_payload_hash,
-                    outline_entries,
-                    outline_entry_count * sizeof(std::uint64_t));
+                engine->compiled->glyph_payload_hash_stale = true;
                 engine->compiled->glyph_cache_valid = true;
             }
         } catch (const std::bad_alloc&) {
@@ -1546,22 +1528,7 @@ progpu_native_status render_glyphs(
                 engine->compiled->glyph_source_alphas[index] * draw_state.opacity;
         }
         engine->compiled->glyph_opacity = draw_state.opacity;
-        engine->compiled->glyph_payload_hash = append_content_hash64(
-            14695981039346656037ULL,
-            engine->compiled->glyph_instances.data(),
-            engine->compiled->glyph_instances.size() * sizeof(gpu_glyph_instance));
-        engine->compiled->glyph_payload_hash = append_content_hash64(
-            engine->compiled->glyph_payload_hash,
-            frame->outlines,
-            frame->outline_count * sizeof(progpu_native_glyph_outline));
-        engine->compiled->glyph_payload_hash = append_content_hash64(
-            engine->compiled->glyph_payload_hash,
-            frame->segments,
-            frame->segment_count * sizeof(progpu_native_path_segment));
-        engine->compiled->glyph_payload_hash = append_content_hash64(
-            engine->compiled->glyph_payload_hash,
-            outline_entries,
-            outline_entry_count * sizeof(std::uint64_t));
+        engine->compiled->glyph_payload_hash_stale = true;
     }
 
     const std::uint32_t atlas_generation_before =
@@ -2156,6 +2123,22 @@ progpu_native_status render_glyphs(
     std::uint64_t payload_hash = 0U;
     if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U) {
+        if (retain_compiled_payload && engine->compiled->glyph_payload_hash_stale) {
+            // The instances, outlines, segments and registered outlines of the
+            // compiled payload: this frame's, which a payload hit holds unchanged.
+            auto hash = append_content_hash64(
+                14695981039346656037ULL,
+                engine->compiled->glyph_instances.data(),
+                engine->compiled->glyph_instances.size() * sizeof(gpu_glyph_instance));
+            hash = append_content_hash64(hash, frame->outlines,
+                frame->outline_count * sizeof(progpu_native_glyph_outline));
+            hash = append_content_hash64(hash, frame->segments,
+                frame->segment_count * sizeof(progpu_native_path_segment));
+            hash = append_content_hash64(hash, outline_entries,
+                outline_entry_count * sizeof(std::uint64_t));
+            engine->compiled->glyph_payload_hash = hash;
+            engine->compiled->glyph_payload_hash_stale = false;
+        }
         payload_hash = retain_compiled_payload
             ? engine->compiled->glyph_payload_hash
             : append_content_hash64(

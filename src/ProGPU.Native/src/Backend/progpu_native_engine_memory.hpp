@@ -19,6 +19,7 @@ inline void collect_memory(gpu_memory_inventory& inventory, const path_raster_re
     inventory.buffer(value.records);
     inventory.buffer(value.segments);
     inventory.buffer(value.coverage);
+    inventory.buffer(value.scatter_rasters);
     inventory.buffer(value.binary_horizontal);
     inventory.buffer(value.coverage_combine_uniforms);
     inventory.buffer(value.signed_coverage_combine_uniforms);
@@ -63,6 +64,9 @@ inline void collect_memory(gpu_memory_inventory& inventory, const semantic_compi
     inventory.buffer(value.index_buffer);
     inventory.buffer(value.path_vertex_buffer);
     inventory.buffer(value.path_index_buffer);
+    inventory.buffer(value.batched_analytic_index_buffer);
+    inventory.buffer(value.batched_path_index_buffer);
+    inventory.buffer(value.batched_glyph_buffer);
     inventory.buffer(value.transform_uniform_buffer);
     inventory.buffer(value.analytic_cache.vertex_buffer);
     inventory.buffer(value.analytic_cache.index_buffer);
@@ -157,6 +161,7 @@ inline void collect_engine_memory(
     for (const auto& picture : engine.semantic_picture_mask_cache)
         if (picture) inventory.texture(picture->texture);
     for (const auto& draw : engine.compiled->image_cache.draws) collect_memory(inventory, draw);
+    for (const auto& [key, image] : engine.semantic_image_textures) inventory.texture(image.texture);
     for (const auto& slot : engine.semantic_layer_slots) collect_memory(inventory, slot);
     collect_memory(inventory, engine.semantic_root_slot);
     collect_memory(inventory, engine.semantic_advanced_source_slot);
@@ -262,7 +267,9 @@ inline std::uint64_t compiled_scene_cpu_bytes(const semantic_compiled_scene& val
         vector_bytes(value.spline_brush_indices) + vector_bytes(value.spline_segment_counts) +
         vector_bytes(value.brush_bytes) + vector_bytes(value.path_vertices) +
         vector_bytes(value.path_indices) + vector_bytes(value.path_brush_bytes) +
-        vector_bytes(value.glyph_instances) + vector_bytes(value.glyph_source_alphas);
+        vector_bytes(value.glyph_instances) + vector_bytes(value.glyph_source_alphas) +
+        vector_bytes(value.batched_analytic_indices) + vector_bytes(value.batched_path_indices) +
+        vector_bytes(value.batched_glyph_instances);
     return total;
 }
 
@@ -360,6 +367,11 @@ inline progpu_native_memory_census collect_census(progpu_native_engine& engine) 
         for (const auto buffer : inventory.buffers()) census.buffer(PROGPU_NATIVE_MEMORY_GPU_SCENE, buffer);
         for (const auto texture : inventory.textures()) census.texture(PROGPU_NATIVE_MEMORY_GPU_SCENE, texture);
     }
+    // The textures of the images the streams carry, shared by the image pages.
+    for (const auto& [key, image] : engine.semantic_image_textures) {
+        census.texture(PROGPU_NATIVE_MEMORY_GPU_SCENE, image.texture);
+    }
+    census.cpu(PROGPU_NATIVE_MEMORY_CPU_SCENE, hash_bytes(engine.semantic_image_textures), 0U);
     census.cpu(PROGPU_NATIVE_MEMORY_CPU_SCENE,
         compiled_scene_cpu_bytes(engine.compiled_root) + compiled_scene_mirror_bytes(engine.compiled_root) +
         vector_bytes(engine.semantic_scene_snapshot));

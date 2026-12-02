@@ -2689,6 +2689,25 @@ if(PROGPU_NATIVE_BUILD_SAMPLE AND NOT EMSCRIPTEN AND PROGPU_NATIVE_BUILD_WGPU_TA
         set_target_properties(progpu_native_path_benchmark PROPERTIES
             BUILD_RPATH "${webgpu_library_directory}")
     endif()
+
+    # The CPU cost of a large frame where most values change (docs/native/large-frames.md).
+    add_executable(progpu_native_frame_benchmark
+        samples/progpu_native_frame_benchmark.cpp)
+    target_compile_features(progpu_native_frame_benchmark PRIVATE cxx_std_20)
+    target_include_directories(progpu_native_frame_benchmark PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ${PROGPU_NATIVE_INTERNAL_INCLUDE_DIRECTORIES})
+    target_include_directories(progpu_native_frame_benchmark SYSTEM PRIVATE
+        "${PROGPU_NATIVE_WEBGPU_INCLUDE_DIR}")
+    target_link_libraries(progpu_native_frame_benchmark PRIVATE
+        progpu_native
+        progpu_native_scene_builder
+        "${PROGPU_NATIVE_WEBGPU_LIBRARY}")
+    progpu_native_enable_warnings(progpu_native_frame_benchmark)
+    if(APPLE OR UNIX)
+        set_target_properties(progpu_native_frame_benchmark PROPERTIES
+            BUILD_RPATH "${webgpu_library_directory}")
+    endif()
 endif()
 
 if(NOT EMSCRIPTEN)

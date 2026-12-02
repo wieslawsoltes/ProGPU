@@ -709,10 +709,11 @@ progpu_native_status progpu_native_engine_render_scene(
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_scene(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    engine->begin_semantic_image_frame();
+    return progpu::native::execution::render_scene(engine, frame, metrics);
 }
 
 progpu_native_status progpu_native_engine_apply_group_delta(
@@ -816,6 +817,7 @@ progpu_native_status progpu_native_engine_submit_scene_stream(
     }
     progpu_native_scene_header header{};
     std::memcpy(&header, stream, sizeof(header));
+    engine->begin_semantic_image_frame();
     if (header.flags == PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA) {
         // A frame of groups: the delta changes the tree, and the tree is drawn
         // as the scene it flattens to. An unchanged tree keeps its stream, which

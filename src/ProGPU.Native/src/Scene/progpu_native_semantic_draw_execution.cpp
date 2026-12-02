@@ -275,7 +275,8 @@ progpu_native_status encode_semantic_analytic_draw(
     const semantic_analytic_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_index_buffer = nullptr) {
     if (draw.vertex_count == 0U && draw.index_count == 0U) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
@@ -341,7 +342,8 @@ progpu_native_status encode_semantic_analytic_draw(
     Commands::set_vertex_buffer(
         encoder, page.vertex_buffer, page.vertex_bytes);
     Commands::set_index_buffer(
-        encoder, page.index_buffer, page.index_bytes);
+        encoder, batched_index_buffer != nullptr ? batched_index_buffer : page.index_buffer,
+        page.index_bytes);
     Commands::draw_indexed(
         encoder,
         draw.index_count,
@@ -358,7 +360,8 @@ progpu_native_status encode_semantic_path_draw(
     const semantic_path_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_index_buffer = nullptr) {
     const std::uint64_t vertex_bytes = engine.compiled->path_vertices.size() *
         sizeof(progpu::native::vector_vertex);
     const std::uint64_t index_bytes = engine.compiled->path_indices.size() *
@@ -412,7 +415,9 @@ progpu_native_status encode_semantic_path_draw(
     Commands::set_vertex_buffer(
         encoder, engine.compiled->path_vertex_buffer, vertex_bytes);
     Commands::set_index_buffer(
-        encoder, engine.compiled->path_index_buffer, index_bytes);
+        encoder,
+        batched_index_buffer != nullptr ? batched_index_buffer : engine.compiled->path_index_buffer,
+        index_bytes);
     Commands::draw_indexed(
         encoder, draw.index_count, draw.first_index, 0);
     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -425,7 +430,8 @@ progpu_native_status encode_semantic_glyph_draw(
     const semantic_glyph_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_instance_buffer = nullptr) {
     const std::uint64_t instance_bytes = engine.compiled->glyph_instances.size() *
         sizeof(gpu_glyph_instance);
     const bool painted = draw.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX;
@@ -502,7 +508,9 @@ progpu_native_status encode_semantic_glyph_draw(
             chained ? mask_chain_bind_group : mask_bind_group);
     }
     Commands::set_vertex_buffer(
-        encoder, engine.compiled->text_vertex_buffer, instance_bytes);
+        encoder,
+        batched_instance_buffer != nullptr ? batched_instance_buffer : engine.compiled->text_vertex_buffer,
+        instance_bytes);
     Commands::draw(
         encoder, 6U, draw.instance_count, 0U, draw.first_instance);
     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -697,10 +705,11 @@ progpu_native_status record_semantic_analytic_draw(
     const semantic_analytic_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_index_buffer) {
     return encode_semantic_analytic_draw<semantic_span_record_commands>(
         engine, &store, draw, target_layer, mask_bind_group,
-        mask_chain_bind_group);
+        mask_chain_bind_group, batched_index_buffer);
 }
 
 progpu_native_status record_semantic_path_draw(
@@ -709,10 +718,11 @@ progpu_native_status record_semantic_path_draw(
     const semantic_path_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_index_buffer) {
     return encode_semantic_path_draw<semantic_span_record_commands>(
         engine, &store, draw, target_layer, mask_bind_group,
-        mask_chain_bind_group);
+        mask_chain_bind_group, batched_index_buffer);
 }
 
 progpu_native_status record_semantic_glyph_draw(
@@ -721,10 +731,11 @@ progpu_native_status record_semantic_glyph_draw(
     const semantic_glyph_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_instance_buffer) {
     return encode_semantic_glyph_draw<semantic_span_record_commands>(
         engine, &store, draw, target_layer, mask_bind_group,
-        mask_chain_bind_group);
+        mask_chain_bind_group, batched_instance_buffer);
 }
 
 progpu_native_status record_semantic_image_draw(

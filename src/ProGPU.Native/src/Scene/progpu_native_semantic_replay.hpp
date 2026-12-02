@@ -189,6 +189,11 @@ struct semantic_image_draw {
     WGPUBindGroup blur_vertical_bind_group = nullptr;
     std::uint32_t first_vertex = 0U;
     std::uint32_t vertex_count = 4U;
+    // The extent of its vertices in DIPs, for a draw whose vertex stage draws them
+    // where they are (Texture.wgsl `vs_main`: neither an effect nor a live blur).
+    float bounds_min[2]{};
+    float bounds_max[2]{};
+    bool bounded = false;
     std::uint32_t sampling = PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST;
     bool has_color_matrix = false;
     bool has_effect = false;

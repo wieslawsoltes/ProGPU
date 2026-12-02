@@ -206,11 +206,29 @@ struct semantic_compiled_scene {
     bool geometry_gpu_cache_valid = false;
     std::vector<progpu::native::vector_vertex> path_vertices;
     std::vector<std::uint32_t> path_indices;
+    // The indices of the analytic and path draws the spans batch out of drawing
+    // order (each batch's draws gathered in the order they are drawn), with the
+    // buffers the spans' command lists read them from. Each holds at most the
+    // indices of its family's page.
+    std::vector<std::uint32_t> batched_analytic_indices;
+    std::vector<std::uint32_t> batched_path_indices;
+    WGPUBuffer batched_analytic_index_buffer = nullptr;
+    WGPUBuffer batched_path_index_buffer = nullptr;
+    std::uint64_t batched_analytic_index_capacity = 0U;
+    std::uint64_t batched_path_index_capacity = 0U;
+    // The same for the instances of glyph draws (each instance is one glyph).
+    std::vector<gpu_glyph_instance> batched_glyph_instances;
+    WGPUBuffer batched_glyph_buffer = nullptr;
+    std::uint64_t batched_glyph_capacity = 0U;
     std::vector<std::byte> path_brush_bytes;
     std::uint32_t path_content_revision = 0U;
     float path_dpi_scale = 0.0F;
     float path_opacity = 1.0F;
     std::uint64_t path_payload_hash = 0U;
+    // The payload hashes are diagnostics (a frame that asks for them): a compile
+    // marks them stale, and the frame that asks computes them.
+    bool path_payload_hash_stale = false;
+    bool path_payload_hash_brushes = false;
     bool path_cache_valid = false;
     bool path_gpu_cache_valid = false;
     std::vector<gpu_glyph_instance> glyph_instances;
@@ -219,6 +237,7 @@ struct semantic_compiled_scene {
     float glyph_dpi_scale = 0.0F;
     float glyph_opacity = 1.0F;
     std::uint64_t glyph_payload_hash = 0U;
+    bool glyph_payload_hash_stale = false;
     bool glyph_cache_valid = false;
     bool glyph_gpu_cache_valid = false;
     // The epoch of the glyph atlas cache the instances were built in, and the
@@ -635,6 +654,12 @@ struct progpu_native_engine {
     WGPUComputePipeline path_split_boolean_combine_pipeline = nullptr;
     WGPUBindGroupLayout path_raster_layout = nullptr;
     WGPUPipelineLayout path_raster_pipeline_layout = nullptr;
+    // The pass that writes the coverage of many rasters into the path atlas with
+    // one draw (ensure_path_scatter_pipeline).
+    WGPUShaderModule path_scatter_shader = nullptr;
+    WGPUBindGroupLayout path_scatter_layout = nullptr;
+    WGPUPipelineLayout path_scatter_pipeline_layout = nullptr;
+    WGPURenderPipeline path_scatter_pipeline = nullptr;
     WGPUSampler path_atlas_sampler = nullptr;
     WGPUTexture path_atlas_texture = nullptr;
     WGPUTextureView path_atlas_texture_view = nullptr;
@@ -977,6 +1002,40 @@ struct progpu_native_engine {
     std::unique_ptr<progpu_native_engine> semantic_picture_child_engine;
     std::vector<semantic_external_image_binding>
         semantic_external_image_bindings;
+    // The textures of the images a stream carries, by their content. A host that
+    // copies its bitmaps into every frame's stream, and draws one bitmap many
+    // times, gets one texture for each distinct image: it is made and written
+    // once and kept while frames use it. An image page holds views of these
+    // textures; the textures go when no page and no frame of the last few uses
+    // them (wgpu frees a texture with its last view).
+    struct semantic_image_texture_key {
+        std::uint64_t content_hash = 0U;
+        std::uint64_t upload_bytes = 0U;
+        std::uint32_t width = 0U;
+        std::uint32_t height = 0U;
+        std::uint32_t row_bytes = 0U;
+        std::uint32_t format = 0U;
+        bool operator==(const semantic_image_texture_key&) const = default;
+    };
+    struct semantic_image_texture_key_hash {
+        std::size_t operator()(const semantic_image_texture_key& key) const noexcept {
+            return static_cast<std::size_t>(key.content_hash ^ (key.upload_bytes * 0x9E3779B97F4A7C15ULL) ^
+                (static_cast<std::uint64_t>(key.width) << 32U) ^ key.height ^
+                (static_cast<std::uint64_t>(key.format) << 48U));
+        }
+    };
+    struct semantic_image_texture {
+        WGPUTexture texture = nullptr;
+        WGPUTextureView view = nullptr;
+        std::uint64_t last_frame = 0U;
+    };
+    std::unordered_map<semantic_image_texture_key, semantic_image_texture,
+        semantic_image_texture_key_hash> semantic_image_textures;
+    // Counts the frames a host renders (render_scene and submit_scene_stream calls),
+    // for the age of the image textures.
+    std::uint64_t semantic_image_frame = 0U;
+    // The frames an image texture no frame used is kept for.
+    static constexpr std::uint64_t semantic_image_texture_frames = 2U;
     WGPUShaderModule semantic_3d_shader = nullptr;
     WGPURenderPipeline semantic_line_3d_pipeline = nullptr;
     WGPURenderPipeline semantic_mesh_3d_pipeline = nullptr;
@@ -1916,6 +1975,12 @@ struct progpu_native_engine {
         release_buffer(scene.index_buffer);
         release_buffer(scene.path_vertex_buffer);
         release_buffer(scene.path_index_buffer);
+        release_buffer(scene.batched_analytic_index_buffer);
+        release_buffer(scene.batched_path_index_buffer);
+        scene.batched_analytic_index_capacity = 0U;
+        scene.batched_path_index_capacity = 0U;
+        release_buffer(scene.batched_glyph_buffer);
+        scene.batched_glyph_capacity = 0U;
         release_buffer(scene.transform_uniform_buffer);
         scene.transform_slot_valid = false;
         path_atlas_cache.release(scene.path_atlas_epoch, scene.path_atlas_area);
@@ -2230,6 +2295,31 @@ struct progpu_native_engine {
         page.cache_valid = false;
     }
 
+    // Releases the engine's references to the image textures; the views pages
+    // still hold keep a texture until they are released.
+    void release_semantic_image_textures() noexcept {
+        for (auto& [key, value] : semantic_image_textures) {
+            if (value.view != nullptr) wgpuTextureViewRelease(value.view);
+            if (value.texture != nullptr) wgpuTextureRelease(value.texture);
+        }
+        semantic_image_textures.clear();
+    }
+
+    // A new frame: the image textures no frame used for a while are released.
+    void begin_semantic_image_frame() noexcept {
+        ++semantic_image_frame;
+        if (semantic_image_textures.empty()) return;
+        for (auto entry = semantic_image_textures.begin(); entry != semantic_image_textures.end();) {
+            if (entry->second.last_frame + semantic_image_texture_frames < semantic_image_frame) {
+                if (entry->second.view != nullptr) wgpuTextureViewRelease(entry->second.view);
+                if (entry->second.texture != nullptr) wgpuTextureRelease(entry->second.texture);
+                entry = semantic_image_textures.erase(entry);
+            } else {
+                ++entry;
+            }
+        }
+    }
+
     void release_semantic_external_image_bindings() noexcept {
         for (auto& binding : semantic_external_image_bindings) {
             if (binding.view != nullptr) {
@@ -2446,6 +2536,7 @@ struct progpu_native_engine {
         release_compiled_scene();
         release_semantic_layer_resources();
         semantic_picture_mask_cache.clear();
+        release_semantic_image_textures();
         release_semantic_external_image_bindings();
         release_semantic_3d_resources();
         release_semantic_hit_test_resources();
@@ -2806,6 +2897,18 @@ struct progpu_native_engine {
         }
         if (path_raster_pipeline_layout != nullptr) {
             wgpuPipelineLayoutRelease(path_raster_pipeline_layout);
+        }
+        if (path_scatter_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_scatter_pipeline);
+        }
+        if (path_scatter_pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(path_scatter_pipeline_layout);
+        }
+        if (path_scatter_layout != nullptr) {
+            wgpuBindGroupLayoutRelease(path_scatter_layout);
+        }
+        if (path_scatter_shader != nullptr) {
+            wgpuShaderModuleRelease(path_scatter_shader);
         }
         if (path_raster_layout != nullptr) {
             wgpuBindGroupLayoutRelease(path_raster_layout);

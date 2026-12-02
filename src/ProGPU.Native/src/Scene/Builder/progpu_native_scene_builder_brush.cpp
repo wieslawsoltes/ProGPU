@@ -237,6 +237,22 @@ bool valid_brush_input(
     return true;
 }
 
+// What add_solid_brush looks a brush up by: its color and opacity, bit for bit.
+std::uint64_t solid_brush_key(const progpu_native_color& color, float opacity) noexcept {
+    const float words[5]{color.r, color.g, color.b, color.a, opacity};
+    return scene_builder_detail::record_words_hash(words, sizeof(words));
+}
+
+bool same_solid_brush(
+    const progpu_native_scene_brush& brush,
+    const progpu_native_color& color,
+    float opacity) noexcept {
+    return brush.type == PROGPU_NATIVE_SCENE_BRUSH_SOLID &&
+        same_color(brush.colors[0], color) &&
+        std::bit_cast<std::uint32_t>(brush.opacity) ==
+            std::bit_cast<std::uint32_t>(opacity);
+}
+
 } // namespace
 
 bool semantic_scene_builder::add_solid_brush(
@@ -248,18 +264,15 @@ bool semantic_scene_builder::add_solid_brush(
         opacity < 0.0F || opacity > 1.0F) {
         return implementation_->fail(scene_build_error::invalid_argument);
     }
-    for (std::uint32_t index = 0U;
-         index < implementation_->brushes.size();
-         ++index) {
-        const auto& existing = implementation_->brushes[index];
-        if (existing.type == PROGPU_NATIVE_SCENE_BRUSH_SOLID &&
-            same_color(existing.colors[0], color) &&
-            std::bit_cast<std::uint32_t>(existing.opacity) ==
-                std::bit_cast<std::uint32_t>(opacity)) {
-            brush_index = index;
-            implementation_->error = scene_build_error::none;
-            return true;
-        }
+    const std::uint64_t key = solid_brush_key(color, opacity);
+    const std::uint32_t existing = implementation_->solid_brush_index.find(
+        key, [&](std::uint32_t index) {
+            return same_solid_brush(implementation_->brushes[index], color, opacity);
+        });
+    if (existing != scene_builder_detail::first_record_index::none) {
+        brush_index = existing;
+        implementation_->error = scene_build_error::none;
+        return true;
     }
     if (implementation_->brushes.size() >=
         PROGPU_NATIVE_SCENE_MAX_BRUSHES) {
@@ -291,6 +304,7 @@ bool semantic_scene_builder::add_solid_brush(
             scene_builder_detail::reserve_append(
                 implementation_->brushes, 1U);
         }
+        implementation_->solid_brush_index.reserve_one();
         progpu_native_scene_brush brush{};
         brush.type = PROGPU_NATIVE_SCENE_BRUSH_SOLID;
         brush.opacity = opacity;
@@ -300,6 +314,7 @@ bool semantic_scene_builder::add_solid_brush(
         brush_index = static_cast<std::uint32_t>(
             implementation_->brushes.size());
         implementation_->brushes.push_back(brush);
+        implementation_->solid_brush_index.insert(key, brush_index);
         implementation_->error = scene_build_error::none;
         return true;
     } catch (const std::bad_alloc&) {
@@ -338,6 +353,19 @@ bool semantic_scene_builder::add_brush(
             implementation_->brushes, 1U);
         scene_builder_detail::reserve_append(
             implementation_->gradient_stops, gradient_stops.size());
+        // A solid brush added here is what add_solid_brush returns for its color
+        // and opacity, when it is the first of them.
+        const bool solid = source.type == PROGPU_NATIVE_SCENE_BRUSH_SOLID;
+        const std::uint64_t solid_key = solid
+            ? solid_brush_key(source.colors[0], source.opacity)
+            : 0U;
+        const bool first_solid = solid &&
+            implementation_->solid_brush_index.find(solid_key, [&](std::uint32_t index) {
+                return same_solid_brush(implementation_->brushes[index], source.colors[0], source.opacity);
+            }) == scene_builder_detail::first_record_index::none;
+        if (first_solid) {
+            implementation_->solid_brush_index.reserve_one();
+        }
         if (create_resource) {
             implementation::resource_entry resource{};
             resource.record.struct_size = sizeof(resource.record);
@@ -363,6 +391,9 @@ bool semantic_scene_builder::add_brush(
         brush_index = static_cast<std::uint32_t>(
             implementation_->brushes.size());
         implementation_->brushes.push_back(brush);
+        if (first_solid) {
+            implementation_->solid_brush_index.insert(solid_key, brush_index);
+        }
         implementation_->error = scene_build_error::none;
         return true;
     } catch (const std::bad_alloc&) {

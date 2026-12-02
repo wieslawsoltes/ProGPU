@@ -131,6 +131,9 @@ struct path_raster_resources {
     WGPUBuffer records = nullptr;
     WGPUBuffer segments = nullptr;
     WGPUBuffer coverage = nullptr;
+    // The rasters the scatter pass writes into the atlas, and its bindings.
+    WGPUBuffer scatter_rasters = nullptr;
+    WGPUBindGroup scatter_bind_group = nullptr;
     // A binary vertical pass reads the completed horizontal result. Both
     // buffers and the group follow this same actual submission-retirement lease.
     WGPUBuffer binary_horizontal = nullptr;
@@ -160,6 +163,8 @@ struct path_raster_resources {
     path_raster_resources& operator=(const path_raster_resources&) = delete;
 
     ~path_raster_resources() {
+        if (scatter_bind_group != nullptr) wgpuBindGroupRelease(scatter_bind_group);
+        release_buffer(scatter_rasters);
         if (binary_bind_group != nullptr) wgpuBindGroupRelease(binary_bind_group);
         release_buffer(binary_horizontal);
         if (rgb_composite != nullptr) wgpuBindGroupRelease(rgb_composite);

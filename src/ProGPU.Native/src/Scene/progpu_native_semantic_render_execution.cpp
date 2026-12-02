@@ -1,5 +1,6 @@
 #include "progpu_native_frame_execution_common.hpp"
 #include "progpu_native_semantic_draw_execution.hpp"
+#include "progpu_native_semantic_draw_bounds.hpp"
 #include "progpu_native_semantic_layer_mask_resources.hpp"
 #include "progpu_native_semantic_layer_mask.hpp"
 #include "progpu_native_semantic_glyph_identity.hpp"
@@ -10,6 +11,7 @@
 #include "progpu_native_shader_effect_resource.hpp"
 #include "progpu_native_glyph_coverage_frame.hpp"
 #include "progpu_native_3d_execution.hpp"
+#include <type_traits>
 #include <unordered_map>
 #include <array>
 #include <cstdio>
@@ -3895,12 +3897,61 @@ progpu_native_status render_scene(
                     draw.view = external_binding->view;
                     progpu::native::webgpu::texture_view_add_ref(draw.view);
                 } else {
-                    draw.texture = wgpuDeviceCreateTexture(
-                        engine->device,
-                        &texture_descriptor);
-                }
-                if (!external_image && !picture_image && draw.texture != nullptr) {
-                    draw.view = wgpuTextureCreateView(draw.texture, nullptr);
+                    // The texture of the image's content: made and written by the
+                    // first draw of these pixels, shared by every later one.
+                    const std::uint32_t bytes_per_pixel =
+                        (resource.flags & PROGPU_NATIVE_SCENE_IMAGE_R8) != 0U ? 1U : 4U;
+                    const std::uint64_t upload_bytes =
+                        static_cast<std::uint64_t>(image.row_bytes) *
+                            (image.image_height - 1U) +
+                        static_cast<std::uint64_t>(image.image_width) * bytes_per_pixel;
+                    const progpu_native_engine::semantic_image_texture_key key{
+                        scene_stream_hash(bytes + resource.payload_offset,
+                            static_cast<std::size_t>(upload_bytes)),
+                        upload_bytes, image.image_width, image.image_height, image.row_bytes,
+                        static_cast<std::uint32_t>(texture_descriptor.format)};
+                    auto found = engine->semantic_image_textures.find(key);
+                    if (found == engine->semantic_image_textures.end()) {
+                        progpu_native_engine::semantic_image_texture made{};
+                        made.texture = wgpuDeviceCreateTexture(
+                            engine->device,
+                            &texture_descriptor);
+                        made.view = made.texture == nullptr
+                            ? nullptr
+                            : wgpuTextureCreateView(made.texture, nullptr);
+                        if (made.view != nullptr) {
+                            progpu::native::webgpu::image_copy_texture destination{};
+                            destination.texture = made.texture;
+                            destination.aspect = WGPUTextureAspect_All;
+                            progpu::native::webgpu::texture_data_layout layout{};
+                            layout.bytesPerRow = image.row_bytes;
+                            layout.rowsPerImage = image.image_height;
+                            const WGPUExtent3D extent{
+                                image.image_width, image.image_height, 1U};
+                            wgpuQueueWriteTexture(
+                                engine->queue,
+                                &destination,
+                                bytes + resource.payload_offset,
+                                static_cast<std::size_t>(upload_bytes),
+                                &layout,
+                                &extent);
+                            semantic_image_texture_upload_bytes += upload_bytes;
+                            try {
+                                found = engine->semantic_image_textures.emplace(key, made).first;
+                            } catch (...) {
+                                wgpuTextureViewRelease(made.view);
+                                wgpuTextureRelease(made.texture);
+                                throw;
+                            }
+                        } else if (made.texture != nullptr) {
+                            wgpuTextureRelease(made.texture);
+                        }
+                    }
+                    if (found != engine->semantic_image_textures.end()) {
+                        found->second.last_frame = engine->semantic_image_frame;
+                        draw.view = found->second.view;
+                        progpu::native::webgpu::texture_view_add_ref(draw.view);
+                    }
                 }
                 const WGPUSampler image_sampler =
                     semantic::resolve_semantic_image_sampler(
@@ -3973,10 +4024,24 @@ progpu_native_status render_scene(
                         draw.has_effect = false;
                     }
                 }
+                if (!draw.has_effect && !draw.has_live_blur && draw.vertex_count != 0U &&
+                    draw.first_vertex + draw.vertex_count <= vertices.size()) {
+                    draw.bounded = true;
+                    draw.bounds_min[0] = draw.bounds_min[1] = std::numeric_limits<float>::infinity();
+                    draw.bounds_max[0] = draw.bounds_max[1] = -std::numeric_limits<float>::infinity();
+                    for (std::uint32_t vertex = draw.first_vertex; vertex < draw.first_vertex + draw.vertex_count;
+                         ++vertex) {
+                        for (std::uint32_t axis = 0U; axis < 2U; ++axis) {
+                            const float value = vertices[vertex].position[axis];
+                            draw.bounded = draw.bounded && std::isfinite(value);
+                            draw.bounds_min[axis] = std::min(draw.bounds_min[axis], value);
+                            draw.bounds_max[axis] = std::max(draw.bounds_max[axis], value);
+                        }
+                    }
+                }
                 compiled_draws.push_back(draw);
                 auto& retained_draw = compiled_draws.back();
-                if ((!external_image && !picture_image && retained_draw.texture == nullptr) ||
-                    retained_draw.view == nullptr ||
+                if (retained_draw.view == nullptr ||
                     retained_draw.texture_bind_group == nullptr ||
                     (image_options.has_color_matrix &&
                         retained_draw.color_matrix_bind_group == nullptr) ||
@@ -3992,30 +4057,6 @@ progpu_native_status render_scene(
                 }
                 if (picture_image)
                     picture_views.emplace(command.resource_index, retained_draw.view);
-                if (!external_image && !picture_image) {
-                    progpu::native::webgpu::image_copy_texture destination{};
-                    destination.texture = retained_draw.texture;
-                    destination.aspect = WGPUTextureAspect_All;
-                    progpu::native::webgpu::texture_data_layout layout{};
-                    layout.bytesPerRow = image.row_bytes;
-                    layout.rowsPerImage = image.image_height;
-                    const std::uint32_t bytes_per_pixel =
-                        (resource.flags & PROGPU_NATIVE_SCENE_IMAGE_R8) != 0U ? 1U : 4U;
-                    const std::uint64_t upload_bytes =
-                        static_cast<std::uint64_t>(image.row_bytes) *
-                            (image.image_height - 1U) +
-                        static_cast<std::uint64_t>(image.image_width) * bytes_per_pixel;
-                    const WGPUExtent3D extent{
-                        image.image_width, image.image_height, 1U};
-                    wgpuQueueWriteTexture(
-                        engine->queue,
-                        &destination,
-                        bytes + resource.payload_offset,
-                        static_cast<std::size_t>(upload_bytes),
-                        &layout,
-                        &extent);
-                    semantic_image_texture_upload_bytes += upload_bytes;
-                }
                 semantic_image_color_uniform_upload_bytes +=
                     image_options.has_color_matrix
                     ? sizeof(progpu::native::gpu_mask_sampling_uniforms)
@@ -4739,11 +4780,84 @@ progpu_native_status render_scene(
             analytic,
             path,
             glyph,
+            image,
         };
-        pending_draw_kind pending_kind = pending_draw_kind::none;
-        semantic_analytic_draw pending_analytic_draw{};
-        semantic_path_draw pending_path_draw{};
-        semantic_glyph_draw pending_glyph_draw{};
+        // An image draw of the page waiting in the batches; it joins none.
+        struct pending_image {
+            std::uint32_t index = 0U;
+        };
+        // The draws of the active span, encoded when the span ends. A span whose
+        // draws may be reordered draws them by levels (the scheme of the group
+        // pages): a draw's level is above that of every earlier draw of another
+        // batch it touches and not below one of its own batch, by the pixels it
+        // can touch (progpu_native_semantic_draw_bounds.hpp); a draw without
+        // bounds is above everything before it. Each level draws one batch per
+        // family (pipeline and bindings), its draws in drawing order: the indices
+        // of an analytic or path batch whose records are apart in the page are
+        // gathered into the compile's batched index buffer, glyph and image draws
+        // join where their records follow each other. Draws of different batches
+        // in one level touch no common pixel, so the pixels are those of the
+        // drawing order. Spans of a mask, the compiles of retained groups (whose
+        // command lists the root pass of the tree batches) and late-translated
+        // scenes keep the drawing order, merging only draws whose records follow.
+        struct pending_batch {
+            pending_draw_kind kind = pending_draw_kind::none;
+            semantic_analytic_draw analytic{};
+            semantic_path_draw path{};
+            semantic_glyph_draw glyph{};
+            pending_image image{};
+            progpu::native::draw_bounds::pixel_bounds bounds{};
+            bool bounded = false;
+            std::uint32_t key = 0U;
+            // Whether the draw reads the batched index buffer.
+            bool batched = false;
+        };
+        std::vector<pending_batch> span_draws;
+        pending_batch single_draw{};
+        bool has_single_draw = false;
+        std::vector<std::uint32_t> span_levels;
+        std::vector<std::array<std::uint32_t, 3U>> span_order;
+        std::vector<std::uint32_t> span_group_starts;
+        const bool batches_reorder = !engine->semantic_compile_only && !compiled.late_translation;
+        compiled.batched_analytic_indices.clear();
+        compiled.batched_path_indices.clear();
+        compiled.batched_glyph_instances.clear();
+        // The batched index buffers hold at most the indices of their pages; the
+        // command lists name them while they are recorded.
+        const auto ensure_batched_buffer = [&](WGPUBuffer& buffer, std::uint64_t& capacity, std::uint64_t count,
+                                               progpu::native::webgpu::buffer_usage_flags usage, const char* label) {
+            const std::uint64_t bytes = std::max<std::uint64_t>(count, 256U);
+            if (buffer != nullptr && capacity >= bytes) {
+                return;
+            }
+            if (buffer != nullptr) {
+                wgpuBufferDestroy(buffer);
+                wgpuBufferRelease(buffer);
+                buffer = nullptr;
+            }
+            capacity = 0U;
+            WGPUBufferDescriptor descriptor{};
+            descriptor.label = progpu::native::webgpu::string_view(label);
+            descriptor.usage = usage | WGPUBufferUsage_CopyDst;
+            descriptor.size = std::max<std::uint64_t>(bytes, bytes + bytes / 4U) & ~std::uint64_t{3U};
+            if (descriptor.size <= engine->max_buffer_size) {
+                buffer = wgpuDeviceCreateBuffer(engine->device, &descriptor);
+                capacity = buffer != nullptr ? descriptor.size : 0U;
+            }
+        };
+        if (batches_reorder && semantic_draw_count > 1U) {
+            ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
+                compiled.indices.size() * sizeof(std::uint32_t),
+                WGPUBufferUsage_Index, "ProGPU semantic batched analytic indices");
+            ensure_batched_buffer(compiled.batched_path_index_buffer, compiled.batched_path_index_capacity,
+                compiled.path_indices.size() * sizeof(std::uint32_t),
+                WGPUBufferUsage_Index, "ProGPU semantic batched path indices");
+            if (!compiled.glyph_instances.empty()) {
+                ensure_batched_buffer(compiled.batched_glyph_buffer, compiled.batched_glyph_capacity,
+                    compiled.glyph_instances.size() * sizeof(gpu_glyph_instance),
+                    WGPUBufferUsage_Vertex, "ProGPU semantic batched glyph instances");
+            }
+        }
         const auto release_mask_resources = [engine](
             semantic_render_bundle_span& span) noexcept {
             if (span.mask_bind_group != nullptr) {
@@ -4801,27 +4915,25 @@ progpu_native_status render_scene(
             discard_encoder();
             return status;
         };
-        const auto flush_pending_draw = [&]() {
+        const auto encode_pending_batch = [&](const pending_batch& batch) {
             progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
-            if (pending_kind == pending_draw_kind::none) {
-                return PROGPU_NATIVE_STATUS_SUCCESS;
-            }
             const auto draw_begin = trace_encode_checkpoints
                 ? cpu_clock::now() : cpu_clock::time_point{};
-            switch (pending_kind) {
+            switch (batch.kind) {
                 case pending_draw_kind::analytic:
                     status = recording_span
                         ? record_semantic_analytic_draw(
                             *engine,
                             compiled_commands,
-                            pending_analytic_draw,
+                            batch.analytic,
                             active_target_layer,
                             active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group)
+                            active_mask.mask_chain_bind_group,
+                            batch.batched ? compiled.batched_analytic_index_buffer : nullptr)
                         : encode_semantic_analytic_bundle_draw(
                             *engine,
                             bundle_encoder,
-                            pending_analytic_draw,
+                            batch.analytic,
                             active_target_layer,
                             active_mask.mask_bind_group,
                             active_mask.mask_chain_bind_group);
@@ -4831,14 +4943,15 @@ progpu_native_status render_scene(
                         ? record_semantic_path_draw(
                             *engine,
                             compiled_commands,
-                            pending_path_draw,
+                            batch.path,
                             active_target_layer,
                             active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group)
+                            active_mask.mask_chain_bind_group,
+                            batch.batched ? compiled.batched_path_index_buffer : nullptr)
                         : encode_semantic_path_bundle_draw(
                             *engine,
                             bundle_encoder,
-                            pending_path_draw,
+                            batch.path,
                             active_target_layer,
                             active_mask.mask_bind_group,
                             active_mask.mask_chain_bind_group);
@@ -4848,17 +4961,27 @@ progpu_native_status render_scene(
                         ? record_semantic_glyph_draw(
                             *engine,
                             compiled_commands,
-                            pending_glyph_draw,
+                            batch.glyph,
                             active_target_layer,
                             active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group)
+                            active_mask.mask_chain_bind_group,
+                            batch.batched ? compiled.batched_glyph_buffer : nullptr)
                         : encode_semantic_glyph_bundle_draw(
                             *engine,
                             bundle_encoder,
-                            pending_glyph_draw,
+                            batch.glyph,
                             active_target_layer,
                             active_mask.mask_bind_group,
                             active_mask.mask_chain_bind_group);
+                    break;
+                case pending_draw_kind::image:
+                    status = record_semantic_image_draw(
+                        *engine,
+                        compiled_commands,
+                        semantic_image_page.draws[batch.image.index],
+                        active_target_layer,
+                        active_mask.mask_bind_group,
+                        active_mask.mask_chain_bind_group);
                     break;
                 case pending_draw_kind::none:
                     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -4871,9 +4994,273 @@ progpu_native_status render_scene(
             if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
                 ++draw_calls;
                 ++active_bundle_draw_count;
-                pending_kind = pending_draw_kind::none;
             }
             return status;
+        };
+        // The pixels a draw of the span can touch, found when its span is drawn by
+        // levels.
+        const auto bound_pending = [&](pending_batch& entry) {
+            switch (entry.kind) {
+                case pending_draw_kind::analytic: {
+                    const auto& draw = entry.analytic;
+                    entry.bounded = draw.vertex_offset_bytes % sizeof(progpu::native::vector_vertex) == 0U &&
+                        draw.index_offset_bytes % sizeof(std::uint32_t) == 0U &&
+                        progpu::native::draw_bounds::analytic(compiled.vertices, compiled.indices,
+                            static_cast<std::uint32_t>(draw.index_offset_bytes / sizeof(std::uint32_t)),
+                            draw.index_count, 0, frame->dpi_scale, entry.bounds);
+                    break;
+                }
+                case pending_draw_kind::path:
+                    entry.bounded = progpu::native::draw_bounds::analytic(compiled.path_vertices,
+                        compiled.path_indices, entry.path.first_index, entry.path.index_count, 0,
+                        frame->dpi_scale, entry.bounds);
+                    break;
+                case pending_draw_kind::glyph:
+                    entry.bounded = entry.glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        progpu::native::draw_bounds::glyphs(compiled.glyph_instances, entry.glyph.first_instance,
+                            entry.glyph.instance_count, frame->dpi_scale, entry.bounds);
+                    break;
+                case pending_draw_kind::image: {
+                    const auto& image = semantic_image_page.draws[entry.image.index];
+                    entry.bounded = false;
+                    if (image.bounded) {
+                        progpu::native::draw_bounds::bounds_accumulator corners;
+                        corners.add(image.bounds_min[0], image.bounds_min[1]);
+                        corners.add(image.bounds_max[0], image.bounds_max[1]);
+                        entry.bounded = corners.pixels(frame->dpi_scale, entry.bounds);
+                    }
+                    break;
+                }
+                case pending_draw_kind::none:
+                    entry.bounded = false;
+                    break;
+            }
+        };
+        const auto merge_pending = [](pending_batch& batch, const pending_batch& next) {
+            if (batch.kind != next.kind || batch.batched || next.batched) {
+                return false;
+            }
+            switch (batch.kind) {
+                case pending_draw_kind::analytic:
+                    return try_merge_semantic_analytic_draw(batch.analytic, next.analytic);
+                case pending_draw_kind::path:
+                    return try_merge_semantic_path_draw(batch.path, next.path);
+                case pending_draw_kind::glyph:
+                    return try_merge_semantic_glyph_draw(batch.glyph, next.glyph);
+                default:
+                    return false;
+            }
+        };
+        // Encodes draws first..last of `sequence` (indices into span_draws), joining
+        // each to the one before where their records follow.
+        const auto encode_in_sequence = [&](const auto& sequence, std::size_t first, std::size_t last) {
+            if (first >= last) {
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+            pending_batch current = span_draws[sequence(first)];
+            for (std::size_t position = first + 1U; position < last; ++position) {
+                const auto& next = span_draws[sequence(position)];
+                if (!merge_pending(current, next)) {
+                    const auto status = encode_pending_batch(current);
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
+                    }
+                    current = next;
+                }
+            }
+            return encode_pending_batch(current);
+        };
+        // The draws of one batch of a level: one draw from the page when their
+        // records follow each other, else their indices gathered (analytic, path)
+        // or the runs whose records follow (glyphs, images).
+        const auto encode_level_batch = [&](std::size_t first, std::size_t last) {
+            const auto at = [&](std::size_t position) { return span_order[position][2]; };
+            pending_batch probe = span_draws[at(first)];
+            bool follows = true;
+            for (std::size_t position = first + 1U; follows && position < last; ++position) {
+                follows = merge_pending(probe, span_draws[at(position)]);
+            }
+            const auto kind = span_draws[at(first)].kind;
+            const bool gathers = kind == pending_draw_kind::analytic || kind == pending_draw_kind::path ||
+                (kind == pending_draw_kind::glyph &&
+                    span_draws[at(first)].glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                    compiled.batched_glyph_buffer != nullptr);
+            if (follows || last - first == 1U || !gathers) {
+                return encode_in_sequence(at, first, last);
+            }
+            pending_batch gathered = span_draws[at(first)];
+            gathered.batched = true;
+            if (kind == pending_draw_kind::analytic) {
+                auto& target = compiled.batched_analytic_indices;
+                const auto start = target.size();
+                for (std::size_t position = first; position < last; ++position) {
+                    const auto& draw = span_draws[at(position)].analytic;
+                    const auto begin = draw.index_offset_bytes / sizeof(std::uint32_t);
+                    if (begin > compiled.indices.size() || draw.index_count > compiled.indices.size() - begin) {
+                        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                            "A batched semantic analytic draw reads outside its page.");
+                    }
+                    target.insert(target.end(), compiled.indices.begin() + static_cast<std::ptrdiff_t>(begin),
+                        compiled.indices.begin() + static_cast<std::ptrdiff_t>(begin + draw.index_count));
+                }
+                // The vertices stay where the page holds them; the indices name them.
+                gathered.analytic.vertex_offset_bytes = 0U;
+                gathered.analytic.vertex_count = static_cast<std::uint32_t>(compiled.vertices.size());
+                gathered.analytic.index_offset_bytes = start * sizeof(std::uint32_t);
+                gathered.analytic.index_count = static_cast<std::uint32_t>(target.size() - start);
+            } else if (kind == pending_draw_kind::glyph) {
+                auto& target = compiled.batched_glyph_instances;
+                const auto start = target.size();
+                for (std::size_t position = first; position < last; ++position) {
+                    const auto& draw = span_draws[at(position)].glyph;
+                    if (draw.first_instance > compiled.glyph_instances.size() ||
+                        draw.instance_count > compiled.glyph_instances.size() - draw.first_instance) {
+                        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                            "A batched semantic glyph draw reads outside its page.");
+                    }
+                    target.insert(target.end(),
+                        compiled.glyph_instances.begin() + static_cast<std::ptrdiff_t>(draw.first_instance),
+                        compiled.glyph_instances.begin() +
+                            static_cast<std::ptrdiff_t>(draw.first_instance + draw.instance_count));
+                }
+                gathered.glyph.first_instance = static_cast<std::uint32_t>(start);
+                gathered.glyph.instance_count = static_cast<std::uint32_t>(target.size() - start);
+            } else {
+                auto& target = compiled.batched_path_indices;
+                const auto start = target.size();
+                for (std::size_t position = first; position < last; ++position) {
+                    const auto& draw = span_draws[at(position)].path;
+                    if (draw.first_index > compiled.path_indices.size() ||
+                        draw.index_count > compiled.path_indices.size() - draw.first_index) {
+                        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                            "A batched semantic path draw reads outside its page.");
+                    }
+                    target.insert(target.end(),
+                        compiled.path_indices.begin() + static_cast<std::ptrdiff_t>(draw.first_index),
+                        compiled.path_indices.begin() + static_cast<std::ptrdiff_t>(draw.first_index + draw.index_count));
+                }
+                gathered.path.first_index = static_cast<std::uint32_t>(start);
+                gathered.path.index_count = static_cast<std::uint32_t>(target.size() - start);
+            }
+            return encode_pending_batch(gathered);
+        };
+        const auto flush_pending_draw = [&]() {
+            if (has_single_draw) {
+                // A span that keeps the drawing order: its last draw.
+                has_single_draw = false;
+                const auto status = encode_pending_batch(single_draw);
+                if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                    return status;
+                }
+            }
+            if (span_draws.empty()) {
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+            const bool reorder = batches_reorder && recording_span &&
+                active_mask.mask_bind_group == nullptr && active_mask.mask_chain_bind_group == nullptr &&
+                compiled.batched_analytic_index_buffer != nullptr && compiled.batched_path_index_buffer != nullptr;
+            bool one_key = true;
+            for (const auto& draw : span_draws) {
+                one_key = one_key && draw.key == span_draws.front().key;
+            }
+            progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
+            if (!reorder || one_key) {
+                status = encode_in_sequence([](std::size_t position) { return position; }, 0U, span_draws.size());
+            } else {
+                // Levels, then the draws by level, by batch (first met first) and
+                // in drawing order.
+                const bool layer = active_target_layer != PROGPU_NATIVE_SCENE_NO_INDEX &&
+                    active_target_layer < engine->semantic_layer_slots.size();
+                progpu::native::draw_bounds::level_grid grid(
+                    layer ? engine->semantic_layer_slots[active_target_layer].width : frame->width,
+                    layer ? engine->semantic_layer_slots[active_target_layer].height : frame->height);
+                span_levels.resize(span_draws.size());
+                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                    auto& draw = span_draws[index];
+                    bound_pending(draw);
+                    const auto* bounds = draw.bounded ? &draw.bounds : nullptr;
+                    span_levels[index] = grid.level_of(bounds, draw.key);
+                    grid.add(bounds, span_levels[index], draw.key);
+                }
+                // Batches of one level touch no common pixel, so they may go in any
+                // order: by level, then analytic, path and glyph batches, then the
+                // draws that bind their own resources (images, painted runs), each
+                // in drawing order (a counting sort).
+                const auto group_of = [&](std::size_t index) noexcept {
+                    const auto key = span_draws[index].key;
+                    return span_levels[index] * 4U + (key < 3U ? key : 3U);
+                };
+                std::uint32_t groups = 0U;
+                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                    groups = std::max(groups, group_of(index) + 1U);
+                }
+                span_group_starts.assign(static_cast<std::size_t>(groups) + 1U, 0U);
+                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                    ++span_group_starts[group_of(index) + 1U];
+                }
+                for (std::size_t group = 1U; group < span_group_starts.size(); ++group) {
+                    span_group_starts[group] += span_group_starts[group - 1U];
+                }
+                span_order.resize(span_draws.size());
+                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                    span_order[span_group_starts[group_of(index)]++] = {
+                        span_levels[index], span_draws[index].key, static_cast<std::uint32_t>(index)};
+                }
+                std::size_t first = 0U;
+                while (status == PROGPU_NATIVE_STATUS_SUCCESS && first < span_order.size()) {
+                    std::size_t last = first + 1U;
+                    while (last < span_order.size() && span_order[last][0] == span_order[first][0] &&
+                        span_order[last][1] == span_order[first][1]) {
+                        ++last;
+                    }
+                    status = encode_level_batch(first, last);
+                    first = last;
+                }
+            }
+            span_draws.clear();
+            return status;
+        };
+        // Takes a draw of the active span (see pending_batch).
+        const auto queue_pending_draw = [&](pending_draw_kind kind, const auto& draw) {
+            pending_batch entry{};
+            entry.kind = kind;
+            using draw_type = std::decay_t<decltype(draw)>;
+            const bool reorder = batches_reorder && recording_span &&
+                active_mask.mask_bind_group == nullptr && active_mask.mask_chain_bind_group == nullptr;
+            if constexpr (std::is_same_v<draw_type, semantic_analytic_draw>) {
+                entry.analytic = draw;
+                entry.key = 0U;
+            } else if constexpr (std::is_same_v<draw_type, semantic_path_draw>) {
+                entry.path = draw;
+                entry.key = 1U;
+            } else if constexpr (std::is_same_v<draw_type, semantic_glyph_draw>) {
+                entry.glyph = draw;
+                // Painted runs bind their paint: a batch for each paint.
+                entry.key = draw.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX ? 2U
+                    : 3U + std::min<std::uint32_t>(draw.paint_index, 0x7FFFFFF0U);
+            } else {
+                entry.image = draw;
+                // Each image draw binds its own texture: a batch of its own.
+                entry.key = 0x80000000U | draw.index;
+            }
+            if (!reorder) {
+                // The drawing order: a draw joins the one before when its records
+                // follow, as it always did, and is encoded when the next does not.
+                if (has_single_draw && merge_pending(single_draw, entry)) {
+                    return PROGPU_NATIVE_STATUS_SUCCESS;
+                }
+                if (has_single_draw) {
+                    const auto status = encode_pending_batch(single_draw);
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
+                    }
+                }
+                single_draw = entry;
+                has_single_draw = true;
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+            span_draws.push_back(entry);
+            return PROGPU_NATIVE_STATUS_SUCCESS;
         };
         const auto finish_active_bundle = [&]() {
             if (bundle_encoder == nullptr && !recording_span) {
@@ -6084,16 +6471,7 @@ progpu_native_status render_scene(
                     if (scissor.drawable) {
                         const auto& draw =
                             semantic_analytic_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::analytic ||
-                            !try_merge_semantic_analytic_draw(
-                                pending_analytic_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_analytic_draw = draw;
-                                pending_kind = pending_draw_kind::analytic;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::analytic, draw);
                     }
                     break;
                 }
@@ -6109,16 +6487,7 @@ progpu_native_status render_scene(
                     if (scissor.drawable) {
                         const auto& draw =
                             semantic_analytic_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::analytic ||
-                            !try_merge_semantic_analytic_draw(
-                                pending_analytic_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_analytic_draw = draw;
-                                pending_kind = pending_draw_kind::analytic;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::analytic, draw);
                     }
                     break;
                 }
@@ -6134,16 +6503,7 @@ progpu_native_status render_scene(
                     if (scissor.drawable) {
                         const auto& draw =
                             semantic_analytic_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::analytic ||
-                            !try_merge_semantic_analytic_draw(
-                                pending_analytic_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_analytic_draw = draw;
-                                pending_kind = pending_draw_kind::analytic;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::analytic, draw);
                     }
                     break;
                 }
@@ -6160,16 +6520,7 @@ progpu_native_status render_scene(
                     if (scissor.drawable) {
                         const auto& draw =
                             semantic_analytic_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::analytic ||
-                            !try_merge_semantic_analytic_draw(
-                                pending_analytic_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_analytic_draw = draw;
-                                pending_kind = pending_draw_kind::analytic;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::analytic, draw);
                     }
                     break;
                 }
@@ -6185,16 +6536,7 @@ progpu_native_status render_scene(
                     if (scissor.drawable) {
                         const auto& draw =
                             semantic_analytic_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::analytic ||
-                            !try_merge_semantic_analytic_draw(
-                                pending_analytic_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_analytic_draw = draw;
-                                pending_kind = pending_draw_kind::analytic;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::analytic, draw);
                     }
                     break;
                 }
@@ -6210,16 +6552,7 @@ progpu_native_status render_scene(
                     ++semantic_path_draw_index;
                     if (scissor.drawable) {
                         const auto& draw = semantic_path_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::path ||
-                            !try_merge_semantic_path_draw(
-                                pending_path_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_path_draw = draw;
-                                pending_kind = pending_draw_kind::path;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::path, draw);
                     }
                     break;
                 }
@@ -6236,16 +6569,7 @@ progpu_native_status render_scene(
                     if (scissor.drawable) {
                         const auto& draw =
                             semantic_glyph_page.draws[draw_index];
-                        if (pending_kind != pending_draw_kind::glyph ||
-                            !try_merge_semantic_glyph_draw(
-                                pending_glyph_draw,
-                                draw)) {
-                            status = flush_pending_draw();
-                            if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
-                                pending_glyph_draw = draw;
-                                pending_kind = pending_draw_kind::glyph;
-                            }
-                        }
+                        status = queue_pending_draw(pending_draw_kind::glyph, draw);
                     }
                     break;
                 }
@@ -6258,20 +6582,14 @@ progpu_native_status render_scene(
                     }
                     const auto draw_index = semantic_image_draw_index;
                     ++semantic_image_draw_index;
-                    if (scissor.drawable) {
+                    if (scissor.drawable && recording_span) {
+                        status = queue_pending_draw(pending_draw_kind::image, pending_image{draw_index});
+                    } else if (scissor.drawable) {
                         status = flush_pending_draw();
                         if (status == PROGPU_NATIVE_STATUS_SUCCESS) {
                             const auto draw_begin = trace_encode_checkpoints
                                 ? cpu_clock::now() : cpu_clock::time_point{};
-                            status = recording_span
-                                ? record_semantic_image_draw(
-                                    *engine,
-                                    compiled_commands,
-                                    semantic_image_page.draws[draw_index],
-                                    current_target_layer,
-                                    active_mask.mask_bind_group,
-                                    active_mask.mask_chain_bind_group)
-                                : encode_semantic_image_bundle_draw(
+                            status = encode_semantic_image_bundle_draw(
                                     *engine,
                                     bundle_encoder,
                                     semantic_image_page.draws[draw_index],
@@ -6377,6 +6695,20 @@ progpu_native_status render_scene(
         const auto finish_status = finish_active_bundle();
         if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
             return fail_bundle(finish_status);
+        }
+        // What the spans gathered, before the passes that read it. It is gathered
+        // anew whenever the spans are recorded, so it is written whole.
+        {
+            const auto write = [&](WGPUBuffer buffer, const auto& values) noexcept -> std::uint64_t {
+                const std::uint64_t bytes = values.size() * sizeof(values[0]);
+                if (bytes != 0U) {
+                    wgpuQueueWriteBuffer(engine->queue, buffer, 0U, values.data(), static_cast<std::size_t>(bytes));
+                }
+                return bytes;
+            };
+            index_upload_bytes += write(compiled.batched_analytic_index_buffer, compiled.batched_analytic_indices);
+            index_upload_bytes += write(compiled.batched_path_index_buffer, compiled.batched_path_indices);
+            vertex_upload_bytes += write(compiled.batched_glyph_buffer, compiled.batched_glyph_instances);
         }
         if (!semantic_layer_vertices.empty()) {
             const std::uint64_t layer_vertex_bytes =

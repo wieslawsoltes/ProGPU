@@ -189,9 +189,11 @@ bool create_path_resources(progpu_native_engine& engine) {
 
     WGPUTextureDescriptor texture_descriptor{};
     texture_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
-    // Copied from when it grows, so that the tiles the cache keeps stay.
+    // Copied from when it grows, so that the tiles the cache keeps stay; written
+    // by the scatter pass (ensure_path_scatter_pipeline).
     texture_descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
+        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
+        WGPUTextureUsage_RenderAttachment;
     texture_descriptor.dimension = WGPUTextureDimension_2D;
     texture_descriptor.size = {
         engine.path_atlas_size,
@@ -740,6 +742,129 @@ bool ensure_text_style_buffer(
     return true;
 }
 
+namespace {
+
+// Each instance is one raster: a quad over its texels of the atlas, whose
+// fragments read their byte of the staging buffer, as a buffer-to-texture copy
+// of the raster's rows reads it. A texel center lies in exactly one quad, and an
+// R8 unorm target stores b / 255 as b.
+constexpr char path_scatter_wgsl[] = R"(
+struct ScatterRaster {
+    atlas_x: u32,
+    atlas_y: u32,
+    width: u32,
+    height: u32,
+    offset: u32,
+    row_bytes: u32,
+    atlas_size: u32,
+    reserved: u32,
+};
+
+@group(0) @binding(0) var<storage, read> coverage: array<u32>;
+@group(0) @binding(1) var<storage, read> rasters: array<ScatterRaster>;
+
+struct ScatterVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) raster: u32,
+};
+
+@vertex
+fn vs_scatter(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> ScatterVertex {
+    var corners = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+        vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0));
+    let raster = rasters[instance];
+    let texel = vec2<f32>(f32(raster.atlas_x), f32(raster.atlas_y)) +
+        corners[vertex] * vec2<f32>(f32(raster.width), f32(raster.height));
+    let size = f32(raster.atlas_size);
+    var output: ScatterVertex;
+    output.position = vec4<f32>(texel.x / size * 2.0 - 1.0, 1.0 - texel.y / size * 2.0, 0.0, 1.0);
+    output.raster = instance;
+    return output;
+}
+
+@fragment
+fn fs_scatter(input: ScatterVertex) -> @location(0) vec4<f32> {
+    let raster = rasters[input.raster];
+    let x = u32(input.position.x) - raster.atlas_x;
+    let y = u32(input.position.y) - raster.atlas_y;
+    let at = raster.offset + y * raster.row_bytes + x;
+    let value = (coverage[at >> 2u] >> ((at & 3u) * 8u)) & 255u;
+    return vec4<f32>(f32(value) / 255.0, 0.0, 0.0, 1.0);
+}
+)";
+
+} // namespace
+
+bool ensure_path_scatter_pipeline(progpu_native_engine& engine) {
+    if (engine.path_scatter_pipeline != nullptr) {
+        return true;
+    }
+    if (engine.path_scatter_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            reinterpret_cast<const std::uint8_t*>(path_scatter_wgsl), sizeof(path_scatter_wgsl) - 1U);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter");
+        engine.path_scatter_shader = wgpuDeviceCreateShaderModule(engine.device, &shader_descriptor);
+        if (engine.path_scatter_shader == nullptr) {
+            return false;
+        }
+    }
+    if (engine.path_scatter_layout == nullptr) {
+        std::array<WGPUBindGroupLayoutEntry, 2U> entries{};
+        entries[0].binding = 0U;
+        entries[0].visibility = WGPUShaderStage_Fragment;
+        entries[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        entries[0].buffer.minBindingSize = sizeof(std::uint32_t);
+        entries[1].binding = 1U;
+        entries[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        entries[1].buffer.minBindingSize = 8U * sizeof(std::uint32_t);
+        WGPUBindGroupLayoutDescriptor layout_descriptor{};
+        layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter bindings");
+        layout_descriptor.entryCount = entries.size();
+        layout_descriptor.entries = entries.data();
+        engine.path_scatter_layout = wgpuDeviceCreateBindGroupLayout(engine.device, &layout_descriptor);
+        if (engine.path_scatter_layout == nullptr) {
+            return false;
+        }
+    }
+    if (engine.path_scatter_pipeline_layout == nullptr) {
+        WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
+        pipeline_layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter layout");
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
+        pipeline_layout_descriptor.bindGroupLayouts = &engine.path_scatter_layout;
+        engine.path_scatter_pipeline_layout =
+            wgpuDeviceCreatePipelineLayout(engine.device, &pipeline_layout_descriptor);
+        if (engine.path_scatter_pipeline_layout == nullptr) {
+            return false;
+        }
+    }
+    WGPUVertexState vertex{};
+    vertex.module = engine.path_scatter_shader;
+    vertex.entryPoint = progpu::native::webgpu::string_view("vs_scatter");
+    WGPUColorTargetState target{};
+    target.format = WGPUTextureFormat_R8Unorm;
+    target.writeMask = WGPUColorWriteMask_All;
+    WGPUFragmentState fragment{};
+    fragment.module = engine.path_scatter_shader;
+    fragment.entryPoint = progpu::native::webgpu::string_view("fs_scatter");
+    fragment.targetCount = 1U;
+    fragment.targets = &target;
+    WGPURenderPipelineDescriptor descriptor{};
+    descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter pipeline");
+    descriptor.layout = engine.path_scatter_pipeline_layout;
+    descriptor.vertex = vertex;
+    descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+    descriptor.primitive.cullMode = WGPUCullMode_None;
+    descriptor.multisample.count = 1U;
+    descriptor.multisample.mask = 0xFFFFFFFFU;
+    descriptor.fragment = &fragment;
+    engine.path_scatter_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    return engine.path_scatter_pipeline != nullptr;
+}
+
 bool resize_path_atlas(
     progpu_native_engine& engine,
     std::uint32_t requested_size,
@@ -750,7 +875,8 @@ bool resize_path_atlas(
     WGPUTextureDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
     descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
+        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
+        WGPUTextureUsage_RenderAttachment;
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {requested_size, requested_size, 1U};
     descriptor.format = WGPUTextureFormat_R8Unorm;
