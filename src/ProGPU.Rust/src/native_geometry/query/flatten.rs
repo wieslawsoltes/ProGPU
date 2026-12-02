@@ -172,7 +172,7 @@ fn midpoint_scalar(a: f32, b: f32) -> f32 {
     }
 }
 
-fn distance_to_line_sq(p: Point, start: Point, end: Point) -> f64 {
+pub(super) fn distance_to_line_sq(p: Point, start: Point, end: Point) -> f64 {
     let [dx, dy] = delta(end, start);
     let [px, py] = delta(p, start);
     let length = dx * dx + dy * dy;

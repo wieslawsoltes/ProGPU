@@ -1,8 +1,15 @@
 //! Owned Direct2D-compatible path queries and producer-order sinks.
+mod capture;
 mod curved;
+mod point_description;
 mod rectangle;
 mod rectangle_boolean;
 mod shape;
+pub use capture::{
+    NativeCapturedFill, NativeCapturedStroke, NativeCapturedStrokeFigure, NativeCapturedStrokeRun,
+    NativeCapturedStrokeRuns, NativeGeometryCaptureError,
+};
+pub use point_description::NativePathPointDescription;
 pub use shape::NativeDirect2dGeometry;
 
 use super::{
@@ -23,14 +30,21 @@ pub struct NativeGeometryRect {
     pub bottom: f32,
 }
 
-impl From<[f32; 4]> for NativeGeometryRect {
-    fn from([left, top, right, bottom]: [f32; 4]) -> Self {
+impl NativeGeometryRect {
+    /// Construct source rectangle edges for a geometry operation.
+    pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
         Self {
             left,
             top,
             right,
             bottom,
         }
+    }
+}
+
+impl From<[f32; 4]> for NativeGeometryRect {
+    fn from([left, top, right, bottom]: [f32; 4]) -> Self {
+        Self::new(left, top, right, bottom)
     }
 }
 

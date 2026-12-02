@@ -10,8 +10,10 @@ pub use builder::{
 };
 pub use measure::{NativeMeasuredContour, NativePathMeasure};
 pub use query::{
-    GeometryQueryPen, GeometryStrokeQueryResult, NativeDirect2dGeometry, NativeGeometryOutline,
-    NativeGeometryPath, NativeGeometryRect, NativeGeometryRelation, NativePathGeometrySink,
+    GeometryQueryPen, GeometryStrokeQueryResult, NativeCapturedFill, NativeCapturedStroke,
+    NativeCapturedStrokeFigure, NativeCapturedStrokeRun, NativeCapturedStrokeRuns,
+    NativeDirect2dGeometry, NativeGeometryCaptureError, NativeGeometryOutline, NativeGeometryPath,
+    NativeGeometryRect, NativeGeometryRelation, NativePathGeometrySink, NativePathPointDescription,
     NativePathSimplification, NativeSimplifiedGeometrySink, NativeStrokeProperties,
     NativeStrokeStyle, NativeWidenedPath, geometry_bounds, geometry_combine, geometry_compare_fill,
     geometry_fill_contains, geometry_stroke_query, geometry_widen,

@@ -20,8 +20,11 @@ pub use arrangement::{
 };
 use bounds::{Bounds, World};
 pub use compat::{
-    NativeDirect2dGeometry, NativeGeometryRect, NativePathGeometrySink, NativePathSimplification,
-    NativeSimplifiedGeometrySink, NativeStrokeProperties, NativeStrokeStyle,
+    NativeCapturedFill, NativeCapturedStroke, NativeCapturedStrokeFigure, NativeCapturedStrokeRun,
+    NativeCapturedStrokeRuns, NativeDirect2dGeometry, NativeGeometryCaptureError,
+    NativeGeometryRect, NativePathGeometrySink, NativePathPointDescription,
+    NativePathSimplification, NativeSimplifiedGeometrySink, NativeStrokeProperties,
+    NativeStrokeStyle,
 };
 pub use fill::geometry_fill_contains;
 pub use stroke::{
