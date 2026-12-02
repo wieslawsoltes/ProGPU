@@ -1,6 +1,7 @@
 //! Connected original image factories, subset gates and explicit CPU views.
 use super::super::{Bitmap, EncodedImageFormat, RasterSampling, RasterSnapshot};
 use super::*;
+use crate::scene::Scene;
 /// Materialized immutable CPU pixels with the real source image lease. The
 /// returned pixmap borrows this object, retaining source callbacks until its end.
 #[derive(Clone, Debug)]
@@ -110,7 +111,7 @@ impl TextureImage {
     /// the existing source-frame contract before recording is evaluated.
     pub async fn from_picture(
         context: &ImageContext,
-        picture: impl Into<Arc<crate::Scene>>,
+        picture: impl Into<Arc<Scene>>,
         size: [u32; 2],
         matrix: crate::vector::Matrix4,
     ) -> Result<Self, ImageResourceError> {
@@ -129,7 +130,7 @@ impl TextureImage {
     /// the separate original four-byte image readback/portable-raster contract.
     pub async fn from_picture_with_format(
         context: &ImageContext,
-        picture: impl Into<Arc<crate::Scene>>,
+        picture: impl Into<Arc<Scene>>,
         size: [u32; 2],
         matrix: crate::vector::Matrix4,
         format: wgpu::TextureFormat,

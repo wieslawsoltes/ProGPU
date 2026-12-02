@@ -141,6 +141,13 @@ impl Pending {
         let buffer = self.buffer.take().ok_or(ImageResourceError::Abandoned)?;
         let size = self.image.storage.image.size();
         let count = byte_count(size)?;
+        let mapped = match buffer.slice(..).get_mapped_range() {
+            Ok(mapped) => mapped,
+            Err(error) => {
+                buffer.unmap();
+                return Err(ImageResourceError::Readback(error.to_string()));
+            }
+        };
         let spare = self
             .image
             .storage
@@ -156,15 +163,13 @@ impl Pending {
                 Arc::<[u8]>::from(super::super::raster::zeros(count)?)
             };
         let writable = Arc::get_mut(&mut bytes).ok_or(Error::ResourceDomain)?;
-        {
-            let mapped = buffer.slice(..).get_mapped_range();
-            let width = size[0] as usize * 4;
-            for row in 0..size[1] as usize {
-                writable[row * width..(row + 1) * width].copy_from_slice(
-                    &mapped[row * self.pitch as usize..row * self.pitch as usize + width],
-                );
-            }
+        let width = size[0] as usize * 4;
+        for row in 0..size[1] as usize {
+            writable[row * width..(row + 1) * width].copy_from_slice(
+                &mapped[row * self.pitch as usize..row * self.pitch as usize + width],
+            );
         }
+        drop(mapped);
         buffer.unmap();
         {
             let mut pool = self

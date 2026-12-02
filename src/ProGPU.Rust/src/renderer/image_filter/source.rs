@@ -3,9 +3,7 @@ use super::*;
 use crate::{
     composition::SourceRenderFrame,
     image::{ColorFilterPlan, ImageSampling},
-    image_filter::{
-        FilterArithmetic, FilterSampling, FilterShaderSource as Shader, FilterTileMode,
-    },
+    image_filter::{FilterArithmetic, FilterShaderSource as Shader, FilterTileMode},
     scene::MaterialPaint,
     vector::{Brush, BrushKind, Matrix4},
 };

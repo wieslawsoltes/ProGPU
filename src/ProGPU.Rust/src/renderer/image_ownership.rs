@@ -36,7 +36,7 @@ impl PreparedScene {
             source.retain_submitted(queue);
         }
         if let Some(owners) = self.image_source_owners.clone() {
-            crate::submission::retain_submitted(queue, owners);
+            crate::submission::retain_submitted_local(&self.device, queue, owners);
         }
         if let Some(static_dxf) = &self.static_dxf {
             static_dxf.retain_submitted(queue);
@@ -69,5 +69,15 @@ impl PreparedScene {
         if let Some(shaders) = &self.managed_shaders {
             shaders.retain_submitted(queue);
         }
+    }
+}
+
+impl Renderer {
+    /// Poll the device without blocking and retire any completed producer
+    /// leases on this thread. Useful when a native application pauses drawing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_submitted_resources(&self) -> Result<usize, wgpu::PollError> {
+        self.device.poll(wgpu::PollType::Poll)?;
+        Ok(crate::submission::retire_completed_local())
     }
 }

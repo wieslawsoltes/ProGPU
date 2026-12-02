@@ -152,6 +152,7 @@ struct VectorBindings {
     mask: Option<wgpu::BindGroup>,
 }
 struct Prepared {
+    device: wgpu::Device,
     uploaded: Arc<Uploaded>,
     target: StaticDxfTarget,
     _uniform: wgpu::Buffer,
@@ -258,8 +259,7 @@ impl PreparedStaticDxf {
         Ok(draws)
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
-        let owner = self.clone();
-        crate::submission::retain_submitted(queue, owner);
+        crate::submission::retain_submitted_local(&self.0.device, queue, self.clone());
     }
 }
 
@@ -420,7 +420,12 @@ impl StaticDxfEngine {
             requests
                 .try_reserve_exact(compiled.rasters.len())
                 .map_err(|_| Error::Capacity)?;
-            requests.extend(compiled.rasters.iter().map(|(p, r)| (p, *r)));
+            requests.extend(
+                compiled
+                    .rasters
+                    .iter()
+                    .map(|raster| (&raster.path, raster.request)),
+            );
             let rasterizer = self.rasterizer.as_mut().ok_or(Error::ResourceDomain)?;
             rasterizer.prepare_programs(&requests).await?;
             Some(rasterizer.rasterize_atlas(&requests)?)
@@ -702,6 +707,7 @@ impl StaticDxfEngine {
             ..StaticDxfMetrics::source(uploaded.source())
         };
         Ok(PreparedStaticDxf(Arc::new(Prepared {
+            device: self.device.clone(),
             uploaded: resources.clone(),
             target,
             _uniform: uniform,

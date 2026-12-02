@@ -12,7 +12,7 @@ use progpu::{
         },
         engine_resources::NativeExternalImages,
         execution::{NativeSceneFrame, NativeTargetFormat},
-        wire::{self, WireRecord, constants::*},
+        wire::{self, constants::*},
     },
     scene::Scene,
 };

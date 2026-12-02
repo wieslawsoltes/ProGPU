@@ -5,7 +5,7 @@ use crate::image::{
 use crate::image_filter::{
     FilterPlanRequest, ImageFilter, ImageFilterPlan, ImageFilteredImageDraw,
 };
-use crate::{Scene, image::ImageDraw};
+use crate::{image::ImageDraw, scene::Scene};
 impl Shader {
     /// Original public image shader factory makes a real owned base-level copy.
     /// Source callbacks retain the original submitted copy lease until completion.

@@ -145,7 +145,7 @@ async fn build_bundle(
         color_formats: &[Some(format)],
         depth_stencil: None,
         sample_count: 1,
-        multiview_mask: None,
+        multiview: None,
     });
     commands.encode_bundle(&mut encoder, &mut SpanReplayState::default())?;
     let bundle = encoder.finish(&wgpu::RenderBundleDescriptor {

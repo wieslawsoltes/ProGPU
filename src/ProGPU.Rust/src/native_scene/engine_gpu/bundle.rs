@@ -295,7 +295,7 @@ async fn prepare_three_d(
                     stencil_read_only: false,
                 }),
                 sample_count: 1,
-                multiview_mask: None,
+                multiview: None,
             });
     let mut encoded_draws = 0;
     for draw in span.draws.iter() {

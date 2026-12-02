@@ -1,9 +1,7 @@
 //! Original transparent RGBA8 render captures, replayed on the consumer encoder.
 use super::*;
 use crate::{
-    composition::SourceRenderFrame,
-    image_filter::FilterSampling,
-    vector::{Affine, Matrix4},
+    composition::SourceRenderFrame, geometry::Affine, image_filter::FilterSampling, vector::Matrix4,
 };
 pub(super) struct SceneCapture {
     renderer: Box<Renderer>,

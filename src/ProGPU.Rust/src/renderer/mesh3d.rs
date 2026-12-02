@@ -55,7 +55,7 @@ impl Renderer {
     pub(super) fn preflight_mesh3d(&self, scene: &Scene) -> Result<(u64, u32), Error> {
         let mut bytes = 0u64;
         let mut passes = 0u32;
-        for command in &scene.commands {
+        for command in scene.commands() {
             if let Command::Mesh3D(draw) = command {
                 draw.validate()?;
                 if draw.is_empty() {
@@ -75,11 +75,8 @@ impl Renderer {
         &mut self,
         scene: &'a Scene,
     ) -> Result<(Cow<'a, Scene>, Vec<Arc<PreparedMesh3D>>), Error> {
-        if !scene
-            .commands
-            .iter()
-            .any(|v| matches!(v, Command::Mesh3D(_)))
-        {
+        let commands = scene.commands();
+        if !commands.iter().any(|v| matches!(v, Command::Mesh3D(_))) {
             return Ok((Cow::Borrowed(scene), Vec::new()));
         }
         self.preflight_mesh3d(scene)?;
@@ -93,17 +90,15 @@ impl Renderer {
         engine.enter_frame(frame);
         let result = async {
             let mut resolved = scene.clone();
-            resolved.commands.clear();
-            let capacity = scene.commands.len().checked_mul(2).ok_or(Error::Capacity)?;
-            resolved
-                .commands
-                .try_reserve(capacity)
-                .map_err(|_| Error::Capacity)?;
+            let output = resolved.commands_mut();
+            output.clear();
+            let capacity = commands.len().checked_mul(2).ok_or(Error::Capacity)?;
+            output.try_reserve(capacity).map_err(|_| Error::Capacity)?;
             let mut sources = Vec::new();
-            for command in &scene.commands {
+            for command in commands {
                 if let Command::Mesh3D(draw) = command {
                     if draw.is_empty() {
-                        resolved.commands.push(Command::Empty);
+                        output.push(Command::Empty);
                         continue;
                     }
                     let plan = self.mesh3d_plan(draw)?;
@@ -113,17 +108,15 @@ impl Renderer {
                     sources.push(prepared);
                     // Extension8 selects shared last-camera state even though its
                     // own offscreen render uses independent camera uniforms.
-                    resolved
-                        .commands
-                        .push(Command::Mesh3DCamera(draw.request.view * draw.transform));
-                    resolved.commands.push(Command::Image(
+                    output.push(Command::Mesh3DCamera(draw.request.view * draw.transform));
+                    output.push(Command::Image(
                         Box::new(image),
                         crate::scene::LayerBlend::SrcOver,
                         None,
                         None,
                     ));
                 } else {
-                    resolved.commands.push(command.clone());
+                    output.push(command.clone());
                 }
             }
             Ok((Cow::Owned(resolved), sources))

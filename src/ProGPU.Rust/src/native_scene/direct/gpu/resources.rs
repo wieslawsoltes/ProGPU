@@ -196,8 +196,8 @@ impl PreparedVector {
             .await?
             .0;
         let d = pipelines.device();
-        let vertices = bytemuck::cast_slice(packet.vertices());
-        let indices = bytemuck::cast_slice(packet.indices());
+        let vertices: &[u8] = bytemuck::cast_slice(packet.vertices());
+        let indices: &[u8] = bytemuck::cast_slice(packet.indices());
         if [vertices.len(), indices.len(), packet.brush_bytes().len()]
             .into_iter()
             .any(|n| n as u64 > d.limits().max_buffer_size)

@@ -4,11 +4,14 @@ use progpu::{
     font::ManagedFont,
     image::{GpuImage, ImageAlpha, ImageDraw, ImageSampling},
     native_scene::{
-        direct::*,
+        direct::{
+            image::{NativeDirectImagePrefix, NativeDirectImageSource},
+            *,
+        },
         engine_gpu::NativeRenderAttachment,
         engine_resources::NativeImageTexture,
         execution::NativeTargetFormat,
-        wire::{self, WireRecord, constants::*},
+        wire::{self, constants::*},
     },
     scene::Scene,
 };

@@ -1,13 +1,14 @@
 //! Explicit exclusive original picture-compositor cache, keyed by actual target
 //! format within one retained context. It owns no process-global or UI source.
 use super::*;
+use crate::{renderer::Renderer, scene::Scene};
 use std::collections::HashMap;
 /// Reusable source-capture session for one actual image context. Distinct target
 /// formats own distinct renderer/pipeline/cache identities. Completed image
 /// generations remain immutable and independent of subsequent session captures.
 pub struct PictureCaptureSession {
     context: ImageContext,
-    renderers: HashMap<wgpu::TextureFormat, crate::Renderer>,
+    renderers: HashMap<wgpu::TextureFormat, Renderer>,
 }
 impl PictureCaptureSession {
     /// Retain the original context. GPU pipeline creation remains lazy.
@@ -25,7 +26,7 @@ impl PictureCaptureSession {
     /// original RGBA8/F16 distinction is preserved before drawing begins.
     pub async fn capture(
         &mut self,
-        picture: impl Into<Arc<crate::Scene>>,
+        picture: impl Into<Arc<Scene>>,
         size: [u32; 2],
         matrix: crate::vector::Matrix4,
         format: wgpu::TextureFormat,
@@ -43,9 +44,7 @@ impl PictureCaptureSession {
         // renderer; it cannot publish a partially prepared cached generation.
         let mut renderer = match self.renderers.remove(&format) {
             Some(renderer) => renderer,
-            None => {
-                crate::Renderer::new(self.context.device(), self.context.queue(), format).await?
-            }
+            None => Renderer::new(self.context.device(), self.context.queue(), format).await?,
         };
         let result = renderer.capture_source_scene(picture, frame).await;
         self.renderers.insert(format, renderer);

@@ -7,7 +7,8 @@ use super::{
     RasterExecution,
 };
 use crate::{
-    Error, Renderer, Scene, composition::SourceRenderFrame, geometry::Affine, vector::Matrix4,
+    Error, composition::SourceRenderFrame, geometry::Affine, renderer::Renderer, scene::Scene,
+    vector::Matrix4,
 };
 mod pixels;
 /// Original independent surface origin, applied to drawing rather than readback.

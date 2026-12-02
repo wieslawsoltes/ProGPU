@@ -4,7 +4,6 @@
 //! native executor reports path vertices/indices and glyph instances, excludes
 //! their outline/program slabs, and forwards only selected child counters.
 use super::*;
-use crate::native_scene::wire::WireRecord;
 
 fn sum(values: impl IntoIterator<Item = u64>) -> Result<u64, Error> {
     values

@@ -187,6 +187,7 @@ pub struct UploadMetrics {
 
 /// GPU resources for a frozen scene and physical frame.
 pub struct PreparedScene {
+    device: wgpu::Device,
     final_target_paths: bool,
     _compile_only_owners: Vec<Arc<crate::picture_archive::ArchiveGeometryDraw>>,
     hatches: Option<hatch::PreparedHatches>,
@@ -1064,6 +1065,7 @@ impl Renderer {
             ],
         });
         Ok(PreparedScene {
+            device: self.device.clone(),
             final_target_paths: false,
             _compile_only_owners: Vec::new(),
             hatches: None,

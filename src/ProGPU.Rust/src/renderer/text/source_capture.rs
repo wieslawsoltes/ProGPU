@@ -53,7 +53,7 @@ impl Renderer {
         metrics.merge(source_metrics)?;
         Ok((image, metrics))
     }
-    pub(super) async fn capture_mask_source(
+    pub(in crate::renderer) async fn capture_mask_source(
         &mut self,
         source: &Scene,
         frame: RenderFrame,

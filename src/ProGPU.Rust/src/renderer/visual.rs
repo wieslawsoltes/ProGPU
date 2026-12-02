@@ -9,10 +9,10 @@ use crate::{
             VisualSnapshot, VisualVersions,
         },
     },
-    geometry::{Affine, AnalyticPrimitive},
+    geometry::Affine,
     image::{GpuImage, ImageDraw},
     mask::{FrameAnalyticMask, Mask, MaskChannel, MaskUniforms, RenderedTextureMask, TextureMask},
-    scene::{LayerBlend, MaterialPaint},
+    scene::LayerBlend,
     shader_effect::ManagedCaptureFrame,
     vector::Matrix4,
 };

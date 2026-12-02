@@ -295,12 +295,12 @@ pub(super) fn swizzle(bytes: &mut [u8], execution: RasterExecution) {
     let mut groups = bytes.chunks_exact_mut(16);
     if execution == RasterExecution::CpuSimd {
         for group in groups.by_ref() {
-            let v = wide::u32x4::from(std::array::from_fn(|i| {
+            let v = wide::u32x4::new(std::array::from_fn(|i| {
                 u32::from_le_bytes(group[i * 4..i * 4 + 4].try_into().unwrap())
             }));
             let out = ((v & wide::u32x4::splat(0xff00ff00))
-                | ((v & wide::u32x4::splat(0xff)) << 16)
-                | ((v >> 16) & wide::u32x4::splat(0xff)))
+                | ((v & wide::u32x4::splat(0xff)) << 16u32)
+                | ((v >> 16u32) & wide::u32x4::splat(0xff)))
             .to_array();
             for (pixel, value) in group.chunks_exact_mut(4).zip(out) {
                 pixel.copy_from_slice(&value.to_le_bytes());

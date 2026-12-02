@@ -320,6 +320,18 @@ pub struct Scene {
 }
 
 impl Scene {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+
+    /// Ordered storage for a renderer-owned replay candidate, with its source
+    /// scope and placement metadata carried by the scene.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn commands_mut(&mut self) -> &mut Vec<Command> {
+        &mut self.commands
+    }
+
     /// Record one immutable triangle/strip/fan mesh as one indexed vector batch.
     /// Shader-space coordinates and all 29 vertex-color blends remain retained.
     pub fn draw_vertex_mesh(&mut self, draw: crate::vector::VertexMeshDraw) -> Result<(), Error> {
