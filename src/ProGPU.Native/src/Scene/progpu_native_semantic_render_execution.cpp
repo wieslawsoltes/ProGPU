@@ -903,10 +903,12 @@ progpu_native_status render_scene(
     preflight_target_cursor.use_group_pages(&group_plan);
     std::vector<std::uint8_t> semantic_generated_masks_budgeted;
     std::vector<std::uint8_t> semantic_glyph_resources_budgeted;
+    std::vector<std::uint8_t> semantic_image_resources_budgeted;
     compiled.glyph_keys.reset();
     try {
         semantic_generated_masks_budgeted.resize(header.resource_count, 0U);
         semantic_glyph_resources_budgeted.resize(header.resource_count, 0U);
+        semantic_image_resources_budgeted.resize(header.resource_count, 0U);
     } catch (const std::bad_alloc&) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -1884,11 +1886,14 @@ progpu_native_status render_scene(
                 compiled_index_bytes = image_options.patch_count == 0U
                     ? 6U * sizeof(std::uint32_t)
                     : 0U;
-                compiled_texture_bytes = external_image
+                const bool first_semantic_image_resource =
+                    semantic_image_resources_budgeted[command.resource_index] == 0U;
+                compiled_texture_bytes = (external_image || !first_semantic_image_resource)
                     ? 0U
                     : picture_image ? static_cast<std::uint64_t>(picture.width) * picture.height * 4U
                     : resource.payload_size;
                 if (valid) {
+                    semantic_image_resources_budgeted[command.resource_index] = 1U;
                     semantic_image_vertex_count += image_vertex_count;
                 }
                 break;
@@ -1971,9 +1976,18 @@ progpu_native_status render_scene(
                 compiled_index_bytes,
                 compiled_texture_bytes,
                 compiled_coverage_bytes)) {
+            const std::string detail = std::string(
+                "The semantic scene exceeds the bounded aggregate compilation budget (cmd=") +
+                std::to_string(command.kind) +
+                " draws=" + std::to_string(compilation_budget.draw_commands) +
+                " v=" + std::to_string(compilation_budget.vertex_bytes + compiled_vertex_bytes) +
+                " i=" + std::to_string(compilation_budget.index_bytes + compiled_index_bytes) +
+                " t=" + std::to_string(compilation_budget.texture_bytes + compiled_texture_bytes) +
+                " c=" + std::to_string(compilation_budget.coverage_bytes + compiled_coverage_bytes) +
+                " valid=" + (budget_valid ? "1" : "0") + ").";
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                "The semantic scene exceeds the bounded aggregate compilation budget.");
+                detail.c_str());
         }
         if (semantic::is_glyph_command(command.kind) &&
             first_semantic_glyph_resource) {
@@ -4841,7 +4855,7 @@ progpu_native_status render_scene(
             bool written = false;
         };
         // A run ends at a span of another kind or target before it has more states.
-        constexpr std::size_t run_state_capacity = 64U;
+        constexpr std::size_t run_state_capacity = 512U;
         // The first state is kept here, the others in run_more: a run of one
         // state, as every compile that keeps the drawing order has, allocates
         // nothing.
@@ -5338,6 +5352,75 @@ progpu_native_status render_scene(
             }
             const bool reorder = batches_reorder && recording_span &&
                 compiled.batched_analytic_index_buffer != nullptr && compiled.batched_path_index_buffer != nullptr;
+            if (reorder && span_draws.size() > 1U) {
+                // Compute pixel bounds up-front so we can cull off-scissor draws,
+                // clamp clipped draw bounds to their scissor, and elide no-op
+                // scissors when a draw lies completely inside a wider unmasked state.
+                std::uint32_t wide_state = PROGPU_NATIVE_SCENE_NO_INDEX;
+                std::uint64_t wide_area = 0U;
+                for (std::uint32_t state_index = 0U; state_index < run_state_count; ++state_index) {
+                    const auto& candidate = run_at(state_index);
+                    if (candidate.mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX) {
+                        const std::uint64_t area =
+                            static_cast<std::uint64_t>(candidate.scissor.width) *
+                            static_cast<std::uint64_t>(candidate.scissor.height);
+                        if (area > wide_area || wide_state == PROGPU_NATIVE_SCENE_NO_INDEX) {
+                            wide_area = area;
+                            wide_state = state_index;
+                        }
+                    }
+                }
+                const auto contains_bounds = [](const semantic_scissor& sc,
+                                                const progpu::native::draw_bounds::pixel_bounds& b) noexcept {
+                    const std::int64_t sx0 = static_cast<std::int64_t>(sc.x);
+                    const std::int64_t sy0 = static_cast<std::int64_t>(sc.y);
+                    const std::int64_t sx1 = sx0 + static_cast<std::int64_t>(sc.width);
+                    const std::int64_t sy1 = sy0 + static_cast<std::int64_t>(sc.height);
+                    return static_cast<std::int64_t>(b.x0) >= sx0 &&
+                        static_cast<std::int64_t>(b.y0) >= sy0 &&
+                        static_cast<std::int64_t>(b.x1) <= sx1 &&
+                        static_cast<std::int64_t>(b.y1) <= sy1;
+                };
+                std::size_t kept = 0U;
+                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                    auto& draw = span_draws[index];
+                    bound_pending(draw);
+                    if (draw.bounded) {
+                        const auto& st = run_at(draw.state);
+                        const std::int64_t sx0 = static_cast<std::int64_t>(st.scissor.x);
+                        const std::int64_t sy0 = static_cast<std::int64_t>(st.scissor.y);
+                        const std::int64_t sx1 = sx0 + static_cast<std::int64_t>(st.scissor.width);
+                        const std::int64_t sy1 = sy0 + static_cast<std::int64_t>(st.scissor.height);
+                        const std::int64_t cx0 = std::max<std::int64_t>(draw.bounds.x0, sx0);
+                        const std::int64_t cy0 = std::max<std::int64_t>(draw.bounds.y0, sy0);
+                        const std::int64_t cx1 = std::min<std::int64_t>(draw.bounds.x1, sx1);
+                        const std::int64_t cy1 = std::min<std::int64_t>(draw.bounds.y1, sy1);
+                        if (cx0 >= cx1 || cy0 >= cy1) {
+                            continue;
+                        }
+                        if (wide_state != PROGPU_NATIVE_SCENE_NO_INDEX &&
+                            draw.state != wide_state &&
+                            st.mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                            contains_bounds(st.scissor, draw.bounds) &&
+                            contains_bounds(run_at(wide_state).scissor, draw.bounds)) {
+                            draw.state = wide_state;
+                        } else {
+                            draw.bounds.x0 = static_cast<std::int32_t>(cx0);
+                            draw.bounds.y0 = static_cast<std::int32_t>(cy0);
+                            draw.bounds.x1 = static_cast<std::int32_t>(cx1);
+                            draw.bounds.y1 = static_cast<std::int32_t>(cy1);
+                        }
+                    }
+                    if (kept != index) {
+                        span_draws[kept] = draw;
+                    }
+                    ++kept;
+                }
+                span_draws.resize(kept);
+                if (span_draws.empty()) {
+                    return PROGPU_NATIVE_STATUS_SUCCESS;
+                }
+            }
             bool one_key = true;
             for (const auto& draw : span_draws) {
                 one_key = one_key && draw.key == span_draws.front().key;
@@ -5348,13 +5431,13 @@ progpu_native_status render_scene(
             }
             if (reorder && !one_state) {
                 // The batch key of a draw of a run with more than one state names
-                // the state: analytic, path and glyph draws state * 3 + family,
-                // painted runs one key for each state and paint from 0x40000000;
-                // an image's key names its draw already.
+                // the state: the 5 core families (general, path, glyph, solid_box,
+                // opaque) get state * 5 + family; painted runs get one key for each
+                // state and paint from 0x40000000; images already have unique keys.
                 bool painted = false;
                 for (auto& draw : span_draws) {
-                    if (draw.key < 3U) {
-                        draw.key = draw.state * 3U + draw.key;
+                    if (draw.key < 5U) {
+                        draw.key = draw.state * 5U + draw.key;
                     } else if (draw.key < 0x80000000U) {
                         painted = true;
                     }
@@ -5392,17 +5475,16 @@ progpu_native_status render_scene(
                 span_levels.resize(span_draws.size());
                 for (std::size_t index = 0U; index < span_draws.size(); ++index) {
                     auto& draw = span_draws[index];
-                    bound_pending(draw);
                     const auto* bounds = draw.bounded ? &draw.bounds : nullptr;
                     span_levels[index] = grid.level_of(bounds, draw.key);
                     grid.add(bounds, span_levels[index], draw.key);
                 }
                 // Batches of one level touch no common pixel, so they may go in any
-                // order: by level, then analytic, path and glyph batches, then the
-                // draws that bind their own resources (images, painted runs), each
-                // in drawing order (a counting sort). A run of more than one state
-                // orders a level by state first, so it changes state as few times
-                // as the level needs.
+                // order: by level, then the 5 primary families (general, path, glyph,
+                // solid_box, opaque), then draws that bind their own resources (images,
+                // painted runs), each in drawing order (a counting sort). A run of more
+                // than one state orders a level by state first, so it changes state as
+                // few times as the level needs.
                 if (!one_state) {
                     run_sort.resize(span_draws.size());
                     for (std::size_t index = 0U; index < span_draws.size(); ++index) {
@@ -5418,7 +5500,7 @@ progpu_native_status render_scene(
                 }
                 const auto group_of = [&](std::size_t index) noexcept {
                     const auto key = span_draws[index].key;
-                    return span_levels[index] * 4U + (key < 3U ? key : 3U);
+                    return span_levels[index] * 6U + (key < 5U ? key : 5U);
                 };
                 std::uint32_t groups = 0U;
                 for (std::size_t index = 0U; one_state && index < span_draws.size(); ++index) {
@@ -5463,13 +5545,12 @@ progpu_native_status render_scene(
             const bool reorder = batches_reorder && recording_span;
             if constexpr (std::is_same_v<draw_type, semantic_analytic_draw>) {
                 entry.analytic = draw;
-                // Each family of analytic draws has its own program: a batch for each
-                // (a gathered batch is drawn with the family of its first draw). The
-                // keys of the solid-box and opaque families are above those of painted
-                // glyph runs.
+                // Each family of analytic draws has its own program: a dedicated
+                // primary key (0=general, 3=solid_box, 4=opaque) so level batching
+                // separates and gathers them independently without interleaving.
                 entry.key = draw.family == semantic_analytic_family::general ? 0U
-                    : draw.family == semantic_analytic_family::solid_box ? 0x7FFFFFF4U
-                                                                          : 0x7FFFFFF5U;
+                    : draw.family == semantic_analytic_family::solid_box ? 3U
+                                                                          : 4U;
             } else if constexpr (std::is_same_v<draw_type, semantic_path_draw>) {
                 entry.path = draw;
                 entry.key = 1U;
@@ -5477,7 +5558,7 @@ progpu_native_status render_scene(
                 entry.glyph = draw;
                 // Painted runs bind their paint: a batch for each paint.
                 entry.key = draw.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX ? 2U
-                    : 3U + std::min<std::uint32_t>(draw.paint_index, 0x7FFFFFF0U);
+                    : 0x20000000U + std::min<std::uint32_t>(draw.paint_index, 0x1FFFFFF0U);
             } else {
                 entry.image = draw;
                 // Each image draw binds its own texture: a batch of its own.
