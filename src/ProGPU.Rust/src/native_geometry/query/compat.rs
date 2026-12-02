@@ -1,4 +1,10 @@
 //! Owned Direct2D-compatible path queries and producer-order sinks.
+mod curved;
+mod rectangle;
+mod rectangle_boolean;
+mod shape;
+pub use shape::NativeDirect2dGeometry;
+
 use super::{
     Affine2d, E, EdgeKind, GeometryQueryFigure, NativeGeometryPath, Point, World, arrangement,
     finite, flatten, stroke,

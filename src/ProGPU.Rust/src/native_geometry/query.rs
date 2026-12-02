@@ -20,7 +20,7 @@ pub use arrangement::{
 };
 use bounds::{Bounds, World};
 pub use compat::{
-    NativeGeometryRect, NativePathGeometrySink, NativePathSimplification,
+    NativeDirect2dGeometry, NativeGeometryRect, NativePathGeometrySink, NativePathSimplification,
     NativeSimplifiedGeometrySink, NativeStrokeProperties, NativeStrokeStyle,
 };
 pub use fill::geometry_fill_contains;

@@ -10,15 +10,15 @@ pub use builder::{
 };
 pub use measure::{NativeMeasuredContour, NativePathMeasure};
 pub use query::{
-    GeometryQueryPen, GeometryStrokeQueryResult, NativeGeometryOutline, NativeGeometryPath,
-    NativeGeometryRect, NativeGeometryRelation, NativePathGeometrySink, NativePathSimplification,
-    NativeSimplifiedGeometrySink, NativeStrokeProperties, NativeStrokeStyle, NativeWidenedPath,
-    geometry_bounds, geometry_combine, geometry_compare_fill, geometry_fill_contains,
-    geometry_stroke_query, geometry_widen,
+    GeometryQueryPen, GeometryStrokeQueryResult, NativeDirect2dGeometry, NativeGeometryOutline,
+    NativeGeometryPath, NativeGeometryRect, NativeGeometryRelation, NativePathGeometrySink,
+    NativePathSimplification, NativeSimplifiedGeometrySink, NativeStrokeProperties,
+    NativeStrokeStyle, NativeWidenedPath, geometry_bounds, geometry_combine, geometry_compare_fill,
+    geometry_fill_contains, geometry_stroke_query, geometry_widen,
 };
 
 use crate::native_scene::wire::constants::{
-    STATUS_INVALID_ARGUMENT, STATUS_OUT_OF_MEMORY, STATUS_UNSUPPORTED,
+    STATUS_INTERNAL_ERROR, STATUS_INVALID_ARGUMENT, STATUS_OUT_OF_MEMORY, STATUS_UNSUPPORTED,
 };
 use std::ops::Range;
 
@@ -59,6 +59,9 @@ pub enum NativeGeometryError {
     /// Required storage cannot be allocated.
     #[error("native geometry storage capacity exceeded")]
     OutOfMemory,
+    /// An admitted source operation could not complete its output topology.
+    #[error("native geometry internal error")]
+    InternalError,
     /// Caller output is too short for the complete result.
     #[error("native geometry output requires {required} elements")]
     InsufficientBuffer {
@@ -73,6 +76,7 @@ impl NativeGeometryError {
             Self::InvalidArgument | Self::InsufficientBuffer { .. } => STATUS_INVALID_ARGUMENT,
             Self::Unsupported => STATUS_UNSUPPORTED,
             Self::OutOfMemory => STATUS_OUT_OF_MEMORY,
+            Self::InternalError => STATUS_INTERNAL_ERROR,
         }
     }
 }

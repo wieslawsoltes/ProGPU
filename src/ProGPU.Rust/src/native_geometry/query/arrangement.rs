@@ -42,14 +42,14 @@ impl FillRule {
 }
 
 #[derive(Clone, Copy)]
-enum Combination {
+pub(super) enum Combination {
     Union,
     Intersect,
     Xor,
     Exclude,
 }
 impl Combination {
-    fn new(raw: u32) -> Result<Self, E> {
+    pub(super) fn new(raw: u32) -> Result<Self, E> {
         match raw {
             0 => Ok(Self::Union),
             1 => Ok(Self::Intersect),
@@ -59,7 +59,7 @@ impl Combination {
         }
     }
 
-    fn inside(self, [a, b]: [bool; 2], reverse: bool) -> bool {
+    pub(super) fn inside(self, [a, b]: [bool; 2], reverse: bool) -> bool {
         let (a, b) = if reverse { (b, a) } else { (a, b) };
         match self {
             Self::Union => a || b,
@@ -188,7 +188,7 @@ pub fn geometry_combine(
     NativeGeometryOutline::new(collect(combine_contours(first, second, mode)?)?)
 }
 
-fn combine_contours(
+pub(super) fn combine_contours(
     first: Vec<Vec<Point>>,
     second: Vec<Vec<Point>>,
     mode: Combination,
@@ -227,7 +227,7 @@ pub fn geometry_compare_fill(
     compare_contours(&first, &second)
 }
 
-fn compare_contours(
+pub(super) fn compare_contours(
     first: &[Vec<Point>],
     second: &[Vec<Point>],
 ) -> Result<NativeGeometryRelation, E> {
@@ -564,7 +564,7 @@ fn remove_nested(contours: &mut Vec<Contour>, fill: FillRule) {
     contours.retain(|c| !c.points.is_empty());
 }
 
-fn collect(mut contours: Vec<Vec<Point>>) -> Result<Vec<Vec<Point>>, E> {
+pub(super) fn collect(mut contours: Vec<Vec<Point>>) -> Result<Vec<Vec<Point>>, E> {
     for contour in &mut contours {
         if contour.len().saturating_sub(1) > u32::MAX as usize {
             return Err(E::OutOfMemory);
