@@ -145,7 +145,8 @@ namespace progpu::native {
 namespace {
 
 struct large_stack_state final {
-    std::function<void()> body;
+    void (*entry)(void*) noexcept = nullptr;
+    void* context = nullptr;
 #if defined(_WIN32)
     HANDLE handle = nullptr;
 #elif !defined(PROGPU_NATIVE_BROWSER)
@@ -155,37 +156,36 @@ struct large_stack_state final {
 
 #if defined(_WIN32)
 DWORD WINAPI run_large_stack(void* argument) {
-    static_cast<large_stack_state*>(argument)->body();
+    const auto* state = static_cast<large_stack_state*>(argument);
+    state->entry(state->context);
     return 0U;
 }
 #elif !defined(PROGPU_NATIVE_BROWSER)
 void* run_large_stack(void* argument) {
-    static_cast<large_stack_state*>(argument)->body();
+    const auto* state = static_cast<large_stack_state*>(argument);
+    state->entry(state->context);
     return nullptr;
 }
 #endif
 
 } // namespace
 
-bool large_stack_thread::start(std::function<void()> body, std::size_t stack_bytes) noexcept {
+bool large_stack_thread::start(void (*entry)(void*) noexcept, void* context, std::size_t stack_bytes) noexcept {
 #if defined(PROGPU_NATIVE_BROWSER)
-    (void)body;
+    (void)entry;
+    (void)context;
     (void)stack_bytes;
     return false;
 #else
-    if (state_ != nullptr) {
+    if (state_ != nullptr || entry == nullptr) {
         return false;
     }
     auto* state = new (std::nothrow) large_stack_state{};
     if (state == nullptr) {
         return false;
     }
-    try {
-        state->body = std::move(body);
-    } catch (...) {
-        delete state;
-        return false;
-    }
+    state->entry = entry;
+    state->context = context;
 #if defined(_WIN32)
     state->handle = CreateThread(nullptr, stack_bytes, run_large_stack, state,
         STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);

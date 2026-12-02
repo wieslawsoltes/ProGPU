@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <cstddef>
 #include <cstdint>
@@ -142,8 +143,10 @@ public:
     large_stack_thread& operator=(const large_stack_thread&) = delete;
     ~large_stack_thread() { join(); }
 
-    // False when the platform has no threads or the thread could not start.
-    bool start(std::function<void()> body, std::size_t stack_bytes) noexcept;
+    // Runs entry(context) on the thread. False when the platform has no
+    // threads or the thread could not start. A plain function pointer, not a
+    // type-erased callable: the library exports no standard-library types.
+    bool start(void (*entry)(void*) noexcept, void* context, std::size_t stack_bytes) noexcept;
     void join() noexcept;
     bool joinable() const noexcept { return state_ != nullptr; }
 
@@ -162,6 +165,25 @@ private:
 // their bind group layouts come from the same descriptors, which WebGPU
 // implementations deduplicate on a device, and the fingerprint (with the
 // shared modules) must match.
+class device_pipeline_store;
+
+// The work of one prewarm, run on the store's worker thread.
+class prewarm_job {
+public:
+    virtual ~prewarm_job() = default;
+    virtual void run(device_pipeline_store& store) noexcept = 0;
+};
+
+template<class Body>
+class prewarm_job_of final : public prewarm_job {
+public:
+    explicit prewarm_job_of(Body&& body) : body_(std::move(body)) {}
+    void run(device_pipeline_store& store) noexcept override { body_(store); }
+
+private:
+    Body body_;
+};
+
 class device_pipeline_store final {
 public:
     struct statistics final {
@@ -284,7 +306,13 @@ public:
     // Starts job on the worker thread unless a prewarm is running. job makes
     // the keys given; it calls note_prewarm for each and stops early when
     // stopping() is true.
-    bool start_prewarm(std::uint64_t queued, std::function<void(device_pipeline_store&)> job) noexcept {
+    template<class Body>
+    bool start_prewarm(std::uint64_t queued, Body body) noexcept {
+        std::unique_ptr<prewarm_job> job(
+            new (std::nothrow) prewarm_job_of<Body>(std::move(body)));
+        if (job == nullptr) {
+            return false;
+        }
         const std::lock_guard lock(mutex_);
         if (prewarm_.running) {
             return false;
@@ -295,16 +323,11 @@ public:
         prewarm_.running = true;
         prewarm_.queued = queued;
         stop_.store(false);
-        const bool started = worker_.start([this, job = std::move(job)]() mutable {
-            const auto start = std::chrono::steady_clock::now();
-            job(*this);
-            const std::lock_guard done(mutex_);
-            prewarm_.running = false;
-            prewarm_.nanoseconds = elapsed_nanoseconds(start);
-            changed_.notify_all();
-        }, prewarm_stack_bytes);
+        job_ = std::move(job);
+        const bool started = worker_.start(&device_pipeline_store::run_prewarm, this, prewarm_stack_bytes);
         if (!started) {
             prewarm_.running = false;
+            job_.reset();
         }
         return started;
     }
@@ -337,6 +360,18 @@ public:
     }
 
 private:
+    // The worker's body: the job, then the prewarm's end under the lock.
+    static void run_prewarm(void* context) noexcept {
+        auto& store = *static_cast<device_pipeline_store*>(context);
+        const auto start = std::chrono::steady_clock::now();
+        store.job_->run(store);
+        const std::lock_guard done(store.mutex_);
+        store.job_.reset();
+        store.prewarm_.running = false;
+        store.prewarm_.nanoseconds = elapsed_nanoseconds(start);
+        store.changed_.notify_all();
+    }
+
     template<class Pipeline>
     struct entry final {
         pipeline_key key;
@@ -419,6 +454,7 @@ private:
     std::vector<entry<WGPUComputePipeline>> compute_;
     std::vector<module_entry> modules_;
     std::vector<pipeline_key> in_flight_;
+    std::unique_ptr<prewarm_job> job_;
     large_stack_thread worker_;
     std::atomic<bool> stop_{false};
     prewarm_status prewarm_{};
