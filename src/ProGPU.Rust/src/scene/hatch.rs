@@ -2,6 +2,7 @@
 use super::*;
 impl Scene {
     /// Record an actual hatch generation without PathAtlas substitution.
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The recorded hatch draw retains its actual material source in the shared scene representation"))]
     pub fn draw_archive_hatch(
         &mut self,
         draw: crate::picture_archive::ArchiveHatchDraw,

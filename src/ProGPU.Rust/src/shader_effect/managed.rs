@@ -349,6 +349,7 @@ impl ManagedShaderParameters {
         (0..16).filter_map(|r| self.sampler(r).map(|s| s.0))
     }
     /// Freeze a complete parameter descriptor without shader compilation or GPU work.
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The public immutable shader descriptor can retain actual browser-local GPU sampler owners"))]
     pub fn new(descriptor: ManagedShaderDescriptor) -> Result<Self, Error> {
         if descriptor.source_register >= 16 {
             return Err(Error::InvalidInput);
@@ -363,6 +364,7 @@ impl ManagedShaderParameters {
     /// Clone the original parameter snapshot for an actual implicit-input capture.
     /// Source override follows Visual.UpdateDrawParameters; geometry/UVs are
     /// provided independently by this target's fresh ManagedShaderQuad.
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "A captured sampler remains in the same shared shader descriptor used by retained replay"))]
     pub fn with_captured_input(&self, input: GpuImage) -> Self {
         let mut descriptor = (*self.0).clone();
         descriptor.input = Some(input);

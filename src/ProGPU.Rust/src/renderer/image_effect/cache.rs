@@ -79,9 +79,12 @@ impl PreflightBlurKey {
         }
     }
 }
-#[expect(
-    clippy::mutable_key_type,
-    reason = "The retained texture handles contribute only their immutable GPU identities"
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        clippy::mutable_key_type,
+        reason = "The retained texture handles contribute only their immutable GPU identities"
+    )
 )]
 pub(super) fn distinct_cost(
     draw: &crate::image_effect::ImageEffectDraw,
@@ -211,6 +214,13 @@ impl Resources {
                 resource: buffer.as_entire_binding(),
             }],
         });
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "The same parameter generation stays counted by prepared draws and the reuse pool on all targets"
+            )
+        )]
         let result = Arc::new(Parameters {
             buffer,
             binding,
@@ -315,6 +325,13 @@ impl Resources {
                 },
             ],
         });
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "Each prepared draw retains the counted binding and its actual event-loop-local source textures"
+            )
+        )]
         let result = Arc::new(TextureBinding {
             binding,
             _source: source.clone(),

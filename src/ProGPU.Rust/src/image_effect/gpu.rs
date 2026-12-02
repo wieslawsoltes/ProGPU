@@ -545,6 +545,13 @@ impl ImageBlurEngine {
                 queue.write_buffer(buffer, 0, bytemuck::bytes_of(value));
             }
         }
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "The original prepared blur and retained pool share one texture generation across the target APIs"
+            )
+        )]
         let storage = reused.unwrap_or_else(|| {
             Arc::new(ImageBlurStorage {
                 intermediate: create("ProGPU live image Gaussian intermediate"),

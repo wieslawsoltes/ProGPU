@@ -379,9 +379,12 @@ impl Renderer {
             Ok((0, 1))
         }
     }
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "The preflight hashes immutable texture identity and explicit captured generations"
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::mutable_key_type,
+            reason = "The preflight hashes immutable texture identity and explicit captured generations"
+        )
     )]
     pub(super) fn preflight_image_effects(&self, scene: &Scene) -> Result<(u64, u32), Error> {
         let mut bytes = 0u64;
@@ -398,9 +401,12 @@ impl Renderer {
         }
         Ok((bytes, passes))
     }
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "The preflight hashes immutable texture identity and explicit captured generations"
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::mutable_key_type,
+            reason = "The preflight hashes immutable texture identity and explicit captured generations"
+        )
     )]
     pub(super) fn validate_image_effects(
         &self,
@@ -462,9 +468,12 @@ impl Renderer {
         }
         Ok((texture_bytes, passes))
     }
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "Deduplication only compares immutable texture identities and captured sampling descriptors"
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::mutable_key_type,
+            reason = "Deduplication only compares immutable texture identities and captured sampling descriptors"
+        )
     )]
     pub(super) async fn prepare_image_effects(
         &mut self,
@@ -578,6 +587,13 @@ impl Renderer {
                         None
                     };
                     let reused = storage.is_some();
+                    #[cfg_attr(
+                        target_arch = "wasm32",
+                        expect(
+                            clippy::arc_with_non_send_sync,
+                            reason = "Deduplication and prepared replay share the same counted blur owner on all targets"
+                        )
+                    )]
                     let value = Arc::new(
                         state
                             .blur

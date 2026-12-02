@@ -2,6 +2,7 @@
 use super::*;
 impl Scene {
     /// Record the owned archived vector draw and its selected placement.
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The recorded vector draw shares the original material or image owner with retained replay"))]
     pub fn draw_archive_vector(
         &mut self,
         draw: crate::picture_archive::ArchiveVectorDraw,

@@ -98,6 +98,7 @@ impl GpuHitIndex {
         Self::make(device, queue, index, path, true, reusable)
     }
 
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The WebGPU query retains the same prepared index, readback leases and GPU buffers on its event loop"))]
     fn make(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -293,6 +294,7 @@ impl GpuHitIndex {
     pub fn index(&self) -> &Arc<ArchiveHitIndex> {
         &self.resources.index
     }
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "A rebound query shares the original immutable hit index with completed results"))]
     pub(crate) fn rebind_native_source(&mut self, scene: &crate::native_scene::NativeScene) {
         let index = Arc::new(self.resources.index.rebind_native_owner(scene));
         Arc::make_mut(&mut self.resources).index = index;

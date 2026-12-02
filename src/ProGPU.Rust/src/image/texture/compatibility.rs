@@ -100,8 +100,16 @@ impl TextureImage {
         // only after pixel/source/device construction succeeds.
         let mut storage = Arc::try_unwrap(image.storage).map_err(|_| Error::ResourceDomain)?;
         storage.release = ReleaseAction(release);
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "The completed storage supplies the actual GpuImage producer and release lease"
+            )
+        )]
+        let storage = Arc::new(storage);
         Ok(Self {
-            storage: Arc::new(storage),
+            storage,
             region: image.region,
             cache: image.cache,
         })

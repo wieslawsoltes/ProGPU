@@ -79,6 +79,13 @@ pub struct ImageContext(Arc<ContextState>);
 impl ImageContext {
     /// The queue must be the supplied device's actual queue. Safe wgpu performs
     /// independent backend validation when these handles are used together.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The shared context retains event-loop-local browser device and queue handles"
+        )
+    )]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self(Arc::new(ContextState {
             device: device.clone(),
@@ -205,6 +212,13 @@ impl TextureImage {
             release,
         ))
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Texture storage and portable caches supply counted producer leases to GpuImage on all targets"
+        )
+    )]
     pub(super) fn create(
         context: ImageContext,
         image: GpuImage,
@@ -276,6 +290,13 @@ impl TextureImage {
         !context.is_abandoned() && self.context().same_context(context)
     }
     /// Share a nonempty contained view; no texture copy or CPU readback occurs.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The independent view cache supplies the same counted GpuImage producer lease"
+        )
+    )]
     pub fn subset(&self, bounds: [u32; 4]) -> Result<Self, ImageResourceError> {
         let [l, t, r, b] = bounds;
         if r <= l || b <= t || r > self.region[2] || b > self.region[3] {
