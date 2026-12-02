@@ -331,7 +331,7 @@ impl NativeMaskEngine {
         target_arch = "wasm32",
         expect(
             clippy::arc_with_non_send_sync,
-            reason = "Prepared mask bindings are shared with public consumers that retain the exact binding through replay"
+            reason = "Prepared mask bindings and retained clip samples share their exact Arc owners through replay and submission"
         )
     )]
     fn prepare_node<'a>(
@@ -432,7 +432,7 @@ impl NativeMaskEngine {
                         let atlas_size = plan.atlas_size();
                         let mut prepared = clip::prepare(self, plan, request.target.size()).await?;
                         prepared.texture = retain_source(prepared.texture, request.scene.clone())?;
-                        let prepared = GpuOwner::new(prepared);
+                        let prepared = Arc::new(prepared);
                         let mut encoder =
                             self.device
                                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
