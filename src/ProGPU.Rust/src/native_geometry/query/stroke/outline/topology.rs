@@ -81,22 +81,27 @@ pub(super) fn flattened(outline: &Outline, tolerance_sq: f64) -> Result<Vec<Poin
         }
         current = edge.end;
     }
-    polygon::drop_closure(&mut points);
+    if normalize_simple(&mut points) {
+        Ok(points)
+    } else {
+        Err(E::Unsupported)
+    }
+}
+
+pub(super) fn normalize_simple(points: &mut Vec<Point>) -> bool {
+    polygon::drop_closure(points);
     points.dedup();
     if points.len() < 3 {
-        return Err(E::Unsupported);
+        return false;
     }
-    let area = polygon::area(&points);
+    let area = polygon::area(points);
     if !area.is_finite() || area == 0.0 {
-        return Err(E::Unsupported);
+        return false;
     }
     if area < 0.0 {
         points.reverse();
     }
-    if !simple(&points) {
-        return Err(E::Unsupported);
-    }
-    Ok(points)
+    simple(points)
 }
 
 pub(super) fn collapsed(points: &[Point], width: f32) -> bool {

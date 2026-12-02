@@ -9,6 +9,12 @@ pub(super) struct FlatEdge {
     pub(super) flags: u8,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CurveEdge {
+    pub(super) endpoints: FlatEdge,
+    pub(super) controls: Option<[Point; 2]>,
+}
+
 pub(super) fn visit_figure(
     path: &NativeGeometryPath,
     figure: &Figure,
@@ -18,74 +24,85 @@ pub(super) fn visit_figure(
     close: bool,
     mut emit: impl FnMut(FlatEdge) -> Result<(), E>,
 ) -> Result<(), E> {
-    let source_start = figure.start;
-    let start = world.point(source_start)?;
-    let mut source = source_start;
-    let mut current = start;
-    for (segment, edge) in path.edges[figure.edges.clone()].iter().enumerate() {
-        let target = world.point(edge.end)?;
-        let mut line = |start, end| {
-            emit(FlatEdge {
-                start,
-                end,
-                segment,
-                flags: edge.flags,
-            })
-        };
-        match edge.curve {
-            EdgeKind::Line => line(current, target)?,
-            EdgeKind::Quadratic(control) => {
-                let [a, b] = quadratic_as_cubic(source, control, edge.end);
-                flatten_cubic(
-                    [current, world.point(a)?, world.point(b)?, target],
-                    tolerance_sq,
-                    stroke_radius,
-                    0,
-                    &mut line,
-                )?;
-            }
-            EdgeKind::Cubic([a, b]) => flatten_cubic(
-                [current, world.point(a)?, world.point(b)?, target],
+    let start = world.point(figure.start)?;
+    let end = visit_curves(path, figure, world, start, true, |edge| {
+        let line = edge.endpoints;
+        if let Some([a, b]) = edge.controls {
+            let mut visit = |start, end| emit(FlatEdge { start, end, ..line });
+            flatten_cubic(
+                [line.start, a, b, line.end],
                 tolerance_sq,
                 stroke_radius,
                 0,
-                &mut line,
-            )?,
-            EdgeKind::Arc(arc) => {
-                let cubics = arc.cubics(source)?;
-                let mut pieces = cubics.iter().peekable();
-                if pieces.peek().is_none() {
-                    line(current, target)?;
-                } else {
-                    let mut from = current;
-                    for [a, b, end] in pieces {
-                        let a = world.point(a)?;
-                        let b = world.point(b)?;
-                        let end = world.point(end)?;
-                        flatten_cubic(
-                            [from, a, b, end],
-                            tolerance_sq,
-                            stroke_radius,
-                            0,
-                            &mut line,
-                        )?;
-                        from = end;
-                    }
-                }
-            }
+                &mut visit,
+            )
+        } else {
+            emit(line)
         }
-        source = edge.end;
-        current = target;
-    }
-    if close && current != start {
+    })?;
+    if close && end != start {
         emit(FlatEdge {
-            start: current,
+            start: end,
             end: start,
             segment: figure.edges.len(),
             flags: 1,
         })?;
     }
     Ok(())
+}
+
+pub(super) fn visit_curves(
+    path: &NativeGeometryPath,
+    figure: &Figure,
+    world: World,
+    start: Point,
+    keep_constant_arcs: bool,
+    mut emit: impl FnMut(CurveEdge) -> Result<(), E>,
+) -> Result<Point, E> {
+    let mut source = figure.start;
+    let mut current = start;
+    for (segment, edge) in path.edges[figure.edges.clone()].iter().enumerate() {
+        let target = world.point(edge.end)?;
+        let mut piece = |start, end, controls| {
+            emit(CurveEdge {
+                endpoints: FlatEdge {
+                    start,
+                    end,
+                    segment,
+                    flags: edge.flags,
+                },
+                controls,
+            })
+        };
+        match edge.curve {
+            EdgeKind::Line => piece(current, target, None)?,
+            EdgeKind::Quadratic(control) => {
+                let [a, b] = quadratic_as_cubic(source, control, edge.end);
+                piece(current, target, Some([world.point(a)?, world.point(b)?]))?;
+            }
+            EdgeKind::Cubic([a, b]) => {
+                piece(current, target, Some([world.point(a)?, world.point(b)?]))?;
+            }
+            EdgeKind::Arc(arc) if arc.is_line() => piece(current, target, None)?,
+            EdgeKind::Arc(arc) => {
+                let cubics = arc.cubics(source)?;
+                if keep_constant_arcs && cubics.is_empty() {
+                    piece(current, target, None)?;
+                }
+                let mut from = current;
+                for [a, b, end] in cubics.iter() {
+                    let a = world.point(a)?;
+                    let b = world.point(b)?;
+                    let end = world.point(end)?;
+                    piece(from, end, Some([a, b]))?;
+                    from = end;
+                }
+            }
+        }
+        source = edge.end;
+        current = target;
+    }
+    Ok(current)
 }
 
 pub(super) fn flatten_cubic(

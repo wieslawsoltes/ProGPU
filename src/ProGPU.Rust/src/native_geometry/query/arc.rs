@@ -11,6 +11,20 @@ pub(super) struct EndpointArc {
     large: bool,
 }
 impl EndpointArc {
+    pub(super) fn is_line(self) -> bool {
+        self.radii.contains(&0.0)
+    }
+
+    pub(super) fn source(self) -> crate::native_geometry::NativeEndpointArc {
+        crate::native_geometry::NativeEndpointArc {
+            end: self.end,
+            radii: self.radii,
+            rotation_degrees: self.degrees,
+            clockwise: self.clockwise,
+            large: self.large,
+        }
+    }
+
     pub(super) fn from_endpoint(arc: crate::native_geometry::NativeEndpointArc) -> Result<Self, E> {
         if !finite(arc.end)
             || !arc.rotation_degrees.is_finite()

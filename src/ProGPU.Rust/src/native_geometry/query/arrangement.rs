@@ -3,7 +3,7 @@ use super::{
     Affine2d, E, GeometryQueryFigure, NativeGeometryPath, PathSegment, Point, World, append,
     flatten,
 };
-use crate::native_geometry::GEOMETRY_LIMIT;
+use crate::native_geometry::{GEOMETRY_LIMIT, NativeRecordedPath};
 use crate::native_scene::wire::constants::{
     FILL_RULE_EVEN_ODD, FILL_RULE_NON_ZERO, GEOMETRY_RELATION_CONTAINS, GEOMETRY_RELATION_DISJOINT,
     GEOMETRY_RELATION_IS_CONTAINED, GEOMETRY_RELATION_OVERLAP,
@@ -185,8 +185,16 @@ pub fn geometry_combine(
 ) -> Result<NativeGeometryOutline, E> {
     let mode = Combination::new(mode)?;
     let [first, second] = operands(first, first_fill, second, second_fill, tolerance)?;
-    let result = if first.is_empty() || second.is_empty() {
-        match mode {
+    NativeGeometryOutline::new(collect(combine_contours(first, second, mode)?)?)
+}
+
+fn combine_contours(
+    first: Vec<Vec<Point>>,
+    second: Vec<Vec<Point>>,
+    mode: Combination,
+) -> Result<Vec<Vec<Point>>, E> {
+    if first.is_empty() || second.is_empty() {
+        Ok(match mode {
             Combination::Union | Combination::Xor => {
                 if first.is_empty() {
                     second
@@ -196,13 +204,12 @@ pub fn geometry_combine(
             }
             Combination::Intersect => Vec::new(),
             Combination::Exclude => first,
-        }
+        })
     } else {
         let inputs = interacting::operand_inputs(&first, &second)?;
         let arrangement = Arrangement::new(inputs.into_iter())?;
-        collect(arrangement.contours(FillRule::EvenOdd, Some((mode, false)))?)?
-    };
-    NativeGeometryOutline::new(result)
+        arrangement.contours(FillRule::EvenOdd, Some((mode, false)))
+    }
 }
 
 /// Compare the complete normalized filled coverage of two canonical paths.
@@ -217,7 +224,14 @@ pub fn geometry_compare_fill(
     if first.is_empty() || second.is_empty() {
         return Ok(NativeGeometryRelation::Disjoint);
     }
-    let inputs = interacting::operand_inputs(&first, &second)?;
+    compare_contours(&first, &second)
+}
+
+fn compare_contours(
+    first: &[Vec<Point>],
+    second: &[Vec<Point>],
+) -> Result<NativeGeometryRelation, E> {
+    let inputs = interacting::operand_inputs(first, second)?;
     let arrangement = Arrangement::new(inputs.into_iter())?;
     let first_minus_second_empty = arrangement.operand_empty(Combination::Exclude, false)?;
     let second_minus_first_empty = arrangement.operand_empty(Combination::Exclude, true)?;
@@ -227,12 +241,73 @@ pub fn geometry_compare_fill(
     if second_minus_first_empty {
         return Ok(NativeGeometryRelation::Contains);
     }
-    if polygon::boundaries_contact(&first, &second)?
+    if polygon::boundaries_contact(first, second)?
         || !arrangement.operand_empty(Combination::Intersect, false)?
     {
         return Ok(NativeGeometryRelation::Overlap);
     }
     Ok(NativeGeometryRelation::Disjoint)
+}
+
+pub(super) fn outline_recorded(
+    path: &NativeRecordedPath,
+    tolerance: f32,
+    world: Option<Affine2d>,
+) -> Result<Vec<Vec<Point>>, E> {
+    outline_raw(
+        path.geometry(),
+        FillRule::new(path.fill_mode().fill_rule())?,
+        tolerance,
+        World::new(world)?,
+    )
+}
+
+pub(super) fn combine_recorded(
+    first: &NativeRecordedPath,
+    second: &NativeRecordedPath,
+    mode: u32,
+    tolerance: f32,
+    second_transform: Option<Affine2d>,
+) -> Result<Vec<Vec<Point>>, E> {
+    let mode = Combination::new(mode)?;
+    let [first, second] = recorded_operands(first, second, tolerance, second_transform)?;
+    combine_contours(first, second, mode)
+}
+
+pub(super) fn compare_recorded(
+    first: &NativeRecordedPath,
+    second: &NativeRecordedPath,
+    tolerance: f32,
+    second_transform: Option<Affine2d>,
+) -> Result<NativeGeometryRelation, E> {
+    let [first, second] = recorded_operands(first, second, tolerance, second_transform)?;
+    if first.is_empty() || second.is_empty() {
+        return Err(E::Unsupported);
+    }
+    compare_contours(&first, &second)
+}
+
+fn recorded_operands(
+    first: &NativeRecordedPath,
+    second: &NativeRecordedPath,
+    tolerance: f32,
+    second_transform: Option<Affine2d>,
+) -> Result<[Vec<Vec<Point>>; 2], E> {
+    let world = World::new(second_transform)?;
+    Ok([
+        outline(
+            first.geometry(),
+            FillRule::new(first.fill_mode().fill_rule())?,
+            tolerance,
+            World::new(None)?,
+        )?,
+        outline(
+            second.geometry(),
+            FillRule::new(second.fill_mode().fill_rule())?,
+            tolerance,
+            world,
+        )?,
+    ])
 }
 
 fn operands(
@@ -272,6 +347,15 @@ struct Contour {
 }
 
 fn outline(
+    path: &NativeGeometryPath,
+    fill: FillRule,
+    tolerance: f32,
+    world: World,
+) -> Result<Vec<Vec<Point>>, E> {
+    collect(outline_raw(path, fill, tolerance, world)?)
+}
+
+fn outline_raw(
     path: &NativeGeometryPath,
     fill: FillRule,
     tolerance: f32,
@@ -318,7 +402,7 @@ fn outline(
             contribution: contour.contribution,
             second_operand: false,
         });
-        collect(Arrangement::new(inputs)?.contours(fill, None)?)
+        Arrangement::new(inputs)?.contours(fill, None)
     } else {
         remove_nested(&mut contours, fill);
         let mut normalized = Vec::new();
@@ -326,7 +410,7 @@ fn outline(
             .try_reserve_exact(contours.len())
             .map_err(|_| E::OutOfMemory)?;
         normalized.extend(contours.into_iter().map(|c| c.points));
-        collect(normalized)
+        Ok(normalized)
     }
 }
 

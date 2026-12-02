@@ -11,8 +11,10 @@ pub use builder::{
 pub use measure::{NativeMeasuredContour, NativePathMeasure};
 pub use query::{
     GeometryQueryPen, GeometryStrokeQueryResult, NativeGeometryOutline, NativeGeometryPath,
-    NativeGeometryRelation, NativeWidenedPath, geometry_bounds, geometry_combine,
-    geometry_compare_fill, geometry_fill_contains, geometry_stroke_query, geometry_widen,
+    NativeGeometryRect, NativeGeometryRelation, NativePathGeometrySink, NativePathSimplification,
+    NativeSimplifiedGeometrySink, NativeStrokeProperties, NativeStrokeStyle, NativeWidenedPath,
+    geometry_bounds, geometry_combine, geometry_compare_fill, geometry_fill_contains,
+    geometry_stroke_query, geometry_widen,
 };
 
 use crate::native_scene::wire::constants::{

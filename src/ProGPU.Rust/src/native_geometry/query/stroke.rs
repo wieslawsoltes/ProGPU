@@ -7,6 +7,7 @@ use crate::native_geometry::GEOMETRY_LIMIT;
 
 mod dash;
 mod hit;
+mod legacy_bounds;
 mod outline;
 pub use outline::{NativeWidenedPath, geometry_widen};
 
@@ -168,7 +169,7 @@ impl<'a> Style<'a> {
     }
 }
 
-fn validate_intervals(dashes: &[f32]) -> Result<(), E> {
+pub(super) fn validate_intervals(dashes: &[f32]) -> Result<(), E> {
     use wide::{CmpGe, CmpGt, CmpLe, f32x4 as V};
     let mut positive = false;
     let mut chunks = dashes.chunks_exact(4);
@@ -351,6 +352,32 @@ impl NativeGeometryPath {
             return Err(E::InvalidArgument);
         }
         let local = World::new(world)?.inverse(point)?;
+        self.stroke_contains_local(&style, local, tolerance)
+    }
+
+    pub(super) fn stroke_contains_compat(
+        &self,
+        pen: GeometryQueryPen,
+        dashes: &[f32],
+        point: Point,
+        tolerance: f32,
+        world: Option<Affine2d>,
+    ) -> Result<bool, E> {
+        let style = Style::new(pen, dashes, tolerance)?;
+        let local = if world.is_some() {
+            World::new(world)?.inverse(point)?
+        } else {
+            point
+        };
+        self.stroke_contains_local(&style, local, tolerance)
+    }
+
+    fn stroke_contains_local(
+        &self,
+        style: &Style<'_>,
+        local: Point,
+        tolerance: f32,
+    ) -> Result<bool, E> {
         let half = style.width * 0.5;
         let polylines = polylines(self, tolerance, style.half_width(), half != 0.0)?;
         for polyline in &polylines {
@@ -359,9 +386,9 @@ impl NativeGeometryPath {
                     hit::point(polyline.points[0], local, f64::from(half), caps)
                 })
             } else if style.dashes.is_empty() {
-                hit::solid(polyline, &style, local, half)
+                hit::solid(polyline, style, local, half)
             } else {
-                hit::dashed(polyline, &style, local)?
+                hit::dashed(polyline, style, local)?
             };
             if hit {
                 return Ok(true);

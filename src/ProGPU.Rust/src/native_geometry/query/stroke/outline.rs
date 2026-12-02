@@ -5,7 +5,7 @@ use super::{
     finite, flatten, hit, polylines,
 };
 use crate::native_geometry::{
-    GeometryQueryFigure, ImageRect, PathSegment,
+    GeometryQueryFigure, ImageRect, NativeFillMode, NativeSimplifiedGeometrySink, PathSegment,
     query::{
         bounds::Bounds,
         polygon::{self, Relation},
@@ -85,9 +85,53 @@ impl NativeGeometryPath {
         let outlines = widen(self, pen, dashes, tolerance, world)?;
         let mut bounds = Bounds::new();
         for outline in outlines {
-            outline.include_bounds(&mut bounds);
+            outline.include_bounds(&mut bounds)?;
         }
         bounds.rect()
+    }
+
+    pub(in crate::native_geometry::query) fn widen_into_compat(
+        &self,
+        pen: GeometryQueryPen,
+        dashes: &[f32],
+        tolerance: f32,
+        world: Option<Affine2d>,
+        default_style: bool,
+        sink: &mut impl NativeSimplifiedGeometrySink,
+    ) -> Result<(), E> {
+        super::super::compat::tolerance_sq(tolerance)?;
+        if !pen.thickness.is_finite() || pen.thickness < 0.0 {
+            return Err(E::InvalidArgument);
+        }
+        let transform = World::new(world)?;
+        if pen.thickness == 0.0 {
+            sink.set_fill_mode(NativeFillMode::Winding);
+            return Ok(());
+        }
+        if pen.miter_limit < 1.0 {
+            return Err(E::Unsupported);
+        }
+        let style = Style::new(pen, dashes, tolerance)?;
+        let outlines = prepare_widen(
+            self,
+            &style,
+            tolerance,
+            world.map(|_| transform),
+            default_style,
+        )?;
+        sink.set_fill_mode(NativeFillMode::Winding);
+        for outline in outlines {
+            sink.begin_figure(outline.start, true);
+            for edge in outline.edges {
+                if let Some([a, b]) = edge.cubic {
+                    sink.add_cubics(&[[a, b, edge.end]]);
+                } else {
+                    sink.add_lines(&[edge.end]);
+                }
+            }
+            sink.end_figure(true);
+        }
+        Ok(())
     }
 }
 
@@ -114,6 +158,16 @@ fn widen(
 ) -> Result<Vec<Outline>, E> {
     let style = Style::new(pen, dashes, tolerance)?;
     let world = World::new(world)?;
+    prepare_widen(path, &style, tolerance, Some(world), false)
+}
+
+fn prepare_widen(
+    path: &NativeGeometryPath,
+    style: &Style<'_>,
+    tolerance: f32,
+    world: Option<World>,
+    default_style: bool,
+) -> Result<Vec<Outline>, E> {
     let mut output = Vec::new();
     if style.width == 0.0 {
         return Ok(output);
@@ -142,13 +196,17 @@ fn widen(
             || (polyline.closed
                 && (!topology::convex(&polyline.points) || !topology::orient_closed(polyline)));
         if compound {
-            widen_polyline(polyline, &style, caps, world, true, &mut output)?;
+            widen_polyline(polyline, style, caps, world, true, &mut output)?;
             continue;
         }
-        let result = widen_polyline(polyline, &style, caps, world, false, &mut output);
+        let result = if default_style && polyline.closed && !polyline.round.iter().any(|&v| v) {
+            default_closed_outline(&polyline.points, style.half_width(), world, &mut output)
+        } else {
+            widen_polyline(polyline, style, caps, world, false, &mut output)
+        };
         if matches!(result, Err(E::Unsupported)) && (dashed || polyline.closed) {
             output.truncate(first);
-            widen_polyline(polyline, &style, caps, world, true, &mut output)?;
+            widen_polyline(polyline, style, caps, world, true, &mut output)?;
         } else {
             result?;
         }
@@ -160,7 +218,7 @@ fn point_outline(
     point: Point,
     radius: f64,
     caps: [Cap; 2],
-    world: World,
+    world: Option<World>,
     output: &mut Vec<Outline>,
 ) -> Result<(), E> {
     let first = output.len();
@@ -184,15 +242,30 @@ fn point_outline(
             .positive(output)?;
         }
     }
-    transform(&mut output[first..], placement)?;
+    transform(&mut output[first..], Some(placement))?;
     transform(&mut output[first..], world)
+}
+
+pub(super) fn point_bounds(
+    point: Point,
+    radius: f64,
+    caps: [Cap; 2],
+    world: Option<World>,
+) -> Result<Bounds, E> {
+    let mut outlines = Vec::new();
+    point_outline(point, radius, caps, world, &mut outlines)?;
+    let mut bounds = Bounds::new();
+    for outline in outlines {
+        outline.include_bounds(&mut bounds)?;
+    }
+    Ok(bounds)
 }
 
 fn widen_polyline(
     polyline: &Polyline,
     style: &Style<'_>,
     caps: [Cap; 2],
-    world: World,
+    world: Option<World>,
     compound: bool,
     output: &mut Vec<Outline>,
 ) -> Result<(), E> {
@@ -229,7 +302,7 @@ fn dashed(
     polyline: &Polyline,
     style: &Style<'_>,
     caps: [Cap; 2],
-    world: World,
+    world: Option<World>,
     compound: bool,
     output: &mut Vec<Outline>,
 ) -> Result<(), E> {
@@ -392,7 +465,7 @@ fn closed_outline(
     polyline: &Polyline,
     lines: &[Line],
     style: &Style<'_>,
-    world: World,
+    world: Option<World>,
     output: &mut Vec<Outline>,
 ) -> Result<(), E> {
     if lines.len() < 3 || lines.last().map(|line| line.end) != Some(lines[0].start) {
@@ -447,4 +520,93 @@ fn closed_outline(
     inside.reverse();
     append(output, inside)?;
     append(output, outside)
+}
+
+fn default_closed_outline(
+    points: &[Point],
+    radius: f64,
+    world: Option<World>,
+    output: &mut Vec<Outline>,
+) -> Result<(), E> {
+    let count = points.len();
+    let mut outer = default_offset(points, -radius)?;
+    let mut inner = default_offset(points, radius)?;
+    if !topology::preserves_edges(points, &inner) || !topology::normalize_simple(&mut outer) {
+        return Err(E::Unsupported);
+    }
+    let extent = polygon::scale(&inner);
+    let area_tolerance = f64::from(f32::EPSILON) * extent * extent * count.max(1) as f64 * 32.0;
+    let omit_inner = topology::convex(points) && polygon::area(&inner) <= area_tolerance;
+    if !omit_inner {
+        if !topology::normalize_simple(&mut inner) {
+            return Err(E::Unsupported);
+        }
+        let scale = polygon::scale(&outer);
+        if inner
+            .iter()
+            .any(|&point| polygon::classify(&outer, point, scale) == Relation::Outside)
+        {
+            return Err(E::Unsupported);
+        }
+        inner.reverse();
+    }
+    let append_contour = |mut points: Vec<Point>, output: &mut Vec<Outline>| -> Result<(), E> {
+        if let Some(world) = world {
+            world.points(&mut points)?;
+        }
+        let mut outline = Outline::new(points[0]);
+        for &point in &points[1..] {
+            // The default branch records every offset vertex, even if a
+            // subsequent degenerate world transform identifies two vertices.
+            append(
+                &mut outline.edges,
+                pieces::Edge {
+                    end: point,
+                    cubic: None,
+                },
+            )?;
+        }
+        append(output, outline)
+    };
+    append_contour(outer, output)?;
+    if !omit_inner {
+        append_contour(inner, output)?;
+    }
+    Ok(())
+}
+
+fn default_offset(points: &[Point], distance: f64) -> Result<Vec<Point>, E> {
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(points.len())
+        .map_err(|_| E::OutOfMemory)?;
+    let n = points.len();
+    for index in 0..n {
+        let previous = points[(index + n - 1) % n];
+        let vertex = points[index];
+        let next = points[(index + 1) % n];
+        if polygon::triangle([previous, vertex], next) == 0.0 {
+            return Err(E::Unsupported);
+        }
+        let incoming = pieces::unit(vertex, previous)?;
+        let outgoing = pieces::unit(next, vertex)?;
+        let denominator = polygon::cross(incoming, outgoing);
+        if denominator == 0.0 {
+            return Err(E::Unsupported);
+        }
+        let normal_offset = |[x, y]: [f64; 2]| Point {
+            x: (f64::from(vertex.x) - y * distance) as f32,
+            y: (f64::from(vertex.y) + x * distance) as f32,
+        };
+        let a = normal_offset(incoming);
+        let b = normal_offset(outgoing);
+        let parameter = polygon::cross(flatten::delta(b, a), outgoing) / denominator;
+        let miter = offset(a, incoming, parameter);
+        let [dx, dy] = flatten::delta(miter, vertex);
+        if !finite(miter) || dx.hypot(dy) > 10.0 * distance.abs() {
+            return Err(E::Unsupported);
+        }
+        result.push(miter);
+    }
+    Ok(result)
 }

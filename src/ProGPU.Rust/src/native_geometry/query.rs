@@ -8,6 +8,7 @@ use std::ops::Range;
 mod arc;
 mod arrangement;
 mod bounds;
+mod compat;
 mod fill;
 mod flatten;
 mod polygon;
@@ -18,6 +19,10 @@ pub use arrangement::{
     NativeGeometryOutline, NativeGeometryRelation, geometry_combine, geometry_compare_fill,
 };
 use bounds::{Bounds, World};
+pub use compat::{
+    NativeGeometryRect, NativePathGeometrySink, NativePathSimplification,
+    NativeSimplifiedGeometrySink, NativeStrokeProperties, NativeStrokeStyle,
+};
 pub use fill::geometry_fill_contains;
 pub use stroke::{
     GeometryQueryPen, GeometryStrokeQueryResult, NativeWidenedPath, geometry_stroke_query,
@@ -178,46 +183,25 @@ impl NativeGeometryPath {
     /// Tight native bounds after the world transform. Every figure contributes
     /// its start point, including hollow, move-only and unstroked geometry.
     pub fn bounds(&self, world: Option<Affine2d>) -> Result<Option<ImageRect>, E> {
-        let world = World::new(world)?;
+        self.bounds_in(World::new(world)?)?.rect()
+    }
+
+    fn bounds_in(&self, world: World) -> Result<Bounds, E> {
         let mut bounds = Bounds::new();
         for figure in &self.figures {
-            let mut source = figure.start;
-            let mut current = world.point(source)?;
-            bounds.include(current);
-            for edge in &self.edges[figure.edges.clone()] {
-                let end = world.point(edge.end)?;
-                match edge.curve {
-                    EdgeKind::Line => bounds.include(end),
-                    EdgeKind::Quadratic(control) => {
-                        let [a, b] = quadratic_as_cubic(source, control, edge.end);
-                        bounds.include_cubic(current, world.point(a)?, world.point(b)?, end);
-                    }
-                    EdgeKind::Cubic([a, b]) => {
-                        bounds.include_cubic(current, world.point(a)?, world.point(b)?, end);
-                    }
-                    EdgeKind::Arc(arc) => {
-                        let mut cubic_start = current;
-                        let cubics = arc.cubics(source)?;
-                        if cubics.is_empty() {
-                            bounds.include(end);
-                        }
-                        for [a, b, end] in cubics.iter() {
-                            let cubic_end = world.point(end)?;
-                            bounds.include_cubic(
-                                cubic_start,
-                                world.point(a)?,
-                                world.point(b)?,
-                                cubic_end,
-                            );
-                            cubic_start = cubic_end;
-                        }
-                    }
+            let start = world.point(figure.start)?;
+            bounds.include(start);
+            flatten::visit_curves(self, figure, world, start, false, |piece| {
+                let edge = piece.endpoints;
+                if let Some([a, b]) = piece.controls {
+                    bounds.include_cubic(edge.start, a, b, edge.end);
+                } else {
+                    bounds.include(edge.end);
                 }
-                source = edge.end;
-                current = end;
-            }
+                Ok(())
+            })?;
         }
-        bounds.rect()
+        Ok(bounds)
     }
 }
 

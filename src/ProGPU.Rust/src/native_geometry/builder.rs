@@ -16,7 +16,7 @@ pub enum NativeFillMode {
     Winding,
 }
 impl NativeFillMode {
-    fn fill_rule(self) -> u32 {
+    pub(super) fn fill_rule(self) -> u32 {
         match self {
             Self::Alternate => FILL_RULE_EVEN_ODD,
             Self::Winding => FILL_RULE_NON_ZERO,

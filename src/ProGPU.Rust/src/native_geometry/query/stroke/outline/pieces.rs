@@ -161,20 +161,22 @@ impl Outline {
         append(output, self)
     }
 
-    pub(super) fn include_bounds(&self, bounds: &mut Bounds) {
+    pub(super) fn include_bounds(&self, bounds: &mut Bounds) -> Result<(), E> {
         if self.edges.is_empty() {
-            return;
+            return Ok(());
         }
+        let identity = World::new(None)?;
         bounds.include(self.start);
         let mut current = self.start;
         for edge in &self.edges {
             if let Some([a, b]) = edge.cubic {
                 bounds.include_cubic(current, a, b, edge.end);
             } else {
-                bounds.include(edge.end);
+                bounds.include(identity.point(edge.end)?);
             }
             current = edge.end;
         }
+        Ok(())
     }
 
     pub(super) fn export(&self, output: &mut Vec<PathSegment>, identity: World) -> Result<(), E> {
@@ -259,7 +261,10 @@ impl Outline {
     }
 }
 
-pub(super) fn transform(outlines: &mut [Outline], world: World) -> Result<(), E> {
+pub(super) fn transform(outlines: &mut [Outline], world: Option<World>) -> Result<(), E> {
+    let Some(world) = world else {
+        return Ok(());
+    };
     let count = outlines
         .iter()
         .try_fold(0usize, |count, outline| {
