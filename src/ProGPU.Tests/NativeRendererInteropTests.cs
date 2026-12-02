@@ -41,8 +41,8 @@ public class NativeRendererInteropTests
         Assert.Contains("has_mask ? engine->image_straight_mask_pipeline : engine->image_pipeline", direct, StringComparison.Ordinal);
         Assert.Contains("engine.image_mask_pipeline", retained, StringComparison.Ordinal);
         Assert.DoesNotContain("image_straight_mask_pipeline", retained, StringComparison.Ordinal);
-        int straight = factory.IndexOf("engine.image_straight_mask_pipeline = wgpuDeviceCreateRenderPipeline", StringComparison.Ordinal);
-        int retainedCreation = factory.IndexOf("engine.image_mask_pipeline = wgpuDeviceCreateRenderPipeline", StringComparison.Ordinal);
+        int straight = factory.IndexOf("engine.image_straight_mask_pipeline = engine.pipelines.render(", StringComparison.Ordinal);
+        int retainedCreation = factory.IndexOf("engine.image_mask_pipeline = engine.pipelines.render(", StringComparison.Ordinal);
         Assert.True(retainedCreation >= 0 && straight > retainedCreation);
         string straightSetup = factory[retainedCreation..straight];
         Assert.Contains("blend.color.srcFactor = WGPUBlendFactor_SrcAlpha", straightSetup, StringComparison.Ordinal);
