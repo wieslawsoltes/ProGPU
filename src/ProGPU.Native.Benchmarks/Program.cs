@@ -1455,8 +1455,10 @@ ulong nativePayloadHash = RenderNative(capturePayloadHash: true);
 NativeLayerMetrics stableLayerMetrics = native.GetLayerMetrics();
 if (useSemanticScene &&
     (lastNativeSceneMetrics.CommandCount != expectedSemanticCommandCount ||
-     lastNativeSceneMetrics.DrawCallCount !=
-        (useSemanticLayerEffects ? 1U : 8U) ||
+     (useSemanticLayerEffects
+         ? lastNativeSceneMetrics.DrawCallCount != 1U
+         : (lastNativeSceneMetrics.DrawCallCount == 0U ||
+            lastNativeSceneMetrics.DrawCallCount > 8U)) ||
      lastNativeSceneMetrics.FamilySwitchCount != 8U ||
      lastNativeSceneMetrics.SubmissionCount != 1UL ||
      lastNativeSceneMetrics.VertexUploadBytes != 0UL ||

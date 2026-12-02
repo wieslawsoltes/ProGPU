@@ -500,34 +500,64 @@ inline bool poll_submission(
 // queue is empty, so a submission that is watched has a work-done callback,
 // which records its count when the device is polled after the work; the
 // counter outlives the engine for a callback that comes after it.
+// Uses an intrusive ref-counted counter (no std::shared_ptr) so libc++ never
+// emits exported __shared_ptr_emplace RTTI symbols into the shared library.
 struct submission_watch final {
-    std::shared_ptr<std::atomic<std::uint64_t>> completed;
+    struct counter final {
+        std::atomic<std::uint64_t> value{0U};
+        std::atomic<std::uint32_t> refs{1U};
+
+        void retain() noexcept {
+            refs.fetch_add(1U, std::memory_order_relaxed);
+        }
+        void release() noexcept {
+            if (refs.fetch_sub(1U, std::memory_order_acq_rel) == 1U) {
+                delete this;
+            }
+        }
+    };
+
+    counter* completed = nullptr;
+
+    submission_watch() = default;
+    submission_watch(const submission_watch&) = delete;
+    submission_watch& operator=(const submission_watch&) = delete;
+    ~submission_watch() noexcept {
+        if (completed != nullptr) {
+            completed->release();
+        }
+    }
 
     bool watch(WGPUQueue queue, std::uint64_t count) noexcept {
         struct token final {
-            std::shared_ptr<std::atomic<std::uint64_t>> completed;
+            counter* completed = nullptr;
             std::uint64_t count = 0U;
         };
         try {
-            if (!completed) {
-                completed = std::make_shared<std::atomic<std::uint64_t>>(0U);
+            if (completed == nullptr) {
+                completed = new counter{};
             }
+            completed->retain();
             auto* value = new token{completed, count};
             wgpuQueueOnSubmittedWorkDone(queue,
                 [](WGPUQueueWorkDoneStatus status, void* user) {
                     auto* done = static_cast<token*>(user);
                     if (status == WGPUQueueWorkDoneStatus_Success) {
-                        auto seen = done->completed->load(std::memory_order_relaxed);
+                        auto seen = done->completed->value.load(std::memory_order_relaxed);
                         while (seen < done->count &&
-                            !done->completed->compare_exchange_weak(seen, done->count, std::memory_order_release,
-                                std::memory_order_relaxed)) {
+                            !done->completed->value.compare_exchange_weak(seen, done->count,
+                                std::memory_order_release, std::memory_order_relaxed)) {
                         }
                     }
+                    done->completed->release();
                     delete done;
                 },
                 value);
             return true;
         } catch (const std::bad_alloc&) {
+            if (completed != nullptr) {
+                completed->release();
+            }
             return false;
         }
     }
@@ -538,14 +568,14 @@ struct submission_watch final {
         WGPUQueue,
         std::uint64_t,
         std::uint64_t count) const noexcept {
-        if (!completed) {
+        if (completed == nullptr) {
             return false;
         }
-        if (completed->load(std::memory_order_acquire) >= count) {
+        if (completed->value.load(std::memory_order_acquire) >= count) {
             return true;
         }
         (void)wgpuDevicePoll(device, false, nullptr);
-        return completed->load(std::memory_order_acquire) >= count;
+        return completed->value.load(std::memory_order_acquire) >= count;
     }
 };
 
