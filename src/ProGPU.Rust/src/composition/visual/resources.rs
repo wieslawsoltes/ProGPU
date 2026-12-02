@@ -14,6 +14,7 @@ pub(super) enum Subscriber {
     Visual(Weak<RefCell<Node>>),
     Shape(Weak<RefCell<shapes::ShapeNode>>),
     Brush(Weak<RefCell<ResourceState<CompositionBrushValue>>>),
+    Shadow(Weak<RefCell<shadow::ShadowState>>),
 }
 impl Subscriber {
     fn same(&self, other: &Self) -> bool {
@@ -21,6 +22,7 @@ impl Subscriber {
             (Self::Visual(a), Self::Visual(b)) => a.ptr_eq(b),
             (Self::Shape(a), Self::Shape(b)) => a.ptr_eq(b),
             (Self::Brush(a), Self::Brush(b)) => a.ptr_eq(b),
+            (Self::Shadow(a), Self::Shadow(b)) => a.ptr_eq(b),
             _ => false,
         }
     }
@@ -29,6 +31,7 @@ impl Subscriber {
             Self::Visual(v) => v.strong_count() != 0,
             Self::Shape(v) => v.strong_count() != 0,
             Self::Brush(v) => v.strong_count() != 0,
+            Self::Shadow(v) => v.strong_count() != 0,
         }
     }
     fn notify(self) {
@@ -46,6 +49,11 @@ impl Subscriber {
             Self::Brush(v) => {
                 if let Some(v) = v.upgrade() {
                     CompositionResource(v).invalidate();
+                }
+            }
+            Self::Shadow(v) => {
+                if let Some(v) = v.upgrade() {
+                    CompositionShadow(v).invalidate();
                 }
             }
         }

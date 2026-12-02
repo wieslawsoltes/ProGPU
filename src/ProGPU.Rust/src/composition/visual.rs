@@ -12,16 +12,24 @@ use std::{
 
 mod animation;
 mod brushes;
+mod host;
 mod properties;
 mod property_set;
 mod resources;
 pub use brushes::*;
+pub use host::ElementCompositionHost;
 #[cfg(feature = "gpu")]
 mod shader_effect;
 mod shadow;
 mod shapes;
-pub use shadow::*;
+use shadow::EffectBinding;
+pub use shadow::{
+    CompositionDropShadow, CompositionDropShadowProperties, CompositionDropShadowSourcePolicy,
+    CompositionShadow, ShadowOpacitySource,
+};
 mod snapshot;
+#[cfg(feature = "gpu")]
+mod surface_source;
 pub use animation::{AnimationProperty, VisualAnimation};
 pub use properties::*;
 pub use property_set::*;
@@ -30,6 +38,10 @@ pub use resources::*;
 pub use shader_effect::WpfVisualEffect;
 pub use shapes::*;
 pub use snapshot::*;
+#[cfg(feature = "gpu")]
+pub use surface_source::{
+    CompositionSurfaceAdapter, CompositionSurfaceInvalidation, CompositionSurfaceSource,
+};
 
 /// Stable owned identity. Keeping this value alive prevents identity reuse.
 #[derive(Clone, Debug)]
@@ -79,6 +91,10 @@ impl VisualCompositor {
             true,
         ))
     }
+    /// Original composition layer with inherited visual-content shadow default.
+    pub fn create_layer_visual(&self) -> LayerVisual {
+        LayerVisual(Visual::create(self.0.clone(), true, Content::Empty, true))
+    }
     /// Composition shape visual, clipped to its effective local size.
     pub fn create_shape_visual(&self) -> ShapeVisual {
         ShapeVisual(Visual::create(
@@ -118,13 +134,14 @@ struct Node {
     domain: Rc<Domain>,
     container: bool,
     parent: Weak<RefCell<Node>>,
+    external_child: Weak<RefCell<Node>>,
     children: Vec<Visual>,
     topmost_count: usize,
     properties: VisualProperties,
     composition: Option<CompositionVisualProperties>,
     parent_size: [f32; 2],
     content: Content,
-    effect: Option<CompositionEffect>,
+    effect: Option<EffectBinding>,
     opacity_mask: Option<CompositionBrush>,
     page: Option<VisualPage>,
     versions: VisualVersions,
@@ -177,6 +194,7 @@ impl Visual {
             domain,
             container,
             parent: Weak::new(),
+            external_child: Weak::new(),
             children: Vec::new(),
             topmost_count: 0,
             properties,
@@ -413,6 +431,9 @@ impl Visual {
             if index >= node.children.len() - node.topmost_count {
                 node.topmost_count -= 1;
             }
+            if node.external_child.ptr_eq(&Rc::downgrade(&child.0)) {
+                node.external_child = Weak::new();
+            }
             node.children.remove(index)
         };
         let activity = removed.0.borrow().active_subtree;
@@ -428,6 +449,7 @@ impl Visual {
         let children = {
             let mut node = self.0.borrow_mut();
             node.topmost_count = 0;
+            node.external_child = Weak::new();
             std::mem::take(&mut node.children)
         };
         for child in children {
@@ -579,7 +601,55 @@ impl Visual {
     }
     /// Replace an effect owner, preserving old snapshot generations.
     pub fn set_effect(&self, effect: Option<CompositionEffect>) -> Result<(), Error> {
-        self.replace_resource(effect, |node| &mut node.effect, false)
+        self.replace_effect(effect.map(EffectBinding::Effect), false)
+    }
+
+    fn shadow(&self) -> Option<CompositionShadow> {
+        match &self.0.borrow().effect {
+            Some(EffectBinding::Shadow(binding)) => Some(binding.shadow.clone()),
+            _ => None,
+        }
+    }
+
+    fn set_shadow_binding(
+        &self,
+        shadow: Option<CompositionShadow>,
+        inherits_content: bool,
+    ) -> Result<(), Error> {
+        if shadow.is_none() && self.shadow().is_none() {
+            return Ok(());
+        }
+        self.replace_effect(
+            shadow.map(|shadow| EffectBinding::shadow(shadow, inherits_content)),
+            true,
+        )
+    }
+
+    fn replace_effect(&self, effect: Option<EffectBinding>, content: bool) -> Result<(), Error> {
+        if let Some(effect) = &effect {
+            effect.ensure_domain(&self.0.borrow().domain)?;
+        }
+        let old = {
+            let mut node = self.0.borrow_mut();
+            let same = match (&node.effect, &effect) {
+                (Some(a), Some(b)) => a.same(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return Ok(());
+            }
+            std::mem::replace(&mut node.effect, effect.clone())
+        };
+        let owner = Rc::downgrade(&self.0);
+        if let Some(old) = old {
+            old.remove_owner(&owner);
+        }
+        if let Some(effect) = effect {
+            effect.add_owner(owner);
+        }
+        self.invalidate_core(content);
+        Ok(())
     }
     /// Replace an opacity-brush owner without treating alpha as hit geometry.
     pub fn set_opacity_mask(&self, brush: Option<CompositionBrush>) -> Result<(), Error> {
@@ -658,6 +728,10 @@ visual_handle!(
     "Composition rectangle content with a shared owned brush."
 );
 visual_handle!(
+    LayerVisual,
+    "Composition container with a visual-content source default for shadows."
+);
+visual_handle!(
     ShapeVisual,
     "Composition shape collection with an independent view-box mapping."
 );
@@ -683,6 +757,16 @@ impl DrawingVisual {
     }
 }
 impl SpriteVisual {
+    /// Actual standalone shadow bound to this sprite.
+    pub fn shadow(&self) -> Option<CompositionShadow> {
+        self.0.shadow()
+    }
+
+    /// Use the original sprite default of an independent rectangular mask.
+    pub fn set_shadow(&self, shadow: Option<CompositionShadow>) -> Result<(), Error> {
+        self.0.set_shadow_binding(shadow, false)
+    }
+
     /// Bind the brush's actual resource identity, not a detached color snapshot.
     pub fn set_brush(&self, brush: Option<CompositionBrush>) -> Result<(), Error> {
         if let Some(brush) = &brush {
@@ -707,5 +791,16 @@ impl SpriteVisual {
         }
         self.invalidate();
         Ok(())
+    }
+}
+impl LayerVisual {
+    /// Actual standalone shadow bound to this layer.
+    pub fn shadow(&self) -> Option<CompositionShadow> {
+        self.0.shadow()
+    }
+
+    /// Use this layer's actual visual content as the default shadow source.
+    pub fn set_shadow(&self, shadow: Option<CompositionShadow>) -> Result<(), Error> {
+        self.0.set_shadow_binding(shadow, true)
     }
 }

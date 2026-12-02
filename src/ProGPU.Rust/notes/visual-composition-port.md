@@ -212,13 +212,9 @@ identity. Canonical masks retain the original depth <= 1 gate. This increment
 also connects the root agent's independent blend stacks and VertexMesh source
 placement/semantic opacity; no mesh coordinate clamp is introduced.
 
-Remaining: the original managed BackdropMaterial extension/host-backdrop provider
-pipeline; a mutable standalone WinUI CompositionShadow class/property binding
-adapter (the owned explicit effect/source route is implemented); external UI
-surface invalidation dispatch/provider qualification; full original pixels and
-performance. The repository has no original CompositionBackdropBrush or
-CompositionEffectBrush class to relabel as implemented. Implementation only:
-formatting was run, with no compiler/test/browser/benchmark validation or fixtures.
+The managed BackdropMaterial extension reads the actual painter-position target
+through the ordered destination renderer. See [the backdrop material port](backdrop-material-port.md)
+for its separate physical texture, masks and performance status.
 
 Original SHA-256 sources:
 
@@ -241,3 +237,22 @@ source recording/producer owners use the existing submission-retention path. No
 Drop path flushes, polls or destroys a live texture. Text-mask implementation is
 present; original pixels, cancellation/lifetime qualification and performance
 validation remain deferred with the rest of the port.
+
+### Element host, mutable shadow and texture source adapters
+
+| Original source | Rust behavior |
+|---|---|
+| WinUI `ElementCompositionPreview` host attachment | `ElementCompositionHost` wraps the actual existing container identity. Same-domain and cycle admission precede replacement. The selected child enters the topmost partition, follows actual host size and leaves the attachment when moved or removed. A host's own material commands and ordinary children precede the attached overlay. |
+| WinUI `CompositionShadow` and `DropShadow` | `CompositionDropShadow` holds the original default radius, RGBA, opacity, three-axis offset and mask source policy. Sprite and layer binding select their respective original default mask and inherited content. Weak visual and brush owners receive notifications. Disposal detaches the actual mask and visual bindings, while frozen effects hold their original painted sources. |
+| Original scene `DropShadowEffect` lowering | Each binding freezes the original radius, XY offset, straight RGBA with one opacity multiply, and DrawSource with independent mask. Exact shadow revision and owning visual size reuse the same immutable lowering. The existing GPU effect provider retains its source capture and input-neutral shadow policy. |
+| WinUI invalidating surface texture source | `CompositionSurfaceAdapter` acquires actual completed texture leases for the selected device. A thread-safe notification contains no composition or GPU owners. The owner-thread dispatch coalesces pending invalidations and publishes a complete generation through the existing surface resource. Acquisition failures retain the previous image and pending notification. |
+
+Platform UI hosts schedule notification dispatch on their actual owner thread.
+Windows provider integration, original pixels, disposal and scheduling controls,
+and performance validation remain deferred. Source formatting only was run.
+
+| Additional original path | SHA-256 |
+|---|---|
+| `ProGPU.WinUI/Hosting/ElementCompositionPreview.cs` | `34eb2c08c74b282432d38009b968835703148dd8e43452f96c176c1da0e4fa51` |
+| `ProGPU.WinUI/Composition/CompositionVisuals.cs` | `61873a389ada4622dc8dd360fcd8d04971372ae1d0d5d5ed48b3c8d3072c67d4` |
+| `ProGPU.WinUI/Media/Playback/MediaPlayerProGpuExtensions.cs` | `25a963af97b44ad3c799714750959c49be4c9f6c076db4d2928c6603ac1674d2` |

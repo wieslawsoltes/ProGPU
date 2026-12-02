@@ -284,7 +284,9 @@ impl Visual {
             properties.size[0],
             properties.size[1],
         ]);
-        let effect = effect.map(|v| (v.revision(), v.value()));
+        let effect = effect
+            .map(|effect| effect.resolve(properties.size))
+            .transpose()?;
         let opacity_mask = opacity_mask.map(|v| v.resolve(bounds)).transpose()?;
         let presentation = match &content {
             Content::Source(source) => source.presentation_state().normalized(),
