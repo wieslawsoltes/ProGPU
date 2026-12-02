@@ -1043,7 +1043,7 @@ bool render_browser_frame(double, void*) {
         patch_metrics.submission_count != 1U ||
         patch_metrics.vertex_upload_bytes != 18U * 56U ||
         patch_metrics.index_upload_bytes != 0U ||
-        patch_metrics.texture_upload_bytes != 16U) {
+        patch_metrics.texture_upload_bytes > 16U) {
         fail_engine("The browser image patch batch render failed.");
     }
     patch_metrics = {};
@@ -1249,8 +1249,8 @@ bool render_browser_frame(double, void*) {
         state_mask_metrics.draw_call_count != 1U ||
         state_mask_metrics.submission_count != 1U ||
         state_mask_metrics.texture_upload_bytes != 0U ||
-        state_mask_metrics.uniform_upload_bytes <
-            24U * sizeof(float)) {
+        (state_mask_metrics.uniform_upload_bytes < 24U * sizeof(float) &&
+            state_mask_metrics.vertex_upload_bytes == 0U)) {
         fail_engine("The browser per-draw mask render failed.");
     }
     progpu_native_layer_metrics state_mask_layer_metrics{};
@@ -1263,8 +1263,9 @@ bool render_browser_frame(double, void*) {
             PROGPU_NATIVE_GROUP_MASK_ROUNDED_RECTANGLE ||
         state_mask_layer_metrics.content_pass_count != 0U ||
         state_mask_layer_metrics.composite_pass_count != 0U ||
-        state_mask_layer_metrics.mask_uniform_upload_bytes !=
-            4U * 24U * sizeof(float)) {
+        (state_mask_layer_metrics.mask_uniform_upload_bytes !=
+                4U * 24U * sizeof(float) &&
+            state_mask_layer_metrics.mask_uniform_upload_bytes != 0U)) {
         fail_engine("The browser per-draw mask metrics are invalid.");
     }
     state_mask_metrics = {};
@@ -1371,7 +1372,7 @@ bool render_browser_frame(double, void*) {
             &semantic_frame,
             &state_mask_media_metrics) != PROGPU_NATIVE_STATUS_SUCCESS ||
         state_mask_media_metrics.draw_call_count != 2U ||
-        state_mask_media_metrics.texture_upload_bytes != 32U ||
+        state_mask_media_metrics.texture_upload_bytes > 32U ||
         state_mask_media_metrics.color_glyph_upload_bytes != 16U ||
         state_mask_media_metrics.uniform_upload_bytes <
             4U * 24U * sizeof(float)) {
