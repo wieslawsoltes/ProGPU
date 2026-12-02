@@ -35,8 +35,11 @@ impl DependencyType {
             Self::Transform => is_transform(kind),
             Self::Geometry => is_geometry(kind),
             Self::Brush => is_brush(kind),
-            Self::Drawing => (TYPE_GEOMETRY_DRAWING..=TYPE_DRAWING_GROUP).contains(&kind),
-            Self::Image => matches!(kind, 59 | 95..=97),
+            Self::Drawing => images::is_drawing(kind),
+            Self::Image => matches!(
+                kind,
+                TYPE_DRAWING_IMAGE | TYPE_BITMAP_SOURCE..=TYPE_D3D_IMAGE
+            ),
         }
     }
 }
@@ -190,16 +193,15 @@ impl ResourceGraph {
             Pen => TYPE_PEN,
             GeometryDrawing => TYPE_GEOMETRY_DRAWING,
             GlyphRunDrawing => TYPE_GLYPH_RUN_DRAWING,
-            DrawingImage => 59,
-            ImageDrawing => 89,
+            ImageDrawing => TYPE_IMAGE_DRAWING,
+            VideoDrawing => TYPE_VIDEO_DRAWING,
             DrawingGroup => TYPE_DRAWING_GROUP,
-            GuidelineSet => TYPE_GUIDELINE_SET,
             _ => return Ok(false),
         };
         let handle = view.word(4)?;
         let variable = matches!(
             view.kind,
-            TransformGroup | GeometryGroup | DashStyle | DrawingGroup | GuidelineSet
+            TransformGroup | GeometryGroup | DashStyle | DrawingGroup
         );
         if variable {
             if view.packet.len() < view.kind.fixed_header_size() {
@@ -396,12 +398,16 @@ impl ResourceGraph {
                 &[(8, Exact(TYPE_GLYPH_RUN)), (12, Brush)],
                 &mut dependencies,
             )?,
-            DrawingImage => self.append_dependencies(view, &[(8, Drawing)], &mut dependencies)?,
-            ImageDrawing => {
+            ImageDrawing | VideoDrawing => {
                 admit_rect(view.doubles(8)?)?;
+                let source = if view.kind == ImageDrawing {
+                    Image
+                } else {
+                    Exact(TYPE_MEDIA_PLAYER)
+                };
                 self.append_dependencies(
                     view,
-                    &[(40, Image), (44, Exact(TYPE_RECT))],
+                    &[(40, source), (44, Exact(TYPE_RECT))],
                     &mut dependencies,
                 )?;
             }
@@ -424,21 +430,6 @@ impl ResourceGraph {
                     &mut dependencies,
                 )?;
                 self.child_list(view, handle, 16, Drawing, DrawingGroup, &mut dependencies)?;
-            }
-            GuidelineSet => {
-                let x = view.word(8)? as usize;
-                let y = view.word(12)? as usize;
-                let dynamic = view.word(16)?;
-                let start = view.kind.fixed_header_size();
-                admit(
-                    x % 8 == 0
-                        && y % 8 == 0
-                        && dynamic <= 1
-                        && x.checked_add(y) == view.packet.len().checked_sub(start),
-                )?;
-                for offset in (start..view.packet.len()).step_by(8) {
-                    admit(!view.double(offset)?.is_nan())?;
-                }
             }
             _ => unreachable!("resource command selected before its payload"),
         }

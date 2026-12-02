@@ -260,6 +260,32 @@ impl NativeCapturedStrokeRuns {
 }
 
 impl NativeRecordedPath {
+    pub(crate) fn capture_widened_fill(
+        &self,
+        width: f32,
+        style: Option<&NativeStrokeStyle>,
+        tolerance: f32,
+        world: Option<Affine2d>,
+    ) -> CaptureResult<NativeCapturedFill> {
+        capture_fill(|sink| self.widen_into(width, style, tolerance, world, sink))
+    }
+
+    pub(crate) fn widened_outline_bounds(
+        &self,
+        width: f32,
+        style: Option<&NativeStrokeStyle>,
+        tolerance: f32,
+        world: Option<Affine2d>,
+    ) -> Result<Option<[f32; 4]>, E> {
+        let mut sink = WidenedBounds {
+            whole: Bounds::new(),
+            figure: Bounds::new(),
+            current: Point::default(),
+        };
+        self.widen_into(width, style, tolerance, world, &mut sink)?;
+        Ok(sink.whole.edges())
+    }
+
     /// Capture the source's retained fill and explicit closing lines.
     pub fn capture_fill(&self) -> CaptureResult<NativeCapturedFill> {
         self.capture_fill_transformed(None)
@@ -290,6 +316,43 @@ impl NativeRecordedPath {
                 sink,
             )
         })
+    }
+}
+
+/// A stateful bounds sink over the private closed/filled Widen transcript.
+/// The first edge includes the anchor; move-only figures have no outline.
+struct WidenedBounds {
+    whole: Bounds,
+    figure: Bounds,
+    current: Point,
+}
+
+impl NativeSimplifiedGeometrySink for WidenedBounds {
+    fn set_fill_mode(&mut self, _: NativeFillMode) {}
+    fn set_segment_flags(&mut self, _: u8) {}
+
+    fn begin_figure(&mut self, point: Point, _: bool) {
+        self.current = point;
+        self.figure = Bounds::new();
+    }
+
+    fn add_lines(&mut self, points: &[Point]) {
+        for &point in points {
+            self.figure.include(self.current);
+            self.figure.include(point);
+            self.current = point;
+        }
+    }
+
+    fn add_cubics(&mut self, curves: &[[Point; 3]]) {
+        for &[a, b, point] in curves {
+            self.figure.include_cubic(self.current, a, b, point);
+            self.current = point;
+        }
+    }
+
+    fn end_figure(&mut self, _: bool) {
+        self.whole.unite(self.figure);
     }
 }
 

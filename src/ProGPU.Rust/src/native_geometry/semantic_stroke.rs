@@ -54,12 +54,12 @@ pub fn compile_semantic_stroke(
 }
 
 #[derive(Default)]
-struct Compiler {
+pub(crate) struct Compiler {
     dashes: curve_dash::Buffer,
 }
 
 impl Compiler {
-    fn append(
+    pub(crate) fn append(
         &mut self,
         segments: &[PathSegment],
         joins: &[u8],
@@ -228,7 +228,7 @@ fn constant(segment: PathSegment) -> bool {
     encoded.cmp_eq(anchor).all() && (segment.kind != CUBIC || segment.p3 == segment.p0)
 }
 
-fn mixed_constants(segments: &[PathSegment]) -> bool {
+pub(crate) fn mixed_constants(segments: &[PathSegment]) -> bool {
     let mut stationary = false;
     let mut moving = false;
     for &segment in segments {
@@ -244,7 +244,7 @@ fn mixed_constants(segments: &[PathSegment]) -> bool {
     false
 }
 
-fn compact_constants(
+pub(crate) fn compact_constants(
     segments: &mut [PathSegment],
     joins: &mut [u8],
     closed: bool,
@@ -276,6 +276,12 @@ fn compact_constants(
         joins[count - 1] |= leading;
     }
     Ok(count)
+}
+
+pub(crate) fn has_stroke_tangent(segments: &[PathSegment]) -> bool {
+    segments
+        .iter()
+        .any(|&segment| tangent(segment, true).is_some() || tangent(segment, false).is_some())
 }
 
 fn tangent(segment: PathSegment, at_start: bool) -> Option<Point> {

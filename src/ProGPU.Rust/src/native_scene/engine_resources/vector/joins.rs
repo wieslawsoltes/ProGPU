@@ -1,5 +1,75 @@
 //! Original normal-width join fans, clipping and device descriptors.
 use super::*;
+
+/// Bounds of the same admitted normal-width triangles written by `cpu`.
+/// Keep all four endpoints through the caller's material-bound union.
+pub(crate) fn path_join_bounds(p: &wire::GeometryPrimitive) -> Result<Option<[f32; 4]>, Error> {
+    if p.kind != GEOMETRY_PATH_JOIN
+        || p.flags & (PRIMITIVE_FLAG_HAIRLINE | PRIMITIVE_FLAG_FIXED_DEVICE_STROKE) != 0
+        || !values::geometry(p)
+    {
+        return Err(Error::InvalidInput);
+    }
+    let (maximum, _) = values::stroke_scales(&p.transform).ok_or(Error::InvalidInput)?;
+    let outline = affine_stroke(p.transform);
+    let (thickness, center, incoming, outgoing) = if outline {
+        (p.stroke_thickness, p.p0, p.p1, p.p2)
+    } else {
+        (
+            p.stroke_thickness * maximum,
+            transform_point(p.transform, p.p0),
+            transform_vector(p.transform, p.p1),
+            transform_vector(p.transform, p.p2),
+        )
+    };
+    if !thickness.is_finite() || ![center, incoming, outgoing].into_iter().all(finite_point) {
+        return Err(Error::InvalidInput);
+    }
+    let (triangles, count) = triangles(
+        (p.flags & PRIMITIVE_START_CAP_MASK) >> PRIMITIVE_START_CAP_SHIFT,
+        thickness,
+        p.p3.x,
+        center,
+        incoming,
+        outgoing,
+        p.flags & PRIMITIVE_FLAG_WPF_JOIN_SEMANTICS != 0,
+        p.flags & PRIMITIVE_FLAG_CLIP_MITER_AT_LIMIT != 0,
+    );
+    let mut bounds: Option<[f32; 4]> = None;
+    for mut triangle in triangles.into_iter().take(count) {
+        if outline {
+            triangle = triangle.map(|point| transform_point(p.transform, point));
+        }
+        if !triangle.into_iter().all(finite_point) {
+            return Err(Error::InvalidInput);
+        }
+        let [a, b, c] = triangle;
+        let area = cross(sub(b, a), sub(c, a));
+        if !area.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        if area.abs() <= 0.0001 {
+            continue;
+        }
+        let [left, top, right, bottom] = bounds.get_or_insert([a.x, a.y, a.x, a.y]);
+        for point in triangle {
+            if point.x < *left {
+                *left = point.x;
+            }
+            if point.y < *top {
+                *top = point.y;
+            }
+            if point.x > *right {
+                *right = point.x;
+            }
+            if point.y > *bottom {
+                *bottom = point.y;
+            }
+        }
+    }
+    Ok(bounds)
+}
+
 fn intersect(
     first: wire::Point,
     a: wire::Point,

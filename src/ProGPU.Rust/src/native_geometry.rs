@@ -23,6 +23,9 @@ pub use query::{
 use crate::native_scene::wire::constants::{
     STATUS_INTERNAL_ERROR, STATUS_INVALID_ARGUMENT, STATUS_OUT_OF_MEMORY, STATUS_UNSUPPORTED,
 };
+pub(crate) use semantic_stroke::{
+    Compiler as NativeStrokeCompiler, compact_constants, has_stroke_tangent, mixed_constants,
+};
 pub use semantic_stroke::{
     NativeRetainedStroke, NativeSemanticStrokeStyle, compile_semantic_stroke,
 };

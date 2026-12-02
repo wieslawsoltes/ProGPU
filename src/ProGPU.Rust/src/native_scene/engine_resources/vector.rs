@@ -15,6 +15,7 @@ mod page;
 mod points;
 mod spline;
 mod stroke;
+pub(crate) use joins::path_join_bounds;
 pub use page::{NativeVectorDrawRange, NativeVectorPage, NativeVectorPageMetrics};
 
 /// Shared native quad writer. The source wire kind and shader kind differ for

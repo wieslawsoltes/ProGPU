@@ -9,6 +9,11 @@ use crate::native_scene::{
 };
 use std::collections::HashSet;
 
+mod drawing_bounds;
+mod fixed_stroke;
+mod geometry_tree;
+mod guidelines;
+mod images;
 mod paint;
 
 pub const VISUAL_BRUSH: u32 = 1;
@@ -75,10 +80,49 @@ pub struct MilSceneBuild {
     pub request_serial: u64,
     pub needs_more_cycles: bool,
     pub next_due_time_nanoseconds: u64,
+    external_images: Arc<[MilExternalImageRequirement]>,
 }
 impl MilSceneBuild {
     pub fn bytes(&self) -> &[u8] {
         self.scene.envelope().bytes()
+    }
+    pub fn external_images(&self) -> &[MilExternalImageRequirement] {
+        &self.external_images
+    }
+
+    /// Bind one actual selected view per declared source handle in channel order.
+    #[cfg(feature = "gpu")]
+    pub fn bind_external_images(
+        &self,
+        device: &wgpu::Device,
+        images: &[(
+            u32,
+            crate::native_scene::engine_resources::NativeImageTexture,
+        )],
+    ) -> std::result::Result<
+        crate::native_scene::engine_resources::NativeExternalImages,
+        crate::Error,
+    > {
+        use crate::native_scene::engine_resources::{
+            NativeExternalImageBinding, NativeExternalImages,
+        };
+        if self.external_images.len() != images.len() {
+            return Err(crate::Error::InvalidInput);
+        }
+        let mut bindings = Vec::new();
+        bindings
+            .try_reserve_exact(images.len())
+            .map_err(|_| crate::Error::Capacity)?;
+        for (requirement, (handle, image)) in self.external_images.iter().zip(images) {
+            if requirement.handle != *handle {
+                return Err(crate::Error::InvalidInput);
+            }
+            bindings.push(NativeExternalImageBinding {
+                info: requirement.image,
+                image: image.clone(),
+            });
+        }
+        NativeExternalImages::new(device, bindings)
     }
     /// Capacity is checked before any caller-owned bytes are changed.
     pub fn copy_into(&self, output: &mut [u8]) -> Result<usize> {
@@ -102,6 +146,14 @@ impl MilSceneBuild {
         external: crate::native_scene::engine_resources::NativeExternalImages,
     ) -> std::result::Result<crate::native_scene::engine_gpu::NativeSceneRenderMetrics, crate::Error>
     {
+        if !self
+            .external_images
+            .iter()
+            .map(|requirement| requirement.image)
+            .eq(external.metadata().iter().copied())
+        {
+            return Err(crate::Error::InvalidInput);
+        }
         let header = self.scene.envelope().header();
         frame.scene_id = header.scene_id;
         frame.generation = header.generation;
@@ -128,7 +180,14 @@ impl MilChannel {
                 };
             }
         }
-        let output = self.compile_scene(request)?;
+        let frame = super::guidelines::GuidelineFrame::new(
+            self.guideline_runtime.candidate()?,
+            request.dpi_scale,
+            request.monotonic_time_nanoseconds,
+            request.flags & VISUAL_BRUSH != 0,
+        );
+        let (output, frame) = self.compile_scene(request, Some(frame))?;
+        self.guideline_runtime = frame.expect("requested guideline frame").runtime;
         self.build_cache = Some(BuildCache {
             request,
             output: output.clone(),
@@ -145,21 +204,31 @@ impl MilChannel {
         if scene_id == 0 || generation == 0 {
             return Err(MilStatus::InvalidArgument);
         }
-        self.compile_scene(MilSceneBuildRequest {
-            target,
-            scene_id,
-            generation,
-            ..Default::default()
-        })
+        let (output, _) = self.compile_scene(
+            MilSceneBuildRequest {
+                target,
+                scene_id,
+                generation,
+                ..Default::default()
+            },
+            None,
+        )?;
+        Ok(output)
     }
 
-    fn compile_scene(&self, request: MilSceneBuildRequest) -> Result<MilSceneBuild> {
+    fn compile_scene(
+        &self,
+        request: MilSceneBuildRequest,
+        guideline_frame: Option<super::guidelines::GuidelineFrame>,
+    ) -> Result<(MilSceneBuild, Option<super::guidelines::GuidelineFrame>)> {
         let target = self.target_snapshot(request.target)?;
         let mut compiler = Compiler {
             graph: &self.graph,
             builder: NativeSceneBuilder::new(request.scene_id, request.generation)
                 .map_err(builder_error)?,
             brushes: HashMap::new(),
+            images: HashMap::new(),
+            geometry_clips: geometry_tree::ClipInventory::default(),
             glyphs: glyphs::GlyphSceneCache::default(),
             metrics: MilSceneMetrics::default(),
             active_visuals: HashSet::new(),
@@ -167,7 +236,9 @@ impl MilChannel {
             hit_owners: request.flags & HIT_TEST_INDEX != 0,
             dpi: request.dpi_scale,
             has_request: request.request_serial != 0,
+            guideline_frame,
         };
+        let external_images = compiler.declare_external_images()?;
         if target.root != 0
             && (!target.window.has_window_surface || target.window.rendering_enabled)
         {
@@ -183,14 +254,26 @@ impl MilChannel {
         compiler.metrics.brush_count = metrics.brush_count;
         compiler.metrics.stream_bytes = metrics.stream_bytes;
         let scene = Arc::new(NativeScene::new(bytes).map_err(|_| MilStatus::InvalidGraph)?);
-        Ok(MilSceneBuild {
-            scene,
-            target,
-            metrics: compiler.metrics,
-            request_serial: request.request_serial,
-            needs_more_cycles: false,
-            next_due_time_nanoseconds: 0,
-        })
+        let next_due_time_nanoseconds = compiler.guideline_frame.as_ref().map_or(
+            0,
+            super::guidelines::GuidelineFrame::next_due_time_nanoseconds,
+        );
+        let needs_more_cycles = compiler
+            .guideline_frame
+            .as_ref()
+            .is_some_and(|frame| frame.needs_more_cycles);
+        Ok((
+            MilSceneBuild {
+                scene,
+                target,
+                metrics: compiler.metrics,
+                request_serial: request.request_serial,
+                needs_more_cycles,
+                next_due_time_nanoseconds,
+                external_images: external_images.into(),
+            },
+            compiler.guideline_frame,
+        ))
     }
 }
 
@@ -406,6 +489,7 @@ struct Scope {
     transform: Affine,
     opacity: f64,
     clip: Option<wire::ImageRect>,
+    geometry_clip: Option<geometry_tree::SourceClip>,
     guidelines: Option<u32>,
     per_point_guidelines: bool,
     aliased: bool,
@@ -420,6 +504,7 @@ impl Default for Scope {
             transform: Default::default(),
             opacity: 1.0,
             clip: None,
+            geometry_clip: None,
             guidelines: None,
             per_point_guidelines: false,
             aliased: false,
@@ -435,6 +520,8 @@ struct Compiler<'a> {
     graph: &'a ResourceGraph,
     builder: NativeSceneBuilder,
     brushes: HashMap<u32, u32>,
+    images: HashMap<u32, u32>,
+    geometry_clips: geometry_tree::ClipInventory,
     glyphs: glyphs::GlyphSceneCache,
     metrics: MilSceneMetrics,
     active_visuals: HashSet<u32>,
@@ -442,6 +529,7 @@ struct Compiler<'a> {
     hit_owners: bool,
     dpi: [f64; 2],
     has_request: bool,
+    guideline_frame: Option<super::guidelines::GuidelineFrame>,
 }
 impl Compiler<'_> {
     fn append_visual(&mut self, handle: u32, parent: Scope, depth: usize) -> Result<()> {
@@ -508,7 +596,12 @@ impl Compiler<'_> {
             .compose(parent.transform);
         scope.guidelines = None;
         scope.per_point_guidelines = false;
-        self.static_guidelines(&mut scope, [&visual.guidelines[0], &visual.guidelines[1]])?;
+        guidelines::apply_static(
+            &mut self.builder,
+            &mut scope,
+            [&visual.guidelines[0], &visual.guidelines[1]],
+            visual.cache != 0,
+        )?;
         let local_opacity = visual.opacity * self.uniform_mask(visual.mask)?;
         scope.opacity = admit_opacity(scope.opacity * local_opacity)?;
         let composite = if local_opacity != 1.0 {
@@ -574,12 +667,15 @@ impl Compiler<'_> {
                 scope.transform.0,
                 scope.opacity,
                 scope.clip,
-                scope.guidelines.is_some(),
+                scope.guidelines.is_some() || scope.geometry_clip.is_some(),
                 &mut self.builder,
             )?;
-        } else if visual.content != 0 {
+        }
+        if visual.content != 0 {
             let graph = self.graph;
-            self.append_render_data(graph.render_data(visual.content)?, scope)?;
+            if let Some(owner) = graph.render_data_owner(visual.content)? {
+                self.append_render_data(owner, Some((visual.content, owner)), scope)?;
+            }
         }
         if hit_scope {
             self.builder.restore().map_err(builder_error)?;
@@ -640,54 +736,25 @@ impl Compiler<'_> {
         admit_opacity(opacity * f64::from(rgba.a))
     }
 
-    fn static_guidelines(&mut self, scope: &mut Scope, axes: [&[f64]; 2]) -> Result<()> {
-        let [m11, m12, m21, m22, m31, m32] = scope.transform.0;
-        if m12 != 0.0 || m21 != 0.0 || axes.iter().all(|axis| axis.is_empty()) {
-            scope.guidelines = None;
-            scope.per_point_guidelines = false;
-            return Ok(());
-        }
-        let values = axes
-            .into_iter()
-            .zip([(m11, m31), (m22, m32)])
-            .map(|(axis, (s, t))| {
-                let mut mapped = Vec::new();
-                mapped
-                    .try_reserve_exact(axis.len())
-                    .map_err(|_| MilStatus::CapacityExceeded)?;
-                for i in 0..axis.len() {
-                    let j = if s < 0.0 { axis.len() - 1 - i } else { i };
-                    mapped.push(f64::from(axis[j] as f32 * s as f32 + t as f32));
-                }
-                Ok(mapped)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let per_point = values.iter().any(|axis| axis.len() > 1);
-        let index = self
-            .builder
-            .add_guideline_set(&values[0], &values[1], false, per_point)
-            .map_err(builder_error)?;
-        scope.guidelines = Some(index);
-        scope.per_point_guidelines = per_point;
-        Ok(())
-    }
-
-    fn clip_geometry(&self, scope: &mut Scope, handle: u32) -> Result<()> {
+    fn clip_geometry(&mut self, scope: &mut Scope, handle: u32) -> Result<()> {
         if handle == 0 {
             return Ok(());
         }
-        let record = self.graph.typed_record(handle, is_geometry)?;
-        if record.kind != MilCommand::RectangleGeometry {
-            return Err(MilStatus::UnsupportedCommand);
+        if self
+            .graph
+            .resources
+            .get(&handle)
+            .is_some_and(|resource| resource.kind == TYPE_RECTANGLE_GEOMETRY)
+        {
+            let view = self.graph.record(handle, TYPE_RECTANGLE_GEOMETRY)?.view();
+            let (rectangle, radii, matrix) = self.fixed_rectangle(view)?;
+            let matrix = matrix.compose(scope.transform);
+            if (radii[0] == 0.0 || radii[1] == 0.0) && matrix.axis_aligned() {
+                scope.intersect(matrix.bounds(rectangle)?);
+                return Ok(());
+            }
         }
-        let view = record.view();
-        let (rectangle, radii, matrix) = self.fixed_rectangle(view)?;
-        let matrix = matrix.compose(scope.transform);
-        if radii != [0.0; 2] || !matrix.axis_aligned() {
-            return Err(MilStatus::UnsupportedCommand);
-        }
-        scope.intersect(matrix.bounds(rectangle)?);
-        Ok(())
+        self.clip_source_geometry(scope, handle)
     }
 }
 
@@ -699,6 +766,10 @@ impl Scope {
         if let Some(clip) = self.clip {
             state.flags |= SCENE_STATE_CLIP_RECT;
             state.clip_rect = clip;
+        }
+        if let Some(clip) = self.geometry_clip {
+            state.flags |= SCENE_STATE_MASK;
+            state.mask_resource_index = clip.resource;
         }
         if let Some(guidelines) = self.guidelines {
             state.flags |= SCENE_STATE_GUIDELINE_SET;

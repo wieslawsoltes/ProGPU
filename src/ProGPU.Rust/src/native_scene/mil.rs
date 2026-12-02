@@ -11,14 +11,21 @@ pub use protocol::{MilBatchReader, MilCommand, MilCommandView};
 mod compile;
 mod glyphs;
 mod gradients;
+mod guidelines;
+mod images;
+mod path_geometry;
 mod resources;
 mod three_d;
+mod tiles;
 mod visuals;
 pub use compile::{
     HIT_TEST_INDEX, MilSceneBuild, MilSceneBuildRequest, MilSceneMetrics, VISUAL_BRUSH,
 };
 pub use glyphs::{MilGlyphRun, MilGlyphRunDrawing};
+pub use guidelines::MilGuidelineSet;
+pub use images::{MilBitmapMetadata, MilExternalImageRequirement};
 pub use three_d::MilViewport3dScene;
+pub use tiles::MilBitmapCacheRasterPolicy;
 pub use visuals::{
     MilPointHitRectangle, MilTargetSnapshot, MilVisualSnapshot, MilVisualVisibility,
     MilWindowTargetState,
@@ -72,6 +79,7 @@ pub struct MilBatchError {
     pub metrics: MilBatchMetrics,
 }
 
+const TYPE_MEDIA_PLAYER: u32 = 1;
 const TYPE_VISUAL: u32 = 39;
 const TYPE_VIEWPORT_3D_VISUAL: u32 = 40;
 const TYPE_GLYPH_RUN: u32 = 42;
@@ -88,6 +96,7 @@ const TYPE_MATRIX: u32 = 54;
 const TYPE_POINT_3D: u32 = 55;
 const TYPE_VECTOR_3D: u32 = 56;
 const TYPE_QUATERNION: u32 = 57;
+const TYPE_DRAWING_IMAGE: u32 = 59;
 const TYPE_TRANSFORM_GROUP: u32 = 61;
 const TYPE_TRANSLATE_TRANSFORM: u32 = 62;
 const TYPE_SCALE_TRANSFORM: u32 = 63;
@@ -100,13 +109,22 @@ const TYPE_GEOMETRY_GROUP: u32 = 71;
 const TYPE_COMBINED_GEOMETRY: u32 = 72;
 const TYPE_PATH_GEOMETRY: u32 = 73;
 const TYPE_SOLID_BRUSH: u32 = 75;
+const TYPE_IMAGE_BRUSH: u32 = 80;
+const TYPE_DRAWING_BRUSH: u32 = 81;
+const TYPE_VISUAL_BRUSH: u32 = 82;
+const TYPE_BITMAP_CACHE_BRUSH: u32 = 83;
 const TYPE_DASH_STYLE: u32 = 84;
 const TYPE_PEN: u32 = 85;
 const TYPE_GEOMETRY_DRAWING: u32 = 87;
 const TYPE_GLYPH_RUN_DRAWING: u32 = 88;
+const TYPE_IMAGE_DRAWING: u32 = 89;
+const TYPE_VIDEO_DRAWING: u32 = 90;
 const TYPE_DRAWING_GROUP: u32 = 91;
 const TYPE_GUIDELINE_SET: u32 = 92;
 const TYPE_BITMAP_CACHE: u32 = 94;
+const TYPE_BITMAP_SOURCE: u32 = 95;
+const TYPE_DOUBLE_BUFFERED_BITMAP: u32 = 96;
+const TYPE_D3D_IMAGE: u32 = 97;
 const TYPE_LAST: u32 = 98;
 const MAX_VISUAL_DEPTH: usize = 256;
 const MAX_PATH_RECORDS: usize = 1 << 20;
@@ -120,6 +138,10 @@ enum Body {
     Record(resources::Record),
     RenderData(Arc<[u8]>),
     GlyphRun(Arc<MilGlyphRun>),
+    Image(images::ImageSource),
+    DrawingImage(images::DrawingImage),
+    PathGeometry(Arc<path_geometry::MilPathGeometry>),
+    GuidelineSet(Arc<MilGuidelineSet>),
 }
 
 #[derive(Clone)]
@@ -129,12 +151,30 @@ struct Resource {
     body: Body,
 }
 
-#[derive(Default)]
 struct ResourceGraph {
     resources: HashMap<u32, Resource>,
     visibilities: HashMap<u32, MilVisualVisibility>,
     point_rectangles: HashMap<u32, MilPointHitRectangle>,
+    drawing_group_bounds: HashMap<u32, [f64; 4]>,
+    cache_brush_sidebands: HashMap<u32, tiles::CacheBrushSideband>,
     three_d: three_d::Graph,
+    stroke_preparation_budget: Arc<super::execution::budget::NativeResidencyBudget>,
+}
+
+impl Default for ResourceGraph {
+    fn default() -> Self {
+        Self {
+            resources: HashMap::new(),
+            visibilities: HashMap::new(),
+            point_rectangles: HashMap::new(),
+            drawing_group_bounds: HashMap::new(),
+            cache_brush_sidebands: HashMap::new(),
+            three_d: Default::default(),
+            stroke_preparation_budget: Arc::new(
+                super::execution::budget::NativeResidencyBudget::new(8 * 1024 * 1024),
+            ),
+        }
+    }
 }
 
 /// Exclusive, reusable original MIL channel. Published scenes own their packed
@@ -143,6 +183,7 @@ struct ResourceGraph {
 pub struct MilChannel {
     graph: ResourceGraph,
     build_cache: Option<compile::BuildCache>,
+    guideline_runtime: guidelines::GuidelineRuntime,
 }
 
 impl MilChannel {
@@ -193,6 +234,7 @@ impl MilChannel {
             metrics.supported_command_count += 1;
         }
         self.graph = next;
+        self.guideline_runtime.retain_graph(&self.graph);
         self.build_cache = None;
         Ok(metrics)
     }
@@ -204,7 +246,10 @@ impl ResourceGraph {
             resources: clone_table(&self.resources)?,
             visibilities: clone_table(&self.visibilities)?,
             point_rectangles: clone_table(&self.point_rectangles)?,
+            drawing_group_bounds: clone_table(&self.drawing_group_bounds)?,
+            cache_brush_sidebands: clone_table(&self.cache_brush_sidebands)?,
             three_d: self.three_d.candidate()?,
+            stroke_preparation_budget: self.stroke_preparation_budget.clone(),
         })
     }
 
@@ -238,6 +283,22 @@ impl ResourceGraph {
         Ok(())
     }
 
+    fn invalidate_resource(&mut self, handle: u32) -> Result<()> {
+        let resource = self
+            .resources
+            .get_mut(&handle)
+            .ok_or(MilStatus::InvalidHandle)?;
+        resource.generation = resource.generation.saturating_add(1);
+        Ok(())
+    }
+
+    fn path_geometry(&self, handle: u32) -> Result<&Arc<path_geometry::MilPathGeometry>> {
+        match &self.require(handle, TYPE_PATH_GEOMETRY)?.body {
+            Body::PathGeometry(geometry) => Ok(geometry),
+            _ => Err(MilStatus::InvalidHandle),
+        }
+    }
+
     fn render_data(&self, handle: u32) -> Result<&[u8]> {
         match &self.require(handle, TYPE_RENDER_DATA)?.body {
             Body::RenderData(data) => Ok(data),
@@ -261,7 +322,10 @@ impl ResourceGraph {
                     .deleted_resource_count
                     .checked_add(count)
                     .ok_or(MilStatus::CapacityExceeded)?;
-                *self = Self::default();
+                *self = Self {
+                    stroke_preparation_budget: self.stroke_preparation_budget.clone(),
+                    ..Self::default()
+                };
                 return Ok(());
             }
             ChannelCreateResource => {
@@ -306,6 +370,8 @@ impl ResourceGraph {
                 self.resources.remove(&handle);
                 self.visibilities.remove(&handle);
                 self.point_rectangles.remove(&handle);
+                self.drawing_group_bounds.remove(&handle);
+                self.cache_brush_sidebands.remove(&handle);
                 self.three_d.remove(handle);
                 metrics.deleted_resource_count += 1;
                 return Ok(());
@@ -322,6 +388,16 @@ impl ResourceGraph {
                 self.update(handle, Body::RenderData(owned(&data[..bytes])?))?;
             }
             GlyphRunCreate => return self.apply_glyph_run_create(view, metrics),
+            GuidelineSet => self.apply_guideline_set(view)?,
+            PathGeometry => {
+                let source = path_geometry::MilPathPacket::read(view)?;
+                self.require(source.handle, TYPE_PATH_GEOMETRY)?;
+                self.require_optional(source.transform_handle, is_transform)?;
+                self.update(
+                    source.handle,
+                    Body::PathGeometry(source.decode_with_budget(&self.stroke_preparation_budget)?),
+                )?;
+            }
             VisualCreate
             | VisualSetOffset
             | VisualSetTransform
@@ -353,6 +429,8 @@ impl ResourceGraph {
             _ => {
                 if !self.apply_three_d(view)?
                     && !self.apply_gradient(view)?
+                    && !self.apply_image_packet(view)?
+                    && !self.apply_tile_packet(view)?
                     && !self.apply_record(view)?
                 {
                     metrics.unsupported_command_count += 1;
@@ -366,6 +444,13 @@ impl ResourceGraph {
 
     fn admit_delete(&self, handle: u32) -> Result<()> {
         self.three_d.admit_delete(handle)?;
+        if self
+            .cache_brush_sidebands
+            .values()
+            .any(|sideband| sideband.empty_source == handle)
+        {
+            return Err(MilStatus::InvalidGraph);
+        }
         // Detached RenderData is still an owner. Use original framed packet
         // dependencies before consulting the other typed owner fields.
         for (&owner, resource) in &self.resources {
@@ -393,7 +478,15 @@ impl ResourceGraph {
                 Body::Visual(visual) => visual.references(handle),
                 Body::Target(target) => target.root == handle,
                 Body::Record(record) => record.dependencies.contains(&handle),
-                Body::Empty | Body::RenderData(_) | Body::GlyphRun(_) => false,
+                Body::DrawingImage(source) => {
+                    source.drawing == handle || source.empty_source == handle
+                }
+                Body::PathGeometry(source) => source.transform_handle() == handle,
+                Body::Empty
+                | Body::RenderData(_)
+                | Body::GlyphRun(_)
+                | Body::Image(_)
+                | Body::GuidelineSet(_) => false,
             };
             if retained {
                 return Err(MilStatus::InvalidGraph);
@@ -431,7 +524,10 @@ fn is_geometry(kind: u32) -> bool {
     (68..=TYPE_PATH_GEOMETRY).contains(&kind)
 }
 fn is_brush(kind: u32) -> bool {
-    matches!(kind, TYPE_SOLID_BRUSH | 77 | 78 | 80..=83)
+    matches!(
+        kind,
+        TYPE_SOLID_BRUSH | 77 | 78 | TYPE_IMAGE_BRUSH..=TYPE_BITMAP_CACHE_BRUSH
+    )
 }
 fn owned(data: &[u8]) -> Result<Arc<[u8]>> {
     let mut owned = Vec::new();

@@ -10,12 +10,12 @@ const WHITE: wire::Color = wire::Color {
 const MAX_SCOPE: usize = SCENE_MAX_STACK_DEPTH as usize;
 
 #[derive(Clone, Copy)]
-enum Shape {
+pub(super) enum Shape {
     Rectangle([f64; 4], [f64; 2]),
     Ellipse([f64; 2], [f64; 2]),
 }
 impl Shape {
-    fn rectangle(self) -> [f64; 4] {
+    pub(super) fn rectangle(self) -> [f64; 4] {
         match self {
             Self::Rectangle(rect, _) => rect,
             Self::Ellipse([x, y], [rx, ry]) => [x - rx, y - ry, rx * 2.0, ry * 2.0],
@@ -24,7 +24,12 @@ impl Shape {
 }
 
 impl Compiler<'_> {
-    pub(super) fn append_render_data(&mut self, data: &[u8], mut current: Scope) -> Result<()> {
+    pub(super) fn append_render_data(
+        &mut self,
+        data: &[u8],
+        owner: Option<(u32, &Arc<[u8]>)>,
+        mut current: Scope,
+    ) -> Result<()> {
         use MilCommand::*;
         let mut reader = MilBatchReader::new(data);
         let mut stack: Vec<(Scope, bool)> = Vec::new();
@@ -101,6 +106,19 @@ impl Compiler<'_> {
                     stack.push((current, false));
                     current = next;
                 }
+                PushGuidelineY1 | PushGuidelineY2 => {
+                    let mut next = current;
+                    guidelines::apply_compact(
+                        &mut self.builder,
+                        self.guideline_frame.as_mut(),
+                        &mut next,
+                        owner,
+                        view,
+                    )?;
+                    self.save_scope(next, Default::default())?;
+                    stack.push((current, false));
+                    current = next;
+                }
                 Pop => {
                     let (saved, layer) = stack.pop().ok_or(MilStatus::InvalidGraph)?;
                     if layer {
@@ -133,7 +151,7 @@ impl Compiler<'_> {
                 | DrawEllipse
                 | DrawEllipseAnimate => {
                     let (shape, brush, pen) = self.shape_command(view)?;
-                    self.paint_shape(shape, Affine::default(), brush, pen, current)?;
+                    self.paint_shape(shape, Affine::default(), brush, pen, current, false)?;
                 }
                 DrawGeometry => {
                     check_padding(view, 16)?;
@@ -142,9 +160,16 @@ impl Compiler<'_> {
                 DrawGlyphRun => {
                     self.paint_glyph_run(MilGlyphRunDrawing::from_draw(view)?, current)?
                 }
+                DrawImage | DrawImageAnimate | DrawVideo | DrawVideoAnimate => {
+                    self.paint_image_packet(view, current, 0)?;
+                }
                 DrawDrawing => {
                     check_padding(view, 8)?;
-                    self.drawing(view.word(4)?, current, 0)?;
+                    let handle = view.word(4)?;
+                    if handle == 0 {
+                        return Err(MilStatus::MalformedBatch);
+                    }
+                    self.drawing(handle, current, 0)?;
                 }
                 _ => return Err(MilStatus::UnsupportedCommand),
             }
@@ -190,28 +215,14 @@ impl Compiler<'_> {
     }
 
     fn guideline_resource(&mut self, scope: &mut Scope, handle: u32) -> Result<()> {
-        if handle == 0 {
-            scope.guidelines = None;
-            scope.per_point_guidelines = false;
-            return Ok(());
-        }
-        let source = self.graph.record(handle, TYPE_GUIDELINE_SET)?.view();
-        if source.word(16)? != 0 {
-            return Err(MilStatus::UnsupportedCommand);
-        }
-        let mut offset = source.kind.fixed_header_size();
-        let counts = [source.word(8)? as usize / 8, source.word(12)? as usize / 8];
-        let mut axes = [Vec::new(), Vec::new()];
-        for (axis, count) in axes.iter_mut().zip(counts) {
-            axis.try_reserve_exact(count)
-                .map_err(|_| MilStatus::CapacityExceeded)?;
-            for _ in 0..count {
-                axis.push(source.double(offset)?);
-                offset += 8;
-            }
-            axis.sort_by(|a, b| a.partial_cmp(b).expect("guideline NaNs are rejected"));
-        }
-        self.static_guidelines(scope, [&axes[0], &axes[1]])
+        guidelines::apply_resource(
+            self.graph,
+            &mut self.builder,
+            self.guideline_frame.as_mut(),
+            scope,
+            handle,
+            false,
+        )
     }
 
     fn brush(&mut self, handle: u32) -> Result<u32> {
@@ -272,31 +283,12 @@ impl Compiler<'_> {
         if self.dpi[0] != self.dpi[1] {
             return Err(MilStatus::UnsupportedCommand);
         }
-        let saved = if let Some(guidelines) = scope.guidelines {
-            let y = scope.transform.map(run.origin().map(f64::from))[1] as f32;
-            let offset = self
-                .builder
-                .glyph_guideline_offset(guidelines, y, self.dpi[1] as f32)
-                .ok_or(MilStatus::InvalidGraph)?;
-            scope.guidelines = Some(
-                self.builder
-                    .add_guideline_set_with_offsets(
-                        &[],
-                        &[f64::from(y)],
-                        &[],
-                        &[f64::from(offset)],
-                        false,
-                        false,
-                    )
-                    .map_err(builder_error)?,
-            );
-            scope.per_point_guidelines = false;
+        let saved =
+            guidelines::glyph_baseline(&mut self.builder, &mut scope, run.origin(), self.dpi)?;
+        if saved {
             glyph_scope.preserve_baseline = true;
             self.save_scope(scope, Default::default())?;
-            true
-        } else {
-            false
-        };
+        }
         let brush = self.graph.typed_record(source.foreground_brush, is_brush)?;
         match brush.kind {
             MilCommand::SolidColorBrush => {
@@ -328,31 +320,27 @@ impl Compiler<'_> {
         mut scope: Scope,
         mut glyph_scope: glyphs::GlyphScope,
     ) -> Result<()> {
-        if let Some(guidelines) = scope.guidelines {
-            if !self.has_request {
-                return Err(MilStatus::UnsupportedCommand);
-            }
-            let offset = self
-                .builder
-                .uniform_guideline_translation(guidelines, self.dpi[0] as f32)
-                .ok_or(MilStatus::UnsupportedCommand)?;
-            scope.transform.0[4] = f64::from(scope.transform.0[4] as f32 + offset.x);
-            scope.transform.0[5] = f64::from(scope.transform.0[5] as f32 + offset.y);
-            scope.guidelines = None;
-            glyph_scope.transform = scope.transform.0;
-            glyph_scope.has_guidelines = false;
-        }
+        let mut material_transform = scope.transform;
+        guidelines::uniform_tile(
+            &self.builder,
+            &mut scope,
+            &mut material_transform,
+            self.has_request.then_some(self.dpi),
+        )?;
+        glyph_scope.transform = scope.transform.0;
+        glyph_scope.has_guidelines = false;
         let Some(layer) = glyphs::prepare_spatial_glyph_mask(
             &mut self.builder,
             run,
             source.glyph_run,
             glyph_scope,
-            scope.transform.0,
+            material_transform.0,
         )?
         else {
             return Ok(());
         };
-        let brush = self.material_brush(source.foreground_brush, run.bounds(), scope.transform)?;
+        let brush =
+            self.material_brush(source.foreground_brush, run.bounds(), material_transform)?;
         scope.transform = Affine::default();
         self.save_scope(scope, Default::default())?;
         self.builder.push_layer(layer).map_err(builder_error)?;
@@ -470,6 +458,18 @@ impl Compiler<'_> {
         if brush == 0 && pen == 0 || handle == 0 {
             return Ok(());
         }
+        let resource = self
+            .graph
+            .resources
+            .get(&handle)
+            .ok_or(MilStatus::InvalidHandle)?;
+        if resource.kind == TYPE_PATH_GEOMETRY {
+            let path = self.graph.path_geometry(handle)?.clone();
+            return self.paint_path_geometry(&path, brush, pen, scope);
+        }
+        if matches!(resource.kind, TYPE_GEOMETRY_GROUP | TYPE_COMBINED_GEOMETRY) {
+            return self.paint_geometry_tree(handle, brush, pen, scope);
+        }
         let source = self.graph.typed_record(handle, is_geometry)?.clone();
         let view = source.view();
         match view.kind {
@@ -488,7 +488,14 @@ impl Compiler<'_> {
             }
             MilCommand::RectangleGeometry => {
                 let (rect, radii, local) = self.fixed_rectangle(view)?;
-                self.paint_shape(Shape::Rectangle(rect, radii), local, brush, pen, scope)
+                self.paint_shape(
+                    Shape::Rectangle(rect, radii),
+                    local,
+                    brush,
+                    pen,
+                    scope,
+                    true,
+                )
             }
             MilCommand::EllipseGeometry => {
                 let center = self
@@ -504,13 +511,88 @@ impl Compiler<'_> {
                     return Err(MilStatus::InvalidGraph);
                 }
                 let local = self.graph.transform(view.word(40)?)?;
-                self.paint_shape(Shape::Ellipse(center, radii), local, brush, pen, scope)
+                self.paint_shape(
+                    Shape::Ellipse(center, radii),
+                    local,
+                    brush,
+                    pen,
+                    scope,
+                    true,
+                )
             }
             _ => Err(MilStatus::UnsupportedCommand),
         }
     }
 
-    fn drawing(&mut self, handle: u32, scope: Scope, depth: usize) -> Result<()> {
+    fn paint_path_geometry(
+        &mut self,
+        path: &path_geometry::MilPathGeometry,
+        brush: u32,
+        pen_handle: u32,
+        scope: Scope,
+    ) -> Result<()> {
+        let intrinsic = self.graph.transform(path.transform_handle())?;
+        let effective = intrinsic.compose(scope.transform);
+        if brush != 0 {
+            self.graph.typed_record(brush, is_brush)?;
+            if let Some(fill) = path.fill(
+                scope.per_point_guidelines,
+                intrinsic.0,
+                effective.0,
+                scope.aliased,
+            )? {
+                let brush =
+                    self.material_brush(brush, images::rect_doubles(fill.local_bounds), effective)?;
+                fill.append(&mut self.builder, brush)?;
+            }
+        }
+        if pen_handle == 0 {
+            return Ok(());
+        }
+        let Some(pen) = self.pen(pen_handle)? else {
+            return Ok(());
+        };
+        let draws = if scope.per_point_guidelines {
+            path.stroke_draws_with_guidelines(
+                intrinsic.0,
+                scope.transform.0,
+                pen.path_pen(),
+                scope.aliased,
+                self.dpi,
+            )?
+        } else {
+            path.stroke_draws(
+                intrinsic.0,
+                scope.transform.0,
+                pen.path_pen(),
+                scope.aliased,
+            )?
+        };
+        if draws.is_empty() {
+            return Ok(());
+        }
+        let brush = if self
+            .graph
+            .resources
+            .get(&pen.brush)
+            .is_some_and(|resource| resource.kind == TYPE_SOLID_BRUSH)
+        {
+            self.brush(pen.brush)?
+        } else {
+            let Some(bounds) =
+                path.stroke_bounds(intrinsic.0, Affine::default().0, pen.path_pen())?
+            else {
+                return Ok(());
+            };
+            self.material_brush(pen.brush, images::rect_doubles(bounds), scope.transform)?
+        };
+        for draw in draws {
+            draw.append(&mut self.builder, brush)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn drawing(&mut self, handle: u32, scope: Scope, depth: usize) -> Result<()> {
         if handle == 0 {
             return Ok(());
         }
@@ -534,6 +616,9 @@ impl Compiler<'_> {
             }
             MilCommand::GlyphRunDrawing => {
                 self.paint_glyph_run(MilGlyphRunDrawing::from_drawing(view)?, scope)
+            }
+            MilCommand::ImageDrawing | MilCommand::VideoDrawing => {
+                self.paint_image_packet(view, scope, depth)
             }
             MilCommand::DrawingGroup => self.drawing_group(view, scope, depth),
             _ => Err(MilStatus::UnsupportedCommand),
@@ -589,6 +674,7 @@ impl Compiler<'_> {
         brush: u32,
         pen: u32,
         scope: Scope,
+        geometry_resource: bool,
     ) -> Result<()> {
         if brush != 0 {
             self.graph.typed_record(brush, is_brush)?;
@@ -659,7 +745,7 @@ impl Compiler<'_> {
             }
         }
         if pen != 0 {
-            self.paint_fixed_stroke(shape, local, pen, scope)?;
+            self.paint_fixed_stroke(shape, local, pen, scope, geometry_resource)?;
         }
         match shape {
             Shape::Ellipse(..) => self.metrics.ellipse_count += 1,
@@ -677,7 +763,7 @@ impl Compiler<'_> {
         let thickness = self
             .graph
             .animated_double(view.double(8)?, view.word(28)?)?;
-        let miter_limit = view.double(16)?.max(1.0);
+        let miter_limit = view.double(16)?;
         if !finite_f32(&[thickness, miter_limit]) || thickness < 0.0 {
             return Err(MilStatus::InvalidGraph);
         }
@@ -755,7 +841,7 @@ impl Compiler<'_> {
                 color: WHITE,
                 transform,
                 stroke_thickness: pen.thickness as f32,
-                miter_limit: pen.miter_limit as f32,
+                miter_limit: pen.miter_limit.max(1.0) as f32,
                 dash_offset: pen.offset,
                 start_cap: pen.start,
                 end_cap: pen.end,
@@ -854,19 +940,6 @@ impl Compiler<'_> {
         self.metrics.line_count += 1;
         Ok(())
     }
-
-    fn paint_fixed_stroke(
-        &mut self,
-        _shape: Shape,
-        _local: Affine,
-        handle: u32,
-        _scope: Scope,
-    ) -> Result<()> {
-        if self.pen(handle)?.is_none() {
-            return Ok(());
-        }
-        Err(MilStatus::UnsupportedCommand)
-    }
 }
 
 pub(super) struct Pen {
@@ -880,6 +953,21 @@ pub(super) struct Pen {
     pub end: u32,
     pub dash_cap: u32,
     pub join: u32,
+}
+
+impl Pen {
+    pub(super) fn path_pen(&self) -> path_geometry::MilPathPen<'_> {
+        path_geometry::MilPathPen {
+            thickness: self.thickness,
+            miter_limit: self.miter_limit,
+            dash_offset: self.offset,
+            start_cap: self.start,
+            end_cap: self.end,
+            dash_cap: self.dash_cap,
+            line_join: self.join,
+            dash_intervals: &self.intervals,
+        }
+    }
 }
 
 fn degenerate_dash_visible(intervals: &[f64], mut offset: f64) -> Result<bool> {
