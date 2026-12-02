@@ -835,6 +835,20 @@ fn tiled_single_path(localId: vec3<u32>, groupId: vec3<u32>, kinds: u32) {
     }
     let sampleGrid = clamp(uniforms.sampleGrid, 1u, 8u);
     let invocation = localId.y * 16u + localId.x;
+    // The tile's counts and sums start at zero. WGSL zero-initializes workgroup
+    // memory, but a WebGPU implementation may compile compute pipelines without
+    // that initialization (wgpu-native does); the pass would then start from what
+    // an earlier workgroup left in the same memory. The barrier after the sample
+    // rows orders these stores before every read.
+    if (invocation < 128u) {
+        atomicStore(&tileBackdrop[invocation], 0);
+    }
+    if (invocation < 16u) {
+        atomicStore(&tileRowCount[invocation], 0u);
+    }
+    if (invocation == 0u) {
+        atomicStore(&tileRejected, 0u);
+    }
     let lastRow = min(15u, uniforms.height - 1u - tileY0);
     let rowCount = (lastRow + 1u) * sampleGrid;
     if (invocation < rowCount) {
