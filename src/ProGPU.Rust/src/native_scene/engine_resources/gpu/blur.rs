@@ -195,3 +195,14 @@ impl NativeImagePageEngine {
         })
     }
 }
+
+impl GpuMemoryOwner for PreparedBlur {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(self.output.texture())?;
+        inventory.texture(self.intermediate.texture())?;
+        for pass in &self.passes {
+            inventory.buffer(&pass._uniform)?;
+        }
+        Ok(())
+    }
+}

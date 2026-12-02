@@ -9,6 +9,7 @@ struct Attachment {
     device: wgpu::Device,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    owned_capture: bool,
     _producer: Option<Arc<dyn NativeImageTextureOwner>>,
 }
 /// A retained base-level color attachment. A surface lease or external producer
@@ -22,6 +23,21 @@ impl NativeRenderAttachment {
         texture: &wgpu::Texture,
         producer: Option<Arc<dyn NativeImageTextureOwner>>,
     ) -> Result<Self, Error> {
+        Self::create(device, texture, producer, false)
+    }
+    pub(crate) fn from_capture(
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        producer: Arc<dyn NativeImageTextureOwner>,
+    ) -> Result<Self, Error> {
+        Self::create(device, texture, Some(producer), true)
+    }
+    fn create(
+        device: &wgpu::Device,
+        texture: &wgpu::Texture,
+        producer: Option<Arc<dyn NativeImageTextureOwner>>,
+        owned_capture: bool,
+    ) -> Result<Self, Error> {
         admit(texture)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("Native actual base-level render attachment"),
@@ -33,6 +49,7 @@ impl NativeRenderAttachment {
             device: device.clone(),
             texture: texture.clone(),
             view,
+            owned_capture,
             _producer: producer,
         })))
     }
@@ -42,6 +59,7 @@ impl NativeRenderAttachment {
             device: layer.device().clone(),
             texture: layer.texture().clone(),
             view: layer.view().clone(),
+            owned_capture: false,
             _producer: Some(Arc::new(layer.clone())),
         })))
     }
@@ -70,6 +88,14 @@ impl NativeRenderAttachment {
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
+    }
+}
+impl GpuMemoryOwner for NativeRenderAttachment {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        if self.0.owned_capture {
+            inventory.texture(self.texture())?;
+        }
+        Ok(())
     }
 }
 fn admit(texture: &wgpu::Texture) -> Result<(), Error> {

@@ -1,6 +1,7 @@
 //! Original hinted-paint view/sampler selection; actual external owners survive
 //! consumer submission. Nested picture textures are never inferred here.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::engine_resources::{
     NativeExternalImages, NativeImageTexture, native_image_sampler,
 };
@@ -217,5 +218,19 @@ impl NativeGlyphPaintBindings {
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
+    }
+}
+
+impl GpuMemoryOwner for NativeGlyphPaintBindings {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.external.visit_gpu_memory(inventory)?;
+        for texture in self.textures.iter() {
+            if texture.kind == SCENE_GLYPH_PAINT_TEXTURE {
+                inventory.borrowed_view(texture.image.view())?;
+            } else {
+                inventory.texture(texture.image.texture())?;
+            }
+        }
+        Ok(())
     }
 }

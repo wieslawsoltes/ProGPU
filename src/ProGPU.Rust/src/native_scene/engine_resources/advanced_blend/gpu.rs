@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{
         NativeGroupPipeline, NativeMaskBinding, NativeMaskMode, NativePipelineCache,
@@ -746,5 +747,32 @@ impl Resources {
             cache: None,
         });
         Self { layout, pipeline }
+    }
+}
+
+impl GpuMemoryOwner for NativeAdvancedBlendEngine {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.pool.visit_gpu_memory(inventory)?;
+        self.coverage.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for PreparedNativeAdvancedBlends {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.scratch.visit_gpu_memory(inventory)?;
+        self.coverage.visit_gpu_memory(inventory)?;
+        self.uniforms.visit_gpu_memory(inventory)?;
+        self.composite.visit_gpu_memory(inventory)?;
+        for operation in self.operations.iter() {
+            let request = &operation.request;
+            request.source.visit_gpu_memory(inventory)?;
+            request.parent.visit_gpu_memory(inventory)?;
+            request.mask.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}
+impl GpuMemoryOwner for Coverage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(&self.texture)
     }
 }

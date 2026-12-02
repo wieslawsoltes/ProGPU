@@ -201,3 +201,11 @@ fn encode<T: WireRecord>(values: &[T], size: u64) -> Result<Vec<u8>, Error> {
     }
     Ok(bytes)
 }
+
+impl GpuMemoryOwner for PreparedNativeMaterials {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.brush_buffer)?;
+        inventory.buffer(&self.gradient_buffer)?;
+        inventory.buffer(&self.style_buffer)
+    }
+}

@@ -1,5 +1,6 @@
 //! Native actual atlas capture: unchanged compute/binary/fragment kernels.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::engine_resources::path::gpu::{
     self as common, NativeRasterResourceMetrics,
 };
@@ -965,4 +966,16 @@ fn atlas_resources<P: NativeGlyphRasterPlan>(
         .map(|old| old.sampler.clone())
         .unwrap_or_else(|| common::sampler(device));
     (gray, gray_view, color, color_view, sampler)
+}
+
+impl<P: NativeGlyphRasterPlan> GpuMemoryOwner for PreparedNativeGlyph<P> {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(&self.gray)?;
+        inventory.texture(&self.color)?;
+        inventory.buffer(&self.instances)?;
+        inventory.buffer(&self.paints)?;
+        self.coverage.visit_gpu_memory(inventory)?;
+        self.cpu_growth_staging.visit_gpu_memory(inventory)?;
+        self._buffers.visit_gpu_memory(inventory)
+    }
 }

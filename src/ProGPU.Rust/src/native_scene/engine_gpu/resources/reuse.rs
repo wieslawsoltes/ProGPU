@@ -219,3 +219,27 @@ impl FamilyCache {
         }
     }
 }
+
+impl<T: GpuMemoryOwner> GpuMemoryOwner for Entry<T> {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.page.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for FamilyCache {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.brushes.visit_gpu_memory(inventory)?;
+        self.styles.visit_gpu_memory(inventory)?;
+        self.fallback_material.visit_gpu_memory(inventory)?;
+        self.vector.visit_gpu_memory(inventory)?;
+        self.paths.visit_gpu_memory(inventory)?;
+        if let Some(entry) = &self.glyphs {
+            entry.external.visit_gpu_memory(inventory)?;
+            entry.page.visit_gpu_memory(inventory)?;
+        }
+        if let Some(entry) = &self.images {
+            entry.external.visit_gpu_memory(inventory)?;
+            entry.page.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}

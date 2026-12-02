@@ -97,3 +97,10 @@ impl NativeSceneCache {
         }
     }
 }
+
+impl GpuMemoryOwner for NativeSceneCache {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.external.visit_gpu_memory(inventory)?;
+        self.prepared.visit_gpu_memory(inventory)
+    }
+}

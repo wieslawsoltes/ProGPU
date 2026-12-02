@@ -124,3 +124,10 @@ fn create(
         mapped_at_creation: false,
     })
 }
+
+impl GpuMemoryOwner for DrawBuffers {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.vertex.visit_gpu_memory(inventory)?;
+        self.index.visit_gpu_memory(inventory)
+    }
+}

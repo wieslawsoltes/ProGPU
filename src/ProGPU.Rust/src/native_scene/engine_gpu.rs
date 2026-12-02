@@ -35,6 +35,7 @@ mod frame;
 mod layout;
 mod mask;
 mod material;
+mod memory;
 mod pages;
 mod pipeline;
 pub use commands::PreparedNativeDraw;
@@ -43,6 +44,8 @@ pub use layout::NativeRenderLayouts;
 pub(crate) use mask::MaskUniformSlots;
 pub use mask::NativeMaskBinding;
 pub use material::{NativeMaterialGpuMetrics, PreparedNativeMaterials};
+pub(crate) use memory::{GpuMemoryOwner, SubmissionInventory};
+pub use memory::{NativeGpuMemoryInventory, NativeGpuMemorySnapshot};
 pub use pages::{NativeGlyphFrameBindings, NativeGlyphRenderPage};
 pub use pages::{NativePathRenderPage, NativeVectorGpuMetrics, NativeVectorRenderPage};
 pub use pipeline::{

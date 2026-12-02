@@ -121,6 +121,7 @@ struct GpuProgram {
 pub struct PreparedShaderEffect {
     owner: Arc<()>,
     program: Arc<GpuProgram>,
+    uniforms: wgpu::Buffer,
     binding: wgpu::BindGroup,
     mask: Option<wgpu::BindGroup>,
     input: GpuImage,
@@ -132,6 +133,10 @@ pub struct PreparedShaderEffect {
     metrics: ShaderEffectMetrics,
 }
 impl PreparedShaderEffect {
+    pub(crate) fn uniform_buffer(&self) -> &wgpu::Buffer {
+        &self.uniforms
+    }
+
     /// Legacy prepared output, populated when the engine encodes this effect.
     /// Final-device variants draw directly and therefore have no output texture.
     pub fn output(&self) -> Option<&GpuImage> {
@@ -502,7 +507,7 @@ impl ShaderEffectEngine {
         image: &GpuImage,
         bytes: &[u8],
         source_view: Option<&wgpu::TextureView>,
-    ) -> wgpu::BindGroup {
+    ) -> (wgpu::BindGroup, wgpu::Buffer) {
         let uniforms = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -514,7 +519,7 @@ impl ShaderEffectEngine {
         let view = source_view
             .cloned()
             .unwrap_or_else(|| image.texture().create_view(&Default::default()));
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ProGPU retained shader sources"),
             layout: &program.layout,
             entries: &[
@@ -531,7 +536,8 @@ impl ShaderEffectEngine {
                     resource: wgpu::BindingResource::TextureView(&view),
                 },
             ],
-        })
+        });
+        (binding, uniforms)
     }
     /// Prepare a legacy output with a private RGBA8 target and immutable uniforms.
     /// Repeated encode evaluates current source pixels without changing parameters.
@@ -607,7 +613,7 @@ impl ShaderEffectEngine {
         uniforms.sample_extent = [valid[0] as f32, valid[1] as f32, 0.0, 0.0];
         let program = self.program(&effect.program, false, false, false).await?;
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let binding = self.binding(
+        let (binding, uniform_buffer) = self.binding(
             &program,
             effect.sampling,
             source,
@@ -643,6 +649,7 @@ impl ShaderEffectEngine {
         Ok(PreparedShaderEffect {
             owner: self.owner.clone(),
             program,
+            uniforms: uniform_buffer,
             binding,
             mask: None,
             input: input.clone(),
@@ -754,7 +761,8 @@ impl ShaderEffectEngine {
             .program(&effect.program, true, frame.affine, vector_mask.is_some())
             .await?;
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let binding = self.binding(&program, effect.sampling, source, bytes, source_view);
+        let (binding, uniform_buffer) =
+            self.binding(&program, effect.sampling, source, bytes, source_view);
         let mask = if let Some(mask) = vector_mask {
             let view = &mask.view;
             Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -774,6 +782,7 @@ impl ShaderEffectEngine {
         Ok(PreparedShaderEffect {
             owner: self.owner.clone(),
             program,
+            uniforms: uniform_buffer,
             binding,
             mask,
             input: input.clone(),

@@ -79,6 +79,12 @@ impl NativePictureExecutorFactory for NativeScenePictureFactory {
     }
 }
 impl NativePictureExecutor for NativeSceneGpuContext {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.visit_retained_gpu_memory(inventory)?;
+        self.submissions.visit(inventory)?;
+        Ok(())
+    }
+
     fn set_owner_thread(&mut self, owner: std::thread::ThreadId) {
         self.recovery.set_owner_thread(owner);
     }

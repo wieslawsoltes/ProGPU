@@ -340,7 +340,6 @@ impl PreparedDirectImage {
     }
     fn content(self: &Arc<Self>, frame: &FrameBindings) -> PreparedDirectContent {
         let mut bindings = vec![(0, frame.frame.clone()), (1, self.texture_binding.clone())];
-        let mut sources = vec![self.texture.clone()];
         if let Some(mask) = self
             .mask
             .as_ref()
@@ -352,7 +351,6 @@ impl PreparedDirectImage {
                     [usize::from(self.packet.source().mask.sampling == IMAGE_SAMPLING_LINEAR)]
                 .clone(),
             ));
-            sources.push(mask.source.clone());
         }
         let draw = u32::from(self.packet.source().opacity != 0.0);
         PreparedDirectContent {
@@ -368,7 +366,6 @@ impl PreparedDirectImage {
             },
             draw_count: draw,
             owners: vec![self.clone()],
-            sources,
         }
     }
 }
@@ -428,4 +425,21 @@ fn mask_bytes(record: crate::mask::MaskUniforms) -> [u8; 96] {
         span.copy_from_slice(&value.to_le_bytes());
     }
     bytes
+}
+
+impl GpuMemoryOwner for PreparedDirectImage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.vertex)?;
+        inventory.buffer(&self.index)?;
+        if self.packet.source().is_external() {
+            inventory.borrowed_view(self.texture.view())?;
+        } else {
+            inventory.texture(self.texture.texture())?;
+        }
+        if let Some(mask) = &self.mask {
+            inventory.buffer(&mask.buffer)?;
+            inventory.borrowed_view(mask.source.view())?;
+        }
+        Ok(())
+    }
 }

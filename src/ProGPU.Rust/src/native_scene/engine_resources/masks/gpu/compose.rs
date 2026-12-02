@@ -23,6 +23,17 @@ impl PreparedCompose {
         }
     }
 }
+
+impl GpuMemoryOwner for PreparedCompose {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self._uniforms)?;
+        for target in &self.targets {
+            inventory.texture(target.texture())?;
+        }
+        Ok(())
+    }
+}
+
 async fn pipelines(engine: &mut NativeMaskEngine) -> Result<Pipelines, Error> {
     if let Some(p) = &engine.composition {
         return Ok(p.clone());

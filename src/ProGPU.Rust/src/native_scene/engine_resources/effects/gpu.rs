@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::{
     effects::EffectSource,
     native_scene::engine_resources::layers::{NativeLayerTarget, NativeLayerTexture},
@@ -563,4 +564,14 @@ pub(super) fn buffer_capacity(previous: u64, required: u64, maximum: u64) -> Res
         size = size.saturating_mul(2).min(maximum);
     }
     Ok(size)
+}
+
+impl GpuMemoryOwner for PreparedNativeEffects {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.uniform_buffer.visit_gpu_memory(inventory)?;
+        for program in self.programs.iter() {
+            program.request.target.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
 }

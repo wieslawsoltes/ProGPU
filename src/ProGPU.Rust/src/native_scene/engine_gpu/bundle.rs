@@ -332,3 +332,15 @@ async fn prepare_three_d(
         encoded_draws,
     })
 }
+
+impl GpuMemoryOwner for PreparedNativeReplayBundle {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        // The generation also retains the original pages, frames, and complete
+        // mask programs. The span can separately hold an older command owner.
+        if let PreparedSpan::TwoD { commands, kept } = &self.prepared {
+            commands.visit_gpu_memory(inventory)?;
+            kept.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}

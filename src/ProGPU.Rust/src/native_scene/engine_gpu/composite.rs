@@ -155,3 +155,12 @@ impl PreparedNativeLayerDraw {
         crate::submission::retain_submitted(queue, owner);
     }
 }
+
+impl GpuMemoryOwner for PreparedNativeLayerDraw {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.frame.visit_gpu_memory(inventory)?;
+        self.vertices.visit_gpu_memory(inventory)?;
+        self.texture.visit_gpu_memory(inventory)?;
+        self.mask.visit_gpu_memory(inventory)
+    }
+}

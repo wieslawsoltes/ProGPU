@@ -143,4 +143,6 @@ mod payload;
 pub use payload::*;
 mod layer_effects;
 pub use layer_effects::*;
+mod layer_metrics;
+pub use layer_metrics::LayerMetrics;
 pub mod constants;

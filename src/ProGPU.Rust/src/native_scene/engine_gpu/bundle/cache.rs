@@ -3,6 +3,7 @@ use super::{
     Error,
     recording::{GpuSpanCommands, SpanReplayState, SpanResourceTable},
 };
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::execution::span_commands::KEPT_BUNDLE_MIN_DRAWS;
 use std::{
     collections::{HashMap, HashSet},
@@ -154,4 +155,18 @@ async fn build_bundle(
         return Err(error.into());
     }
     Ok(bundle)
+}
+
+impl GpuMemoryOwner for KeptSpanBundle {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.commands.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for SpanBundleCache {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for bucket in self.kept.values() {
+            bucket.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
 }

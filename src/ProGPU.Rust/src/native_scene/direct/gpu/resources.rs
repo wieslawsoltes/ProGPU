@@ -1,12 +1,12 @@
 use super::*;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) trait DirectOwner: Send + Sync {}
+pub(crate) trait DirectOwner: GpuMemoryOwner + Send + Sync {}
 #[cfg(not(target_arch = "wasm32"))]
-impl<T: Send + Sync> DirectOwner for T {}
+impl<T: GpuMemoryOwner + Send + Sync> DirectOwner for T {}
 #[cfg(target_arch = "wasm32")]
-pub(crate) trait DirectOwner {}
+pub(crate) trait DirectOwner: GpuMemoryOwner {}
 #[cfg(target_arch = "wasm32")]
-impl<T> DirectOwner for T {}
+impl<T: GpuMemoryOwner> DirectOwner for T {}
 
 #[derive(Clone)]
 pub(crate) enum DirectDraw {
@@ -30,7 +30,6 @@ pub(crate) struct PreparedDirectContent {
     pub draw_count: u32,
     pub viewport: Option<[f32; 4]>,
     pub owners: Vec<Arc<dyn DirectOwner>>,
-    pub sources: Vec<NativeImageTexture>,
 }
 impl PreparedDirectContent {
     pub fn encode<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
@@ -64,9 +63,16 @@ impl PreparedDirectContent {
             }
         }
     }
-    pub fn retain_submitted(&self, queue: &wgpu::Queue) {
-        let owner = self.clone();
-        crate::submission::retain_submitted(queue, owner);
+}
+impl GpuMemoryOwner for PreparedDirectContent {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for (_, buffer, _) in &self.vertices {
+            inventory.buffer(buffer)?;
+        }
+        if let Some((index, _)) = &self.index {
+            inventory.buffer(index)?;
+        }
+        self.owners.visit_gpu_memory(inventory)
     }
 }
 pub(crate) struct FrameBindings {
@@ -254,6 +260,10 @@ impl PreparedVector {
                 instances: 0..1,
             }
         };
+        let mut owners: Vec<Arc<dyn DirectOwner>> = vec![frame];
+        if let Some(material) = &material {
+            owners.push(material.clone());
+        }
         let content = PreparedDirectContent {
             pipeline,
             bindings,
@@ -262,11 +272,7 @@ impl PreparedVector {
             draw,
             draw_count: u32::from(count != 0),
             viewport: None,
-            owners: vec![packet.clone(), frame],
-            sources: material
-                .as_ref()
-                .map(|m| vec![m.sentinel.clone()])
-                .unwrap_or_default(),
+            owners,
         };
         Ok(Self {
             content,
@@ -432,4 +438,23 @@ pub(super) fn texture_binding(
             },
         ],
     )
+}
+
+impl GpuMemoryOwner for FrameBindings {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.buffer)
+    }
+}
+impl GpuMemoryOwner for DirectMaterial {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.uniform)?;
+        inventory.buffer(&self.brush)?;
+        inventory.buffer(&self.stops)?;
+        inventory.texture(self.sentinel.texture())
+    }
+}
+impl GpuMemoryOwner for PreparedVector {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.content.visit_gpu_memory(inventory)
+    }
 }

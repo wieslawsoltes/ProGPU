@@ -25,13 +25,15 @@ Current implementation checkpoint (2026-12-02):
 
 | Port area | Newly connected implementation | Remaining qualification |
 | --- | --- | --- |
-| Native complete renderer | Whole-scene admission, ordered bundles/pass/depth/scissor transitions, Clear/effects/blends/RGB, submitted family reuse and explicit device-loss CPU recreation | Cross-generation bundle reuse and all original qualification; original standalone R8 exclusion remains |
+| Native retained renderer | Whole-scene admission, ordered pass/depth/scissor transitions, Clear/effects/blends/RGB, independent family and bundle reuse, GPU ownership inventory and device-loss CPU recreation | Original standalone R8 admission policy and all original runtime and pixel gates |
 | Native layers, masks and RGB | Actual pooled color/depth/effect storage, all eight mask producers, backdrop copies, actual-size RGB packets, submitted output caches and skip forecasting | Original source/pixel/runtime/browser/performance gates |
 | Native nested pictures and shader effects | Same-renderer child execution, actual shared pipeline owners, exact source-format captures, bounded image/mask caches, append-copy suffixes and v1–v6 shader replay | Original numeric, device, cache/lifetime, browser, source and performance qualification |
 | Native explicit CPU glyph coverage | Original scalar and cached SIMD coverage, exact padded arena/atlas writes, explicit flags and actual ISA reporting | Original numerical/coverage/provider/browser/performance controls; binary/RGB restrictions preserved |
-| Native warm replay and hosts | Submitted same-owner bundles/parameters and independent cross-generation material/vector/path/glyph/image GPU reuse, current CPU owners, fresh RGB and live blur; actual winit/browser native gallery | Cross-generation ordered bundle reuse and all original source/runtime/browser/performance qualification; authored hosts have not run |
-| Native direct-frame APIs | Owned solid/analytic/geometry/path/glyph/image inputs, original draw-state/group/cache policies, canonical GPU drawing, masks/effects, fixed and advanced blends, and a shared winit/browser gallery | Geometric buffer reuse, lazy resource details, and original qualification |
-| Latest `main` native additions | Layer effects and host programs, native PNG/JPEG writers and JPEG/GIF/BMP readers, pooled analytic mask uniforms, keyed outlines, LCD coverage, analytic shadows, outline weight, owner handoff and contextual GSUB matching | Persistent glyph atlases, semantic command spans and new native geometry APIs are in progress. Original qualification remains open. |
+| Native warm replay and hosts | Independent material/vector/path/glyph/image GPU reuse, persistent glyph tiles, compact spans and bundle promotion, fresh RGB and live blur, plus a shared winit and browser gallery | Original source, runtime, browser and performance qualification |
+| Native direct-frame APIs | Six owned render families, geometric buffer reuse, deferred uploads, independently retained clip planes and effect pools, fixed and advanced blends, original layer counters and a shared winit and browser gallery | Original byte, pixel, lifetime and performance qualification |
+| Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation and ordered Direct2D path sinks | Portable Direct2D shape and draw-state adapters, original source and geometry qualification |
+| Managed path atlas | Persistent R8 physical tiles, exact keys, cold raster work, retained-pixel growth and compaction, and replacement-device recovery | Staged coverage and compiled path query caching, original pixel and residency qualification |
+| Latest `main` native additions | Layer effects and host programs, native PNG/JPEG writers and JPEG/GIF/BMP readers, pooled analytic mask uniforms, keyed outlines, LCD coverage, analytic shadows, outline weight, owner handoff and contextual GSUB matching | Original source, pixel, browser and package qualification |
 | Native document flow | Nested blocks, shared table tracks/cells, exact width/anchor/collision passes, page/column breaks, retained paragraph generations and atomic import/copy/reflow | Original source/error/lifetime/browser/performance controls |
 | Native hinted font producer | Optional original signed FreeType dependency, exclusive safe library/face ownership, interpreter/MM/nominal-size/phase control, checked owned slots and existing cache/shaper/replay integration | Six-RID ABI, native dependency provisioning, original source/pixel/lifetime/package/performance gates; portable/browser providers remain independent |
 | Native font providers and catalog | Exact host/browser callback selection/cache, raw fallback preferences and fixed style variations; separate native metadata discovery, nominal cmap matching, file ownership, names/style/embedding and resident SFNT/SBIX writers | Native mmap/path-encoding host adapters and all original byte/error/callback/lifetime/browser/performance qualification |
@@ -64,9 +66,14 @@ Current implementation checkpoint (2026-12-02):
 | CustomGrid and spline extension | Original fullscreen grid shader/quad, and compile-only/no-draw spline extension4 behavior | Original primary multisample, source/runtime/browser/pixel/performance controls |
 
 
-Current estimates against `main` at `8ba5a217d`: **72% overall, 90% implementation,
-20% validation and qualification**. The baseline includes the native features
-added in the merge. Builds and validation follow the full implementation port.
+| Completion measure | Estimate |
+| --- | ---: |
+| Overall goal | 76% |
+| Implementation | 94% |
+| Validation and qualification | 20% |
+
+These estimates use `main` at `8ba5a217d` as the source baseline. Builds and
+validation follow the full implementation port.
 
 The connected native renderer is described in [its source provenance](notes/native-scene-renderer-port.md),
 [ordered replay](notes/native-scene-replay-plan-port.md),
@@ -103,6 +110,13 @@ Select `--native-direct` in winit or `?scene=native-direct` in the browser to
 exercise all six entry points on separate GPU attachments. The gallery exposes
 cold and latest per-family counts for draws, uploads, allocations, rasters, and
 cache hits. [Direct gallery](notes/native-direct-gallery.md).
+
+Both native renderer APIs expose `gpu_memory_snapshot` on their owner thread.
+Snapshots deduplicate live buffers, textures and borrowed views by handle
+identity. The count follows retained pages, layers, masks, effects, nested
+captures and queue-owned batches. The last submission is an opaque wgpu
+receipt. Texture bytes describe logical texel storage, and opaque depth formats
+carry an unquantified count. [Direct renderer ownership](notes/native-direct-gpu-port.md).
 
 The shared `--series` / browser `?scene=series` gallery authors twelve panels for
 both original line/scatter shader families, explicit and packed scatter radii,

@@ -148,6 +148,7 @@ impl NativeDirectRenderer {
                 .await?;
             (Some(content), Some(material))
         } else {
+            frame.coverage_owner = Some(glyphs.clone());
             (None, None)
         };
         let mut encoder = self
@@ -202,9 +203,6 @@ impl NativeDirectRenderer {
             raster_payload_hit: packet.raster_payload_hit(),
             cpu_implementation: glyphs.cpu_implementation(),
         };
-        if instances.is_none() {
-            glyphs.retain_submitted(&self.queue);
-        }
         self.glyphs
             .cache
             .commit_submitted(packet.clone(), generation);
@@ -308,9 +306,24 @@ impl NativeDirectRenderer {
                 instances: 0..count,
             },
             draw_count: u32::from(count != 0),
-            owners: vec![packet, glyphs, bindings.clone(), material.clone()],
-            sources: Vec::new(),
+            owners: vec![glyphs, bindings.clone(), material.clone()],
         };
         Ok((content, material))
+    }
+}
+
+impl GpuMemoryOwner for DirectGlyphState {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.prepared.visit_gpu_memory(inventory)?;
+        self.material.visit_gpu_memory(inventory)?;
+        self.buffers.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for GlyphMaterial {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.styles)?;
+        inventory.buffer(&self.uniform)?;
+        inventory.texture(self.gray.texture())?;
+        inventory.texture(self.color.texture())
     }
 }

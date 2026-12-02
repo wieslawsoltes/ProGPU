@@ -5,12 +5,24 @@ pub(super) struct PreparedPaint {
     pipeline: wgpu::RenderPipeline,
     frame: wgpu::BindGroup,
     atlas: wgpu::BindGroup,
+    atlas_texture: wgpu::Texture,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
     scissor: NativeScissor,
     _buffers: [wgpu::Buffer; 3],
 }
+
+impl GpuMemoryOwner for PreparedPaint {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(self.texture.texture())?;
+        inventory.texture(&self.atlas_texture)?;
+        inventory.buffer(&self.vertices)?;
+        inventory.buffer(&self.indices)?;
+        self._buffers.as_slice().visit_gpu_memory(inventory)
+    }
+}
+
 impl PreparedPaint {
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         let mut pass = begin(encoder, self.texture.view());
@@ -145,6 +157,7 @@ pub(super) async fn prepare(
         pipeline,
         frame,
         atlas,
+        atlas_texture: dummy.texture().clone(),
         vertices,
         indices,
         count: u32::try_from(plan.indices.len()).map_err(|_| Error::Capacity)?,

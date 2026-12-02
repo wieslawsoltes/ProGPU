@@ -354,3 +354,22 @@ impl NativeGlyphFrameBindings {
         Ok(Self { page, frame, paint })
     }
 }
+
+impl GpuMemoryOwner for NativeVectorRenderPage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.vertices)?;
+        inventory.buffer(&self.indices)?;
+        inventory.texture(&self.sentinel)
+    }
+}
+impl GpuMemoryOwner for NativePathRenderPage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.page().visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for NativeGlyphRenderPage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.source.visit_gpu_memory(inventory)?;
+        self.paints.visit_gpu_memory(inventory)
+    }
+}

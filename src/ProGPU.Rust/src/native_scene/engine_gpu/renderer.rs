@@ -3,7 +3,9 @@
 //! remain separate stages. Nested pictures use this same renderer.
 use super::bundle::SpanBundleCache;
 use super::cache::NativeSceneCache;
-use super::replay::{NativePreparedReplayResources, NativeReplayExecutionMetrics};
+use super::replay::{
+    NativePreparedReplayResources, NativeReplayExecutionMetrics, NativeSubmittedReplay,
+};
 use super::*;
 use crate::{
     native_scene::{
@@ -82,6 +84,7 @@ pub struct NativeSceneRenderMetrics {
 pub struct NativeSceneRenderer {
     core: NativeSceneGpuContext,
     pictures: NativePictureRuntime,
+    memory: NativeGpuMemoryInventory,
 }
 impl NativeSceneRenderer {
     pub fn new(
@@ -141,6 +144,7 @@ impl NativeSceneRenderer {
                 glyph_outlines,
             )?,
             pictures,
+            memory: NativeGpuMemoryInventory::default(),
         })
     }
     pub fn device(&self) -> &wgpu::Device {
@@ -161,6 +165,25 @@ impl NativeSceneRenderer {
     /// Source replacement never discards textures retained by submitted work.
     pub fn clear_picture_cache(&mut self) {
         self.pictures.clear_cache();
+    }
+    /// Inspect live renderer allocations without submitting, reading back, or
+    /// polling GPU work. Borrowed image views are accounted independently.
+    pub fn gpu_memory_snapshot(
+        &mut self,
+    ) -> Result<NativeGpuMemorySnapshot, NativeSceneRecoveryError> {
+        self.require_live_device()?;
+        let header = self
+            .retained_cpu_state()
+            .map(NativeRetainedCpuState::header);
+        let (id, generation) = header.map_or((0, 0), |h| (h.scene_id, h.generation));
+        let (core, pictures) = (&self.core, &self.pictures);
+        Ok(self
+            .memory
+            .snapshot(id, generation, core.submissions.last(), |inventory| {
+                core.visit_retained_gpu_memory(inventory)?;
+                pictures.visit_gpu_memory(inventory)?;
+                core.submissions.visit(inventory)
+            })?)
     }
     /// Render and submit a complete admitted native scene to the selected
     /// attachment. The caller presents its surface only after this succeeds.
@@ -244,6 +267,7 @@ struct NativeSceneGpuContext {
     cache: Option<NativeSceneCache>,
     reuse: Option<NativeReplayReuse>,
     span_bundles: SpanBundleCache,
+    submissions: SubmissionInventory<NativeSubmittedReplay>,
 }
 impl NativeSceneGpuContext {
     #[allow(clippy::too_many_arguments)]
@@ -289,7 +313,22 @@ impl NativeSceneGpuContext {
             cache: None,
             reuse: None,
             span_bundles: SpanBundleCache::default(),
+            submissions: SubmissionInventory::default(),
         })
+    }
+    fn visit_retained_gpu_memory(
+        &self,
+        inventory: &mut NativeGpuMemoryInventory,
+    ) -> Result<(), Error> {
+        self.pages.visit_gpu_memory(inventory)?;
+        self.layers.visit_gpu_memory(inventory)?;
+        self.composite.visit_gpu_memory(inventory)?;
+        self.masks.visit_gpu_memory(inventory)?;
+        self.advanced.visit_gpu_memory(inventory)?;
+        self.previous_frames.visit_gpu_memory(inventory)?;
+        self.cache.visit_gpu_memory(inventory)?;
+        self.reuse.visit_gpu_memory(inventory)?;
+        self.span_bundles.visit_gpu_memory(inventory)
     }
     fn compile_options(&self, resource_scope: u64) -> NativeSceneCompileOptions {
         let mut options =

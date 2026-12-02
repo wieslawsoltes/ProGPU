@@ -443,3 +443,26 @@ impl PreparedNativeScenePages {
         crate::submission::retain_submitted(queue, owner);
     }
 }
+
+impl GpuMemoryOwner for NativeScenePageEngine {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.glyph_atlas.visit_gpu_memory(inventory)?;
+        self.images.visit_gpu_memory(inventory)?;
+        self.three_d.visit_gpu_memory(inventory)?;
+        if let Some((sentinel, _)) = &self.sentinel {
+            inventory.texture(sentinel.texture())?;
+        }
+        self.families.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for PreparedNativeScenePages {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.external.visit_gpu_memory(inventory)?;
+        self.material.visit_gpu_memory(inventory)?;
+        self.vector.visit_gpu_memory(inventory)?;
+        self.paths.visit_gpu_memory(inventory)?;
+        self.glyphs.visit_gpu_memory(inventory)?;
+        self.images.visit_gpu_memory(inventory)?;
+        self.three_d.visit_gpu_memory(inventory)
+    }
+}

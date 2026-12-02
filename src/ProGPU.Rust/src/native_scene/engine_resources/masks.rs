@@ -12,6 +12,8 @@ mod gpu;
 mod parse;
 mod sampling;
 #[cfg(feature = "gpu")]
+pub(crate) use gpu::NativeDirectClipCapture;
+#[cfg(feature = "gpu")]
 pub use gpu::{
     NativeMaskEngine, NativePictureMaskCapture, NativePictureMaskResolver, PreparedNativeMask,
 };

@@ -269,3 +269,11 @@ fn begin<'a>(
         ..Default::default()
     })
 }
+
+impl GpuMemoryOwner for PreparedNativeBackdrop {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.parent.visit_gpu_memory(inventory)?;
+        self.child.visit_gpu_memory(inventory)?;
+        self.vertices.visit_gpu_memory(inventory)
+    }
+}

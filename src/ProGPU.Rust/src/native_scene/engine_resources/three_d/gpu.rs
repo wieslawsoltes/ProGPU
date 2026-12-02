@@ -1,6 +1,7 @@
 //! Exact native storage realization, demanded pipelines and immutable replay.
 //! Parent execution owns painter order, binary scissor and depth clear/load.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use std::collections::BTreeMap;
 mod pipeline;
 use pipeline::{Resources, Variant};
@@ -530,5 +531,31 @@ impl NativeThreeDDepthTarget {
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
+    }
+}
+
+impl GpuMemoryOwner for NativeThreeDPageEngine {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.resources.visit_gpu_memory(inventory)?;
+        if let Some(cache) = &self.cache {
+            cache.external.visit_gpu_memory(inventory)?;
+            cache.buffers.buffers.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}
+impl GpuMemoryOwner for PreparedNativeThreeDPage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.resources.visit_gpu_memory(inventory)?;
+        self.external.visit_gpu_memory(inventory)?;
+        if let Some(buffers) = &self.buffers {
+            buffers.buffers.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}
+impl GpuMemoryOwner for Resources {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(&self.sentinel)
     }
 }

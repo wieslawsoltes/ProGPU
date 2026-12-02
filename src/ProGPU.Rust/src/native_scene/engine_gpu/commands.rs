@@ -1,7 +1,7 @@
 //! Original draw-family selection shared by render passes and retained bundles.
 use super::*;
 use crate::native_scene::draw::{NativeAnalyticDraw, NativeGlyphDraw, NativePathDraw};
-use crate::native_scene::engine_resources::PreparedNativeImagePage;
+use crate::native_scene::engine_resources::{NativeImageStorage, PreparedNativeImagePage};
 use std::ops::Range;
 
 /// A complete draw owns its selected physical target/material frame and source
@@ -461,13 +461,15 @@ impl PreparedNativeDraw {
         match &self.source {
             DrawSource::Image(page, index) => {
                 let draw = page.draws().get(*index).ok_or(Error::ResourceDomain)?;
-                recorder.image_lease(&draw.source)?;
-                recorder.image_lease(&draw.render_source)?;
+                let borrowed =
+                    matches!(draw.descriptor.storage, NativeImageStorage::External { .. });
+                recorder.image_lease(&draw.source, borrowed)?;
+                recorder.image_lease(&draw.render_source, borrowed && !draw.has_live_blur())?;
                 if let Some(chroma) = &draw.chroma {
-                    recorder.image_lease(chroma)?;
+                    recorder.image_lease(chroma, true)?;
                 }
                 if let Some(mask) = &draw.mask {
-                    recorder.image_lease(mask)?;
+                    recorder.image_lease(mask, true)?;
                 }
             }
             DrawSource::Glyph(frame, paint) if *paint != SCENE_NO_INDEX => {
@@ -477,7 +479,7 @@ impl PreparedNativeDraw {
                     .as_ref()
                     .and_then(|paints| paints.textures().get(*paint as usize))
                     .ok_or(Error::ResourceDomain)?;
-                recorder.image_lease(&image.image)?;
+                recorder.image_lease(&image.image, image.kind == SCENE_GLYPH_PAINT_TEXTURE)?;
             }
             _ => {}
         }

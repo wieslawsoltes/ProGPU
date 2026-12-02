@@ -1,5 +1,6 @@
 //! Actual native compute pages, explicit source phase boundaries and GPU owners.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use std::{collections::BTreeMap, num::NonZeroU64};
 use wgpu::util::DeviceExt;
 mod phase;
@@ -563,4 +564,14 @@ pub(crate) fn copy(
             depth_or_array_layers: 1,
         },
     );
+}
+
+impl<P: NativeRasterPlan> GpuMemoryOwner for PreparedNativeRaster<P> {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(&self.texture)?;
+        inventory.buffer(&self.vertices)?;
+        inventory.buffer(&self.indices)?;
+        inventory.buffer(&self.coverage)?;
+        self._buffers.visit_gpu_memory(inventory)
+    }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::native_scene::{
     NativeGlyphOutlineRegistry,
-    engine_gpu::NativeRenderAttachment,
+    engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory, NativeRenderAttachment},
     execution::{
         NativeSceneCompileOptions, NativeTargetFormat,
         budget::{NativeResidencyBudget, NativeResidencyReservation},
@@ -35,6 +35,12 @@ pub trait NativePictureExecutorFactory: NativePictureFactoryThread {
 /// Required actual native renderer. Success means the supplied attachment has
 /// been rendered and submitted; all source/prepared owners must survive completion.
 pub trait NativePictureExecutor: NativePictureExecutorThread {
+    /// Visit live resources owned by the executor and the borrowed views it
+    /// retains. Executors without such resources can use the default.
+    fn visit_gpu_memory(&self, _inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Update any thread affinity maintained by this executor. Thread-neutral
     /// implementations can use the default. The runtime has exclusive access.
     fn set_owner_thread(&mut self, _owner: std::thread::ThreadId) {}
@@ -803,14 +809,13 @@ impl NativePictureRuntime {
                 return Err(error);
             }
         };
-        let attachment =
-            match NativeRenderAttachment::from_texture(&self.device, &texture, Some(owner)) {
-                Ok(attachment) => attachment,
-                Err(error) => {
-                    self.child = Some(child);
-                    return Err(error);
-                }
-            };
+        let attachment = match NativeRenderAttachment::from_capture(&self.device, &texture, owner) {
+            Ok(attachment) => attachment,
+            Err(error) => {
+                self.child = Some(child);
+                return Err(error);
+            }
+        };
         let mut copy_bytes = 0;
         if let Some((entry, _)) = &prior {
             let mut encoder = self
@@ -929,6 +934,21 @@ impl NativePictureRuntime {
         if cache.try_reserve(1).is_ok() {
             cache.push(candidate);
         }
+    }
+}
+impl GpuMemoryOwner for NativePictureRuntime {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.external.visit_gpu_memory(inventory)?;
+        for entry in self.images.iter().chain(&self.masks) {
+            inventory.texture(entry.texture.texture())?;
+            entry.external.visit_gpu_memory(inventory)?;
+        }
+        if let Some(child) = &self.child {
+            child.executor.visit_gpu_memory(inventory)?;
+            child.pictures.visit_gpu_memory(inventory)?;
+            child.external.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
     }
 }
 fn admit_copy(bytes: &[u8]) -> Result<NativeScene, Error> {

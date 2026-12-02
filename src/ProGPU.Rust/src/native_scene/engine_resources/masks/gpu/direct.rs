@@ -11,29 +11,27 @@ impl std::fmt::Debug for DirectClipOwner {
     }
 }
 
-impl NativeMaskEngine {
-    pub(crate) fn preflight_direct_clip(
-        &self,
-        source: &NativeDirectClipChain,
-        size: [u32; 2],
-        dpi: f32,
-    ) -> Result<(), Error> {
-        let plan = super::super::clip::direct_plan(source, size, dpi, self.clip_atlas_size)?;
-        if size
-            .into_iter()
-            .any(|n| n > self.device.limits().max_texture_dimension_2d)
-        {
-            return Err(Error::Capacity);
-        }
-        self.raster.preflight_plan(&plan)?;
-        Ok(())
+pub(crate) struct NativeDirectClipCapture {
+    pub texture: NativeImageTexture,
+    pub views: [wgpu::TextureView; 2],
+    pub binding_generation: u32,
+    pub metrics: NativeMaskMetrics,
+    prepared: Arc<clip::PreparedClip>,
+}
+
+impl GpuMemoryOwner for NativeDirectClipCapture {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.prepared.visit_gpu_memory(inventory)
     }
+}
+
+impl NativeMaskEngine {
     pub(crate) async fn prepare_direct_clip(
         &mut self,
         source: Arc<NativeDirectClipChain>,
         size: [u32; 2],
         dpi: f32,
-    ) -> Result<(NativeImageTexture, NativeMaskMetrics), Error> {
+    ) -> Result<NativeDirectClipCapture, Error> {
         let plan = Arc::new(super::super::clip::direct_plan(
             &source,
             size,
@@ -53,21 +51,15 @@ impl NativeMaskEngine {
             self.samplers = Some([sampler(&self.device, false), sampler(&self.device, true)]);
         }
         let atlas_size = plan.atlas_size();
-        let prepared = Arc::new(clip::prepare(self, plan, size).await?);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Native direct completed vector clip"),
-            });
-        prepared.encode(&mut encoder);
-        self.queue.submit([encoder.finish()]);
-        prepared.retain_submitted(&self.queue);
-        self.clip_atlas_size = atlas_size;
-        let mut metrics = prepared.metrics;
-        metrics.submission_count = metrics
-            .submission_count
-            .checked_add(1)
-            .ok_or(Error::Capacity)?;
+        let prior = self.direct_clip.clone();
+        let mut candidate =
+            clip::prepare_candidate(self, plan, size, clip::Storage::Direct(prior.as_deref()))
+                .await?;
+        let mut work = candidate.encode_coverage(&self.device)?;
+        candidate.prepared.encode(&mut work.encoder);
+        candidate.prepared.metrics.submission_count = clip::submission_count(work.preceding.len())?;
+        let commands = work.encoder.finish();
+        let prepared = Arc::new(candidate.prepared);
         let texture = NativeImageTexture::from_view(
             &self.device,
             prepared.texture.texture(),
@@ -78,6 +70,20 @@ impl NativeMaskEngine {
                 _prepared: prepared.clone(),
             })),
         )?;
-        Ok((texture, metrics))
+        for command in work.preceding {
+            self.queue.submit([command]);
+        }
+        prepared.write_direct(&self.queue, &candidate.compose);
+        self.queue.submit([commands]);
+        texture.retain_submitted(&self.queue);
+        self.clip_atlas_size = atlas_size;
+        self.direct_clip = Some(prepared.clone());
+        Ok(NativeDirectClipCapture {
+            texture,
+            views: prepared.target_views().clone(),
+            binding_generation: prepared.binding_generation,
+            metrics: prepared.metrics,
+            prepared,
+        })
     }
 }

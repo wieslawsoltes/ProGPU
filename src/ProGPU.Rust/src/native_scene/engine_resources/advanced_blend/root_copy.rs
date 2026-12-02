@@ -2,6 +2,7 @@
 //! destination attachment rather than an invented external texture view.
 use super::gpu::{admit_quad, begin_pass, group_key};
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{NativePipelineCache, NativeRenderAttachment},
     engine_resources::layers::{
@@ -84,5 +85,13 @@ impl PreparedNativeRootCopy {
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
+    }
+}
+
+impl GpuMemoryOwner for PreparedNativeRootCopy {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.destination.visit_gpu_memory(inventory)?;
+        self.targets.visit_gpu_memory(inventory)?;
+        self.composite.visit_gpu_memory(inventory)
     }
 }

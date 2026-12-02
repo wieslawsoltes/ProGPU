@@ -4,9 +4,9 @@
 //! Ported from `progpu_native_semantic_render_execution.cpp` 6010–6638;
 //! source SHA-256 `c0325d3d72f30d79f386cfc0619f84213090b67a3a203e9e69ac4e4add4a9dae`.
 //! Implementation only: builds, pixel checks and performance qualification remain deferred.
-//! Cross-generation page/bundle cache integration is a separate pending slice.
-//! The outer renderer's native R8 shader/mask-engine construction remains gated;
-//! this loop does not substitute RGBA storage for that original child-engine route.
+//! Independent page keys and compact GPU command spans retain submitted owners
+//! across generations. Root-format admission and internal R8 mask storage
+//! follow the original, independent contracts.
 use super::*;
 use crate::native_scene::{
     engine_resources::{
@@ -88,6 +88,18 @@ pub(crate) struct NativeEncodedReplay {
     rgb: Vec<NativeRgbGlyphSubmission>,
     metrics: NativeReplayExecutionMetrics,
 }
+pub(super) struct NativeSubmittedReplay {
+    resources: Arc<NativePreparedReplayResources>,
+    root: NativeRenderAttachment,
+    rgb: Vec<NativeRgbGlyphSubmission>,
+}
+impl GpuMemoryOwner for NativeSubmittedReplay {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.resources.visit_gpu_memory(inventory)?;
+        self.root.visit_gpu_memory(inventory)?;
+        self.rgb.visit_gpu_memory(inventory)
+    }
+}
 impl NativeEncodedReplay {
     pub fn metrics(&self) -> NativeReplayExecutionMetrics {
         self.metrics
@@ -99,6 +111,7 @@ impl NativeEncodedReplay {
         self,
         queue: &wgpu::Queue,
         pool: &mut NativeLayerTargetPool,
+        submissions: &mut SubmissionInventory<NativeSubmittedReplay>,
     ) -> Result<NativeReplayExecutionMetrics, Error> {
         let Self {
             resources,
@@ -109,46 +122,35 @@ impl NativeEncodedReplay {
             rgb,
             mut metrics,
         } = self;
+        let owner = Arc::new(NativeSubmittedReplay {
+            resources,
+            root,
+            rgb,
+        });
         for command in preceding {
             queue.submit([command]);
             metrics.submissions += 1;
         }
-        queue.submit([command]);
+        let receipt = queue.submit([command]);
         metrics.submissions += 1;
-        resources.retain_submitted(queue);
-        root.retain_submitted(queue);
-        for packet in rgb {
-            packet.retain_submitted(queue);
-        }
-        pool.commit_submitted(resources.frames.targets(), updates, queue)?;
+        submissions.record(receipt, &owner);
+        crate::submission::retain_submitted(queue, owner.clone());
+        pool.commit_submitted(owner.resources.frames.targets(), updates, queue)?;
         Ok(metrics)
     }
 }
-impl NativePreparedReplayResources {
-    pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
-        self.pages.retain_submitted(queue);
-        self.frames.retain_submitted(queue);
-        if let Some(vertices) = &self.composite {
-            vertices.retain_submitted(queue);
-        }
-        if let Some(effects) = &self.effects {
-            effects.retain_submitted(queue);
-        }
-        if let Some(advanced) = &self.advanced {
-            advanced.retain_submitted(queue);
-        }
-        for mask in &self.masks {
-            mask.retain_submitted(queue);
-        }
-        for shader in self.shaders.iter().flatten() {
-            shader.retain_submitted(queue);
-        }
-        if let Some(copy) = &self.root_copy {
-            copy.retain_submitted(queue);
-        }
-        // Includes bundles, material frames, background sources and ordinary
-        // composite texture leases, even if the engine replaces this inventory.
-        let owner = self.clone();
-        crate::submission::retain_submitted(queue, owner);
+impl GpuMemoryOwner for NativePreparedReplayResources {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.pages.visit_gpu_memory(inventory)?;
+        self.frames.visit_gpu_memory(inventory)?;
+        self.composite.visit_gpu_memory(inventory)?;
+        self.effects.visit_gpu_memory(inventory)?;
+        self.advanced.visit_gpu_memory(inventory)?;
+        self.masks.visit_gpu_memory(inventory)?;
+        self.bundles.visit_gpu_memory(inventory)?;
+        self.layer_draws.visit_gpu_memory(inventory)?;
+        self.backdrops.visit_gpu_memory(inventory)?;
+        self.shaders.visit_gpu_memory(inventory)?;
+        self.root_copy.visit_gpu_memory(inventory)
     }
 }

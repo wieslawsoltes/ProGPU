@@ -1,6 +1,7 @@
 //! One-shot native RGB execution owns the actual opaque attachment, destination
 //! snapshot and original mask producer. Pipeline reuse never implies coverage reuse.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{NativeMaskBinding, NativeMaskMode, NativeRenderLayouts},
     engine_resources::path::gpu as common,
@@ -578,4 +579,19 @@ fn texture(
             },
         view_formats: &[],
     })
+}
+
+impl GpuMemoryOwner for NativeRgbGlyphSubmission {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        let resources = &self.resources;
+        inventory.texture(&resources.target.texture)?;
+        inventory.texture(&resources.atlas)?;
+        inventory.texture(&resources.backdrop)?;
+        resources.coverage.visit_gpu_memory(inventory)?;
+        resources._buffers.visit_gpu_memory(inventory)?;
+        if let Some(mask) = &resources.mask {
+            mask.mask.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
 }

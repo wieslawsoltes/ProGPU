@@ -254,3 +254,10 @@ impl NativeFrameBindings {
         })
     }
 }
+
+impl GpuMemoryOwner for NativeFrameBindings {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.buffer)?;
+        self.material.visit_gpu_memory(inventory)
+    }
+}

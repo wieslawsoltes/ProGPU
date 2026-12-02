@@ -1,5 +1,6 @@
 //! Native layer output and independent picture leases for original bytecode effects.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::{
     image::{GpuImage, ImageAlpha},
     native_scene::engine_resources::{
@@ -531,5 +532,20 @@ fn pixel_bytes(format: wgpu::TextureFormat) -> u64 {
         8
     } else {
         4
+    }
+}
+
+impl GpuMemoryOwner for PreparedNativeShaderEffect {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for picture in &self.pictures {
+            inventory.texture(picture.texture())?;
+        }
+        self.source.visit_gpu_memory(inventory)?;
+        self.output.visit_gpu_memory(inventory)?;
+        self.mask.visit_gpu_memory(inventory)?;
+        if let Some(effect) = &self.prepared {
+            inventory.buffer(effect.uniform_buffer())?;
+        }
+        Ok(())
     }
 }

@@ -9,6 +9,16 @@ struct Entry {
     engine_flags: u64,
     texture: NativeImageTexture,
 }
+
+impl GpuMemoryOwner for PictureCache {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for entry in &self.entries {
+            inventory.texture(entry.texture.texture())?;
+        }
+        Ok(())
+    }
+}
+
 impl Entry {
     fn cost(&self) -> u64 {
         u64::from(self.source.frame.width) * u64::from(self.source.frame.height) * 4

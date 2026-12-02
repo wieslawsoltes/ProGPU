@@ -108,6 +108,9 @@ impl NativeDirectRenderer {
             None
         };
         let content = paths.content();
+        if content.is_none() && coverage.is_some() {
+            prepared.coverage_owner = Some(paths.clone());
+        }
         let rendering = self.submit_frame_with_uploads(prepared, content, coverage, |queue| {
             paths.write(queue, &brushes);
         })?;
@@ -350,8 +353,7 @@ impl PreparedDirectPath {
                 instances: 0..1,
             },
             draw_count: u32::from(count != 0),
-            owners: vec![self.clone(), draw.frame.clone()],
-            sources: vec![self.atlas.clone(), draw.material.sentinel.clone()],
+            owners: vec![self.clone()],
         })
     }
     fn write(&self, queue: &wgpu::Queue, brushes: &[u8]) {
@@ -375,5 +377,19 @@ impl PreparedDirectPath {
         if !brushes.is_empty() {
             queue.write_buffer(&draw.material.brush, 0, brushes);
         }
+    }
+}
+
+impl GpuMemoryOwner for PreparedDirectPath {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(self.atlas.texture())?;
+        self.raster.visit_gpu_memory(inventory)?;
+        if let Some(draw) = &self.draw {
+            draw.frame.visit_gpu_memory(inventory)?;
+            draw.material.visit_gpu_memory(inventory)?;
+            inventory.buffer(&draw.vertices)?;
+            inventory.buffer(&draw.indices)?;
+        }
+        Ok(())
     }
 }

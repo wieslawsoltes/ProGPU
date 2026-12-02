@@ -159,3 +159,13 @@ fn mask_bytes(record: MaskUniforms) -> [u8; 96] {
     }
     result
 }
+
+impl GpuMemoryOwner for NativeMaskBinding {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        // Native retained mask bindings point at engine-prepared coverage.
+        // Direct externally supplied masks have a separate binding owner.
+        inventory.texture(self.source.texture())?;
+        inventory.buffer(&self.primary)?;
+        self.chain.visit_gpu_memory(inventory)
+    }
+}

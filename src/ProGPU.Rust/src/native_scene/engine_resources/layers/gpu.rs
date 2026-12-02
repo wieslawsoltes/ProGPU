@@ -1,6 +1,7 @@
 //! Retained native physical target leases. Slots replace immutable owners; old
 //! prepared generations and queue submissions keep their actual resources alive.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{
         NativeFrameBindings, NativeGpuUniforms, NativePipelineCache, PreparedNativeMaterials,
@@ -821,4 +822,46 @@ impl NativeLayerOutputUpdates {
         self.updated[slot as usize] = true;
         Ok(())
     }
+}
+
+impl GpuMemoryOwner for NativeLayerTexture {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(self.texture())
+    }
+}
+impl GpuMemoryOwner for NativeLayerDepthTarget {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(self.texture())
+    }
+}
+impl GpuMemoryOwner for NativeLayerTarget {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.color.visit_gpu_memory(inventory)?;
+        self.depth.visit_gpu_memory(inventory)?;
+        self.frame.visit_gpu_memory(inventory)?;
+        if let Some(effects) = &self.effects {
+            effects.textures.as_slice().visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}
+impl GpuMemoryOwner for NativeLayerTargetPool {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        visit_targets(inventory, &self.root, &self.slots, &self.composite_frame)
+    }
+}
+impl GpuMemoryOwner for PreparedNativeLayerTargets {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        visit_targets(inventory, &self.root, &self.slots, &self.composite_frame)
+    }
+}
+fn visit_targets(
+    inventory: &mut NativeGpuMemoryInventory,
+    root: &Option<Arc<NativeLayerTarget>>,
+    slots: &[Option<Arc<NativeLayerTarget>>],
+    composite_frame: &Option<Arc<NativeFrameBindings>>,
+) -> Result<(), Error> {
+    root.visit_gpu_memory(inventory)?;
+    slots.visit_gpu_memory(inventory)?;
+    composite_frame.visit_gpu_memory(inventory)
 }

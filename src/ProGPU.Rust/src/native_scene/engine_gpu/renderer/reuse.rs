@@ -199,7 +199,8 @@ impl NativeSceneGpuContext {
             self.clear.as_ref(),
             rgb,
         )?;
-        let execution = encoded.submit(&self.queue, &mut pool)?;
+        self.submissions.reserve()?;
+        let execution = encoded.submit(&self.queue, &mut pool, &mut self.submissions)?;
         // No prepared candidate becomes reusable before actual submission.
         self.layers = pool;
         if let Some(span_bundles) = span_bundles {
@@ -215,5 +216,12 @@ impl NativeSceneGpuContext {
             pictures.mask_work_metrics(),
         )?;
         Ok(result)
+    }
+}
+
+impl GpuMemoryOwner for NativeReplayReuse {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.external.visit_gpu_memory(inventory)?;
+        self.resources.visit_gpu_memory(inventory)
     }
 }

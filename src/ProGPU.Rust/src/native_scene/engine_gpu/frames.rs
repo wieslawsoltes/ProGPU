@@ -179,3 +179,12 @@ fn index(target: NativeLayerTargetId) -> Result<usize, Error> {
         _ => Err(Error::InvalidInput),
     }
 }
+
+impl GpuMemoryOwner for NativeSceneFrames {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.targets.visit_gpu_memory(inventory)?;
+        // Each populated glyph frame aliases a frame and glyph page already
+        // visited through this generation's exact targets and source pages.
+        self.frames.visit_gpu_memory(inventory)
+    }
+}

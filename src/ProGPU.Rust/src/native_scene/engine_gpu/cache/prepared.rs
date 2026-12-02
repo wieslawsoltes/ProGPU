@@ -168,3 +168,10 @@ fn equal_options(a: NativeSceneCompileOptions, b: NativeSceneCompileOptions) -> 
         && a.maximum_storage_bytes == b.maximum_storage_bytes
         && a.antialias_padding_pixels.to_bits() == b.antialias_padding_pixels.to_bits()
 }
+
+impl GpuMemoryOwner for Entry {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.external.visit_gpu_memory(inventory)?;
+        self.prepared.visit_gpu_memory(inventory)
+    }
+}

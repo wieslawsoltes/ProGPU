@@ -1,6 +1,7 @@
 //! Actual GPU image page ownership. Nested sources run during preparation only;
 //! encoding replays retained Gaussian programs and never calls a source resolver.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
@@ -797,4 +798,37 @@ fn subtract_picture_cost(
         nested_pictures: sub!(nested_pictures),
         live_blur_passes: sub!(live_blur_passes),
     })
+}
+
+impl GpuMemoryOwner for NativeImagePageEngine {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.identity_mask_uniform.visit_gpu_memory(inventory)?;
+        self.quad_indices.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for PreparedNativeImagePage {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.vertices)?;
+        self.quad_indices.visit_gpu_memory(inventory)?;
+        self.external.visit_gpu_memory(inventory)?;
+        for draw in &self.draws {
+            draw.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}
+impl GpuMemoryOwner for PreparedNativeImageDraw {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        match self.descriptor.storage {
+            NativeImageStorage::External { .. } => inventory.borrowed_view(self.source.view())?,
+            NativeImageStorage::Upload { .. } | NativeImageStorage::Picture { .. } => {
+                inventory.texture(self.source.texture())?;
+            }
+        }
+        for source in [&self.chroma, &self.mask].into_iter().flatten() {
+            inventory.borrowed_view(source.view())?;
+        }
+        self.uniforms.visit_gpu_memory(inventory)?;
+        self.blur.visit_gpu_memory(inventory)
+    }
 }

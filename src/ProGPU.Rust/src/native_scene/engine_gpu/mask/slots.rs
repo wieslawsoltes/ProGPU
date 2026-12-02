@@ -213,3 +213,12 @@ impl MaskUniformSlots {
         (bytes, writes)
     }
 }
+
+impl GpuMemoryOwner for MaskUniformSlots {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for page in &self.pages {
+            page.buffer.visit_gpu_memory(inventory)?;
+        }
+        Ok(())
+    }
+}

@@ -2,7 +2,7 @@
 use crate::{
     Error,
     native_scene::{
-        engine_gpu::NativeMaskBinding,
+        engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory, NativeMaskBinding},
         engine_resources::NativeImageTexture,
         execution::span_commands::{
             BIND_GROUP_COUNT, SpanCommand, SpanWords, WHOLE_BUFFER, hash_span_words,
@@ -54,8 +54,8 @@ pub(crate) struct SpanRecorder {
     words: SpanWords,
     handles: Vec<Handle>,
     local_ids: HashMap<u64, u64>,
-    images: Vec<NativeImageTexture>,
-    image_ids: HashSet<usize>,
+    images: Vec<(NativeImageTexture, bool)>,
+    image_ids: HashSet<(usize, bool)>,
     draws: usize,
 }
 
@@ -107,14 +107,14 @@ impl SpanRecorder {
         })
     }
 
-    pub fn image_lease(&mut self, image: &NativeImageTexture) -> Result<(), Error> {
-        let identity = image.owner_identity();
+    pub fn image_lease(&mut self, image: &NativeImageTexture, borrowed: bool) -> Result<(), Error> {
+        let identity = (image.owner_identity(), borrowed);
         if self.image_ids.contains(&identity) {
             return Ok(());
         }
         self.images.try_reserve(1).map_err(|_| Error::Capacity)?;
         self.image_ids.try_reserve(1).map_err(|_| Error::Capacity)?;
-        self.images.push(image.clone());
+        self.images.push((image.clone(), borrowed));
         self.image_ids.insert(identity);
         Ok(())
     }
@@ -176,8 +176,8 @@ impl SpanRecorder {
         Ok(Arc::new(GpuSpanCommands {
             words: self.words,
             handles: self.handles,
-            _images: self.images,
-            _mask: mask,
+            images: self.images,
+            mask,
             draws: self.draws,
         }))
     }
@@ -190,9 +190,26 @@ pub(crate) struct GpuSpanCommands {
     handles: Vec<Handle>,
     // A bind group owns GPU storage. Original producer and pooled slot
     // reservations stay held independently for the lifetime of a kept list.
-    _images: Vec<NativeImageTexture>,
-    _mask: Option<Arc<NativeMaskBinding>>,
+    images: Vec<(NativeImageTexture, bool)>,
+    mask: Option<Arc<NativeMaskBinding>>,
     draws: usize,
+}
+impl GpuMemoryOwner for GpuSpanCommands {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for handle in &self.handles {
+            if let Handle::Buffer(buffer) = handle {
+                inventory.buffer(buffer)?;
+            }
+        }
+        for (image, borrowed) in &self.images {
+            if *borrowed {
+                inventory.borrowed_view(image.view())?;
+            } else {
+                inventory.texture(image.texture())?;
+            }
+        }
+        self.mask.visit_gpu_memory(inventory)
+    }
 }
 
 impl GpuSpanCommands {

@@ -1,5 +1,6 @@
 //! Immutable original layer-quad GPU page and native content reuse key.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeLayerCompositeMetrics {
     pub vertex_upload_bytes: u64,
@@ -170,4 +171,17 @@ fn capacity(current: u64, required: u64, initial: u64, maximum: u64) -> Result<u
         };
     }
     Ok(capacity)
+}
+
+impl GpuMemoryOwner for NativeLayerCompositeEngine {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.cache.visit_gpu_memory(inventory)?;
+        self.indices.visit_gpu_memory(inventory)
+    }
+}
+impl GpuMemoryOwner for PreparedNativeLayerComposite {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.buffer(&self.buffer)?;
+        inventory.buffer(&self.indices)
+    }
 }

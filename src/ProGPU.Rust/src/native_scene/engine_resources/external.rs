@@ -1,5 +1,6 @@
 //! Actual device-bound image views and exact ordered native sideband identity.
 use super::*;
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 #[cfg(not(target_arch = "wasm32"))]
 pub trait NativeImageTextureOwner: std::fmt::Debug + Send + Sync {}
 #[cfg(not(target_arch = "wasm32"))]
@@ -143,5 +144,14 @@ impl NativeExternalImages {
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
+    }
+}
+
+impl GpuMemoryOwner for NativeExternalImages {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        for binding in self.bindings.iter() {
+            inventory.borrowed_view(binding.image.view())?;
+        }
+        Ok(())
     }
 }

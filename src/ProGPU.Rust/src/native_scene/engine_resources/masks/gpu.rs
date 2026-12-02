@@ -1,14 +1,15 @@
 //! Immutable original GPU mask work; providers run only before encoding.
 use super::*;
 use crate::native_scene::engine_gpu::{
-    MaskUniformSlots, NativeGpuUniforms, NativeMaskBinding, NativePipelineCache,
-    NativeRenderPipeline,
+    GpuMemoryOwner, MaskUniformSlots, NativeGpuMemoryInventory, NativeGpuUniforms,
+    NativeMaskBinding, NativePipelineCache, NativeRenderPipeline,
 };
 use std::{future::Future, pin::Pin};
 use wgpu::util::DeviceExt;
 mod clip;
 mod compose;
 mod direct;
+pub(crate) use direct::NativeDirectClipCapture;
 mod paint;
 mod picture_cache;
 /// The command engine must render this exact owned nested source into the
@@ -78,6 +79,22 @@ impl PreparedNode {
         }
     }
 }
+
+impl GpuMemoryOwner for PreparedNode {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        inventory.texture(self.texture.texture())?;
+        self.binding.visit_gpu_memory(inventory)?;
+        match &self.program {
+            Program::None => Ok(()),
+            Program::Paint(paint) => paint.visit_gpu_memory(inventory),
+            Program::Composite { children, program } => {
+                children.as_slice().visit_gpu_memory(inventory)?;
+                program.visit_gpu_memory(inventory)
+            }
+        }
+    }
+}
+
 pub struct PreparedNativeMask {
     request: Arc<NativeMaskRequest>,
     node: PreparedNode,
@@ -105,6 +122,13 @@ impl PreparedNativeMask {
         crate::submission::retain_submitted(queue, owner);
     }
 }
+
+impl GpuMemoryOwner for PreparedNativeMask {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        self.node.visit_gpu_memory(inventory)
+    }
+}
+
 pub struct NativeMaskEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -119,8 +143,24 @@ pub struct NativeMaskEngine {
     pictures: picture_cache::PictureCache,
     clips: Option<clip::Cache>,
     clip_atlas_size: u32,
+    direct_clip: Option<Arc<clip::PreparedClip>>,
     analytic_slots: MaskUniformSlots,
 }
+
+impl GpuMemoryOwner for NativeMaskEngine {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        if let Some(dummy) = &self.dummy {
+            inventory.texture(dummy.texture())?;
+        }
+        if let Some(clip) = &self.clips {
+            clip.prepared.visit_gpu_memory(inventory)?;
+        }
+        self.direct_clip.visit_gpu_memory(inventory)?;
+        self.analytic_slots.visit_gpu_memory(inventory)?;
+        self.pictures.visit_gpu_memory(inventory)
+    }
+}
+
 impl NativeMaskEngine {
     pub fn new(
         device: &wgpu::Device,
@@ -152,6 +192,7 @@ impl NativeMaskEngine {
             pictures: Default::default(),
             clips: None,
             clip_atlas_size: 1024,
+            direct_clip: None,
             analytic_slots: MaskUniformSlots::default(),
         })
     }
