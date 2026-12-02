@@ -1133,21 +1133,22 @@ void require_edit_reuses_only_safe_glyphs(
 
 void unsafe_to_concat_covers_contexts_that_did_not_match() {
     const auto font = read_font();
-    // The em dash takes another form between capitals ('AVATAR — A') than
-    // after lowercase letters: the context was examined in 'first — A' and
+    // The em dash takes another form between capitals ('AVATAR U+2014 A') than
+    // after lowercase letters: the context was examined in 'first U+2014 A' and
     // did not match, so the dash must not be clear when the text before it
-    // changes.
-    const auto between_capitals = shape_with_concat_flags(font, U"AVATAR — A");
-    const auto after_lowercase = shape_with_concat_flags(font, U"first — A");
+    // changes. The dash is escaped: compilers read sources in different
+    // character sets, and the literal must hold one scalar for it.
+    const auto between_capitals = shape_with_concat_flags(font, U"AVATAR \u2014 A");
+    const auto after_lowercase = shape_with_concat_flags(font, U"first \u2014 A");
     require(between_capitals.size() == 10U && after_lowercase.size() == 9U &&
         between_capitals[7].glyph_id != after_lowercase[6].glyph_id);
     require_edit_reuses_only_safe_glyphs(
-        font, U"Ta Ta Today AVATAR first — A", 19U, 25U);
+        font, U"Ta Ta Today AVATAR first \u2014 A", 19U, 25U);
     // Every word of a text of kerning pairs, ligatures, fractions and
     // contextual forms deleted in turn.
     const std::u32string_view text =
-        U"fjord 1234 Yo efficient Kerning first AVATAR — Today 1/2 WAVE "
-        U"office -> LT tt flow — x Ta (A) a:b A — B";
+        U"fjord 1234 Yo efficient Kerning first AVATAR \u2014 Today 1/2 WAVE "
+        U"office -> LT tt flow \u2014 x Ta (A) a:b A \u2014 B";
     std::size_t start = 0U;
     while (start < text.size()) {
         std::size_t end = text.find(U' ', start);
