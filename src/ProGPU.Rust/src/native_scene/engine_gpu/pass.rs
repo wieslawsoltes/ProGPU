@@ -49,11 +49,10 @@ impl NativeReplayPassEncoder {
             root
         });
         for request in targets.plan().requests() {
-            if let NativeLayerTargetId::Slot(slot) = request.target {
-                if let Some(color) = targets.target(request.target).and_then(|t| t.color()) {
-                    attachments[slot as usize + 1] =
-                        Some(NativeRenderAttachment::from_layer(color)?);
-                }
+            if let NativeLayerTargetId::Slot(slot) = request.target
+                && let Some(color) = targets.target(request.target).and_then(|t| t.color())
+            {
+                attachments[slot as usize + 1] = Some(NativeRenderAttachment::from_layer(color)?);
             }
         }
         let history = NativeLayerPassState::new(targets.plan(), preserve_root, root_certified);

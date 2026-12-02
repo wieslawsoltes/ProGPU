@@ -130,11 +130,11 @@ impl NativeScenePageEngine {
         if let Some(p) = source.glyphs() {
             m.glyphs = self.glyphs.preflight(p)?;
             m.glyph_atlas = p.atlas_metrics();
-            if let Some(update) = p.atlas_update() {
-                if self.glyph_history.is_submitted(update)? {
-                    m.glyphs = Default::default();
-                    m.glyph_atlas = Default::default();
-                }
+            if let Some(update) = p.atlas_update()
+                && self.glyph_history.is_submitted(update)?
+            {
+                m.glyphs = Default::default();
+                m.glyph_atlas = Default::default();
             }
             NativeGlyphPaintBindings::preflight_metadata(&self.device, p, external)?;
         }
@@ -307,19 +307,19 @@ impl NativeScenePageEngine {
         if queue != &self.queue {
             return Err(Error::ResourceDomain);
         }
-        if let Some(glyph) = &pages.glyphs {
-            if let Some(update) = glyph.page().page().atlas_update() {
-                let new_atlas = !self.glyph_history.is_submitted(update)?;
-                self.glyph_history.submit(update)?;
-                if new_atlas && update.copy_extent().is_some() {
-                    // This is the actual previous source of the submitted
-                    // texture copy. Only its in-flight owner keeps it alive.
-                    if let Some(previous) = &self.glyph_atlas {
-                        previous.retain_submitted(queue);
-                    }
+        if let Some(glyph) = &pages.glyphs
+            && let Some(update) = glyph.page().page().atlas_update()
+        {
+            let new_atlas = !self.glyph_history.is_submitted(update)?;
+            self.glyph_history.submit(update)?;
+            if new_atlas && update.copy_extent().is_some() {
+                // This is the actual previous source of the submitted
+                // texture copy. Only its in-flight owner keeps it alive.
+                if let Some(previous) = &self.glyph_atlas {
+                    previous.retain_submitted(queue);
                 }
-                self.glyph_atlas = Some(glyph.page().clone());
             }
+            self.glyph_atlas = Some(glyph.page().clone());
         }
         self.families.submitted(pages);
         pages.retain_submitted(queue);

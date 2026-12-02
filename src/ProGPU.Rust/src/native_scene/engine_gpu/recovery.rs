@@ -304,12 +304,12 @@ impl NativeSceneRenderer {
         bytes: Arc<[u8]>,
     ) -> Result<wire::Metrics, NativeSceneRecoveryError> {
         self.core.recovery.require_owner()?;
-        if let Some(previous) = &self.core.recovery.retained {
-            if scene_bytes_equal(previous.scene.envelope().bytes(), &bytes) {
-                let mut metrics = previous.metrics();
-                metrics.flags |= SCENE_METRICS_SNAPSHOT_REUSED;
-                return Ok(metrics);
-            }
+        if let Some(previous) = &self.core.recovery.retained
+            && scene_bytes_equal(previous.scene.envelope().bytes(), &bytes)
+        {
+            let mut metrics = previous.metrics();
+            metrics.flags |= SCENE_METRICS_SNAPSHOT_REUSED;
+            return Ok(metrics);
         }
         self.update_admitted_scene(Arc::new(NativeScene::new(bytes)?))
     }

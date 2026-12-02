@@ -121,7 +121,7 @@ fn valid_brush_with(
             }
             let direction = a.color.b * a.color.b + a.color.a * a.color.a;
             let n = c.color.b;
-            if (direction - 1.0).abs() > 0.001 || n < 0.0 || n > 6.0 || n.floor() != n {
+            if (direction - 1.0).abs() > 0.001 || !(0.0..=6.0).contains(&n) || n.floor() != n {
                 return Ok(false);
             }
             let n = n as usize;
@@ -207,8 +207,8 @@ fn valid_brush_with(
 pub(super) fn validate_brush_table(input: &Input<'_>, r: &wire::Resource) -> TransportResult<()> {
     let bad = || error(E::Value, r.payload_offset);
     if r.payload_size == 0
-        || r.payload_size % 256 != 0
-        || r.auxiliary_size % 32 != 0
+        || !r.payload_size.is_multiple_of(256)
+        || !r.auxiliary_size.is_multiple_of(32)
         || r.payload_size / 256 > 1 << 20
         || r.auxiliary_size / 32 > 64 * 1024
     {

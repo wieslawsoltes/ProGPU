@@ -2,14 +2,15 @@
 use super::*;
 /// Compute the original WPF guideline offset in physical pixel coordinates.
 pub fn wpf_guideline_offset(value: f32) -> f32 {
-    if !(value.abs() < 8388608.0) {
-        return 0.0;
+    if value.abs() < 8388608.0 {
+        let mut offset = (value + 0.5).floor() - value;
+        if offset <= -0.5 {
+            offset += 1.0;
+        }
+        offset
+    } else {
+        0.0
     }
-    let mut offset = (value + 0.5).floor() - value;
-    if offset <= -0.5 {
-        offset += 1.0;
-    }
-    offset
 }
 /// Original ordered search over an admitted bounded axis. Ties select its lower coordinate.
 pub fn nearest_guideline_index(count: u32, coordinate: f32, read: impl Fn(u32) -> f32) -> u32 {

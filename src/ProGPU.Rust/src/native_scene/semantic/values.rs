@@ -104,5 +104,5 @@ fn coverage(width: f32, height: f32) -> Option<u64> {
         return None;
     }
     let width = width as u32;
-    Some(u64::from((width + 255) / 256 * 256) * u64::from(height as u32))
+    Some(u64::from(width.div_ceil(256) * 256) * u64::from(height as u32))
 }

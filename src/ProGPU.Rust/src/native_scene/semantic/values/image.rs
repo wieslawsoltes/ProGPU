@@ -62,8 +62,8 @@ pub(crate) fn picture_image(
     if picture.flags & !SCENE_PICTURE_IMAGE_PRESENTATION != 0 || has != presentation.is_some() {
         return false;
     }
-    if let Some(p) = presentation {
-        if p.struct_size != wire::Presentation::WIRE_SIZE as u32
+    if let Some(p) = presentation
+        && (p.struct_size != wire::Presentation::WIRE_SIZE as u32
             || p.viewport_x != 0
             || p.viewport_y != 0
             || p.viewport_width != picture.width
@@ -74,10 +74,9 @@ pub(crate) fn picture_image(
             || !p.dpi_scale_y.is_finite()
             || p.dpi_scale_y <= 0.0
             || !(picture.width as f32 / p.dpi_scale_x).is_finite()
-            || !(picture.height as f32 / p.dpi_scale_y).is_finite()
-        {
-            return false;
-        }
+            || !(picture.height as f32 / p.dpi_scale_y).is_finite())
+    {
+        return false;
     }
     picture.struct_size == wire::PictureImage::WIRE_SIZE as u32
         && picture.width != 0

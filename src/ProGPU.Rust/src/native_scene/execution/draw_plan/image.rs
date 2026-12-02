@@ -33,14 +33,13 @@ pub(super) fn preflight(
     if !picture_image && !resource.auxiliary.is_empty() {
         return Err(Error::InvalidInput);
     }
-    if let Some(p) = picture {
-        if p.width != image.image_width
+    if let Some(p) = picture
+        && (p.width != image.image_width
             || p.height != image.image_height
             || image.row_bytes != p.width * 4
-            || image.flags & SCENE_IMAGE_SOURCE_PREMULTIPLIED == 0
-        {
-            return Err(Error::InvalidInput);
-        }
+            || image.flags & SCENE_IMAGE_SOURCE_PREMULTIPLIED == 0)
+    {
+        return Err(Error::InvalidInput);
     }
     let bpp = if resource.record.flags & SCENE_IMAGE_R8 != 0 {
         1
@@ -67,12 +66,11 @@ pub(super) fn preflight(
     {
         return Err(Error::InvalidInput);
     }
-    if let Some(effect) = options.effect {
-        if effect.flags0[0] > 0.5 && binding(NativeImageRole::Chroma).is_none()
-            || effect.flags0[1] > 0.5 && binding(NativeImageRole::Mask).is_none()
-        {
-            return Err(Error::InvalidInput);
-        }
+    if let Some(effect) = options.effect
+        && (effect.flags0[0] > 0.5 && binding(NativeImageRole::Chroma).is_none()
+            || effect.flags0[1] > 0.5 && binding(NativeImageRole::Mask).is_none())
+    {
+        return Err(Error::InvalidInput);
     }
     metrics.has_image_color_matrices |= options.color_matrix.is_some();
     let vertex_count = if options.patch_count == 0 {

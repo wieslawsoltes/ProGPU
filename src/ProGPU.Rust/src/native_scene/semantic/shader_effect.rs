@@ -15,7 +15,7 @@ pub(super) fn validate_shader_effect_resource(
     let bad = || error(E::Value, resource.payload_offset);
     if !matches!(resource.payload_size, 544 | 560 | 576 | 648 | 704 | 720)
         || !(8..=65536).contains(&resource.auxiliary_size)
-        || resource.auxiliary_size % 4 != 0
+        || !resource.auxiliary_size.is_multiple_of(4)
     {
         return Err(bad());
     }

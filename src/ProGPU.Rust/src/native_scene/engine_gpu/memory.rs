@@ -260,10 +260,10 @@ impl<T: GpuMemoryOwner> SubmissionInventory<T> {
             let wait = self.submitted.wrapping_sub(self.retired) >= MAX_DEFERRED;
             if wait || self.submitted.wrapping_sub(self.polled) >= POLL_INTERVAL {
                 self.polled = self.submitted;
-                if let Some(last) = self.last.as_ref() {
-                    if poll_receipt(_device, last, wait).unwrap_or(false) {
-                        self.retired = self.submitted;
-                    }
+                if let Some(last) = self.last.as_ref()
+                    && poll_receipt(_device, last, wait).unwrap_or(false)
+                {
+                    self.retired = self.submitted;
                 }
             }
         }

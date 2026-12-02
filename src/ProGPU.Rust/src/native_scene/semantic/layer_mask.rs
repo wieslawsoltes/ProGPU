@@ -232,9 +232,11 @@ fn vector(
         {
             return Ok(false);
         }
-        for item in 0..p.boolean_node_count as usize {
-            program[item] =
-                input.read(nodes + (p.boolean_node_offset as u32 + item as u32) * 48)?;
+        for (item, node) in program[..p.boolean_node_count as usize]
+            .iter_mut()
+            .enumerate()
+        {
+            *node = input.read(nodes + (p.boolean_node_offset as u32 + item as u32) * 48)?;
         }
         if !values::boolean(
             p.segment_offset,
@@ -330,7 +332,7 @@ fn parse(input: &Input<'_>, r: &wire::Resource) -> TransportResult<ParsedLayerMa
             }
         }
         SCENE_LAYER_MASK_BRUSH => {
-            if r.payload_size != 320 || r.auxiliary_size % 32 != 0 {
+            if r.payload_size != 320 || !r.auxiliary_size.is_multiple_of(32) {
                 return Err(bad());
             }
             let m: wire::LayerBrushMask = input.read(r.payload_offset)?;

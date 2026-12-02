@@ -39,18 +39,17 @@ pub(super) fn admit_resources(input: &Input<'_>, depth: u32) -> TransportResult<
         let external = r.flags & EXTERNAL_IMAGE != 0;
         let bgra = r.flags & IMAGE_BGRA8 != 0;
         let r8 = r.flags & IMAGE_R8 != 0;
-        if r.flags & IMAGE_PICTURE != 0 {
-            if external
+        if r.flags & IMAGE_PICTURE != 0
+            && (external
                 || bgra
                 || r8
                 || r.kind != SCENE_RESOURCE_IMAGE
                 || r.auxiliary_size < wire::Header::WIRE_SIZE as u32
                 || values::read_picture_image(input.span(r.payload_offset, r.payload_size)?)
                     .is_none()
-                || admit(input.span(r.auxiliary_offset, r.auxiliary_size)?, depth).is_err()
-            {
-                return Err(error(E::Value, offset));
-            }
+                || admit(input.span(r.auxiliary_offset, r.auxiliary_size)?, depth).is_err())
+        {
+            return Err(error(E::Value, offset));
         }
         if external
             && (r.kind != SCENE_RESOURCE_IMAGE
@@ -309,7 +308,7 @@ fn guidelines(input: &Input<'_>, r: &wire::Resource, offset: u32) -> TransportRe
 }
 fn mesh_3d(input: &Input<'_>, r: &wire::Resource, offset: u32) -> TransportResult<()> {
     let stride = wire::Mesh3d::WIRE_SIZE as u32;
-    if r.payload_size == 0 || r.payload_size % stride != 0 || r.auxiliary_size == 0 {
+    if r.payload_size == 0 || !r.payload_size.is_multiple_of(stride) || r.auxiliary_size == 0 {
         return Err(error(E::Record, offset));
     }
     let count = r.payload_size / stride;

@@ -261,10 +261,10 @@ impl NativePreparedReplayResources {
                             {
                                 return Err(Error::ResourceDomain);
                             }
-                            if let Some(request) = &draw.mask {
-                                if !self.masks.iter().any(|m| Arc::ptr_eq(m.request(), request)) {
-                                    return Err(Error::ResourceDomain);
-                                }
+                            if let Some(request) = &draw.mask
+                                && !self.masks.iter().any(|m| Arc::ptr_eq(m.request(), request))
+                            {
+                                return Err(Error::ResourceDomain);
                             }
                         }
                         _ => return Err(Error::ResourceDomain),

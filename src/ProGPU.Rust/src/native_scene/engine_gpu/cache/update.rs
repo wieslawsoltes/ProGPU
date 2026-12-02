@@ -121,10 +121,10 @@ impl NativeSceneCache {
         &self,
         bytes: Arc<[u8]>,
     ) -> Result<NativeSceneUpdateCandidate, NativeSceneUpdateError> {
-        if let Some(prior) = &self.snapshot {
-            if scene_bytes_equal(prior.scene.envelope().bytes(), &bytes) {
-                return Ok(self.reused(prior.clone()));
-            }
+        if let Some(prior) = &self.snapshot
+            && scene_bytes_equal(prior.scene.envelope().bytes(), &bytes)
+        {
+            return Ok(self.reused(prior.clone()));
         }
         let scene = Arc::new(NativeScene::new(bytes).map_err(NativeSceneUpdateError::admission)?);
         self.prepare_admitted_scene(scene)

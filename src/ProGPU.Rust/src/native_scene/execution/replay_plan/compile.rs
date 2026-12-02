@@ -432,10 +432,10 @@ impl NativeReplayPlan {
                 [root.width, root.height],
                 frame.presentation,
             );
-            if current_target == NativeLayerTargetId::Root {
-                if let Some(damage) = partial {
-                    scissor = scissor.intersection(damage);
-                }
+            if current_target == NativeLayerTargetId::Root
+                && let Some(damage) = partial
+            {
+                scissor = scissor.intersection(damage);
             }
             if kind == SCENE_COMMAND_DRAW_RGB_GLYPH_RUN {
                 finish(&mut bundle, &mut operations, &mut metrics)?;

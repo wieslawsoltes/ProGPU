@@ -14,7 +14,7 @@ pub(super) fn compile_options(
         resource_scope,
         borrows_shared_vector_pipeline: false,
         maximum_buffer_bytes: limits.max_buffer_size,
-        maximum_storage_bytes: u64::from(limits.max_storage_buffer_binding_size),
+        maximum_storage_bytes: limits.max_storage_buffer_binding_size,
         antialias_padding_pixels: options.antialias_padding_pixels,
     }
 }
@@ -101,10 +101,10 @@ impl NativeSceneCandidate {
                 });
                 mask_indices[index] = Some(selected);
             }
-            if let NativeReplayOperation::PopLayer(p) = operation {
-                if let Some(NativeReplayEffect::Shader(shader)) = &p.effect {
-                    shaders[index] = Some(Arc::new(NativeShaderEffectPlan::new(shader.clone())?));
-                }
+            if let NativeReplayOperation::PopLayer(p) = operation
+                && let Some(NativeReplayEffect::Shader(shader)) = &p.effect
+            {
+                shaders[index] = Some(Arc::new(NativeShaderEffectPlan::new(shader.clone())?));
             }
             if let NativeReplayOperation::Rgb { draw: Some(d), .. } = operation {
                 let frame = plan

@@ -109,7 +109,7 @@ pub fn native_glyph_payload(command: super::super::CommandView<'_>) -> Option<(&
         return Some((&bytes[prefix..], draw.glyph_count));
     }
     if command.record.flags & SCENE_GLYPH_STYLED == 0 {
-        if bytes.is_empty() || bytes.len() % wire::PositionedGlyph::WIRE_SIZE != 0 {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(wire::PositionedGlyph::WIRE_SIZE) {
             return None;
         }
         return Some((

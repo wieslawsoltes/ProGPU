@@ -75,15 +75,15 @@ pub(super) fn prepare(
         height: target.height,
         drawable: target.drawable,
     };
-    if let Some(state) = composite_state {
-        if state.flags & SCENE_STATE_CLIP_RECT != 0 {
-            scissor = resolve_target_scissor(
-                &state,
-                target,
-                [root.width, root.height],
-                frame.presentation,
-            );
-        }
+    if let Some(state) = composite_state
+        && state.flags & SCENE_STATE_CLIP_RECT != 0
+    {
+        scissor = resolve_target_scissor(
+            &state,
+            target,
+            [root.width, root.height],
+            frame.presentation,
+        );
     }
     if layer.flags & SCENE_LAYER_ALIASED_COMPOSITE_BOUNDS != 0 {
         scissor = scissor.intersection(resolve_aliased_composite_scissor(

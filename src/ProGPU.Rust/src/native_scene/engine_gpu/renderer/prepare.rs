@@ -62,13 +62,11 @@ impl NativeSceneGpuContext {
         let warm_pages = retained.is_some();
         if let (Some(reuse), Some(pages), Some(pipelines)) =
             (&self.reuse, retained.as_ref(), self.pipelines.as_ref())
+            && let Some(resources) = reuse.lookup(&plan, pages, &external, pipelines, &self.layers)
         {
-            if let Some(resources) = reuse.lookup(&plan, pages, &external, pipelines, &self.layers)
-            {
-                return self
-                    .render_reused(resources, attachment, external, pictures)
-                    .await;
-            }
+            return self
+                .render_reused(resources, attachment, external, pictures)
+                .await;
         }
         let candidate = NativeSceneCandidate::new(
             plan.clone(),

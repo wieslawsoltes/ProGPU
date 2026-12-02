@@ -6,30 +6,35 @@ pub use interaction::{
     ArchiveHitIndex, ArchiveHitTestCache, CapturedHitCommand, HitNode, HitPrimitive,
     HitPrimitiveKind, SourceHitGeometry, SourceHitGeometryKind,
 };
-pub use interaction::{SourceInputOwner, SourceVisualProvider, SourceVisualTransform,
-    SourceVisualClip, SourceVisualState, SourceVisualCommands, SourceVisualSnapshot,
-    SourceInputCommand, SourceCommandList, SourceVisualCaptureOptions,
-    SourceGlyphProvider, SourceGlyphInput, HintedTextInput};
+pub use interaction::{
+    HintedTextInput, SourceCommandList, SourceGlyphInput, SourceGlyphProvider, SourceInputCommand,
+    SourceInputOwner, SourceVisualCaptureOptions, SourceVisualClip, SourceVisualCommands,
+    SourceVisualProvider, SourceVisualSnapshot, SourceVisualState, SourceVisualTransform,
+};
 mod three_d;
 pub(crate) use three_d::ThreeDBatch;
 pub use three_d::{ArchiveThreeDDraw, ThreeDRoute};
 mod hatch;
-mod static_hatch;
 mod static_dxf;
+mod static_hatch;
+pub(crate) use hatch::HatchBatch;
+pub use hatch::{ArchiveHatchDraw, GpuHatchRecord, GpuHatchSegment};
+#[cfg(feature = "gpu")]
+pub use static_dxf::{
+    PreparedStaticDxf, StaticDxfEngine, StaticDxfMetrics, StaticDxfTarget, UploadedStaticDxf,
+};
 pub use static_dxf::{
     StaticDxfBatch, StaticDxfBatchKind, StaticDxfBuffer, StaticDxfCompileOptions,
     StaticRetainedGlyphGeometry, StaticRetainedGlyphInstance,
 };
 #[cfg(feature = "gpu")]
-pub use static_dxf::{PreparedStaticDxf, StaticDxfEngine, StaticDxfMetrics, StaticDxfTarget, UploadedStaticDxf};
-pub use static_hatch::{StaticHatchBatch, StaticHatchBuffer, StaticHatchRoute, StaticHatchViewport};
-#[cfg(feature = "gpu")]
 pub use static_hatch::{
     PreparedStaticHatches, StaticHatchEngine, StaticHatchMetrics, StaticHatchTarget,
     UploadedStaticHatches,
 };
-pub(crate) use hatch::HatchBatch;
-pub use hatch::{ArchiveHatchDraw, GpuHatchRecord, GpuHatchSegment};
+pub use static_hatch::{
+    StaticHatchBatch, StaticHatchBuffer, StaticHatchRoute, StaticHatchViewport,
+};
 mod command;
 mod environment;
 mod geometry;

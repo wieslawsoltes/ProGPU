@@ -142,14 +142,13 @@ impl FamilyCache {
         {
             return None;
         }
-        if let Some(update) = source.atlas_update() {
-            if !update.keeps_prior
+        if let Some(update) = source.atlas_update()
+            && (!update.keeps_prior
                 || !source.work_indices().is_empty()
                 || retained_atlas
-                    .is_none_or(|atlas| atlas.gray_texture() != old.page.page().gray_texture())
-            {
-                return None;
-            }
+                    .is_none_or(|atlas| atlas.gray_texture() != old.page.page().gray_texture()))
+        {
+            return None;
         }
         let raster = Arc::new(old.page.page().rebind_completed(source.clone()));
         let paints = old

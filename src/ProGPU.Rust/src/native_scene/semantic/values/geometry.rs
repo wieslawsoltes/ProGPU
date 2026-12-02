@@ -73,7 +73,7 @@ pub(crate) fn geometry(p: &wire::GeometryPrimitive) -> bool {
         if join > STROKE_JOIN_MITER_OR_BEVEL
             || (wpf && join > STROKE_JOIN_ROUND)
             || p.flags & PRIMITIVE_END_CAP_MASK != 0
-            || !(p.p3.x >= 1.0)
+            || p.p3.x < 1.0
             || p.p3.y != 0.0
         {
             return false;

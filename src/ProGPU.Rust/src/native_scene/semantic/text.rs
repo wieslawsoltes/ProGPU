@@ -53,7 +53,7 @@ pub(super) fn validate_text_style_table(
 ) -> TransportResult<()> {
     if r.payload_size == 0
         || r.auxiliary_size != 0
-        || r.payload_size % 32 != 0
+        || !r.payload_size.is_multiple_of(32)
         || r.payload_size / 32 > 1 << 20
     {
         return Err(error(E::Value, r.payload_offset));

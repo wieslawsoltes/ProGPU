@@ -31,7 +31,7 @@ impl<'a, T: wire::WireRecord> NativeWireRecords<'a, T> {
     }
     /// Report whether complete fixed-size records exactly cover the inventory.
     pub fn is_exact(self) -> bool {
-        self.bytes.len() % T::WIRE_SIZE == 0
+        self.bytes.len().is_multiple_of(T::WIRE_SIZE)
     }
     /// Decode the original record at the selected zero-based index.
     pub fn get(self, index: usize) -> Option<T> {
@@ -88,6 +88,10 @@ pub enum NativeSceneShader {
 /// through the same ResourceView, including complete nested pictures and all
 /// inactive source fields. Classification does not skip engine admission.
 #[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Typed original-wire inspection returns every record by value through this public Copy enum"
+)]
 pub enum NativeScenePayload<'a> {
     /// Original analytic primitive records.
     Analytic(NativeWireRecords<'a, wire::AnalyticPrimitive>),

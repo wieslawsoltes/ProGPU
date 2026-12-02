@@ -317,7 +317,7 @@ impl NativeGlyphFrameBindings {
             || old.gradient_buffer != next.gradient_buffer
             || self.page.source.paints() != page.source.paints()
             || !Arc::ptr_eq(page.source.page().source().scene(), next.brushes().scene())
-            || self.paint.is_some() != !page.source.page().source().paints().is_empty()
+            || self.paint.is_some() == page.source.page().source().paints().is_empty()
         {
             return None;
         }

@@ -90,14 +90,13 @@ impl NativeSceneFrames {
         }
         let mut needs_glyphs = [false; LAYER_SLOT_COUNT as usize + 1];
         for operation in source.operations() {
-            if let NativeReplayOperation::Bundle(bundle) = operation {
-                if bundle
+            if let NativeReplayOperation::Bundle(bundle) = operation
+                && bundle
                     .draws
                     .iter()
                     .any(|d| matches!(d, NativeReplayDraw::Glyph { .. }))
-                {
-                    needs_glyphs[index(bundle.target)?] = true;
-                }
+            {
+                needs_glyphs[index(bundle.target)?] = true;
             }
         }
         let mut glyphs = slots()?;

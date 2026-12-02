@@ -31,7 +31,7 @@ pub(super) fn read_header(bytes: &[u8]) -> TransportResult<wire::Header> {
     {
         return Err(error(E::Header, 0));
     }
-    let h = wire::Header::read(&bytes).ok_or_else(|| error(E::Header, 0))?;
+    let h = wire::Header::read(bytes).ok_or_else(|| error(E::Header, 0))?;
     if h.struct_size < wire::Header::WIRE_SIZE as u32
         || h.struct_size as usize > bytes.len()
         || h.magic != STREAM_MAGIC

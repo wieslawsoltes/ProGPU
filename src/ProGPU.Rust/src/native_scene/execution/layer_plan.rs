@@ -29,6 +29,7 @@ impl NativeTargetFormat {
     pub fn is_linear_byte_color(self) -> bool {
         matches!(self, Self::Rgba8Unorm | Self::Bgra8Unorm)
     }
+    /// Return the corresponding WebGPU attachment format.
     #[cfg(feature = "gpu")]
     pub fn texture_format(self) -> wgpu::TextureFormat {
         match self {

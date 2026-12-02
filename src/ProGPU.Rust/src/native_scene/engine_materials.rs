@@ -1,18 +1,18 @@
 //! Original native packed brush/text-style pages and command-to-page remaps.
 //! Pages are immutable candidates and retain the actual admitted stream owner.
 use super::execution::NativeStateCursor;
-use super::{wire, NativeScene};
+use super::{NativeScene, wire};
 use crate::Error;
 use std::{
     collections::HashMap,
     hash::{BuildHasherDefault, Hash, Hasher},
     sync::Arc,
 };
-use wire::{constants::*, WireRecord};
+use wire::{WireRecord, constants::*};
 mod brush;
 mod text;
 pub use brush::{NativeBrushDraw, NativeBrushPage};
-pub use text::{native_glyph_payload, NativeTextStylePage};
+pub use text::{NativeTextStylePage, native_glyph_payload};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key(u32, u32, u32);

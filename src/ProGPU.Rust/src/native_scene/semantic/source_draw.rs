@@ -193,7 +193,7 @@ pub(crate) fn valid_source_coverage_mesh_shape(mesh: &wire::VertexMesh, count: u
         && mesh.vertex_offset <= count
         && mesh.vertex_count <= count - mesh.vertex_offset
         && mesh.vertex_count <= u32::MAX / 3
-        && mesh.vertex_count % 3 == 0
+        && mesh.vertex_count.is_multiple_of(3)
         && mesh.index_offset == 0
         && mesh.index_count == 0
         && identity(&mesh.transform)

@@ -8,7 +8,7 @@ pub(super) fn validate_color_glyph_resource(
         || r.flags & COLOR_GLYPH_BITMAPS == 0
         || r.payload_size == 0
         || r.auxiliary_size == 0
-        || r.payload_size % 48 != 0
+        || !r.payload_size.is_multiple_of(48)
         || r.payload_size / 48 > 1 << 20
     {
         return Err(bad());

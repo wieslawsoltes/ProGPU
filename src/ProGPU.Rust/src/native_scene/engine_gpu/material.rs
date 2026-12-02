@@ -100,7 +100,7 @@ impl PreparedNativeMaterials {
         let limits = device.limits();
         let maximum = limits
             .max_buffer_size
-            .min(u64::from(limits.max_storage_buffer_binding_size));
+            .min(limits.max_storage_buffer_binding_size);
         // Whole CPU/device preflight precedes the first GPU allocation or queue write.
         let brush_size = record_bytes(brushes.brushes())?;
         let gradient_size = record_bytes(brushes.gradient_stops())?;
