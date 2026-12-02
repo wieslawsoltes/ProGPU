@@ -36,11 +36,14 @@ internal static class GlyphRasterRetentionQualification
             }
             var changed = renderer.RenderGlyphs(target, dpi, nextOutlines,
                 nextSegments, nextGlyphs, Vector4.Zero, contentRevision: revision++);
+            // Instances upload only when they differ from the seed's: a new
+            // revision of the same instances uploads none.
+            bool instancesChanged = !nextGlyphs.SequenceEqual(glyphs);
             if (reuse
                 ? changed.RasterizedGlyphCount != 0 || changed.OutlineUploadBytes != 0 ||
                   changed.CoverageStagingBytes != 0 ||
                   changed.AtlasGeneration != seed.AtlasGeneration ||
-                  changed.InstanceUploadBytes == 0
+                  (changed.InstanceUploadBytes != 0) != instancesChanged
                 : changed.RasterizedGlyphCount != nextOutlines.Length)
             {
                 throw new InvalidOperationException($"Glyph raster retention failed: {label}: {changed}.");
