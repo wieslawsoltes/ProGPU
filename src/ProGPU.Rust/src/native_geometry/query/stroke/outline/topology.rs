@@ -1,26 +1,7 @@
 //! Neutral simple-ring admission and inset validation.
 use super::{E, Outline, Point, Polyline, append, flatten};
 
-fn cross(a: Point, b: Point, c: Point) -> f64 {
-    let [x, y] = flatten::delta(b, a);
-    let [u, v] = flatten::delta(c, a);
-    x * v - y * u
-}
-
-pub(super) fn area(points: &[Point]) -> f64 {
-    let mut result = 0.0;
-    for (index, current) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        result +=
-            f64::from(current.x) * f64::from(next.y) - f64::from(next.x) * f64::from(current.y);
-    }
-    result
-}
-
-fn proper_intersection(a: Point, b: Point, c: Point, d: Point) -> bool {
-    let opposite = |x: f64, y: f64| (x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0);
-    opposite(cross(a, b, c), cross(a, b, d)) && opposite(cross(c, d, a), cross(c, d, b))
-}
+use crate::native_geometry::query::polygon;
 
 fn simple(points: &[Point]) -> bool {
     let n = points.len();
@@ -30,11 +11,9 @@ fn simple(points: &[Point]) -> bool {
             let other_end = (second + 1) % n;
             if end != second
                 && other_end != first
-                && proper_intersection(
-                    points[first],
-                    points[end],
-                    points[second],
-                    points[other_end],
+                && polygon::intersects(
+                    [points[first], points[end]],
+                    [points[second], points[other_end]],
                 )
             {
                 return false;
@@ -51,7 +30,7 @@ pub(super) fn convex(points: &[Point]) -> bool {
     let n = points.len();
     let mut direction = 0.0;
     for i in 0..n {
-        let turn = cross(points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+        let turn = polygon::triangle([points[(i + n - 1) % n], points[i]], points[(i + 1) % n]);
         if turn == 0.0 {
             return false;
         }
@@ -65,7 +44,7 @@ pub(super) fn convex(points: &[Point]) -> bool {
 }
 
 pub(super) fn orient_closed(polyline: &mut Polyline) -> bool {
-    let value = area(&polyline.points);
+    let value = polygon::area(&polyline.points);
     if !value.is_finite() || value == 0.0 {
         return false;
     }
@@ -94,12 +73,7 @@ pub(super) fn flattened(outline: &Outline, tolerance_sq: f64) -> Result<Vec<Poin
     append(&mut points, outline.start)?;
     let mut current = outline.start;
     for edge in &outline.edges {
-        let mut line = |_, end| {
-            if points.last() != Some(&end) {
-                append(&mut points, end)?;
-            }
-            Ok(())
-        };
+        let mut line = |_, end| polygon::push_point(&mut points, end);
         if let Some([a, b]) = edge.cubic {
             flatten::flatten_cubic([current, a, b, edge.end], tolerance_sq, 0.0, 0, &mut line)?;
         } else {
@@ -107,14 +81,12 @@ pub(super) fn flattened(outline: &Outline, tolerance_sq: f64) -> Result<Vec<Poin
         }
         current = edge.end;
     }
-    while points.len() > 1 && points.first() == points.last() {
-        let _ = points.pop();
-    }
+    polygon::drop_closure(&mut points);
     points.dedup();
     if points.len() < 3 {
         return Err(E::Unsupported);
     }
-    let area = area(&points);
+    let area = polygon::area(&points);
     if !area.is_finite() || area == 0.0 {
         return Err(E::Unsupported);
     }
@@ -125,43 +97,6 @@ pub(super) fn flattened(outline: &Outline, tolerance_sq: f64) -> Result<Vec<Poin
         return Err(E::Unsupported);
     }
     Ok(points)
-}
-
-pub(super) fn covers(polygon: &[Point], point: Point) -> bool {
-    let mut scale = 1.0f64
-        .max(f64::from(point.x).abs())
-        .max(f64::from(point.y).abs());
-    for p in polygon {
-        scale = scale.max(f64::from(p.x).abs()).max(f64::from(p.y).abs());
-    }
-    let coordinate_tolerance = 64.0 * f64::from(f32::EPSILON) * scale;
-    let n = polygon.len();
-    for i in 0..n {
-        let start = polygon[i];
-        let end = polygon[(i + 1) % n];
-        let [x, y] = flatten::delta(end, start);
-        let tolerance = coordinate_tolerance * 1.0f64.max(x.hypot(y));
-        if cross(start, end, point).abs() <= tolerance {
-            let [u, v] = flatten::delta(point, start);
-            let projection = u * x + v * y;
-            if projection >= -tolerance && projection <= x * x + y * y + tolerance {
-                return true;
-            }
-        }
-    }
-    let mut inside = false;
-    for i in 0..n {
-        let start = polygon[(i + n - 1) % n];
-        let end = polygon[i];
-        if (start.y > point.y) != (end.y > point.y) {
-            let [x, y] = flatten::delta(end, start);
-            let crossing = f64::from(start.x) + (f64::from(point.y) - f64::from(start.y)) * x / y;
-            if crossing > f64::from(point.x) {
-                inside = !inside;
-            }
-        }
-    }
-    inside
 }
 
 pub(super) fn collapsed(points: &[Point], width: f32) -> bool {

@@ -4,7 +4,13 @@ use super::{
     Affine2d, Cap, E, Join, Line, NativeGeometryPath, Point, Polyline, Style, World, append, dash,
     finite, flatten, hit, polylines,
 };
-use crate::native_geometry::{GeometryQueryFigure, ImageRect, PathSegment, query::bounds::Bounds};
+use crate::native_geometry::{
+    GeometryQueryFigure, ImageRect, PathSegment,
+    query::{
+        bounds::Bounds,
+        polygon::{self, Relation},
+    },
+};
 
 mod pieces;
 mod side;
@@ -394,7 +400,7 @@ fn closed_outline(
     }
     let radius = style.half_width();
     let frames = side::frames(lines, radius)?;
-    let inward = if topology::area(&polyline.points) < 0.0 {
+    let inward = if polygon::area(&polyline.points) < 0.0 {
         -1.0
     } else {
         1.0
@@ -431,9 +437,10 @@ fn closed_outline(
     };
     let (mut inside, inner_points) = build(inward, true)?;
     let (outside, outer_points) = build(-inward, false)?;
+    let scale = polygon::scale(&outer_points);
     if inner_points
         .into_iter()
-        .any(|point| !topology::covers(&outer_points, point))
+        .any(|point| polygon::classify(&outer_points, point, scale) == Relation::Outside)
     {
         return Err(E::Unsupported);
     }

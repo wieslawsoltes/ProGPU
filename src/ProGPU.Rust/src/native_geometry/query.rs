@@ -6,12 +6,17 @@ use super::{
 use std::ops::Range;
 
 mod arc;
+mod arrangement;
 mod bounds;
 mod fill;
 mod flatten;
+mod polygon;
 mod record_sink;
 mod stroke;
 use arc::EndpointArc;
+pub use arrangement::{
+    NativeGeometryOutline, NativeGeometryRelation, geometry_combine, geometry_compare_fill,
+};
 use bounds::{Bounds, World};
 pub use fill::geometry_fill_contains;
 pub use stroke::{
