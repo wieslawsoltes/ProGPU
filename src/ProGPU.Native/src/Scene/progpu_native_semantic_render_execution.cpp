@@ -5626,10 +5626,10 @@ progpu_native_status render_scene(
         // The batched index buffers hold at most the indices of their pages; the
         // command lists name them while they are recorded.
         const auto ensure_batched_buffer = [&](WGPUBuffer& buffer, std::uint64_t& capacity, std::uint64_t count,
-                                               progpu::native::webgpu::buffer_usage_flags usage, const char* label) {
+                                               progpu::native::webgpu::buffer_usage_flags usage, const char* label) -> bool {
             const std::uint64_t bytes = std::max<std::uint64_t>(count, 256U);
             if (buffer != nullptr && capacity >= bytes) {
-                return;
+                return false;
             }
             if (buffer != nullptr) {
                 wgpuBufferDestroy(buffer);
@@ -5645,6 +5645,7 @@ progpu_native_status render_scene(
                 buffer = wgpuDeviceCreateBuffer(engine->device, &descriptor);
                 capacity = buffer != nullptr ? descriptor.size : 0U;
             }
+            return true;
         };
         if (batches_reorder && semantic_draw_count > 1U) {
             ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
@@ -5662,11 +5663,9 @@ progpu_native_status render_scene(
                     WGPUBufferUsage_Vertex, "ProGPU semantic batched upright glyph instances");
             }
             if (!compiled.solid_box_instances.empty()) {
-                const WGPUBuffer prev_buf = compiled.batched_solid_box_buffer;
-                ensure_batched_buffer(compiled.batched_solid_box_buffer, compiled.batched_solid_box_capacity,
-                    compiled.solid_box_instances.size() * sizeof(gpu_solid_box_instance),
-                    WGPUBufferUsage_Vertex, "ProGPU semantic batched solid-box instances");
-                if (compiled.batched_solid_box_buffer != prev_buf) {
+                if (ensure_batched_buffer(compiled.batched_solid_box_buffer, compiled.batched_solid_box_capacity,
+                        compiled.solid_box_instances.size() * sizeof(gpu_solid_box_instance),
+                        WGPUBufferUsage_Vertex, "ProGPU semantic batched solid-box instances")) {
                     compiled.batched_solid_box_mirror.invalidate();
                 }
             }
