@@ -325,6 +325,13 @@ impl std::fmt::Debug for FrozenAtlas {
     }
 }
 #[cfg(feature = "gpu")]
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "share the exact frozen browser atlas across retained static scene consumers"
+    )
+)]
 pub(super) async fn compile_with_atlas(
     source: &ArchivePicture,
     options: &StaticDxfCompileOptions,

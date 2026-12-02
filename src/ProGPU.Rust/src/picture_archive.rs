@@ -126,6 +126,13 @@ pub struct PictureArchive {
 }
 impl PictureArchive {
     /// Own a completed original recording, without executing font or GPU work.
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "archive replay retains the same public immutable Arc generation on each host"
+        )
+    )]
     pub fn new(picture: ArchivePicture, cull_bounds: [f32; 4]) -> Self {
         Self {
             version: CURRENT_VERSION,
@@ -149,6 +156,13 @@ impl PictureArchive {
         }
         reader.version = version;
         let cull_bounds = reader.read()?;
+        #[cfg_attr(
+            all(target_arch = "wasm32", feature = "gpu"),
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "decoded and recorded archives share the same public Arc generation contract"
+            )
+        )]
         let picture = Arc::new(ArchivePicture::read(&mut reader, 0)?);
         if !reader.finished() {
             return Err(ArchiveError::InvalidData);

@@ -658,6 +658,13 @@ impl Mesh3DEngine {
         metrics.geometry_buffer_resident_bytes =
             self.geometries.values().map(|v| v.buffer.size()).sum();
         metrics.pipeline_count = self.pipelines.len() as u32;
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "the viewport and its output image retain one prepared generation through browser queue completion"
+            )
+        )]
         let resources = Arc::new(PreparedResources {
             _request: request.clone(),
             targets,

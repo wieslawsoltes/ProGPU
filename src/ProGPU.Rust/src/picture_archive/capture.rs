@@ -129,6 +129,13 @@ impl Builder {
             blend,
         )
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "preserve the public picture owner for original commands that may retain browser textures"
+        )
+    )]
     fn finish(self) -> Result<Arc<ArchivePicture>> {
         if !self.scopes.is_empty() || self.blends != 0 {
             return Err(ArchiveError::InvalidData);
@@ -388,6 +395,13 @@ fn paint_parts(paint: &Paint) -> Result<(Arc<ArchiveBrush>, Option<Arc<ArchivePe
         .map(|p| Arc::new(ArchivePen::from_pen(&p)));
     Ok((brush((*material).clone()), pen, paint.canvas_blend()?))
 }
+#[cfg_attr(
+    all(target_arch = "wasm32", feature = "gpu"),
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "capture retains original image and backdrop generations through the public Arc picture representation"
+    )
+)]
 fn capture_scene(source: &Scene, level: u32) -> Result<Arc<ArchivePicture>> {
     depth(level)?;
     use crate::scene::Command as C;

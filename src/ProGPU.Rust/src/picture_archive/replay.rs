@@ -130,6 +130,13 @@ struct Replay {
     visited: usize,
 }
 impl Replay {
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "original picture replay preserves the Arc command owners required by retained rendering APIs"
+        )
+    )]
     fn picture(&mut self, picture: &ArchivePicture, parent: Matrix4, level: u32) -> Result<()> {
         super::depth(level)?;
         self.visited = self

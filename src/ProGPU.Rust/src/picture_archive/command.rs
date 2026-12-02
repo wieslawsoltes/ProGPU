@@ -438,6 +438,13 @@ impl ArchiveCommand {
         }
         Ok(())
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "preserve the public Arc picture generation field in the archive command"
+        )
+    )]
     pub(super) fn read(reader: &mut Reader<'_>, level: u32) -> Result<Self> {
         let command = Self {
             kind: ArchiveCommandKind::try_from(reader.read::<i32>()?)?,

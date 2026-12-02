@@ -2,6 +2,13 @@
 use super::*;
 use crate::vector::BrushKind;
 
+#[cfg_attr(
+    all(target_arch = "wasm32", feature = "gpu"),
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "late-camera replay retains the same original vector command owner"
+    )
+)]
 pub(super) fn record(
     target: &mut Scene,
     picture: &ArchivePicture,

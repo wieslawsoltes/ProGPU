@@ -408,6 +408,13 @@ impl StaticHatchEngine {
             static_resident_bytes: resident_bytes,
             ..StaticHatchMetrics::source(source)
         };
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "share the actual uploaded browser generation with the weak cache and prepared draws"
+            )
+        )]
         let resources = Arc::new(Uploaded {
             source: source.clone(),
             device: self.device.clone(),
@@ -420,6 +427,13 @@ impl StaticHatchEngine {
         Ok(UploadedStaticHatches { resources, metrics })
     }
     /// Prepare uploaded hatch draws for the supplied actual render target.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retain the actual uploaded hatch generation and its target owner through browser submission"
+        )
+    )]
     pub async fn prepare(
         &mut self,
         uploaded: &UploadedStaticHatches,

@@ -8,6 +8,13 @@ use crate::{
 impl Scene {
     /// Replace the selected top-level viewport's camera while retaining its
     /// exact model, texture owners, physical target and receiving placement.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the public scene command shares each immutable viewport generation across owners"
+        )
+    )]
     pub fn set_mesh3d_camera(&mut self, index: usize, camera: &Camera) -> Result<(), Error> {
         let draw = self
             .commands
@@ -155,6 +162,13 @@ impl Mesh3DViewportDraw {
 impl Scene {
     /// Record the original Mesh3D offscreen producer and its subsequent texture
     /// consumer. Full target/device admission precedes source acquisition.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the viewport command's Arc generation is shared with capture and preparation"
+        )
+    )]
     pub fn mesh3d(&mut self, draw: Mesh3DViewportDraw) -> Result<(), Error> {
         draw.validate()?;
         self.commands.try_reserve(1).map_err(|_| Error::Capacity)?;

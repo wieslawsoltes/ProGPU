@@ -27,6 +27,13 @@ pub struct ArchiveGeometryDraw {
     options: ArchiveReplayOptions,
 }
 impl ArchiveGeometryDraw {
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retained path replay uses the public archive command owner"
+        )
+    )]
     pub(crate) fn path(
         path: Arc<PathGeometry>,
         command: &ArchiveCommand,
@@ -46,6 +53,13 @@ impl ArchiveGeometryDraw {
         result.validate()?;
         Ok(result)
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retained spline replay uses the public archive command owner"
+        )
+    )]
     pub(crate) fn spline(
         picture: &ArchivePicture,
         command: &ArchiveCommand,
@@ -118,6 +132,13 @@ impl ArchiveGeometryDraw {
     pub(crate) fn resolve(&self, dpi: f32, offscreen: bool) -> Result<(Scene, bool), Error> {
         self.resolve_with_camera(dpi, offscreen, None)
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the authored rectangle retains the Arc command expected by vector replay"
+        )
+    )]
     pub(crate) fn resolve_with_camera(
         &self,
         dpi: f32,

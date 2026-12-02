@@ -219,6 +219,13 @@ impl Mesh3DEngine {
                             None
                         };
                         let reused_storage = reused.is_some();
+                        #[cfg_attr(
+                            target_arch = "wasm32",
+                            expect(
+                                clippy::arc_with_non_send_sync,
+                                reason = "the browser material and image blur cache share the same prepared blur generation"
+                            )
+                        )]
                         let blur = Arc::new(
                             self.blur
                                 .as_mut()

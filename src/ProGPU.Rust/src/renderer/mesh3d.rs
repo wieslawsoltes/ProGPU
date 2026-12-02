@@ -40,6 +40,13 @@ impl Renderer {
         }
         // Capture once, outside the map borrow. The actual retained command owner
         // prevents address reuse throughout this exclusive preparation transaction.
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "the cache and asynchronous preparation share the same resource plan lease"
+            )
+        )]
         let plan = Arc::new(draw.request.resource_plan(&self.device)?);
         let mut entries = self.mesh3d_plans.entries.borrow_mut();
         if entries.len() >= 16384 {
@@ -99,6 +106,13 @@ impl Renderer {
                         continue;
                     }
                     let plan = self.mesh3d_plan(draw)?;
+                    #[cfg_attr(
+                        target_arch = "wasm32",
+                        expect(
+                            clippy::arc_with_non_send_sync,
+                            reason = "the prepared viewport follows the renderer's shared submission lease"
+                        )
+                    )]
                     let prepared = Arc::new(engine.prepare_with_plan(&draw.request, &plan).await?);
                     let image = draw.image_draw(prepared.image().clone())?;
                     sources.try_reserve(1).map_err(|_| Error::Capacity)?;

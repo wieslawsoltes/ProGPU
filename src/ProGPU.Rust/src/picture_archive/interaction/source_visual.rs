@@ -487,6 +487,13 @@ impl ArchiveHitTestCache {
             },
         )
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "captured raster command identities retain the original browser source generations"
+        )
+    )]
     fn source_commands(
         &mut self,
         source: &SourceCommandList,

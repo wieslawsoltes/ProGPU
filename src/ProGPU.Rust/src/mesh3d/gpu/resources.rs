@@ -176,6 +176,13 @@ impl Mesh3DEngine {
             bytemuck::cast_slice(vertices.as_ref()),
             wgpu::BufferUsages::VERTEX,
         );
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "keep the exact uploaded generation and weak geometry cache identity on the browser"
+            )
+        )]
         let result = Arc::new(GeometryBuffer {
             buffer,
             count: u32::try_from(vertices.len()).map_err(|_| Error::Capacity)?,
@@ -223,6 +230,13 @@ impl Mesh3DEngine {
         cache.gradients = snapshot.clone();
         Ok(snapshot)
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the retained browser record and edge buffers share independent generation identities"
+        )
+    )]
     pub(super) fn prepare_record_buffers(
         &mut self,
         request: &Mesh3DRequest,

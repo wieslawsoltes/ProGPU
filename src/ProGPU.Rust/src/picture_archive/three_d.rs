@@ -75,6 +75,13 @@ impl ArchiveThreeDDraw {
     }
     /// Original typed DrawLine3D source producer. Its DataParam is an owned Pen;
     /// original v1-v10 archive serialization does not accept that external slot.
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retain the original archive command owner through the public Arc contract"
+        )
+    )]
     pub fn line(
         pen: Arc<Pen>,
         points: [[f32; 3]; 2],
@@ -101,6 +108,13 @@ impl ArchiveThreeDDraw {
         )
     }
     /// Original typed ACIS edge inventory, owned without a model parser/provider.
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retain the original archive command owner through the public Arc contract"
+        )
+    )]
     pub fn acis(
         pen: Arc<Pen>,
         edges: Arc<[[[f32; 3]; 2]]>,

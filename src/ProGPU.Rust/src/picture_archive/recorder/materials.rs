@@ -28,6 +28,13 @@ impl ArchiveRecorder {
     ) -> Result<()> {
         self.material_rectangle(brush, pen, rect, radii, transform, true)
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "keep the public Arc backdrop source as the actual browser attachment owner"
+        )
+    )]
     fn material_rectangle(
         &mut self,
         brush: Option<Arc<ArchiveBrush>>,
@@ -103,6 +110,13 @@ impl ArchiveRecorder {
     /// Typed original DataParam owner; texture and host sources remain distinct.
     /// The versioned archive wire rejects this source-only payload on serialize.
     #[cfg(feature = "gpu")]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retain the original browser backdrop owner in the public Arc command slot"
+        )
+    )]
     pub fn draw_backdrop_material(
         &mut self,
         parameters: crate::backdrop::BackdropMaterialParameters,

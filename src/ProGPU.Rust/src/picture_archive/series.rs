@@ -67,6 +67,13 @@ pub(super) fn series_draw(
     draw.validate()?;
     Ok(draw)
 }
+#[cfg_attr(
+    all(target_arch = "wasm32", feature = "gpu"),
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "preserve the public Arc picture owner for packed original series commands"
+    )
+)]
 pub(super) fn capture_series(draw: &SeriesDraw) -> Result<Arc<ArchivePicture>> {
     draw.validate()?;
     let data = draw.source.as_data().ok_or(ArchiveError::Unsupported)?;

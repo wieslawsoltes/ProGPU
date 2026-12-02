@@ -105,6 +105,13 @@ struct Lease {
 pub struct MeshTextureLease(Arc<Lease>);
 impl MeshTextureLease {
     /// Retain an actual image and all its nested producer/release ownership.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the browser lease shares the original image owner through the public Arc source contract"
+        )
+    )]
     pub fn from_image(image: GpuImage) -> Self {
         Self(Arc::new(Lease {
             device: image.device().clone(),
@@ -137,6 +144,13 @@ impl MeshTextureLease {
     ) -> Result<Self, Error> {
         Self::create(device, luma, chroma, alpha, None)
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "preserve exact lease identity and the external owner across implementations"
+        )
+    )]
     fn create(
         device: &wgpu::Device,
         luma: &wgpu::Texture,
@@ -195,6 +209,13 @@ impl MeshTextureLease {
     }
     /// Retain actual content/view revisions. Missing metadata disables reuse; it
     /// never invents a stable source generation for mutable producer pixels.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the new immutable lease retains the same browser producer generation"
+        )
+    )]
     pub fn with_generations(
         &self,
         luma: ImageEffectTextureGeneration,
@@ -229,6 +250,13 @@ impl MeshTextureSource for MeshTextureLease {
             request == MeshTextureRequest::Planar,
         ))
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the selected plane lease keeps the same original browser owner"
+        )
+    )]
     fn acquire(
         &self,
         _device: &wgpu::Device,

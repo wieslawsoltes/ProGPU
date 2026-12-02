@@ -1,6 +1,13 @@
 use super::*;
 use crate::vector::{PathFigure, PathSegment, PathSegmentKind, StrokeDraw, StrokeFrame};
 
+#[cfg_attr(
+    all(target_arch = "wasm32", feature = "gpu"),
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "original vector replay keeps Arc archive command generations on the browser"
+    )
+)]
 pub(super) fn primitive(
     scene: &mut Scene,
     c: &ArchiveCommand,

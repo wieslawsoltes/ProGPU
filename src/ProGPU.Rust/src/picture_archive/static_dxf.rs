@@ -224,6 +224,13 @@ impl StaticDxfBuffer {
     }
     /// No-provider source overload. The original helper consumes inline point,
     /// knot and weight arrays; it does not invent a side-buffer provider.
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retain the original archive picture owner behind the public Arc API"
+        )
+    )]
     pub fn compile_commands(
         commands: Arc<[ArchiveCommand]>,
         options: StaticDxfCompileOptions,
@@ -351,6 +358,13 @@ impl StaticDxfBuffer {
     }
     /// The original inline-array overload with the same exclusive atlas contract.
     #[cfg(feature = "gpu")]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "retain the same original archive picture owner through atlas preparation"
+        )
+    )]
     pub async fn compile_commands_with_glyph_atlas(
         commands: Arc<[ArchiveCommand]>,
         options: StaticDxfCompileOptions,

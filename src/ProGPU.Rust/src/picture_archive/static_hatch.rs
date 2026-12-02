@@ -80,6 +80,13 @@ impl StaticHatchBuffer {
     ) -> Result<Self, Error> {
         Self::compile_source(Source::Commands(commands), static_zoom)
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "preserve exact retained picture and static generation identities in the browser"
+        )
+    )]
     fn compile_source(source: Source, static_zoom: f32) -> Result<Self, Error> {
         // Admission precedes material registration and boundary allocation.
         u32::try_from(source.commands().len()).map_err(|_| Error::Capacity)?;
