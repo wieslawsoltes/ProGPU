@@ -295,15 +295,15 @@ bool ensure_path_raster_pipelines(
         (!required.linear_path || ensure(
             engine.path_raster_linear_path_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
-            "cs_main_linear_path", "ProGPU native linear path raster pipeline")) &&
+            "cs_tiled_linear_path", "ProGPU native linear path raster pipeline")) &&
         (!required.cubic_path || ensure(
             engine.path_raster_cubic_path_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
-            "cs_main_cubic_path", "ProGPU native cubic path raster pipeline")) &&
+            "cs_tiled_cubic_path", "ProGPU native cubic path raster pipeline")) &&
         (!required.single_path || ensure(
             engine.path_raster_single_path_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
-            "cs_main_single_path", "ProGPU native single path raster pipeline")) &&
+            "cs_tiled_single_path", "ProGPU native single path raster pipeline")) &&
         (!required.ordinary || ensure(
             engine.path_raster_ordinary_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
