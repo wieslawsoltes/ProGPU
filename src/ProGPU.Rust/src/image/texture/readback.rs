@@ -60,6 +60,7 @@ struct Pending {
     image: TextureImage,
     buffer: Option<wgpu::Buffer>,
     pitch: u32,
+    #[cfg(not(target_arch = "wasm32"))]
     submission: wgpu::SubmissionIndex,
     signal: Arc<Mutex<Signal>>,
     cache: bool,
@@ -298,6 +299,8 @@ pub(super) fn begin(
         texture.size(),
     );
     let submission = image.context().queue().submit([encoder.finish()]);
+    #[cfg(target_arch = "wasm32")]
+    let _ = submission;
     image.gpu_image().retain_submitted(image.context().queue());
     let signal = Arc::new(Mutex::new(Signal::default()));
     let callback = signal.clone();
@@ -319,6 +322,7 @@ pub(super) fn begin(
             image: image.clone(),
             buffer: Some(buffer),
             pitch,
+            #[cfg(not(target_arch = "wasm32"))]
             submission,
             signal,
             cache: caching == ImageCachingHint::Allow,

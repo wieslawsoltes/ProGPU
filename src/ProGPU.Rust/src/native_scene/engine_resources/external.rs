@@ -6,6 +6,7 @@ use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 pub trait NativeImageTextureOwner: std::fmt::Debug + Send + Sync {}
 #[cfg(not(target_arch = "wasm32"))]
 impl<T: std::fmt::Debug + Send + Sync> NativeImageTextureOwner for T {}
+/// A browser-local source lease retained alongside its actual external texture.
 #[cfg(target_arch = "wasm32")]
 pub trait NativeImageTextureOwner: std::fmt::Debug {}
 #[cfg(target_arch = "wasm32")]

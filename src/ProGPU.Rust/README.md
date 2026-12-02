@@ -69,17 +69,18 @@ Current implementation checkpoint (2026-12-02):
 
 | Completion measure | Estimate |
 | --- | ---: |
-| Overall goal | 86% |
+| Overall goal | 92% |
 | Implementation authored | 100% |
-| Validation and qualification | 44% |
+| Validation and qualification | 69% |
 
 These estimates use `main` at `8ba5a217d` as the source baseline. The first builds
-followed the implementation pass. The CPU-only suite passed 106 tests in 36 suites
-and left 44 explicit source and provider gates for their dedicated runs. On Apple
-M3 Pro Metal, both winit MIL runs presented two frames and picked visual 11. The
-Inter run exercised the owned font path. Both warm frames reused the retained
-scene without vertex, index, texture, uniform or coverage uploads. Chromium and
-the original source and package controls are being checked separately.
+followed the implementation pass. The CPU-only suite passed 106 tests. Apple M3
+Pro Metal passed six GPU pixel and lifetime tests and presented all 31 winit
+gallery modes. Both MIL controls picked visual 11 and reused warm draw data
+without vertex, index, texture, uniform or coverage uploads. Three native codec
+tests, signed FreeType paired replay and the three Cargo package builds also
+passed locally. The matched font benchmark produced identical Rust and C# bytes
+in 32 workloads. The original source, browser and platform gates continue.
 
 The connected native renderer is described in [its source provenance](notes/native-scene-renderer-port.md),
 [ordered replay](notes/native-scene-replay-plan-port.md),
@@ -155,10 +156,11 @@ The [camera/navigation](notes/mesh3d-camera-port.md) and
 [actual hinted producer](notes/native-freetype-binding-port.md) are also implemented.
 `native-freetype` is opt-in and requires `PROGPU_FREETYPE_MANIFEST` for an original
 prepared native installation; default and browser builds do not load it. The main
-crate still forbids unsafe code; the [companion](freetype/README.md) isolates the
-private C ABI and exports exclusive safe owners. Existing all-feature CI needs
-that explicit dependency provisioning during the deferred qualification phase.
-The dependency lock was updated offline without building or running any verifier.
+crate still forbids unsafe code. The [companion](freetype/README.md) isolates the
+private C ABI and exports exclusive safe owners. The native Rust workflow
+provisions that original signed producer for all six supported RIDs. The
+three-crate workspace packages together with `cargo package --locked --workspace
+--all-features` after preparing the local dependency.
 The [late-camera vector route](notes/late-camera-vector-port.md) and separate
 [static Hatch producer](notes/static-hatch-port.md) now preserve their distinct
 original +100 and +200 shader markers. Both are implementation-only; no build,
@@ -166,8 +168,9 @@ shader, browser, pixel or performance validation has run for these additions.
 The [native host/browser provider](notes/native-font-provider-port.md),
 [system catalog](notes/native-font-catalog-port.md) and
 [color/bitmap font queries](notes/native-font-glyph-query-port.md) preserve their
-separate original selection and ownership policies. Safe host mapping and original
-Windows non-ASCII path encoding remain explicit provider boundaries.
+separate original selection and ownership policies. Ordinary files use owned
+bytes, and providers can supply explicit immutable mapping leases. The Windows
+companion calls the actual CRT filesystem encoding policy.
 Both original [native subset producers](notes/native-font-subset-port.md) now
 expose immutable prepared output and capacity-first caller copies without invoking
 a font interpreter. Their full original byte/error/performance gates remain open.
@@ -794,7 +797,9 @@ eng/progpu-test-rust-browser.sh
 The script builds the browser example, generates matching bindings, installs the
 pinned Playwright browser, serves an ephemeral loopback URL and runs real WebGPU
 checks. Set `PROGPU_RUST_WASM_BINDGEN` to an isolated matching CLI executable if
-another version is already installed. Linux hosts also need Playwright's Chromium
+another version is already installed. The checkout enables `simd128` for the
+WASM retained hit-index builder. Builds from outside the checkout need that
+target feature to author native MIL hit indexes. Linux hosts also need Playwright's Chromium
 system libraries (`npx --yes playwright@1.62.1 install-deps chromium`). No missing
 adapter or shader failure is skipped. On Linux the harness explicitly enables
 Chromium Vulkan compositing with its SwiftShader driver. Linux CI runs a visible
@@ -803,24 +808,25 @@ That configuration passes presentation on Ubuntu ARM64 and hosted x64; headless 
 produces a black canvas and is not qualified. The receipt records the actual
 mode and launch flags. Device loss fails the run, with no automatic fallback.
 
-The reusable site is in `artifacts/progpu-rust/browser`; serve that directory over
-localhost HTTP or HTTPS to explore it interactively. The desktop sample uses
+The reusable site is in `artifacts/progpu-rust/browser` by default. Set
+`PROGPU_RUST_BROWSER_OUT` for a disposable output directory. Serve this site
+over localhost HTTP or HTTPS to explore it interactively. The desktop sample uses
 winit; the browser sample uses an HTML canvas and requestAnimationFrame with the
 same renderer and scene. It serializes asynchronous preparation, physical resize
-and tests so mutable WASM borrows cannot overlap. Readback is confined to the
-validation bridge; normal canvas replay performs one retained draw.
+and tests so mutable WASM borrows cannot overlap. The validation bridge reads
+back pixels and normal presentation samples the retained attachments directly.
 Add `?scene=materials` to select the same authored gallery as winit's `--materials`.
 It exposes material upload/record counts and uses the same retained renderer.
 Its source comparisons and native/browser runtime execution are deferred.
 
-The current browser harness includes all nine canonical shader compositions, including the original mip generator;
-expanded runtime compilation is deferred. Earlier six-module checkpoints checked
-204,800 authored pixels across DPR 1 and 2, including three physical scene DPIs,
-all thirteen grayscale contrast values, cold/warm equality, later-generation
-retirement, resize, and zero-extent suspension/resume. It also requires actual
-compositor screenshot pixels for the background, analytic shapes and GPU paths;
-offscreen success alone cannot pass presentation. PNGs and a compact actual
-adapter/result receipt are written under `artifacts/progpu-rust/browser-results`.
+The browser harness compiles 33 canonical shader modules. Its 204,800 authored
+pixel checks span DPR 1 and 2, three physical scene DPIs, all thirteen grayscale
+contrast values, cold/warm equality, later-generation retirement, resize and
+zero-extent suspension/resume. The original compositor screenshot check covers
+the background, analytic shapes and GPU paths. A separate MIL presentation check
+requires actual compositor pixels, a hit on visual 11, and capacity and
+coordinate boundary controls. The harness writes PNGs and a compact adapter and
+result receipt to `artifacts/progpu-rust/browser-results` by default.
 Chromium software WebGPU is a reproducible additional gate; it does not establish
 hardware-browser, original source-font, or complete engine parity. A WASM CPU control also verifies source-retained simple glyph points, instructions,
 exact quadratic/composite path bytes, CFF1 Type 2 closure and truncated-record
