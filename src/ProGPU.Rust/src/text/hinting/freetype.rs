@@ -8,6 +8,7 @@ use progpu_freetype as ft;
 #[derive(Debug, Default)]
 pub struct FreeTypeBackendFactory;
 impl FreeTypeBackendFactory {
+    /// Create a factory for the statically linked, verified FreeType producer.
     pub fn new() -> Self {
         Self
     }

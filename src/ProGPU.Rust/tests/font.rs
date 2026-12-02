@@ -4,6 +4,146 @@ use std::sync::Arc;
 #[path = "support/font_fixture.rs"]
 mod fixture;
 
+#[cfg(feature = "native-freetype")]
+#[test]
+fn signed_freetype_outline_and_paired_scan_replay() {
+    use progpu::text::{
+        font_policy::{FontReplayGeometry, capture_unfitted_font_replay},
+        hinting::{
+            FreeTypeBackendFactory, FreeTypeHintedFontCache, NATIVE_HINTED_NO_OUTLINE,
+            NativeHintedCoverage, NativeHintedTarget, create_native_hinted_face,
+        },
+        native_pipeline::{
+            NativeHintPolicy, NativeHintedProjection, NativeHintedRequest, NativeOutlineLoadPolicy,
+        },
+    };
+
+    const SCAN_MASK: u32 = 7 | 0x200 | (0x38 << 16);
+    let sources = [
+        include_bytes!("../../../tests/Shared/ProGPU-Authored-Scan-1.ttf").as_slice(),
+        include_bytes!("../../../tests/Shared/ProGPU-Authored-Curve-Scan-1.ttf").as_slice(),
+    ];
+    let ids = [1, 0, 2, 1];
+    let positions = [[-0.0, 1.0], [12.0, 1.0], [24.0, 1.0], [36.0, 1.0]];
+    let projection = NativeHintedProjection::Automatic;
+    let coverage = NativeHintedCoverage::Monochrome;
+    let target = NativeHintedTarget::current().expect("signed FreeType target");
+    let mut changed = 0;
+    for data in sources {
+        for hint_policy in [NativeHintPolicy::TrueType35, NativeHintPolicy::TrueType40] {
+            let bytes: Arc<[u8]> = data.into();
+            let source = Arc::downgrade(&bytes);
+            let font = SfntFace::new(bytes, 0).unwrap();
+            let request = NativeHintedRequest {
+                pixels_per_em_26_6: [2048; 2],
+                hint_policy,
+                phase_26_6: [0; 2],
+                variation_coordinates_16_16: Vec::new(),
+                outline_policy: NativeOutlineLoadPolicy::Unhinted,
+            };
+            let mut factory = FreeTypeBackendFactory::new();
+            let mut face = create_native_hinted_face(&mut factory, font.clone(), &request).unwrap();
+            let evidence = face.dependency_evidence();
+            assert_eq!(evidence.receipt.target, target);
+            assert_eq!(evidence.header_version, [2, 14, 3]);
+            assert_ne!(evidence.receipt.manifest_sha256, [0; 32]);
+            assert_ne!(evidence.receipt.archive_sha256, [0; 32]);
+            assert_ne!(evidence.producer_image, 0);
+            assert_eq!(evidence.function_images, [evidence.producer_image; 17]);
+            assert_eq!(face.metrics().pixels_per_em, [32; 2]);
+            let direct = face.capture(&ids).unwrap();
+            drop(face);
+
+            let mut cache = FreeTypeHintedFontCache::new(factory);
+            let raw = cache.capture_shared(&font, &request, &ids).unwrap();
+            assert_eq!(raw.glyphs(), direct.glyphs());
+            drop(direct);
+            let original_owner = Arc::downgrade(&raw);
+            let original =
+                FontReplayGeometry::from_batch(raw, &positions, 1.0, projection, coverage).unwrap();
+            let witness = cache
+                .capture_shared(
+                    &font,
+                    &NativeHintedRequest {
+                        outline_policy: NativeOutlineLoadPolicy::Monochrome,
+                        ..request.clone()
+                    },
+                    &ids,
+                )
+                .unwrap();
+            let witness_owner = Arc::downgrade(&witness);
+            let witness =
+                FontReplayGeometry::from_batch(witness, &positions, 1.0, projection, coverage)
+                    .unwrap();
+            let paired = capture_unfitted_font_replay(
+                &mut cache, &font, &ids, &positions, &request, 1.0, projection,
+            )
+            .unwrap();
+            assert_eq!(cache.statistics().unwrap().batch_hits, 2);
+            assert!(paired.requires_binary_scan_conversion());
+            assert_eq!(paired.coverage(), coverage);
+            assert!(!paired.has_shaping_metadata());
+            assert!(paired.shaped_occurrences().is_none());
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(paired.outlines()),
+                bytemuck::cast_slice::<_, u8>(original.outlines())
+            );
+            assert_eq!(paired.placements(), original.placements());
+            let placements = paired.font_placements().unwrap();
+            assert_eq!(placements.len(), ids.len());
+            assert_eq!(placements[1].outline_index, NATIVE_HINTED_NO_OUTLINE);
+            for (index, placement) in placements.iter().enumerate() {
+                assert_eq!(placement.descriptor_index, index as u32);
+                assert_eq!(placement.glyph_id, ids[index]);
+                assert_eq!(
+                    placement.position.map(f32::to_bits),
+                    positions[index].map(f32::to_bits)
+                );
+            }
+            assert_eq!(paired.segments().len(), original.segments().len());
+            assert_eq!(paired.segments().len(), witness.segments().len());
+            for ((&paired, raw), mono) in paired
+                .segments()
+                .iter()
+                .zip(original.segments())
+                .zip(witness.segments())
+            {
+                let expected = (raw.parameters[0] & !SCAN_MASK) | (mono.parameters[0] & SCAN_MASK);
+                assert_eq!(paired.parameters[0], expected);
+                changed += usize::from(expected != raw.parameters[0]);
+                let mut restored = paired;
+                restored.parameters[0] = raw.parameters[0];
+                assert_eq!(bytemuck::bytes_of(&restored), bytemuck::bytes_of(raw));
+            }
+
+            let selected = paired.select_occurrences(&[3, 1, 0, 3]).unwrap();
+            assert!(selected.same_generation(&paired));
+            assert_eq!(selected.segments().as_ptr(), paired.segments().as_ptr());
+            drop((paired, original, witness, cache, font));
+            assert!(witness_owner.upgrade().is_none());
+            let retained = selected.source_geometry().unwrap().source();
+            assert_eq!(retained.request(), &request);
+            assert!(std::ptr::eq(retained.as_ref(), original_owner.as_ptr()));
+            let selected_placements = selected.font_placements().unwrap();
+            assert_eq!(selected_placements[0], selected_placements[3]);
+            assert_eq!(selected_placements[2].descriptor_index, 0);
+            assert_eq!(
+                selected_placements[1].outline_index,
+                NATIVE_HINTED_NO_OUTLINE
+            );
+            assert_eq!(retained.font().data(), data);
+            assert!(!selected.segments().is_empty());
+            drop(selected);
+            assert!(original_owner.upgrade().is_none());
+            assert!(source.upgrade().is_none());
+        }
+    }
+    assert!(
+        changed > 0,
+        "the monochrome witness must change actual scan bits"
+    );
+}
+
 #[test]
 fn original_metrics_mapping_and_owner_lifetime() {
     let data: Arc<[u8]> = fixture::base().into();
