@@ -202,18 +202,21 @@ impl NativeStrokeStyle {
         &self.dashes
     }
 
-    pub(super) fn query_values(style: Option<&Self>, width: f32) -> (GeometryQueryPen, &[f32]) {
-        let p = style.map_or_else(NativeStrokeProperties::default, Self::properties);
-        let dashes: &[f32] = match p.dash_style {
+    /// Original dash intervals in source thickness units.
+    pub fn dash_intervals(&self) -> &[f32] {
+        match self.properties.dash_style {
             1 => &[2.0, 2.0],
             2 => &[0.0, 2.0],
             3 => &[2.0, 2.0, 0.0, 2.0],
             4 => &[2.0, 2.0, 0.0, 2.0, 0.0, 2.0],
-            5 => style
-                .expect("custom style owns its intervals")
-                .custom_dashes(),
+            5 => self.custom_dashes(),
             _ => &[],
-        };
+        }
+    }
+
+    pub(super) fn query_values(style: Option<&Self>, width: f32) -> (GeometryQueryPen, &[f32]) {
+        let p = style.map_or_else(NativeStrokeProperties::default, Self::properties);
+        let dashes = style.map_or(&[] as &[f32], Self::dash_intervals);
         (
             GeometryQueryPen {
                 thickness: width,

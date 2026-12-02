@@ -1,8 +1,8 @@
 //! Original Direct2D command-scene fill and centerline capture.
 use super::{
     Affine2d, E, NativeDirect2dGeometry, NativeFillMode, NativeGeometryRect,
-    NativePathSimplification, NativeRecordedPath, NativeSimplifiedGeometrySink, Point, World,
-    finite,
+    NativePathSimplification, NativeRecordedPath, NativeSimplifiedGeometrySink, NativeStrokeStyle,
+    Point, World, finite,
 };
 use crate::native_geometry::{
     CUBIC, LINE, NativeGeometryError, PathSegment, append, query::bounds::Bounds,
@@ -294,6 +294,15 @@ impl NativeRecordedPath {
 }
 
 impl NativeDirect2dGeometry {
+    pub(in crate::native_geometry) fn capture_widened_fill(
+        &self,
+        width: f32,
+        style: Option<&NativeStrokeStyle>,
+        world: Affine2d,
+    ) -> CaptureResult<NativeCapturedFill> {
+        capture_fill(|sink| self.widen_into(width, style, SOURCE_TOLERANCE, Some(world), sink))
+    }
+
     /// Capture the actual primitive or path fill in source coordinates.
     pub fn capture_fill(&self) -> CaptureResult<NativeCapturedFill> {
         self.capture_fill_transformed(None)

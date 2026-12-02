@@ -3,6 +3,7 @@
 mod builder;
 mod measure;
 mod query;
+mod semantic_stroke;
 pub use crate::native_scene::wire::{Affine2d, ImageRect, PathSegment, Point};
 pub use builder::{
     NativeEndpointArc, NativeFillMode, NativePathEdge, NativePathRecorder,
@@ -21,6 +22,9 @@ pub use query::{
 
 use crate::native_scene::wire::constants::{
     STATUS_INTERNAL_ERROR, STATUS_INVALID_ARGUMENT, STATUS_OUT_OF_MEMORY, STATUS_UNSUPPORTED,
+};
+pub use semantic_stroke::{
+    NativeRetainedStroke, NativeSemanticStrokeStyle, compile_semantic_stroke,
 };
 use std::ops::Range;
 
