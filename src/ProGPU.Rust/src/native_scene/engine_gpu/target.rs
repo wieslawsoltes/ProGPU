@@ -16,7 +16,7 @@ struct Attachment {
 /// may be retained alongside its actual wgpu texture. No destructor destroys,
 /// polls, submits or releases a borrowed producer's texture.
 #[derive(Clone, Debug)]
-pub struct NativeRenderAttachment(Arc<Attachment>);
+pub struct NativeRenderAttachment(GpuOwner<Attachment>);
 impl NativeRenderAttachment {
     /// Wrap the exact texture and view for the selected renderer device.
     pub fn from_texture(
@@ -46,7 +46,7 @@ impl NativeRenderAttachment {
             array_layer_count: Some(1),
             ..Default::default()
         });
-        Ok(Self(Arc::new(Attachment {
+        Ok(Self(GpuOwner::new(Attachment {
             device: device.clone(),
             texture: texture.clone(),
             view,
@@ -55,9 +55,16 @@ impl NativeRenderAttachment {
         })))
     }
     /// Bind an actual existing allocated layer texture as a render attachment.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The attachment keeps the actual layer residency lease in the producer type shared with external attachments"
+        )
+    )]
     pub fn from_layer(layer: &NativeLayerTexture) -> Result<Self, Error> {
         admit(layer.texture())?;
-        Ok(Self(Arc::new(Attachment {
+        Ok(Self(GpuOwner::new(Attachment {
             device: layer.device().clone(),
             texture: layer.texture().clone(),
             view: layer.view().clone(),

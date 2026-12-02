@@ -2,7 +2,7 @@
 use crate::{
     Error,
     native_scene::{
-        engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory, NativeMaskBinding},
+        engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory, NativeMaskBinding},
         engine_resources::NativeImageTexture,
         execution::span_commands::{
             BIND_GROUP_COUNT, SpanCommand, SpanWords, WHOLE_BUFFER, hash_span_words,
@@ -20,23 +20,23 @@ use std::{
 /// finished spans retain only the shared handles they name.
 #[derive(Default)]
 pub(crate) struct SpanResourceTable {
-    pipelines: HashMap<Arc<wgpu::RenderPipeline>, u64>,
-    groups: HashMap<Arc<wgpu::BindGroup>, u64>,
-    buffers: HashMap<Arc<wgpu::Buffer>, u64>,
+    pipelines: HashMap<GpuOwner<wgpu::RenderPipeline>, u64>,
+    groups: HashMap<GpuOwner<wgpu::BindGroup>, u64>,
+    buffers: HashMap<GpuOwner<wgpu::Buffer>, u64>,
     last_id: u64,
 }
 
 fn intern<T: Clone + Eq + Hash>(
-    table: &mut HashMap<Arc<T>, u64>,
+    table: &mut HashMap<GpuOwner<T>, u64>,
     last_id: &mut u64,
     handle: &T,
-) -> Result<(u64, Arc<T>), Error> {
+) -> Result<(u64, GpuOwner<T>), Error> {
     if let Some((held, &id)) = table.get_key_value(handle) {
         return Ok((id, held.clone()));
     }
     let id = last_id.checked_add(1).ok_or(Error::Capacity)?;
     table.try_reserve(1).map_err(|_| Error::Capacity)?;
-    let handle = Arc::new(handle.clone());
+    let handle = GpuOwner::new(handle.clone());
     table.insert(handle.clone(), id);
     *last_id = id;
     Ok((id, handle))
@@ -44,9 +44,9 @@ fn intern<T: Clone + Eq + Hash>(
 
 #[derive(PartialEq, Eq, Hash)]
 enum Handle {
-    Pipeline(Arc<wgpu::RenderPipeline>),
-    BindGroup(Arc<wgpu::BindGroup>),
-    Buffer(Arc<wgpu::Buffer>),
+    Pipeline(GpuOwner<wgpu::RenderPipeline>),
+    BindGroup(GpuOwner<wgpu::BindGroup>),
+    Buffer(GpuOwner<wgpu::Buffer>),
 }
 
 #[derive(Default)]
@@ -151,8 +151,8 @@ impl SpanRecorder {
 
     fn retain<T>(
         &mut self,
-        (id, handle): (u64, Arc<T>),
-        wrap: impl FnOnce(Arc<T>) -> Handle,
+        (id, handle): (u64, GpuOwner<T>),
+        wrap: impl FnOnce(GpuOwner<T>) -> Handle,
     ) -> Result<u64, Error> {
         if let Some(&local) = self.local_ids.get(&id) {
             return Ok(local);
@@ -169,11 +169,11 @@ impl SpanRecorder {
         self,
         expected_draws: usize,
         mask: Option<Arc<NativeMaskBinding>>,
-    ) -> Result<Arc<GpuSpanCommands>, Error> {
+    ) -> Result<GpuOwner<GpuSpanCommands>, Error> {
         if expected_draws == 0 || self.draws != expected_draws {
             return Err(Error::InvalidInput);
         }
-        Ok(Arc::new(GpuSpanCommands {
+        Ok(GpuOwner::new(GpuSpanCommands {
             words: self.words,
             handles: self.handles,
             images: self.images,
@@ -250,13 +250,13 @@ fn hash(value: &impl Hash) -> u64 {
 /// execution clear this cache before the next direct span.
 #[derive(Default)]
 pub(crate) struct SpanReplayState {
-    pipeline: Option<Arc<wgpu::RenderPipeline>>,
-    groups: [Option<Arc<wgpu::BindGroup>>; BIND_GROUP_COUNT],
-    vertex: Option<(Arc<wgpu::Buffer>, u64)>,
-    index: Option<(Arc<wgpu::Buffer>, u64)>,
+    pipeline: Option<GpuOwner<wgpu::RenderPipeline>>,
+    groups: [Option<GpuOwner<wgpu::BindGroup>>; BIND_GROUP_COUNT],
+    vertex: Option<(GpuOwner<wgpu::Buffer>, u64)>,
+    index: Option<(GpuOwner<wgpu::Buffer>, u64)>,
 }
 
-fn select<T: PartialEq>(current: &mut Option<Arc<T>>, handle: &Arc<T>) -> bool {
+fn select<T: PartialEq>(current: &mut Option<GpuOwner<T>>, handle: &GpuOwner<T>) -> bool {
     if current.as_ref().is_some_and(|prior| prior == handle) {
         false
     } else {
@@ -266,8 +266,8 @@ fn select<T: PartialEq>(current: &mut Option<Arc<T>>, handle: &Arc<T>) -> bool {
 }
 
 fn select_buffer(
-    current: &mut Option<(Arc<wgpu::Buffer>, u64)>,
-    buffer: &Arc<wgpu::Buffer>,
+    current: &mut Option<(GpuOwner<wgpu::Buffer>, u64)>,
+    buffer: &GpuOwner<wgpu::Buffer>,
     size: u64,
 ) -> bool {
     if current

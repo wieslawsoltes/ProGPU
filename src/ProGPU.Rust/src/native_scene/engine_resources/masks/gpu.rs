@@ -2,7 +2,7 @@
 use super::*;
 use crate::mask::MaskSampling;
 use crate::native_scene::engine_gpu::{
-    GpuMemoryOwner, MaskUniformSlots, NativeGpuMemoryInventory, NativeGpuUniforms,
+    GpuMemoryOwner, GpuOwner, MaskUniformSlots, NativeGpuMemoryInventory, NativeGpuUniforms,
     NativeMaskBinding, NativePipelineCache, NativeRenderPipeline,
 };
 use std::{future::Future, pin::Pin};
@@ -156,7 +156,7 @@ pub struct NativeMaskEngine {
     pictures: picture_cache::PictureCache,
     clips: Option<clip::Cache>,
     clip_atlas_size: u32,
-    direct_clip: Option<Arc<clip::PreparedClip>>,
+    direct_clip: Option<GpuOwner<clip::PreparedClip>>,
     analytic_slots: MaskUniformSlots,
     binding_generation: u32,
 }
@@ -327,6 +327,13 @@ impl NativeMaskEngine {
             metrics,
         })
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Prepared mask bindings are shared with public consumers that retain the exact binding through replay"
+        )
+    )]
     fn prepare_node<'a>(
         &'a mut self,
         node: &'a MaskNode,
@@ -425,7 +432,7 @@ impl NativeMaskEngine {
                         let atlas_size = plan.atlas_size();
                         let mut prepared = clip::prepare(self, plan, request.target.size()).await?;
                         prepared.texture = retain_source(prepared.texture, request.scene.clone())?;
-                        let prepared = Arc::new(prepared);
+                        let prepared = GpuOwner::new(prepared);
                         let mut encoder =
                             self.device
                                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -795,6 +802,13 @@ fn begin<'a>(
     })
 }
 
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Each sampled mask view retains its actual texture and source scene through the shared image producer lease"
+    )
+)]
 fn retain_source(
     texture: NativeImageTexture,
     source: Arc<NativeScene>,

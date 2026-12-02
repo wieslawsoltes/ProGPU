@@ -14,8 +14,8 @@ pub(super) use recording::{SpanRecorder, SpanReplayState, SpanResourceTable};
 
 enum PreparedSpan {
     TwoD {
-        commands: Arc<GpuSpanCommands>,
-        kept: Option<Arc<KeptSpanBundle>>,
+        commands: GpuOwner<GpuSpanCommands>,
+        kept: Option<GpuOwner<KeptSpanBundle>>,
     },
     ThreeD {
         bundle: wgpu::RenderBundle,
@@ -38,6 +38,13 @@ impl PreparedNativeReplayBundle {
     /// The actual target's frame binding is supplied by the ordered executor.
     /// Every merged range has already passed original CPU adjacency admission;
     /// the draw builders independently bound it against its immutable GPU page.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The public replay bundle retains the exact prepared frame, pages and shared mask owners"
+        )
+    )]
     pub(crate) async fn prepare(
         pipelines: &mut NativePipelineCache,
         source: Arc<NativeReplayPlan>,
@@ -166,6 +173,13 @@ impl PreparedNativeReplayBundle {
         }))
     }
 
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Promoting a bundle retains the same public replay owner and its bound resources"
+        )
+    )]
     pub(crate) async fn promote(
         self: &Arc<Self>,
         pipelines: &NativePipelineCache,

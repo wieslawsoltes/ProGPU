@@ -94,7 +94,7 @@ pub struct NativeReplayExecutionMetrics {
 /// Unsubmitted actual commands and working cache keys. Dropping this result
 /// retires the candidate without publishing any output or submitting GPU work.
 pub(crate) struct NativeEncodedReplay {
-    resources: Arc<NativePreparedReplayResources>,
+    resources: GpuOwner<NativePreparedReplayResources>,
     root: NativeRenderAttachment,
     preceding: Vec<wgpu::CommandBuffer>,
     command: wgpu::CommandBuffer,
@@ -103,7 +103,7 @@ pub(crate) struct NativeEncodedReplay {
     metrics: NativeReplayExecutionMetrics,
 }
 pub(super) struct NativeSubmittedReplay {
-    resources: Arc<NativePreparedReplayResources>,
+    resources: GpuOwner<NativePreparedReplayResources>,
     root: NativeRenderAttachment,
     rgb: Vec<NativeRgbGlyphSubmission>,
 }
@@ -133,7 +133,7 @@ impl NativeEncodedReplay {
             rgb,
             mut metrics,
         } = self;
-        let owner = Arc::new(NativeSubmittedReplay {
+        let owner = GpuOwner::new(NativeSubmittedReplay {
             resources,
             root,
             rgb,

@@ -36,6 +36,13 @@ pub struct PreparedNativeBackdrop {
     copy_pipeline: Option<wgpu::RenderPipeline>,
 }
 impl PreparedNativeBackdrop {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The prepared backdrop shares actual target and effect owners through the replay completion API"
+        )
+    )]
     pub(crate) async fn prepare(
         pipelines: &mut NativePipelineCache,
         source: Arc<NativeReplayPlan>,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{
         NativeGroupPipeline, NativeMaskBinding, NativeMaskMode, NativePipelineCache,
@@ -111,7 +111,7 @@ pub struct NativeAdvancedBlendEngine {
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     pool: NativeLayerTargetPool,
-    coverage: Option<Arc<Coverage>>,
+    coverage: Option<GpuOwner<Coverage>>,
     resources: Option<Resources>,
     capacity: u64,
 }
@@ -121,7 +121,7 @@ pub struct PreparedNativeAdvancedBlends {
     device: wgpu::Device,
     format: wgpu::TextureFormat,
     scratch: Option<PreparedNativeLayerTargets>,
-    coverage: Option<Arc<Coverage>>,
+    coverage: Option<GpuOwner<Coverage>>,
     resources: Option<Resources>,
     uniforms: Option<wgpu::Buffer>,
     composite: Arc<PreparedNativeLayerComposite>,
@@ -422,7 +422,7 @@ impl NativeAdvancedBlendEngine {
             let view = texture.create_view(&Default::default());
             metrics.coverage_texture_allocations = 1;
             metrics.coverage_texture_bytes = reservation.bytes();
-            Some(Arc::new(Coverage {
+            Some(GpuOwner::new(Coverage {
                 texture,
                 view,
                 size: scratch_request.source_size,

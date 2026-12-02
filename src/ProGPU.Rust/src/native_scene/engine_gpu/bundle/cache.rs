@@ -3,7 +3,7 @@ use super::{
     Error,
     recording::{GpuSpanCommands, SpanReplayState, SpanResourceTable},
 };
-use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 use crate::native_scene::execution::span_commands::KEPT_BUNDLE_MIN_DRAWS;
 use std::{
     collections::{HashMap, HashSet},
@@ -12,13 +12,13 @@ use std::{
 
 pub(super) struct KeptSpanBundle {
     format: wgpu::TextureFormat,
-    commands: Arc<GpuSpanCommands>,
+    commands: GpuOwner<GpuSpanCommands>,
     pub bundle: wgpu::RenderBundle,
 }
 
 #[derive(Default)]
 pub(crate) struct SpanBundleCache {
-    kept: HashMap<u64, Vec<Arc<KeptSpanBundle>>>,
+    kept: HashMap<u64, Vec<GpuOwner<KeptSpanBundle>>>,
     // A seen hash alone is evidence to make a new bundle. Exact equality of
     // handle identities and all command words is required to reuse a bundle.
     seen: Arc<HashSet<u64>>,
@@ -38,7 +38,7 @@ impl SpanBundleCache {
         hash: u64,
         format: wgpu::TextureFormat,
         commands: &GpuSpanCommands,
-    ) -> Option<&Arc<KeptSpanBundle>> {
+    ) -> Option<&GpuOwner<KeptSpanBundle>> {
         self.kept
             .get(&hash)?
             .iter()
@@ -47,12 +47,12 @@ impl SpanBundleCache {
 
     /// Dropping an uncached bundle is an optimization miss, so inability to
     /// allocate a cache entry does not invalidate its current span.
-    fn retain(&mut self, hash: u64, entry: Arc<KeptSpanBundle>) {
+    fn retain(&mut self, hash: u64, entry: GpuOwner<KeptSpanBundle>) {
         if self.kept.try_reserve(1).is_err() {
             return;
         }
         let bucket = self.kept.entry(hash).or_default();
-        if bucket.iter().any(|old| Arc::ptr_eq(old, &entry)) {
+        if bucket.iter().any(|old| GpuOwner::ptr_eq(old, &entry)) {
             return;
         }
         if bucket.try_reserve(1).is_ok() {
@@ -84,8 +84,8 @@ impl<'a> SpanBundleBatch<'a> {
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
-        commands: &Arc<GpuSpanCommands>,
-    ) -> Result<Option<Arc<KeptSpanBundle>>, Error> {
+        commands: &GpuOwner<GpuSpanCommands>,
+    ) -> Result<Option<GpuOwner<KeptSpanBundle>>, Error> {
         if commands.draw_count() < KEPT_BUNDLE_MIN_DRAWS {
             return Ok(None);
         }
@@ -110,7 +110,7 @@ impl<'a> SpanBundleBatch<'a> {
             Err(_) if self.warm_promotion => return Ok(None),
             Err(error) => return Err(error),
         };
-        let entry = Arc::new(KeptSpanBundle {
+        let entry = GpuOwner::new(KeptSpanBundle {
             format,
             commands: commands.clone(),
             bundle,

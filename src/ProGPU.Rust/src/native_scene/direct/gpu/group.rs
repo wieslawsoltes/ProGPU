@@ -103,7 +103,7 @@ impl NativeDirectRenderer {
         family: u32,
         bindings: &Arc<FrameBindings>,
         metrics: &mut NativeDirectRenderMetrics,
-    ) -> Result<Arc<PreparedGroup>, Error> {
+    ) -> Result<GpuOwner<PreparedGroup>, Error> {
         let pipelines = self.pipelines.as_ref().ok_or(Error::ResourceDomain)?;
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let sampler = self.group.sampler.clone().unwrap_or_else(|| {
@@ -258,7 +258,7 @@ impl NativeDirectRenderer {
             None
         };
         metrics.layer.uniform_upload_bytes = metrics.group_uniform_upload_bytes;
-        Ok(Arc::new(PreparedGroup {
+        Ok(GpuOwner::new(PreparedGroup {
             sampled,
             sampler,
             effect,

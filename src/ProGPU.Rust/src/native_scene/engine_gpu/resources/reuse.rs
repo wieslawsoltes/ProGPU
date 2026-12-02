@@ -1,5 +1,12 @@
 //! Independent original native GPU family keys. Only actual submitted pages
 //! enter this cache; a prepared but abandoned atlas cannot become a warm hit.
+#![cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Rebound pages keep the exact Arc identities published by the prepared resource API"
+    )
+)]
 use super::*;
 use crate::native_scene::{
     engine_gpu::cache::{NativePageCacheIdentity, NativeReplayCacheIdentity},

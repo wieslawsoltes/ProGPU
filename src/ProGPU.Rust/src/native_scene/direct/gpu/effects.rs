@@ -101,7 +101,7 @@ struct Slots {
 
 struct Program {
     source: wgpu::TextureView,
-    slots: Arc<Slots>,
+    slots: GpuOwner<Slots>,
     kinds: [u32; MAX_NODES],
     nodes: Vec<NodeBindings>,
     final_slot: usize,
@@ -117,19 +117,19 @@ struct Key {
 
 struct Receipt {
     key: Key,
-    program: Arc<Program>,
+    program: GpuOwner<Program>,
     final_slot: usize,
 }
 
 #[derive(Default)]
 pub(super) struct EffectCache {
-    blur: Option<Arc<BlurResources>>,
-    shadow: Option<Arc<ShadowResources>>,
-    chain_uniforms: Option<Arc<[NodeBuffers; MAX_NODES]>>,
-    single_slots: Option<Arc<Slots>>,
-    chain_slots: Option<Arc<Slots>>,
-    single: Option<Arc<Program>>,
-    chain: Option<Arc<Program>>,
+    blur: Option<GpuOwner<BlurResources>>,
+    shadow: Option<GpuOwner<ShadowResources>>,
+    chain_uniforms: Option<GpuOwner<[NodeBuffers; MAX_NODES]>>,
+    single_slots: Option<GpuOwner<Slots>>,
+    chain_slots: Option<GpuOwner<Slots>>,
+    single: Option<GpuOwner<Program>>,
+    chain: Option<GpuOwner<Program>>,
     single_bytes: NodeBytes,
     chain_bytes: [NodeBytes; MAX_NODES],
     // The source exposes one last-effect receipt. Retained single and chain
@@ -138,10 +138,10 @@ pub(super) struct EffectCache {
 }
 
 pub(super) struct PreparedEffect {
-    blur: Arc<BlurResources>,
-    shadow: Option<Arc<ShadowResources>>,
-    chain_uniforms: Option<Arc<[NodeBuffers; MAX_NODES]>>,
-    program: Arc<Program>,
+    blur: GpuOwner<BlurResources>,
+    shadow: Option<GpuOwner<ShadowResources>>,
+    chain_uniforms: Option<GpuOwner<[NodeBuffers; MAX_NODES]>>,
+    program: GpuOwner<Program>,
     key: Key,
     final_slot: usize,
     groups: [u32; 2],
@@ -206,19 +206,19 @@ impl EffectCache {
         let blur = self
             .blur
             .clone()
-            .unwrap_or_else(|| Arc::new(create_blur(d)));
+            .unwrap_or_else(|| GpuOwner::new(create_blur(d)));
         let shadow = if needs_shadow.contains(&true) {
             Some(
                 self.shadow
                     .clone()
-                    .unwrap_or_else(|| Arc::new(create_shadow(d))),
+                    .unwrap_or_else(|| GpuOwner::new(create_shadow(d))),
             )
         } else {
             self.shadow.clone()
         };
         let chain_uniforms = if chain {
             Some(self.chain_uniforms.clone().unwrap_or_else(|| {
-                Arc::new(std::array::from_fn(|_| NodeBuffers {
+                GpuOwner::new(std::array::from_fn(|_| NodeBuffers {
                     blur: blur_buffers(d),
                     shadow: storage::uniform_buffer(
                         d,
@@ -312,7 +312,7 @@ impl EffectCache {
                 });
                 current = Some(final_slot);
             }
-            Arc::new(Program {
+            GpuOwner::new(Program {
                 source: source.view().clone(),
                 slots,
                 kinds,
@@ -337,7 +337,7 @@ impl EffectCache {
             && self.completed.as_ref().is_some_and(|last| {
                 last.key == key
                     && last.final_slot == final_slot
-                    && Arc::ptr_eq(&last.program, &program)
+                    && GpuOwner::ptr_eq(&last.program, &program)
             });
         let mut writes = [NodeBytes::default(); MAX_NODES];
         if !hit {
@@ -530,9 +530,9 @@ fn select_slots(
     size: [u32; 2],
     count: usize,
     single_shadow: bool,
-    previous: Option<&Arc<Slots>>,
+    previous: Option<&GpuOwner<Slots>>,
     metrics: &mut NativeDirectRenderMetrics,
-) -> Result<Arc<Slots>, Error> {
+) -> Result<GpuOwner<Slots>, Error> {
     let old = previous.filter(|p| p.textures[0].size() == size);
     if let Some(old) = old
         && (!single_shadow || old.outputs[0].is_some())
@@ -567,7 +567,7 @@ fn select_slots(
             outputs[index] = Some(SampledTexture::new(pipelines, sampler, image.clone()));
         }
     }
-    Ok(Arc::new(Slots {
+    Ok(GpuOwner::new(Slots {
         textures,
         outputs,
         generation,

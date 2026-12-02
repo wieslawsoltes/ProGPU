@@ -20,6 +20,13 @@ pub struct PreparedNativeLayerDraw {
     pipeline: wgpu::RenderPipeline,
 }
 impl PreparedNativeLayerDraw {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The public layer draw retains the exact masked slot and frame bindings through the submission lease"
+        )
+    )]
     pub(crate) async fn prepare(
         pipelines: &mut NativePipelineCache,
         source: Arc<NativeReplayPlan>,

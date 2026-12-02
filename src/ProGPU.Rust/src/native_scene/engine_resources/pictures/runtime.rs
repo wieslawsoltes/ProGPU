@@ -1,7 +1,7 @@
 use super::*;
 use crate::native_scene::{
     NativeGlyphOutlineRegistry,
-    engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory, NativeRenderAttachment},
+    engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory, NativeRenderAttachment},
     execution::{
         NativeSceneCompileOptions, NativeTargetFormat,
         budget::{NativeResidencyBudget, NativeResidencyReservation},
@@ -173,8 +173,8 @@ pub struct NativePictureRuntime {
     external: NativeExternalImages,
     residency: Arc<NativeResidencyBudget>,
     factory: Arc<dyn NativePictureExecutorFactory>,
-    images: Vec<Arc<Entry>>,
-    masks: Vec<Arc<Entry>>,
+    images: Vec<GpuOwner<Entry>>,
+    masks: Vec<GpuOwner<Entry>>,
     child: Option<Child>,
     preflight_state: Option<Snapshot>,
     preflight_nested: Option<Box<NativePictureRuntime>>,
@@ -511,7 +511,7 @@ impl NativePictureRuntime {
             == Some(recipe.scene.envelope().header().command_count)
             && !identity::external(recipe.scene.envelope().bytes(), 0)
     }
-    fn find(&self, r: &Recipe) -> Option<(Arc<Entry>, u32)> {
+    fn find(&self, r: &Recipe) -> Option<(GpuOwner<Entry>, u32)> {
         if !Self::eligible(r) {
             return None;
         }
@@ -727,6 +727,13 @@ impl NativePictureRuntime {
         }
         Ok(())
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The actual picture output residency and source scene stay in the shared attachment producer lease"
+        )
+    )]
     async fn capture(&mut self, recipe: Recipe) -> Result<NativePictureCapture, Error> {
         self.admit_output(&recipe)?;
         let prior = self.find(&recipe);
@@ -913,7 +920,7 @@ impl NativePictureRuntime {
         child.scope = request.resource_scope;
         child.external = self.external.clone();
         self.child = Some(child);
-        self.retain(Arc::new(Entry {
+        self.retain(GpuOwner::new(Entry {
             recipe: recipe.clone(),
             texture: output.clone(),
             flags: self.options.engine_flags,
@@ -928,7 +935,7 @@ impl NativePictureRuntime {
             cache_hit: false,
         })
     }
-    fn retain(&mut self, candidate: Arc<Entry>) {
+    fn retain(&mut self, candidate: GpuOwner<Entry>) {
         const LIMIT: u64 = 64 * 1024 * 1024;
         if !Self::eligible(&candidate.recipe) || candidate.cost() > LIMIT {
             return;
@@ -1021,7 +1028,7 @@ fn output_usage(image: bool) -> wgpu::TextureUsages {
     }
 }
 
-fn copy_entries(entries: &[Arc<Entry>]) -> Result<Vec<Arc<Entry>>, Error> {
+fn copy_entries(entries: &[GpuOwner<Entry>]) -> Result<Vec<GpuOwner<Entry>>, Error> {
     let mut copy = allocate(entries.len())?;
     copy.extend(entries.iter().cloned());
     Ok(copy)

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) struct NativeReplayReuse {
-    resources: Arc<NativePreparedReplayResources>,
+    resources: GpuOwner<NativePreparedReplayResources>,
     external: NativeExternalImages,
     // Every layout is created together by NativeRenderLayouts::new; the actual
     // frame handle identifies that construction, not merely its descriptor.
@@ -12,7 +12,7 @@ pub(super) struct NativeReplayReuse {
 }
 impl NativeReplayReuse {
     pub fn submitted(
-        resources: Arc<NativePreparedReplayResources>,
+        resources: GpuOwner<NativePreparedReplayResources>,
         external: NativeExternalImages,
         pipelines: &NativePipelineCache,
         promote_next: bool,
@@ -31,7 +31,7 @@ impl NativeReplayReuse {
         external: &NativeExternalImages,
         pipelines: &NativePipelineCache,
         pool: &NativeLayerTargetPool,
-    ) -> Option<Arc<NativePreparedReplayResources>> {
+    ) -> Option<GpuOwner<NativePreparedReplayResources>> {
         // Equal source owners carry identical frame/options/operation inventory.
         // The page cache independently certifies submitted coverage and exact
         // external generation, extent and actual texture views.
@@ -62,9 +62,16 @@ impl NativeSceneGpuContext {
     /// Reuse parameters/bundles and completed mask captures, never the prior
     /// destination, RGB coverage packet or output-cache decision. All callbacks
     /// already completed for this retained source generation.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Warm replay retains the same destination, mask and output owner contracts as cold preparation"
+        )
+    )]
     pub(super) async fn render_reused(
         &mut self,
-        prior: Arc<NativePreparedReplayResources>,
+        prior: GpuOwner<NativePreparedReplayResources>,
         attachment: NativeRenderAttachment,
         external: NativeExternalImages,
         pictures: &mut NativePictureRuntime,
@@ -163,7 +170,7 @@ impl NativeSceneGpuContext {
         } else {
             None
         };
-        let resources = Arc::new(NativePreparedReplayResources {
+        let resources = GpuOwner::new(NativePreparedReplayResources {
             source: prior.source.clone(),
             pages: prior.pages.clone(),
             frames: prior.frames.clone(),

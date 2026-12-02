@@ -5,7 +5,7 @@ use crate::native_scene::engine_gpu::NativeGpuMemorySnapshot;
 pub(super) struct SubmittedDirectFrame {
     pub target: NativeRenderAttachment,
     pub frame: Option<Arc<FrameBindings>>,
-    pub group: Option<Arc<PreparedGroup>>,
+    pub group: Option<GpuOwner<PreparedGroup>>,
     pub coverage: Option<Arc<dyn DirectOwner>>,
     pub content: Option<PreparedDirectContent>,
 }

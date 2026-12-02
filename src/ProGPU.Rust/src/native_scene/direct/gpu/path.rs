@@ -57,6 +57,13 @@ struct RetainedPath<'a> {
 impl NativeDirectRenderer {
     /// Original direct path entry point. Typed source bytes remain raw until the
     /// retained group lookup misses; coverage publication follows submission.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Prepared paths share one type-erased draw and coverage lease until queue completion"
+        )
+    )]
     pub async fn render_paths(
         &mut self,
         input: Arc<NativeDirectPathInput>,
@@ -159,6 +166,13 @@ impl NativeDirectRenderer {
     }
 }
 impl PreparedDirectPath {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "A rebound raster shares the prepared path atlas owner returned by the public raster engine"
+        )
+    )]
     async fn prepare(
         engine: &mut NativePathPageEngine,
         pipelines: &mut NativePipelineCache,

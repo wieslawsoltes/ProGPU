@@ -14,7 +14,9 @@ pub struct NativeHitTestIndexStatus {
 /// Original summary plus the number of ordered list entries written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeHitQueryResult {
-    /// Original best-hit summary and traversal counters.
+    /// Original traversal counters and query-specific summary. Best-hit mode
+    /// returns the winning primitive when present. List mode reports the total
+    /// precise hits in `hit` and leaves the summary owner ID at `-1`.
     pub summary: HitResult,
     /// Number of ordered hits written to the caller's result slots.
     pub result_count: u32,
@@ -137,6 +139,13 @@ impl NativeSceneRenderer {
 
     /// Start one query against the installed scene. The supplied record owns
     /// query coordinates, root and flags. Array counts come from the scene.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The native hit index owns the exact scene generation expected by the shared GPU query API"
+        )
+    )]
     pub async fn begin_hit_test(
         &mut self,
         request: wire::HitTestQuery,

@@ -147,6 +147,13 @@ impl NativeScenePageEngine {
         Ok(m)
     }
     /// Prepare the selected family pages and retain their exact source dependencies.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Public prepared page accessors expose exact Arc identities shared by drawing, rebind and completion"
+        )
+    )]
     pub async fn prepare(
         &mut self,
         pipelines: &NativePipelineCache,

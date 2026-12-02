@@ -82,6 +82,13 @@ pub(crate) struct FrameBindings {
     pub upload: u64,
 }
 impl FrameBindings {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Frame bindings are shared by the direct cache and its type-erased draw completion lease"
+        )
+    )]
     pub async fn prepare(
         pipelines: &NativePipelineCache,
         uniforms: NativeGpuUniforms,
@@ -125,6 +132,13 @@ pub(super) struct DirectMaterial {
     pub(super) binding: wgpu::BindGroup,
 }
 impl DirectMaterial {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The original material buffer lease is shared by direct draw storage and the staged cache"
+        )
+    )]
     pub(super) fn prepare(
         pipelines: &NativePipelineCache,
         queue: &wgpu::Queue,

@@ -1,11 +1,18 @@
 //! Native logical resource accounting over the actual owned handle graph.
 use crate::Error;
+// Private GPU generations retire on the browser executor or on the native queue callback.
+#[cfg(target_arch = "wasm32")]
+pub(crate) use std::rc::Rc as GpuOwner;
+#[cfg(target_arch = "wasm32")]
+use std::rc::Weak as WeakGpuOwner;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::AtomicBool;
+pub(crate) use std::sync::Arc as GpuOwner;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Weak as WeakGpuOwner, atomic::AtomicBool};
 use std::{
     mem::size_of,
     sync::{
-        Arc, Weak,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -151,6 +158,12 @@ impl<T: GpuMemoryOwner + ?Sized> GpuMemoryOwner for Arc<T> {
         (**self).visit_gpu_memory(inventory)
     }
 }
+#[cfg(target_arch = "wasm32")]
+impl<T: GpuMemoryOwner + ?Sized> GpuMemoryOwner for GpuOwner<T> {
+    fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
+        (**self).visit_gpu_memory(inventory)
+    }
+}
 impl<T: GpuMemoryOwner> GpuMemoryOwner for Option<T> {
     fn visit_gpu_memory(&self, inventory: &mut NativeGpuMemoryInventory) -> Result<(), Error> {
         if let Some(owner) = self {
@@ -191,7 +204,7 @@ impl NativeSubmissionReceipt {
 /// Diagnostics hold only weak references. The actual completion retirements
 /// determine which batches are still live, independently of cache replacement.
 pub(crate) struct SubmissionInventory<T> {
-    live: Vec<Weak<T>>,
+    live: Vec<WeakGpuOwner<T>>,
     domain: Arc<()>,
     last: Option<NativeSubmissionReceipt>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -225,11 +238,11 @@ impl<T: GpuMemoryOwner> SubmissionInventory<T> {
         &mut self,
         queue: &wgpu::Queue,
         receipt: wgpu::SubmissionIndex,
-        owner: &Arc<T>,
+        owner: &GpuOwner<T>,
         count: u64,
     ) {
         self.observe(queue, receipt, count);
-        self.live.push(Arc::downgrade(owner));
+        self.live.push(GpuOwner::downgrade(owner));
     }
     pub fn observe(&mut self, _queue: &wgpu::Queue, index: wgpu::SubmissionIndex, _count: u64) {
         #[cfg(not(target_arch = "wasm32"))]

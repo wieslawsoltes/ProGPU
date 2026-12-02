@@ -28,7 +28,7 @@ struct ImageMask {
 }
 #[derive(Debug)]
 pub(super) struct PreparedDirectImage {
-    packet: Arc<NativeDirectImagePacket<NativeImageTexture>>,
+    packet: GpuOwner<NativeDirectImagePacket<NativeImageTexture>>,
     pipeline: wgpu::RenderPipeline,
     texture: NativeImageTexture,
     sampler: wgpu::Sampler,
@@ -45,6 +45,13 @@ pub(super) struct PreparedDirectImage {
 }
 impl NativeDirectRenderer {
     /// Render the selected original direct image on the actual attachment.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Prepared images enter the same type-erased draw lease used through native submission completion"
+        )
+    )]
     pub async fn render_image(
         &mut self,
         source: Arc<NativeDirectImageSource<NativeImageTexture>>,
@@ -60,7 +67,7 @@ impl NativeDirectRenderer {
                 ..Default::default()
             });
         }
-        let packet = Arc::new(NativeDirectImagePacket::compile(
+        let packet = GpuOwner::new(NativeDirectImagePacket::compile(
             source,
             frame,
             prepared.state().opacity,
@@ -100,7 +107,7 @@ impl NativeDirectRenderer {
 impl PreparedDirectImage {
     async fn prepare(
         pipelines: &mut NativePipelineCache,
-        packet: Arc<NativeDirectImagePacket<NativeImageTexture>>,
+        packet: GpuOwner<NativeDirectImagePacket<NativeImageTexture>>,
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
         let device = pipelines.device().clone();

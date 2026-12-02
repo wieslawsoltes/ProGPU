@@ -31,6 +31,13 @@ impl NativeSceneGpuContext {
         self.pipelines = Some(pipelines);
         Ok(())
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Retained GPU preparation publishes the same target, mask and page Arc identities consumed by ordered replay"
+        )
+    )]
     pub(super) async fn render_plan(
         &mut self,
         plan: Arc<NativeSceneResourcePlan>,
@@ -374,7 +381,7 @@ impl NativeSceneGpuContext {
         } else {
             None
         };
-        let resources = Arc::new(NativePreparedReplayResources {
+        let resources = GpuOwner::new(NativePreparedReplayResources {
             source: candidate.replay.clone(),
             pages: pages.clone(),
             frames: frames.clone(),

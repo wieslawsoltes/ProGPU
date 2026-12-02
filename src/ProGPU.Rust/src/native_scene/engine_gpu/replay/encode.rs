@@ -12,7 +12,7 @@ impl NativePreparedReplayResources {
     /// encoded successfully. RGB work belongs to this actual frame only.
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
-        self: Arc<Self>,
+        self: GpuOwner<Self>,
         mut encoder: wgpu::CommandEncoder,
         preceding: Vec<wgpu::CommandBuffer>,
         root: NativeRenderAttachment,

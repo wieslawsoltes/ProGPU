@@ -1,6 +1,6 @@
 //! Actual device-bound image views and exact ordered native sideband identity.
 use super::*;
-use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 /// An owned source lease retained alongside actual external texture handles.
 #[cfg(not(target_arch = "wasm32"))]
 pub trait NativeImageTextureOwner: std::fmt::Debug + Send + Sync {}
@@ -22,7 +22,7 @@ struct TextureStorage {
 /// Retains the actual selected view, including nondefault mip views and planar
 /// formats. Declared view extent is source metadata; no view is reconstructed.
 #[derive(Clone, Debug)]
-pub struct NativeImageTexture(Arc<TextureStorage>);
+pub struct NativeImageTexture(GpuOwner<TextureStorage>);
 impl NativeImageTexture {
     /// Retain one admitted actual texture view and its optional source owner.
     pub fn from_view(
@@ -41,7 +41,7 @@ impl NativeImageTexture {
         {
             return Err(Error::InvalidInput);
         }
-        Ok(Self(Arc::new(TextureStorage {
+        Ok(Self(GpuOwner::new(TextureStorage {
             device: device.clone(),
             texture: texture.clone(),
             view: view.clone(),
@@ -50,6 +50,13 @@ impl NativeImageTexture {
         })))
     }
     /// Retain the texture and producer of an admitted GPU image.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The retained image needs the same shared producer lease type as a selected external view"
+        )
+    )]
     pub fn from_image(image: &crate::image::GpuImage) -> Result<Self, Error> {
         Self::from_view(
             image.device(),
@@ -80,7 +87,7 @@ impl NativeImageTexture {
         self.0.view == other.0.view
     }
     pub(crate) fn owner_identity(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
+        GpuOwner::as_ptr(&self.0) as usize
     }
     /// Retain source release owners and actual handles through completion of all
     /// work submitted before this call, independently of prepared-page lifetime.

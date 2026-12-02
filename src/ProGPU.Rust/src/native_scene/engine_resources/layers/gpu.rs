@@ -1,7 +1,7 @@
 //! Retained native physical target leases. Slots replace immutable owners; old
 //! prepared generations and queue submissions keep their actual resources alive.
 use super::*;
-use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{
         NativeFrameBindings, NativeGpuUniforms, NativePipelineCache, PreparedNativeMaterials,
@@ -10,7 +10,7 @@ use crate::native_scene::{
 };
 /// Actual layer texture, sampling bindings and shared residency charge.
 #[derive(Clone, Debug)]
-pub struct NativeLayerTexture(Arc<TextureOwner>);
+pub struct NativeLayerTexture(GpuOwner<TextureOwner>);
 #[derive(Debug)]
 struct TextureOwner {
     device: wgpu::Device,
@@ -53,6 +53,13 @@ impl NativeLayerTexture {
     }
     /// Retains the actual renderable storage lease. This does not freeze its
     /// pixels; a stable pixel snapshot requires an explicit source copy.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Image views keep the actual layer residency owner in the shared producer contract"
+        )
+    )]
     pub fn as_image(&self) -> Result<NativeImageTexture, Error> {
         NativeImageTexture::from_view(
             self.device(),
@@ -95,7 +102,7 @@ struct DepthOwner {
 }
 /// Actual native depth texture and its shared residency charge.
 #[derive(Clone, Debug)]
-pub struct NativeLayerDepthTarget(Arc<DepthOwner>);
+pub struct NativeLayerDepthTarget(GpuOwner<DepthOwner>);
 impl NativeLayerDepthTarget {
     /// Return the physical dimensions of the depth texture.
     pub fn size(&self) -> [u32; 2] {
@@ -390,6 +397,13 @@ impl NativeLayerTargetPool {
     /// The owning scene transaction has already compiled source operations from
     /// this exact immutable assignment, before GPU allocation. Keep that owner
     /// through preparation instead of rebuilding a parallel target inventory.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Public target accessors share one Arc per exact materialized slot generation"
+        )
+    )]
     pub(crate) async fn prepare_plan(
         &mut self,
         pipelines: &NativePipelineCache,
@@ -608,7 +622,7 @@ impl NativeLayerTargetPool {
                         .await?;
                 metrics.depth_allocations += 1;
                 metrics.depth_bytes += bytes;
-                Some(NativeLayerDepthTarget(Arc::new(DepthOwner {
+                Some(NativeLayerDepthTarget(GpuOwner::new(DepthOwner {
                     target,
                     _reservation: reservation,
                 })))
@@ -695,7 +709,7 @@ impl NativeLayerTargetPool {
         };
         let linear = bind(&samplers.linear);
         let nearest = (!effect).then(|| bind(&samplers.nearest));
-        Ok(NativeLayerTexture(Arc::new(TextureOwner {
+        Ok(NativeLayerTexture(GpuOwner::new(TextureOwner {
             device: self.device.clone(),
             texture,
             view,
@@ -788,6 +802,13 @@ fn take_reservation(
     }
     Ok(reservation)
 }
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Root and isolated layer frames expose Arc bindings that retain their actual material generation"
+    )
+)]
 async fn prepare_frame(
     pipelines: &NativePipelineCache,
     material: Arc<PreparedNativeMaterials>,

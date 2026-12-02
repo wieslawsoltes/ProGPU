@@ -1,7 +1,7 @@
 //! One-shot native RGB execution owns the actual opaque attachment, destination
 //! snapshot and original mask producer. Pipeline reuse never implies coverage reuse.
 use super::*;
-use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 use crate::native_scene::{
     engine_gpu::{NativeMaskBinding, NativeMaskMode, NativeRenderLayouts},
     engine_resources::path::gpu as common,
@@ -121,11 +121,11 @@ struct Resources {
 /// A prepared RGB execution can be encoded only once; the original source
 /// uploads each replay and snapshots the live destination at its ordered draw.
 pub struct PreparedNativeRgbGlyphPage {
-    resources: Arc<Resources>,
+    resources: GpuOwner<Resources>,
 }
 /// Submission-owned original RGB coverage resources and actual work.
 pub struct NativeRgbGlyphSubmission {
-    resources: Arc<Resources>,
+    resources: GpuOwner<Resources>,
 }
 impl NativeRgbGlyphEngine {
     /// Start the original RGB renderer for the actual device and target format.
@@ -383,7 +383,7 @@ impl NativeRgbGlyphEngine {
             return Err(error.into());
         }
         Ok(Some(PreparedNativeRgbGlyphPage {
-            resources: Arc::new(Resources {
+            resources: GpuOwner::new(Resources {
                 device: self.device.clone(),
                 page,
                 target,

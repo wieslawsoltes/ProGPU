@@ -4,10 +4,10 @@ use crate::{
     geometry::VectorVertex,
     native_scene::{
         engine_gpu::{
-            GpuMemoryOwner, NativeGpuMemoryInventory, NativeGpuUniforms, NativeGroupPipeline,
-            NativeMaskMode, NativePipelineCache, NativeRenderAttachment, NativeRenderPipeline,
-            NativeSubmissionReceipt, NativeWriteChannels, SubmissionInventory, cache_raster_limits,
-            is_advanced_group_blend,
+            GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory, NativeGpuUniforms,
+            NativeGroupPipeline, NativeMaskMode, NativePipelineCache, NativeRenderAttachment,
+            NativeRenderPipeline, NativeSubmissionReceipt, NativeWriteChannels,
+            SubmissionInventory, cache_raster_limits, is_advanced_group_blend,
         },
         engine_resources::{
             NativeImageTexture,
@@ -96,7 +96,7 @@ pub struct NativeDirectRenderer {
     memory: NativeGpuMemoryInventory,
     pipelines: Option<NativePipelineCache>,
     vectors: NativeDirectVectorCompiler,
-    vector_gpu: Option<Arc<PreparedVector>>,
+    vector_gpu: Option<GpuOwner<PreparedVector>>,
     vector_buffers: storage::DrawBuffers,
     vector_material: Option<Arc<DirectMaterial>>,
     content_frames: [Option<Arc<FrameBindings>>; 4],
@@ -122,7 +122,7 @@ pub(crate) struct PreparedDirectFrame {
     state: NativeResolvedDirectState<NativeImageTexture>,
     target: NativeRenderAttachment,
     family: u32,
-    group: Option<Arc<PreparedGroup>>,
+    group: Option<GpuOwner<PreparedGroup>>,
     bindings: Option<Arc<FrameBindings>>,
     coverage_owner: Option<Arc<dyn DirectOwner>>,
     metrics: NativeDirectRenderMetrics,
@@ -371,7 +371,7 @@ impl NativeDirectRenderer {
         }
         self.prepare_content_frame(&mut prepared).await?;
         let mut buffers = self.vector_buffers.clone();
-        let resources = Arc::new(
+        let resources = GpuOwner::new(
             PreparedVector::prepare(
                 self.pipelines.as_mut().ok_or(Error::ResourceDomain)?,
                 &self.queue,
@@ -468,7 +468,7 @@ impl NativeDirectRenderer {
         }
         let commands = encoder.finish();
         self.submitted.reserve()?;
-        let owner = Arc::new(SubmittedDirectFrame {
+        let owner = GpuOwner::new(SubmittedDirectFrame {
             target: prepared.target.clone(),
             frame: prepared.bindings.clone(),
             group: prepared.group.clone(),

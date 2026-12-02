@@ -27,6 +27,13 @@ pub struct NativeSceneFrames {
     metrics: NativeSceneFrameMetrics,
 }
 impl NativeSceneFrames {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Frame and glyph bindings expose shared Arc identities consumed by the layer and replay APIs"
+        )
+    )]
     pub(crate) async fn prepare(
         pipelines: &NativePipelineCache,
         source: Arc<NativeReplayPlan>,

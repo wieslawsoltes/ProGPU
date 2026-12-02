@@ -3,7 +3,7 @@ use super::*;
 use crate::native_scene::direct::NativeDirectClipChain;
 struct DirectClipOwner {
     _source: Arc<NativeDirectClipChain>,
-    _prepared: Arc<clip::PreparedClip>,
+    _prepared: GpuOwner<clip::PreparedClip>,
 }
 impl std::fmt::Debug for DirectClipOwner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -16,7 +16,7 @@ pub(crate) struct NativeDirectClipCapture {
     pub views: [wgpu::TextureView; 2],
     pub binding_generation: u32,
     pub metrics: NativeMaskMetrics,
-    prepared: Arc<clip::PreparedClip>,
+    prepared: GpuOwner<clip::PreparedClip>,
 }
 
 impl GpuMemoryOwner for NativeDirectClipCapture {
@@ -26,6 +26,13 @@ impl GpuMemoryOwner for NativeDirectClipCapture {
 }
 
 impl NativeMaskEngine {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The direct clip transfers its actual source and prepared raster owners into the shared image producer lease"
+        )
+    )]
     pub(crate) async fn prepare_direct_clip(
         &mut self,
         source: Arc<NativeDirectClipChain>,
@@ -59,7 +66,7 @@ impl NativeMaskEngine {
         candidate.prepared.encode(&mut work.encoder);
         candidate.prepared.metrics.submission_count = clip::submission_count(work.preceding.len())?;
         let commands = work.encoder.finish();
-        let prepared = Arc::new(candidate.prepared);
+        let prepared = GpuOwner::new(candidate.prepared);
         let texture = NativeImageTexture::from_view(
             &self.device,
             prepared.texture.texture(),

@@ -26,9 +26,12 @@ struct Entry<'a> {
     intrinsic: Affine,
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "The stroke inventory owns each Boolean outline inside its existing fallible allocation"
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "The stroke inventory owns each Boolean outline inside its existing fallible allocation"
+    )
 )]
 enum Body<'a> {
     Path(&'a MilPathGeometry),

@@ -122,6 +122,13 @@ impl NativeGlyphPaintBindings {
         Ok(())
     }
     /// Prepare immutable paint bindings and retain their actual texture sources.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The prepared glyph paint page exposes shared binding identities to the retained replay owner"
+        )
+    )]
     pub async fn prepare(
         device: &wgpu::Device,
         page: Arc<PreparedNativeGlyphPage>,

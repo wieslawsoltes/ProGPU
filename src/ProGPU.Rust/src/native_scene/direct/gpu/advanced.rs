@@ -27,17 +27,17 @@ struct Source {
 }
 #[derive(Default)]
 pub(super) struct AdvancedCache {
-    pipeline: Option<Arc<Pipeline>>,
-    source: Option<Arc<Source>>,
-    completed: Option<Arc<Key>>,
+    pipeline: Option<GpuOwner<Pipeline>>,
+    source: Option<GpuOwner<Source>>,
+    completed: Option<GpuOwner<Key>>,
     uniform: Option<[u8; 32]>,
 }
 pub(super) struct PreparedAdvanced {
-    source: Arc<Source>,
+    source: GpuOwner<Source>,
     pub hit: bool,
-    key: Arc<Key>,
+    key: GpuOwner<Key>,
     cacheable: bool,
-    pipeline: Arc<Pipeline>,
+    pipeline: GpuOwner<Pipeline>,
     uniform: [u8; 32],
     write_uniform: bool,
 }
@@ -120,7 +120,7 @@ impl AdvancedCache {
                 multiview_mask: None,
                 cache: None,
             });
-            Arc::new(Pipeline {
+            GpuOwner::new(Pipeline {
                 layout,
                 pipeline,
                 uniform: storage::uniform_buffer(d, "Native direct clear backdrop", 32),
@@ -150,7 +150,7 @@ impl AdvancedCache {
                     entry(1, &pipeline.uniform),
                 ],
             );
-            Arc::new(Source {
+            GpuOwner::new(Source {
                 image,
                 binding,
                 generation: self
@@ -187,7 +187,7 @@ impl AdvancedCache {
         Ok(PreparedAdvanced {
             source,
             hit,
-            key: Arc::new(key),
+            key: GpuOwner::new(key),
             cacheable,
             pipeline,
             uniform,

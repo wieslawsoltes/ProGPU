@@ -10,7 +10,7 @@ pub(super) struct ClipCache {
     revision: u32,
     size: [u32; 2],
     dpi: f32,
-    capture: Arc<NativeDirectClipCapture>,
+    capture: GpuOwner<NativeDirectClipCapture>,
 }
 
 struct Common {
@@ -35,17 +35,17 @@ struct ClipBindings {
 
 #[derive(Default)]
 pub(super) struct GroupMaskCache {
-    common: Option<Arc<Common>>,
-    sampled: Option<Arc<Sampled>>,
-    clip: Option<Arc<ClipBindings>>,
+    common: Option<GpuOwner<Common>>,
+    sampled: Option<GpuOwner<Sampled>>,
+    clip: Option<GpuOwner<ClipBindings>>,
     uniform: Option<[u8; UNIFORM_BYTES]>,
     generation: u32,
 }
 
 pub(super) struct PreparedGroupMask {
-    common: Arc<Common>,
-    sampled: Option<Arc<Sampled>>,
-    clip: Option<Arc<ClipBindings>>,
+    common: GpuOwner<Common>,
+    sampled: Option<GpuOwner<Sampled>>,
+    clip: Option<GpuOwner<ClipBindings>>,
     pub binding: wgpu::BindGroup,
     source: Option<MaskOwner>,
     uniform: [u8; UNIFORM_BYTES],
@@ -55,7 +55,7 @@ pub(super) struct PreparedGroupMask {
 
 enum MaskOwner {
     Sampled(NativeImageTexture),
-    Clip(Arc<NativeDirectClipCapture>),
+    Clip(GpuOwner<NativeDirectClipCapture>),
 }
 
 impl PreparedGroupMask {
@@ -95,7 +95,7 @@ impl NativeDirectRenderer {
         } else {
             let device = &self.device;
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let common = Arc::new(Common::new(pipelines)?);
+            let common = GpuOwner::new(Common::new(pipelines)?);
             if let Some(error) = scope.pop().await {
                 return Err(error.into());
             }
@@ -140,7 +140,7 @@ impl NativeDirectRenderer {
                     }
                     replaced = true;
                     generation = generation.wrapping_add(1);
-                    Arc::new(Sampled {
+                    GpuOwner::new(Sampled {
                         source: image.clone(),
                         nearest,
                         linear,
@@ -174,7 +174,7 @@ impl NativeDirectRenderer {
                     metrics.layer.clip_cache_hit = 1;
                     cached.capture.clone()
                 } else {
-                    let capture = Arc::new(
+                    let capture = GpuOwner::new(
                         self.masks
                             .prepare_direct_clip(chain.clone(), frame.size, frame.dpi_scale)
                             .await?,
@@ -215,7 +215,7 @@ impl NativeDirectRenderer {
                     }
                     replaced = true;
                     generation = generation.wrapping_add(1);
-                    Arc::new(ClipBindings {
+                    GpuOwner::new(ClipBindings {
                         views: capture.views.clone(),
                         bindings,
                         generation: capture.binding_generation,

@@ -74,6 +74,13 @@ impl DirectGlyphState {
 }
 impl NativeDirectRenderer {
     /// Render the original direct glyph input to the actual admitted target.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Completed direct glyph generations share the retained atlas lease and the submission owner"
+        )
+    )]
     pub async fn render_glyphs(
         &mut self,
         input: Arc<NativeDirectGlyphInput>,
@@ -232,6 +239,13 @@ impl NativeDirectRenderer {
         self.glyphs.buffers = buffers;
         Ok(result)
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Material and glyph buffers share the direct draw completion owner"
+        )
+    )]
     async fn prepare_glyph_content(
         &mut self,
         frame: &PreparedDirectFrame,

@@ -494,6 +494,13 @@ impl NativeShaderEffectEngine {
         }
     }
 }
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Shader sampler images retain the exact producer lease through the public GpuImage source API"
+    )
+)]
 fn image(texture: &NativeImageTexture) -> Result<GpuImage, Error> {
     Ok(GpuImage::from_texture(
         texture.device(),

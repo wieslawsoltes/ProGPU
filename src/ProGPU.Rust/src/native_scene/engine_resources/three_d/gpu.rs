@@ -1,7 +1,7 @@
 //! Exact native storage realization, demanded pipelines and immutable replay.
 //! Parent execution owns painter order, binary scissor and depth clear/load.
 use super::*;
-use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+use crate::native_scene::engine_gpu::{GpuMemoryOwner, GpuOwner, NativeGpuMemoryInventory};
 use std::collections::BTreeMap;
 mod pipeline;
 use pipeline::{Resources, Variant};
@@ -21,7 +21,7 @@ struct Key {
 #[derive(Clone)]
 struct Cached {
     key: Key,
-    buffers: Arc<Buffers>,
+    buffers: GpuOwner<Buffers>,
     external: NativeExternalImages,
 }
 /// Device-owned native resources. Warm preparation retains complete immutable
@@ -30,7 +30,7 @@ pub struct NativeThreeDPageEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
-    resources: Option<Arc<Resources>>,
+    resources: Option<GpuOwner<Resources>>,
     pipelines: BTreeMap<Variant, wgpu::RenderPipeline>,
     cache: Option<Cached>,
 }
@@ -40,9 +40,9 @@ pub struct PreparedNativeThreeDPage {
     device: wgpu::Device,
     format: wgpu::TextureFormat,
     page: Arc<NativeThreeDPage>,
-    resources: Option<Arc<Resources>>,
-    buffers: Option<Arc<Buffers>>,
-    pipelines: Arc<BTreeMap<Variant, wgpu::RenderPipeline>>,
+    resources: Option<GpuOwner<Resources>>,
+    buffers: Option<GpuOwner<Buffers>>,
+    pipelines: GpuOwner<BTreeMap<Variant, wgpu::RenderPipeline>>,
     external: NativeExternalImages,
     metrics: NativeThreeDMetrics,
 }
@@ -185,7 +185,7 @@ impl NativeThreeDPageEngine {
                 page,
                 resources: None,
                 buffers: None,
-                pipelines: Arc::new(BTreeMap::new()),
+                pipelines: GpuOwner::new(BTreeMap::new()),
                 external: external.clone(),
                 metrics,
             });
@@ -209,7 +209,7 @@ impl NativeThreeDPageEngine {
                 page,
                 resources: self.resources.clone(),
                 buffers: Some(cache.buffers.clone()),
-                pipelines: Arc::new(self.pipelines.clone()),
+                pipelines: GpuOwner::new(self.pipelines.clone()),
                 external: external.clone(),
                 metrics,
             });
@@ -224,7 +224,7 @@ impl NativeThreeDPageEngine {
         let resources = self
             .resources
             .clone()
-            .unwrap_or_else(|| Arc::new(Resources::new(&self.device)));
+            .unwrap_or_else(|| GpuOwner::new(Resources::new(&self.device)));
         let mut pipelines = self.pipelines.clone();
         for (variant, required) in pipeline::VARIANTS
             .into_iter()
@@ -292,7 +292,7 @@ impl NativeThreeDPageEngine {
             metrics.texture_bytes = 4;
             metrics.texture_allocations = 1;
         }
-        let buffers = Arc::new(Buffers {
+        let buffers = GpuOwner::new(Buffers {
             buffers: gpu_buffers,
             binding,
             materials: bindings,
@@ -310,7 +310,7 @@ impl NativeThreeDPageEngine {
             page,
             resources: Some(resources),
             buffers: Some(buffers),
-            pipelines: Arc::new(pipelines),
+            pipelines: GpuOwner::new(pipelines),
             external: external.clone(),
             metrics,
         })

@@ -129,6 +129,13 @@ impl NativeSceneRenderer {
             NativeGlyphOutlineRegistry::new(),
         )
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Picture executors share the retained parent factory and pipeline ownership used by native owner adoption"
+        )
+    )]
     fn new_with_outline_registry(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
