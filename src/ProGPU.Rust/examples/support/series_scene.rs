@@ -28,11 +28,19 @@ pub fn series_scene(renderer: &mut Renderer) -> Result<Scene, Error> {
     broken[28] = f32::NAN;
     let broken: Arc<[f32]> = broken.into();
     let mut scene = Scene::default();
-    scene.draw_custom_grid(Arc::new(ArchiveCommand {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "custom grid recording and replay accept the same public archive command owner"
+        )
+    )]
+    let grid = Arc::new(ArchiveCommand {
         kind: ArchiveCommandKind::DrawExtension,
         extension_id: 7,
         ..Default::default()
-    }))?;
+    });
+    scene.draw_custom_grid(grid)?;
     for panel in 0..12 {
         let x = 12.0 + (panel % 4) as f32 * 234.0;
         let y = 12.0 + (panel / 4) as f32 * 194.0;

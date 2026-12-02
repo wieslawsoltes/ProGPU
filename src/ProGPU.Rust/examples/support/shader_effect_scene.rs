@@ -184,6 +184,13 @@ pub async fn shader_effect_scene(
                 _ => unreachable!(),
             };
             let input = pattern(renderer, capture_size, index).await?;
+            #[cfg_attr(
+                target_arch = "wasm32",
+                expect(
+                    clippy::arc_with_non_send_sync,
+                    reason = "the public retained effect shares its materialized vector mask with preparation"
+                )
+            )]
             let vector_mask = if index == 6 || index == 11 {
                 let path = Path::new(
                     vec![

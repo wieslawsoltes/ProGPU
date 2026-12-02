@@ -214,6 +214,13 @@ pub async fn managed_shader_scene(
             quad.uv = [0.10, 0.16, 0.94, 0.89];
             quad.output_edges = Some([-3.25, 2.5, 178.5, 101.25]);
         }
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "the retained draw and prepared shader share the selected mask generation"
+            )
+        )]
         let mask = if index == 10 {
             let path = Path::new(
                 vec![

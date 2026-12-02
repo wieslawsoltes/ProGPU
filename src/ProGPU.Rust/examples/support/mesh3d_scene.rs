@@ -42,6 +42,13 @@ pub fn viewport_camera(index: usize) -> Camera {
 
 pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Result<Scene, Error> {
     let geometry = cube()?;
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "both textured viewports retain the same texture source through the public Mesh3D owner"
+        )
+    )]
     let texture = Arc::new(checker(device, queue)?);
     let lights: Arc<[Light3D]> = Arc::from([
         Light3D {
@@ -152,13 +159,29 @@ pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Res
                 };
             }
         }
-        let front = MeshMaterial3D::Diffuse(Arc::new(material));
-        let back = MeshMaterial3D::Diffuse(Arc::new(DiffuseMaterial3D {
-            color: [0.9, 0.25, 0.15, 1.0],
-            ..Default::default()
-        }));
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "both diffuse owners are retained by the public model and its compiled viewport"
+            )
+        )]
+        let [front, back] = [
+            MeshMaterial3D::Diffuse(Arc::new(material)),
+            MeshMaterial3D::Diffuse(Arc::new(DiffuseMaterial3D {
+                color: [0.9, 0.25, 0.15, 1.0],
+                ..Default::default()
+            })),
+        ];
         // The producer walks the real hierarchy, retaining both front and back
         // material owners and applying the parent's model transform once.
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "source compilation consumes the public Arc hierarchy and retains exact model owners"
+            )
+        )]
         let source = Arc::new(MeshVisual3D::Model {
             content: Some(MeshModel3D {
                 transform: rotation,
@@ -204,12 +227,16 @@ pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Res
         .compile_source(&[source], None)?;
         let camera = viewport_camera(index);
         let matrices = camera.matrices(viewport.viewport_size)?;
-        let mut draw = Mesh3DViewportDraw::from_display(
-            Arc::new(viewport),
-            matrices.projection,
-            matrices.view,
-            dpi,
-        )?;
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "the receiving draw and renderer prepare the same retained viewport generation"
+            )
+        )]
+        let viewport = Arc::new(viewport);
+        let mut draw =
+            Mesh3DViewportDraw::from_display(viewport, matrices.projection, matrices.view, dpi)?;
         let [view_x, view_y, _, _] = viewport_bounds(index);
         draw.transform = Matrix4::from_affine(Affine([1.0, 0.0, 0.0, 1.0, view_x, view_y]));
         if index == 5 {

@@ -130,6 +130,13 @@ async fn mixed_source(
             ..Default::default()
         })?;
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "both static DXF compiler paths retain the same public archive source owner"
+        )
+    )]
     let source = Arc::new(source.finish());
     let options = StaticDxfCompileOptions {
         dpi_scale: dpi,

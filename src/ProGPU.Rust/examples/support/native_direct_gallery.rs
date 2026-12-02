@@ -325,7 +325,14 @@ fn source(
         }
         1 => {
             state.group_revision = 2;
-            state.group_mask = Some(Arc::new(NativeDirectMask {
+            #[cfg_attr(
+                target_arch = "wasm32",
+                expect(
+                    clippy::arc_with_non_send_sync,
+                    reason = "the direct group uses its public retained mask resource across frames"
+                )
+            )]
+            let mask = Arc::new(NativeDirectMask {
                 prefix: NativeDirectMaskPrefix::Legacy,
                 kind: GROUP_MASK_ROUNDED_RECTANGLE,
                 flags: 0,
@@ -345,7 +352,8 @@ fn source(
                 opacity: 0.9,
                 reserved3: 0,
                 clip_chain: None,
-            }));
+            });
+            state.group_mask = Some(mask);
             let values = (0..9)
                 .map(|i| wire::AnalyticPrimitive {
                     kind: (i % 3) as u32,
@@ -452,7 +460,14 @@ fn source(
                     ]);
                 }
             }
-            Source::Image(Arc::new(NativeDirectImageSource {
+            #[cfg_attr(
+                target_arch = "wasm32",
+                expect(
+                    clippy::arc_with_non_send_sync,
+                    reason = "the direct image panel reuses the same public source generation across frames"
+                )
+            )]
+            let image = Arc::new(NativeDirectImageSource {
                 prefix: NativeDirectImagePrefix::FullSampler,
                 pixels: Some(pixels.into()),
                 image_size: [64, 64],
@@ -473,7 +488,8 @@ fn source(
                 cubic_c: 0.5,
                 max_anisotropy: 1,
                 reserved3: 0,
-            }))
+            });
+            Source::Image(image)
         }
     };
     Ok((source, state))

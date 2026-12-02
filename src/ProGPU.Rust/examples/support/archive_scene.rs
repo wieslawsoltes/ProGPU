@@ -141,7 +141,15 @@ pub fn archive_scene(font: Option<ManagedFont>, dpi: f32) -> Result<Scene> {
                     ..Default::default()
                 })?;
                 command.kind = Kind::DrawPicture;
-                command.picture = Some(Arc::new(nested));
+                #[cfg_attr(
+                    target_arch = "wasm32",
+                    expect(
+                        clippy::arc_with_non_send_sync,
+                        reason = "the archive command retains the original nested picture generation in its Arc field"
+                    )
+                )]
+                let nested = Arc::new(nested);
+                command.picture = Some(nested);
             }
             _ => {
                 command.kind = Kind::DrawVertexMesh;
