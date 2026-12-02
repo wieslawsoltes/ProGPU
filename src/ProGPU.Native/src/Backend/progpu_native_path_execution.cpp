@@ -913,10 +913,12 @@ progpu_native_status render_paths(
             "ProGPU native path segments",
             frame->segment_count * sizeof(progpu_native_path_segment),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        coverage_buffer = create_buffer(
+        const std::uint64_t coverage_alloc_bytes =
+            (coverage_staging_bytes + 3U) & ~std::uint64_t{3U};
+        coverage_buffer = staging_buffer(
             "ProGPU native path coverage staging",
-            coverage_staging_bytes,
-            WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+            coverage_alloc_bytes,
+            WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
         coverage_combine_uniform_buffer = create_buffer(
             "ProGPU native path coverage combine uniforms",
             std::max<std::size_t>(
@@ -1314,6 +1316,11 @@ progpu_native_status render_paths(
             wgpuComputePassEncoderRelease(compute_pass);
             return true;
         };
+        if (coverage_staging_bytes != 0U && coverage_buffer != nullptr) {
+            const std::uint64_t clear_bytes =
+                (coverage_staging_bytes + 3U) & ~std::uint64_t{3U};
+            wgpuCommandEncoderClearBuffer(encoder, coverage_buffer, 0U, clear_bytes);
+        }
         if (!encode_raster_pass(
                 "ProGPU native path coverage pass",
                 raster_bind_group,

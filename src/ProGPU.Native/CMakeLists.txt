@@ -764,6 +764,26 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native inline-clipped text shader"
     VERBATIM)
+set(generated_native_text_upright_shader
+    "${generated_directory}/TextUprightWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_text_upright_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "-DSECOND_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DTHIRD_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/TextUpright.wgsl"
+        "-DOUTPUT=${generated_native_text_upright_shader}"
+        "-DSYMBOL=native_text_upright_wgsl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/TextUpright.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the compact 32-byte upright text shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -801,7 +821,8 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_hit_test_readback_shader}"
         "${generated_native_solid_box_shader}"
         "${generated_native_stroke_shader}"
-        "${generated_native_text_clip_shader}")
+        "${generated_native_text_clip_shader}"
+        "${generated_native_text_upright_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp

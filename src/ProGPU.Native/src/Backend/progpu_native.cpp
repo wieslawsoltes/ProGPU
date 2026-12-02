@@ -20,6 +20,7 @@
 #include "progpu_native_engine.hpp"
 #include "progpu_native_engine_memory.hpp"
 #include "progpu_native_pipeline.hpp"
+#include "progpu_native_fast_pipelines.hpp"
 #include "progpu_native_child_engine.hpp"
 
 #include <algorithm>
@@ -45,7 +46,8 @@ constexpr bool valid_engine_flags(std::uint64_t flags) noexcept {
         PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
         PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
         PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
-        PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS;
+        PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
+        PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM;
     return (flags & ~supported_flags) == 0U &&
         std::popcount(flags & glyph_flags) <= 1 &&
         std::popcount(flags & (PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
@@ -122,6 +124,11 @@ progpu_native_status create_engine(
             result->last_error =
                 "The shared vector shader or native WebGPU pipeline could not be created.";
             return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
+        }
+        // Prewarm the lean native instanced pipelines (solid box + stroke) at engine startup so
+        // the first frame never pays WGSL/Metal pipeline compilation latency (#1586).
+        if (shared_vector_pipeline == nullptr) {
+            (void)progpu::native::execution::ensure_native_fast_pipelines(*result);
         }
         *engine = result.release();
         return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -435,7 +442,8 @@ progpu_native_status progpu_native_browser_engine_create(
             PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
             PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
             PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
-            PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS)) != 0U ||
+            PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
+            PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM)) != 0U ||
         !valid_engine_flags(options->flags) ||
         options->device == 0U ||
         options->queue == 0U ||
@@ -702,6 +710,25 @@ progpu_native_status progpu_native_engine_render_image(
         ? progpu::native::execution::render_image(
             engine, frame, metrics)
         : status;
+}
+
+progpu_native_status progpu_native_engine_set_present_copy(
+    progpu_native_engine* engine,
+    uintptr_t source_texture,
+    uintptr_t destination_texture) {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Present copy scheduling is owner-thread affine.");
+    }
+    engine->pending_present_copy_source =
+        reinterpret_cast<WGPUTexture>(source_texture);
+    engine->pending_present_copy_destination =
+        reinterpret_cast<WGPUTexture>(destination_texture);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 progpu_native_status progpu_native_engine_render_scene(

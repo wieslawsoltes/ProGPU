@@ -458,21 +458,25 @@ progpu_native_status encode_semantic_glyph_draw(
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group,
     WGPUBuffer batched_instance_buffer = nullptr) {
-    const std::uint64_t instance_bytes = engine.compiled->glyph_instances.size() *
-        sizeof(gpu_glyph_instance);
+    const std::size_t source_count = draw.uses_upright_fast
+        ? engine.compiled->batched_upright_glyph_instances.size()
+        : engine.compiled->glyph_instances.size();
+    const std::uint64_t instance_bytes = draw.uses_upright_fast
+        ? engine.compiled->batched_upright_glyph_capacity
+        : engine.compiled->glyph_instances.size() * sizeof(gpu_glyph_instance);
     const bool painted = draw.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX;
     WGPUBindGroup uniform_group = painted
         ? semantic::glyph_paint_uniform_binding(engine, target_layer)
         : select_semantic_text_uniform_bind_group(engine, target_layer);
     if (!engine.compiled->glyph_cache.cache_valid ||
         !engine.compiled->glyph_cache_valid || !engine.compiled->glyph_gpu_cache_valid ||
-        engine.compiled->text_vertex_buffer == nullptr ||
+        (!draw.uses_upright_fast && engine.compiled->text_vertex_buffer == nullptr) ||
+        (draw.uses_upright_fast && batched_instance_buffer == nullptr) ||
         engine.text_atlas_bind_group == nullptr ||
         encoder == nullptr || uniform_group == nullptr ||
         draw.instance_count == 0U ||
-        draw.first_instance > engine.compiled->glyph_instances.size() ||
-        draw.instance_count >
-            engine.compiled->glyph_instances.size() - draw.first_instance) {
+        draw.first_instance > source_count ||
+        draw.instance_count > source_count - draw.first_instance) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic glyph packed page is incomplete.");
@@ -520,6 +524,20 @@ progpu_native_status encode_semantic_glyph_draw(
             return engine.fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The native inline-clipped glyph binding is incomplete.");
+        }
+        if (draw.uses_upright_fast &&
+            engine.native_text_upright_pipeline != nullptr &&
+            batched_instance_buffer != nullptr) {
+            Commands::set_pipeline(encoder, engine.native_text_upright_pipeline);
+            Commands::set_bind_group(encoder, 0U, clip_uniform_group);
+            Commands::set_bind_group(encoder, 1U, engine.text_atlas_bind_group);
+            Commands::set_vertex_buffer(
+                encoder,
+                batched_instance_buffer,
+                instance_bytes);
+            Commands::draw(
+                encoder, 6U, draw.instance_count, 0U, draw.first_instance);
+            return PROGPU_NATIVE_STATUS_SUCCESS;
         }
         Commands::set_pipeline(encoder, engine.native_text_clip_pipeline);
         Commands::set_bind_group(encoder, 0U, clip_uniform_group);

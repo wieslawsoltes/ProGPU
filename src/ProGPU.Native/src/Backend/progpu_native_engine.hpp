@@ -221,6 +221,9 @@ struct semantic_compiled_scene {
     std::vector<gpu_glyph_instance> batched_glyph_instances;
     WGPUBuffer batched_glyph_buffer = nullptr;
     std::uint64_t batched_glyph_capacity = 0U;
+    std::vector<progpu::native::gpu_upright_glyph_instance> batched_upright_glyph_instances;
+    WGPUBuffer batched_upright_glyph_buffer = nullptr;
+    std::uint64_t batched_upright_glyph_capacity = 0U;
     // Inline storage-buffer analytic clips + compact instanced solid-box and stroke pages.
     std::vector<progpu::native::gpu_mask_sampling_uniforms> inline_analytic_clips;
     WGPUBuffer inline_analytic_clip_buffer = nullptr;
@@ -234,6 +237,7 @@ struct semantic_compiled_scene {
     std::vector<progpu::native::gpu_solid_box_instance> batched_solid_box_instances;
     WGPUBuffer batched_solid_box_buffer = nullptr;
     std::uint64_t batched_solid_box_capacity = 0U;
+    progpu::native::range_upload_mirror batched_solid_box_mirror;
     std::vector<progpu::native::gpu_stroke_instance> stroke_instances;
     WGPUBuffer stroke_buffer = nullptr;
     std::uint64_t stroke_buffer_size = 0U;
@@ -293,6 +297,9 @@ struct semantic_compiled_scene {
     bool own_brushes_pending = false;
     bool own_styles_pending = false;
     bool own_analytic_pending = false;
+    bool own_analytic_indices_pending = false;
+    bool own_solid_box_pending = false;
+    bool own_stroke_pending = false;
     bool own_glyphs_pending = false;
     bool own_paths_pending = false;
 };
@@ -646,18 +653,23 @@ struct progpu_native_engine {
     WGPUShaderModule native_solid_box_shader = nullptr;
     WGPUShaderModule native_stroke_shader = nullptr;
     WGPUShaderModule native_text_clip_shader = nullptr;
+    WGPUShaderModule native_text_upright_shader = nullptr;
     WGPUBindGroupLayout native_fast_uniform_layout = nullptr;
     WGPUBindGroupLayout native_text_clip_uniform_layout = nullptr;
     WGPURenderPipeline native_solid_box_pipeline = nullptr;
     WGPURenderPipeline native_solid_box_opaque_pipeline = nullptr;
     WGPURenderPipeline native_stroke_pipeline = nullptr;
     WGPURenderPipeline native_text_clip_pipeline = nullptr;
+    WGPURenderPipeline native_text_upright_pipeline = nullptr;
     WGPUBindGroupLayout uniform_layout = nullptr;
     WGPUBindGroupLayout analytic_uniform_layout = nullptr;
     WGPUBindGroupLayout analytic_atlas_layout = nullptr;
     WGPUBuffer uniform_buffer = nullptr;
     WGPUBindGroup uniform_bind_group = nullptr;
     WGPUBuffer analytic_uniform_buffer = nullptr;
+    // Optional one-shot present blit appended onto the next render_scene command encoder.
+    WGPUTexture pending_present_copy_source = nullptr;
+    WGPUTexture pending_present_copy_destination = nullptr;
     gpu_uniforms cached_uniforms{};
     gpu_uniforms cached_analytic_uniforms{};
     bool uniform_cache_valid = false;
@@ -2106,6 +2118,7 @@ struct progpu_native_engine {
         scene.solid_box_buffer_size = 0U;
         release_buffer(scene.batched_solid_box_buffer);
         scene.batched_solid_box_capacity = 0U;
+        scene.batched_solid_box_mirror.invalidate();
         release_buffer(scene.stroke_buffer);
         scene.stroke_buffer_size = 0U;
         release_buffer(scene.batched_stroke_buffer);
@@ -2124,6 +2137,8 @@ struct progpu_native_engine {
         scene.batched_path_index_capacity = 0U;
         release_buffer(scene.batched_glyph_buffer);
         scene.batched_glyph_capacity = 0U;
+        release_buffer(scene.batched_upright_glyph_buffer);
+        scene.batched_upright_glyph_capacity = 0U;
         release_buffer(scene.transform_uniform_buffer);
         scene.transform_slot_valid = false;
         path_atlas_cache.release(scene.path_atlas_epoch, scene.path_atlas_area);
@@ -3171,6 +3186,9 @@ struct progpu_native_engine {
         if (native_text_clip_pipeline != nullptr) {
             wgpuRenderPipelineRelease(native_text_clip_pipeline);
         }
+        if (native_text_upright_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_text_upright_pipeline);
+        }
         if (native_fast_uniform_layout != nullptr) {
             wgpuBindGroupLayoutRelease(native_fast_uniform_layout);
         }
@@ -3185,6 +3203,9 @@ struct progpu_native_engine {
         }
         if (native_text_clip_shader != nullptr) {
             wgpuShaderModuleRelease(native_text_clip_shader);
+        }
+        if (native_text_upright_shader != nullptr) {
+            wgpuShaderModuleRelease(native_text_upright_shader);
         }
         if (semantic_mask_chain_layout != nullptr) {
             wgpuBindGroupLayoutRelease(semantic_mask_chain_layout);

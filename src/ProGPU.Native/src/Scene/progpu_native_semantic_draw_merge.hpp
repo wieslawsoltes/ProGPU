@@ -77,10 +77,14 @@ struct semantic_glyph_draw {
     std::uint32_t paint_index = PROGPU_NATIVE_SCENE_NO_INDEX;
     bool uses_inline_clip = false;
     bool has_inline_scissor = false;
+    bool uses_upright_fast = false;
+    bool has_bounds = false;
     std::uint32_t scissor_x = 0U;
     std::uint32_t scissor_y = 0U;
     std::uint32_t scissor_width = 0U;
     std::uint32_t scissor_height = 0U;
+    float bounds_min[2]{0.0F, 0.0F};
+    float bounds_max[2]{0.0F, 0.0F};
 
     bool operator==(const semantic_glyph_draw&) const = default;
 };
@@ -90,6 +94,7 @@ inline bool try_merge_semantic_glyph_draw(
     const semantic_glyph_draw& next) noexcept {
     if (retained.paint_index != next.paint_index ||
         retained.uses_inline_clip != next.uses_inline_clip ||
+        retained.uses_upright_fast != next.uses_upright_fast ||
         retained.instance_count == 0U || next.instance_count == 0U ||
         retained.instance_count >
             std::numeric_limits<std::uint32_t>::max() - next.instance_count ||

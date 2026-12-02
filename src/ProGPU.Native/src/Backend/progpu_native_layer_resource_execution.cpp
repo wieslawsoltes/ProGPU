@@ -506,6 +506,12 @@ bool ensure_semantic_texture_slot(
     if (slot.image_uniform_bind_group != nullptr) {
         wgpuBindGroupRelease(slot.image_uniform_bind_group);
     }
+    if (slot.native_fast_uniform_bind_group != nullptr) {
+        wgpuBindGroupRelease(slot.native_fast_uniform_bind_group);
+    }
+    if (slot.native_text_clip_uniform_bind_group != nullptr) {
+        wgpuBindGroupRelease(slot.native_text_clip_uniform_bind_group);
+    }
     if (slot.bind_group != nullptr) {
         wgpuBindGroupRelease(slot.bind_group);
     }
@@ -531,8 +537,12 @@ bool ensure_semantic_texture_slot(
     slot.analytic_uniform_bind_group = nullptr;
     slot.text_uniform_bind_group = nullptr;
     slot.image_uniform_bind_group = nullptr;
+    slot.native_fast_uniform_bind_group = nullptr;
+    slot.native_text_clip_uniform_bind_group = nullptr;
     slot.bound_analytic_brush_buffer = nullptr;
     slot.bound_text_style_buffer = nullptr;
+    slot.bound_inline_clip_buffer = nullptr;
+    slot.bound_native_text_style_buffer = nullptr;
     slot.uniform_cache_valid = false;
     slot.width = width;
     slot.height = height;

@@ -86,7 +86,7 @@ fn a_page_compiled_again_writes_what_changed_and_reads_back_like_a_new_engine() 
     unsafe {
         let first = scene(71, 1, 400, None);
         let (_, full) = draw(&gpu, &first, 71, 1);
-        assert!(full >= 400 * 4 * 56, "the first frame writes every vertex: {full}");
+        assert!(full >= 400 * 64, "the first frame writes every solid-box instance: {full}");
 
         // One colour: a few blocks of the page (the rectangle, and those whose brush moved).
         let changed = scene(71, 2, 400, Some(37));

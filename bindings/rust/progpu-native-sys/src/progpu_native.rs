@@ -1560,6 +1560,7 @@ pub const PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING: progpu_native_eng
 pub const PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING: progpu_native_engine_flag = 16;
 pub const PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES: progpu_native_engine_flag = 32;
 pub const PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS: progpu_native_engine_flag = 64;
+pub const PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM: progpu_native_engine_flag = 128;
 pub type progpu_native_engine_flag = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -6747,6 +6748,11 @@ unsafe extern "C" {
         engine: *mut progpu_native_engine,
         frame: *const progpu_native_scene_frame,
         metrics: *mut progpu_native_scene_frame_metrics,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_set_present_copy(
+        engine: *mut progpu_native_engine,
+        source_texture: usize,
+        destination_texture: usize,
     ) -> progpu_native_status;
     pub fn progpu_native_engine_submit_scene_stream(
         engine: *mut progpu_native_engine,

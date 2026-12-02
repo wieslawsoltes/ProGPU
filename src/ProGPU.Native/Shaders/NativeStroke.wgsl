@@ -1,6 +1,6 @@
-// Algorithm: Compact 48-byte GPU-expanded instanced stroke segment shader with analytic SDF anti-aliasing, round/flat/square caps, and inline storage-buffer analytic clipping.
+// Algorithm: Compact 32-byte GPU-expanded instanced stroke segment shader with analytic SDF anti-aliasing, round/flat/square caps, and inline storage-buffer analytic clipping.
 // Time complexity: O(1) per vertex and fragment (zero CPU join/cap triangulation).
-// Space complexity: 48 bytes per segment instance, zero index buffer.
+// Space complexity: 32 bytes per segment instance, zero index buffer.
 struct Uniforms {
     projection: mat4x4<f32>,
     mvp: mat4x4<f32>,
@@ -18,7 +18,7 @@ struct Uniforms {
 struct StrokeInstance {
     @builtin(vertex_index) vertexIndex: u32,
     @location(0) endpoints: vec4<f32>,
-    @location(1) color: vec4<f32>,
+    @location(1) colorRgba8: u32,
     @location(2) halfWidth: f32,
     @location(3) capsFlags: u32,
     @location(4) clipPacked: u32,
@@ -70,7 +70,7 @@ fn vs_main(input: StrokeInstance) -> StrokeVertexOutput {
 
     var out: StrokeVertexOutput;
     out.position = uniforms.projection * vec4<f32>(worldPos, 0.0, 1.0);
-    out.color = input.color;
+    out.color = unpack4x8unorm(input.colorRgba8);
     out.localPos = vec2<f32>(u, v);
     out.segParams = vec2<f32>(segLen, halfWidth);
     out.capsFlags = input.capsFlags;

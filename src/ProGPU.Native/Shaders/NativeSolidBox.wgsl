@@ -48,6 +48,25 @@ fn box_distance_gradient(coordinate: vec2<f32>, halfSize: vec2<f32>, cornerRadiu
     return vec3<f32>(distance, gradient);
 }
 
+fn ellipse_distance_gradient(coordinate: vec2<f32>, halfSize: vec2<f32>) -> vec3<f32> {
+    let rx = halfSize.x;
+    let ry = halfSize.y;
+    if (rx <= 0.0001 || ry <= 0.0001) {
+        return vec3<f32>(-1.0, 1.0, 0.0);
+    }
+    if (abs(rx - ry) <= 0.0001) {
+        let len = length(coordinate);
+        let grad = select(vec2<f32>(1.0, 0.0), coordinate / len, len > 0.000001);
+        return vec3<f32>(len - rx, grad);
+    }
+    let invRx2 = 1.0 / (rx * rx);
+    let invRy2 = 1.0 / (ry * ry);
+    let value = coordinate.x * coordinate.x * invRx2 + coordinate.y * coordinate.y * invRy2;
+    let gradRaw = vec2<f32>(2.0 * coordinate.x * invRx2, 2.0 * coordinate.y * invRy2);
+    let gradLen = max(length(gradRaw), 0.0001);
+    return vec3<f32>((value - 1.0) / gradLen, gradRaw / gradLen);
+}
+
 @vertex
 fn vs_main(input: BoxInstance) -> BoxVertexOutput {
     var sign = vec2<f32>(-1.0, -1.0);
@@ -86,10 +105,11 @@ fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
     let cornerRadius = input.params.x;
     let strokeThickness = input.params.y;
     let aliasedEdge = (input.clipFlags & 0x10000000u) != 0u;
+    let isEllipse = (input.clipFlags & 0x40000000u) != 0u;
     let clipPacked = input.clipFlags & 0x0FFFFFFFu;
 
     var shapeAlpha: f32;
-    if (cornerRadius <= 0.0 && strokeThickness <= 0.0) {
+    if (!isEllipse && cornerRadius <= 0.0 && strokeThickness <= 0.0) {
         let edgeDistance = abs(input.localCoord) - input.halfSize;
         let edgeWidth = max(abs(localDx) + abs(localDy), vec2<f32>(0.0001));
         let aaCov = vec2<f32>(1.0) - smoothstep(-0.5 * edgeWidth, 0.5 * edgeWidth, edgeDistance);
@@ -97,7 +117,10 @@ fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
         let cov = select(aaCov, aliasedCov, aliasedEdge);
         shapeAlpha = cov.x * cov.y;
     } else {
-        let dg = box_distance_gradient(input.localCoord, input.halfSize, cornerRadius);
+        let dg = select(
+            box_distance_gradient(input.localCoord, input.halfSize, cornerRadius),
+            ellipse_distance_gradient(input.localCoord, input.halfSize),
+            isEllipse);
         let d = dg.x;
         let grad = dg.yz;
         let thinInset = select(0.0, 0.0625, !aliasedEdge && strokeThickness <= 1.0001);

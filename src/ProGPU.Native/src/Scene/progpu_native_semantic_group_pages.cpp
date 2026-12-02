@@ -18,7 +18,7 @@ struct group_node final {
     scissor rect{};
     std::int32_t parent = -1;
     std::int32_t root = -1;
-    std::uint32_t depth = 0U;
+    std::uint32_t page = 0U;
     bool pure = false;
 };
 
@@ -89,10 +89,44 @@ bool plain_command(std::uint32_t kind) noexcept {
     case PROGPU_NATIVE_SCENE_COMMAND_DRAW_IMAGE:
     case PROGPU_NATIVE_SCENE_COMMAND_DRAW_GEOMETRY:
     case PROGPU_NATIVE_SCENE_COMMAND_DRAW_STROKE_BATCH:
+    case PROGPU_NATIVE_SCENE_COMMAND_DRAW_POINT_BATCH:
+    case PROGPU_NATIVE_SCENE_COMMAND_DRAW_VERTEX_MESH:
         return true;
     default:
         return false;
     }
+}
+
+// Analytic state masks (rounded rectangles and analytic chains) depend only on
+// pixel coordinates inside the target and read nothing from surrounding pixels,
+// so groups containing them can safely render on group pages.
+bool is_pure_state_mask(
+    const std::byte* bytes,
+    const progpu_native_scene_header& header,
+    const progpu_native_scene_state& state) noexcept {
+    if ((state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) == 0U) {
+        return true;
+    }
+    if (state.mask_resource_index >= header.resource_count) {
+        return false;
+    }
+    progpu_native_scene_resource resource{};
+    std::memcpy(
+        &resource,
+        bytes + header.resource_offset +
+            static_cast<std::size_t>(state.mask_resource_index) * header.resource_stride,
+        sizeof(resource));
+    if (resource.kind != PROGPU_NATIVE_SCENE_RESOURCE_LAYER_MASK ||
+        resource.payload_size < sizeof(std::uint32_t) * 2U) {
+        return false;
+    }
+    std::uint32_t mask_kind = 0U;
+    std::memcpy(
+        &mask_kind,
+        bytes + resource.payload_offset + sizeof(std::uint32_t),
+        sizeof(mask_kind));
+    return mask_kind == PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE ||
+        mask_kind == PROGPU_NATIVE_SCENE_LAYER_MASK_ANALYTIC_CHAIN;
 }
 
 } // namespace
@@ -138,7 +172,7 @@ void build_group_page_plan(
                 node.rect = extent;
                 node.parent = open_depth == 0U ? -1 : open[open_depth - 1U];
                 node.pure = plain_layer(layer) && extent.drawable && extent.width != 0U && extent.height != 0U &&
-                    (state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) == 0U;
+                    is_pure_state_mask(bytes, header, state);
                 open[open_depth++] = static_cast<std::int32_t>(nodes.size());
                 nodes.push_back(node);
             }
@@ -155,7 +189,7 @@ void build_group_page_plan(
             continue;
         }
         if (open_depth != 0U &&
-            (!plain_command(command.kind) || (state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) != 0U)) {
+            (!plain_command(command.kind) || !is_pure_state_mask(bytes, header, state))) {
             nodes[static_cast<std::size_t>(open[open_depth - 1U])].pure = false;
         }
     }
@@ -163,8 +197,20 @@ void build_group_page_plan(
         return;
     }
 
-    // A parent comes before its children. A group that does not fit its page takes the whole
-    // tree of plain groups it belongs to off the pages.
+    // A parent comes before its children. Pages are rendered deepest-first, so a
+    // child always lives on a strictly higher page than its parent. Overlapping
+    // siblings can spill onto the next free page (up to a bounded page cap) so
+    // rotated/tilting cards share a handful of pre-passes instead of breaking
+    // the root pass per layer.
+    constexpr std::uint32_t max_planned_pages = 4U;
+    std::uint32_t max_pages = 0U;
+    while (max_pages < group_page_count && max_pages < max_planned_pages &&
+           group_pages_fit(max_pages + 1U, frame_width, frame_height)) {
+        ++max_pages;
+    }
+    if (max_pages == 0U) {
+        return;
+    }
     std::array<page_rectangles, group_page_count> page_rects;
     std::vector<bool> failed(nodes.size(), false);
     for (std::size_t index = 0U; index < nodes.size(); ++index) {
@@ -174,8 +220,21 @@ void build_group_page_plan(
         }
         const bool nested = node.parent >= 0 && nodes[static_cast<std::size_t>(node.parent)].pure;
         node.root = nested ? nodes[static_cast<std::size_t>(node.parent)].root : static_cast<std::int32_t>(index);
-        node.depth = nested ? nodes[static_cast<std::size_t>(node.parent)].depth + 1U : 0U;
-        if (node.depth >= group_page_count || !page_rects[node.depth].try_add(node.rect)) {
+        if (failed[static_cast<std::size_t>(node.root)]) {
+            continue;
+        }
+        const std::uint32_t min_page = nested
+            ? nodes[static_cast<std::size_t>(node.parent)].page + 1U
+            : 0U;
+        bool placed = false;
+        for (std::uint32_t p = min_page; p < max_pages; ++p) {
+            if (page_rects[p].try_add(node.rect)) {
+                node.page = p;
+                placed = true;
+                break;
+            }
+        }
+        if (!placed) {
             failed[static_cast<std::size_t>(node.root)] = true;
         }
     }
@@ -184,8 +243,8 @@ void build_group_page_plan(
     for (std::size_t index = 0U; index < nodes.size(); ++index) {
         const auto& node = nodes[index];
         if (node.pure && !failed[static_cast<std::size_t>(node.root)]) {
-            plan.pages[index] = static_cast<std::uint8_t>(node.depth + 1U);
-            page_count = std::max(page_count, node.depth + 1U);
+            plan.pages[index] = static_cast<std::uint8_t>(node.page + 1U);
+            page_count = std::max(page_count, node.page + 1U);
         }
     }
     if (page_count == 0U || !group_pages_fit(page_count, frame_width, frame_height)) {

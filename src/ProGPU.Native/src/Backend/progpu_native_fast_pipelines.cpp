@@ -4,6 +4,7 @@
 #include "NativeSolidBoxWgsl.generated.hpp"
 #include "NativeStrokeWgsl.generated.hpp"
 #include "NativeTextClipWgsl.generated.hpp"
+#include "TextUprightWgsl.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -209,10 +210,10 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
         }
         const std::array<WGPUVertexAttribute, 5U> stroke_attrs{{
             progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 0U, 0U),
-            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 16U, 1U),
-            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 32U, 2U),
-            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 36U, 3U),
-            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 40U, 4U),
+            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 16U, 1U),
+            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 20U, 2U),
+            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 24U, 3U),
+            progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 28U, 4U),
         }};
         WGPUVertexBufferLayout stroke_layout{};
         stroke_layout.arrayStride = sizeof(gpu_stroke_instance);
@@ -256,7 +257,8 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
 }
 
 bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
-    if (engine.native_text_clip_pipeline != nullptr) {
+    if (engine.native_text_clip_pipeline != nullptr &&
+        engine.native_text_upright_pipeline != nullptr) {
         return true;
     }
     if (engine.text_atlas_layout == nullptr) {
@@ -364,9 +366,61 @@ bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
     desc.multisample.count = 1U;
     desc.multisample.mask = 0xFFFFFFFFU;
     desc.fragment = &fragment_state;
-    engine.native_text_clip_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &desc);
+    if (engine.native_text_clip_pipeline == nullptr) {
+        engine.native_text_clip_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &desc);
+    }
+    if (engine.native_text_upright_pipeline == nullptr) {
+        if (engine.native_text_upright_shader == nullptr) {
+            engine.native_text_upright_shader = create_wgsl_module(
+                engine.device,
+                progpu::native::generated::native_text_upright_wgsl,
+                progpu::native::generated::native_text_upright_wgsl_size,
+                "ProGPU TextUpright.wgsl");
+        }
+        if (engine.native_text_upright_shader != nullptr) {
+            const std::array<WGPUVertexAttribute, 7U> upright_attrs{{
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 0U, 0U),
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 8U, 1U),
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 12U, 2U),
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 16U, 3U),
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 20U, 4U),
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 24U, 5U),
+                progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 28U, 6U),
+            }};
+            WGPUVertexBufferLayout upright_layout{};
+            upright_layout.arrayStride = sizeof(progpu::native::gpu_upright_glyph_instance);
+            upright_layout.stepMode = WGPUVertexStepMode_Instance;
+            upright_layout.attributeCount = upright_attrs.size();
+            upright_layout.attributes = upright_attrs.data();
+
+            WGPUVertexState upright_vs{};
+            upright_vs.module = engine.native_text_upright_shader;
+            upright_vs.entryPoint = progpu::native::webgpu::string_view("vs_main");
+            upright_vs.bufferCount = 1U;
+            upright_vs.buffers = &upright_layout;
+
+            WGPUFragmentState upright_fs{};
+            upright_fs.module = engine.native_text_upright_shader;
+            upright_fs.entryPoint = progpu::native::webgpu::string_view("fs_main");
+            upright_fs.targetCount = 1U;
+            upright_fs.targets = &color_target;
+
+            WGPURenderPipelineDescriptor upright_desc{};
+            upright_desc.label = progpu::native::webgpu::string_view("ProGPU compact 32-byte upright text pipeline");
+            upright_desc.layout = pipeline_layout;
+            upright_desc.vertex = upright_vs;
+            upright_desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+            upright_desc.primitive.frontFace = WGPUFrontFace_CCW;
+            upright_desc.primitive.cullMode = WGPUCullMode_None;
+            upright_desc.multisample.count = 1U;
+            upright_desc.multisample.mask = 0xFFFFFFFFU;
+            upright_desc.fragment = &upright_fs;
+            engine.native_text_upright_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &upright_desc);
+        }
+    }
     wgpuPipelineLayoutRelease(pipeline_layout);
-    return engine.native_text_clip_pipeline != nullptr;
+    return engine.native_text_clip_pipeline != nullptr &&
+        engine.native_text_upright_pipeline != nullptr;
 }
 
 bool ensure_inline_analytic_clip_buffer(

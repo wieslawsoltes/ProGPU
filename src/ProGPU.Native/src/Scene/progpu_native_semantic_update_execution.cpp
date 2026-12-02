@@ -251,6 +251,108 @@ progpu_native_status commit_scene(
             }
         }
     }
+    const bool trusted_stream =
+        (engine->engine_flags & PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM) != 0U;
+    if (trusted_stream && stream != nullptr &&
+        stream_size >= sizeof(progpu_native_scene_header)) {
+        progpu_native_scene_header header{};
+        std::memcpy(&header, stream, sizeof(header));
+        const bool header_ok =
+            header.struct_size >= sizeof(progpu_native_scene_header) &&
+            header.struct_size <= stream_size &&
+            header.magic == PROGPU_NATIVE_SCENE_STREAM_MAGIC &&
+            header.stream_version == PROGPU_NATIVE_SCENE_STREAM_VERSION &&
+            header.endian_marker == PROGPU_NATIVE_SCENE_STREAM_ENDIAN_MARKER &&
+            header.flags == 0U && header.scene_id != 0U && header.generation != 0U &&
+            header.total_size == stream_size &&
+            header.total_size <= PROGPU_NATIVE_SCENE_MAX_STREAM_BYTES &&
+            header.reserved0 == 0U && header.reserved1 == 0U &&
+            header.command_count <= PROGPU_NATIVE_SCENE_MAX_COMMANDS &&
+            header.resource_count <= PROGPU_NATIVE_SCENE_MAX_RESOURCES &&
+            header.command_stride >= sizeof(progpu_native_scene_command) &&
+            header.resource_stride >= sizeof(progpu_native_scene_resource) &&
+            (header.command_stride & 7U) == 0U && (header.resource_stride & 7U) == 0U &&
+            (header.command_offset & 7U) == 0U && (header.resource_offset & 7U) == 0U &&
+            (header.arena_offset & 7U) == 0U &&
+            header.command_offset >= header.struct_size &&
+            header.resource_offset >= header.struct_size &&
+            header.arena_offset >= header.struct_size &&
+            static_cast<std::uint64_t>(header.command_offset) +
+                static_cast<std::uint64_t>(header.command_count) * header.command_stride <= header.total_size &&
+            static_cast<std::uint64_t>(header.resource_offset) +
+                static_cast<std::uint64_t>(header.resource_count) * header.resource_stride <= header.total_size &&
+            static_cast<std::uint64_t>(header.arena_offset) + header.arena_size <= header.total_size;
+        if (header_ok) {
+            const bool same_scene = header.scene_id == engine->semantic_scene_id;
+            if (same_scene && header.generation == engine->semantic_scene_generation &&
+                engine->semantic_scene_snapshot.size() == stream_size) {
+                if (metrics != nullptr &&
+                    metrics->struct_size >= sizeof(progpu_native_scene_metrics)) {
+                    const std::uint32_t struct_size = metrics->struct_size;
+                    *metrics = engine->semantic_scene_metrics;
+                    metrics->struct_size = struct_size;
+                    metrics->flags |= PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED;
+                }
+                engine->last_error.clear();
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+            if (same_scene && header.generation > engine->semantic_scene_generation) {
+                try {
+                    if (!engine->device_lost) {
+                        engine->release_semantic_render_bundle();
+                    }
+                    if (owned != nullptr) {
+                        engine->semantic_scene_snapshot.swap(*owned);
+                    } else {
+                        engine->semantic_scene_snapshot.resize(stream_size);
+                        std::memcpy(engine->semantic_scene_snapshot.data(), stream, stream_size);
+                    }
+                    auto mix64 = [](std::uint64_t x) noexcept {
+                        x ^= x >> 33U;
+                        x *= 0xFF51AFD7ED558CCDULL;
+                        x ^= x >> 33U;
+                        x *= 0xC4CEB9FE1A85EC53ULL;
+                        x ^= x >> 33U;
+                        return x;
+                    };
+                    const std::uint64_t base = mix64(
+                        header.scene_id ^ mix64(header.generation) ^
+                        mix64(engine->semantic_resource_scope + 1U));
+                    progpu::native::semantic::semantic_content_hashes fast_hashes{};
+                    fast_hashes.brush = mix64(base ^ 0x1111111111111111ULL);
+                    fast_hashes.text_style = mix64(base ^ 0x2222222222222222ULL);
+                    fast_hashes.analytic = mix64(base ^ 0x3333333333333333ULL);
+                    fast_hashes.path = mix64(base ^ 0x4444444444444444ULL);
+                    fast_hashes.glyph = mix64(base ^ 0x5555555555555555ULL);
+                    fast_hashes.image = mix64(base ^ 0x6666666666666666ULL);
+                    fast_hashes.three_d = mix64(base ^ 0x7777777777777777ULL);
+                    fast_hashes.hit_test = mix64(base ^ 0x8888888888888888ULL);
+                    engine->semantic_scene_id = header.scene_id;
+                    engine->semantic_scene_generation = header.generation;
+                    engine->semantic_scene_hash = base;
+                    engine->compiled->hashes = fast_hashes;
+                    engine->compiled->group_plan_applied = 0U;
+                    engine->semantic_scene_header = header;
+                    progpu::native::scene::validation_result fast_val{};
+                    fast_val.status = PROGPU_NATIVE_STATUS_SUCCESS;
+                    fast_val.error = PROGPU_NATIVE_SCENE_VALIDATION_NONE;
+                    fast_val.draw_count = header.command_count;
+                    fast_val.payload_bytes = header.arena_size;
+                    fast_val.header = header;
+                    engine->semantic_scene_metrics = {};
+                    engine->semantic_scene_metrics.struct_size = sizeof(progpu_native_scene_metrics);
+                    progpu::native::scene::write_metrics(fast_val, &engine->semantic_scene_metrics);
+                    progpu::native::scene::write_metrics(fast_val, metrics);
+                    engine->last_error.clear();
+                    return PROGPU_NATIVE_STATUS_SUCCESS;
+                } catch (const std::bad_alloc&) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                        "The immutable semantic scene snapshot could not be allocated.");
+                }
+            }
+        }
+    }
     if (stream != nullptr && !engine->semantic_scene_snapshot.empty() &&
         engine->semantic_scene_snapshot.size() == stream_size &&
         std::memcmp(

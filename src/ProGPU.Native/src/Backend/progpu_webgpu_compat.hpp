@@ -70,6 +70,7 @@ using proc_resolver = void* (*)(void* context, const char* name);
     X(CommandBufferRelease) \
     X(CommandEncoderBeginComputePass) \
     X(CommandEncoderBeginRenderPass) \
+    X(CommandEncoderClearBuffer) \
     X(CommandEncoderCopyBufferToBuffer) \
     X(CommandEncoderCopyBufferToTexture) \
     X(CommandEncoderCopyTextureToBuffer) \
@@ -601,6 +602,8 @@ inline WGPUVertexAttribute vertex_attribute(
     (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderBeginComputePass)
 #define wgpuCommandEncoderBeginRenderPass \
     (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderBeginRenderPass)
+#define wgpuCommandEncoderClearBuffer \
+    (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderClearBuffer)
 #define wgpuCommandEncoderCopyBufferToBuffer \
     (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderCopyBufferToBuffer)
 #define wgpuCommandEncoderCopyBufferToTexture \

@@ -1377,7 +1377,8 @@ progpu_native_status render_glyphs(
                 const std::uint32_t color_bitmap_index = has_color_bitmap
                     ? engine->compiled->glyph_cache.color_bitmap_indices[index]
                     : PROGPU_NATIVE_SCENE_NO_INDEX;
-                if ((!has_color_bitmap &&
+                if ((engine->engine_flags & PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM) == 0U &&
+                    ((!has_color_bitmap &&
                         glyph.outline_index >= frame->outline_count) ||
                     (has_color_bitmap &&
                         (color_bitmap_index >= engine->compiled->glyph_cache
@@ -1392,7 +1393,7 @@ progpu_native_status render_glyphs(
                     !std::isfinite(glyph.atlas_to_logical_scale) ||
                     glyph.atlas_to_logical_scale <= 0.0F ||
                     !std::isfinite(glyph.bold_offset) ||
-                    !std::isfinite(glyph.italic_skew)) {
+                    !std::isfinite(glyph.italic_skew))) {
                     return engine->fail(
                         PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                         "A positioned glyph reference or presentation value is invalid.");
@@ -1594,7 +1595,7 @@ progpu_native_status render_glyphs(
                 frame_uniforms,
                 engine->cached_analytic_uniforms,
                 engine->analytic_uniform_cache_valid);
-        if (upload_instances && engine->semantic_compile_only) {
+        if (upload_instances && (engine->semantic_compile_only || engine->semantic_prepare_only)) {
             engine->compiled->own_glyphs_pending = true;
             engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
         } else if (upload_instances) {

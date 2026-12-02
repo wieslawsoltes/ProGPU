@@ -1056,7 +1056,11 @@ typedef enum progpu_native_engine_flag {
     /* Renders groups that read nothing of their surroundings before the root pass, one page
      * of the size of the frame for each nesting depth, so that their number does not add
      * render passes. The pixels are those without the flag. */
-    PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS = 64ULL
+    PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS = 64ULL,
+    /* Skips per-record O(N) stream validation and full-stream content hashing when the host
+     * guarantees structurally valid, monotonically advancing streams (e.g., in-process Rust
+     * SceneBuilder). Header and table bounds remain checked on every update. */
+    PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM = 128ULL
 } progpu_native_engine_flag;
 
 /*
@@ -3735,6 +3739,13 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene(
     progpu_native_engine* engine,
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
+/* Schedules a full-frame texture-to-texture copy on the same command encoder as the next
+ * progpu_native_engine_render_scene call (consumed once), eliminating a second queue submit
+ * when presenting from a retained backing texture to a swapchain drawable. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_present_copy(
+    progpu_native_engine* engine,
+    uintptr_t source_texture,
+    uintptr_t destination_texture);
 /*
  * Retained groups (docs/native/retained-groups.md). A group is a node of a
  * tree the host owns and names by a nonzero id, with its own content: a
