@@ -19,7 +19,7 @@ in the order a tree of controls draws it (a background, then its content), so th
 alternate. Every card scrolls; its numbers, bars, sparkline and colors change on every frame.
 
 ```
-progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [plain] [cards N]
+progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [plain] [lag] [cards N]
 progpu_native_frame_benchmark dump DIRECTORY
 ```
 
@@ -28,6 +28,7 @@ progpu_native_frame_benchmark dump DIRECTORY
 - `plain` leaves out the rounded clips and the opacity layers (every card in one span);
 - `capture` sets `PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES`;
 - `images` gives every image new pixels on every frame;
+- `lag` waits for the frame before instead of this one, as a host that keeps one frame in flight;
 - `dump` writes frames 0, 1 and 7 (default and `plain`) and their streams, for a byte comparison.
 
 The parts of the update and the render were measured with laps of the thread's counters inserted
@@ -117,22 +118,103 @@ with many rasters (small shapes 1500: 43.4 M to 14.1 M instructions) much fewer.
 Memory: the census after 60 steady frames grows by 6 MB (65.7 to 71.8 MB): the batched indices and
 glyph instances of step 7, on the CPU and the GPU, which are as large as what the spans gather. It
 stays flat over frames, and with every image changed on every frame it is that of the base. The
-raster work in flight (`PROGPU_NATIVE_MEMORY_GPU_RASTER_STAGING`) varies between 80 and 320 MB over
-hundreds of frames in the base and after: it is retired periodically, not by every frame.
+raster work in flight (`PROGPU_NATIVE_MEMORY_GPU_RASTER_STAGING`) varied between 80 and 320 MB over
+hundreds of frames in the base and after these steps; step 10 below bounds it.
+
+## Levels across spans, and the raster staging
+
+Two more steps, measured the same way against the top of the steps above.
+
+- **Step 9: levels reach across the spans of a mask.** A span ended at every change of scissor or
+   mask, and levels batched within a span: the rounded clip of one image in eight cards broke the
+   run of cards into three spans, each drawing every level of every family again. The consecutive
+   spans of one target whose draws may be reordered, that differ only in their scissor or mask,
+   are now one run; each span is a state of the run, and a draw's state is part of its batch key.
+   Draws of one state at one level join one batch even when spans of other states came between
+   them, and the level grid keeps the draws of different states that touch a common pixel in their
+   order. A level writes its batches by state, so the run is written as one span for each change of
+   state. A state without a mask is found again by its scissor (the root after a clipped image); a
+   mask is bound for each span that names it, and the first span written for a state owns its mask
+   resources. The first state is kept without an allocation, so the compiles that keep the drawing
+   order (retained groups, late-translated scenes) cost what they did. A run ends at a layer, a
+   clear, a direct pass, a span that uses depth, or after 64 states. Spans of a mask draw by levels
+   too: the mask only clips what a draw's geometry covers.
+- **Step 10: the raster staging retires by submission, and its buffers are kept.** Why it
+   swung: the engine polled for completion every eighth submission, right after a submission, and
+   a poll on wgpu-native says only whether the queue is empty. A host that waits for its frames
+   does so between a submission and the next frame's raster work, and a host that keeps a frame in
+   flight never has an empty queue, so the poll almost never succeeded and the work of up to 64
+   frames (about 5.6 MB of staging each here) waited for the forced drain at 64 submissions. The
+   staging was also made anew for every frame. Now each submission made while raster work is in
+   flight is watched on its own (a work-done callback on wgpu-native, the submission's own future
+   on Dawn), and before new raster work the work of the completed submissions retires. The
+   records, segments and scatter rasters of the path rasters come from a pool: a frame takes a free
+   buffer of its usage that holds what it writes (the smallest no larger than twice that), or makes
+   one rounded up to an eighth of its power of two; the pool keeps at most 32 free buffers and
+   releases one no frame took for 30 submissions. Every binding names the bytes its frame wrote, so
+   a larger buffer reads the same. The coverage staging is still made per frame: the raster passes
+   rely on its zeroed bytes where they write none. The memory census retires the completed work
+   before it counts, so it counts what the GPU may still read.
+
+| Frame benchmark | Before | Step 9 | Step 10 |
+| --- | ---: | ---: | ---: |
+| draw calls | 1,787 | 1,210 | 1,210 |
+| render | 106.3 M / 31.5 M (8.42 ms) | 101.1 M / 30.4 M (8.13 ms) | 100.7 M / 31.1 M (8.59 ms) * |
+| GPU wait | 7.39 ms | 7.10 ms | 7.34 ms * |
+| `plain`: draw calls | 227 | 227 | 227 |
+| `plain`: render | 78.6 M / 21.9 M | 78.4 M / 21.8 M | 78.4 M / 22.3 M * |
+
+\* Step 10 was measured against step 9 in its own rounds, with another process using the GPU:
+render 101.2 M / 31.6 M to 100.7 M / 31.1 M, GPU wait 7.66 to 7.34 ms, `plain` 78.6 M / 22.6 M to
+78.4 M / 22.3 M.
+
+| Raster staging in flight (census) | Before | After |
+| --- | ---: | ---: |
+| frame benchmark, 50 to 600 frames | 107 to 360 MB (144 to 484 buffers) | 6.0 MB (8 buffers), every count |
+| the same, `lag` (one frame in flight) | 161 to 360 MB | 6.9 MB, every count |
+| engine memory, 50 to 401 frames | 143 to 396 MB | 37 to 42 MB |
+| path benchmark after back-to-back frames: long lines, outline | 669 MB | 160 MB |
+| path benchmark: small shapes 1500 | 508 MB | 175 MB |
+| path benchmark: lines 600 x 32, outline | 204 MB | 65 MB |
+
+The first two rows are the staging the engine held at the end of the frames, before the census
+retired anything (a build without that retirement); with it the frame benchmark counts 0.95 MB.
+The other rows are counted by the census as it is now, after the host waited for its last frame.
+While a host queues frames without waiting, as the back-to-back frames of the path benchmark do,
+the engine holds the staging of every frame the GPU has not finished, as it must.
+
+The default frame's draws fell from 1,787 to 1,210; `plain` has 227. What is left of the
+difference is the opacity layers: without the engine's groups-before-root flag each of the 51
+layers ends the root pass to draw into its slot, so the root target is drawn in 52 passes and each
+pass draws its levels again (about 20 draws for four cards).
+
+Both steps kept the pixels: the dumped frames (default and `plain`), the 19 images of the path
+benchmark and every image of the text gate are identical. The native suite passed 47 of 48 (the
+known RGB transport check) and the internal tests passed without that check. The group benchmark:
+every frame the same or fewer instructions (step 10 takes about 13 K from each); the frames where
+many groups change are within the spread of two copies of one build (up to 0.5 % of instructions
+and 2 % of cycles apart). The path benchmark: the same or fewer instructions in every scene (step
+10 takes up to 0.05 M from a scene with path rasters).
 
 ## What is left
 
-- **Spans end at every mask and layer.** The default frame breaks its root span at the rounded clip
-  of one card in eight and the opacity layer of one card in four; levels batch within a span only,
-  so it keeps 1,787 draws where `plain` has 227. Levels across spans need the clip and the mask of a
-  span as part of a batch's key.
+- **Layers end the root pass.** Levels reach across masks and scissors (step 9), but a layer
+  without the groups-before-root flag draws into its slot between two root passes, and every layer
+  of a frame shares that slot: 1,210 draws where `plain` has 227. With the flag the layers draw on
+  pages before the root pass, and their composites are draws of the root pass; a run would then
+  have to take a composite as a draw of its own (bounded by the layer, a batch of one) instead of
+  ending at it.
+- **The coverage staging is made per frame** (step 10 pools the records, segments and scatter
+  rasters): the raster passes leave bytes they do not cover to the zeroing of a new buffer. Taking it
+  from the pool needs a clear of its bytes, which the WebGPU dispatch of the engine does not have yet,
+  or the passes proven to write every byte they read.
 - **Gathered glyph instances are uploaded twice.** A batch whose instances are apart in the page is
   copied into the batched buffer (2.2 MB more per frame here); the glyph page still writes all of
   its instances. Writing the glyph page in level order would need the levels before the glyph page.
 - **The preflight walks** (two walks over every command, 3.8 M cycles) and the family compiles
   (4.5 M cycles) run on the thread of the frame. The compiles of the families are independent and
   could run on the engine's worker pool for large frames; they share the engine's error, budget
-  and atlas state, which the change would have to split first.
+  and atlas state, which the change would have to split first. Not done in this round.
 - **The family hashes** (2.4 M cycles) still append thousands of four- and eight-byte fields per
   frame; packing a record's fields into one append would change nothing they key.
 - **The glyph keys** of a frame are found in a node-based map cleared on every frame (about 1 M

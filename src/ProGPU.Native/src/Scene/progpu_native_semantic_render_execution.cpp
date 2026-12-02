@@ -4763,7 +4763,6 @@ progpu_native_status render_scene(
         WGPURenderBundleEncoder bundle_encoder = nullptr;
         semantic_span_command_store compiled_commands;
         bool recording_span = false;
-        std::size_t active_command_begin = 0U;
         compiled.span_bundles.begin_compile();
         std::uint32_t semantic_effect_uniform_cursor = 0U;
         std::uint32_t active_bundle_draw_count = 0U;
@@ -4797,9 +4796,16 @@ progpu_native_status render_scene(
         // gathered into the compile's batched index buffer, glyph and image draws
         // join where their records follow each other. Draws of different batches
         // in one level touch no common pixel, so the pixels are those of the
-        // drawing order. Spans of a mask, the compiles of retained groups (whose
-        // command lists the root pass of the tree batches) and late-translated
-        // scenes keep the drawing order, merging only draws whose records follow.
+        // drawing order. The compiles of retained groups (whose command lists the
+        // root pass of the tree batches) and late-translated scenes keep the
+        // drawing order, merging only draws whose records follow.
+        //
+        // Levels reach across spans: the consecutive spans of one target that
+        // differ only in their scissor or mask are one run, each with its state
+        // (see run_state), and a draw's state is part of its batch key. Draws of
+        // one state at one level join one batch even when spans of other states
+        // came between them; the run is written as one span for each change of
+        // state in the order of the levels.
         struct pending_batch {
             pending_draw_kind kind = pending_draw_kind::none;
             semantic_analytic_draw analytic{};
@@ -4808,10 +4814,49 @@ progpu_native_status render_scene(
             pending_image image{};
             progpu::native::draw_bounds::pixel_bounds bounds{};
             bool bounded = false;
-            std::uint32_t key = 0U;
             // Whether the draw reads the batched index buffer.
             bool batched = false;
+            std::uint32_t key = 0U;
+            // The run state of the span the draw came in.
+            std::uint32_t state = 0U;
         };
+        // A scissor and a mask of the active run. A state without a mask is found
+        // again when a later span of the run has its scissor; a mask is bound for
+        // each span that names it, as before. The state owns its mask resources
+        // until the first span written for it takes them.
+        struct span_mask {
+            WGPUBuffer mask_uniform_buffer = nullptr;
+            WGPUBuffer mask_chain_uniform_buffer = nullptr;
+            WGPUTexture mask_texture = nullptr;
+            WGPUTextureView mask_texture_view = nullptr;
+            WGPUBindGroup mask_bind_group = nullptr;
+            WGPUBindGroup mask_chain_bind_group = nullptr;
+            std::uint32_t mask_slot = progpu::native::mask_slots::no_slot;
+            std::uint32_t mask_uniform_upload_bytes = 0U;
+        };
+        struct run_state {
+            semantic_scissor scissor{};
+            std::uint32_t mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+            span_mask mask{};
+            bool written = false;
+        };
+        // A run ends at a span of another kind or target before it has more states.
+        constexpr std::size_t run_state_capacity = 64U;
+        // The first state is kept here, the others in run_more: a run of one
+        // state, as every compile that keeps the drawing order has, allocates
+        // nothing.
+        run_state run_first{};
+        std::vector<run_state> run_more;
+        std::uint32_t run_state_count = 0U;
+        const auto run_at = [&](std::uint32_t state) noexcept -> run_state& {
+            return state == 0U ? run_first : run_more[state - 1U];
+        };
+        std::uint32_t active_run_state = 0U;
+        // The span being written while a run is encoded: its state and first command.
+        std::uint32_t out_state = 0U;
+        bool out_open = false;
+        std::size_t out_command_begin = 0U;
+        std::vector<std::array<std::uint32_t, 4U>> run_sort;
         std::vector<pending_batch> span_draws;
         pending_batch single_draw{};
         bool has_single_draw = false;
@@ -4905,18 +4950,153 @@ progpu_native_status render_scene(
             }
             compiled_spans.clear();
         };
+        // Moves the mask resources of `from` to `to` (a picture backing stays where
+        // it is, as it did).
+        const auto take_mask = [](auto& to, auto& from) noexcept {
+            to.mask_uniform_buffer = from.mask_uniform_buffer;
+            to.mask_chain_uniform_buffer = from.mask_chain_uniform_buffer;
+            to.mask_texture = from.mask_texture;
+            to.mask_texture_view = from.mask_texture_view;
+            to.mask_bind_group = from.mask_bind_group;
+            to.mask_slot = from.mask_slot;
+            to.mask_chain_bind_group = from.mask_chain_bind_group;
+            to.mask_uniform_upload_bytes = from.mask_uniform_upload_bytes;
+            from.mask_uniform_buffer = nullptr;
+            from.mask_chain_uniform_buffer = nullptr;
+            from.mask_texture = nullptr;
+            from.mask_texture_view = nullptr;
+            from.mask_bind_group = nullptr;
+            from.mask_slot = progpu::native::mask_slots::no_slot;
+            from.mask_chain_bind_group = nullptr;
+            from.mask_uniform_upload_bytes = 0U;
+        };
         const auto fail_bundle = [&](progpu_native_status status) noexcept {
             if (bundle_encoder != nullptr) {
                 wgpuRenderBundleEncoderRelease(bundle_encoder);
                 bundle_encoder = nullptr;
             }
             release_mask_resources(active_mask);
+            for (std::uint32_t index = 0U; index < run_state_count; ++index) {
+                auto& state = run_at(index);
+                if (!state.written) {
+                    semantic_render_bundle_span owner{};
+                    take_mask(owner, state.mask);
+                    release_mask_resources(owner);
+                }
+            }
+            run_state_count = 0U;
+            run_more.clear();
             release_compiled_spans();
             discard_encoder();
             return status;
         };
+        // The span a run writes for each change of state: the commands since
+        // out_command_begin with the scissor and the mask of out_state, from a
+        // kept bundle when it has enough draws. The first span of a state takes
+        // its mask resources; later ones bind the same groups.
+        const auto open_out_span = [&](std::uint32_t state) noexcept {
+            out_state = state;
+            out_open = true;
+            out_command_begin = compiled_commands.size();
+            active_bundle_draw_count = 0U;
+        };
+        const auto close_out_span = [&]() {
+            out_open = false;
+            auto& state = run_at(out_state);
+            semantic_render_bundle_span operation{};
+            operation.kind = semantic_replay_kind::bundle;
+            const std::size_t command_count =
+                compiled_commands.size() - out_command_begin;
+            if (compiled_commands.failed() ||
+                command_count >
+                    std::numeric_limits<std::uint32_t>::max()) {
+                return engine->fail(
+                    PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                    "The commands of a semantic clip span could not be retained.");
+            }
+            operation.command_offset = out_command_begin;
+            operation.command_count =
+                static_cast<std::uint32_t>(command_count);
+            if (active_bundle_draw_count >=
+                progpu::native::span_commands::kept_bundle_min_draws) {
+                // Enough draws for a bundle to pay off once the span
+                // repeats: use the bundle kept for exactly these
+                // commands, or make it when the compile before this one
+                // met them too.
+                const auto* words =
+                    compiled_commands.data() + out_command_begin;
+                const auto format =
+                    static_cast<std::uint32_t>(engine->target_format);
+                const auto hash =
+                    progpu::native::span_commands::hash_words(
+                        format, words, command_count);
+                auto& kept = compiled.span_bundles;
+                auto bundle = reinterpret_cast<WGPURenderBundle>(
+                    kept.find(hash, format, words, command_count));
+                if (bundle != nullptr) {
+                    wgpuRenderBundleAddRef(bundle);
+                    ++profile_span_kept_count;
+                } else if (kept.met_before(hash)) {
+                    const auto finish_begin = trace_encode_checkpoints
+                        ? cpu_clock::now() : cpu_clock::time_point{};
+                    bundle = create_semantic_span_bundle(
+                        *engine, words, command_count);
+                    if (trace_encode_checkpoints) {
+                        ++profile_bundle_create_count;
+                        ++profile_bundle_finish_count;
+                        profile_bundle_finish_ns += stage_nanoseconds(
+                            finish_begin, cpu_clock::now());
+                    }
+                    if (bundle == nullptr) {
+                        return engine->fail(
+                            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                            "A kept semantic clip-span bundle could not be finished.");
+                    }
+                    if (kept.insert(
+                            hash, format, words, command_count,
+                            reinterpret_cast<std::uintptr_t>(bundle))) {
+                        wgpuRenderBundleAddRef(bundle);
+                    }
+                } else {
+                    kept.note(hash);
+                }
+                operation.bundle = bundle;
+            }
+            if (operation.bundle == nullptr) {
+                ++profile_span_direct_count;
+            }
+            operation.clip_x = state.scissor.x;
+            operation.clip_y = state.scissor.y;
+            operation.clip_width = state.scissor.width;
+            operation.clip_height = state.scissor.height;
+            operation.target_layer = active_target_layer;
+            operation.draw_call_count = active_bundle_draw_count;
+            operation.uses_depth = false;
+            if (!state.written) {
+                take_mask(operation, state.mask);
+                state.written = true;
+                state.mask.mask_bind_group = operation.mask_bind_group;
+                state.mask.mask_chain_bind_group = operation.mask_chain_bind_group;
+            }
+            compiled_spans.push_back(operation);
+            active_bundle_draw_count = 0U;
+            return PROGPU_NATIVE_STATUS_SUCCESS;
+        };
         const auto encode_pending_batch = [&](const pending_batch& batch) {
             progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
+            if (recording_span && (!out_open || batch.state != out_state)) {
+                if (out_open) {
+                    status = close_out_span();
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
+                    }
+                }
+                open_out_span(batch.state);
+            }
+            const WGPUBindGroup mask_group = recording_span
+                ? run_at(out_state).mask.mask_bind_group : active_mask.mask_bind_group;
+            const WGPUBindGroup mask_chain_group = recording_span
+                ? run_at(out_state).mask.mask_chain_bind_group : active_mask.mask_chain_bind_group;
             const auto draw_begin = trace_encode_checkpoints
                 ? cpu_clock::now() : cpu_clock::time_point{};
             switch (batch.kind) {
@@ -4927,16 +5107,16 @@ progpu_native_status render_scene(
                             compiled_commands,
                             batch.analytic,
                             active_target_layer,
-                            active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group,
+                            mask_group,
+                            mask_chain_group,
                             batch.batched ? compiled.batched_analytic_index_buffer : nullptr)
                         : encode_semantic_analytic_bundle_draw(
                             *engine,
                             bundle_encoder,
                             batch.analytic,
                             active_target_layer,
-                            active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group);
+                            mask_group,
+                            mask_chain_group);
                     break;
                 case pending_draw_kind::path:
                     status = recording_span
@@ -4945,16 +5125,16 @@ progpu_native_status render_scene(
                             compiled_commands,
                             batch.path,
                             active_target_layer,
-                            active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group,
+                            mask_group,
+                            mask_chain_group,
                             batch.batched ? compiled.batched_path_index_buffer : nullptr)
                         : encode_semantic_path_bundle_draw(
                             *engine,
                             bundle_encoder,
                             batch.path,
                             active_target_layer,
-                            active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group);
+                            mask_group,
+                            mask_chain_group);
                     break;
                 case pending_draw_kind::glyph:
                     status = recording_span
@@ -4963,16 +5143,16 @@ progpu_native_status render_scene(
                             compiled_commands,
                             batch.glyph,
                             active_target_layer,
-                            active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group,
+                            mask_group,
+                            mask_chain_group,
                             batch.batched ? compiled.batched_glyph_buffer : nullptr)
                         : encode_semantic_glyph_bundle_draw(
                             *engine,
                             bundle_encoder,
                             batch.glyph,
                             active_target_layer,
-                            active_mask.mask_bind_group,
-                            active_mask.mask_chain_bind_group);
+                            mask_group,
+                            mask_chain_group);
                     break;
                 case pending_draw_kind::image:
                     status = record_semantic_image_draw(
@@ -4980,8 +5160,8 @@ progpu_native_status render_scene(
                         compiled_commands,
                         semantic_image_page.draws[batch.image.index],
                         active_target_layer,
-                        active_mask.mask_bind_group,
-                        active_mask.mask_chain_bind_group);
+                        mask_group,
+                        mask_chain_group);
                     break;
                 case pending_draw_kind::none:
                     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -5037,7 +5217,7 @@ progpu_native_status render_scene(
             }
         };
         const auto merge_pending = [](pending_batch& batch, const pending_batch& next) {
-            if (batch.kind != next.kind || batch.batched || next.batched) {
+            if (batch.kind != next.kind || batch.state != next.state || batch.batched || next.batched) {
                 return false;
             }
             switch (batch.kind) {
@@ -5157,11 +5337,46 @@ progpu_native_status render_scene(
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             }
             const bool reorder = batches_reorder && recording_span &&
-                active_mask.mask_bind_group == nullptr && active_mask.mask_chain_bind_group == nullptr &&
                 compiled.batched_analytic_index_buffer != nullptr && compiled.batched_path_index_buffer != nullptr;
             bool one_key = true;
             for (const auto& draw : span_draws) {
                 one_key = one_key && draw.key == span_draws.front().key;
+            }
+            bool one_state = true;
+            for (std::size_t index = 1U; run_state_count > 1U && index < span_draws.size(); ++index) {
+                one_state = one_state && span_draws[index].state == span_draws.front().state;
+            }
+            if (reorder && !one_state) {
+                // The batch key of a draw of a run with more than one state names
+                // the state: analytic, path and glyph draws state * 3 + family,
+                // painted runs one key for each state and paint from 0x40000000;
+                // an image's key names its draw already.
+                bool painted = false;
+                for (auto& draw : span_draws) {
+                    if (draw.key < 3U) {
+                        draw.key = draw.state * 3U + draw.key;
+                    } else if (draw.key < 0x80000000U) {
+                        painted = true;
+                    }
+                }
+                if (painted) {
+                    std::vector<std::uint64_t> paints;
+                    for (const auto& draw : span_draws) {
+                        if (draw.kind == pending_draw_kind::glyph && draw.glyph.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                            paints.push_back((std::uint64_t{draw.state} << 32U) | draw.key);
+                        }
+                    }
+                    std::sort(paints.begin(), paints.end());
+                    paints.erase(std::unique(paints.begin(), paints.end()), paints.end());
+                    for (auto& draw : span_draws) {
+                        if (draw.kind == pending_draw_kind::glyph && draw.glyph.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                            const auto at = std::lower_bound(paints.begin(), paints.end(),
+                                (std::uint64_t{draw.state} << 32U) | draw.key);
+                            draw.key = 0x40000000U + static_cast<std::uint32_t>(at - paints.begin());
+                        }
+                    }
+                }
+                one_key = false;
             }
             progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
             if (!reorder || one_key) {
@@ -5185,26 +5400,47 @@ progpu_native_status render_scene(
                 // Batches of one level touch no common pixel, so they may go in any
                 // order: by level, then analytic, path and glyph batches, then the
                 // draws that bind their own resources (images, painted runs), each
-                // in drawing order (a counting sort).
+                // in drawing order (a counting sort). A run of more than one state
+                // orders a level by state first, so it changes state as few times
+                // as the level needs.
+                if (!one_state) {
+                    run_sort.resize(span_draws.size());
+                    for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                        const auto& draw = span_draws[index];
+                        const std::uint32_t family = draw.kind == pending_draw_kind::analytic ? 0U
+                            : draw.kind == pending_draw_kind::path ? 1U
+                            : draw.kind == pending_draw_kind::glyph &&
+                                    draw.glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX ? 2U : 3U;
+                        run_sort[index] = {span_levels[index], draw.state, family, static_cast<std::uint32_t>(index)};
+                    }
+                    std::sort(run_sort.begin(), run_sort.end());
+                    span_order.resize(span_draws.size());
+                    for (std::size_t position = 0U; position < run_sort.size(); ++position) {
+                        const auto index = run_sort[position][3];
+                        span_order[position] = {span_levels[index], span_draws[index].key, index};
+                    }
+                }
                 const auto group_of = [&](std::size_t index) noexcept {
                     const auto key = span_draws[index].key;
                     return span_levels[index] * 4U + (key < 3U ? key : 3U);
                 };
                 std::uint32_t groups = 0U;
-                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                for (std::size_t index = 0U; one_state && index < span_draws.size(); ++index) {
                     groups = std::max(groups, group_of(index) + 1U);
                 }
-                span_group_starts.assign(static_cast<std::size_t>(groups) + 1U, 0U);
-                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
-                    ++span_group_starts[group_of(index) + 1U];
-                }
-                for (std::size_t group = 1U; group < span_group_starts.size(); ++group) {
-                    span_group_starts[group] += span_group_starts[group - 1U];
-                }
-                span_order.resize(span_draws.size());
-                for (std::size_t index = 0U; index < span_draws.size(); ++index) {
-                    span_order[span_group_starts[group_of(index)]++] = {
-                        span_levels[index], span_draws[index].key, static_cast<std::uint32_t>(index)};
+                if (one_state) {
+                    span_group_starts.assign(static_cast<std::size_t>(groups) + 1U, 0U);
+                    for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                        ++span_group_starts[group_of(index) + 1U];
+                    }
+                    for (std::size_t group = 1U; group < span_group_starts.size(); ++group) {
+                        span_group_starts[group] += span_group_starts[group - 1U];
+                    }
+                    span_order.resize(span_draws.size());
+                    for (std::size_t index = 0U; index < span_draws.size(); ++index) {
+                        span_order[span_group_starts[group_of(index)]++] = {
+                            span_levels[index], span_draws[index].key, static_cast<std::uint32_t>(index)};
+                    }
                 }
                 std::size_t first = 0U;
                 while (status == PROGPU_NATIVE_STATUS_SUCCESS && first < span_order.size()) {
@@ -5224,9 +5460,9 @@ progpu_native_status render_scene(
         const auto queue_pending_draw = [&](pending_draw_kind kind, const auto& draw) {
             pending_batch entry{};
             entry.kind = kind;
+            entry.state = recording_span ? active_run_state : 0U;
             using draw_type = std::decay_t<decltype(draw)>;
-            const bool reorder = batches_reorder && recording_span &&
-                active_mask.mask_bind_group == nullptr && active_mask.mask_chain_bind_group == nullptr;
+            const bool reorder = batches_reorder && recording_span;
             if constexpr (std::is_same_v<draw_type, semantic_analytic_draw>) {
                 entry.analytic = draw;
                 // Each family of analytic draws has its own program: a batch for each
@@ -5268,6 +5504,45 @@ progpu_native_status render_scene(
             span_draws.push_back(entry);
             return PROGPU_NATIVE_STATUS_SUCCESS;
         };
+        // Binds the mask of a span into `into` (nothing without a mask).
+        const auto bind_span_mask = [&](
+            std::uint32_t mask_resource_index,
+            semantic_scissor target_extent,
+            const progpu_native_scene_presentation& target_presentation,
+            semantic_render_bundle_span& into) {
+            if (mask_resource_index !=
+                PROGPU_NATIVE_SCENE_NO_INDEX) {
+                const auto resource = read_resource(mask_resource_index);
+                std::uint64_t mask_texture_upload_bytes = 0U;
+                const auto mask_begin = trace_encode_checkpoints
+                    ? cpu_clock::now() : cpu_clock::time_point{};
+                const bool mask_created = create_semantic_layer_mask_binding(
+                        *engine,
+                        bytes,
+                        resource,
+                        target_extent,
+                        frame->dpi_scale,
+                        nullptr,
+                        nullptr,
+                        into,
+                        mask_texture_upload_bytes,
+                        target_presentation);
+                if (trace_encode_checkpoints) {
+                    record_mask_profile(resource, mask_begin, mask_created);
+                }
+                if (!mask_created) {
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                        "A retained per-draw semantic mask binding could not be prepared.");
+                }
+                texture_upload_bytes += mask_texture_upload_bytes;
+                semantic_layer_mask_uniform_upload_bytes +=
+                    into.mask_uniform_upload_bytes;
+                semantic_layer_uniform_upload_bytes +=
+                    into.mask_uniform_upload_bytes;
+            }
+            return PROGPU_NATIVE_STATUS_SUCCESS;
+        };
         const auto finish_active_bundle = [&]() {
             if (bundle_encoder == nullptr && !recording_span) {
                 return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -5276,101 +5551,65 @@ progpu_native_status render_scene(
             if (flush_status != PROGPU_NATIVE_STATUS_SUCCESS) {
                 return flush_status;
             }
+            if (recording_span) {
+                // The spans of the run were written while its draws were encoded;
+                // a state no draw was written for has an empty span, which owns
+                // its mask as before.
+                if (out_open) {
+                    const auto close_status = close_out_span();
+                    if (close_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return close_status;
+                    }
+                }
+                for (std::uint32_t state = 0U; state < run_state_count; ++state) {
+                    if (!run_at(state).written) {
+                        open_out_span(state);
+                        const auto close_status = close_out_span();
+                        if (close_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                            return close_status;
+                        }
+                    }
+                }
+                run_state_count = 0U;
+                run_more.clear();
+                recording_span = false;
+                active_bundle_draw_count = 0U;
+                active_mask_resource_index =
+                    PROGPU_NATIVE_SCENE_NO_INDEX;
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+            // A span that uses depth: its bundle.
             semantic_render_bundle_span operation{};
             operation.kind = semantic_replay_kind::bundle;
-            if (recording_span) {
-                recording_span = false;
-                const std::size_t command_count =
-                    compiled_commands.size() - active_command_begin;
-                if (compiled_commands.failed() ||
-                    command_count >
-                        std::numeric_limits<std::uint32_t>::max()) {
-                    return engine->fail(
-                        PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                        "The commands of a semantic clip span could not be retained.");
-                }
-                operation.command_offset = active_command_begin;
-                operation.command_count =
-                    static_cast<std::uint32_t>(command_count);
-                if (active_bundle_draw_count >=
-                    progpu::native::span_commands::kept_bundle_min_draws) {
-                    // Enough draws for a bundle to pay off once the span
-                    // repeats: use the bundle kept for exactly these
-                    // commands, or make it when the compile before this one
-                    // met them too.
-                    const auto* words =
-                        compiled_commands.data() + active_command_begin;
-                    const auto format =
-                        static_cast<std::uint32_t>(engine->target_format);
-                    const auto hash =
-                        progpu::native::span_commands::hash_words(
-                            format, words, command_count);
-                    auto& kept = compiled.span_bundles;
-                    auto bundle = reinterpret_cast<WGPURenderBundle>(
-                        kept.find(hash, format, words, command_count));
-                    if (bundle != nullptr) {
-                        wgpuRenderBundleAddRef(bundle);
-                        ++profile_span_kept_count;
-                    } else if (kept.met_before(hash)) {
-                        const auto finish_begin = trace_encode_checkpoints
-                            ? cpu_clock::now() : cpu_clock::time_point{};
-                        bundle = create_semantic_span_bundle(
-                            *engine, words, command_count);
-                        if (trace_encode_checkpoints) {
-                            ++profile_bundle_create_count;
-                            ++profile_bundle_finish_count;
-                            profile_bundle_finish_ns += stage_nanoseconds(
-                                finish_begin, cpu_clock::now());
-                        }
-                        if (bundle == nullptr) {
-                            return engine->fail(
-                                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                                "A kept semantic clip-span bundle could not be finished.");
-                        }
-                        if (kept.insert(
-                                hash, format, words, command_count,
-                                reinterpret_cast<std::uintptr_t>(bundle))) {
-                            wgpuRenderBundleAddRef(bundle);
-                        }
-                    } else {
-                        kept.note(hash);
-                    }
-                    operation.bundle = bundle;
-                }
-                if (operation.bundle == nullptr) {
-                    ++profile_span_direct_count;
-                }
-            } else {
-                WGPURenderBundleDescriptor finish_descriptor{};
-                finish_descriptor.label =
-                    progpu::native::webgpu::string_view(
-                        "ProGPU retained semantic clip-span bundle");
-                const auto finish_begin = trace_encode_checkpoints
-                    ? cpu_clock::now() : cpu_clock::time_point{};
-                WGPURenderBundle bundle = wgpuRenderBundleEncoderFinish(
-                    bundle_encoder,
-                    &finish_descriptor);
-                if (trace_encode_checkpoints) {
-                    ++profile_bundle_finish_count;
-                    profile_bundle_finish_ns += stage_nanoseconds(
-                        finish_begin, cpu_clock::now());
-                }
-                const auto release_begin = trace_encode_checkpoints
-                    ? cpu_clock::now() : cpu_clock::time_point{};
-                wgpuRenderBundleEncoderRelease(bundle_encoder);
-                if (trace_encode_checkpoints) {
-                    ++profile_bundle_release_count;
-                    profile_bundle_release_ns += stage_nanoseconds(
-                        release_begin, cpu_clock::now());
-                }
-                bundle_encoder = nullptr;
-                if (bundle == nullptr) {
-                    return engine->fail(
-                        PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-                        "A retained semantic clip-span bundle could not be finished.");
-                }
-                operation.bundle = bundle;
+            WGPURenderBundleDescriptor finish_descriptor{};
+            finish_descriptor.label =
+                progpu::native::webgpu::string_view(
+                    "ProGPU retained semantic clip-span bundle");
+            const auto finish_begin = trace_encode_checkpoints
+                ? cpu_clock::now() : cpu_clock::time_point{};
+            WGPURenderBundle bundle = wgpuRenderBundleEncoderFinish(
+                bundle_encoder,
+                &finish_descriptor);
+            if (trace_encode_checkpoints) {
+                ++profile_bundle_finish_count;
+                profile_bundle_finish_ns += stage_nanoseconds(
+                    finish_begin, cpu_clock::now());
             }
+            const auto release_begin = trace_encode_checkpoints
+                ? cpu_clock::now() : cpu_clock::time_point{};
+            wgpuRenderBundleEncoderRelease(bundle_encoder);
+            if (trace_encode_checkpoints) {
+                ++profile_bundle_release_count;
+                profile_bundle_release_ns += stage_nanoseconds(
+                    release_begin, cpu_clock::now());
+            }
+            bundle_encoder = nullptr;
+            if (bundle == nullptr) {
+                return engine->fail(
+                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "A retained semantic clip-span bundle could not be finished.");
+            }
+            operation.bundle = bundle;
             operation.clip_x = active_scissor.x;
             operation.clip_y = active_scissor.y;
             operation.clip_width = active_scissor.width;
@@ -5378,26 +5617,7 @@ progpu_native_status render_scene(
             operation.target_layer = active_target_layer;
             operation.draw_call_count = active_bundle_draw_count;
             operation.uses_depth = active_bundle_uses_depth;
-            operation.mask_uniform_buffer =
-                active_mask.mask_uniform_buffer;
-            operation.mask_chain_uniform_buffer =
-                active_mask.mask_chain_uniform_buffer;
-            operation.mask_texture = active_mask.mask_texture;
-            operation.mask_texture_view = active_mask.mask_texture_view;
-            operation.mask_bind_group = active_mask.mask_bind_group;
-            operation.mask_slot = active_mask.mask_slot;
-            operation.mask_chain_bind_group =
-                active_mask.mask_chain_bind_group;
-            operation.mask_uniform_upload_bytes =
-                active_mask.mask_uniform_upload_bytes;
-            active_mask.mask_uniform_buffer = nullptr;
-            active_mask.mask_chain_uniform_buffer = nullptr;
-            active_mask.mask_texture = nullptr;
-            active_mask.mask_texture_view = nullptr;
-            active_mask.mask_bind_group = nullptr;
-            active_mask.mask_slot = progpu::native::mask_slots::no_slot;
-            active_mask.mask_chain_bind_group = nullptr;
-            active_mask.mask_uniform_upload_bytes = 0U;
+            take_mask(operation, active_mask);
             compiled_spans.push_back(operation);
             active_bundle_draw_count = 0U;
             active_mask_resource_index =
@@ -5438,7 +5658,10 @@ progpu_native_status render_scene(
                 }
             } else {
                 recording_span = true;
-                active_command_begin = compiled_commands.size();
+                run_state_count = 0U;
+                run_more.clear();
+                active_run_state = 0U;
+                out_open = false;
             }
             active_scissor = scissor;
             active_target_layer = target_layer;
@@ -5446,37 +5669,68 @@ progpu_native_status render_scene(
             active_bundle_draw_count = 0U;
             active_bundle_uses_depth = uses_depth;
             has_active_scissor = true;
-            if (mask_resource_index !=
-                PROGPU_NATIVE_SCENE_NO_INDEX) {
-                const auto resource = read_resource(mask_resource_index);
-                std::uint64_t mask_texture_upload_bytes = 0U;
-                const auto mask_begin = trace_encode_checkpoints
-                    ? cpu_clock::now() : cpu_clock::time_point{};
-                const bool mask_created = create_semantic_layer_mask_binding(
-                        *engine,
-                        bytes,
-                        resource,
-                        target_extent,
-                        frame->dpi_scale,
-                        nullptr,
-                        nullptr,
-                        active_mask,
-                        mask_texture_upload_bytes,
-                        target_presentation);
-                if (trace_encode_checkpoints) {
-                    record_mask_profile(resource, mask_begin, mask_created);
+            const auto mask_status = bind_span_mask(
+                mask_resource_index, target_extent, target_presentation, active_mask);
+            if (mask_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                return mask_status;
+            }
+            if (!uses_depth) {
+                // The first state of the run; it owns the mask from here on.
+                run_first = run_state{};
+                run_first.scissor = scissor;
+                run_first.mask_resource_index = mask_resource_index;
+                take_mask(run_first.mask, active_mask);
+                run_state_count = 1U;
+            }
+            return PROGPU_NATIVE_STATUS_SUCCESS;
+        };
+        // Takes the draws that follow into the state of this scissor and mask in
+        // the active run, a state without a mask found again by its scissor.
+        // `switched` stays false when the run has no room for another state.
+        const auto switch_run_state = [&](
+            semantic_scissor scissor,
+            std::uint32_t mask_resource_index,
+            semantic_scissor target_extent,
+            const progpu_native_scene_presentation& target_presentation,
+            bool& switched) {
+            switched = false;
+            auto found = run_state_count;
+            if (mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX) {
+                for (std::uint32_t state = 0U; state < run_state_count; ++state) {
+                    if (run_at(state).mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        run_at(state).scissor == scissor) {
+                        found = state;
+                        break;
+                    }
                 }
-                if (!mask_created) {
+            }
+            if (found == run_state_count) {
+                if (run_state_count >= run_state_capacity) {
+                    return PROGPU_NATIVE_STATUS_SUCCESS;
+                }
+                const auto mask_status = bind_span_mask(
+                    mask_resource_index, target_extent, target_presentation, active_mask);
+                if (mask_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                    return mask_status;
+                }
+                run_state state{};
+                state.scissor = scissor;
+                state.mask_resource_index = mask_resource_index;
+                take_mask(state.mask, active_mask);
+                try {
+                    run_more.push_back(state);
+                    ++run_state_count;
+                } catch (const std::bad_alloc&) {
+                    take_mask(active_mask, state.mask);
                     return engine->fail(
                         PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                        "A retained per-draw semantic mask binding could not be prepared.");
+                        "The states of a semantic span run could not be allocated.");
                 }
-                texture_upload_bytes += mask_texture_upload_bytes;
-                semantic_layer_mask_uniform_upload_bytes +=
-                    active_mask.mask_uniform_upload_bytes;
-                semantic_layer_uniform_upload_bytes +=
-                    active_mask.mask_uniform_upload_bytes;
             }
+            active_run_state = found;
+            active_scissor = scissor;
+            active_mask_resource_index = mask_resource_index;
+            switched = true;
             return PROGPU_NATIVE_STATUS_SUCCESS;
         };
         const auto append_effect_program = [&](
@@ -6434,19 +6688,36 @@ progpu_native_status render_scene(
                     current_target_layer != active_target_layer ||
                     mask_resource_index != active_mask_resource_index ||
                     command_uses_depth != active_bundle_uses_depth)) {
-                const auto finish_status = finish_active_bundle();
-                if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                    return fail_bundle(finish_status);
+                // A change of scissor or mask within the target of a run whose
+                // draws may be reordered continues the run in another state.
+                bool switched = false;
+                if (recording_span && batches_reorder && has_active_scissor &&
+                    current_target_layer == active_target_layer && !command_uses_depth) {
+                    const auto switch_status = switch_run_state(
+                        scissor,
+                        mask_resource_index,
+                        target_extent,
+                        target_cursor.current_presentation(),
+                        switched);
+                    if (switch_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return fail_bundle(switch_status);
+                    }
                 }
-                const auto begin_status = begin_active_bundle(
-                    scissor,
-                    current_target_layer,
-                    mask_resource_index,
-                    target_extent,
-                    target_cursor.current_presentation(),
-                    command_uses_depth);
-                if (begin_status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                    return fail_bundle(begin_status);
+                if (!switched) {
+                    const auto finish_status = finish_active_bundle();
+                    if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return fail_bundle(finish_status);
+                    }
+                    const auto begin_status = begin_active_bundle(
+                        scissor,
+                        current_target_layer,
+                        mask_resource_index,
+                        target_extent,
+                        target_cursor.current_presentation(),
+                        command_uses_depth);
+                    if (begin_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return fail_bundle(begin_status);
+                    }
                 }
             }
             if (scissor.drawable) {

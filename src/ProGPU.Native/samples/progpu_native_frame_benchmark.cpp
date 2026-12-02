@@ -10,7 +10,7 @@
 // opacity layer. Every card scrolls, its numbers, bars and sparkline change and
 // its colors drift, so nearly every value of the stream changes on every frame.
 //
-//   progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [plain] [cards N]
+//   progpu_native_frame_benchmark [frames] [steady] [static] [submit] [capture] [images] [plain] [lag] [cards N]
 //       medians over the frames of each stage of a frame, wall clock and the
 //       instructions and cycles of the thread (where the platform counts them):
 //       - write: the stream written by the scene builder;
@@ -35,6 +35,8 @@
 //   moved bytes in its uploads;
 // - `images` gives every image new pixels on every frame;
 // - `plain` leaves out the rounded clips and the opacity layers;
+// - `lag` waits for the frame before instead, as a host that keeps one frame in
+//   flight (the wait is then that of the frame before);
 // - `cards N` sets the number of cards (204 by default, about 8,000 draws).
 #include "progpu_native.h"
 #include "progpu_native_scene_builder.hpp"
@@ -49,6 +51,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -605,6 +608,23 @@ void wait_idle(const gpu& g) {
     while (!done.load()) (void)wgpuDevicePoll(g.device, false, nullptr);
 }
 
+// The completion of the work submitted so far, to wait for later.
+std::shared_ptr<std::atomic_bool> watch_idle(const gpu& g) {
+    auto done = std::make_shared<std::atomic_bool>(false);
+    wgpuQueueOnSubmittedWorkDone(g.queue,
+        [](WGPUQueueWorkDoneStatus, void* user) {
+            auto* value = static_cast<std::shared_ptr<std::atomic_bool>*>(user);
+            (*value)->store(true);
+            delete value;
+        },
+        new std::shared_ptr<std::atomic_bool>(done));
+    return done;
+}
+
+void wait_for(const gpu& g, const std::shared_ptr<std::atomic_bool>& done) {
+    while (done && !done->load()) (void)wgpuDevicePoll(g.device, false, nullptr);
+}
+
 double median(std::vector<double> values) {
     std::sort(values.begin(), values.end());
     return values.empty() ? 0.0 : values[values.size() / 2U];
@@ -697,7 +717,10 @@ int main(int argc, char** argv) {
     bool steady = false;
     bool still = false;
     bool one_call = false;
+    bool lag = false;
+    std::shared_ptr<std::atomic_bool> previous;
     for (int arg = 2; arg < argc; ++arg) {
+        if (std::strcmp(argv[arg], "lag") == 0) lag = true;
         if (std::strcmp(argv[arg], "steady") == 0) steady = true;
         if (std::strcmp(argv[arg], "static") == 0) still = true;
         if (std::strcmp(argv[arg], "submit") == 0) one_call = true;
@@ -725,7 +748,13 @@ int main(int argc, char** argv) {
         if (!one_call) render();
         auto t3 = std::chrono::steady_clock::now();
         auto c3 = thread_counters();
-        wait_idle(g);
+        if (lag) {
+            auto current = watch_idle(g);
+            wait_for(g, previous);
+            previous = std::move(current);
+        } else {
+            wait_idle(g);
+        }
         auto t4 = std::chrono::steady_clock::now();
         if (measured) {
             write_stage.add(t0, t1, c0, c1);

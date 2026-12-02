@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <string>
@@ -1127,14 +1128,105 @@ struct progpu_native_engine {
 
     using raster_retention = progpu::native::submission_resource_retention<
         progpu::native::path_raster_resources>;
+    // Declared before the retention, whose batches hold references of its.
+    progpu::native::raster_staging_pool raster_staging;
     raster_retention retained_raster_resources;
+
+    // Retires the raster work of the submissions up to `completed`: the
+    // staging buffers of the pool go back to it, and the free ones no frame
+    // took for a while are released.
+    void retire_raster_resources(std::uint64_t completed) noexcept {
+        retained_raster_resources.retire(completed,
+            [this, completed](progpu::native::path_raster_resources& resources) noexcept {
+                try {
+                    raster_staging.give_back(resources.pooled, completed);
+                } catch (const std::bad_alloc&) {
+                    // The buffers are released with their batch instead.
+                }
+            });
+        raster_staging.trim(completed);
+    }
+
+    // The submissions made while raster work was in flight, by count and
+    // index, oldest first, each watched for its completion alone.
+    progpu::native::webgpu::submission_watch raster_watch;
+    std::deque<std::pair<std::uint64_t, std::uint64_t>> raster_submissions;
+    static constexpr std::size_t raster_submission_capacity = 256U;
+
+    // Before new raster work: the work of earlier submissions that has
+    // completed retires now. The periodic poll after a submission learns only
+    // that the queue is empty, which a host that keeps a frame or more in
+    // flight never sees: the work of up to 64 frames waited for the forced
+    // drain. Each submission made while raster work is in flight is watched on
+    // its own instead, so the work retires once its own submission completes.
+    void poll_raster_retirement() noexcept {
+#if !defined(PROGPU_NATIVE_BROWSER)
+        if (device_lost || last_submission_index == 0U ||
+            !retained_raster_resources.waits_after(submission_retirement.retired_count())) {
+            return;
+        }
+        std::uint64_t completed = submission_retirement.retired_count();
+        while (!raster_submissions.empty()) {
+            const auto [count, index] = raster_submissions.front();
+            if (count > completed && !raster_watch.done(instance, device, queue, index, count)) {
+                break;
+            }
+            completed = std::max(completed, count);
+            raster_submissions.pop_front();
+        }
+        if (raster_submissions.empty() && completed < submission_count &&
+            progpu::native::webgpu::poll_submission(instance, device, queue, last_submission_index, false)) {
+            completed = submission_count;
+        }
+        if (completed > submission_retirement.retired_count()) {
+            submission_retirement.observe_completion(completed);
+            retire_raster_resources(completed);
+        }
+#endif
+    }
+
+    // A staging buffer of raster work for `size` bytes, from the pool (see
+    // raster_staging_pool) and owned by `resources`. It may hold an earlier
+    // frame's bytes.
+    WGPUBuffer acquire_raster_staging(progpu::native::path_raster_resources& resources, const char* label,
+        std::uint64_t size, progpu::native::webgpu::buffer_usage_flags usage) {
+        size = std::max<std::uint64_t>(size, 4U);
+        if (size > max_buffer_size) {
+            return nullptr;
+        }
+        const auto key = static_cast<std::uint64_t>(usage);
+        try {
+            resources.pooled.reserve(resources.pooled.size() + 1U);
+        } catch (const std::bad_alloc&) {
+            return nullptr;
+        }
+        WGPUBuffer buffer = raster_staging.take(size, key, resources.pooled);
+        if (buffer != nullptr) {
+            wgpuBufferAddRef(buffer);
+            return buffer;
+        }
+        WGPUBufferDescriptor descriptor{};
+        descriptor.label = progpu::native::webgpu::string_view(label);
+        descriptor.size = std::min<std::uint64_t>(progpu::native::raster_staging_pool::rounded(size), max_buffer_size);
+        descriptor.usage = usage;
+        buffer = wgpuDeviceCreateBuffer(device, &descriptor);
+        if (buffer == nullptr) {
+            return nullptr;
+        }
+        resources.pooled.push_back({buffer, descriptor.size, key, 0U});
+        wgpuBufferAddRef(buffer);
+        return buffer;
+    }
 
     class raster_resource_lease final {
     public:
         raster_resource_lease(progpu_native_engine& owner, bool allocate)
             : owner_(owner), first_submission_(owner.submission_count) {
 #if !defined(PROGPU_NATIVE_BROWSER)
-            if (allocate) batch_ = &owner.retained_raster_resources.begin();
+            if (allocate) {
+                owner.poll_raster_retirement();
+                batch_ = &owner.retained_raster_resources.begin();
+            }
 #else
             // Browser WebGPU owns encoded references; no synchronous native
             // completion poll exists on that provider. Keep its existing path.
@@ -1157,7 +1249,7 @@ struct progpu_native_engine {
             owner_.retained_raster_resources.seal(*batch_, required);
             const auto completed = owner_.submission_retirement.retired_count();
             if (required <= completed) {
-                owner_.retained_raster_resources.retire(completed);
+                owner_.retire_raster_resources(completed);
             }
         }
         progpu::native::path_raster_resources& get() noexcept {
@@ -1286,6 +1378,15 @@ struct progpu_native_engine {
         compute_trace.record(this, semantic_scene_id, semantic_scene_generation,
             submission_count, "submitted", "none", 0U, 0U, 0U, 0U);
 #if !defined(PROGPU_NATIVE_BROWSER)
+        if (raster_submissions.size() < raster_submission_capacity &&
+            retained_raster_resources.pending_after(submission_retirement.retired_count()) &&
+            raster_watch.watch(queue, submission_count)) {
+            try {
+                raster_submissions.emplace_back(submission_count, last_submission_index);
+            } catch (const std::bad_alloc&) {
+                // Its completion is learned with a later one's.
+            }
+        }
         const auto retirement_action =
             submission_retirement.on_submission(submission_count);
         if (retirement_action !=
@@ -1301,7 +1402,7 @@ struct progpu_native_engine {
             if (completed) {
                 submission_retirement.observe_latest_completion(
                     submission_count);
-                retained_raster_resources.retire(submission_count);
+                retire_raster_resources(submission_count);
             }
         }
 #endif
@@ -2525,13 +2626,15 @@ struct progpu_native_engine {
             wgpuCommandEncoderRelease(semantic_encoder);
             semantic_encoder = nullptr;
         }
-        if (retained_raster_resources.size() != 0U) {
+        if (retained_raster_resources.size() != 0U || !raster_submissions.empty()) {
+            // Also runs the work-done callbacks of the watched submissions.
             if (!device_lost && last_submission_index != 0U) {
                 (void)progpu::native::webgpu::poll_submission(
                     instance, device, queue, last_submission_index, true);
             }
             retained_raster_resources.clear();
         }
+        raster_staging.clear();
         release_group_compiled();
         release_compiled_scene();
         release_semantic_layer_resources();

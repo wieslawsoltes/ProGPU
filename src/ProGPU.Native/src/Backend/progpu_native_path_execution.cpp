@@ -858,6 +858,19 @@ progpu_native_status render_paths(
         descriptor.usage = usage;
         return wgpuDeviceCreateBuffer(engine->device, &descriptor);
     };
+    // The records, segments and scatter rasters are written whole before the
+    // passes read them, and bound by the bytes written: they come from the
+    // staging pool, which keeps them for the next frames. The coverage staging is
+    // made anew, as the passes rely on its zeroed bytes where they write none.
+    const auto staging_buffer = [&](
+        const char* label,
+        std::uint64_t size,
+        progpu::native::webgpu::buffer_usage_flags usage) -> WGPUBuffer {
+        if (size == 0U) {
+            return create_buffer(label, size, usage);
+        }
+        return engine->acquire_raster_staging(temporary, label, size, usage);
+    };
     if (rasterizes) {
         path_uniform_buffer = create_buffer(
             "ProGPU native path uniforms",
@@ -892,11 +905,11 @@ progpu_native_status render_paths(
                         WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
             }
         }
-        path_record_buffer = create_buffer(
+        path_record_buffer = staging_buffer(
             "ProGPU native path records",
             path_records.size() * sizeof(gpu_path_record),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        path_segment_buffer = create_buffer(
+        path_segment_buffer = staging_buffer(
             "ProGPU native path segments",
             frame->segment_count * sizeof(progpu_native_path_segment),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
@@ -1499,7 +1512,7 @@ progpu_native_status render_paths(
                 words.insert(words.end(), {raster.atlas_x, raster.atlas_y, raster.width, raster.height,
                     raster.output_offset, raster.output_bytes_per_row, engine->path_atlas_size, 0U});
             }
-            temporary.scatter_rasters = create_buffer(
+            temporary.scatter_rasters = staging_buffer(
                 "ProGPU native path coverage scatter rasters",
                 words.size() * sizeof(std::uint32_t),
                 WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);

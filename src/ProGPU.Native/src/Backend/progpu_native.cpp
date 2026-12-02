@@ -958,6 +958,9 @@ progpu_native_status progpu_native_engine_get_memory_census(
     if (engine->device_lost)
         return engine->fail(PROGPU_NATIVE_STATUS_DEVICE_LOST, "The native memory census belongs to a lost device.");
     const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+    // Raster work whose submissions have completed is released first: the
+    // census counts what the GPU may still read.
+    engine->poll_raster_retirement();
     try {
         *census = progpu::native::collect_census(*engine);
         engine->last_error.clear();
@@ -1033,7 +1036,7 @@ progpu_native_status progpu_native_engine_poll_submission(
     if (completed && submission_index == engine->last_submission_index) {
         engine->submission_retirement.observe_latest_completion(
             engine->submission_count);
-        engine->retained_raster_resources.retire(engine->submission_count);
+        engine->retire_raster_resources(engine->submission_count);
     }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
