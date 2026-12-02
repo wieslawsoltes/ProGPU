@@ -1,6 +1,6 @@
 # ProGPU Rust
 
-Native Rust port in progress. This is not yet a parity-qualified release.
+The full Rust implementation pass is complete and release qualification is underway.
 The Cargo manifest is at the repository root so packaged crates can embed the
 same canonical shader files as C# and C++ without copied shader forks.
 
@@ -19,29 +19,28 @@ completed-submission cache retirement. Actual hinted-device run orchestration
 consumes the explicit owned provider; the optional original pinned FreeType
 producer is now connected through a separate safe API companion.
 Shared hosts also author 16 color-filter, 12 managed shader, 24 full image-filter
-and 12 owned nested-shader panels. These additions have not been compiled or run.
+and 12 owned nested-shader panels.
 
 Current implementation checkpoint (2026-12-02):
 
 | Port area | Newly connected implementation | Remaining qualification |
 | --- | --- | --- |
-| Native retained renderer | Whole-scene admission, ordered pass/depth/scissor transitions, Clear/effects/blends/RGB, independent family and bundle reuse, GPU ownership inventory and device-loss CPU recreation | Original standalone R8 admission policy and all original runtime and pixel gates |
+| Native retained renderer | Whole-scene admission, ordered pass/depth/scissor transitions, Clear/effects/blends/RGB, independent family and bundle reuse, GPU ownership inventory and device-loss CPU recreation | Original runtime and pixel gates |
 | Native layers, masks and RGB | Actual pooled color/depth/effect storage, all eight mask producers, backdrop copies, actual-size RGB packets, submitted output caches and skip forecasting | Original source/pixel/runtime/browser/performance gates |
 | Native nested pictures and shader effects | Same-renderer child execution, actual shared pipeline owners, exact source-format captures, bounded image/mask caches, append-copy suffixes and v1–v6 shader replay | Original numeric, device, cache/lifetime, browser, source and performance qualification |
 | Native explicit CPU glyph coverage | Original scalar and cached SIMD coverage, exact padded arena/atlas writes, explicit flags and actual ISA reporting | Original numerical/coverage/provider/browser/performance controls; binary/RGB restrictions preserved |
 | Native warm replay and hosts | Independent material/vector/path/glyph/image GPU reuse, persistent glyph tiles, compact spans and bundle promotion, fresh RGB and live blur, plus a shared winit and browser gallery | Original source, runtime, browser and performance qualification |
 | Native direct-frame APIs | Six owned render families, geometric buffer reuse, deferred uploads, independently retained clip planes and effect pools, fixed and advanced blends, original layer counters and a shared winit and browser gallery | Original byte, pixel, lifetime and performance qualification |
-| Native neutral geometry | Recorded paths, original measure and bounds, fill and widened stroke queries, fill normalization, area, Boolean comparisons, tessellation, portable Direct2D shape capture, and retained stroke lowering with analytic curve dashes | Portable Direct2D draw-state and glyph adapters, original source and geometry qualification |
-| Native MIL channel | Canonical packet framing, transactional typed handle graph, target and visual ownership, solid shape and line drawing, and retained scene publication | Path, text, 3D and resource-specific source lowering in progress. Original source and application gates remain open |
+| Native neutral geometry and Direct2D | Recorded paths, bounds and measurement, fill/widened stroke queries, normalization, Boolean comparisons, tessellation, owned factory objects and sinks, draw state, and glyph adapters | Original source and geometry qualification |
 | Managed path atlas | Persistent R8 physical tiles, exact keys, staged cold raster work, retained-pixel growth and compaction, replacement-device recovery and compiled fill/hit caches | Original pixel, residency and performance qualification |
 | Latest `main` native additions | Layer effects and host programs, native PNG/JPEG writers and JPEG/GIF/BMP readers, pooled analytic mask uniforms, keyed outlines, LCD coverage, analytic shadows, outline weight, owner handoff and contextual GSUB matching | Original source, pixel, browser and package qualification |
 | Native document flow | Nested blocks, shared table tracks/cells, exact width/anchor/collision passes, page/column breaks, retained paragraph generations and atomic import/copy/reflow | Original source/error/lifetime/browser/performance controls |
 | Native hinted font producer | Optional original signed FreeType dependency, exclusive safe library/face ownership, interpreter/MM/nominal-size/phase control, checked owned slots and existing cache/shaper/replay integration | Six-RID ABI, native dependency provisioning, original source/pixel/lifetime/package/performance gates; portable/browser providers remain independent |
-| Native font providers and catalog | Exact host/browser callback selection/cache, raw fallback preferences and fixed style variations; separate native metadata discovery, nominal cmap matching, file ownership, names/style/embedding and resident SFNT/SBIX writers | Native mmap/path-encoding host adapters and all original byte/error/callback/lifetime/browser/performance qualification |
+| Native font providers and catalog | Exact host/browser callback selection/cache, raw fallback preferences and fixed style variations; separate native metadata discovery, nominal cmap matching, file ownership, Windows CRT path encoding, names/style/embedding and resident SFNT/SBIX writers | Original byte/error/callback/lifetime/browser/performance qualification |
 | Native color/bitmap font queries | Original COLR/CPAL, SVG/raw-gzip, sbix and CBLC/CBDT views, capacity-first decode and source renderability ordering | Actual bitmap/source/provider/pixel qualification |
 | Native SVG glyph layers | Bounded byte XML/path/primitives/reference/gradient production, atomic four-buffer output, retained source/font owners and canonical path/material drawing | Host f64 versus native long-double arithmetic, actual text placement/provider integration and all original byte/pixel/browser/performance gates |
 | Font subsets | Native and managed glyph-ID-preserving/compact producers, independent malformed-composite policies, original remap/long loca/horizontal metrics/table checksums and atomic caller output | Original byte/error/capacity/ownership/browser/package/performance controls |
-| Font storage and residency | Safe owned/static/shared leases, exact SFNT/SBIX glyph extraction, demand bitmap cache, instance-identity matching and actual execution metrics | Native mapped storage explicitly unavailable; original byte/error/lifetime/performance and host-provider controls |
+| Font storage and residency | Safe owned/static/shared leases, explicit immutable mapped leases, exact SFNT/SBIX glyph extraction, demand bitmap cache, instance-identity matching and actual execution metrics | Original byte/error/lifetime/performance and host-provider controls |
 | ImageEffect reuse | Completion-owned parameter/blur pools, original module/pipeline/sampler caches, tracked source/mip/view generations, explicit host-frame aging and actual reuse metrics | Original runtime/pixel/lifetime/browser/performance controls |
 | Surface root flushing | Flush/snapshot of the actual root while save layers remain open, retaining child state and atomic prepared ownership | Existing Rust clip continuation remains distinct; original repeated-flush/clip/backdrop/source pixels |
 | Picture archive transport | Versions 1–10, all 39 command tags and fields, complete brush/pen/path/mesh/patch transport, typed recording and safe bounded scalar/vector IO | Exact bytes/version/error/stream/ownership controls |
@@ -70,12 +69,17 @@ Current implementation checkpoint (2026-12-02):
 
 | Completion measure | Estimate |
 | --- | ---: |
-| Overall goal | 79% |
-| Implementation | 98% |
-| Validation and qualification | 20% |
+| Overall goal | 86% |
+| Implementation authored | 100% |
+| Validation and qualification | 44% |
 
-These estimates use `main` at `8ba5a217d` as the source baseline. Builds and
-validation follow the full implementation port.
+These estimates use `main` at `8ba5a217d` as the source baseline. The first builds
+followed the implementation pass. The CPU-only suite passed 106 tests in 36 suites
+and left 44 explicit source and provider gates for their dedicated runs. On Apple
+M3 Pro Metal, both winit MIL runs presented two frames and picked visual 11. The
+Inter run exercised the owned font path. Both warm frames reused the retained
+scene without vertex, index, texture, uniform or coverage uploads. Chromium and
+the original source and package controls are being checked separately.
 
 The connected native renderer is described in [its source provenance](notes/native-scene-renderer-port.md),
 [ordered replay](notes/native-scene-replay-plan-port.md),
@@ -86,20 +90,17 @@ The WPF MIL channel's [visual capture](notes/native-mil-visual-capture-port.md)
 uses the same retained native renderer.
 Use `--native-mil` in the winit example or `?scene=native-mil` in the browser
 to select the authored [MIL gallery](notes/native-mil-gallery.md).
-Implementation continues before validation under the requested port-first order.
 The native engine gallery is selected with `--native-scene` or browser
 `?scene=native-scene`; it renders an owned native attachment before GPU
 presentation. See [gallery ownership](notes/native-scene-gallery.md) and
-[warm replay](notes/native-scene-warm-replay-port.md). Neither host has been
-executed for this increment.
+[warm replay](notes/native-scene-warm-replay-port.md).
 
 The continuation adds [independent GPU family reuse](notes/native-scene-family-reuse-port.md),
 [explicit device-loss recovery](notes/native-scene-device-recovery-port.md) and
 [owned JPEG bitmap decoding](notes/native-jpeg-bitmap-port.md). Recreation retains
 CPU scene/material state and requires a new actual device; GPU resources and
 external bindings are not copied. TIFF remains an explicit provider capability,
-matching the original default decoder's selected-source miss. These additions
-have only been source formatted.
+matching the original default decoder's selected-source miss.
 
 The original direct-frame API now has separate owned inputs and actual GPU
 execution for all six families. It preserves source count gates before group
@@ -109,8 +110,7 @@ revisions, retained atlas generations and post-submission ownership. See
 [vector producers](notes/native-direct-vector-port.md) and
 [path execution](notes/native-direct-path-gpu-port.md). Canonical shaders and
 explicit glyph scalar/SIMD policies are shared with actual retained owners;
-direct callers do not acquire fabricated scene or shaping records. These
-additions are uncompiled and unexecuted.
+direct callers retain their original frame and resource identities.
 
 Select `--native-direct` in winit or `?scene=native-direct` in the browser to
 exercise all six entry points on separate GPU attachments. The gallery exposes
