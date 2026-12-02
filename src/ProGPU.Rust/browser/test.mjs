@@ -165,10 +165,13 @@ async function validateMilGallery(page, dpr) {
     }, token));
   };
   const hit = await query(214, 303, maximumResults);
-  assert.equal(hit.hit, 1);
-  assert.equal(hit.id, 11);
-  assert.equal(hit.orderedResults[0]?.id, 11);
-  assert.ok(hit.orderedResults.length <= maximumResults);
+  // The list summary counts every precise hit. The filled panel is beneath the path.
+  assert.equal(hit.hit, 2);
+  assert.equal(hit.id, -1);
+  assert.deepEqual(hit.orderedResults.map(result => result.id), [11, 10]);
+  const best = await query(214, 303, 0);
+  assert.equal(best.hit, 1);
+  assert.equal(best.id, 11);
   const origin = await query(-0, 0, 0);
   assert.equal(origin.hit, 0);
   assert.deepEqual(origin.orderedResults, []);
@@ -197,7 +200,7 @@ async function validateMilGallery(page, dpr) {
   assert.ok(Math.max(shore[1], shore[2]) > shore[0] + 55, `MIL path gradient: ${shore}`);
   const errors = await page.evaluate(async () => [...(await window.progpuReady).errors]);
   assert.deepEqual(errors, []);
-  return { draws: metrics.milDraws, visuals: metrics.milVisuals, hit, background, mint, shore };
+  return { draws: metrics.milDraws, visuals: metrics.milVisuals, hit, best, background, mint, shore };
 }
 
 try {

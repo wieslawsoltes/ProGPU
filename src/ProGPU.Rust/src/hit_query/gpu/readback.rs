@@ -15,7 +15,10 @@ impl HitQueryOutput {
     pub fn index(&self) -> &Arc<ArchiveHitIndex> {
         &self.index
     }
-    /// Winning primitive and original traversal counters.
+    /// Original traversal counters and query-specific summary. Best-hit mode
+    /// returns the winning primitive when present. A dispatched list reports
+    /// the total hits in `hit` with summary owner ID `-1`. [`Self::hits`] supplies
+    /// the distinct ordered owners within the requested capacity.
     pub fn summary(&self) -> HitResult {
         self.records[0]
     }
