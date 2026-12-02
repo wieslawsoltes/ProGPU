@@ -93,6 +93,7 @@ pub struct NativeDrawExecutionPlan {
     costs: Arc<[NativeDrawCommandCost]>,
     compilation: NativeCompilationBudget,
     metrics: NativeDrawPlanMetrics,
+    state_mask_kind: Option<u32>,
     engine_flags: u32,
     max_buffer_size: u64,
     antialias_padding: f32,
@@ -170,6 +171,7 @@ impl NativeDrawExecutionPlan {
             Vec::new(),
         );
         let mut metrics = NativeDrawPlanMetrics::default();
+        let mut state_mask_kind = None;
         let mut compilation = NativeCompilationBudget::default();
         while let Some(current) = cursor.next_command()? {
             let command = current.command();
@@ -205,7 +207,9 @@ impl NativeDrawExecutionPlan {
             if per_point && kind != SCENE_COMMAND_DRAW_PATH {
                 return Err(Error::UnsupportedExecution);
             }
-            masks::preflight(&current, &mut masks, &mut metrics)?;
+            if let Some(kind) = masks::preflight(&current, &mut masks, &mut metrics)? {
+                state_mask_kind = Some(kind);
+            }
             let mut cost = NativeDrawCommandCost {
                 command_index: current.command_index,
                 family: NativeDrawFamily::Vector,
@@ -308,6 +312,7 @@ impl NativeDrawExecutionPlan {
             costs: costs.into(),
             compilation,
             metrics,
+            state_mask_kind,
             engine_flags,
             max_buffer_size,
             antialias_padding,
@@ -321,6 +326,10 @@ impl NativeDrawExecutionPlan {
     }
     pub fn ordered_frames(&self) -> &[NativeCommandFrame] {
         &self.ordered
+    }
+    /// Original group-mask category of the last admitted per-draw mask.
+    pub fn state_mask_kind(&self) -> Option<u32> {
+        self.state_mask_kind
     }
     pub fn vector_frames(&self) -> &[NativeCommandFrame] {
         &self.vector

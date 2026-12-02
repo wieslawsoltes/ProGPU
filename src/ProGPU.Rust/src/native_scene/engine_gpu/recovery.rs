@@ -121,7 +121,7 @@ impl NativeDeviceRecovery {
     pub(super) fn set_owner_thread(&mut self, owner: ThreadId) {
         self.owner = owner;
     }
-    fn require_owner(&self) -> Result<(), NativeSceneRecoveryError> {
+    pub(super) fn require_owner(&self) -> Result<(), NativeSceneRecoveryError> {
         if thread::current().id() != self.owner {
             Err(NativeSceneRecoveryError::WrongThread)
         } else {

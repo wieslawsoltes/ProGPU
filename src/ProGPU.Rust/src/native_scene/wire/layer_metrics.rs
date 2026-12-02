@@ -1,4 +1,4 @@
-//! Original pointer-free direct layer GPU receipt.
+//! Original pointer-free layer GPU receipt for direct and retained scene replay.
 use super::*;
 
 record!(LayerMetrics, 200, {

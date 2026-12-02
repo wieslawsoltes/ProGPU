@@ -145,6 +145,7 @@ pub struct NativeMaskEngine {
     clip_atlas_size: u32,
     direct_clip: Option<Arc<clip::PreparedClip>>,
     analytic_slots: MaskUniformSlots,
+    binding_generation: u32,
 }
 
 impl GpuMemoryOwner for NativeMaskEngine {
@@ -194,6 +195,7 @@ impl NativeMaskEngine {
             clip_atlas_size: 1024,
             direct_clip: None,
             analytic_slots: MaskUniformSlots::default(),
+            binding_generation: 0,
         })
     }
     pub fn preflight(
@@ -271,6 +273,9 @@ impl NativeMaskEngine {
     }
     pub(crate) fn flush_analytic_slots(&mut self) -> (u64, u64) {
         self.analytic_slots.flush(&self.queue)
+    }
+    pub(crate) fn binding_generation(&self) -> u32 {
+        self.binding_generation
     }
     pub(crate) async fn prepare_for_replay(
         &mut self,
@@ -547,7 +552,7 @@ impl NativeMaskEngine {
             let pipelines = self.pipelines.as_ref().ok_or(Error::ResourceDomain)?;
             let sampler = &self.samplers.as_ref().ok_or(Error::ResourceDomain)?
                 [usize::from(sampling == MaskSampling::Linear)];
-            let binding = if pooled && matches!(node, MaskNode::Analytic(_)) {
+            let (binding, new_binding) = if pooled && matches!(node, MaskNode::Analytic(_)) {
                 let (binding, page, slot) = NativeMaskBinding::prepare_pooled_analytic(
                     pipelines,
                     texture.clone(),
@@ -558,11 +563,21 @@ impl NativeMaskEngine {
                 .await?;
                 metrics.analytic_uniform_pages += u64::from(page);
                 metrics.analytic_slot_bindings += u64::from(slot);
-                binding
+                (binding, slot)
             } else {
-                NativeMaskBinding::prepare(pipelines, texture.clone(), sampler, uniforms, chain)
-                    .await?
+                (
+                    NativeMaskBinding::prepare(
+                        pipelines,
+                        texture.clone(),
+                        sampler,
+                        uniforms,
+                        chain,
+                    )
+                    .await?,
+                    true,
+                )
             };
+            self.binding_generation = self.binding_generation.wrapping_add(u32::from(new_binding));
             let binding = Arc::new(binding);
             metrics.uniform_upload_bytes += binding.upload_bytes();
             Ok(PreparedNode {

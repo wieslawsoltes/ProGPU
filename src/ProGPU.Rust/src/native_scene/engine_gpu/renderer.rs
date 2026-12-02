@@ -19,6 +19,7 @@ use crate::{
 };
 mod compile;
 mod hit_test;
+mod layer_metrics;
 mod metrics;
 mod pictures;
 mod prepare;
@@ -28,6 +29,7 @@ mod reuse;
 use compile::NativeSceneCandidate;
 use hit_test::RetainedHitQueries;
 pub use hit_test::{NativeHitQueryError, NativeHitQueryResult, NativeHitTestIndexStatus};
+use layer_metrics::LayerMetricHistory;
 use recovery::NativeDeviceRecovery;
 pub use recovery::{NativeRetainedCpuState, NativeSceneRecoveryError};
 use reuse::NativeReplayReuse;
@@ -167,6 +169,13 @@ impl NativeSceneRenderer {
         Ok(cache_raster_limits(&self.core.device)?)
     }
 
+    /// Last submitted retained scene layer metrics on the original owner thread.
+    /// The receipt remains available after device loss without GPU work.
+    pub fn layer_metrics(&self) -> Result<wire::LayerMetrics, NativeSceneRecoveryError> {
+        self.core.recovery.require_owner()?;
+        Ok(self.core.layer_metrics.last())
+    }
+
     pub fn last_submission(
         &self,
     ) -> Result<Option<NativeSubmissionReceipt>, NativeSceneRecoveryError> {
@@ -300,6 +309,7 @@ struct NativeSceneGpuContext {
     reuse: Option<NativeReplayReuse>,
     span_bundles: SpanBundleCache,
     submissions: SubmissionInventory<NativeSubmittedReplay>,
+    layer_metrics: LayerMetricHistory,
 }
 impl NativeSceneGpuContext {
     #[allow(clippy::too_many_arguments)]
@@ -346,6 +356,7 @@ impl NativeSceneGpuContext {
             reuse: None,
             span_bundles: SpanBundleCache::default(),
             submissions: SubmissionInventory::default(),
+            layer_metrics: LayerMetricHistory::default(),
         })
     }
     fn visit_retained_gpu_memory(

@@ -75,3 +75,23 @@ page and subtree metrics retain additional physical work separately. Existing
 numeric, source-font, binary-scan, original Windows/provider/package/application,
 native/browser pixel, device-loss, lifetime and performance gates remain required.
 This authored integration is not evidence that those gates passed.
+
+## Retained layer receipt
+
+`NativeSceneRenderer::layer_metrics` returns the original 200-byte receipt for
+the last successful scene submission on the owner thread. The receipt starts
+empty, resets after successful layer-free replay and stays available after device
+loss. Fresh and retained submissions use the same publisher. Source budgets
+retain the original pooled color/effect and destination accounting, while
+assigned slots supply physical texture generations. Actual submitted content
+passes, effect passes, cache outcomes and source-accounted uploads fill their
+original fields. Allocation counts follow the Rust owners, including immutable
+effect parameter generations and actual pooled mask bindings. Source-only
+composite count and effect/mask categories remain separate from emitted draws.
+
+The original getter and retained publisher were read from
+`Backend/progpu_native.cpp` (`195d3540b27d9df398db48053b25fadd11d5de10a0dc57684888c142bef51d53`)
+and `Scene/progpu_native_semantic_render_execution.cpp`
+(`515727ca5e1722697370abede43b8f2f5e0d64bb827ceedec9dd45ad451f69c3`).
+The original cold/warm mask and effect provider controls remain qualification
+gates for the receipt.

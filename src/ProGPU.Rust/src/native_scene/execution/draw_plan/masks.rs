@@ -3,9 +3,9 @@ pub(super) fn preflight(
     frame: &NativeCommandFrame,
     budgeted: &mut [bool],
     metrics: &mut NativeDrawPlanMetrics,
-) -> Result<(), Error> {
+) -> Result<Option<u32>, Error> {
     if frame.state.flags & SCENE_STATE_MASK == 0 {
-        return Ok(());
+        return Ok(None);
     }
     let kind = frame.command().record.kind;
     if matches!(
@@ -83,5 +83,11 @@ pub(super) fn preflight(
     }
     metrics.has_masked_glyphs |= !chain && glyph;
     metrics.has_masked_images |= !chain && kind == SCENE_COMMAND_DRAW_IMAGE;
-    Ok(())
+    Ok(Some(
+        if chain || mask == SCENE_LAYER_MASK_ROUNDED_RECTANGLE {
+            GROUP_MASK_ROUNDED_RECTANGLE
+        } else {
+            GROUP_MASK_TEXTURE
+        },
+    ))
 }

@@ -438,6 +438,13 @@ impl NativeSceneGpuContext {
         if let Some(span_bundles) = span_bundles {
             self.span_bundles = span_bundles;
         }
+        let layer_metrics = self.layer_metrics.submitted(
+            &resources,
+            &result,
+            execution,
+            false,
+            self.masks.binding_generation(),
+        );
         self.reuse = Some(NativeReplayReuse::submitted(
             resources,
             external,
@@ -456,6 +463,7 @@ impl NativeSceneGpuContext {
             pictures.work_metrics(),
             pictures.mask_work_metrics(),
         )?;
+        self.layer_metrics = layer_metrics;
         Ok(result)
     }
 }
