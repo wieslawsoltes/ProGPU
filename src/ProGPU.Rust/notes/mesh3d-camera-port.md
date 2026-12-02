@@ -24,11 +24,23 @@ zoom, Shift/orthographic key panning, radius/width/pole clamps and atomic view
 application. It reports real property-change and viewport-invalidation counts;
 width changes outside ApplyCameraState reset navigation initialization exactly as
 OnCameraChanged does. The host calls camera_changed for external property changes
-or owner replacement. Focus/enablement, pointer capture and drag threshold,
-selection gestures, event subscriptions and platform key translation remain
-independent host input adapters. No event callbacks are retained in GPU packets.
+or owner replacement.
 
-Independent XYZ and cofactor lanes use safe SIMD; dependent reductions and
-controller transitions preserve order. All operations are bounded O(1), without
-allocations or GPU work. Source formatted only: no build, tests, execution,
-fixtures, artifacts or pixel/package qualification.
+`Viewport3DInput` consumes original focus, enablement, pointer and modifier
+data. It preserves primary press order, secondary/orthographic pan, the four-pixel
+drag threshold, first-move arbitration and cancellation. Region preview and
+completion retain original window/crossing/fence semantics. A lasso samples at
+one unit and preserves the original 4,096-slot truncation rule. Completed points
+borrow the actual input buffer for the synchronous result. Focus and capture
+requests use explicit host actions and GPU packets hold immutable cameras.
+
+The winit Mesh3D gallery routes native events to the selected viewport and
+reuses its retained scene and texture owners on camera updates. Winit button
+events use the window event stream's current cursor position. Camera revisions
+prepare on the next redraw. Windows source callback/event qualification and
+original browser input controls remain independent.
+
+Independent XYZ and cofactor lanes use safe SIMD. Dependent reductions and
+controller transitions preserve order. The input buffer is allocated once and
+navigation uses O(1) work per event. Source formatting was the only execution.
+Build, original pixels and package qualification remain pending.

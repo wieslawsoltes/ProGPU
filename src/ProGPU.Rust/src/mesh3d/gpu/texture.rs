@@ -2,9 +2,10 @@
 use super::*;
 use crate::image_effect::YuvConversion;
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct BlurKey {
+pub(super) struct BlurKey {
     textures: [wgpu::Texture; 2],
     generations: [u32; 5],
+    alpha: ImageAlpha,
     sigma: u32,
     conversion: Option<[u32; 16]>,
 }
@@ -112,7 +113,7 @@ impl Mesh3DEngine {
             .leases
             .try_reserve_exact(request.viewport.meshes.len())
             .map_err(|_| Error::Capacity)?;
-        let mut prepared = HashMap::<BlurKey, Arc<PreparedImageBlur>>::new();
+        let mut scheduled = HashSet::new();
         for (index, mesh) in request.viewport.meshes.iter().enumerate() {
             let admission = plan.materials.get(index).ok_or(Error::ResourceDomain)?;
             let planar = admission.request == MeshTextureRequest::Planar;
@@ -179,13 +180,18 @@ impl Mesh3DEngine {
                     let key = generations.map(|generations| BlurKey {
                         textures,
                         generations,
+                        alpha,
                         sigma: sigma.to_bits(),
                         conversion: conversion.map(|v| {
                             bytemuck::cast::<YuvConversion, [f32; 16]>(v).map(f32::to_bits)
                         }),
                     });
-                    let blur = if let Some(existing) = key.as_ref().and_then(|k| prepared.get(k)) {
-                        existing.clone()
+                    let blur = if let Some(existing) = key
+                        .as_ref()
+                        .and_then(|key| self.prepared_blurs.get(key))
+                        .and_then(Weak::upgrade)
+                    {
+                        existing
                     } else {
                         if self.blur.is_none() {
                             self.blur = Some(ImageBlurEngine::new(
@@ -240,22 +246,26 @@ impl Mesh3DEngine {
                             .live_blur_texture_allocations
                             .checked_add(blur.metrics().texture_allocations)
                             .ok_or(Error::Capacity)?;
-                        metrics.live_blur_passes = metrics
-                            .live_blur_passes
-                            .checked_add(2)
-                            .ok_or(Error::Capacity)?;
                         metrics.live_blur_texture_bytes = metrics
                             .live_blur_texture_bytes
                             .checked_add(blur.metrics().texture_bytes)
                             .ok_or(Error::Capacity)?;
-                        result.blurs.try_reserve(1).map_err(|_| Error::Capacity)?;
-                        result.blurs.push(blur.clone());
                         if let Some(key) = key {
-                            prepared.try_reserve(1).map_err(|_| Error::Capacity)?;
-                            prepared.insert(key, blur.clone());
+                            self.prepared_blurs
+                                .try_reserve(1)
+                                .map_err(|_| Error::Capacity)?;
+                            self.prepared_blurs.insert(key, Arc::downgrade(&blur));
                         }
                         blur
                     };
+                    if scheduled.insert(Arc::as_ptr(&blur)) {
+                        result.blurs.try_reserve(1).map_err(|_| Error::Capacity)?;
+                        result.blurs.push(blur.clone());
+                        metrics.live_blur_passes = metrics
+                            .live_blur_passes
+                            .checked_add(blur.metrics().render_passes)
+                            .ok_or(Error::Capacity)?;
+                    }
                     source = blur.output().clone();
                     chroma = source.clone();
                     alpha = blur.alpha();

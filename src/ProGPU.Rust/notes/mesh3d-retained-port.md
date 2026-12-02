@@ -30,10 +30,13 @@ consumer, including loaded targets and retained AA children. The output image
 owns the complete GPU/source lease generation; normal submission retention also
 transfers the source through actual queue completion. Preparation itself does
 not submit these viewport passes. Explicit host frame numbers drive cache aging;
-nested preparations do not restart the viewport ordinal. Per-viewport metrics
-retain original generation/cache counters, with actual uploads and draws also
-included in ordinary scene totals. Source camera, material and GPU receipts are
-in [source](mesh3d-source-port.md) and [GPU](mesh3d-gpu-port.md) notes.
+nested preparations do not restart the viewport ordinal. Per-viewport
+preparation metrics retain original generation/cache counters. Identical current
+live blur inputs share their actual prepared output. Encoder-local execution
+runs that blur before its first consumer, including across retained AA scopes in
+the same scene encoder. Replay receipts report the actual reduced draw count.
+Source camera, material and GPU receipts are in [source](mesh3d-source-port.md)
+and [GPU](mesh3d-gpu-port.md) notes.
 
 The shared native `--mesh3d` and browser `?scene=mesh3d` gallery authors six actual
 source viewports: solid lighting, wireframe, solid-wireframe, gradient/occluded
@@ -43,6 +46,5 @@ models, four light kinds and independent final consumer clipping/masking.
 Only implementation and source formatting were performed. Compilation, original
 bytes/pixels, native/browser execution, source-provider/package controls and
 sustained performance/lifetime qualification remain open. General late-camera
-text/path, platform source adapters, static-DXF providers and encoder-wide blur
-execution dedup retain independent boundaries; this integration does not qualify
-them or change canonical shaders/compiler defaults.
+text/path, platform source adapters and static-DXF providers retain separate
+original gates.

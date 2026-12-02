@@ -24,9 +24,9 @@ Implemented source inventory:
   ten original sampler policies, filterable and R16/RG16 integer-load bindings,
   original YUV/material record inputs and premultiplied source metadata.
 - Original live Gaussian eligibility and managed float kernels, including planar
-  decode into RGBA16F. Dedup within a prepared viewport requires actual texture,
-  content/view generation, conversion and sigma identity. Missing generations
-  never invent a stable source revision.
+  decode into RGBA16F. Reuse across prepared viewports compares actual plane
+  texture identities, content/view generations, alpha policy, conversion and
+  sigma. Inputs without a generation retain independent live programs.
 - Geometry cache identity/version, per-viewport record/edge generation and exact
   opacity keys, cached white bindings and sample/family shader/pipeline caches.
   Later preparations cannot overwrite a retained earlier generation. Gaussian
@@ -61,12 +61,15 @@ pixels for an absent external target. Nonempty null-geometry inventories still
 clear their real target. Archive DataParam remains an unsupported external wire
 slot; no viewport provider is synthesized by decoding.
 
-Remaining boundaries: shared encoder-wide blur execution dedup and the original
-mutable allocation profile require an explicit encoding/ownership batch and are
-not inferred from frame numbers. Platform source providers still must supply
-actual leases/context generations. General late-camera text/path is separate.
-Compilation, GPU execution, browser pixels and performance qualification remain
-deferred. No build, check, test, fixture, browser or benchmark was run.
+Ordinary scene encoding shares actual live blur outputs with retained AA
+children on the same encoder. `Mesh3DEncoder` provides the equivalent scope for
+direct viewport encoding. Each separate encoder produces its own live passes.
+Per-viewport prepare counters distinguish new allocations from reuse.
+
+Platform source providers still supply actual leases/context generations.
+The original mutable allocation profile, general late-camera text/path,
+compilation, GPU execution, browser pixels and performance qualification retain
+separate original gates. Source formatting only was run.
 
 | Original source | SHA-256 |
 |---|---|

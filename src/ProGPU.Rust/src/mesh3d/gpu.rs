@@ -5,7 +5,10 @@ use crate::{
     image_effect::{BlurInput, BlurStorage, ImageBlurEngine, PreparedImageBlur},
     path::ExecutionPreference,
 };
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Weak,
+};
 use wgpu::util::DeviceExt;
 mod cost;
 pub use cost::Mesh3DResourcePlan;
@@ -114,6 +117,8 @@ pub struct Mesh3DMetrics {
     pub geometry_buffer_resident_bytes: u64,
     pub viewport_buffer_bytes: u64,
     pub logical_target_texture_bytes: u64,
+    /// Prepared work for an isolated viewport, or the actual encoded count in
+    /// the result of Mesh3DEncoder::encode.
     pub live_blur_passes: u32,
     pub live_blur_texture_bytes: u64,
     pub live_blur_texture_allocations: u32,
@@ -158,6 +163,57 @@ pub struct PreparedMesh3D {
     resources: Arc<PreparedResources>,
     image: GpuImage,
 }
+
+#[derive(Default)]
+pub(crate) struct EncodedMesh3DBlurs {
+    outputs: HashSet<wgpu::Texture>,
+    skipped: u32,
+}
+
+impl EncodedMesh3DBlurs {
+    pub(crate) fn skipped(&self) -> u32 {
+        self.skipped
+    }
+
+    fn encode(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        blur: &PreparedImageBlur,
+    ) -> Result<u32, Error> {
+        let passes = blur.metrics().render_passes;
+        if self.outputs.contains(blur.output()) {
+            self.skipped = self.skipped.checked_add(passes).ok_or(Error::Capacity)?;
+            return Ok(0);
+        }
+        self.outputs.try_reserve(1).map_err(|_| Error::Capacity)?;
+        self.outputs.insert(blur.output().clone());
+        blur.encode_owned(encoder);
+        Ok(passes)
+    }
+}
+
+/// Consecutive Mesh3D viewport execution on one actual command encoder. The
+/// same prepared live blur output is produced before its first consumer.
+pub struct Mesh3DEncoder<'a> {
+    encoder: &'a mut wgpu::CommandEncoder,
+    blurs: EncodedMesh3DBlurs,
+}
+
+impl<'a> Mesh3DEncoder<'a> {
+    /// Begin an encoder-local execution scope. A different encoder starts cold.
+    pub fn new(encoder: &'a mut wgpu::CommandEncoder) -> Self {
+        Self {
+            encoder,
+            blurs: Default::default(),
+        }
+    }
+
+    /// Encode one prepared viewport and report its actual live-blur passes.
+    pub fn encode(&mut self, prepared: &PreparedMesh3D) -> Result<Mesh3DMetrics, Error> {
+        prepared.encode_shared(self.encoder, &mut self.blurs)
+    }
+}
+
 impl PreparedMesh3D {
     pub fn image(&self) -> &GpuImage {
         &self.image
@@ -168,9 +224,22 @@ impl PreparedMesh3D {
     /// Encode original live-material blur, viewport clear, fronts, backs and edges.
     /// No source callbacks or queue submissions occur here.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) -> Result<Mesh3DMetrics, Error> {
+        Mesh3DEncoder::new(encoder).encode(self)
+    }
+
+    pub(crate) fn encode_shared(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        blurs: &mut EncodedMesh3DBlurs,
+    ) -> Result<Mesh3DMetrics, Error> {
         let r = &self.resources;
+        let mut metrics = r.metrics;
+        metrics.live_blur_passes = 0;
         for blur in &r.blurs {
-            blur.encode_owned(encoder);
+            metrics.live_blur_passes = metrics
+                .live_blur_passes
+                .checked_add(blurs.encode(encoder, blur)?)
+                .ok_or(Error::Capacity)?;
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ProGPU original Mesh3D offscreen"),
@@ -243,7 +312,7 @@ impl PreparedMesh3D {
             pass.draw(0..draw.vertices, 0..draw.instances);
         }
         drop(pass);
-        Ok(r.metrics)
+        Ok(metrics)
     }
     /// Retain all actual producer callbacks after the caller's real submission.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
@@ -272,6 +341,7 @@ pub struct Mesh3DEngine {
     samplers: HashMap<ImageSampling, wgpu::Sampler>,
     blur: Option<ImageBlurEngine>,
     blur_pool: Vec<Arc<crate::image_effect::ImageBlurStorage>>,
+    prepared_blurs: HashMap<texture::BlurKey, Weak<PreparedImageBlur>>,
     used_blurs: usize,
     frame: u64,
     explicit_frame: bool,
@@ -305,6 +375,7 @@ impl Mesh3DEngine {
             samplers: HashMap::new(),
             blur: None,
             blur_pool: Vec::new(),
+            prepared_blurs: HashMap::new(),
             used_blurs: 0,
             frame: 0,
             explicit_frame: false,
@@ -315,8 +386,14 @@ impl Mesh3DEngine {
         self.frame = frame;
         self.viewport_index = 0;
         self.used_blurs = 0;
+        self.prepared_blurs.clear();
         self.retire_unused_blurs();
         self.explicit_frame = true;
+    }
+    pub(crate) fn enter_frame(&mut self, frame: u64) {
+        if !self.explicit_frame || self.frame != frame {
+            self.begin_frame(frame);
+        }
     }
     pub fn execution_path(&self) -> crate::path::ExecutionPath {
         crate::path::ExecutionPath::GpuShader
@@ -350,6 +427,7 @@ impl Mesh3DEngine {
             self.frame = self.frame.checked_add(1).ok_or(Error::Capacity)?;
             self.viewport_index = 0;
             self.used_blurs = 0;
+            self.prepared_blurs.clear();
             self.retire_unused_blurs();
         }
         let uniforms = request

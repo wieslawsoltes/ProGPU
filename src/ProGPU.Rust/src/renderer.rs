@@ -1198,7 +1198,8 @@ impl Renderer {
         {
             return Err(Error::InvalidInput);
         }
-        scene.encode_mesh3d_sources(encoder)?;
+        let mut mesh_blurs = crate::mesh3d::EncodedMesh3DBlurs::default();
+        scene.encode_mesh3d_sources(encoder, &mut mesh_blurs)?;
         if let Some(filters) = &scene.color_filters {
             filters.encode_sources(encoder)?;
         }
@@ -1209,7 +1210,14 @@ impl Renderer {
             effects.encode_sources(encoder);
         }
         if let Some(advanced) = &scene.advanced {
-            self.encode_advanced(encoder, scene, advanced, target, wgpu::LoadOp::Clear(clear))?;
+            self.encode_advanced(
+                encoder,
+                scene,
+                advanced,
+                target,
+                wgpu::LoadOp::Clear(clear),
+                &mut mesh_blurs,
+            )?;
         } else {
             let actual = scene.groups.root.as_ref().map_or(target, |r| &r.view);
             self.encode_span(
@@ -1219,12 +1227,18 @@ impl Renderer {
                 wgpu::LoadOp::Clear(clear),
                 0..scene.draws.len(),
                 None,
+                &mut mesh_blurs,
             )?;
             if let Some(root) = &scene.groups.root {
                 root.copy(encoder, target)?;
             }
         }
-        Ok(scene.replay_metrics())
+        let mut metrics = scene.replay_metrics();
+        metrics.draws = metrics
+            .draws
+            .checked_sub(mesh_blurs.skipped())
+            .ok_or(Error::Capacity)?;
+        Ok(metrics)
     }
 
     /// Replay into actual existing target storage without clearing it. This is
@@ -1236,6 +1250,16 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         scene: &PreparedScene,
         target: &wgpu::Texture,
+    ) -> Result<ReplayMetrics, Error> {
+        self.encode_loaded_inner(encoder, scene, target, &mut Default::default())
+    }
+
+    fn encode_loaded_inner(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &PreparedScene,
+        target: &wgpu::Texture,
+        mesh_blurs: &mut crate::mesh3d::EncodedMesh3DBlurs,
     ) -> Result<ReplayMetrics, Error> {
         if !self.is_scene_current(scene) {
             return Err(Error::ResourceDomain);
@@ -1291,7 +1315,8 @@ impl Renderer {
                 },
             );
         }
-        scene.encode_mesh3d_sources(encoder)?;
+        let skipped = mesh_blurs.skipped();
+        scene.encode_mesh3d_sources(encoder, mesh_blurs)?;
         if let Some(filters) = &scene.color_filters {
             filters.encode_sources(encoder)?;
         }
@@ -1302,7 +1327,14 @@ impl Renderer {
             effects.encode_sources(encoder);
         }
         if let Some(advanced) = &scene.advanced {
-            self.encode_advanced(encoder, scene, advanced, view, wgpu::LoadOp::Load)?;
+            self.encode_advanced(
+                encoder,
+                scene,
+                advanced,
+                view,
+                wgpu::LoadOp::Load,
+                mesh_blurs,
+            )?;
         } else {
             let actual = scene.groups.root.as_ref().map_or(view, |r| &r.view);
             self.encode_span(
@@ -1312,6 +1344,7 @@ impl Renderer {
                 wgpu::LoadOp::Load,
                 0..scene.draws.len(),
                 None,
+                mesh_blurs,
             )?;
             if let Some(root) = &scene.groups.root
                 && !root.fixed
@@ -1320,6 +1353,10 @@ impl Renderer {
             }
         }
         let mut metrics = scene.replay_metrics();
+        metrics.draws = metrics
+            .draws
+            .checked_sub(mesh_blurs.skipped() - skipped)
+            .ok_or(Error::Capacity)?;
         if copy.is_some() {
             metrics.texture_copy_bytes +=
                 u64::from(scene.frame.width) * u64::from(scene.frame.height) * 4;

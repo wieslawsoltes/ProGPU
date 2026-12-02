@@ -887,6 +887,7 @@ impl Renderer {
         advanced: &PreparedAdvanced,
         target: &wgpu::TextureView,
         mut load: wgpu::LoadOp<wgpu::Color>,
+        mesh_blurs: &mut crate::mesh3d::EncodedMesh3DBlurs,
     ) -> Result<(), Error> {
         let mut first = 0;
         let mut initial_state = None;
@@ -905,6 +906,7 @@ impl Renderer {
                     load,
                     first..operation.draw_index,
                     initial_state,
+                    mesh_blurs,
                 )?;
                 advanced.copy(
                     encoder,
@@ -943,6 +945,7 @@ impl Renderer {
                 load,
                 first..operation.draw_index,
                 initial_state,
+                mesh_blurs,
             )?;
             let mask = operation.state_index.and_then(|i| {
                 scene
@@ -1040,6 +1043,7 @@ impl Renderer {
                 load,
                 first..scene.draws.len(),
                 initial_state,
+                mesh_blurs,
             )?;
         }
         if !scene.fixed_target() {

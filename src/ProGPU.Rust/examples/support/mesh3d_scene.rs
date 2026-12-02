@@ -18,6 +18,28 @@ use progpu::{
 };
 use std::sync::Arc;
 
+pub const VIEWPORT_COUNT: usize = 6;
+
+pub fn viewport_bounds(index: usize) -> [f32; 4] {
+    let x = 16.0 + (index % 3) as f32 * 312.0;
+    let y = 16.0 + (index / 3) as f32 * 304.0;
+    [x + 8.0, y + 22.0, 280.0, 250.0]
+}
+
+pub fn viewport_camera(index: usize) -> Camera {
+    let mut camera_base = ProjectionCamera::default();
+    camera_base.set_view([0.0, 0.0, 4.0], [0.0, 0.0, -4.0]);
+    camera_base.set_near_plane_distance(0.125);
+    camera_base.set_far_plane_distance(1000.0);
+    if index % 3 == 2 {
+        Camera::Perspective(PerspectiveCamera::new(camera_base))
+    } else {
+        let mut orthographic = OrthographicCamera::new(camera_base);
+        orthographic.set_width(2.8);
+        Camera::Orthographic(orthographic)
+    }
+}
+
 pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Result<Scene, Error> {
     let geometry = cube()?;
     let texture = Arc::new(checker(device, queue)?);
@@ -52,13 +74,6 @@ pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Res
             ..Default::default()
         },
     ]);
-    let mut camera_base = ProjectionCamera::default();
-    camera_base.set_view([0.0, 0.0, 4.0], [0.0, 0.0, -4.0]);
-    camera_base.set_near_plane_distance(0.125);
-    camera_base.set_far_plane_distance(1000.0);
-    let mut orthographic = OrthographicCamera::new(camera_base);
-    orthographic.set_width(2.8);
-    let perspective = PerspectiveCamera::new(camera_base);
     let rotation = Matrix4([
         [0.866_025_4, 0.0, -0.5, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -70,7 +85,7 @@ pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Res
         [0.0, -0.342_020_15, 0.939_692_6, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ]);
-    let accents = [
+    let accents: [[f32; 4]; VIEWPORT_COUNT] = [
         [0.15, 0.7, 0.95, 1.0],
         [0.45, 0.9, 0.65, 1.0],
         [0.95, 0.65, 0.2, 1.0],
@@ -187,11 +202,7 @@ pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Res
             ..Default::default()
         }
         .compile_source(&[source], None)?;
-        let camera = if index % 3 == 2 {
-            Camera::Perspective(perspective)
-        } else {
-            Camera::Orthographic(orthographic)
-        };
+        let camera = viewport_camera(index);
         let matrices = camera.matrices(viewport.viewport_size)?;
         let mut draw = Mesh3DViewportDraw::from_display(
             Arc::new(viewport),
@@ -199,7 +210,8 @@ pub fn mesh3d_scene(device: &wgpu::Device, queue: &wgpu::Queue, dpi: f32) -> Res
             matrices.view,
             dpi,
         )?;
-        draw.transform = Matrix4::from_affine(Affine([1.0, 0.0, 0.0, 1.0, x + 8.0, y + 22.0]));
+        let [view_x, view_y, _, _] = viewport_bounds(index);
+        draw.transform = Matrix4::from_affine(Affine([1.0, 0.0, 0.0, 1.0, view_x, view_y]));
         if index == 5 {
             // Parent coverage belongs to the ordinary texture consumer, not the
             // independent 3D target's depth/lighting passes.

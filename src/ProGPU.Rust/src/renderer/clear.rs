@@ -192,8 +192,9 @@ pub(super) struct PreparedClears {
     operations: Vec<Operation>,
 }
 impl PreparedScene {
-    /// Work performed by each replay of this exact frozen generation. Explicit
-    /// Clear retains original per-occurrence uploads; ordinary draws upload none.
+    /// Planned standalone replay work for this frozen generation. The encoder
+    /// reports actual shared Mesh3D blur work. Each encoded Clear retains its
+    /// own original 16-byte upload.
     pub fn replay_metrics(&self) -> ReplayMetrics {
         let clears = self
             .clears
@@ -326,6 +327,7 @@ impl Renderer {
         mut load: wgpu::LoadOp<wgpu::Color>,
         range: std::ops::Range<usize>,
         mut initial_state: Option<usize>,
+        mesh_blurs: &mut crate::mesh3d::EncodedMesh3DBlurs,
     ) -> Result<(), Error> {
         if scene.clears.is_none() && scene.groups.children.is_empty() {
             return self.encode_draw_span(encoder, scene, target, load, range, initial_state);
@@ -379,7 +381,7 @@ impl Renderer {
                     )?;
                     if let Some(mut pass) = child.clip.begin(encoder) {
                         let (encoder, target) = pass.parts();
-                        self.encode_loaded(encoder, &child.scene, target)?;
+                        self.encode_loaded_inner(encoder, &child.scene, target, mesh_blurs)?;
                         pass.finish();
                     }
                 }

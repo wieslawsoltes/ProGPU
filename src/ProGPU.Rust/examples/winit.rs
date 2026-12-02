@@ -44,6 +44,8 @@ mod mask_sample;
 mod material_sample;
 #[path = "support/materialized_mask_scene.rs"]
 mod materialized_mask_sample;
+#[path = "support/mesh3d_input.rs"]
+mod mesh3d_input;
 #[path = "support/mesh3d_scene.rs"]
 mod mesh3d_sample;
 #[path = "support/mesh_scene.rs"]
@@ -124,6 +126,7 @@ struct WindowRenderer {
     mask_scene: bool,
     effect_scene: bool,
     composite_gallery: CompositeGallery,
+    mesh3d_input: Option<mesh3d_input::MeshInput>,
     image_effect_frame: u64,
 }
 
@@ -199,6 +202,7 @@ impl WindowRenderer {
             mask_scene,
             effect_scene,
             composite_gallery,
+            mesh3d_input: (composite_gallery == CompositeGallery::Mesh3D).then(Default::default),
             image_effect_frame: 0,
         };
         state.resize()?;
@@ -302,7 +306,7 @@ impl WindowRenderer {
             self.window.request_redraw();
             return Ok(());
         }
-        let source = if self.composite_gallery == CompositeGallery::AxisClips {
+        let mut source = if self.composite_gallery == CompositeGallery::AxisClips {
             let (scene, metrics) = pollster::block_on(axis_clip_sample::axis_clip_scene(
                 &mut self.renderer,
                 &self.device,
@@ -430,6 +434,10 @@ impl WindowRenderer {
         } else {
             sample_scene()?
         };
+        if let Some(input) = &mut self.mesh3d_input {
+            input.own_scene(&mut source)?;
+            self.renderer.begin_mesh3d_frame(self.image_effect_frame);
+        }
         let scene = pollster::block_on(self.renderer.prepare_scene(&source, frame))?;
         eprintln!(
             "prepared: {:?}; layers: {:?}; advanced blends: {:?}; retained AA: {:?}; image effects: {:?}; mask composition: {:?}; per replay: {:?}",
@@ -452,6 +460,21 @@ impl WindowRenderer {
     fn draw(&mut self) -> Result<bool> {
         self.renderer
             .begin_image_effect_frame(self.image_effect_frame)?;
+        if self.scene.is_some()
+            && let Some(source) = self
+                .mesh3d_input
+                .as_mut()
+                .and_then(mesh3d_input::MeshInput::take_redraw)
+        {
+            self.renderer.begin_mesh3d_frame(self.image_effect_frame);
+            let frame = Frame {
+                width: self.config.width,
+                height: self.config.height,
+                dpi_scale: self.window.scale_factor() as f32,
+            };
+            let prepared = pollster::block_on(self.renderer.prepare_scene(source, frame))?;
+            self.scene = Some(prepared.into());
+        }
         let next_frame = self
             .image_effect_frame
             .checked_add(1)
@@ -584,7 +607,9 @@ impl ApplicationHandler for App {
                 }
                 Err(error) => Err(error),
             },
-            _ => Ok(()),
+            other => state.mesh3d_input.as_mut().map_or(Ok(()), |input| {
+                input.event(&other, &state.window).map_err(Into::into)
+            }),
         };
         if let Err(error) = result {
             self.fail(event_loop, error);

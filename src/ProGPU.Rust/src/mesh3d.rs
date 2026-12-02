@@ -11,12 +11,14 @@ pub use camera::{
     CameraProjectionError, OrthographicCamera, PerspectiveCamera, ProjectionCamera,
 };
 mod geometry;
+mod input;
 mod lighting;
 mod material;
 mod producer;
 pub use producer::{DiffuseMaterial3D, MeshMaterial3D, MeshModel3D, MeshVisual3D};
 mod records;
 pub use geometry::{MeshGeometry3D, MeshNormalExecution};
+pub use input::*;
 pub use lighting::{Light3D, LightKind3D};
 pub use material::{
     MaterialBrushTarget3D, MeshMaterialState, MeshTextureEffect, MeshTexturePresentation,
@@ -32,6 +34,8 @@ pub use texture::{
 };
 #[cfg(feature = "gpu")]
 mod gpu;
+#[cfg(feature = "gpu")]
+pub(crate) use gpu::EncodedMesh3DBlurs;
 #[cfg(feature = "gpu")]
 pub use gpu::*;
 

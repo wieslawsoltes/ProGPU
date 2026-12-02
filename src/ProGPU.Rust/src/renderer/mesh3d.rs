@@ -1,7 +1,7 @@
 //! Retained Mesh3D extension preparation and its ordinary texture consumer.
 use super::*;
 use crate::{
-    mesh3d::{Mesh3DEngine, Mesh3DMetrics, PreparedMesh3D},
+    mesh3d::{EncodedMesh3DBlurs, Mesh3DEngine, Mesh3DMetrics, PreparedMesh3D},
     scene::Command,
 };
 use std::{borrow::Cow, cell::RefCell, collections::HashMap};
@@ -85,14 +85,12 @@ impl Renderer {
         self.preflight_mesh3d(scene)?;
         let mut engine = match self.mesh3d.take() {
             Some(engine) => engine,
-            None => {
-                let mut engine = Mesh3DEngine::new(&self.device, &self.queue)?;
-                if let Some(frame) = self.mesh3d_frame {
-                    engine.begin_frame(frame);
-                }
-                engine
-            }
+            None => Mesh3DEngine::new(&self.device, &self.queue)?,
         };
+        let frame = self
+            .mesh3d_frame
+            .unwrap_or_else(|| self.owned_shaders.frame_number());
+        engine.enter_frame(frame);
         let result = async {
             let mut resolved = scene.clone();
             resolved.commands.clear();
@@ -177,9 +175,10 @@ impl PreparedScene {
     pub(super) fn encode_mesh3d_sources(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        blurs: &mut EncodedMesh3DBlurs,
     ) -> Result<(), Error> {
         for source in &self.mesh3d_sources {
-            source.encode(encoder)?;
+            source.encode_shared(encoder, blurs)?;
         }
         Ok(())
     }

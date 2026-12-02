@@ -1,9 +1,41 @@
 //! Original Viewport3D extension producer followed by its ordinary texture draw.
 use super::*;
 use crate::{
-    mesh3d::{Mesh3DRequest, Mesh3DViewport},
+    mesh3d::{Camera, Mesh3DRequest, Mesh3DViewport},
     vector::Matrix4,
 };
+
+impl Scene {
+    /// Replace the selected top-level viewport's camera while retaining its
+    /// exact model, texture owners, physical target and receiving placement.
+    pub fn set_mesh3d_camera(&mut self, index: usize, camera: &Camera) -> Result<(), Error> {
+        let draw = self
+            .commands
+            .iter_mut()
+            .filter_map(|command| {
+                if let Command::Mesh3D(draw) = command {
+                    Some(draw)
+                } else {
+                    None
+                }
+            })
+            .nth(index)
+            .ok_or(Error::InvalidInput)?;
+        let matrices = camera.matrices(draw.request.viewport.viewport_size)?;
+        let bits = |matrix: Matrix4| matrix.0.map(|row| row.map(f32::to_bits));
+        if bits(draw.request.projection) == bits(matrices.projection)
+            && bits(draw.request.view) == bits(matrices.view)
+        {
+            return Ok(());
+        }
+        let mut candidate = draw.as_ref().clone();
+        candidate.request.projection = matrices.projection;
+        candidate.request.view = matrices.view;
+        candidate.validate()?;
+        *draw = Arc::new(candidate);
+        Ok(())
+    }
+}
 
 /// Frozen offscreen viewport and independent receiving-picture placement.
 /// The selected display DPI belongs to the viewport producer, including inside
