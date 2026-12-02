@@ -216,6 +216,34 @@ impl NativeDeviceRecovery {
 }
 
 impl NativeSceneRenderer {
+    /// Registers a complete vector outline inventory on the original engine
+    /// owner thread. CPU registration remains available after device loss.
+    pub fn register_glyph_outlines(
+        &mut self,
+        outlines: &[wire::RegisteredGlyphOutline],
+        segments: &[wire::PathSegment],
+    ) -> Result<(), crate::native_scene::NativeGlyphRegistrationError> {
+        self.core
+            .recovery
+            .require_owner()
+            .map_err(|_| crate::native_scene::NativeGlyphRegistrationError::WrongThread)?;
+        self.core.glyph_outlines.register(outlines, segments)
+    }
+    /// Retires a face permanently in the shared registry. Submitted GPU
+    /// owners retain their selected outlines until completion.
+    pub fn release_glyph_face(
+        &mut self,
+        face: u64,
+    ) -> Result<(), crate::native_scene::NativeGlyphRegistrationError> {
+        self.core
+            .recovery
+            .require_owner()
+            .map_err(|_| crate::native_scene::NativeGlyphRegistrationError::WrongThread)?;
+        self.core.glyph_outlines.release_face(face)
+    }
+    pub fn glyph_outline_registry(&self) -> &NativeGlyphOutlineRegistry {
+        &self.core.glyph_outlines
+    }
     /// Adopt the calling thread for the engine and its actual nested picture
     /// executors. The mutable borrow excludes any outstanding render call.
     pub fn adopt_owner_thread(&mut self) {
@@ -287,7 +315,13 @@ impl NativeSceneRenderer {
         }
         // Original recreation creates the candidate first and drops it if the
         // retained-CPU clone rejects a different target format.
-        let mut replacement = Self::new(device, queue, format, options)?;
+        let mut replacement = Self::new_with_outline_registry(
+            device,
+            queue,
+            format,
+            options,
+            self.core.glyph_outlines.share(),
+        )?;
         if self.core.format != replacement.core.format {
             return Err(NativeSceneRecoveryError::TargetFormat);
         }

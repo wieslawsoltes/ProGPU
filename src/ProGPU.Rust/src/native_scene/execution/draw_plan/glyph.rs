@@ -3,6 +3,7 @@ pub(super) fn preflight(
     frame: &NativeCommandFrame,
     external: &[NativeExternalImageInfo],
     budgeted: &mut [bool],
+    glyph_keys: &mut GlyphKeyResolver<'_>,
     cost: &mut NativeDrawCommandCost,
     metrics: &mut NativeDrawPlanMetrics,
 ) -> Result<(), Error> {
@@ -13,22 +14,27 @@ pub(super) fn preflight(
         .resource(command.record.resource_index)
         .ok_or(Error::InvalidInput)?;
     let color = resource.record.flags & SCENE_COLOR_GLYPH_BITMAPS != 0;
+    let keyed = resource.record.flags & SCENE_GLYPH_OUTLINE_KEYS != 0;
     let (glyph_bytes, glyph_count) = native_glyph_payload(command).ok_or(Error::InvalidInput)?;
     let outline_size = if color {
         wire::ColorGlyphBitmap::WIRE_SIZE
+    } else if keyed {
+        wire::GlyphKey::WIRE_SIZE
     } else {
         wire::GlyphOutline::WIRE_SIZE
     };
     if resource.payload.is_empty()
         || resource.payload.len() % outline_size != 0
+        || keyed && !resource.auxiliary.is_empty()
         || !color
+            && !keyed
             && (resource.auxiliary.is_empty()
                 || resource.auxiliary.len() % wire::PathSegment::WIRE_SIZE != 0)
     {
         return Err(Error::InvalidInput);
     }
     let outline_count = resource.payload.len() / outline_size;
-    let segment_count = if color {
+    let segment_count = if color || keyed {
         0
     } else {
         resource.auxiliary.len() / wire::PathSegment::WIRE_SIZE
@@ -38,7 +44,7 @@ pub(super) fn preflight(
         if t.m11 != 1.0 || t.m12 != 0.0 || t.m21 != 0.0 || t.m22 != 1.0 {
             return Err(Error::UnsupportedExecution);
         }
-        if color {
+        if color || keyed {
             return Err(Error::InvalidInput);
         }
         text::validate_painted_glyph_draw(&input(&frame.scene), &command.record)
@@ -87,7 +93,16 @@ pub(super) fn preflight(
             metrics.has_binary_glyphs |= s.pad0 != 0;
             metrics.has_vector_glyphs |= s.pad0 == 0;
         }
-        if !color {
+        if keyed {
+            let (outlines, coverage) = glyph_keys.add_resource(
+                command.record.resource_index,
+                resource.payload,
+                MAX_COVERAGE_BYTES,
+            )?;
+            add(&mut metrics.glyph_outline_count, outlines)?;
+            cost.coverage_bytes = coverage;
+            metrics.has_vector_glyphs = true;
+        } else if !color {
             for i in 0..outline_count {
                 let outline: wire::GlyphOutline = read(resource.payload, i)?;
                 let bytes = values::glyph_outline(&outline, segment_count as u64)
@@ -129,7 +144,7 @@ pub(super) fn preflight(
                 &mut metrics.color_glyph_pixel_bytes,
                 resource.auxiliary.len() as u64,
             )?;
-        } else {
+        } else if !keyed {
             add(&mut metrics.glyph_outline_count, outline_count as u64)?;
             add(&mut metrics.glyph_segment_count, segment_count as u64)?;
         }

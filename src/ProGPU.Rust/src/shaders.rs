@@ -126,6 +126,8 @@ pub const PATH_SIGNED_ROWS: &str = shader!("PathSignedWindingEvaluate");
 pub const PATH_SIGNED_PACK: &str = shader!("PathSignedWindingCoverage");
 /// Original uniform-backdrop group blending.
 pub const GROUP_BLEND: &str = shader!("GroupBlend");
+/// Original separately submitted pixel-layer effects.
+pub const LAYER_EFFECTS: &str = shader!("LayerEffects");
 /// Original legacy bytecode-effect wrapper; validated body is inserted at preparation.
 pub const WPF_BYTECODE_EFFECT: &str =
     include_str!("../../ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl");
@@ -181,6 +183,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("acis_solid", ACIS_SOLID),
     ("backdrop_material", BACKDROP_MATERIAL),
     ("group_blend", GROUP_BLEND),
+    ("layer_effects", LAYER_EFFECTS),
     ("path_signed_leaf", PATH_SIGNED_LEAF),
     ("path_signed_rows", PATH_SIGNED_ROWS),
     ("path_signed_pack", PATH_SIGNED_PACK),

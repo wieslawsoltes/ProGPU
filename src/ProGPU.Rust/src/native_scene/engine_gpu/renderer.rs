@@ -6,7 +6,7 @@ use super::replay::{NativePreparedReplayResources, NativeReplayExecutionMetrics}
 use super::*;
 use crate::{
     native_scene::{
-        NativeScene,
+        NativeGlyphOutlineRegistry, NativeScene,
         engine_resources::{
             advanced_blend::*, effects::*, layers::*, masks::*, pictures::*, shader_effects::*, *,
         },
@@ -89,6 +89,21 @@ impl NativeSceneRenderer {
         format: NativeTargetFormat,
         options: NativeSceneRendererOptions,
     ) -> Result<Self, Error> {
+        Self::new_with_outline_registry(
+            device,
+            queue,
+            format,
+            options,
+            NativeGlyphOutlineRegistry::new(),
+        )
+    }
+    fn new_with_outline_registry(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: NativeTargetFormat,
+        options: NativeSceneRendererOptions,
+        glyph_outlines: NativeGlyphOutlineRegistry,
+    ) -> Result<Self, Error> {
         let options = options.validate()?;
         let residency = Arc::new(NativeResidencyBudget::new(
             execution::budget::MAX_TOTAL_COMPILED_BYTES,
@@ -99,6 +114,7 @@ impl NativeSceneRenderer {
             queue: queue.clone(),
             residency: residency.clone(),
             shared: shared.clone(),
+            glyph_outlines: glyph_outlines.share(),
         });
         let pictures = NativePictureRuntime::new(
             device,
@@ -114,7 +130,14 @@ impl NativeSceneRenderer {
         )?;
         Ok(Self {
             core: NativeSceneGpuContext::new(
-                device, queue, format, options, residency, shared, false,
+                device,
+                queue,
+                format,
+                options,
+                residency,
+                shared,
+                false,
+                glyph_outlines,
             )?,
             pictures,
         })
@@ -168,6 +191,7 @@ impl NativeSceneRenderer {
                 options,
                 self.core.recovery.brushes(),
                 self.core.recovery.styles(),
+                Some(&self.core.glyph_outlines),
             )?)
         };
         self.pictures.bind_external_images(external.clone())?;
@@ -215,11 +239,13 @@ struct NativeSceneGpuContext {
     rgb: Option<NativeRgbGlyphEngine>,
     path_atlas_size: u32,
     glyph_atlas_size: u32,
+    glyph_outlines: NativeGlyphOutlineRegistry,
     previous_frames: Option<Arc<NativeSceneFrames>>,
     cache: Option<NativeSceneCache>,
     reuse: Option<NativeReplayReuse>,
 }
 impl NativeSceneGpuContext {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -228,6 +254,7 @@ impl NativeSceneGpuContext {
         residency: Arc<NativeResidencyBudget>,
         shared: Arc<std::sync::Mutex<Option<NativePipelineCache>>>,
         borrows_shared_vector_pipeline: bool,
+        glyph_outlines: NativeGlyphOutlineRegistry,
     ) -> Result<Self, Error> {
         let options = options.validate()?;
         let target = format.texture_format();
@@ -257,6 +284,7 @@ impl NativeSceneGpuContext {
             rgb: None,
             path_atlas_size: 1024,
             glyph_atlas_size: 1024,
+            glyph_outlines,
             previous_frames: None,
             cache: None,
             reuse: None,
@@ -295,6 +323,7 @@ impl NativeSceneGpuContext {
         if plan.options().borrows_shared_vector_pipeline != self.borrows_shared_vector_pipeline {
             return Err(Error::ResourceDomain);
         }
+        plan.admit_glyph_registry(&self.glyph_outlines)?;
         compile::admit_plan(&self.device, self.format, self.options, plan, external)
     }
     fn admit_attachment(

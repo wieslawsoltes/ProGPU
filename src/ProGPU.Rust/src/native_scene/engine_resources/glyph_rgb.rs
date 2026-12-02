@@ -1,5 +1,4 @@
-//! Original native explicit RGB occurrence packets. This physical box model is
-//! independent of ordinary text/DirectWrite modes and needs actual opaque layers.
+//! Native explicit RGB occurrence packets with independent box and FIR5 models.
 use super::*;
 use crate::{
     native_scene::{
@@ -57,7 +56,7 @@ pub struct NativeRgbCompositeFrame {
     pub extent: [f32; 2],
     pub render_origin: [f32; 2],
     pub backdrop_origin: [u32; 2],
-    pub reserved: [u32; 2],
+    pub coverage_transfer: [u32; 2],
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeRgbGlyphMetrics {
@@ -153,7 +152,7 @@ impl NativeRgbGlyphPage {
             .resource(command.record.resource_index)
             .ok_or(Error::InvalidInput)?;
         if resource.record.kind != SCENE_RESOURCE_GLYPH_RUN
-            || resource.record.flags & SCENE_COLOR_GLYPH_BITMAPS != 0
+            || resource.record.flags & (SCENE_COLOR_GLYPH_BITMAPS | SCENE_GLYPH_OUTLINE_KEYS) != 0
             || resource.payload.is_empty()
             || resource.payload.len() % 40 != 0
             || resource.auxiliary.is_empty()

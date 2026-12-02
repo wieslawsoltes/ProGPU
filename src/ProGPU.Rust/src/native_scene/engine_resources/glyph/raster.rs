@@ -28,6 +28,7 @@ pub struct NativeColorGlyphRaster {
 #[derive(Clone, Debug)]
 pub struct NativeGlyphRasterPage {
     source: Arc<NativeGlyphPage>,
+    segments: Option<Arc<[wire::PathSegment]>>,
     records: Arc<[GpuGlyphRecord]>,
     uniforms: Arc<[GlyphUniforms]>,
     rasters: Arc<[NativeGlyphRaster]>,
@@ -81,17 +82,24 @@ impl NativeGlyphRasterPage {
             (retained_atlas_size, 2u32, 2u32, 0u32, 0u32);
         let (mut has_binary, mut has_vector) = (false, false);
         for (index, outline) in source.outlines.iter().enumerate() {
-            values::glyph_outline(outline, source.segments.len() as u64)
-                .ok_or(Error::InvalidInput)?;
-            let start = usize::try_from(outline.segment_offset).map_err(|_| Error::Capacity)?;
-            let end = start
-                .checked_add(outline.segment_count as usize)
-                .ok_or(Error::Capacity)?;
-            let selected = source.segments.get(start..end).ok_or(Error::InvalidInput)?;
-            if !glyph_scan::outline(outline, selected) {
-                return Err(Error::InvalidInput);
-            }
-            let binary = selected[0].pad0 != 0;
+            let registered = source.registered_outline(index);
+            let (start, end, selected) = if let Some(registered) = registered {
+                values::glyph_raster(outline).ok_or(Error::InvalidInput)?;
+                (0, 0, registered.owner.segments.as_slice())
+            } else {
+                values::glyph_outline(outline, source.segments.len() as u64)
+                    .ok_or(Error::InvalidInput)?;
+                let start = usize::try_from(outline.segment_offset).map_err(|_| Error::Capacity)?;
+                let end = start
+                    .checked_add(outline.segment_count as usize)
+                    .ok_or(Error::Capacity)?;
+                let selected = source.segments.get(start..end).ok_or(Error::InvalidInput)?;
+                if !glyph_scan::outline(outline, selected) {
+                    return Err(Error::InvalidInput);
+                }
+                (start, end, selected)
+            };
+            let binary = registered.is_none() && selected[0].pad0 != 0;
             if binary
                 && source.engine_flags
                     & (ENGINE_GLYPH_RASTER_SHADER_FALLBACK
@@ -124,25 +132,27 @@ impl NativeGlyphRasterPage {
                 bounds: [outline.min_x, outline.min_y, outline.max_x, outline.max_y],
                 padding: [u32::from(binary), 0],
             });
-            let bits = [
-                outline.min_x,
-                outline.min_y,
-                outline.max_x,
-                outline.max_y,
-                outline.raster_scale,
-                outline.subpixel_x,
-            ]
-            .map(f32::to_bits);
-            let key = (
-                bits,
-                &raw[start * wire::PathSegment::WIRE_SIZE..end * wire::PathSegment::WIRE_SIZE],
-            );
-            if let Some(&previous) = shared.get(&key) {
-                rasters.push(rasters[previous]);
-                uniforms.push(uniforms[previous]);
-                continue;
+            if registered.is_none() {
+                let bits = [
+                    outline.min_x,
+                    outline.min_y,
+                    outline.max_x,
+                    outline.max_y,
+                    outline.raster_scale,
+                    outline.subpixel_x,
+                ]
+                .map(f32::to_bits);
+                let key = (
+                    bits,
+                    &raw[start * wire::PathSegment::WIRE_SIZE..end * wire::PathSegment::WIRE_SIZE],
+                );
+                if let Some(&previous) = shared.get(&key) {
+                    rasters.push(rasters[previous]);
+                    uniforms.push(uniforms[previous]);
+                    continue;
+                }
+                shared.insert(key, index);
             }
-            shared.insert(key, index);
             work_indices.push(count_u32(index)?);
             while width + 4 > atlas_size && atlas_size < 4096 {
                 atlas_size *= 2;
@@ -190,6 +200,31 @@ impl NativeGlyphRasterPage {
             x += width + 2;
             row = row.max(height);
         }
+        // A keyed page gathers only the original records needed for coverage,
+        // including inline entries in the mixed page. Kept descriptors are
+        // never used to address the GPU raster segment array.
+        let raster_segments = if source.has_registered_outlines() {
+            let count = work_indices.iter().try_fold(0u32, |count, &index| {
+                count
+                    .checked_add(records[index as usize].segment_count)
+                    .ok_or(Error::Capacity)
+            })?;
+            let mut work = allocate(count as usize)?;
+            for &index in &work_indices {
+                let record = &mut records[index as usize];
+                let selected = if let Some(registered) = source.registered_outline(index as usize) {
+                    registered.owner.segments.as_slice()
+                } else {
+                    let start = record.start_segment as usize;
+                    &source.segments[start..start + record.segment_count as usize]
+                };
+                record.start_segment = count_u32(work.len())?;
+                work.extend_from_slice(selected);
+            }
+            Some(Arc::from(work))
+        } else {
+            None
+        };
         let (color_rasters, color_atlas_size) = pack_color(&source.color_bitmaps)?;
         let mut instances = allocate(source.glyphs.len())?;
         let mut source_alphas = allocate(source.glyphs.len())?;
@@ -293,6 +328,7 @@ impl NativeGlyphRasterPage {
         }
         Ok(Self {
             source,
+            segments: raster_segments,
             records: records.into(),
             uniforms: uniforms.into(),
             rasters: rasters.into(),
@@ -309,6 +345,9 @@ impl NativeGlyphRasterPage {
     }
     pub fn source(&self) -> &Arc<NativeGlyphPage> {
         &self.source
+    }
+    pub fn segments(&self) -> &[wire::PathSegment] {
+        self.segments.as_deref().unwrap_or(&self.source.segments)
     }
     pub fn records(&self) -> &[GpuGlyphRecord] {
         &self.records

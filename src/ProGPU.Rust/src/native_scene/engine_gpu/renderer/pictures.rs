@@ -7,8 +7,12 @@ pub(super) struct NativeScenePictureFactory {
     pub queue: wgpu::Queue,
     pub residency: Arc<NativeResidencyBudget>,
     pub shared: Arc<Mutex<Option<NativePipelineCache>>>,
+    pub glyph_outlines: NativeGlyphOutlineRegistry,
 }
 impl NativePictureExecutorFactory for NativeScenePictureFactory {
+    fn glyph_outline_registry(&self) -> Option<&NativeGlyphOutlineRegistry> {
+        Some(&self.glyph_outlines)
+    }
     fn preflight(
         &self,
         request: &Arc<NativePictureExecutionRequest>,
@@ -27,6 +31,7 @@ impl NativePictureExecutorFactory for NativeScenePictureFactory {
             self.residency.clone(),
             self.shared.clone(),
             true,
+            self.glyph_outlines.share(),
         )?;
         core.admit_plan(request.plan(), external)?;
         let candidate =
@@ -64,6 +69,7 @@ impl NativePictureExecutorFactory for NativeScenePictureFactory {
             self.residency.clone(),
             self.shared.clone(),
             true,
+            self.glyph_outlines.share(),
         )?))
     }
 }

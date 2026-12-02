@@ -106,6 +106,25 @@ impl NativeSceneBuilder {
         self.resources.push(resource);
         Ok(index)
     }
+    /// Writes only outline keys, scales, and phases. The engine resolves the
+    /// table when rendering an ordinary glyph run.
+    pub fn add_glyph_keys(&mut self, keys: &[wire::GlyphKey]) -> BuildResult<u32> {
+        if keys.is_empty()
+            || keys.len() > 1 << 20
+            || self.resources.len() >= MAX_RESOURCES as usize
+            || !keys.iter().all(values::glyph_key)
+        {
+            return Err(B::InvalidArgument);
+        }
+        reserve_append(&mut self.resources, 1)?;
+        let mut resource = self.new_resource(SCENE_RESOURCE_GLYPH_RUN);
+        resource.record.flags |= SCENE_GLYPH_OUTLINE_KEYS;
+        resource.payload = encode(keys)?;
+        resource.glyph_outline_count = keys.len() as u32;
+        let index = self.resources.len() as u32;
+        self.resources.push(resource);
+        Ok(index)
+    }
     pub fn draw_rgb_glyph_run(
         &mut self,
         glyph_resource_index: u32,
@@ -127,7 +146,7 @@ impl NativeSceneBuilder {
             .get(glyph_resource_index as usize)
             .ok_or(B::InvalidArgument)?;
         if resource.record.kind != SCENE_RESOURCE_GLYPH_RUN
-            || resource.record.flags & SCENE_COLOR_GLYPH_BITMAPS != 0
+            || resource.record.flags & (SCENE_COLOR_GLYPH_BITMAPS | SCENE_GLYPH_OUTLINE_KEYS) != 0
             || resource.glyph_outline_count == 0
             || resource.glyph_outline_count > 65536
             || resource.auxiliary.len() / wire::PathSegment::WIRE_SIZE > 1048576

@@ -18,7 +18,8 @@ pub(super) fn admit_resources(input: &Input<'_>, depth: u32) -> TransportResult<
                     | EXTERNAL_IMAGE
                     | IMAGE_BGRA8
                     | IMAGE_R8
-                    | IMAGE_PICTURE)
+                    | IMAGE_PICTURE
+                    | SCENE_GLYPH_OUTLINE_KEYS)
                 != 0
             || r.reserved != 0
             || r.resource_id == 0
@@ -28,6 +29,11 @@ pub(super) fn admit_resources(input: &Input<'_>, depth: u32) -> TransportResult<
             return Err(error(E::Record, offset));
         }
         if r.flags & COLOR_GLYPH_BITMAPS != 0 && r.kind != SCENE_RESOURCE_GLYPH_RUN {
+            return Err(error(E::Record, offset));
+        }
+        if r.flags & SCENE_GLYPH_OUTLINE_KEYS != 0
+            && (r.kind != SCENE_RESOURCE_GLYPH_RUN || r.flags & COLOR_GLYPH_BITMAPS != 0)
+        {
             return Err(error(E::Record, offset));
         }
         let external = r.flags & EXTERNAL_IMAGE != 0;
@@ -106,6 +112,18 @@ pub(super) fn admit_resources(input: &Input<'_>, depth: u32) -> TransportResult<
         }
         if r.kind == SCENE_RESOURCE_GUIDELINE_SET {
             guidelines(input, &r, offset)?;
+        }
+        if r.flags & SCENE_GLYPH_OUTLINE_KEYS != 0 {
+            let stride = wire::GlyphKey::WIRE_SIZE as u32;
+            if r.payload_size == 0 || r.payload_size % stride != 0 || r.auxiliary_size != 0 {
+                return Err(error(E::Value, r.payload_offset));
+            }
+            for index in 0..r.payload_size / stride {
+                let key_offset = r.payload_offset + index * stride;
+                if !values::glyph_key(&input.read(key_offset)?) {
+                    return Err(error(E::Value, key_offset));
+                }
+            }
         }
         if r.kind == SCENE_RESOURCE_GLYPH_RUN && r.flags & COLOR_GLYPH_BITMAPS != 0 {
             color_glyph::validate_color_glyph_resource(input, &r)?;

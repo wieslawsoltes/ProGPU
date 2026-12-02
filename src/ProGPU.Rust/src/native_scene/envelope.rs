@@ -127,7 +127,8 @@ impl NativeSceneEnvelope {
                         | EXTERNAL_IMAGE
                         | IMAGE_BGRA8
                         | IMAGE_R8
-                        | IMAGE_PICTURE)
+                        | IMAGE_PICTURE
+                        | wire::constants::SCENE_GLYPH_OUTLINE_KEYS)
                     != 0
                 || resource.reserved != 0
                 || resource.resource_id == 0
@@ -138,6 +139,12 @@ impl NativeSceneEnvelope {
             }
             if flags & COLOR_GLYPH_BITMAPS != 0
                 && resource.kind != NativeSceneResourceKind::GlyphRun as u32
+            {
+                return Err(error(E::Record, offset));
+            }
+            if flags & wire::constants::SCENE_GLYPH_OUTLINE_KEYS != 0
+                && (resource.kind != NativeSceneResourceKind::GlyphRun as u32
+                    || flags & COLOR_GLYPH_BITMAPS != 0)
             {
                 return Err(error(E::Record, offset));
             }

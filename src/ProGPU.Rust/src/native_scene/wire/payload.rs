@@ -284,7 +284,10 @@ record!(DrawBrushes, 16, {
     brush_count: u32,
     reserved: u32,
 });
-record!(TextStyle, 32, {
+record!(
+/// Native text style. Coverage transfer is zero for legacy coverage, 1..=13
+/// for GDI+ contrast, or 14..=78 for `0.5 + (encoding - 14) / 32`.
+TextStyle, 32, {
     color: Color,
     text_rendering_mode: u32,
     coverage_transfer: u32,
@@ -299,7 +302,10 @@ record!(GlyphDraw, 24, {
     reserved0: u32,
     reserved1: u32,
 });
-record!(RgbGlyphDraw, 40, {
+record!(
+/// RGB coverage transfer is zero for legacy coverage or 14..=78 for the
+/// direct background exponent applied to each filtered channel.
+RgbGlyphDraw, 40, {
     struct_size: u32,
     glyph_count: u32,
     filter_model: u32,
@@ -308,7 +314,7 @@ record!(RgbGlyphDraw, 40, {
     enhanced_contrast: f32,
     cleartype_level: f32,
     dpi_scale: f32,
-    reserved0: u32,
+    coverage_transfer: u32,
     reserved1: u32,
 });
 record!(RgbGlyphTile, 56, {
@@ -376,6 +382,33 @@ record!(GlyphOutline, 40, {
     min_y: f32,
     max_x: f32,
     max_y: f32,
+    raster_scale: f32,
+    subpixel_x: f32,
+});
+record!(
+/// A caller-owned face, glyph, and outline variant. A retired face cannot
+/// be registered again in the same outline registry.
+#[derive(Eq, Hash)]
+GlyphOutlineKey, 16, {
+    face: u64,
+    glyph: u32,
+    variant: u32,
+});
+record!(
+/// Outline bounds and the original segment range in one registration call.
+RegisteredGlyphOutline, 48, {
+    key: GlyphOutlineKey,
+    segment_offset: u64,
+    segment_count: u64,
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+});
+record!(
+/// A scene glyph table entry that names one already registered outline.
+GlyphKey, 24, {
+    outline: GlyphOutlineKey,
     raster_scale: f32,
     subpixel_x: f32,
 });

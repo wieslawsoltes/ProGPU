@@ -36,7 +36,7 @@ impl NativeGlyphRasterPlan for NativeGlyphRasterPage {
         self.source().engine_flags()
     }
     fn segments(&self) -> &[wire::PathSegment] {
-        self.source().segments()
+        self.segments()
     }
     fn records(&self) -> &[GpuGlyphRecord] {
         self.records()

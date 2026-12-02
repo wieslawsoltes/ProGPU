@@ -3,16 +3,22 @@ pub(crate) fn glyph_outline(outline: &wire::GlyphOutline, segment_count: u64) ->
     if outline.segment_count == 0
         || outline.segment_offset > segment_count
         || outline.segment_count > segment_count - outline.segment_offset
-        || ![
-            outline.min_x,
-            outline.min_y,
-            outline.max_x,
-            outline.max_y,
-            outline.raster_scale,
-            outline.subpixel_x,
-        ]
-        .into_iter()
-        .all(f32::is_finite)
+    {
+        return None;
+    }
+    glyph_raster(outline)
+}
+pub(crate) fn glyph_raster(outline: &wire::GlyphOutline) -> Option<u64> {
+    if ![
+        outline.min_x,
+        outline.min_y,
+        outline.max_x,
+        outline.max_y,
+        outline.raster_scale,
+        outline.subpixel_x,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
         || outline.max_x <= outline.min_x
         || outline.max_y <= outline.min_y
         || outline.raster_scale <= 0.0
@@ -30,6 +36,15 @@ pub(crate) fn glyph_outline(outline: &wire::GlyphOutline, segment_count: u64) ->
         max_x.ceil() + 4.0 - (min_x.floor() - 4.0),
         max_y.ceil() + 4.0 - (min_y.floor() - 4.0),
     )
+}
+pub(crate) fn glyph_key(key: &wire::GlyphKey) -> bool {
+    key.raster_scale.is_finite()
+        && key.raster_scale > 0.0
+        && !key.subpixel_x.is_sign_negative()
+        && (key.subpixel_x == 0.0
+            || key.subpixel_x == 0.25
+            || key.subpixel_x == 0.5
+            || key.subpixel_x == 0.75)
 }
 pub(crate) fn positioned_glyph(glyph: &wire::PositionedGlyph, outline_count: u64) -> bool {
     u64::from(glyph.outline_index) < outline_count
@@ -75,7 +90,7 @@ pub(crate) fn color_glyph_bitmap(bitmap: &wire::ColorGlyphBitmap, pixel_bytes: u
 pub(crate) fn text_style(style: &wire::TextStyle) -> bool {
     finite(style.color)
         && style.text_rendering_mode <= SCENE_TEXT_CLEARTYPE
-        && style.coverage_transfer <= 13
+        && style.coverage_transfer <= 78
         && (style.coverage_transfer == 0 || style.text_rendering_mode == SCENE_TEXT_GRAYSCALE)
         && style.reserved1 == 0
         && style.reserved2 == 0

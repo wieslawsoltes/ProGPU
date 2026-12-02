@@ -23,6 +23,9 @@ pub mod engine_resources;
 mod envelope;
 pub mod execution;
 mod hit;
+pub mod layer_effects;
+mod registered_glyphs;
+pub use registered_glyphs::{NativeGlyphOutlineRegistry, NativeGlyphRegistrationError};
 pub(crate) mod semantic;
 pub use semantic::{
     NativeScene, NativeSceneAdmissionError, NativeSceneMask, NativeScenePayload,

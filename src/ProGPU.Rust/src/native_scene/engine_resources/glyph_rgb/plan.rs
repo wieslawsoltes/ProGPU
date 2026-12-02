@@ -211,7 +211,7 @@ pub(super) fn compile(
         extent: [size[0] as f32, size[1] as f32],
         render_origin: [0.0; 2],
         backdrop_origin,
-        reserved: [0; 2],
+        coverage_transfer: [policy.coverage_transfer, 0],
     };
     Ok(NativeRgbGlyphPage {
         frame,

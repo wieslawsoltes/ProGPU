@@ -70,6 +70,7 @@ pub enum NativeScenePayload<'a> {
     Analytic(NativeWireRecords<'a, wire::AnalyticPrimitive>),
     Paths(NativeWireRecords<'a, wire::PathFill>),
     Glyphs(NativeWireRecords<'a, wire::GlyphOutline>),
+    GlyphKeys(NativeWireRecords<'a, wire::GlyphKey>),
     ColorGlyphs(NativeWireRecords<'a, wire::ColorGlyphBitmap>),
     ImagePixels(&'a [u8]),
     ExternalImage,
@@ -127,6 +128,9 @@ impl<'a> NativeSceneResource<'a> {
             SCENE_RESOURCE_PATH_BATCH => P::Paths(NativeWireRecords::new(bytes)),
             SCENE_RESOURCE_GLYPH_RUN if r.flags & COLOR_GLYPH_BITMAPS != 0 => {
                 P::ColorGlyphs(NativeWireRecords::new(bytes))
+            }
+            SCENE_RESOURCE_GLYPH_RUN if r.flags & SCENE_GLYPH_OUTLINE_KEYS != 0 => {
+                P::GlyphKeys(NativeWireRecords::new(bytes))
             }
             SCENE_RESOURCE_GLYPH_RUN => P::Glyphs(NativeWireRecords::new(bytes)),
             SCENE_RESOURCE_IMAGE if r.flags & EXTERNAL_IMAGE != 0 => P::ExternalImage,

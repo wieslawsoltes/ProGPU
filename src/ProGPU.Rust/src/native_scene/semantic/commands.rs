@@ -140,7 +140,7 @@ pub(super) fn admit_commands(
                     rgb_glyph::validate_rgb_glyph_draw(input, &c)?
                 }
                 NativeSceneCommandKind::DrawPaintedGlyphRun => {
-                    if resource.flags & COLOR_GLYPH_BITMAPS != 0 {
+                    if resource.flags & (COLOR_GLYPH_BITMAPS | SCENE_GLYPH_OUTLINE_KEYS) != 0 {
                         return Err(error(E::Value, c.payload_offset));
                     }
                     text::validate_painted_glyph_draw(input, &c)?;

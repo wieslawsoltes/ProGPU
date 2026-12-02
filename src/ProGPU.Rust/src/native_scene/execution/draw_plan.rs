@@ -1,8 +1,10 @@
 //! Original whole typed-draw preflight, before output geometry or GPU mutation.
 use super::*;
 use crate::native_scene::{
+    NativeGlyphOutlineRegistry,
     engine_materials::{NativeBrushPage, NativeTextStylePage, native_glyph_payload},
     engine_resources::{self, NativeExternalImageInfo, NativeImageRole, NativeRgbGlyphPage},
+    registered_glyphs::{GlyphKeyResolver, ResolvedGlyphKeys},
     semantic::{self, glyph_scan, image_payload, rgb_glyph, text, values},
 };
 use budget::{MAX_COVERAGE_BYTES, NativeCompilationBudget};
@@ -83,6 +85,7 @@ pub struct NativeDrawExecutionPlan {
     vector: Arc<[NativeCommandFrame]>,
     path: Arc<[NativeCommandFrame]>,
     glyph: Arc<[NativeCommandFrame]>,
+    glyph_keys: Option<Arc<ResolvedGlyphKeys>>,
     image: Arc<[NativeCommandFrame]>,
     three_d: Arc<[NativeCommandFrame]>,
     rgb: Arc<[NativeCommandFrame]>,
@@ -106,6 +109,30 @@ impl NativeDrawExecutionPlan {
         max_buffer_size: u64,
         antialias_padding: f32,
     ) -> Result<Self, Error> {
+        Self::compile_with_outline_registry(
+            scene,
+            frame,
+            external,
+            materials,
+            styles,
+            engine_flags,
+            max_buffer_size,
+            antialias_padding,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compile_with_outline_registry(
+        scene: Arc<NativeScene>,
+        frame: NativeSceneFrame,
+        external: &[NativeExternalImageInfo],
+        materials: &NativeBrushPage,
+        styles: &NativeTextStylePage,
+        engine_flags: u32,
+        max_buffer_size: u64,
+        antialias_padding: f32,
+        registry: Option<&NativeGlyphOutlineRegistry>,
+    ) -> Result<Self, Error> {
         validate_engine_flags(u64::from(engine_flags))?;
         if !Arc::ptr_eq(&scene, materials.scene())
             || !Arc::ptr_eq(&scene, styles.scene())
@@ -120,6 +147,7 @@ impl NativeDrawExecutionPlan {
         masks.resize(resource_count, false);
         let mut glyph_resources = allocate(resource_count)?;
         glyph_resources.resize(resource_count, false);
+        let mut glyph_keys = GlyphKeyResolver::new(registry);
         let (
             mut ordered,
             mut vector,
@@ -216,6 +244,7 @@ impl NativeDrawExecutionPlan {
                         &current,
                         external,
                         &mut glyph_resources,
+                        &mut glyph_keys,
                         &mut cost,
                         &mut metrics,
                     )?;
@@ -271,6 +300,7 @@ impl NativeDrawExecutionPlan {
             vector: vector.into(),
             path: paths.into(),
             glyph: glyphs.into(),
+            glyph_keys: glyph_keys.finish(),
             image: images.into(),
             three_d: three_d.into(),
             rgb: rgb.into(),
@@ -300,6 +330,9 @@ impl NativeDrawExecutionPlan {
     }
     pub fn glyph_frames(&self) -> &[NativeCommandFrame] {
         &self.glyph
+    }
+    pub(crate) fn glyph_keys(&self) -> Option<&Arc<ResolvedGlyphKeys>> {
+        self.glyph_keys.as_ref()
     }
     pub fn image_frames(&self) -> &[NativeCommandFrame] {
         &self.image

@@ -1,5 +1,6 @@
 use super::*;
 use crate::native_scene::{
+    NativeGlyphOutlineRegistry,
     engine_gpu::NativeRenderAttachment,
     execution::{
         NativeSceneCompileOptions, NativeTargetFormat,
@@ -13,6 +14,10 @@ use std::{future::Future, pin::Pin, sync::Mutex};
 /// preflight. Children retain the actual immutable parent base pipeline/layout
 /// owners, while scene state remains independent.
 pub trait NativePictureExecutorFactory: NativePictureFactoryThread {
+    /// Registry of the actual parent engine. Inline pictures need no registry.
+    fn glyph_outline_registry(&self) -> Option<&NativeGlyphOutlineRegistry> {
+        None
+    }
     fn preflight(
         &self,
         request: &Arc<NativePictureExecutionRequest>,
@@ -47,6 +52,7 @@ pub trait NativePictureExecutor: NativePictureExecutorThread {
         pictures: &'a mut NativePictureRuntime,
     ) -> Pin<Box<dyn Future<Output = Result<NativePictureWorkMetrics, Error>> + 'a>>;
 }
+
 /// A native factory is shared across the workers that may own its renderer.
 #[cfg(not(target_arch = "wasm32"))]
 pub trait NativePictureFactoryThread: Send + Sync {}
@@ -621,6 +627,14 @@ impl NativePictureRuntime {
             .filter(|plan| same_frame(plan.layers().frame(), frame));
         let plan = if let Some(plan) = retained_plan {
             plan.clone()
+        } else if let Some(registry) = self.factory.glyph_outline_registry() {
+            Arc::new(NativeSceneResourcePlan::compile_with_outline_registry(
+                scene.clone(),
+                frame,
+                self.external.metadata(),
+                options,
+                registry,
+            )?)
         } else {
             Arc::new(NativeSceneResourcePlan::compile(
                 scene.clone(),

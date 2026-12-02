@@ -19,6 +19,26 @@ impl NativeGlyphPage {
         external: &[NativeExternalImageInfo],
         engine_flags: u32,
     ) -> Result<Self, Error> {
+        Self::compile_resolved(
+            scene,
+            frames,
+            materials,
+            styles,
+            external,
+            engine_flags,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compile_resolved(
+        scene: Arc<NativeScene>,
+        frames: &[NativeCommandFrame],
+        materials: &NativeBrushPage,
+        styles: &NativeTextStylePage,
+        external: &[NativeExternalImageInfo],
+        engine_flags: u32,
+        glyph_keys: Option<Arc<ResolvedGlyphKeys>>,
+    ) -> Result<Self, Error> {
         if !Arc::ptr_eq(&scene, materials.scene())
             || !Arc::ptr_eq(&scene, styles.scene())
             || !external_info_valid(external)
@@ -56,6 +76,14 @@ impl NativeGlyphPage {
             Vec::new(),
         );
         let mut metrics = NativeGlyphPageMetrics::default();
+        if let Some(keys) = &glyph_keys {
+            outlines
+                .try_reserve_exact(keys.outlines.len())
+                .map_err(|_| Error::Capacity)?;
+            outlines.extend(keys.outlines.iter().map(|value| value.outline));
+            metrics.source_outline_count = outlines.len() as u64;
+            metrics.coverage_bytes = keys.coverage_bytes;
+        }
         let mut layouts = allocate(scene.envelope().header().resource_count as usize)?;
         layouts.resize(
             scene.envelope().header().resource_count as usize,
@@ -88,23 +116,28 @@ impl NativeGlyphPage {
                 return Err(Error::InvalidInput);
             }
             let color = resource.record.flags & SCENE_COLOR_GLYPH_BITMAPS != 0;
+            let keyed = resource.record.flags & SCENE_GLYPH_OUTLINE_KEYS != 0;
             let (glyph_bytes, glyph_count) =
                 native_glyph_payload(command).ok_or(Error::InvalidInput)?;
             let outline_size = if color {
                 wire::ColorGlyphBitmap::WIRE_SIZE
+            } else if keyed {
+                wire::GlyphKey::WIRE_SIZE
             } else {
                 wire::GlyphOutline::WIRE_SIZE
             };
             if resource.payload.is_empty()
                 || resource.payload.len() % outline_size != 0
+                || (keyed && !resource.auxiliary.is_empty())
                 || (!color
+                    && !keyed
                     && (resource.auxiliary.is_empty()
                         || resource.auxiliary.len() % wire::PathSegment::WIRE_SIZE != 0))
             {
                 return Err(Error::InvalidInput);
             }
             let outline_count = resource.payload.len() / outline_size;
-            let segment_count = if color {
+            let segment_count = if color || keyed {
                 0
             } else {
                 resource.auxiliary.len() / wire::PathSegment::WIRE_SIZE
@@ -129,7 +162,7 @@ impl NativeGlyphPage {
                             return Err(Error::InvalidInput);
                         }
                     }
-                } else {
+                } else if !keyed {
                     add(&mut metrics.source_outline_count, outline_count as u64)?;
                     add(&mut metrics.source_segment_count, segment_count as u64)?;
                     let raw_segments = read_all::<wire::PathSegment>(resource.auxiliary)?;
@@ -162,7 +195,7 @@ impl NativeGlyphPage {
                 }
             }
             let mut layout = layouts[slot];
-            if !layout.compiled && !color {
+            if !layout.compiled && !color && !keyed {
                 let identity = (resource.record.flags, resource.payload, resource.auxiliary);
                 if let Some(&existing) = shared.get(&identity) {
                     layout = layouts[existing as usize];
@@ -190,6 +223,7 @@ impl NativeGlyphPage {
             let mut rendering_mode = SCENE_TEXT_GRAYSCALE;
             if command.record.kind == SCENE_COMMAND_DRAW_PAINTED_GLYPH_RUN {
                 if color
+                    || keyed
                     || frame.state.transform.m11 != 1.0
                     || frame.state.transform.m12 != 0.0
                     || frame.state.transform.m21 != 0.0
@@ -284,7 +318,7 @@ impl NativeGlyphPage {
                             .ok_or(Error::Capacity)?;
                         push(&mut color_bitmaps, bitmap)?;
                     }
-                } else {
+                } else if !keyed {
                     for i in 0..segment_count {
                         push(&mut segments, read(resource.auxiliary, i)?)?;
                     }
@@ -300,6 +334,17 @@ impl NativeGlyphPage {
             }
             layout.compiled = true;
             layouts[slot] = layout;
+            let key_remap = if keyed {
+                Some(
+                    glyph_keys
+                        .as_ref()
+                        .and_then(|keys| keys.remap(command.record.resource_index))
+                        .filter(|remap| remap.len() == outline_count)
+                        .ok_or(Error::InvalidInput)?,
+                )
+            } else {
+                None
+            };
             let first_instance = count_u32(glyphs.len())?;
             for i in 0..glyph_count as usize {
                 let mut glyph: wire::PositionedGlyph = read(glyph_bytes, i)?;
@@ -319,10 +364,14 @@ impl NativeGlyphPage {
                     glyph.outline_index = 0;
                 } else {
                     push(&mut color_bitmap_indices, SCENE_NO_INDEX)?;
-                    glyph.outline_index = glyph
-                        .outline_index
-                        .checked_add(count_u32(layout.outline)?)
-                        .ok_or(Error::Capacity)?;
+                    glyph.outline_index = if let Some(remap) = key_remap {
+                        remap[glyph.outline_index as usize]
+                    } else {
+                        glyph
+                            .outline_index
+                            .checked_add(count_u32(layout.outline)?)
+                            .ok_or(Error::Capacity)?
+                    };
                 }
                 push(&mut glyphs, glyph)?;
                 push(&mut style_indices, style_index)?;
@@ -362,6 +411,7 @@ impl NativeGlyphPage {
             styles: styles.clone(),
             materials: materials.clone(),
             outlines: outlines.into(),
+            glyph_keys,
             segments: segments.into(),
             glyphs: glyphs.into(),
             style_indices: style_indices.into(),

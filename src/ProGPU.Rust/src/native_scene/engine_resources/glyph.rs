@@ -3,6 +3,7 @@ use super::*;
 use crate::native_scene::{
     engine_materials::{NativeBrushPage, NativeTextStylePage, native_glyph_payload},
     execution::{self, NativeCommandFrame},
+    registered_glyphs::{ResolvedGlyphKeys, ResolvedOutline},
     semantic::{glyph_scan, text, values},
 };
 mod compile;
@@ -55,6 +56,7 @@ pub struct NativeGlyphPage {
     styles: NativeTextStylePage,
     materials: NativeBrushPage,
     outlines: Arc<[wire::GlyphOutline]>,
+    glyph_keys: Option<Arc<ResolvedGlyphKeys>>,
     segments: Arc<[wire::PathSegment]>,
     glyphs: Arc<[wire::PositionedGlyph]>,
     style_indices: Arc<[u32]>,
@@ -79,6 +81,12 @@ impl NativeGlyphPage {
     }
     pub fn outlines(&self) -> &[wire::GlyphOutline] {
         &self.outlines
+    }
+    pub(crate) fn registered_outline(&self, index: usize) -> Option<&ResolvedOutline> {
+        self.glyph_keys.as_ref()?.outlines.get(index)
+    }
+    pub(crate) fn has_registered_outlines(&self) -> bool {
+        self.glyph_keys.is_some()
     }
     pub fn segments(&self) -> &[wire::PathSegment] {
         &self.segments

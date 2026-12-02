@@ -2,7 +2,7 @@
 //! creation, font callbacks, pixel rendering or cache publication occurs here.
 use super::*;
 use crate::native_scene::{
-    NativeSceneContentHashes,
+    NativeGlyphOutlineRegistry, NativeSceneContentHashes,
     engine_materials::{NativeBrushPage, NativeTextStylePage},
     engine_resources::{
         NativeExternalImageInfo, NativeGlyphPage, NativeGlyphRasterPage, NativeImagePage,
@@ -49,7 +49,26 @@ impl NativeSceneResourcePlan {
         external: &[NativeExternalImageInfo],
         options: NativeSceneCompileOptions,
     ) -> Result<Self, Error> {
-        Self::compile_with_retained_materials(scene, frame, external, options, None, None)
+        Self::compile_with_retained_materials(scene, frame, external, options, None, None, None)
+    }
+    /// Resolves registered glyphs against the supplied CPU inventory. The
+    /// resulting plan retains this exact registry domain and its selected bytes.
+    pub fn compile_with_outline_registry(
+        scene: Arc<NativeScene>,
+        frame: NativeSceneFrame,
+        external: &[NativeExternalImageInfo],
+        options: NativeSceneCompileOptions,
+        registry: &NativeGlyphOutlineRegistry,
+    ) -> Result<Self, Error> {
+        Self::compile_with_retained_materials(
+            scene,
+            frame,
+            external,
+            options,
+            None,
+            None,
+            Some(registry),
+        )
     }
     /// Device-independent material caches are the only compiled pages copied by
     /// native device recreation. Every target/geometry/external-resource proof
@@ -61,6 +80,7 @@ impl NativeSceneResourcePlan {
         options: NativeSceneCompileOptions,
         retained_brushes: Option<&Arc<NativeBrushPage>>,
         retained_styles: Option<&Arc<NativeTextStylePage>>,
+        registry: Option<&NativeGlyphOutlineRegistry>,
     ) -> Result<Self, Error> {
         validate_engine_flags(u64::from(options.engine_flags))?;
         if options.maximum_buffer_bytes == 0
@@ -93,7 +113,7 @@ impl NativeSceneResourcePlan {
                     hashes.text_style,
                 )?),
             };
-        let draws = Arc::new(NativeDrawExecutionPlan::compile(
+        let draws = Arc::new(NativeDrawExecutionPlan::compile_with_outline_registry(
             scene.clone(),
             frame,
             external,
@@ -102,6 +122,7 @@ impl NativeSceneResourcePlan {
             options.engine_flags,
             options.maximum_buffer_bytes,
             options.antialias_padding_pixels,
+            registry,
         )?);
         if draws.metrics().rgb_draw_count != 0 && !options.format.is_linear_byte_color() {
             return Err(Error::UnsupportedExecution);
@@ -132,13 +153,14 @@ impl NativeSceneResourcePlan {
         let glyphs = if draws.glyph_frames().is_empty() {
             None
         } else {
-            Some(Arc::new(NativeGlyphPage::compile(
+            Some(Arc::new(NativeGlyphPage::compile_resolved(
                 scene.clone(),
                 draws.glyph_frames(),
                 &materials,
                 &styles,
                 external,
                 options.engine_flags,
+                draws.glyph_keys().cloned(),
             )?))
         };
         let image_bytes = draws
@@ -246,6 +268,14 @@ impl NativeSceneResourcePlan {
     }
     pub fn glyphs(&self) -> Option<&Arc<NativeGlyphPage>> {
         self.glyphs.as_ref()
+    }
+    pub(crate) fn admit_glyph_registry(
+        &self,
+        registry: &NativeGlyphOutlineRegistry,
+    ) -> Result<(), Error> {
+        self.draws
+            .glyph_keys()
+            .map_or(Ok(()), |keys| keys.admit(registry))
     }
     pub fn images(&self) -> Option<&Arc<NativeImagePage>> {
         self.images.as_ref()
