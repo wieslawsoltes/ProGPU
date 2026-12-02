@@ -1,6 +1,7 @@
 //! Owned native scene execution on one actual WebGPU device and queue.
 //! CPU admission, immutable GPU preparation and submitted output publication
 //! remain separate stages. Nested pictures use this same renderer.
+use super::bundle::SpanBundleCache;
 use super::cache::NativeSceneCache;
 use super::replay::{NativePreparedReplayResources, NativeReplayExecutionMetrics};
 use super::*;
@@ -242,6 +243,7 @@ struct NativeSceneGpuContext {
     previous_frames: Option<Arc<NativeSceneFrames>>,
     cache: Option<NativeSceneCache>,
     reuse: Option<NativeReplayReuse>,
+    span_bundles: SpanBundleCache,
 }
 impl NativeSceneGpuContext {
     #[allow(clippy::too_many_arguments)]
@@ -286,6 +288,7 @@ impl NativeSceneGpuContext {
             previous_frames: None,
             cache: None,
             reuse: None,
+            span_bundles: SpanBundleCache::default(),
         })
     }
     fn compile_options(&self, resource_scope: u64) -> NativeSceneCompileOptions {

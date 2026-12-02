@@ -1,5 +1,5 @@
-//! Submitted native render-bundle reuse, restricted to one exact immutable plan.
-//! Original resource/hash rebinding across different scene owners is independent.
+//! Complete replay reuse from one exact submitted plan, with second-use span
+//! promotion. The cross-generation span cache tracks actual command content.
 use super::*;
 
 pub(super) struct NativeReplayReuse {
@@ -8,17 +8,20 @@ pub(super) struct NativeReplayReuse {
     // Every layout is created together by NativeRenderLayouts::new; the actual
     // frame handle identifies that construction, not merely its descriptor.
     frame_layout: wgpu::BindGroupLayout,
+    promote_next: bool,
 }
 impl NativeReplayReuse {
     pub fn submitted(
         resources: Arc<NativePreparedReplayResources>,
         external: NativeExternalImages,
         pipelines: &NativePipelineCache,
+        promote_next: bool,
     ) -> Self {
         Self {
             resources,
             external,
             frame_layout: pipelines.layouts().frame.clone(),
+            promote_next,
         }
     }
     pub fn lookup(
@@ -150,6 +153,16 @@ impl NativeSceneGpuContext {
         } else {
             None
         };
+        let mut bundles = retained(&prior.bundles)?;
+        let span_bundles = if self.reuse.as_ref().is_some_and(|reuse| reuse.promote_next) {
+            let mut promotion = self.span_bundles.promote();
+            for bundle in bundles.iter_mut().flatten() {
+                *bundle = bundle.promote(pipelines, &mut promotion).await?;
+            }
+            Some(promotion.finish())
+        } else {
+            None
+        };
         let resources = Arc::new(NativePreparedReplayResources {
             source: prior.source.clone(),
             pages: prior.pages.clone(),
@@ -159,7 +172,7 @@ impl NativeSceneGpuContext {
             advanced: prior.advanced.clone(),
             masks: retained(&prior.masks)?,
             prepare_masks: false,
-            bundles: retained(&prior.bundles)?,
+            bundles,
             layer_draws: retained(&prior.layer_draws)?,
             backdrops: retained(&prior.backdrops)?,
             shaders: retained(&prior.shaders)?,
@@ -189,7 +202,12 @@ impl NativeSceneGpuContext {
         let execution = encoded.submit(&self.queue, &mut pool)?;
         // No prepared candidate becomes reusable before actual submission.
         self.layers = pool;
-        self.reuse = Some(NativeReplayReuse::submitted(resources, external, pipelines));
+        if let Some(span_bundles) = span_bundles {
+            self.span_bundles = span_bundles;
+        }
+        self.reuse = Some(NativeReplayReuse::submitted(
+            resources, external, pipelines, false,
+        ));
         metrics::executed(&mut result, execution)?;
         metrics::nested(
             &mut result,

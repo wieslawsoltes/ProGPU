@@ -69,6 +69,9 @@ impl NativeImageTexture {
     pub fn same_view(&self, other: &Self) -> bool {
         self.0.view == other.0.view
     }
+    pub(crate) fn owner_identity(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
     /// Retain source release owners and actual handles through completion of all
     /// work submitted before this call, independently of prepared-page lifetime.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {

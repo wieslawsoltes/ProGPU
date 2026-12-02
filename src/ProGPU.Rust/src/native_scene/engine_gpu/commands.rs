@@ -21,10 +21,10 @@ pub struct PreparedNativeDraw {
     source: DrawSource,
 }
 enum DrawSource {
-    Image(Arc<PreparedNativeImagePage>),
+    Image(Arc<PreparedNativeImagePage>, usize),
     Vector(Arc<NativeVectorRenderPage>),
     Path(Arc<NativePathRenderPage>),
-    Glyph(Arc<NativeGlyphFrameBindings>),
+    Glyph(Arc<NativeGlyphFrameBindings>, u32),
 }
 impl PreparedNativeDraw {
     pub fn command_index(&self) -> u32 {
@@ -38,10 +38,10 @@ impl PreparedNativeDraw {
     }
     pub fn source_scene(&self) -> &Arc<crate::native_scene::NativeScene> {
         match &self.source {
-            DrawSource::Image(page) => page.page().owner(),
+            DrawSource::Image(page, _) => page.page().owner(),
             DrawSource::Vector(page) => page.source.scene(),
             DrawSource::Path(page) => page.source.page().source().scene(),
-            DrawSource::Glyph(binding) => binding.page.source.page().source().scene(),
+            DrawSource::Glyph(binding, _) => binding.page.source.page().source().scene(),
         }
     }
     /// Call after the queue submission that consumes this draw. Actual producer
@@ -145,7 +145,7 @@ impl PreparedNativeDraw {
             command_index,
             frame,
             mask,
-            source: DrawSource::Image(page),
+            source: DrawSource::Image(page, draw_index),
         })
     }
     pub async fn vector(
@@ -177,10 +177,14 @@ impl PreparedNativeDraw {
             return Ok(None);
         }
         admit_frame(pipelines, &frame, &mask, page.source.scene(), &page.device)?;
-        let vertex_bytes = page.metrics().vertex_upload_bytes;
-        let index_bytes = page.metrics().index_upload_bytes;
+        // A re-bound page can upload nothing while retaining all of its
+        // geometry. Admission uses current source and actual backing extents.
+        let vertex_bytes = page.source.vertices().len() as u64 * 56;
+        let index_bytes = page.source.indices().len() as u64 * 4;
         if draw.vertex_count == 0
             || draw.index_count == 0
+            || vertex_bytes > page.vertices.size()
+            || index_bytes > page.indices.size()
             || draw.vertex_offset_bytes >= vertex_bytes
             || draw.index_offset_bytes >= index_bytes
             || u64::from(draw.vertex_count) > (vertex_bytes - draw.vertex_offset_bytes) / 56
@@ -401,7 +405,7 @@ impl PreparedNativeDraw {
             command_index,
             frame: frame.clone(),
             mask,
-            source: DrawSource::Glyph(bindings),
+            source: DrawSource::Glyph(bindings, draw.paint_index),
         })
     }
 }
@@ -447,6 +451,54 @@ macro_rules! encode_draw {
     };
 }
 impl PreparedNativeDraw {
+    /// Record the original 2D span instructions using validated draw ranges.
+    /// The span binds whole buffers and retains each named handle only once.
+    pub(crate) fn record_span(
+        &self,
+        recorder: &mut super::bundle::SpanRecorder,
+        resources: &mut super::bundle::SpanResourceTable,
+    ) -> Result<(), Error> {
+        match &self.source {
+            DrawSource::Image(page, index) => {
+                let draw = page.draws().get(*index).ok_or(Error::ResourceDomain)?;
+                recorder.image_lease(&draw.source)?;
+                recorder.image_lease(&draw.render_source)?;
+                if let Some(chroma) = &draw.chroma {
+                    recorder.image_lease(chroma)?;
+                }
+                if let Some(mask) = &draw.mask {
+                    recorder.image_lease(mask)?;
+                }
+            }
+            DrawSource::Glyph(frame, paint) if *paint != SCENE_NO_INDEX => {
+                let image = frame
+                    .page
+                    .paints
+                    .as_ref()
+                    .and_then(|paints| paints.textures().get(*paint as usize))
+                    .ok_or(Error::ResourceDomain)?;
+                recorder.image_lease(&image.image)?;
+            }
+            _ => {}
+        }
+        recorder.pipeline(resources, &self.pipeline)?;
+        for (index, group) in self.groups.iter().enumerate() {
+            if let Some(group) = group {
+                recorder.bind_group(resources, index as u32, group)?;
+            }
+        }
+        recorder.vertex(resources, &self.vertices)?;
+        if let Some((buffer, _, indices, base_vertex)) = &self.indices {
+            if self.instances != (0..1) {
+                return Err(Error::InvalidInput);
+            }
+            recorder.index(resources, buffer)?;
+            recorder.draw_indexed(indices, *base_vertex)
+        } else {
+            recorder.draw(&self.vertex_range, &self.instances)
+        }
+    }
+
     encode_draw!(encode, wgpu::RenderPass<'a>);
     encode_draw!(encode_bundle, wgpu::RenderBundleEncoder<'a>);
 }

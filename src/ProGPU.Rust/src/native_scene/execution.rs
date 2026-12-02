@@ -10,6 +10,8 @@ pub mod budget;
 mod flags;
 pub use flags::validate_engine_flags;
 mod replay_plan;
+#[cfg(feature = "gpu")]
+pub(crate) mod span_commands;
 pub use replay_plan::{
     NativeReplayAdvanced, NativeReplayBundle, NativeReplayComposite, NativeReplayDraw,
     NativeReplayEffect, NativeReplayLayerPop, NativeReplayLayerPush, NativeReplayMetrics,

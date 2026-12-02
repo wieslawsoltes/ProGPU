@@ -5,12 +5,26 @@ use crate::native_scene::{
     engine_resources::PreparedNativeMask,
     execution::{NativeReplayBundle, NativeReplayDraw, NativeReplayOperation, NativeReplayPlan},
 };
-enum Draw {
-    Ordinary(PreparedNativeDraw),
-    ThreeD(u32),
+mod cache;
+mod recording;
+use cache::KeptSpanBundle;
+pub(super) use cache::{SpanBundleBatch, SpanBundleCache};
+use recording::GpuSpanCommands;
+pub(super) use recording::{SpanRecorder, SpanReplayState, SpanResourceTable};
+
+enum PreparedSpan {
+    TwoD {
+        commands: Arc<GpuSpanCommands>,
+        kept: Option<Arc<KeptSpanBundle>>,
+    },
+    ThreeD {
+        bundle: wgpu::RenderBundle,
+        encoded_draws: u64,
+    },
 }
-/// A bundle keeps the complete original operation and source generation alive.
-/// Coverage preparation and actual target pass/depth load remain separate work.
+
+/// One original clip span and its actual current source generation. Ordinary
+/// spans start as direct command lists. Depth spans use immediate bundles.
 pub struct PreparedNativeReplayBundle {
     source: Arc<NativeReplayPlan>,
     operation_index: usize,
@@ -18,8 +32,7 @@ pub struct PreparedNativeReplayBundle {
     frame: Arc<NativeFrameBindings>,
     glyph_frame: Option<Arc<NativeGlyphFrameBindings>>,
     mask: Option<Arc<PreparedNativeMask>>,
-    draws: Vec<Draw>,
-    bundle: wgpu::RenderBundle,
+    prepared: PreparedSpan,
 }
 impl PreparedNativeReplayBundle {
     /// The actual target's frame binding is supplied by the ordered executor.
@@ -32,6 +45,7 @@ impl PreparedNativeReplayBundle {
         pages: Arc<PreparedNativeScenePages>,
         frames: &NativeSceneFrames,
         mask: Option<Arc<PreparedNativeMask>>,
+        batch: &mut SpanBundleBatch<'_>,
     ) -> Result<Arc<Self>, Error> {
         let NativeReplayOperation::Bundle(span) = source
             .operations()
@@ -69,17 +83,22 @@ impl PreparedNativeReplayBundle {
         } else {
             None
         };
-        let mut draws = Vec::new();
-        draws
-            .try_reserve_exact(span.draws.len())
-            .map_err(|_| Error::Capacity)?;
-        for draw in span.draws.iter() {
-            let prepared = match *draw {
-                NativeReplayDraw::Vector {
-                    command_index,
-                    draw,
-                } => {
-                    let value = PreparedNativeDraw::vector_range(
+        if span.draws.is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let prepared = if span.uses_depth {
+            if mask.is_some() {
+                return Err(Error::ResourceDomain);
+            }
+            prepare_three_d(pipelines, &pages, span).await?
+        } else {
+            let mut recorder = SpanRecorder::default();
+            for draw in span.draws.iter() {
+                let prepared = match *draw {
+                    NativeReplayDraw::Vector {
+                        command_index,
+                        draw,
+                    } => PreparedNativeDraw::vector_range(
                         pipelines,
                         pages.vector().ok_or(Error::ResourceDomain)?.clone(),
                         command_index,
@@ -88,101 +107,54 @@ impl PreparedNativeReplayBundle {
                         mask_binding.clone(),
                     )
                     .await?
-                    .ok_or(Error::InvalidInput)?;
-                    Draw::Ordinary(value)
-                }
-                NativeReplayDraw::Path {
-                    command_index,
-                    draw,
-                } => Draw::Ordinary(
-                    PreparedNativeDraw::path_range(
-                        pipelines,
-                        pages.paths().ok_or(Error::ResourceDomain)?.clone(),
+                    .ok_or(Error::InvalidInput)?,
+                    NativeReplayDraw::Path {
                         command_index,
                         draw,
-                        frame.clone(),
-                        mask_binding.clone(),
-                    )
-                    .await?,
-                ),
-                NativeReplayDraw::Glyph {
-                    command_index,
-                    draw,
-                } => Draw::Ordinary(
-                    PreparedNativeDraw::glyph_range(
-                        pipelines,
-                        glyph_frame.as_ref().ok_or(Error::ResourceDomain)?.clone(),
-                        command_index,
-                        draw,
-                        mask_binding.clone(),
-                    )
-                    .await?,
-                ),
-                NativeReplayDraw::Image(index) => Draw::Ordinary(
-                    PreparedNativeDraw::image(
-                        pipelines,
-                        pages.images().ok_or(Error::ResourceDomain)?.clone(),
-                        index as usize,
-                        frame.clone(),
-                        mask_binding.clone(),
-                    )
-                    .await?,
-                ),
-                NativeReplayDraw::ThreeD(index) => {
-                    let page = pages.three_d().ok_or(Error::ResourceDomain)?;
-                    if !span.uses_depth
-                        || mask.is_some()
-                        || page.device() != pipelines.device()
-                        || page.target_format() != pipelines.target_format()
-                        || index as usize >= page.page().draws().len()
-                    {
-                        return Err(Error::ResourceDomain);
+                    } => {
+                        PreparedNativeDraw::path_range(
+                            pipelines,
+                            pages.paths().ok_or(Error::ResourceDomain)?.clone(),
+                            command_index,
+                            draw,
+                            frame.clone(),
+                            mask_binding.clone(),
+                        )
+                        .await?
                     }
-                    Draw::ThreeD(index)
-                }
-            };
-            if span.uses_depth && !matches!(prepared, Draw::ThreeD(_)) {
-                return Err(Error::InvalidInput);
+                    NativeReplayDraw::Glyph {
+                        command_index,
+                        draw,
+                    } => {
+                        PreparedNativeDraw::glyph_range(
+                            pipelines,
+                            glyph_frame.as_ref().ok_or(Error::ResourceDomain)?.clone(),
+                            command_index,
+                            draw,
+                            mask_binding.clone(),
+                        )
+                        .await?
+                    }
+                    NativeReplayDraw::Image(index) => {
+                        PreparedNativeDraw::image(
+                            pipelines,
+                            pages.images().ok_or(Error::ResourceDomain)?.clone(),
+                            index as usize,
+                            frame.clone(),
+                            mask_binding.clone(),
+                        )
+                        .await?
+                    }
+                    NativeReplayDraw::ThreeD(_) => return Err(Error::InvalidInput),
+                };
+                prepared.record_span(&mut recorder, &mut batch.resources)?;
             }
-            draws.push(prepared);
-        }
-        if draws.is_empty() {
-            return Err(Error::InvalidInput);
-        }
-        let device = pipelines.device();
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let formats = [Some(pipelines.target_format())];
-        let mut encoder =
-            device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-                label: Some(if span.uses_depth {
-                    "Native retained 3D clip span"
-                } else {
-                    "Native retained 2D clip span"
-                }),
-                color_formats: &formats,
-                depth_stencil: span.uses_depth.then_some(wgpu::RenderBundleDepthStencil {
-                    format: wgpu::TextureFormat::Depth24Plus,
-                    depth_read_only: false,
-                    stencil_read_only: false,
-                }),
-                sample_count: 1,
-                multiview_mask: None,
-            });
-        for draw in &draws {
-            match draw {
-                Draw::Ordinary(draw) => draw.encode_bundle(&mut encoder),
-                Draw::ThreeD(index) => pages
-                    .three_d()
-                    .ok_or(Error::ResourceDomain)?
-                    .encode_bundle_draw(&mut encoder, *index as usize)?,
-            }
-        }
-        let bundle = encoder.finish(&wgpu::RenderBundleDescriptor {
-            label: Some("Native immutable ordered clip span"),
-        });
-        if let Some(error) = scope.pop().await {
-            return Err(error.into());
-        }
+            let commands = recorder.finish(span.draws.len(), mask_binding)?;
+            let kept = batch
+                .select(pipelines.device(), pipelines.target_format(), &commands)
+                .await?;
+            PreparedSpan::TwoD { commands, kept }
+        };
         Ok(Arc::new(Self {
             source,
             operation_index,
@@ -190,10 +162,47 @@ impl PreparedNativeReplayBundle {
             frame,
             glyph_frame,
             mask,
-            draws,
-            bundle,
+            prepared,
         }))
     }
+
+    pub(crate) async fn promote(
+        self: &Arc<Self>,
+        pipelines: &NativePipelineCache,
+        batch: &mut SpanBundleBatch<'_>,
+    ) -> Result<Arc<Self>, Error> {
+        let PreparedSpan::TwoD {
+            commands,
+            kept: None,
+        } = &self.prepared
+        else {
+            return Ok(self.clone());
+        };
+        if self.frame.material().device() != pipelines.device()
+            || self.source.source().options().format.texture_format() != pipelines.target_format()
+        {
+            return Err(Error::ResourceDomain);
+        }
+        let Some(kept) = batch
+            .select(pipelines.device(), pipelines.target_format(), commands)
+            .await?
+        else {
+            return Ok(self.clone());
+        };
+        Ok(Arc::new(Self {
+            source: self.source.clone(),
+            operation_index: self.operation_index,
+            pages: self.pages.clone(),
+            frame: self.frame.clone(),
+            glyph_frame: self.glyph_frame.clone(),
+            mask: self.mask.clone(),
+            prepared: PreparedSpan::TwoD {
+                commands: commands.clone(),
+                kept: Some(kept),
+            },
+        }))
+    }
+
     pub fn source(&self) -> &NativeReplayBundle {
         match &self.source.operations()[self.operation_index] {
             NativeReplayOperation::Bundle(span) => span,
@@ -213,49 +222,113 @@ impl PreparedNativeReplayBundle {
         self.mask.as_ref()
     }
     pub fn command_ranges(&self) -> usize {
-        self.draws.len()
+        self.source().draws.len()
     }
-    /// Actual GPU draws in this immutable bundle. A native mesh command may
+    /// Actual GPU draws in this span. A native mesh command may
     /// contain several records and an additional occluded-edge draw per record.
     pub fn encoded_draw_count(&self) -> u64 {
-        self.draws
-            .iter()
-            .map(|draw| match draw {
-                Draw::Ordinary(_) => 1,
-                Draw::ThreeD(index) => {
-                    let page = self
-                        .pages
-                        .three_d()
-                        .expect("prepared original 3D page")
-                        .page();
-                    let draw = &page.draws()[*index as usize];
-                    if draw.frame.command().record.kind == SCENE_COMMAND_DRAW_LINE_3D_BATCH {
-                        1
-                    } else {
-                        page.mesh_draws()[draw.first_record as usize
-                            ..(draw.first_record + draw.record_count) as usize]
-                            .iter()
-                            .map(|mesh| {
-                                1 + u64::from(
-                                    mesh.topology == MESH_3D_EDGE_LIST
-                                        && mesh.flags & MESH_3D_EDGE_DISPLAY_OCCLUDED != 0,
-                                )
-                            })
-                            .sum()
-                    }
-                }
-            })
-            .sum()
+        match &self.prepared {
+            PreparedSpan::TwoD { commands, .. } => commands.draw_count() as u64,
+            PreparedSpan::ThreeD { encoded_draws, .. } => *encoded_draws,
+        }
+    }
+    pub fn uses_render_bundle(&self) -> bool {
+        !matches!(&self.prepared, PreparedSpan::TwoD { kept: None, .. })
     }
     /// Caller has selected the exact target/depth attachment and viewport. Source
     /// mask/coverage work must precede this consumer; no callback or upload occurs.
     pub fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.encode_in_pass(pass, &mut SpanReplayState::default())
+            .expect("admitted native span commands");
+    }
+
+    pub(crate) fn encode_in_pass(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        state: &mut SpanReplayState,
+    ) -> Result<(), Error> {
         let clip = self.source().scissor;
         pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
-        pass.execute_bundles(std::iter::once(&self.bundle));
+        let bundle = match &self.prepared {
+            PreparedSpan::TwoD {
+                commands,
+                kept: None,
+            } => {
+                return commands.encode_pass(pass, state);
+            }
+            PreparedSpan::TwoD {
+                kept: Some(kept), ..
+            } => &kept.bundle,
+            PreparedSpan::ThreeD { bundle, .. } => bundle,
+        };
+        pass.execute_bundles(std::iter::once(bundle));
+        *state = SpanReplayState::default();
+        Ok(())
     }
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
     }
+}
+
+async fn prepare_three_d(
+    pipelines: &NativePipelineCache,
+    pages: &PreparedNativeScenePages,
+    span: &NativeReplayBundle,
+) -> Result<PreparedSpan, Error> {
+    let page = pages.three_d().ok_or(Error::ResourceDomain)?;
+    if page.device() != pipelines.device() || page.target_format() != pipelines.target_format() {
+        return Err(Error::ResourceDomain);
+    }
+    let scope = pipelines
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut encoder =
+        pipelines
+            .device()
+            .create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                label: Some("Native retained 3D clip span"),
+                color_formats: &[Some(pipelines.target_format())],
+                depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                    format: wgpu::TextureFormat::Depth24Plus,
+                    depth_read_only: false,
+                    stencil_read_only: false,
+                }),
+                sample_count: 1,
+                multiview_mask: None,
+            });
+    let mut encoded_draws = 0;
+    for draw in span.draws.iter() {
+        let NativeReplayDraw::ThreeD(index) = *draw else {
+            return Err(Error::InvalidInput);
+        };
+        let records = page.page();
+        let draw = records
+            .draws()
+            .get(index as usize)
+            .ok_or(Error::ResourceDomain)?;
+        page.encode_bundle_draw(&mut encoder, index as usize)?;
+        if draw.frame.command().record.kind == SCENE_COMMAND_DRAW_LINE_3D_BATCH {
+            encoded_draws += 1;
+        } else {
+            for mesh in &records.mesh_draws()
+                [draw.first_record as usize..(draw.first_record + draw.record_count) as usize]
+            {
+                encoded_draws += 1 + u64::from(
+                    mesh.topology == MESH_3D_EDGE_LIST
+                        && mesh.flags & MESH_3D_EDGE_DISPLAY_OCCLUDED != 0,
+                );
+            }
+        }
+    }
+    let bundle = encoder.finish(&wgpu::RenderBundleDescriptor {
+        label: Some("Native immediate retained 3D span bundle"),
+    });
+    if let Some(error) = scope.pop().await {
+        return Err(error.into());
+    }
+    Ok(PreparedSpan::ThreeD {
+        bundle,
+        encoded_draws,
+    })
 }

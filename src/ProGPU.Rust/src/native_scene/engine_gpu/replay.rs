@@ -57,6 +57,10 @@ pub(crate) struct NativePreparedReplayResources {
 pub struct NativeReplayExecutionMetrics {
     pub draw_calls: u64,
     pub encoded_draws: u64,
+    /// Ordinary command spans replayed directly into an open render pass.
+    pub direct_spans: u64,
+    /// Promoted ordinary spans and immediate depth spans executed as bundles.
+    pub bundle_spans: u64,
     pub render_passes: u64,
     /// Actually encoded built-in effects and RGB compute coverage; excludes the
     /// caller's preceding ordinary coverage/live-image work and mask preparation.

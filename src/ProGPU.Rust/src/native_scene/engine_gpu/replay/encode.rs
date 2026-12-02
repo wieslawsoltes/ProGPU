@@ -1,4 +1,5 @@
 use super::super::{
+    bundle::SpanReplayState,
     cache::{NativeLayerCacheSelection, NativeReplayCacheIdentity},
     pass::NativeReplayPassEncoder,
 };
@@ -75,6 +76,7 @@ impl NativePreparedReplayResources {
         pass.begin_root(initial_depth)?;
         let mut skipped_depth = 0u32;
         let mut cached = [false; LAYER_SLOT_COUNT as usize];
+        let mut span_state = SpanReplayState::default();
         for (index, operation) in self.source.operations().iter().enumerate() {
             if skipped_depth != 0 {
                 match operation {
@@ -91,11 +93,24 @@ impl NativePreparedReplayResources {
                     _ => continue,
                 }
             }
+            // Direct span state survives only for consecutive spans in the
+            // same pass. Composites and other replay routes have their own state.
+            if !matches!(operation, NativeReplayOperation::Bundle(_)) {
+                span_state = SpanReplayState::default();
+            }
             match operation {
                 NativeReplayOperation::Bundle(span) => {
+                    if pass.active() != Some((span.target, span.uses_depth)) {
+                        span_state = SpanReplayState::default();
+                    }
                     pass.ensure(span.target, span.uses_depth)?;
                     let bundle = self.bundles[index].as_ref().ok_or(Error::ResourceDomain)?;
-                    bundle.encode(pass.pass()?);
+                    bundle.encode_in_pass(pass.pass()?, &mut span_state)?;
+                    if bundle.uses_render_bundle() {
+                        metrics.bundle_spans += 1;
+                    } else {
+                        metrics.direct_spans += 1;
+                    }
                     let draws = bundle.command_ranges() as u64;
                     metrics.draw_calls += draws;
                     metrics.encoded_draws += bundle.encoded_draw_count();

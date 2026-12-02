@@ -238,6 +238,7 @@ impl NativeSceneGpuContext {
                     .await?,
             ))
         };
+        let mut span_batch = self.span_bundles.compile();
         let mut bundles = slots(count)?;
         let mut layer_draws = slots(count)?;
         let mut backdrops = slots(count)?;
@@ -258,6 +259,7 @@ impl NativeSceneGpuContext {
                             pages.clone(),
                             &frames,
                             mask_at(index),
+                            &mut span_batch,
                         )
                         .await?,
                     );
@@ -349,6 +351,11 @@ impl NativeSceneGpuContext {
                 _ => {}
             }
         }
+        let compiled_spans = plan.draws().metrics().draw_count != 0
+            || plan.layers().metrics().has_materialized_layers;
+        // A state-only source takes the original root clear path without
+        // replacing the previous compile's kept-span history.
+        let span_bundles = compiled_spans.then(|| span_batch.finish());
         let root_copy = candidate.replay.root_copy_vertex().map(|first| {
             (
                 first,
@@ -426,7 +433,15 @@ impl NativeSceneGpuContext {
             .ok_or(Error::ResourceDomain)?
             .commit_prepared_submitted(pages, &self.queue)?;
         self.previous_frames = Some(frames);
-        self.reuse = Some(NativeReplayReuse::submitted(resources, external, pipelines));
+        if let Some(span_bundles) = span_bundles {
+            self.span_bundles = span_bundles;
+        }
+        self.reuse = Some(NativeReplayReuse::submitted(
+            resources,
+            external,
+            pipelines,
+            compiled_spans,
+        ));
         if let Some(page) = candidate.raster.paths() {
             self.path_atlas_size = page.atlas_size();
         }
