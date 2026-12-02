@@ -145,6 +145,6 @@ impl NativePreparedReplayResources {
         // Includes bundles, material frames, background sources and ordinary
         // composite texture leases, even if the engine replaces this inventory.
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }

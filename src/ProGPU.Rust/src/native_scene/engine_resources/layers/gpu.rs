@@ -55,7 +55,7 @@ impl NativeLayerTexture {
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 #[derive(Clone)]
@@ -93,7 +93,7 @@ impl NativeLayerDepthTarget {
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 /// Frame bindings use the actual allocation extent. The logical content's
@@ -793,7 +793,7 @@ impl PreparedNativeLayerTargets {
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 impl NativeLayerOutputUpdates {

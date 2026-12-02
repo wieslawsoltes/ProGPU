@@ -458,7 +458,7 @@ impl PreparedNativeEffects {
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 fn encode_passes(encoder: &mut wgpu::CommandEncoder, passes: &[Pass], groups: [u32; 2]) {

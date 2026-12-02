@@ -150,7 +150,7 @@ impl PreparedNativeShaderEffect {
             mask.retain_submitted(queue);
         }
         let plan = self.plan.clone();
-        queue.on_submitted_work_done(move || drop(plan));
+        crate::submission::retain_submitted(queue, plan);
     }
 }
 /// One actual native device's original shared program/sampler cache. Prepared

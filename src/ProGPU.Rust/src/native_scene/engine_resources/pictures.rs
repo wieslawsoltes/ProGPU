@@ -12,7 +12,8 @@ pub use metrics::NativePictureOutputMetrics;
 mod runtime;
 #[cfg(feature = "gpu")]
 pub use runtime::{
-    NativePictureCapture, NativePictureExecutor, NativePictureExecutorFactory, NativePictureRuntime,
+    NativePictureCapture, NativePictureExecutor, NativePictureExecutorFactory,
+    NativePictureExecutorThread, NativePictureFactoryThread, NativePictureRuntime,
 };
 
 #[derive(Clone, Copy, Debug)]

@@ -12,7 +12,7 @@ use std::{future::Future, pin::Pin, sync::Mutex};
 /// Creates the same-device child renderer and supplies actual device/resource
 /// preflight. Children retain the actual immutable parent base pipeline/layout
 /// owners, while scene state remains independent.
-pub trait NativePictureExecutorFactory {
+pub trait NativePictureExecutorFactory: NativePictureFactoryThread {
     fn preflight(
         &self,
         request: &Arc<NativePictureExecutionRequest>,
@@ -29,7 +29,11 @@ pub trait NativePictureExecutorFactory {
 }
 /// Required actual native renderer. Success means the supplied attachment has
 /// been rendered and submitted; all source/prepared owners must survive completion.
-pub trait NativePictureExecutor {
+pub trait NativePictureExecutor: NativePictureExecutorThread {
+    /// Update any thread affinity maintained by this executor. Thread-neutral
+    /// implementations can use the default. The runtime has exclusive access.
+    fn set_owner_thread(&mut self, _owner: std::thread::ThreadId) {}
+
     /// Mark the actual owned child terminal without releasing its GPU state.
     /// A custom executor must explicitly implement this lifecycle contract.
     fn mark_device_lost(&mut self) -> Result<(), Error> {
@@ -43,6 +47,27 @@ pub trait NativePictureExecutor {
         pictures: &'a mut NativePictureRuntime,
     ) -> Pin<Box<dyn Future<Output = Result<NativePictureWorkMetrics, Error>> + 'a>>;
 }
+/// A native factory is shared across the workers that may own its renderer.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait NativePictureFactoryThread: Send + Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + Sync> NativePictureFactoryThread for T {}
+/// Browser factories can retain local JavaScript and WebGPU owners.
+#[cfg(target_arch = "wasm32")]
+pub trait NativePictureFactoryThread {}
+#[cfg(target_arch = "wasm32")]
+impl<T> NativePictureFactoryThread for T {}
+
+/// A native executor can move with the idle renderer during an owner handoff.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait NativePictureExecutorThread: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send> NativePictureExecutorThread for T {}
+/// Browser executors can keep thread-local WebGPU owners.
+#[cfg(target_arch = "wasm32")]
+pub trait NativePictureExecutorThread {}
+#[cfg(target_arch = "wasm32")]
+impl<T> NativePictureExecutorThread for T {}
 #[derive(Clone)]
 struct Recipe {
     scene: Arc<NativeScene>,
@@ -191,6 +216,20 @@ impl NativePictureRuntime {
     }
     pub fn is_device_lost(&self) -> bool {
         self.device_lost
+    }
+    /// Adopt the calling thread for this idle capture runtime and its children.
+    pub fn adopt_owner_thread(&mut self) {
+        self.set_owner_thread(std::thread::current().id());
+    }
+    pub(crate) fn set_owner_thread(&mut self, owner: std::thread::ThreadId) {
+        self.owner_thread = owner;
+        if let Some(child) = &mut self.child {
+            child.executor.set_owner_thread(owner);
+            child.pictures.set_owner_thread(owner);
+        }
+        if let Some(snapshot) = &mut self.preflight_nested {
+            snapshot.set_owner_thread(owner);
+        }
     }
     fn require_live(&self) -> Result<(), Error> {
         if self.device_lost || self.owner_thread != std::thread::current().id() {

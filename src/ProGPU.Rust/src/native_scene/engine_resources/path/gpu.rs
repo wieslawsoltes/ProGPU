@@ -436,7 +436,7 @@ impl<P: NativeRasterPlan + 'static> PreparedNativeRaster<P> {
     }
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 pub(crate) fn buffer(

@@ -31,6 +31,8 @@ pub mod series;
 pub mod shader;
 pub mod shader_effect;
 pub mod shaders;
+#[cfg(feature = "gpu")]
+mod submission;
 pub mod text;
 pub mod vector;
 

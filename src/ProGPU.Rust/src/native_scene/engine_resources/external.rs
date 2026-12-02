@@ -73,7 +73,7 @@ impl NativeImageTexture {
     /// work submitted before this call, independently of prepared-page lifetime.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.0.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 #[derive(Clone, Debug)]
@@ -139,6 +139,6 @@ impl NativeExternalImages {
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }

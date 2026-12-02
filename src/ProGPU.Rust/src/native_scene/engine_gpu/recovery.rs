@@ -118,6 +118,9 @@ impl NativeDeviceRecovery {
             retained: None,
         }
     }
+    pub(super) fn set_owner_thread(&mut self, owner: ThreadId) {
+        self.owner = owner;
+    }
     fn require_owner(&self) -> Result<(), NativeSceneRecoveryError> {
         if thread::current().id() != self.owner {
             Err(NativeSceneRecoveryError::WrongThread)
@@ -213,6 +216,14 @@ impl NativeDeviceRecovery {
 }
 
 impl NativeSceneRenderer {
+    /// Adopt the calling thread for the engine and its actual nested picture
+    /// executors. The mutable borrow excludes any outstanding render call.
+    pub fn adopt_owner_thread(&mut self) {
+        let owner = thread::current().id();
+        self.core.recovery.set_owner_thread(owner);
+        self.pictures.set_owner_thread(owner);
+    }
+
     /// Explicit notification, matching the native entry point. It neither polls
     /// the device nor removes retained GPU objects; terminal destruction and
     /// already-submitted owners retain their normal lifetime responsibilities.

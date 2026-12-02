@@ -254,7 +254,7 @@ impl PreparedMesh3D {
             blur.retain_submitted(queue);
         }
         let owner = self.resources.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 /// Render-thread cache. Prepared scenes remain independent of later cache replacement.

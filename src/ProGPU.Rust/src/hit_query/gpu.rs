@@ -331,8 +331,7 @@ impl GpuHitIndex {
         encoder.copy_buffer_to_buffer(output, 0, &staging, 0, bytes);
         let submission = self.queue.submit([encoder.finish()]);
         let submitted_owners = self.resources.clone();
-        self.queue
-            .on_submitted_work_done(move || drop(submitted_owners));
+        crate::submission::retain_submitted(&self.queue, submitted_owners);
         self.metrics.submissions += 1;
         self.metrics.compute_passes += entries.len() as u64;
         self.metrics.query_upload_bytes += 40 + bytes;

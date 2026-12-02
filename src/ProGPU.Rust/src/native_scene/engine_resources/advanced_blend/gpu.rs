@@ -609,7 +609,7 @@ impl PreparedNativeAdvancedBlends {
     }
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
-        queue.on_submitted_work_done(move || drop(owner));
+        crate::submission::retain_submitted(queue, owner);
     }
 }
 pub(super) fn admit_quad(

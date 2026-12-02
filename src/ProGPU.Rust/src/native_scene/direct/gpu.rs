@@ -164,6 +164,11 @@ impl NativeDirectRenderer {
     pub fn target_format(&self) -> NativeTargetFormat {
         self.format
     }
+    /// Adopt the calling thread after moving the idle renderer. Exclusive
+    /// access prevents concurrent recording or submission during the handoff.
+    pub fn adopt_owner_thread(&mut self) {
+        self.owner_thread = thread::current().id();
+    }
     pub fn mark_device_lost(&mut self) -> Result<(), Error> {
         if self.owner_thread != thread::current().id() {
             return Err(Error::ResourceDomain);

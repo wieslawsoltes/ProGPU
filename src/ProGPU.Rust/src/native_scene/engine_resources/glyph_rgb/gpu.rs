@@ -539,7 +539,7 @@ impl NativeRgbGlyphSubmission {
     /// Call after the actual queue submission. The callback owns the target,
     /// original source/mask producer, snapshot and every uploaded resource.
     pub fn retain_submitted(self, queue: &wgpu::Queue) {
-        queue.on_submitted_work_done(move || drop(self));
+        crate::submission::retain_submitted(queue, self);
     }
 }
 fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {

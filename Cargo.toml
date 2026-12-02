@@ -62,10 +62,10 @@ path = "src/ProGPU.Rust/src/lib.rs"
 
 [features]
 default = ["gpu"]
-gpu = ["dep:wgpu"]
+gpu = ["dep:wgpu", "dep:wasm-bindgen-futures"]
 native-freetype = ["dep:progpu-freetype"]
 window = ["gpu", "dep:winit", "dep:pollster"]
-browser = ["gpu", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+browser = ["gpu", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 
 [dependencies]
 bytemuck = { version = "1.24", features = ["derive"] }
