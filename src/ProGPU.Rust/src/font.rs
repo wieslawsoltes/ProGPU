@@ -36,6 +36,8 @@ pub(crate) mod names;
 pub mod native_subset;
 pub use metadata_cmap::MetadataCharacterMap;
 mod outline;
+mod outline_weight;
+pub use outline_weight::{OutlineGrowth, embolden_outline};
 mod raster_recommendations;
 pub use raster_recommendations::{
     FontRasterizationRange, FontRasterizationRecommendations, read_rasterization_recommendations,
