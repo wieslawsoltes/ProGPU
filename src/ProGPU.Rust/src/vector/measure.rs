@@ -297,7 +297,7 @@ impl PathMeasure {
         let Some(path) = path else {
             return Ok(());
         };
-        let mut contour = None;
+        let mut contour: Option<usize> = None;
         let mut current = [0.0; 2];
         for command in path.commands.iter() {
             if let MeasureCommand::Move(point) = *command {

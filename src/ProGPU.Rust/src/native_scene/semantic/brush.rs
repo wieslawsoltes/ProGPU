@@ -1,6 +1,5 @@
 //! Original raw native material gates, including kind-specific auxiliary records.
 use super::*;
-use crate::native_scene::wire::WireRecord;
 fn color(c: wire::Color) -> bool {
     [c.r, c.g, c.b, c.a].into_iter().all(f32::is_finite)
 }

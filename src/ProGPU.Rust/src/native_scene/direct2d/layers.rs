@@ -49,7 +49,7 @@ pub struct Direct2dLayer {
 }
 
 #[derive(Debug)]
-struct LayerLease(Arc<Mutex<LayerState>>);
+pub(super) struct LayerLease(Arc<Mutex<LayerState>>);
 
 impl Drop for LayerLease {
     fn drop(&mut self) {

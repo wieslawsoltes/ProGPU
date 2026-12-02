@@ -1,5 +1,6 @@
 //! Immutable original GPU mask work; providers run only before encoding.
 use super::*;
+use crate::mask::MaskSampling;
 use crate::native_scene::engine_gpu::{
     GpuMemoryOwner, MaskUniformSlots, NativeGpuMemoryInventory, NativeGpuUniforms,
     NativeMaskBinding, NativePipelineCache, NativeRenderPipeline,

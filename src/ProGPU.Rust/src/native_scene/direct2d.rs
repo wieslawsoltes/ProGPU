@@ -3,7 +3,7 @@ use super::{NativeScene, builder::NativeSceneBuilder, execution::NativeSceneFram
 use crate::geometry::Affine;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use wire::constants::*;
+use wire::constants::{SCENE_NO_INDEX as NO_INDEX, *};
 
 mod bitmap;
 mod brush;

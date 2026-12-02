@@ -642,7 +642,10 @@ impl Direct2dRenderTarget {
         source: &Direct2dRenderTarget,
         region: Option<Direct2dPixelRect>,
     ) -> Direct2dResult<()> {
-        let source = source.scene_bitmap(&locked(&source.recorder)?);
+        let source = {
+            let recorder = locked(&source.recorder)?;
+            source.scene_bitmap(&recorder)
+        };
         self.copy_from_bitmap(destination, &source, region)
     }
 }
@@ -853,7 +856,10 @@ impl Direct2dBitmap {
         if matches!(self.storage, Storage::Locked(_)) {
             return Err(D::NotImplemented);
         }
-        let source = source.scene_bitmap(&locked(&source.recorder)?);
+        let source = {
+            let recorder = locked(&source.recorder)?;
+            source.scene_bitmap(&recorder)
+        };
         self.copy_from_bitmap(destination, &source, region)
     }
 

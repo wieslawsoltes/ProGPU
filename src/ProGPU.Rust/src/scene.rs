@@ -21,8 +21,7 @@ use crate::{
     text::paint::{GlyphInstance, TextDraw, TextPaintContext, TextPathPolicy, VectorGlyphPaint},
     vector::{Brush, BrushKind, MaterialPage, MaterialTable, PreparedStroke, StrokeDraw},
 };
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 pub mod animation;
 mod cached_picture;
@@ -940,10 +939,10 @@ impl Scene {
                     materials.register(draw.brush().map(Arc::as_ref), draw.opacity())?
                 }
                 Command::ArchiveHatch(draw) if draw.is_active() => {
-                    materials.register(Some(&draw.brush()?), draw.opacity())?
+                    materials.register(Some(draw.brush()?.as_ref()), draw.opacity())?
                 }
                 Command::ArchiveVector(draw) if draw.is_renderable() => {
-                    materials.register(Some(&draw.brush()?), draw.opacity())?
+                    materials.register(Some(draw.brush()?.as_ref()), draw.opacity())?
                 }
                 Command::MaterialAnalytic(_, paint)
                 | Command::MaterialPath(_, paint)

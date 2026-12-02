@@ -35,7 +35,7 @@ impl Canvas {
         let direction = if sweep >= 0.0 {
             PathDirection::Clockwise
         } else {
-            PathDirection::CounterClockwise
+            PathDirection::Counterclockwise
         };
         let mut path = PathBuilder::new();
         if sweep.abs() >= 360.0 && !use_center {

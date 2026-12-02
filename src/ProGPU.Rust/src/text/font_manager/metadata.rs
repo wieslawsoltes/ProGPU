@@ -2,7 +2,7 @@
 use super::{FontCatalogFace, FontSlant, FontSourceError, FontStyleRequest};
 use crate::font::{FontError, MetadataCharacterMap, names};
 use std::{
-    io::{BufReader, Read, Seek},
+    io::{BufReader, Read},
     path::Path,
     sync::Arc,
 };

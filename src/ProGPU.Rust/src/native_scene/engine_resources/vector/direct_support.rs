@@ -10,7 +10,7 @@ fn selected<T>(values: &[T], offset: usize, count: usize) -> Result<&[T], Error>
 }
 fn descriptor(p: &NativeDirectPolyline) -> wire::Stroke {
     wire::Stroke {
-        struct_size: wire::Stroke::SIZE as u32,
+        struct_size: wire::Stroke::WIRE_SIZE as u32,
         kind: SCENE_STROKE_POLYLINE,
         flags: p.flags & !(POLYLINE_START_CAP_MASK | POLYLINE_END_CAP_MASK | POLYLINE_JOIN_MASK),
         point_offset: p.point_offset as u64,

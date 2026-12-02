@@ -195,7 +195,7 @@ fn descriptor(
             depth,
             direction,
             opacity,
-            color: [r, g, b, alpha],
+            color: [r, g, blue, alpha],
             ..
         } => {
             let radians = direction * std::f64::consts::PI / 180.0;
@@ -207,11 +207,11 @@ fn descriptor(
             descriptor.offset_y = (offset_x * (b / sx) + offset_y * (d / sy)) as f32;
             descriptor.color_r = r;
             descriptor.color_g = g;
-            descriptor.color_b = b;
+            descriptor.color_b = blue;
             descriptor.color_a = alpha * opacity as f32;
             if !descriptor.offset_x.is_finite()
                 || !descriptor.offset_y.is_finite()
-                || ![r, g, b, descriptor.color_a]
+                || ![r, g, blue, descriptor.color_a]
                     .iter()
                     .all(|value| (0.0..=1.0).contains(value))
             {

@@ -20,7 +20,7 @@ pub(super) fn premultiply(rgb: [u8; 3], alpha: u8, execution: X) -> [u8; 3] {
         let n = U::from([u32::from(rgb[0]), u32::from(rgb[1]), u32::from(rgb[2]), 0])
             * U::splat(u32::from(alpha))
             + U::splat(127);
-        let q = ((n + U::splat(1) + (n >> 8)) >> 8).to_array();
+        let q = ((n + U::splat(1) + (n >> 8u32)) >> 8u32).to_array();
         [q[0] as u8, q[1] as u8, q[2] as u8]
     } else {
         rgb.map(|v| ((u32::from(v) * u32::from(alpha) + 127) / 255) as u8)

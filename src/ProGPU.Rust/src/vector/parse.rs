@@ -169,8 +169,8 @@ impl PathGeometry {
             segments
                 .try_reserve(1)
                 .map_err(|_| PathParseError::Capacity)?;
-            segments.push(segment);
             current = segment.end();
+            segments.push(segment);
         }
         Ok(geometry)
     }

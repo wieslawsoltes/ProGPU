@@ -1,5 +1,6 @@
 //! Original per-push MIL source shader transform and clip witnesses.
 use super::{effects::MilShaderTransformHistory, *};
+use crate::native_scene::NO_INDEX;
 
 const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 

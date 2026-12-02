@@ -457,8 +457,8 @@ fn append(figure: &mut PathFigure, s: Segment, current: &mut [f32; 2]) -> Result
         .segments
         .try_reserve(1)
         .map_err(|_| Error::Capacity)?;
-    figure.segments.push(segment);
     *current = segment.end();
+    figure.segments.push(segment);
     Ok(())
 }
 fn distance_squared(a: [f32; 2], b: [f32; 2]) -> f32 {

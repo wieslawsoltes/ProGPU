@@ -39,7 +39,7 @@ impl NativeSvgGlyphDocument<'_> {
         let (start, trailer) = gzip_bounds(self.bytes)?;
         let written = crate::image::inflate_native_deflate(&self.bytes[start..trailer], output)
             .map_err(|error| {
-                if matches!(error, crate::Error::InsufficientBuffer) {
+                if matches!(error, crate::image::PngDecodeError::InsufficientBuffer) {
                     FontError::Capacity
                 } else {
                     FontError::InvalidGlyph

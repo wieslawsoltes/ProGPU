@@ -318,10 +318,20 @@ impl NativeParagraphGeometry {
                 NativeParagraphInteraction::new(paragraph.clone()).map_err(|_| E::InvalidLayout)?;
             v.boxes = reserve(interaction.boxes().len())?;
             v.carets = reserve(interaction.carets().len())?;
-            v.boxes
-                .extend(interaction.boxes().iter().copied().map(Into::into));
-            v.carets
-                .extend(interaction.carets().iter().copied().map(Into::into));
+            v.boxes.extend(
+                interaction
+                    .boxes()
+                    .iter()
+                    .copied()
+                    .map(NativeParagraphBoxRecord::from),
+            );
+            v.carets.extend(
+                interaction
+                    .carets()
+                    .iter()
+                    .copied()
+                    .map(NativeParagraphCaretRecord::from),
+            );
         }
         v.outlines = alloc(totals[2], NativeHintedOutline::default())?;
         v.segments = alloc(totals[3], Segment::line([0.0; 2], [0.0; 2]))?;

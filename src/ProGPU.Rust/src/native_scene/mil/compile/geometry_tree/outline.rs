@@ -15,7 +15,7 @@ pub(super) fn resolve(
     tolerance: f32,
 ) -> Result<NativeGeometryOutline> {
     let geometry = build(graph, handle, tolerance, 1, true)?;
-    let native = geometry.to_recorded_path().map_err(recording_error)?;
+    let native = geometry.to_recorded_path().map_err(geometry_error)?;
     let fill = match native.fill_mode() {
         NativeFillMode::Alternate => FILL_RULE_EVEN_ODD,
         NativeFillMode::Winding => FILL_RULE_NON_ZERO,

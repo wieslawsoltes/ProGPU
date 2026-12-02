@@ -2,7 +2,7 @@
 use super::{super::compile::Affine, *};
 use crate::{
     native_scene::{
-        NativeSceneSaveOptions,
+        NO_INDEX, NativeSceneSaveOptions,
         wire::{WireRecord, constants::*},
     },
     path::Segment,

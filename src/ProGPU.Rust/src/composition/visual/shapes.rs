@@ -3,7 +3,7 @@ use crate::{
     geometry::{Affine, AnalyticPrimitive, Shape},
     scene::{MaterialPaint, PathDraw, PathSampling},
     vector::{
-        ArcSegment, PathFigure, PathGeometry, PathSegment, PathSegmentKind, Pen, PenLineCap,
+        ArcSegment, Brush, PathFigure, PathGeometry, PathSegment, PathSegmentKind, Pen, PenLineCap,
         PenLineJoin, PenOptions, StrokeDraw, SweepDirection,
     },
 };

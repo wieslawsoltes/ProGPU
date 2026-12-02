@@ -386,24 +386,24 @@ fn intersect(
         if polygon::collinear_overlap(a, b, axis) <= 0.0 {
             return Ok(());
         }
-        let [a, b] = a.map(|p| polygon::coordinate(p, axis));
-        let [c, d] = b.map(|p| polygon::coordinate(p, axis));
-        for value in [(c - a) / (b - a), (d - a) / (b - a)] {
+        let [a0, a1] = a.map(|p| polygon::coordinate(p, axis));
+        let [b0, b1] = b.map(|p| polygon::coordinate(p, axis));
+        for value in [(b0 - a0) / (a1 - a0), (b1 - a0) / (a1 - a0)] {
             if range.contains(&value) {
                 first.add(value)?;
             }
         }
-        for value in [(a - c) / (d - c), (b - c) / (d - c)] {
+        for value in [(a0 - b0) / (b1 - b0), (a1 - b0) / (b1 - b0)] {
             if range.contains(&value) {
                 second.add(value)?;
             }
         }
     } else {
-        let left = polygon::cross(offset, right) / denominator;
-        let right = polygon::cross(offset, left) / denominator;
-        if range.contains(&left) && range.contains(&right) {
-            first.add(left)?;
-            second.add(right)?;
+        let left_parameter = polygon::cross(offset, right) / denominator;
+        let right_parameter = polygon::cross(offset, left) / denominator;
+        if range.contains(&left_parameter) && range.contains(&right_parameter) {
+            first.add(left_parameter)?;
+            second.add(right_parameter)?;
         }
     }
     Ok(())

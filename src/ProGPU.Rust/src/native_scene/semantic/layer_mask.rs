@@ -1,6 +1,5 @@
 //! Full raw layer-mask families, including bounded nested picture streams.
 use super::*;
-use wire::WireRecord;
 
 pub(super) struct ParsedLayerMask {
     /// Absolute owned-stream locations, in original component order.

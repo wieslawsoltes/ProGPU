@@ -1,9 +1,6 @@
 //! Original native mask resources and actual target-local GPU production.
 use super::*;
-use crate::{
-    mask::{MaskSampling, MaskUniforms},
-    native_scene::execution::*,
-};
+use crate::{mask::MaskUniforms, native_scene::execution::*};
 use bytemuck::Zeroable;
 mod brush;
 mod clip;

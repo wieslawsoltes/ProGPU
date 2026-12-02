@@ -329,7 +329,7 @@ struct WidenedBounds {
 
 impl NativeSimplifiedGeometrySink for WidenedBounds {
     fn set_fill_mode(&mut self, _: NativeFillMode) {}
-    fn set_segment_flags(&mut self, _: u8) {}
+    fn set_segment_flags(&mut self, _: u32) {}
 
     fn begin_figure(&mut self, point: Point, _: bool) {
         self.current = point;
@@ -352,7 +352,8 @@ impl NativeSimplifiedGeometrySink for WidenedBounds {
     }
 
     fn end_figure(&mut self, _: bool) {
-        self.whole.unite(self.figure);
+        let figure = std::mem::replace(&mut self.figure, Bounds::new());
+        self.whole.unite(figure);
     }
 }
 

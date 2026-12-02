@@ -357,7 +357,7 @@ impl NativeThreeDPage {
         let mut cameras = allocate(totals.cameras)?;
         let mut lines = allocate(totals.lines)?;
         let mut meshes = allocate(totals.meshes)?;
-        let mut vertices = allocate(totals.vertices)?;
+        let mut vertices = allocate::<wire::Mesh3dVertex>(totals.vertices)?;
         let mut indices = allocate(totals.indices)?;
         let mut lights = allocate(totals.lights)?;
         let mut materials = allocate(totals.materials)?;

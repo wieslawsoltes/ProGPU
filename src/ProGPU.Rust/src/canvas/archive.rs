@@ -31,6 +31,7 @@ impl CanvasPicture {
         let size = [bounds[2] - bounds[0], bounds[3] - bounds[1]];
         Ok(Self {
             size,
+            path_compiler: Arc::default(),
             commands: Arc::from([Command::Archive {
                 picture,
                 matrix: CanvasMatrix::IDENTITY,

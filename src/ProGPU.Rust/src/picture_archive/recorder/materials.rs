@@ -30,15 +30,14 @@ impl ArchiveRecorder {
     }
     fn material_rectangle(
         &mut self,
-        mut brush: Option<Arc<ArchiveBrush>>,
+        brush: Option<Arc<ArchiveBrush>>,
         pen: Option<Arc<ArchivePen>>,
         rect: [f32; 4],
         radii: [f32; 2],
         transform: Matrix4,
         rounded: bool,
     ) -> Result<()> {
-        let mut extension: Option<ArchiveCommand> = None;
-        if let Some(ArchiveBrush::BackdropMaterial(material)) = brush.as_deref() {
+        let extension = if let Some(ArchiveBrush::BackdropMaterial(material)) = brush.as_deref() {
             #[cfg(not(feature = "gpu"))]
             {
                 let _ = material;
@@ -46,7 +45,7 @@ impl ArchiveRecorder {
             }
             #[cfg(feature = "gpu")]
             {
-                extension = Some(ArchiveCommand {
+                Some(ArchiveCommand {
                     kind: K::DrawExtension,
                     extension_id: 13,
                     transform,
@@ -59,10 +58,11 @@ impl ArchiveRecorder {
                         ),
                     )),
                     ..Default::default()
-                });
-                brush = None;
+                })
             }
-        }
+        } else {
+            None
+        };
         let count =
             usize::from(extension.is_some()) + usize::from(extension.is_none() || pen.is_some());
         if self
@@ -88,7 +88,7 @@ impl ArchiveRecorder {
                 } else {
                     K::DrawRect
                 },
-                brush,
+                brush: if intercepted { None } else { brush },
                 pen,
                 rect,
                 radius_x: radii[0],

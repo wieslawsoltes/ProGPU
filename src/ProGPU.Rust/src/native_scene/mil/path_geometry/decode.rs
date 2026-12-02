@@ -354,7 +354,7 @@ fn split_strokes(
         0
     };
     let mut cursor = 0;
-    let stroked = |index| edges[(shift + index) % edges.len()].stroked;
+    let stroked = |index: usize| edges[(shift + index) % edges.len()].stroked;
     while cursor < edges.len() {
         while cursor < edges.len() && !stroked(cursor) {
             cursor += 1;

@@ -1,7 +1,7 @@
 //! Portable Direct2D rectangle formulas and original stroke sinks.
 use super::{
     Affine2d, E, NativeFillMode, NativeGeometryRect, NativePathRecorder, NativeRecordedPath,
-    NativeSimplifiedGeometrySink, NativeStrokeStyle, Point, World, finite, flatten, tolerance_sq,
+    NativeSimplifiedGeometrySink, NativeStrokeStyle, Point, World, finite, tolerance_sq,
 };
 use crate::native_geometry::query::{arc::narrow, bounds::Bounds, polygon};
 

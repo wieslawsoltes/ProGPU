@@ -273,20 +273,20 @@ fn convert(
             let words = match layout {
                 JpegPixelLayout::Gray8 => {
                     let gray =
-                        u32x4::from(std::array::from_fn(|lane| u32::from(input[base + lane])));
-                    gray | (gray << 8) | (gray << 16) | u32x4::splat(0xff00_0000)
+                        u32x4::new(std::array::from_fn(|lane| u32::from(input[base + lane])));
+                    gray | (gray << 8u32) | (gray << 16u32) | u32x4::splat(0xff00_0000)
                 }
                 JpegPixelLayout::Rgb8 => {
-                    let red = u32x4::from(std::array::from_fn(|lane| {
+                    let red = u32x4::new(std::array::from_fn(|lane| {
                         u32::from(input[base + lane * 3])
                     }));
-                    let green = u32x4::from(std::array::from_fn(|lane| {
+                    let green = u32x4::new(std::array::from_fn(|lane| {
                         u32::from(input[base + lane * 3 + 1])
                     }));
-                    let blue = u32x4::from(std::array::from_fn(|lane| {
+                    let blue = u32x4::new(std::array::from_fn(|lane| {
                         u32::from(input[base + lane * 3 + 2])
                     }));
-                    red | (green << 8) | (blue << 16) | u32x4::splat(0xff00_0000)
+                    red | (green << 8u32) | (blue << 16u32) | u32x4::splat(0xff00_0000)
                 }
             }
             .to_array();

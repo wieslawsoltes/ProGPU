@@ -338,9 +338,9 @@ fn apply_mask(
         let mut x = 0;
         if execution == Execution::CpuSimd {
             while x + 4 <= width {
-                let pixels = U::from(std::array::from_fn(|i| le32(&row[(x + i) * 4..])));
-                let a = U::from(std::array::from_fn(|i| alpha(x + i)));
-                let pixels = ((pixels & U::splat(0x00ffffff)) | (a << 24)).to_array();
+                let pixels = U::new(std::array::from_fn(|i| le32(&row[(x + i) * 4..])));
+                let a = U::new(std::array::from_fn(|i| alpha(x + i)));
+                let pixels = ((pixels & U::splat(0x00ffffff)) | (a << 24u32)).to_array();
                 for (i, pixel) in pixels.into_iter().enumerate() {
                     row[(x + i) * 4..(x + i + 1) * 4].copy_from_slice(&pixel.to_le_bytes());
                 }

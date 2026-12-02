@@ -20,7 +20,8 @@ impl NativePositioningPlan {
                 return Err(FontError::InvalidArgument);
             }
             if let Some(source) = gdef.as_ref().and_then(OwnedGdef::source) {
-                if !std::sync::Arc::ptr_eq(&font.data, &source.data)
+                if !font.storage().same_owner(source.storage())
+                    || font.storage().owner_range() != source.storage().owner_range()
                     || font.face_index() != source.face_index()
                 {
                     return Err(FontError::InvalidArgument);

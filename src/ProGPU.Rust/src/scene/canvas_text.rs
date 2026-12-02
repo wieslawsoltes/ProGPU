@@ -4,7 +4,7 @@ use crate::text::paint::{VectorGlyphRasterInputs, vector_glyph_raster_policy};
 use crate::vector::{PathCompilationCache, PathGeometry};
 
 #[derive(Clone, Debug)]
-pub(super) struct CanvasTextPath {
+pub(crate) struct CanvasTextPath {
     pub geometry: Arc<PathGeometry>,
     pub brush: Arc<Brush>,
     pub context: TextPaintContext,

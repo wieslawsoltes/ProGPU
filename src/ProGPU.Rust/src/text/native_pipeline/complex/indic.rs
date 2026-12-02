@@ -685,9 +685,6 @@ pub(super) fn final_reorder(font: &SfntFace, script: Tag, g: &mut [ShapingGlyph]
                     merge_cluster(g, destination, i + 1);
                     move_glyph(g, i, destination);
                     reordered = true;
-                    if destination <= base && base < i {
-                        base += 1;
-                    }
                 }
                 break;
             }

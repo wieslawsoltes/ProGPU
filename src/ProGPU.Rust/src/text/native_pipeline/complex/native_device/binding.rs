@@ -74,7 +74,7 @@ impl NativeHintedBatch {
             let magnitude = value.map(|v| i64::from(v).abs());
             let rounded = if path == GposArithmetic::IntrinsicSimd {
                 let product = wide::i64x2::new(magnitude) * wide::i64x2::new(scales.map(i64::from));
-                let rounded = (product + wide::i64x2::splat(32_768)) >> 16;
+                let rounded = (product + wide::i64x2::splat(32_768)) >> 16u32;
                 let signs = wide::i64x2::new(sign);
                 ((rounded ^ signs) - signs).to_array()
             } else {

@@ -12,7 +12,7 @@ use crate::{
             },
             masks::{NativeMaskRequest, NativeMaskTarget},
         },
-        presentation_content_hash,
+        identity::presentation_content_hash,
     },
 };
 mod compile;

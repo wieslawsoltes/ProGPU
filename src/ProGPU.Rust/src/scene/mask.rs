@@ -242,7 +242,7 @@ impl Scene {
         changes
             .try_reserve_exact(self.commands.len())
             .map_err(|_| Error::Capacity)?;
-        let mut stack = Vec::new();
+        let mut stack: Vec<(CoverageKind, usize)> = Vec::new();
         let mut blend_stack = Vec::new();
         let mut current = 0;
         for command in &self.commands {

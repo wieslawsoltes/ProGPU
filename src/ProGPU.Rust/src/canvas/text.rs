@@ -10,7 +10,7 @@ type Result<T> = std::result::Result<T, CanvasFontError>;
 
 /// Original path fallback metadata, separate from already transformed outlines.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct TextPathInfo {
+pub(crate) struct TextPathInfo {
     pub font_size: f32,
     pub font_transform: [f32; 2],
 }

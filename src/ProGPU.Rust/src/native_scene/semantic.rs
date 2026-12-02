@@ -22,9 +22,6 @@ pub(crate) use brush::{stored_stop_count, valid_brush_records};
 pub use inventory::{
     NativeSceneMask, NativeScenePayload, NativeSceneResource, NativeSceneShader, NativeWireRecords,
 };
-pub(crate) use rgb_glyph::{
-    descriptor as valid_rgb_glyph_descriptor, tile as valid_rgb_glyph_tile,
-};
 
 /// Original failure diagnostics retain the header that had actually been read.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]

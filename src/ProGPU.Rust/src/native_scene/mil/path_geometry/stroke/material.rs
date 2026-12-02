@@ -156,7 +156,7 @@ pub(in crate::native_scene::mil) fn transformed_line_stroke_bounds(
         [x / length, y / length]
     };
     let normal = [-unit_y * half, unit_x * half];
-    let map = |[x, y]| bounds::map_narrowed(x, y, world).ok_or(UNSUPPORTED);
+    let map = |[x, y]: [f64; 2]| bounds::map_narrowed(x, y, world).ok_or(UNSUPPORTED);
     let mut extent = bounds::Edges::new();
     for center in [start, end] {
         extent.include(bounds::xy(map(subtract(center, normal))?));

@@ -120,7 +120,7 @@ impl NativeShaper {
         let last = input[input.len() - 1];
         let run_end = last
             .input_index
-            .checked_add(last.input_length)
+            .checked_add(u32::from(last.input_length))
             .ok_or(FontError::VerificationFailed)?;
         let mut output_start = 0;
         let mut logical_edge = if forward { run_start } else { run_end };

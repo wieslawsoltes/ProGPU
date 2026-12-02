@@ -11,7 +11,7 @@ use crate::{
     native_scene::{
         direct2d::{drawing::WHITE, wire_transform},
         semantic::source_draw::valid_source_coverage_frame,
-        wire::{self, WireRecord, constants::*},
+        wire::{self, constants::*},
     },
 };
 use std::{

@@ -1,6 +1,6 @@
 //! Original stroke payload layout; renderer widening admission stays independent.
 use super::wire;
-use wire::{WireRecord, constants::*};
+use wire::constants::*;
 pub(crate) fn layout(strokes: &[wire::Stroke], auxiliary_size: usize) -> Option<(usize, usize)> {
     if strokes.is_empty() {
         return None;

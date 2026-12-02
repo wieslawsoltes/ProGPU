@@ -1,7 +1,6 @@
 //! Original retained factory identities, immutable tables and ordered composition.
 use super::*;
 use crate::scene::LayerBlend;
-use std::sync::OnceLock;
 const IDENTITY: [u8; 256] = {
     let mut table = [0; 256];
     let mut i = 0;
@@ -339,17 +338,17 @@ impl ColorFilter {
     }
     /// Shared immutable original 8-bit sRGB-to-linear transfer table.
     pub fn srgb_to_linear() -> Self {
-        static FILTER: OnceLock<ColorFilter> = OnceLock::new();
-        FILTER
-            .get_or_init(|| gamma(super::cpu::srgb_to_linear))
-            .clone()
+        thread_local! {
+            static FILTER: ColorFilter = gamma(super::cpu::srgb_to_linear);
+        }
+        FILTER.with(Clone::clone)
     }
     /// Shared immutable original 8-bit linear-to-sRGB transfer table.
     pub fn linear_to_srgb() -> Self {
-        static FILTER: OnceLock<ColorFilter> = OnceLock::new();
-        FILTER
-            .get_or_init(|| gamma(super::cpu::linear_to_srgb))
-            .clone()
+        thread_local! {
+            static FILTER: ColorFilter = gamma(super::cpu::linear_to_srgb);
+        }
+        FILTER.with(Clone::clone)
     }
     /// Direct original Texture matrix lowering. Composition stays ordered passes.
     pub fn image_matrix(&self) -> Option<ImageColorMatrix> {

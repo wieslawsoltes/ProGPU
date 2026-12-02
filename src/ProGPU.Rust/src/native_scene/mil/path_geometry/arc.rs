@@ -107,7 +107,7 @@ impl Endpoint {
             tx += m00 * cx + m10 * cy;
             ty += m01 * cx + m11 * cy;
         }
-        let map = |[x, y]| Point {
+        let map = |[x, y]: [f32; 2]| Point {
             x: m00 * x + m10 * y + tx,
             y: m01 * x + m11 * y + ty,
         };

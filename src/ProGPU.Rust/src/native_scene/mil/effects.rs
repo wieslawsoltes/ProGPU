@@ -1,7 +1,7 @@
 //! Owned original MIL ShaderEffect records and GPU scene publication.
 use super::*;
 use crate::{
-    native_scene::wire::{WireRecord, constants::NO_INDEX},
+    native_scene::{NO_INDEX, wire::WireRecord},
     shader_effect::translate,
 };
 

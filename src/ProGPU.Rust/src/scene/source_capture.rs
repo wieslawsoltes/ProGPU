@@ -952,7 +952,7 @@ impl Scene {
         let path = crate::path::Path::new(
             (0..4)
                 .map(|i| crate::path::Segment::line(points[i], points[(i + 1) % 4]))
-                .collect(),
+                .collect::<Vec<_>>(),
             edges,
             crate::path::FillRule::NonZero,
         )?;

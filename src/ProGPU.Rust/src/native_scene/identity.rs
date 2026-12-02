@@ -60,7 +60,6 @@ pub fn scene_bytes_equal(left: &[u8], right: &[u8]) -> bool {
         all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     {
-        use wide::CmpEq;
         let mut offset = 0;
         while left.len() - offset >= 16 {
             let a = wide::u8x16::new(
