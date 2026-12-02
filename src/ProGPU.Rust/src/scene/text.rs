@@ -124,7 +124,7 @@ fn quantize_scale(value: f32) -> f32 {
     }
 }
 
-fn phase(value: f32, grid: u32) -> f32 {
+pub(super) fn phase(value: f32, grid: u32) -> f32 {
     if !value.is_finite() {
         return 0.0;
     }
@@ -145,6 +145,19 @@ pub(super) fn placement_with_frame(
 ) -> Result<Placement, Error> {
     let m = frame.0;
     let [a, b, c, d, x, y] = [m[0][0], m[0][1], m[1][0], m[1][1], m[3][0], m[3][1]];
+    let scale = path_scales([a, b, c, d]).map(|s| {
+        let s = s * policy.raster_scale;
+        if policy.quantize_scale {
+            quantize_scale(s)
+        } else {
+            s
+        }
+    });
+    let phase = [x, y].map(|v| phase(v * policy.raster_scale, policy.device_phase_grid));
+    Placement::from_raster_frame(draw, scale, phase)
+}
+
+pub(super) fn path_scales([a, b, c, d]: [f32; 4]) -> [f32; 2] {
     let lengths = (wide::f32x4::from([a, c, 0.0, 0.0]) * wide::f32x4::from([a, c, 0.0, 0.0])
         + wide::f32x4::from([b, d, 0.0, 0.0]) * wide::f32x4::from([b, d, 0.0, 0.0]))
     .sqrt()
@@ -153,50 +166,7 @@ pub(super) fn placement_with_frame(
     if b.abs() > 0.0001 || c.abs() > 0.0001 {
         scale = [scale[0].max(scale[1]); 2];
     }
-    scale = scale.map(|s| {
-        let s = s * policy.raster_scale;
-        if policy.quantize_scale {
-            quantize_scale(s)
-        } else {
-            s
-        }
-    });
-    if scale.iter().any(|s| !s.is_finite() || *s <= 0.0) {
-        return Err(Error::InvalidInput);
-    }
-    let phase = [x, y].map(|v| phase(v * policy.raster_scale, policy.device_phase_grid));
-    let bounds = draw.path.bounds();
-    let mut minimum = [0.0; 2];
-    let mut maximum = [0.0; 2];
-    let mut size = [0; 2];
-    for axis in 0..2 {
-        // Source floors in double and performs the padding in integer space.
-        let lo = f64::from(bounds[axis] * scale[axis]).floor() - 4.0;
-        let hi = f64::from(bounds[axis + 2] * scale[axis]).ceil() + 4.0;
-        if !lo.is_finite()
-            || !hi.is_finite()
-            || lo < f64::from(i32::MIN)
-            || hi > f64::from(i32::MAX)
-            || hi <= lo
-            || hi - lo > 4092.0
-        {
-            return Err(Error::Capacity);
-        }
-        minimum[axis] = lo as i32 as f32;
-        maximum[axis] = hi as i32 as f32;
-        size[axis] = (hi - lo) as u32;
-    }
-    Ok(Placement {
-        minimum,
-        maximum,
-        phase,
-        request: RasterRequest {
-            origin: [minimum[0] - phase[0], minimum[1] - phase[1]],
-            scale,
-            size,
-            sample_grid: draw.sampling.sample_grid(),
-        },
-    })
+    scale
 }
 
 pub(super) fn vertices(

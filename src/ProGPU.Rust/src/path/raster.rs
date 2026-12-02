@@ -44,8 +44,59 @@ pub struct AtlasTile {
 /// One device-owned R8 atlas generation, populated by the original ordered path phases.
 pub struct CoverageAtlas {
     pub(crate) device: wgpu::Device,
-    texture: wgpu::Texture,
-    tiles: Vec<AtlasTile>,
+    pub(super) texture: wgpu::Texture,
+    pub(super) tiles: Vec<AtlasTile>,
+    pub(super) rasterized_tiles: u32,
+}
+
+pub(super) struct AtlasCopy {
+    pub from: [u32; 2],
+    pub to: [u32; 2],
+    pub size: [u32; 2],
+}
+
+pub(super) enum AtlasMigration<'a> {
+    Grow(&'a wgpu::Texture),
+    Repack(&'a wgpu::Texture, &'a [AtlasCopy]),
+}
+
+impl AtlasMigration<'_> {
+    fn source(&self) -> &wgpu::Texture {
+        match self {
+            Self::Grow(source) | Self::Repack(source, _) => source,
+        }
+    }
+
+    fn encode(self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+        match self {
+            Self::Grow(source) => encoder.copy_texture_to_texture(
+                source.as_image_copy(),
+                texture.as_image_copy(),
+                source.size(),
+            ),
+            Self::Repack(source, copies) => {
+                for copy in copies {
+                    let mut from = source.as_image_copy();
+                    from.origin = copy_origin(copy.from);
+                    let mut to = texture.as_image_copy();
+                    to.origin = copy_origin(copy.to);
+                    encoder.copy_texture_to_texture(from, to, copy_extent(copy.size));
+                }
+            }
+        }
+    }
+}
+
+fn copy_origin([x, y]: [u32; 2]) -> wgpu::Origin3d {
+    wgpu::Origin3d { x, y, z: 0 }
+}
+
+fn copy_extent([width, height]: [u32; 2]) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    }
 }
 
 impl CoverageAtlas {
@@ -56,6 +107,10 @@ impl CoverageAtlas {
     /// Texture retained by this generation; do not explicitly destroy it in use.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
+    }
+    /// Number of tiles actually rasterized to produce this atlas snapshot.
+    pub fn rasterized_tiles(&self) -> u32 {
+        self.rasterized_tiles
     }
 }
 
@@ -91,7 +146,7 @@ struct Dispatch {
 /// batches keep their separate original evaluators and explicit staged policy.
 /// Linear signed admission requires the complete original inventory to contain only lines.
 pub struct PathRasterizer {
-    device: wgpu::Device,
+    pub(super) device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     boolean_pipeline: Option<wgpu::ComputePipeline>,
@@ -214,8 +269,79 @@ impl PathRasterizer {
         if layout.size == 0 {
             return Err(Error::InvalidInput);
         }
-        if layout.size > self.device.limits().max_texture_dimension_2d {
+        let texture = self.create_atlas_texture([layout.size; 2])?;
+        let tiles = paths
+            .iter()
+            .zip(&layout.origins)
+            .map(|(&(_, request), &origin)| AtlasTile { origin, request })
+            .collect();
+        self.rasterize_into_atlas(paths, &layout.origins, &texture, None)?;
+        Ok(CoverageAtlas {
+            device: self.device.clone(),
+            texture,
+            tiles,
+            rasterized_tiles: paths.len() as u32,
+        })
+    }
+
+    pub(super) fn create_atlas_texture(&self, size: [u32; 2]) -> Result<wgpu::Texture, Error> {
+        let maximum = self.device.limits().max_texture_dimension_2d;
+        if size.into_iter().any(|side| side == 0 || side > maximum) {
             return Err(Error::Capacity);
+        }
+        Ok(self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ProGPU retained R8 path atlas"),
+            size: copy_extent(size),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        }))
+    }
+
+    pub(super) fn rasterize_into_atlas(
+        &self,
+        paths: &[(&Path, RasterRequest)],
+        origins: &[[u32; 2]],
+        texture: &wgpu::Texture,
+        migration: Option<AtlasMigration<'_>>,
+    ) -> Result<(), Error> {
+        if paths.len() != origins.len() || (paths.is_empty() && migration.is_none()) {
+            return Err(Error::InvalidInput);
+        }
+        let size = [texture.width(), texture.height()];
+        for (&(_, request), origin) in paths.iter().zip(origins) {
+            if (0..2).any(|axis| {
+                origin[axis]
+                    .checked_add(request.size[axis])
+                    .is_none_or(|end| end > size[axis])
+            }) {
+                return Err(Error::Capacity);
+            }
+        }
+        if migration
+            .as_ref()
+            .is_some_and(|copy| copy.source() == texture)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let previous = migration.as_ref().map(|copy| copy.source().clone());
+        if paths.is_empty() {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("ProGPU retained path atlas residency copy"),
+                });
+            migration
+                .ok_or(Error::InvalidInput)?
+                .encode(&mut encoder, texture);
+            self.queue.submit([encoder.finish()]);
+            crate::submission::retain_submitted(&self.queue, previous);
+            return Ok(());
         }
         let (
             EncodedBatch {
@@ -225,30 +351,12 @@ impl PathRasterizer {
             },
             uniforms,
         ) = self.encode_batch(paths)?;
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ProGPU immutable path atlas"),
-            size: wgpu::Extent3d {
-                width: layout.size,
-                height: layout.size,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let mut tiles = Vec::with_capacity(paths.len());
-        for ((&(_, request), uniform), origin) in paths.iter().zip(&uniforms).zip(layout.origins) {
+        if let Some(migration) = migration {
+            migration.encode(&mut encoder, texture);
+        }
+        for ((&(_, request), uniform), origin) in paths.iter().zip(&uniforms).zip(origins) {
             let mut destination = texture.as_image_copy();
-            destination.origin = wgpu::Origin3d {
-                x: origin[0],
-                y: origin[1],
-                z: 0,
-            };
+            destination.origin = copy_origin(*origin);
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
                     buffer: &output,
@@ -259,23 +367,17 @@ impl PathRasterizer {
                     },
                 },
                 destination,
-                wgpu::Extent3d {
-                    width: request.size[0],
-                    height: request.size[1],
-                    depth_or_array_layers: 1,
-                },
+                copy_extent(request.size),
             );
-            tiles.push(AtlasTile { origin, request });
         }
         for phase in preceding {
             self.queue.submit([phase]);
         }
         self.queue.submit([encoder.finish()]);
-        Ok(CoverageAtlas {
-            device: self.device.clone(),
-            texture,
-            tiles,
-        })
+        if let Some(previous) = previous {
+            crate::submission::retain_submitted(&self.queue, previous);
+        }
+        Ok(())
     }
 
     /// Rasterize independent paths, retaining original native staged submission boundaries.

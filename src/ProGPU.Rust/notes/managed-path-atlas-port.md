@@ -1,0 +1,14 @@
+# Managed path coverage residency
+
+| Source | Rust implementation |
+|---|---|
+| `ProGPU.Scene/Compositor.cs` `CompilePathCommand` and `ProGPU.Vector/PathAtlas.cs` `PathCacheKey` | `scene.rs` and `scene/text.rs` use the original physical scale inputs, separate X/Y scale on axis-aligned transforms, round-to-even fractional buckets and signed padded raster bounds. Vector glyphs keep their explicit phase and scale quantization policy. |
+| `PathAtlas.GetOrCreatePath` and `TryGrowAtlas` | `path/managed_atlas.rs` owns the exact immutable lowered geometry, bounds, fill/Boolean records, original raster inputs and completed allocation. Growth copies the previous physical texture. New shelf strips keep their own left edge so each append preserves earlier tiles. |
+| `ResetForRenderRetry` and `TryPackRecoveryPathsExactly` | The managed compiler collects the complete raster set before atlas vertices are emitted. A failed shelf allocation triggers the retained-frame recovery with four rectangle orders, three placement heuristics and the original bounded exact search. An impossible live set returns a capacity error. |
+| `TryShrinkAtlas` and `CleanupFrame` | Actual submitted top-level frames advance the 240-frame hysteresis interval. The next path-bearing preparation can repack the active set via power-of-two and 256-texel reductions when area drops by at least 25%. A stable failed probe is remembered. |
+| Managed GPU path preparation and retained scene playback | Flat and text scenes resolve atlas coordinates before encoding their ordinary painter-ordered draws. The same canonical GPU kernels rasterize missing tiles. A moved completed tile is copied on the GPU, and existing prepared bindings retain their actual texture. `UploadMetrics.rasterized_paths` counts newly rasterized tiles. |
+| Device generation ownership | `Renderer::recreate_for_device` creates a new renderer owner on a distinct actual device and queue. Coverage residency and GPU pipeline caches start cold. Immutable CPU scenes can be prepared again. |
+
+The managed cache uses complete lowered Rust `Path` records for content equality, including exact coordinate bits and Boolean token order. The C# cache starts at its `PathGeometry` input. The standalone `Scene::compile` and `Renderer::prepare_compiled` pair retains its detached atlas layout and public immutable mesh coordinates.
+
+The coverage batch currently uses the existing Rust canonical single-path and Boolean encoders. Managed reusable 256 KiB staging and its dedicated line/cubic pipeline selection remain to be ported, along with the managed compiled fill/hit-query LRU for original geometry inputs and a fractional-transform small-atlas regression. Build, shader, native/browser execution and performance validation remain deferred until full implementation.

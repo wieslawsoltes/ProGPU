@@ -303,6 +303,9 @@ impl Renderer {
         self.owned_shaders.targets.len()
     }
     pub(super) fn submitted_owned_shader_frame(&self, scene: &PreparedScene) {
+        if self.owned_shaders.depth == 0 {
+            self.path_atlas.record_submission();
+        }
         if self.owned_shaders.depth == 0 && scene.owned_shader_frame != 0 {
             self.owned_shader_completed.fetch_max(
                 scene.owned_shader_frame,

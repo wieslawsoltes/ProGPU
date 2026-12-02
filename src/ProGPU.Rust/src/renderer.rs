@@ -5,11 +5,12 @@
 //! wgpu retains encoded dependencies through submission; dropping this renderer
 //! never explicitly destroys a buffer still referenced by a submitted frame.
 
+pub use crate::path::managed_atlas::PathAtlasResidency;
 use crate::{
     Error,
     geometry::{Mesh, VectorVertex},
-    path::{CoverageAtlas, ExecutionPreference, PathRasterizer},
-    scene::{CompiledScene, DrawRange, Scene},
+    path::{CoverageAtlas, ExecutionPreference, PathRasterizer, managed_atlas},
+    scene::{AtlasLayout, CompiledScene, DrawRange, Scene},
     shaders,
     vector::{GpuBrush, GpuGradientStop, MaterialPage, MaterialTable},
 };
@@ -330,6 +331,7 @@ pub struct Renderer {
     stops: wgpu::Buffer,
     atlas: wgpu::BindGroup,
     path_rasterizer: Option<PathRasterizer>,
+    path_atlas: managed_atlas::ManagedPathAtlas,
     signed_winding_policy: crate::path::SignedWindingPolicy,
     materials: MaterialTable,
     text: Option<text::TextState>,
@@ -486,6 +488,7 @@ impl Renderer {
             stops,
             atlas,
             path_rasterizer: None,
+            path_atlas: managed_atlas::ManagedPathAtlas::new(device),
             signed_winding_policy: Default::default(),
             materials: MaterialTable::default(),
             text: None,
@@ -545,6 +548,82 @@ impl Renderer {
     /// Whether the optional path compute pipeline has been initialized.
     pub fn path_pipeline_is_initialized(&self) -> bool {
         self.path_rasterizer.is_some()
+    }
+
+    /// Configure the maximum dimension of the managed path coverage atlas.
+    /// A size change starts a fresh residency generation; prepared scenes keep
+    /// their exact original texture, geometry and sampling coordinates.
+    pub fn configure_path_atlas(&mut self, maximum_dimension: u32) -> Result<(), Error> {
+        self.path_atlas.configure(maximum_dimension)
+    }
+
+    /// Completed coverage allocations on the actual device owned by this renderer.
+    pub fn path_atlas_residency(&self) -> PathAtlasResidency {
+        self.path_atlas.residency()
+    }
+
+    /// Create a new managed GPU generation on a replacement device and queue.
+    /// Retained CPU scenes can be prepared again on the returned renderer.
+    /// Previous prepared scenes and external GPU sources belong to the old device.
+    pub async fn recreate_for_device(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        adapter: &wgpu::AdapterInfo,
+    ) -> Result<Self, Error> {
+        if device == &self.device {
+            return Err(Error::ResourceDomain);
+        }
+        let mut replacement = Self::new(device, queue, self.format).await?;
+        let maximum = self
+            .path_atlas
+            .maximum()
+            .min(device.limits().max_texture_dimension_2d);
+        if maximum > 4 {
+            replacement.configure_path_atlas(maximum)?;
+        }
+        replacement.configure_text_atlas(self.text_options)?;
+        replacement.set_signed_winding_policy(self.signed_winding_policy);
+        if self.image_sampling.is_some() {
+            replacement.configure_image_sampling(self.image_preference, adapter)?;
+        }
+        if self.effects.is_some() {
+            replacement.configure_effects(ExecutionPreference::NativeCompute)?;
+        }
+        if self.color_filters.is_some() {
+            replacement.configure_color_filters(ExecutionPreference::NativeCompute)?;
+        }
+        if self.image_filters.is_some() {
+            replacement.configure_image_filters(ExecutionPreference::NativeCompute)?;
+        }
+        Ok(replacement)
+    }
+
+    fn compile_managed_scene(
+        &mut self,
+        scene: &Scene,
+        frame: RenderFrame,
+    ) -> Result<(CompiledScene, Option<managed_atlas::Plan>), Error> {
+        let mut plan = None;
+        let atlas = &self.path_atlas;
+        let policy = self.signed_winding_policy;
+        let frame_number = self.owned_shaders.frame_number();
+        let compiled = scene.compile_for_target_with_atlas(
+            frame.dpi_scale,
+            &mut self.materials,
+            self.image_sampling
+                .unwrap_or(crate::image::ImageSamplingPath::NativeSampler),
+            frame.mask_depth != 0,
+            &mut |paths| {
+                if paths.is_empty() {
+                    return AtlasLayout::new([]);
+                }
+                let (layout, candidate) = atlas.plan(paths, policy, frame_number)?;
+                plan = Some(candidate);
+                Ok(layout)
+            },
+        )?;
+        Ok((compiled, plan))
     }
 
     /// Compile and prepare an ordered mixed scene at the actual target frame.
@@ -655,14 +734,8 @@ impl Renderer {
             self.validate_mask_states(&states)?;
             self.prepare_text_scene(scene, frame, groups).await?
         } else {
-            let compiled = scene.compile_for_target(
-                frame.dpi_scale,
-                &mut self.materials,
-                self.image_sampling
-                    .unwrap_or(crate::image::ImageSamplingPath::NativeSampler),
-                frame.mask_depth != 0,
-            )?;
-            self.prepare_compiled_geometry(&compiled, frame, groups)
+            let (compiled, atlas) = self.compile_managed_scene(scene, frame)?;
+            self.prepare_compiled_geometry(&compiled, frame, groups, atlas)
                 .await?
         };
         prepared.attach_mesh3d(mesh3d)?;
@@ -681,7 +754,7 @@ impl Renderer {
         if !compiled.glyphs.is_empty() {
             return Err(Error::ResourceDomain);
         }
-        self.prepare_compiled_geometry(compiled, frame.into(), PreparedGroups::default())
+        self.prepare_compiled_geometry(compiled, frame.into(), PreparedGroups::default(), None)
             .await
     }
 
@@ -690,6 +763,7 @@ impl Renderer {
         compiled: &CompiledScene,
         frame: RenderFrame,
         groups: PreparedGroups,
+        atlas: Option<managed_atlas::Plan>,
     ) -> Result<PreparedScene, Error> {
         let frame = RenderFrame {
             camera: compiled.camera,
@@ -734,17 +808,23 @@ impl Renderer {
                 rasterizer.set_signed_winding_policy(self.signed_winding_policy);
                 self.path_rasterizer = Some(rasterizer);
             }
-            let requests: Vec<_> = compiled
-                .rasters
-                .iter()
-                .map(|(path, request)| (path, *request))
-                .collect();
             let rasterizer = self
                 .path_rasterizer
                 .as_mut()
                 .ok_or(Error::UnsupportedExecution)?;
-            rasterizer.prepare_programs(&requests).await?;
-            let atlas = rasterizer.rasterize_atlas(&requests)?;
+            let atlas = if let Some(plan) = atlas {
+                self.path_atlas
+                    .realize(rasterizer, &compiled.rasters, &compiled.layout, plan)
+                    .await?
+            } else {
+                let requests: Vec<_> = compiled
+                    .rasters
+                    .iter()
+                    .map(|raster| (&raster.path, raster.request))
+                    .collect();
+                rasterizer.prepare_programs(&requests).await?;
+                rasterizer.rasterize_atlas(&requests)?
+            };
             self.prepare_geometry(
                 &compiled.mesh,
                 frame,
@@ -1020,7 +1100,7 @@ impl Renderer {
                 material_brushes: materials.map_or(0, |p| p.brushes().len() as u32),
                 material_records: materials.map_or(0, |p| p.records().len() as u32),
                 draws: u32::from(index_count != 0),
-                rasterized_paths: coverage.map_or(0, |a| a.tiles().len() as u32),
+                rasterized_paths: coverage.map_or(0, CoverageAtlas::rasterized_tiles),
                 atlas_bytes: coverage.map_or(0, |a| {
                     u64::from(a.texture().width()) * u64::from(a.texture().height())
                 }),

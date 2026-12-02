@@ -148,6 +148,8 @@ pub struct Path {
     bounds: [f32; 4],
     fill_rule: FillRule,
     program: Option<std::sync::Arc<RasterProgram>>,
+    #[cfg(feature = "gpu")]
+    raster_content_hash: std::sync::Arc<std::sync::OnceLock<u64>>,
     // Lifetime-only source metadata; never participates in path/raster identity.
     source_owner: Option<std::sync::Arc<dyn std::fmt::Debug + Send + Sync>>,
 }
@@ -255,6 +257,8 @@ impl Path {
             bounds,
             fill_rule,
             program: None,
+            #[cfg(feature = "gpu")]
+            raster_content_hash: Default::default(),
             source_owner: None,
         })
     }
@@ -331,6 +335,8 @@ impl Path {
     }
 }
 
+#[cfg(feature = "gpu")]
+pub(crate) mod managed_atlas;
 #[cfg(feature = "gpu")]
 mod raster;
 #[cfg(feature = "gpu")]

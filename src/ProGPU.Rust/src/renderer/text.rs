@@ -279,18 +279,12 @@ impl Renderer {
         let resolved = scene
             .resolve_text(&mut state.painter, &mut state.atlas, frame.dpi_scale)
             .await?;
-        let compiled = resolved.scene.compile_for_target(
-            frame.dpi_scale,
-            &mut self.materials,
-            self.image_sampling
-                .unwrap_or(crate::image::ImageSamplingPath::NativeSampler),
-            frame.mask_depth != 0,
-        )?;
+        let (compiled, atlas) = self.compile_managed_scene(&resolved.scene, frame)?;
         if !compiled.hinted_paints.is_empty() && state.hinted.is_none() {
             state.hinted = Some(HintedPaintState::new(self).await?);
         }
         let mut prepared = self
-            .prepare_compiled_geometry(&compiled, frame, groups)
+            .prepare_compiled_geometry(&compiled, frame, groups, atlas)
             .await?;
         let after = state.atlas.gpu_metrics();
         prepared.metrics.glyph_upload_bytes = (after.outline_upload_bytes

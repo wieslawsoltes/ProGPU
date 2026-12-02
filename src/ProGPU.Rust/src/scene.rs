@@ -612,17 +612,52 @@ impl Scene {
         image_sampling: ImageSamplingPath,
         offscreen: bool,
     ) -> Result<CompiledScene, Error> {
+        self.compile_for_target_with_atlas(
+            dpi_scale,
+            materials,
+            image_sampling,
+            offscreen,
+            &mut |paths| AtlasLayout::new(paths.iter().map(|path| path.request.size)),
+        )
+    }
+
+    pub(crate) fn compile_for_target_with_atlas(
+        &self,
+        dpi_scale: f32,
+        materials: &mut MaterialTable,
+        image_sampling: ImageSamplingPath,
+        offscreen: bool,
+        plan_atlas: &mut impl FnMut(&[ScenePathRaster]) -> Result<AtlasLayout, Error>,
+    ) -> Result<CompiledScene, Error> {
         if !dpi_scale.is_finite() || dpi_scale <= 0.0 {
             return Err(Error::InvalidInput);
         }
         if let Some(expanded) = self.expand_archive_geometry(dpi_scale, offscreen)? {
-            return expanded.compile_for_target(dpi_scale, materials, image_sampling, offscreen);
+            return expanded.compile_for_target_with_atlas(
+                dpi_scale,
+                materials,
+                image_sampling,
+                offscreen,
+                plan_atlas,
+            );
         }
         if let Some(expanded) = self.expand_canvas_text(dpi_scale)? {
-            return expanded.compile_for_target(dpi_scale, materials, image_sampling, offscreen);
+            return expanded.compile_for_target_with_atlas(
+                dpi_scale,
+                materials,
+                image_sampling,
+                offscreen,
+                plan_atlas,
+            );
         }
         if let Some(expanded) = self.expand_native_design(dpi_scale)? {
-            return expanded.compile_for_target(dpi_scale, materials, image_sampling, offscreen);
+            return expanded.compile_for_target_with_atlas(
+                dpi_scale,
+                materials,
+                image_sampling,
+                offscreen,
+                plan_atlas,
+            );
         }
         if self.has_text() || self.layer_depth != 0 {
             return Err(Error::UnsupportedExecution);
@@ -809,14 +844,18 @@ impl Scene {
                     };
                     let next = rasters.len();
                     let index = *retained.entry(key).or_insert_with(|| {
-                        rasters.push((draw.path.clone(), placement.request));
+                        rasters.push(ScenePathRaster {
+                            path: draw.path.clone(),
+                            request: placement.request,
+                            phase: placement.phase,
+                        });
                         next
                     });
                     placements.push(Some((index, placement)));
                 }
             }
         }
-        let layout = AtlasLayout::new(rasters.iter().map(|(_, request)| request.size))?;
+        let layout = plan_atlas(&rasters)?;
         let mut mesh = Mesh::default();
         let mut hatches = crate::picture_archive::HatchBatch::default();
         let mut three_d = crate::picture_archive::ThreeDBatch::default();
@@ -1365,7 +1404,7 @@ pub struct CompiledScene {
     pub(crate) native_design_leases:
         Vec<Arc<crate::text::native_design_geometry::NativeDesignVectorPlan>>,
     pub(crate) mesh: Mesh,
-    pub(crate) rasters: Vec<(Path, RasterRequest)>,
+    pub(crate) rasters: Vec<ScenePathRaster>,
     pub(crate) layout: AtlasLayout,
     dpi_scale: f32,
     exact_loads: u32,
@@ -1500,7 +1539,7 @@ impl CompiledScene {
     pub fn path_raster_count(&self) -> usize {
         self.rasters.len()
     }
-    /// Square retained atlas extent, or zero for an analytic-only scene.
+    /// Largest retained atlas dimension, or zero for an analytic-only scene.
     pub fn atlas_size(&self) -> u32 {
         self.layout.size
     }
@@ -1524,6 +1563,13 @@ struct RasterKey {
     sampling: u32,
 }
 
+#[derive(Debug)]
+pub(crate) struct ScenePathRaster {
+    pub path: Path,
+    pub request: RasterRequest,
+    pub phase: [f32; 2],
+}
+
 fn validate_path_draw(draw: &PathDraw) -> Result<(), Error> {
     draw.transform.scales()?;
     let [min_x, min_y, max_x, max_y] = draw.path.bounds();
@@ -1536,48 +1582,55 @@ fn validate_path_draw(draw: &PathDraw) -> Result<(), Error> {
 struct Placement {
     request: RasterRequest,
     minimum: [f32; 2],
-    maximum: [f32; 2],
     phase: [f32; 2],
 }
 
 impl Placement {
     fn new(draw: &PathDraw, dpi_scale: f32) -> Result<Self, Error> {
         validate_path_draw(draw)?;
-        let scale = draw.transform.scales()?[0] * dpi_scale;
-        if !scale.is_finite() || scale <= 0.0 {
+        let [a, b, c, d, x, y] = draw.transform.0;
+        let translation = [x * dpi_scale, y * dpi_scale];
+        if translation.iter().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput);
         }
-        let phase = [
-            quantize_phase(draw.transform.0[4] * dpi_scale),
-            quantize_phase(draw.transform.0[5] * dpi_scale),
-        ];
-        if phase.iter().any(|v| !v.is_finite()) {
+        let phase = translation.map(|value| text::phase(value, 64));
+        let scale = text::path_scales([a, b, c, d]).map(|value| value * dpi_scale);
+        Self::from_raster_frame(draw, scale, phase)
+    }
+
+    fn from_raster_frame(draw: &PathDraw, scale: [f32; 2], phase: [f32; 2]) -> Result<Self, Error> {
+        if scale
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0)
+        {
             return Err(Error::InvalidInput);
         }
         let bounds = draw.path.bounds();
-        let minimum = [
-            (bounds[0] * scale).floor() - 4.0,
-            (bounds[1] * scale).floor() - 4.0,
-        ];
-        let maximum = [
-            (bounds[2] * scale).ceil() + 4.0,
-            (bounds[3] * scale).ceil() + 4.0,
-        ];
-        let extent = [maximum[0] - minimum[0], maximum[1] - minimum[1]];
-        if extent
-            .iter()
-            .any(|v| !v.is_finite() || *v <= 0.0 || *v > 4092.0)
-        {
-            return Err(Error::Capacity);
+        let mut minimum = [0.0; 2];
+        let mut size = [0; 2];
+        for axis in 0..2 {
+            // Multiply in the source float frame before narrowing the floor
+            // and ceil to signed physical pixels with the original padding.
+            let lo = f64::from(bounds[axis] * scale[axis]).floor() - 4.0;
+            let hi = f64::from(bounds[axis + 2] * scale[axis]).ceil() + 4.0;
+            if !lo.is_finite()
+                || !hi.is_finite()
+                || lo < f64::from(i32::MIN)
+                || hi > f64::from(i32::MAX)
+                || hi <= lo
+            {
+                return Err(Error::Capacity);
+            }
+            minimum[axis] = lo as i32 as f32;
+            size[axis] = (hi - lo) as u32;
         }
         Ok(Self {
             minimum,
-            maximum,
             phase,
             request: RasterRequest {
                 origin: [minimum[0] - phase[0], minimum[1] - phase[1]],
-                scale: [scale; 2],
-                size: extent.map(|v| v as u32),
+                scale,
+                size,
                 sample_grid: draw.sampling.sample_grid(),
             },
         })
@@ -1589,12 +1642,12 @@ impl Placement {
         origin: [u32; 2],
         dpi: f32,
     ) -> Result<[VectorVertex; 4], Error> {
-        let scale = self.request.scale[0];
-        let [left, top] = self.minimum.map(|v| v / scale);
-        let [right, bottom] = self.maximum.map(|v| v / scale);
+        let [scale_x, scale_y] = self.request.scale;
+        let [left, top] = [self.minimum[0] / scale_x, self.minimum[1] / scale_y];
+        let [width, height] = self.request.size.map(|v| v as f32);
+        let [right, bottom] = [left + width / scale_x, top + height / scale_y];
         let local = [[left, top], [right, top], [right, bottom], [left, bottom]];
         let [x, y] = origin.map(|v| v as f32);
-        let [width, height] = self.request.size.map(|v| v as f32);
         let [sx, sy] = self.phase;
         let atlas = [
             [x + sx, y + sy],
@@ -1620,12 +1673,6 @@ impl Placement {
             shape_type: 4.0,
         }))
     }
-}
-
-fn quantize_phase(mut value: f32) -> f32 {
-    value -= value.floor();
-    let quantized = (value * 64.0).round() / 64.0;
-    if quantized >= 1.0 { 0.0 } else { quantized }
 }
 
 pub(crate) fn exact_projection(dpi: f32) -> bool {
@@ -1726,7 +1773,7 @@ mod tests {
         assert_eq!(compiled.mesh().vertices()[12].corner_radius, -1.0);
         scene.clear();
         assert_eq!(compiled.path_raster_count(), 4);
-        assert_eq!(compiled.rasters[0].0.segments().len(), 4);
+        assert_eq!(compiled.rasters[0].path.segments().len(), 4);
     }
 
     #[test]
@@ -1744,8 +1791,8 @@ mod tests {
         assert!(exact_mapping(positions, atlas));
         atlas[3][0] += 1.0;
         assert!(!exact_mapping(positions, atlas));
-        assert_eq!(quantize_phase(-0.0078125), 0.0);
-        assert_eq!(quantize_phase(-0.5), 0.5);
+        assert_eq!(text::phase(-0.0078125, 64), 0.0);
+        assert_eq!(text::phase(-0.5, 64), 0.5);
     }
 
     #[test]
