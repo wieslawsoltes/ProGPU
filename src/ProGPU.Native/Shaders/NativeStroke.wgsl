@@ -43,7 +43,8 @@ fn vs_main(input: StrokeInstance) -> StrokeVertexOutput {
     let perp = vec2<f32>(-dir.y, dir.x);
 
     let halfWidth = max(input.halfWidth, 0.0);
-    let aaPad = 1.5 / max(uniforms.dpiScale, 1.0);
+    // Coverage reaches 0.0 at dist >= 0.5 / dpiScale; 0.75 px pad covers 100% of AA fringe with 2x less overdraw.
+    let aaPad = 0.75 / max(uniforms.dpiScale, 1.0);
     let extentY = halfWidth + aaPad;
     let startCap = input.capsFlags & 3u;
     let endCap = (input.capsFlags >> 2u) & 3u;

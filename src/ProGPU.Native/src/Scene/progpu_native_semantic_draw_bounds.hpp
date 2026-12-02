@@ -177,6 +177,24 @@ inline bool glyphs(std::span<const gpu_glyph_instance> instances, std::uint32_t 
     return bounds.pixels(dpi_scale, out);
 }
 
+// The bounds of `count` direct upright 32-byte glyph instances from `first`.
+inline bool upright_glyphs(std::span<const gpu_upright_glyph_instance> instances, std::uint32_t first,
+    std::uint32_t count, float dpi_scale, pixel_bounds& out) noexcept {
+    if (!(dpi_scale > 0.0F) || count == 0U || first > instances.size() || count > instances.size() - first) {
+        return false;
+    }
+    const float inv_dpi = 1.0F / dpi_scale;
+    bounds_accumulator bounds;
+    for (std::uint32_t index = first; index < first + count; ++index) {
+        const auto& g = instances[index];
+        const float w = static_cast<float>(g.atlas_wh & 0xFFFFU) * inv_dpi;
+        const float h = static_cast<float>(g.atlas_wh >> 16U) * inv_dpi;
+        bounds.add(g.pos_xy[0], g.pos_xy[1]);
+        bounds.add(g.pos_xy[0] + w, g.pos_xy[1] + h);
+    }
+    return bounds.pixels(dpi_scale, out);
+}
+
 // The levels of the draws placed so far, by cells of the target: for each cell,
 // the draws that touch it with their bounds, level and key.
 class level_grid final {
@@ -192,22 +210,22 @@ public:
         const std::int32_t rows = cells(height);
         const std::size_t cell_count =
             static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
-        if (cols != columns_ || rows != rows_ || stamps_.size() != cell_count) {
+        if (cols != columns_ || rows != rows_ || cells_.size() != cell_count) {
             columns_ = cols;
             rows_ = rows;
-            highest_.assign(cell_count, 0U);
-            highest_key_.assign(cell_count, mixed_key);
-            heads_.assign(cell_count, -1);
-            stamps_.assign(cell_count, 0U);
+            cells_.assign(cell_count, cell_header{});
             stamp_ = 1U;
         } else {
             if (++stamp_ == 0U) {
-                std::fill(stamps_.begin(), stamps_.end(), 0U);
+                for (auto& c : cells_) {
+                    c.stamp = 0U;
+                }
                 stamp_ = 1U;
             }
         }
         entries_.clear();
         large_entries_.clear();
+        large_max_level_ = 0U;
         placed_ = false;
         highest_level_ = 0U;
         has_barrier_ = false;
@@ -226,30 +244,36 @@ public:
         if (bounds == nullptr) {
             return std::max(level, placed_ ? highest_level_ + 1U : 0U);
         }
-        for (const auto& large : large_entries_) {
-            const std::uint32_t candidate = large.level + (large.key != key ? 1U : 0U);
-            if (candidate > level && overlaps(large.bounds, *bounds)) {
-                level = candidate;
+        if (!large_entries_.empty() && large_max_level_ >= level) {
+            for (const auto& large : large_entries_) {
+                const std::uint32_t candidate = large.level + (large.key != key ? 1U : 0U);
+                if (candidate > level && overlaps(large.bounds, *bounds)) {
+                    level = candidate;
+                }
             }
         }
-        constexpr std::uint32_t search_limit = 256U;
+        constexpr std::uint32_t search_limit = 64U;
         const auto range = cell_range(*bounds);
         const std::uint32_t current_stamp = stamp_;
+        const cell_header* const cell_data = cells_.data();
+        const entry* const entry_data = entries_.data();
+        const std::size_t cols = static_cast<std::size_t>(columns_);
         for (std::int32_t row = range.y0; row <= range.y1; ++row) {
-            const std::size_t row_base = static_cast<std::size_t>(row) * static_cast<std::size_t>(columns_);
+            const cell_header* const row_cells = cell_data + static_cast<std::size_t>(row) * cols;
             for (std::int32_t column = range.x0; column <= range.x1; ++column) {
-                const std::size_t cell = row_base + static_cast<std::size_t>(column);
-                if (stamps_[cell] != current_stamp) {
+                const cell_header& cell = row_cells[static_cast<std::size_t>(column)];
+                if (cell.stamp != current_stamp) {
                     continue;
                 }
-                const std::uint32_t cell_highest = highest_[cell];
+                const std::uint32_t cell_highest = cell.highest;
                 if (cell_highest < level ||
-                    (cell_highest == level && highest_key_[cell] == key)) {
+                    (cell_highest == level && cell.highest_key == key)) {
                     continue;
                 }
                 std::uint32_t searched = 0U;
-                for (std::int32_t entry = heads_[cell]; entry >= 0; entry = entries_[static_cast<std::size_t>(entry)].next) {
-                    const auto& value = entries_[static_cast<std::size_t>(entry)];
+                for (std::int32_t idx = cell.head; idx >= 0; ) {
+                    const entry& value = entry_data[static_cast<std::size_t>(idx)];
+                    idx = value.next;
                     if (++searched > search_limit) {
                         // A crowded cell: as if every draw in it were touched.
                         level = std::max(level, cell_highest + 1U);
@@ -286,33 +310,47 @@ public:
         constexpr std::uint64_t large_cell_threshold = 64U;
         if (touched > large_cell_threshold && large_entries_.size() < 64U) {
             large_entries_.push_back({*bounds, level, key, -1});
+            if (level + 1U > large_max_level_) {
+                large_max_level_ = level + 1U;
+            }
             return;
         }
         const std::uint32_t current_stamp = stamp_;
+        cell_header* const cell_data = cells_.data();
+        const std::size_t cols = static_cast<std::size_t>(columns_);
         for (std::int32_t row = range.y0; row <= range.y1; ++row) {
-            const std::size_t row_base = static_cast<std::size_t>(row) * static_cast<std::size_t>(columns_);
+            cell_header* const row_cells = cell_data + static_cast<std::size_t>(row) * cols;
             for (std::int32_t column = range.x0; column <= range.x1; ++column) {
-                const std::size_t cell = row_base + static_cast<std::size_t>(column);
-                if (stamps_[cell] != current_stamp) {
-                    stamps_[cell] = current_stamp;
-                    highest_[cell] = level;
-                    highest_key_[cell] = key;
-                    heads_[cell] = -1;
-                } else if (level > highest_[cell]) {
-                    highest_[cell] = level;
-                    highest_key_[cell] = key;
-                } else if (level == highest_[cell] && highest_key_[cell] != key) {
-                    highest_key_[cell] = mixed_key;
+                cell_header& cell = row_cells[static_cast<std::size_t>(column)];
+                if (cell.stamp != current_stamp) {
+                    cell.stamp = current_stamp;
+                    cell.highest = level;
+                    cell.highest_key = key;
+                    cell.head = -1;
+                } else if (level > cell.highest) {
+                    cell.highest = level;
+                    cell.highest_key = key;
+                } else if (level == cell.highest && cell.highest_key != key) {
+                    cell.highest_key = mixed_key;
                 }
-                entries_.push_back({*bounds, level, key, heads_[cell]});
-                heads_[cell] = static_cast<std::int32_t>(entries_.size() - 1U);
+                const std::int32_t next_idx = cell.head;
+                cell.head = static_cast<std::int32_t>(entries_.size());
+                entries_.push_back({*bounds, level, key, next_idx});
             }
         }
     }
 
 private:
-    static constexpr std::int32_t cell_size = 32;
+    static constexpr std::int32_t cell_shift = 4;
+    static constexpr std::int32_t cell_size = 1 << cell_shift;
     static constexpr std::uint32_t mixed_key = 0xFFFFFFFFU;
+
+    struct cell_header final {
+        std::uint32_t stamp = 0U;
+        std::uint32_t highest = 0U;
+        std::uint32_t highest_key = mixed_key;
+        std::int32_t head = -1;
+    };
 
     struct entry final {
         pixel_bounds bounds;
@@ -323,14 +361,14 @@ private:
 
     static std::int32_t cells(std::uint32_t extent) noexcept {
         return static_cast<std::int32_t>(std::clamp<std::uint32_t>(
-            extent / static_cast<std::uint32_t>(cell_size) + 1U, 1U, 1024U));
+            (extent >> cell_shift) + 1U, 1U, 1024U));
     }
 
     // The cells of the bounds, those outside the target in its edge cells: two
     // bounds that overlap share a cell.
     pixel_bounds cell_range(const pixel_bounds& bounds) const noexcept {
         const auto cell_of = [](std::int32_t value, std::int32_t count) noexcept {
-            const std::int32_t cell = value >= 0 ? value / cell_size : -1;
+            const std::int32_t cell = value >= 0 ? (value >> cell_shift) : -1;
             return std::clamp(cell, 0, count - 1);
         };
         return {cell_of(bounds.x0, columns_), cell_of(bounds.y0, rows_), cell_of(bounds.x1 - 1, columns_),
@@ -340,12 +378,10 @@ private:
     std::int32_t columns_ = 0;
     std::int32_t rows_ = 0;
     std::uint32_t stamp_ = 0U;
-    std::vector<std::uint32_t> stamps_;
-    std::vector<std::uint32_t> highest_;
-    std::vector<std::uint32_t> highest_key_;
-    std::vector<std::int32_t> heads_;
+    std::vector<cell_header> cells_;
     std::vector<entry> entries_;
     std::vector<entry> large_entries_;
+    std::uint32_t large_max_level_ = 0U;
     bool placed_ = false;
     std::uint32_t highest_level_ = 0U;
     bool has_barrier_ = false;

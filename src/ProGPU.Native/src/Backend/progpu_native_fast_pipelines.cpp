@@ -467,6 +467,7 @@ bool ensure_inline_analytic_clip_buffer(
     }
     scene.inline_analytic_clip_buffer = replacement;
     scene.inline_analytic_clip_buffer_size = new_size;
+    scene.inline_analytic_clip_mirror.invalidate();
     return true;
 }
 

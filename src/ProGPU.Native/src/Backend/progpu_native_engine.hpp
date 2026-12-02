@@ -121,6 +121,21 @@ struct semantic_retained_scene {
 // The engine reaches it through `progpu_native_engine::compiled`, which points at the
 // engine's own instance; a retained group compiled on its own will own one of its own
 // (docs/native/retained-groups.md, stage 2 of #470).
+template<typename T>
+struct no_init_allocator final : std::allocator<T> {
+    using std::allocator<T>::allocator;
+    template<typename U>
+    struct rebind { using other = no_init_allocator<U>; };
+    template<typename U>
+    void construct(U*) noexcept {
+        static_assert(std::is_trivially_copyable_v<U> && std::is_trivially_destructible_v<U>);
+    }
+    template<typename U, typename First, typename... Rest>
+    void construct(U* ptr, First&& first, Rest&&... rest) {
+        ::new (static_cast<void*>(ptr)) U(std::forward<First>(first), std::forward<Rest>(rest)...);
+    }
+};
+
 struct semantic_compiled_scene {
     // The content hashes of the scene the pages were compiled from.
     progpu::native::semantic::semantic_content_hashes hashes{};
@@ -221,29 +236,34 @@ struct semantic_compiled_scene {
     std::vector<gpu_glyph_instance> batched_glyph_instances;
     WGPUBuffer batched_glyph_buffer = nullptr;
     std::uint64_t batched_glyph_capacity = 0U;
-    std::vector<progpu::native::gpu_upright_glyph_instance> batched_upright_glyph_instances;
+    std::vector<progpu::native::gpu_upright_glyph_instance, no_init_allocator<progpu::native::gpu_upright_glyph_instance>> upright_glyph_instances;
+    bool upright_glyphs_direct = false;
+    std::vector<progpu::native::gpu_upright_glyph_instance, no_init_allocator<progpu::native::gpu_upright_glyph_instance>> batched_upright_glyph_instances;
     WGPUBuffer batched_upright_glyph_buffer = nullptr;
     std::uint64_t batched_upright_glyph_capacity = 0U;
+    progpu::native::range_upload_mirror batched_upright_glyph_mirror;
     // Inline storage-buffer analytic clips + compact instanced solid-box and stroke pages.
     std::vector<progpu::native::gpu_mask_sampling_uniforms> inline_analytic_clips;
     WGPUBuffer inline_analytic_clip_buffer = nullptr;
     std::uint64_t inline_analytic_clip_buffer_size = 0U;
+    progpu::native::range_upload_mirror inline_analytic_clip_mirror;
     WGPUBindGroup native_fast_uniform_bind_group = nullptr;
     WGPUBindGroup native_text_clip_uniform_bind_group = nullptr;
     WGPUBuffer native_text_clip_bound_style_buffer = nullptr;
     std::vector<progpu::native::gpu_solid_box_instance> solid_box_instances;
     WGPUBuffer solid_box_buffer = nullptr;
     std::uint64_t solid_box_buffer_size = 0U;
-    std::vector<progpu::native::gpu_solid_box_instance> batched_solid_box_instances;
+    std::vector<progpu::native::gpu_solid_box_instance, no_init_allocator<progpu::native::gpu_solid_box_instance>> batched_solid_box_instances;
     WGPUBuffer batched_solid_box_buffer = nullptr;
     std::uint64_t batched_solid_box_capacity = 0U;
     progpu::native::range_upload_mirror batched_solid_box_mirror;
-    std::vector<progpu::native::gpu_stroke_instance> stroke_instances;
+    std::vector<progpu::native::gpu_stroke_instance, no_init_allocator<progpu::native::gpu_stroke_instance>> stroke_instances;
     WGPUBuffer stroke_buffer = nullptr;
     std::uint64_t stroke_buffer_size = 0U;
-    std::vector<progpu::native::gpu_stroke_instance> batched_stroke_instances;
+    std::vector<progpu::native::gpu_stroke_instance, no_init_allocator<progpu::native::gpu_stroke_instance>> batched_stroke_instances;
     WGPUBuffer batched_stroke_buffer = nullptr;
     std::uint64_t batched_stroke_capacity = 0U;
+    progpu::native::range_upload_mirror batched_stroke_mirror;
     std::vector<std::byte> path_brush_bytes;
     std::uint32_t path_content_revision = 0U;
     float path_dpi_scale = 0.0F;
@@ -2119,6 +2139,9 @@ struct progpu_native_engine {
         release_buffer(scene.batched_solid_box_buffer);
         scene.batched_solid_box_capacity = 0U;
         scene.batched_solid_box_mirror.invalidate();
+        scene.batched_stroke_mirror.invalidate();
+        scene.batched_upright_glyph_mirror.invalidate();
+        scene.inline_analytic_clip_mirror.invalidate();
         release_buffer(scene.stroke_buffer);
         scene.stroke_buffer_size = 0U;
         release_buffer(scene.batched_stroke_buffer);
