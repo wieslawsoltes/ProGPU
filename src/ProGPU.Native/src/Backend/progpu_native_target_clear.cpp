@@ -138,10 +138,7 @@ progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,
     WGPUBindGroup bind_group = nullptr;
     for (const auto& binding : owned.colors) {
         if (binding.bind_group != nullptr && std::memcmp(binding.color, color, sizeof(color)) == 0) {
-            // The retained buffer receives the replay's own color again, as
-            // every Clear uploads its color: queue writes precede the frame's
-            // commands, so a buffer holds one color for the whole frame.
-            wgpuQueueWriteBuffer(engine.queue, binding.buffer, 0U, color, sizeof(color));
+            // The retained buffer already holds this exact color and is never overwritten in place.
             bind_group = binding.bind_group;
             break;
         }

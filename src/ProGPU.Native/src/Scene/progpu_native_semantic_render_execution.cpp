@@ -945,11 +945,35 @@ progpu_native_status render_scene(
         frame->height,
         presentation);
     preflight_target_cursor.use_group_pages(&group_plan);
+    const bool band_cull_active =
+        damage_requested &&
+        trusted_stream &&
+        !compiled.late_translation &&
+        semantic_effect_node_count == 0U &&
+        semantic_backdrop_layer_count == 0U &&
+        semantic_advanced_layer_count == 0U;
+    const semantic_scissor band_damage = band_cull_active
+        ? semantic::resolve_semantic_damage_scissor(
+            {frame->damage_x, frame->damage_y,
+                frame->damage_width, frame->damage_height},
+            presentation)
+        : semantic_scissor{};
+    std::vector<std::uint32_t> active_analytic_cmds;
+    std::vector<std::uint32_t> active_path_cmds;
+    std::vector<std::uint32_t> active_glyph_cmds;
+    std::vector<std::uint32_t> active_image_cmds;
+    std::vector<std::uint32_t> active_replay_cmds;
     std::vector<std::uint8_t> semantic_generated_masks_budgeted;
     std::vector<std::uint8_t> semantic_glyph_resources_budgeted;
     std::vector<std::uint8_t> semantic_image_resources_budgeted;
     compiled.glyph_keys.reset();
     try {
+        const std::size_t est_active = band_cull_active
+            ? std::min<std::size_t>(header.command_count, (header.command_count / 3U) + 64U)
+            : header.command_count;
+        active_replay_cmds.reserve(est_active);
+        active_analytic_cmds.reserve(est_active / 2U + 32U);
+        active_glyph_cmds.reserve(est_active / 2U + 32U);
         semantic_generated_masks_budgeted.resize(header.resource_count, 0U);
         semantic_glyph_resources_budgeted.resize(header.resource_count, 0U);
         semantic_image_resources_budgeted.resize(header.resource_count, 0U);
@@ -958,29 +982,155 @@ progpu_native_status render_scene(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
             "The semantic vector-mask budget table could not be allocated.");
     }
+    const auto draw_culled_by_band = [&](
+        const progpu_native_scene_command& cmd,
+        const progpu_native_scene_state& src_state,
+        const semantic_scissor& tgt_extent,
+        const progpu_native_scene_presentation& tgt_pres) noexcept -> bool {
+        if (!band_cull_active) {
+            return false;
+        }
+        if (!band_damage.drawable) {
+            return true;
+        }
+        const float bx0 = static_cast<float>(band_damage.x);
+        const float by0 = static_cast<float>(band_damage.y);
+        const float bx1 = static_cast<float>(band_damage.x + band_damage.width);
+        const float by1 = static_cast<float>(band_damage.y + band_damage.height);
+        // Check target_extent (in root physical pixels for materialized layers).
+        if (tgt_extent.drawable &&
+            (static_cast<float>(tgt_extent.x + tgt_extent.width) <= bx0 ||
+             static_cast<float>(tgt_extent.x) >= bx1 ||
+             static_cast<float>(tgt_extent.y + tgt_extent.height) <= by0 ||
+             static_cast<float>(tgt_extent.y) >= by1)) {
+            return true;
+        }
+        // Check source clip rect in root physical pixels.
+        const auto draw_sc = resolve_semantic_target_scissor(
+            src_state, tgt_extent, frame->width, frame->height, tgt_pres);
+        if (!draw_sc.drawable) {
+            return true;
+        }
+        const float sc_x0 = static_cast<float>(tgt_extent.x + draw_sc.x);
+        const float sc_y0 = static_cast<float>(tgt_extent.y + draw_sc.y);
+        const float sc_x1 = sc_x0 + static_cast<float>(draw_sc.width);
+        const float sc_y1 = sc_y0 + static_cast<float>(draw_sc.height);
+        if (sc_x1 <= bx0 || sc_x0 >= bx1 || sc_y1 <= by0 || sc_y0 >= by1) {
+            return true;
+        }
+        // Check command bounds with a generous 8px margin (covers strokes & AA fringes).
+        // Command bounds are in scene logical coordinates; if a non-identity state transform is
+        // present, conservatively union raw and transformed bounds so callers that pass local
+        // bounds are never over-culled.
+        if (cmd.bounds_width > 0.0F && cmd.bounds_height > 0.0F &&
+            std::isfinite(cmd.bounds_x) && std::isfinite(cmd.bounds_y) &&
+            std::isfinite(cmd.bounds_width) && std::isfinite(cmd.bounds_height)) {
+            const float lx0 = cmd.bounds_x;
+            const float ly0 = cmd.bounds_y;
+            const float lx1 = lx0 + cmd.bounds_width;
+            const float ly1 = ly0 + cmd.bounds_height;
+            float min_x = lx0;
+            float max_x = lx1;
+            float min_y = ly0;
+            float max_y = ly1;
+            const auto& t = src_state.transform;
+            const bool identity_xform =
+                t.m11 == 1.0F && t.m12 == 0.0F &&
+                t.m21 == 0.0F && t.m22 == 1.0F &&
+                t.m31 == 0.0F && t.m32 == 0.0F;
+            if (!identity_xform) {
+                const float cx[4] = {
+                    lx0 * t.m11 + ly0 * t.m21 + t.m31,
+                    lx1 * t.m11 + ly0 * t.m21 + t.m31,
+                    lx0 * t.m11 + ly1 * t.m21 + t.m31,
+                    lx1 * t.m11 + ly1 * t.m21 + t.m31,
+                };
+                const float cy[4] = {
+                    lx0 * t.m12 + ly0 * t.m22 + t.m32,
+                    lx1 * t.m12 + ly0 * t.m22 + t.m32,
+                    lx0 * t.m12 + ly1 * t.m22 + t.m32,
+                    lx1 * t.m12 + ly1 * t.m22 + t.m32,
+                };
+                for (int c = 0; c < 4; ++c) {
+                    min_x = std::min(min_x, cx[c]);
+                    max_x = std::max(max_x, cx[c]);
+                    min_y = std::min(min_y, cy[c]);
+                    max_y = std::max(max_y, cy[c]);
+                }
+            }
+            constexpr float margin = 8.0F;
+            const float px0 = static_cast<float>(tgt_pres.viewport_x) + min_x * tgt_pres.dpi_scale_x - margin;
+            const float py0 = static_cast<float>(tgt_pres.viewport_y) + min_y * tgt_pres.dpi_scale_y - margin;
+            const float px1 = static_cast<float>(tgt_pres.viewport_x) + max_x * tgt_pres.dpi_scale_x + margin;
+            const float py1 = static_cast<float>(tgt_pres.viewport_y) + max_y * tgt_pres.dpi_scale_y + margin;
+            if (px1 <= bx0 || px0 >= bx1 || py1 <= by0 || py0 >= by1) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool fast_band_bounds_cull =
+        band_cull_active &&
+        !semantic_has_materialized_layers &&
+        !mapped_presentation &&
+        presentation.dpi_scale_x == 1.0F &&
+        presentation.dpi_scale_y == 1.0F;
+    const float fast_bx0 = static_cast<float>(band_damage.x);
+    const float fast_by0 = static_cast<float>(band_damage.y);
+    const float fast_bx1 = static_cast<float>(band_damage.x + band_damage.width);
+    const float fast_by1 = static_cast<float>(band_damage.y + band_damage.height);
     for (std::uint32_t index = 0U; index < header.command_count; ++index) {
         const auto command = read_command(index);
-        const auto target_extent = preflight_target_cursor.advance(command);
-        const auto source_state = preflight_state_cursor.advance(command);
-        const auto state = localize_semantic_state(
-            source_state,
-            target_extent,
-            preflight_target_cursor.current_presentation(),
-            frame->dpi_scale);
         if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_SAVE ||
             command.kind == PROGPU_NATIVE_SCENE_COMMAND_RESTORE) {
+            (void)preflight_target_cursor.advance(command);
+            (void)preflight_state_cursor.advance(command);
+            active_analytic_cmds.push_back(index);
+            active_path_cmds.push_back(index);
+            active_glyph_cmds.push_back(index);
+            active_image_cmds.push_back(index);
+            active_replay_cmds.push_back(index);
             continue;
         }
         if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER ||
             command.kind == PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER) {
+            (void)preflight_target_cursor.advance(command);
+            (void)preflight_state_cursor.advance(command);
+            active_analytic_cmds.push_back(index);
+            active_path_cmds.push_back(index);
+            active_glyph_cmds.push_back(index);
+            active_image_cmds.push_back(index);
+            active_replay_cmds.push_back(index);
             continue;
         }
+        if (fast_band_bounds_cull &&
+            command.kind >= PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC &&
+            command.kind <= PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH &&
+            command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH &&
+            command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_MESH_3D_BATCH &&
+            command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+            if (!band_damage.drawable) {
+                continue;
+            }
+            if (command.bounds_width > 0.0F && command.bounds_height > 0.0F) {
+                constexpr float margin = 8.0F;
+                if (command.bounds_y + command.bounds_height + margin <= fast_by0 ||
+                    command.bounds_y - margin >= fast_by1 ||
+                    command.bounds_x + command.bounds_width + margin <= fast_bx0 ||
+                    command.bounds_x - margin >= fast_bx1) {
+                    continue;
+                }
+            }
+        }
+        const auto target_extent = preflight_target_cursor.advance(command);
+        const auto source_state = preflight_state_cursor.advance(command);
         if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_CLEAR_TARGET) {
             if ((source_state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) != 0U)
                 return engine->fail(PROGPU_NATIVE_STATUS_UNSUPPORTED,
                     "Target Clear requires per-draw coverage to be owned by an enclosing layer.");
             semantic_has_target_clears = true;
             ++semantic_draw_count;
+            active_replay_cmds.push_back(index);
             continue;
         }
         if (command.kind < PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC ||
@@ -988,6 +1138,17 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH) {
             continue;
         }
+        if (band_cull_active &&
+            command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH &&
+            command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_MESH_3D_BATCH &&
+            draw_culled_by_band(command, source_state, target_extent, preflight_target_cursor.current_presentation())) {
+            continue;
+        }
+        const auto state = localize_semantic_state(
+            source_state,
+            target_extent,
+            preflight_target_cursor.current_presentation(),
+            frame->dpi_scale);
         const bool per_point_guidelines =
             preflight_state_cursor.has_per_point_guidelines(state);
         if (per_point_guidelines &&
@@ -2108,6 +2269,7 @@ progpu_native_status render_scene(
             ++semantic_analytic_draw_count;
             semantic_analytic_vertex_bytes += compiled_vertex_bytes;
             semantic_analytic_index_bytes += compiled_index_bytes;
+            active_analytic_cmds.push_back(index);
         } else if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH || command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH) {
             std::uint64_t path_count = 0U;
             std::uint64_t segment_count = 0U;
@@ -2125,6 +2287,7 @@ progpu_native_status render_scene(
             semantic_path_count += path_count;
             semantic_path_segment_count += segment_count;
             semantic_path_boolean_node_count += boolean_node_count;
+            active_path_cmds.push_back(index);
         } else if (semantic::is_glyph_command(command.kind)) {
             std::uint32_t glyph_payload_offset = 0U;
             std::uint32_t glyph_count = 0U;
@@ -2138,6 +2301,7 @@ progpu_native_status render_scene(
                     "A semantic glyph payload prefix is invalid.");
             }
             ++semantic_glyph_draw_count;
+            active_glyph_cmds.push_back(index);
             if (first_semantic_glyph_resource &&
                 is_color_glyph_resource(resource)) {
                 semantic_color_glyph_bitmap_count += resource.payload_size /
@@ -2159,12 +2323,14 @@ progpu_native_status render_scene(
                 (command.flags & PROGPU_NATIVE_SCENE_GLYPH_STYLED) != 0U;
         } else if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_IMAGE) {
             ++semantic_image_draw_count;
+            active_image_cmds.push_back(index);
         } else if (command.kind ==
                 PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH ||
             command.kind ==
                 PROGPU_NATIVE_SCENE_COMMAND_DRAW_MESH_3D_BATCH) {
             ++semantic_3d_draw_count;
         }
+        active_replay_cmds.push_back(index);
         ++semantic_draw_count;
     }
 
@@ -2207,7 +2373,8 @@ progpu_native_status render_scene(
         semantic_advanced_layer_count != 0U ||
         semantic_backdrop_layer_count != 0U;
     const bool semantic_partial_replay_supported =
-        !semantic_has_materialized_layers && !semantic_has_state_masks &&
+        ((!semantic_has_materialized_layers && !semantic_has_state_masks) ||
+            band_cull_active) &&
         !semantic_destination_sampling_active && semantic_3d_draw_count == 0U;
     const bool semantic_partial_damage_active =
         damage_requested && semantic_partial_replay_supported;
@@ -2461,10 +2628,10 @@ progpu_native_status render_scene(
         }
     }
 
-    const auto analytic_replay_hash = semantic::presentation_content_hash(compiled.hashes.analytic, *frame, presentation);
-    const auto path_replay_hash = semantic::presentation_content_hash(compiled.hashes.path, *frame, presentation);
-    const auto glyph_replay_hash = semantic::presentation_content_hash(compiled.hashes.glyph, *frame, presentation);
-    const auto image_replay_hash = semantic::presentation_content_hash(compiled.hashes.image, *frame, presentation);
+    auto analytic_replay_hash = semantic::presentation_content_hash(compiled.hashes.analytic, *frame, presentation);
+    auto path_replay_hash = semantic::presentation_content_hash(compiled.hashes.path, *frame, presentation);
+    auto glyph_replay_hash = semantic::presentation_content_hash(compiled.hashes.glyph, *frame, presentation);
+    auto image_replay_hash = semantic::presentation_content_hash(compiled.hashes.image, *frame, presentation);
     auto semantic_bundle_replay_hash = semantic::presentation_content_hash(engine->semantic_scene_hash, *frame, presentation);
     semantic_bundle_replay_hash = append_content_hash64(
         semantic_bundle_replay_hash,
@@ -2480,6 +2647,16 @@ progpu_native_status render_scene(
             semantic_bundle_replay_hash,
             damage_identity.data(),
             sizeof(damage_identity));
+        if (band_cull_active) {
+            analytic_replay_hash = append_content_hash64(
+                analytic_replay_hash, damage_identity.data(), sizeof(damage_identity));
+            path_replay_hash = append_content_hash64(
+                path_replay_hash, damage_identity.data(), sizeof(damage_identity));
+            glyph_replay_hash = append_content_hash64(
+                glyph_replay_hash, damage_identity.data(), sizeof(damage_identity));
+            image_replay_hash = append_content_hash64(
+                image_replay_hash, damage_identity.data(), sizeof(damage_identity));
+        }
     }
     // The glyph instances name tiles of one epoch of the atlas cache, and the
     // recorded commands the atlas bind group: another compiled scene (a retained
@@ -2578,28 +2755,38 @@ progpu_native_status render_scene(
         const double lx1 = lx0 + static_cast<double>(cmd.bounds_width);
         const double ly1 = ly0 + static_cast<double>(cmd.bounds_height);
         const auto& t = st.transform;
-        const double m11 = static_cast<double>(t.m11);
-        const double m12 = static_cast<double>(t.m12);
-        const double m21 = static_cast<double>(t.m21);
-        const double m22 = static_cast<double>(t.m22);
-        const double m31 = static_cast<double>(t.m31);
-        const double m32 = static_cast<double>(t.m32);
-        const double xs[4] = {
-            lx0 * m11 + ly0 * m21 + m31,
-            lx1 * m11 + ly0 * m21 + m31,
-            lx0 * m11 + ly1 * m21 + m31,
-            lx1 * m11 + ly1 * m21 + m31,
-        };
-        const double ys[4] = {
-            lx0 * m12 + ly0 * m22 + m32,
-            lx1 * m12 + ly0 * m22 + m32,
-            lx0 * m12 + ly1 * m22 + m32,
-            lx1 * m12 + ly1 * m22 + m32,
-        };
-        const double min_x = std::min({xs[0], xs[1], xs[2], xs[3]});
-        const double max_x = std::max({xs[0], xs[1], xs[2], xs[3]});
-        const double min_y = std::min({ys[0], ys[1], ys[2], ys[3]});
-        const double max_y = std::max({ys[0], ys[1], ys[2], ys[3]});
+        const bool identity_xform =
+            t.m11 == 1.0F && t.m12 == 0.0F &&
+            t.m21 == 0.0F && t.m22 == 1.0F &&
+            t.m31 == 0.0F && t.m32 == 0.0F;
+        double min_x = lx0;
+        double max_x = lx1;
+        double min_y = ly0;
+        double max_y = ly1;
+        if (!identity_xform) {
+            const double m11 = static_cast<double>(t.m11);
+            const double m12 = static_cast<double>(t.m12);
+            const double m21 = static_cast<double>(t.m21);
+            const double m22 = static_cast<double>(t.m22);
+            const double m31 = static_cast<double>(t.m31);
+            const double m32 = static_cast<double>(t.m32);
+            const double xs[4] = {
+                lx0 * m11 + ly0 * m21 + m31,
+                lx1 * m11 + ly0 * m21 + m31,
+                lx0 * m11 + ly1 * m21 + m31,
+                lx1 * m11 + ly1 * m21 + m31,
+            };
+            const double ys[4] = {
+                lx0 * m12 + ly0 * m22 + m32,
+                lx1 * m12 + ly0 * m22 + m32,
+                lx0 * m12 + ly1 * m22 + m32,
+                lx1 * m12 + ly1 * m22 + m32,
+            };
+            min_x = std::min({min_x, xs[0], xs[1], xs[2], xs[3]});
+            max_x = std::max({max_x, xs[0], xs[1], xs[2], xs[3]});
+            min_y = std::min({min_y, ys[0], ys[1], ys[2], ys[3]});
+            max_y = std::max({max_y, ys[0], ys[1], ys[2], ys[3]});
+        }
         out_bounds[0] = static_cast<double>(pres.viewport_x) +
             min_x * pres.dpi_scale_x - static_cast<double>(target_extent.x) - margin_px;
         out_bounds[1] = static_cast<double>(pres.viewport_y) +
@@ -2892,9 +3079,8 @@ progpu_native_status render_scene(
                 frame->height,
                 presentation);
             target_cursor.use_group_pages(&group_plan);
-            for (std::uint32_t index = 0U;
-                 index < header.command_count;
-                 ++index) {
+            std::vector<std::array<float, 2U>> stroke_envelope_pts;
+            for (const std::uint32_t index : active_analytic_cmds) {
                 const auto command = read_command(index);
                 const auto target_extent = target_cursor.advance(command);
                 const auto source_state = state_cursor.advance(command);
@@ -3516,6 +3702,96 @@ progpu_native_status render_scene(
                                 (pack_u8(b) << 16U) |
                                 (pack_u8(a) << 24U);
                             if (seg_count != 0U) {
+                                const std::uint32_t aliased_flag = aliased ? 16U : 0U;
+                                bool emitted_envelope = false;
+                                if (!closed && seg_count >= 16U && half_w >= 0.35F &&
+                                    t.m12 == 0.0F && t.m21 == 0.0F && t.m11 > 0.0F &&
+                                    frame->dpi_scale > 0.0F) {
+                                    const float x0 = t.m11 * pts[0].x + t.m31;
+                                    const float x_last = t.m11 * pts[n - 1U].x + t.m31;
+                                    const float span_px = (x_last - x0) * frame->dpi_scale;
+                                    if (span_px > 0.0F && span_px < 0.5F * static_cast<float>(seg_count)) {
+                                        stroke_envelope_pts.clear();
+                                        const float y0 = t.m22 * pts[0].y + t.m32;
+                                        const float bin_scale = frame->dpi_scale * 2.0F;
+                                        stroke_envelope_pts.push_back({x0, y0});
+                                        std::int32_t cur_bin = static_cast<std::int32_t>(std::floor(x0 * bin_scale));
+                                        float min_y = y0, min_x = x0;
+                                        float max_y = y0, max_x = x0;
+                                        std::size_t min_idx = 0U, max_idx = 0U;
+                                        float prev_px = x0;
+                                        bool monotone = true;
+                                        const auto push_pt = [&](float rx, float ry) {
+                                            const auto& back = stroke_envelope_pts.back();
+                                            if (rx != back[0] || ry != back[1]) {
+                                                stroke_envelope_pts.push_back({rx, ry});
+                                            }
+                                        };
+                                        const auto flush_bin = [&]() {
+                                            if (min_idx < max_idx) {
+                                                push_pt(min_x, min_y);
+                                                push_pt(max_x, max_y);
+                                            } else {
+                                                push_pt(max_x, max_y);
+                                                push_pt(min_x, min_y);
+                                            }
+                                        };
+                                        for (std::size_t pi = 1U; pi < n; ++pi) {
+                                            const float px = t.m11 * pts[pi].x + t.m31;
+                                            if (px < prev_px - 1e-4F) {
+                                                monotone = false;
+                                                break;
+                                            }
+                                            prev_px = px;
+                                            const float py = t.m22 * pts[pi].y + t.m32;
+                                            const std::int32_t bin = static_cast<std::int32_t>(std::floor(px * bin_scale));
+                                            if (bin != cur_bin) {
+                                                flush_bin();
+                                                cur_bin = bin;
+                                                min_y = max_y = py;
+                                                min_x = max_x = px;
+                                                min_idx = max_idx = pi;
+                                            } else {
+                                                if (py < min_y) { min_y = py; min_x = px; min_idx = pi; }
+                                                if (py > max_y) { max_y = py; max_x = px; max_idx = pi; }
+                                            }
+                                        }
+                                        if (monotone) {
+                                            flush_bin();
+                                            push_pt(x_last, t.m22 * pts[n - 1U].y + t.m32);
+                                            const std::size_t out_segs = stroke_envelope_pts.size() > 1U
+                                                ? stroke_envelope_pts.size() - 1U : 0U;
+                                            if (out_segs != 0U) {
+                                                const std::size_t dst_start = compiled.stroke_instances.size();
+                                                compiled.stroke_instances.resize(dst_start + out_segs);
+                                                gpu_stroke_instance* dst = compiled.stroke_instances.data() + dst_start;
+                                                for (std::size_t s = 0U; s < out_segs; ++s) {
+                                                    const float ax = stroke_envelope_pts[s][0];
+                                                    const float ay = stroke_envelope_pts[s][1];
+                                                    const float bx = stroke_envelope_pts[s + 1U][0];
+                                                    const float by = stroke_envelope_pts[s + 1U][1];
+                                                    const std::uint32_t seg_sc = (s == 0U) ? sc : 2U;
+                                                    const std::uint32_t seg_ec = (s + 1U == out_segs) ? ec : 2U;
+                                                    gpu_stroke_instance& inst = dst[s];
+                                                    inst.endpoints[0] = ax;
+                                                    inst.endpoints[1] = ay;
+                                                    inst.endpoints[2] = bx;
+                                                    inst.endpoints[3] = by;
+                                                    inst.color_rgba8 = color_rgba8;
+                                                    inst.half_width = half_w;
+                                                    inst.caps_flags = seg_sc | (seg_ec << 2U) | aliased_flag;
+                                                    inst.clip_packed = stroke_clip_packed;
+                                                    bmin_x = std::min(bmin_x, std::min(ax, bx) - pad);
+                                                    bmin_y = std::min(bmin_y, std::min(ay, by) - pad);
+                                                    bmax_x = std::max(bmax_x, std::max(ax, bx) + pad);
+                                                    bmax_y = std::max(bmax_y, std::max(ay, by) + pad);
+                                                }
+                                            }
+                                            emitted_envelope = true;
+                                        }
+                                    }
+                                }
+                                if (!emitted_envelope) {
                                 const std::size_t dst_start = compiled.stroke_instances.size();
                                 compiled.stroke_instances.resize(dst_start + seg_count);
                                 gpu_stroke_instance* dst =
@@ -3524,7 +3800,6 @@ progpu_native_status render_scene(
                                 float prev_y = t.m12 * pts[0].x + t.m22 * pts[0].y + t.m32;
                                 const float first_x = prev_x;
                                 const float first_y = prev_y;
-                                const std::uint32_t aliased_flag = aliased ? 16U : 0U;
                                 for (std::size_t s = 0U; s < seg_count; ++s) {
                                     float next_x = first_x;
                                     float next_y = first_y;
@@ -3550,6 +3825,7 @@ progpu_native_status render_scene(
                                     bmax_y = std::max(bmax_y, std::max(prev_y, next_y) + pad);
                                     prev_x = next_x;
                                     prev_y = next_y;
+                                }
                                 }
                             }
                         }
@@ -3758,9 +4034,7 @@ progpu_native_status render_scene(
                 frame->height,
                 presentation);
             target_cursor.use_group_pages(&group_plan);
-            for (std::uint32_t index = 0U;
-                 index < header.command_count;
-                 ++index) {
+            for (const std::uint32_t index : active_path_cmds) {
                 const auto command = read_command(index);
                 const auto target_extent = target_cursor.advance(command);
                 const auto target_state = state_cursor.advance(command);
@@ -4081,9 +4355,7 @@ progpu_native_status render_scene(
                 frame->height,
                 presentation);
             target_cursor.use_group_pages(&group_plan);
-            for (std::uint32_t index = 0U;
-                 index < header.command_count;
-                 ++index) {
+            for (const std::uint32_t index : active_glyph_cmds) {
                 const auto command = read_command(index);
                 const auto target_extent = target_cursor.advance(command);
                 const auto source_state = state_cursor.advance(command);
@@ -4575,9 +4847,7 @@ progpu_native_status render_scene(
                 frame->height,
                 presentation);
             target_cursor.use_group_pages(&group_plan);
-            for (std::uint32_t index = 0U;
-                 index < header.command_count;
-                 ++index) {
+            for (const std::uint32_t index : active_image_cmds) {
                 const auto command = read_command(index);
                 const auto target_extent = target_cursor.advance(command);
                 const auto source_state = state_cursor.advance(command);
@@ -5235,8 +5505,13 @@ progpu_native_status render_scene(
         ++profile_bundle_mask_kind_count[kind];
         profile_bundle_mask_kind_ns[kind] += elapsed_ns;
     };
+    const bool band_needs_clear =
+        band_cull_active &&
+        !semantic_preserve_target_active &&
+        band_damage.drawable;
     if ((semantic_draw_count != 0U ||
-            semantic_has_materialized_layers) &&
+            semantic_has_materialized_layers ||
+            band_needs_clear) &&
         !begin_encoder()) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
@@ -7450,9 +7725,7 @@ progpu_native_status render_scene(
         std::uint32_t advanced_operation_index = 0U;
         std::uint32_t current_target_layer =
             PROGPU_NATIVE_SCENE_NO_INDEX;
-        for (std::uint32_t index = 0U;
-             index < header.command_count;
-             ++index) {
+        for (const std::uint32_t index : active_replay_cmds) {
             const auto command = read_command(index);
             const auto state = state_cursor.advance(command);
             const auto target_extent = target_cursor.advance(command);
@@ -7574,6 +7847,7 @@ progpu_native_status render_scene(
                             ? 0U
                             : 1U;
                     }
+                    operation.composite_drawable = true;
                     materialized_push_span_indices[depth_index] =
                         compiled_spans.size();
                     compiled_spans.push_back(operation);
@@ -7820,6 +8094,23 @@ progpu_native_status render_scene(
                     operation.cache_identity = layer.composite_revision;
                     operation.cache_content_revision =
                         semantic::presentation_content_hash(layer.content_revision, *frame, presentation);
+                    if (semantic_partial_damage_active &&
+                        operation.target_layer == PROGPU_NATIVE_SCENE_NO_INDEX) {
+                        const semantic_scissor target_sc = has_composite_scissor
+                            ? composite_scissor
+                            : semantic_scissor{0U, 0U, frame->width, frame->height, true};
+                        const semantic_scissor clipped = intersect_semantic_scissors(
+                            target_sc, semantic_frame_damage);
+                        has_composite_scissor = true;
+                        composite_drawable = composite_drawable && clipped.drawable;
+                        composite_scissor = clipped;
+                        if (band_cull_active && !composite_drawable &&
+                            !operation.backdrop && operation.effect_count == 0U &&
+                            materialized_push_span_indices[source_depth] < compiled_spans.size()) {
+                            compiled_spans[materialized_push_span_indices[source_depth]]
+                                .composite_drawable = false;
+                        }
+                    }
                     operation.has_composite_scissor =
                         has_composite_scissor;
                     operation.composite_drawable = composite_drawable;
@@ -8816,12 +9107,22 @@ progpu_native_status render_scene(
         std::fflush(stderr);
     }
 
+    const auto straight_band_clear_color = [](const progpu_native_color& premul) noexcept {
+        if (premul.a <= 0.0F) {
+            return progpu_native_color{0.0F, 0.0F, 0.0F, 0.0F};
+        }
+        if (premul.a >= 1.0F) {
+            return progpu_native_color{premul.r, premul.g, premul.b, 1.0F};
+        }
+        const float inv = 1.0F / premul.a;
+        return progpu_native_color{premul.r * inv, premul.g * inv, premul.b * inv, premul.a};
+    };
     WGPURenderPassEncoder pass = nullptr;
     std::uint32_t executed_draw_calls = 0U;
     std::uint32_t semantic_layer_content_pass_count = 0U;
-    if (semantic_draw_count != 0U &&
+    if ((semantic_draw_count != 0U || band_needs_clear) &&
         !semantic_has_materialized_layers && !semantic_has_target_clears) {
-        bool color_initialized = semantic_preserve_target_active;
+        bool color_initialized = semantic_preserve_target_active || band_cull_active;
         bool depth_initialized = false;
         bool active_pass_uses_depth = false;
         // What the open pass was last given by the spans replayed into it.
@@ -8892,6 +9193,19 @@ progpu_native_status render_scene(
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The semantic bundle replay pass could not be created.");
+        }
+        if (band_needs_clear) {
+            const auto clear_status = encode_target_clear_in_pass(
+                *engine, pass, frame->width, frame->height,
+                band_damage, straight_band_clear_color(frame->clear_color),
+                false, uniform_upload_bytes);
+            if (clear_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                finish_pass();
+                discard_encoder();
+                return clear_status;
+            }
+            ++executed_draw_calls;
+            direct_state.reset();
         }
         for (const auto& span : compiled.render_bundle_spans) {
             if (span.uses_depth != active_pass_uses_depth) {
@@ -9136,12 +9450,24 @@ progpu_native_status render_scene(
         }
         if (!begin_pass(
                 PROGPU_NATIVE_SCENE_NO_INDEX,
-                semantic_preserve_target_active
+                (semantic_preserve_target_active || band_cull_active)
                     ? WGPULoadOp_Load
                     : WGPULoadOp_Clear,
                 false)) {
             return fail_replay(
                 "The semantic isolated-layer root pass could not be created.");
+        }
+        if (band_needs_clear) {
+            const auto clear_status = encode_target_clear_in_pass(
+                *engine, pass, frame->width, frame->height,
+                band_damage, straight_band_clear_color(frame->clear_color),
+                false, uniform_upload_bytes);
+            if (clear_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                finish_pass();
+                discard_encoder();
+                return clear_status;
+            }
+            ++executed_draw_calls;
         }
         progpu::native::span_commands::replay_state direct_state{};
         bool last_was_direct = false;
@@ -9174,6 +9500,10 @@ progpu_native_status render_scene(
                 if (operation.final_sample_shader) {
                     // V5's complete input is a separate owned picture. Its
                     // validated empty wrapper has no content pass to clear.
+                    continue;
+                }
+                if (band_cull_active && !operation.composite_drawable) {
+                    skipped_cached_depth = 1U;
                     continue;
                 }
                 if (operation.can_skip_content_on_effect_cache &&
@@ -9546,7 +9876,9 @@ progpu_native_status render_scene(
     }
 
     if (semantic_draw_count == 0U &&
-        !semantic_has_materialized_layers) {
+        !semantic_has_materialized_layers &&
+        !semantic_preserve_target_active &&
+        !band_cull_active) {
         progpu_native_analytic_frame clear{};
         clear.struct_size = sizeof(clear);
         clear.width = frame->width;
