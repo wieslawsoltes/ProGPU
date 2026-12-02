@@ -1,10 +1,18 @@
 //! Neutral native path queries over canonical segment records.
 
+mod builder;
 mod measure;
 mod query;
 pub use crate::native_scene::wire::{Affine2d, ImageRect, PathSegment, Point};
+pub use builder::{
+    NativeEndpointArc, NativeFillMode, NativePathEdge, NativePathRecorder,
+    NativePathRecordingError, NativeRecordedPath,
+};
 pub use measure::{NativeMeasuredContour, NativePathMeasure};
-pub use query::{NativeGeometryPath, geometry_bounds};
+pub use query::{
+    GeometryQueryPen, GeometryStrokeQueryResult, NativeGeometryPath, NativeWidenedPath,
+    geometry_bounds, geometry_fill_contains, geometry_stroke_query, geometry_widen,
+};
 
 use crate::native_scene::wire::constants::{
     STATUS_INVALID_ARGUMENT, STATUS_OUT_OF_MEMORY, STATUS_UNSUPPORTED,

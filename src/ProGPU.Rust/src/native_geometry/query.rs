@@ -7,8 +7,17 @@ use std::ops::Range;
 
 mod arc;
 mod bounds;
+mod fill;
+mod flatten;
+mod record_sink;
+mod stroke;
 use arc::EndpointArc;
 use bounds::{Bounds, World};
+pub use fill::geometry_fill_contains;
+pub use stroke::{
+    GeometryQueryPen, GeometryStrokeQueryResult, NativeWidenedPath, geometry_stroke_query,
+    geometry_widen,
+};
 
 #[derive(Clone, Copy, Debug)]
 struct Edge {
@@ -69,7 +78,7 @@ impl NativeGeometryPath {
                 if flags > 3 || end != segment.p0 {
                     return Err(E::InvalidArgument);
                 }
-                end = path.record_segment(segment, flags)?;
+                end = path.record_segment(segment, flags, true)?;
             }
             if figure.flags & GeometryQueryFigure::CLOSED != 0
                 && figure.segment_count != 0
@@ -86,7 +95,12 @@ impl NativeGeometryPath {
         Ok(path)
     }
 
-    fn record_segment(&mut self, segment: PathSegment, flags: u8) -> Result<Point, E> {
+    fn record_segment(
+        &mut self,
+        segment: PathSegment,
+        flags: u8,
+        arc_smooth: bool,
+    ) -> Result<Point, E> {
         let (end, curve) = match segment.kind {
             LINE if finite(segment.p1) => (segment.p1, EdgeKind::Line),
             QUADRATIC if finite(segment.p1) && finite(segment.p2) => {
@@ -111,7 +125,7 @@ impl NativeGeometryPath {
                         Edge {
                             end: second.end,
                             curve: EdgeKind::Arc(second),
-                            flags: flags | 2,
+                            flags: flags | if arc_smooth { 2 } else { 0 },
                         },
                     )?;
                 }
@@ -178,7 +192,11 @@ impl NativeGeometryPath {
                     }
                     EdgeKind::Arc(arc) => {
                         let mut cubic_start = current;
-                        for [a, b, end] in arc.cubics(source)?.iter() {
+                        let cubics = arc.cubics(source)?;
+                        if cubics.is_empty() {
+                            bounds.include(end);
+                        }
+                        for [a, b, end] in cubics.iter() {
                             let cubic_end = world.point(end)?;
                             bounds.include_cubic(
                                 cubic_start,

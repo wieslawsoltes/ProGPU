@@ -8,8 +8,24 @@ pub(super) struct EndpointArc {
     radii: [f32; 2],
     degrees: f32,
     clockwise: bool,
+    large: bool,
 }
 impl EndpointArc {
+    pub(super) fn from_endpoint(arc: crate::native_geometry::NativeEndpointArc) -> Result<Self, E> {
+        if !finite(arc.end)
+            || !arc.rotation_degrees.is_finite()
+            || arc.radii.into_iter().any(|r| !r.is_finite() || r < 0.0)
+        {
+            return Err(E::InvalidArgument);
+        }
+        Ok(Self {
+            end: arc.end,
+            radii: arc.radii,
+            degrees: arc.rotation_degrees,
+            clockwise: arc.clockwise,
+            large: arc.large,
+        })
+    }
     pub(super) fn record(segment: PathSegment) -> Result<(Self, Option<Self>), E> {
         let [theta, sweep, rotation] =
             [segment.pad0, segment.pad1, segment.pad2].map(f32::from_bits);
@@ -32,6 +48,7 @@ impl EndpointArc {
             radii: [segment.p3.x, segment.p3.y],
             degrees,
             clockwise: sweep >= 0.0,
+            large: false,
         };
         if sweep.abs() <= PI_F32 {
             return Ok((final_arc, None));
@@ -80,7 +97,11 @@ impl EndpointArc {
         }
         let numerator = (rx2 * ry2 - rx2 * local_y * local_y - ry2 * local_x * local_x).max(0.0);
         let denominator = rx2 * local_y * local_y + ry2 * local_x * local_x;
-        let sign = if self.clockwise { 1.0 } else { -1.0 };
+        let sign = if self.large == self.clockwise {
+            -1.0
+        } else {
+            1.0
+        };
         let coefficient = if denominator == 0.0 {
             0.0
         } else {
@@ -176,6 +197,9 @@ pub(super) struct Cubics {
     count: usize,
 }
 impl Cubics {
+    pub(super) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
     pub(super) fn iter(&self) -> impl Iterator<Item = [Point; 3]> + '_ {
         self.pieces[..self.count].iter().copied()
     }

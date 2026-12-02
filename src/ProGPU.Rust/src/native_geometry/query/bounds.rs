@@ -1,5 +1,5 @@
 //! Original neutral transformed cubic extrema and owned extent reduction.
-use super::{Affine2d, E, ImageRect, Point, arc::narrow};
+use super::{Affine2d, E, ImageRect, Point, arc::narrow, finite};
 
 #[derive(Clone, Copy)]
 pub(super) struct World(Affine2d);
@@ -32,6 +32,58 @@ impl World {
             x * f64::from(m.m11) + y * f64::from(m.m21) + f64::from(m.m31),
             x * f64::from(m.m12) + y * f64::from(m.m22) + f64::from(m.m32),
         ])
+    }
+
+    pub(super) fn inverse(self, point: Point) -> Result<Point, E> {
+        let m = self.0;
+        let [a, b, c, d, x, y] = [m.m11, m.m12, m.m21, m.m22, m.m31, m.m32].map(f64::from);
+        let determinant = a * d - b * c;
+        if determinant == 0.0 || !determinant.is_finite() {
+            return Err(E::Unsupported);
+        }
+        let x = f64::from(point.x) - x;
+        let y = f64::from(point.y) - y;
+        narrow([(x * d - y * c) / determinant, (y * a - x * b) / determinant])
+            .map_err(|_| E::Unsupported)
+    }
+
+    pub(super) fn points(self, points: &mut [Point]) -> Result<(), E> {
+        let m = self.0;
+        if cfg!(any(
+            target_arch = "aarch64",
+            all(target_arch = "arm", target_feature = "neon"),
+            target_arch = "x86_64",
+            all(target_arch = "x86", target_feature = "sse2")
+        )) {
+            use wide::f32x4 as V;
+            let mut chunks = points.chunks_exact_mut(4);
+            for chunk in &mut chunks {
+                let source = <[Point; 4]>::try_from(&*chunk).expect("four outline points");
+                let x = V::new(source.map(|p| p.x));
+                let y = V::new(source.map(|p| p.y));
+                let out_x =
+                    (x * V::splat(m.m11) + y * V::splat(m.m21) + V::splat(m.m31)).to_array();
+                let out_y =
+                    (x * V::splat(m.m12) + y * V::splat(m.m22) + V::splat(m.m32)).to_array();
+                for (i, point) in chunk.iter_mut().enumerate() {
+                    *point = Point {
+                        x: out_x[i],
+                        y: out_y[i],
+                    };
+                    if !finite(*point) {
+                        return Err(E::InvalidArgument);
+                    }
+                }
+            }
+            for point in chunks.into_remainder() {
+                *point = self.point(*point)?;
+            }
+        } else {
+            for point in points {
+                *point = self.point(*point)?;
+            }
+        }
+        Ok(())
     }
 }
 
