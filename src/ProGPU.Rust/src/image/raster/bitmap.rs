@@ -637,12 +637,11 @@ impl Bitmap {
         self.row_bytes = 0;
         self.offset = 0;
         self.immutable = false;
-        if let Some(storage) = storage {
-            if let Ok(mut storage) = Arc::try_unwrap(storage) {
-                if let Some(release) = storage.release.take() {
-                    release()?;
-                }
-            }
+        if let Some(storage) = storage
+            && let Ok(mut storage) = Arc::try_unwrap(storage)
+            && let Some(release) = storage.release.take()
+        {
+            release()?;
         }
         Ok(())
     }

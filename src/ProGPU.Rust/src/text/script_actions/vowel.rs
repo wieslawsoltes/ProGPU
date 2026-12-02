@@ -2,9 +2,8 @@
 //! Matching is O(log R) for R fixed specification rows. Repeated insertions keep
 //! original O(N²) worst-case movement with O(1) scratch beyond the owned buffer.
 use super::{ManagedGlyphBuffer, ManagedShapingGlyph, insert};
+use crate::text::vowel_data as data;
 use crate::{font::ManagedFont, text::preparation::PreparationError};
-#[path = "vowel_data.rs"]
-mod data;
 
 fn match_length(script: &str, first: u32, second: u32, third: u32) -> usize {
     let Ok(tag) = <[u8; 4]>::try_from(script.as_bytes()) else {

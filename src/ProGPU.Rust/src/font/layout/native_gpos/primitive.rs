@@ -243,13 +243,13 @@ impl<'t> Executor<'t, '_, '_, '_> {
             i32::from(self.word(at + 2) as i16),
             i32::from(self.word(at + 4) as i16),
         ];
-        if format == 2 {
-            if let Some(frame) = self.device {
-                return frame
-                    .source
-                    .contour_point(p, self.glyphs[p].glyph_id, self.word(at + 6))
-                    .map_err(|_| FontError::InvalidFace);
-            }
+        if format == 2
+            && let Some(frame) = self.device
+        {
+            return frame
+                .source
+                .contour_point(p, self.glyphs[p].glyph_id, self.word(at + 6))
+                .map_err(|_| FontError::InvalidFace);
         }
         let mut pixels = [0; 2];
         if format == 3 {

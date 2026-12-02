@@ -52,7 +52,7 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
             metrics: ResidentFontMetrics::new(execution),
         })
     }
-    fn into_slice(&mut self, offset: u64, output: &mut [u8]) -> Result<(), FontStorageError> {
+    fn read_into(&mut self, offset: u64, output: &mut [u8]) -> Result<(), FontStorageError> {
         if offset > self.length || output.len() as u64 > self.length - offset {
             return Err(invalid());
         }
@@ -67,7 +67,7 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
     }
     fn fixed<const N: usize>(&mut self, offset: u64) -> Result<[u8; N], FontStorageError> {
         let mut value = [0; N];
-        self.into_slice(offset, &mut value)?;
+        self.read_into(offset, &mut value)?;
         Ok(value)
     }
     fn read(&mut self, offset: u64, length: usize) -> Result<Vec<u8>, FontStorageError> {
@@ -75,7 +75,7 @@ impl<'a, R: Read + Seek> Reader<'a, R> {
             return Err(invalid());
         }
         let mut value = allocate(length)?;
-        self.into_slice(offset, &mut value)?;
+        self.read_into(offset, &mut value)?;
         Ok(value)
     }
     fn face(&mut self, index: u32) -> Result<Option<u32>, FontStorageError> {
@@ -413,7 +413,7 @@ fn checksum(data: &[u8], execution: ResidentFontExecution) -> u32 {
     if execution == ResidentFontExecution::CpuSimd {
         let mut lanes = u32x4::ZERO;
         while offset + 16 <= data.len() {
-            lanes = lanes + u32x4::from(std::array::from_fn(|lane| long(data, offset + lane * 4)));
+            lanes += u32x4::from(std::array::from_fn(|lane| long(data, offset + lane * 4)));
             offset += 16;
         }
         for value in lanes.to_array() {

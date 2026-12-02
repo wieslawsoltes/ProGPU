@@ -3,6 +3,7 @@
 //! K visited component records and Q nominal font-query cost; O(1) scratch.
 //! Original repeated cluster merges and vector removals add O(N²) worst-case work.
 //! Reuses the actual GSUB traversal and full-record ligature mutation contract.
+use crate::text::arabic_fallback_data as data;
 use crate::{
     font::{
         FontError, ManagedFont,
@@ -10,8 +11,6 @@ use crate::{
     },
     text::{preparation::PreparationError, unicode::UnicodeError},
 };
-#[path = "arabic_fallback_data.rs"]
-mod data;
 
 /// Original whole-buffer Arabic fallback feature choices. Per-position ranges
 /// and baseline features do not participate in this source operation.

@@ -315,9 +315,9 @@ impl ColorFilterComputeEngine {
                 .any(|v| *v > limits.max_compute_workgroups_per_dimension)
             || kernel.parameter_size() > limits.max_buffer_size
             || (matches!(kernel, Kernel::Table)
-                && kernel.parameter_size() > u64::from(limits.max_storage_buffer_binding_size))
+                && kernel.parameter_size() > limits.max_storage_buffer_binding_size)
             || (!matches!(kernel, Kernel::Table)
-                && kernel.parameter_size() > u64::from(limits.max_uniform_buffer_binding_size))
+                && kernel.parameter_size() > limits.max_uniform_buffer_binding_size)
         {
             return Err(Error::Capacity);
         }

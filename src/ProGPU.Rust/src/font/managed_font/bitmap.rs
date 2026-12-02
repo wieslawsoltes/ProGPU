@@ -119,39 +119,36 @@ impl ManagedFont {
             .resident
             .as_ref()
             .is_none_or(|source| source.glyph == glyph)
+            && let Some((_, span)) = self.source().table_span(Tag::new(*b"sbix"))
         {
-            if let Some((_, span)) = self.source().table_span(Tag::new(*b"sbix")) {
-                let data = &self.source().data()[span.offset..span.offset + span.length];
-                if let Some(record) =
-                    sbix::select(data, self.metadata().glyph_count, glyph, target_ppem)
-                {
-                    return Ok(Some(self.bitmap_record(
-                        self.source().storage().clone(),
-                        span.offset,
-                        record,
-                    )));
-                }
+            let data = &self.source().data()[span.offset..span.offset + span.length];
+            if let Some(record) =
+                sbix::select(data, self.metadata().glyph_count, glyph, target_ppem)
+            {
+                return Ok(Some(self.bitmap_record(
+                    self.source().storage().clone(),
+                    span.offset,
+                    record,
+                )));
             }
         }
-        if let Some(source) = &self.root.resident {
-            if let Some(storage) = source.source.glyph_data(glyph)? {
-                if let Some(record) =
-                    sbix::select(&storage, self.metadata().glyph_count, glyph, target_ppem)
-                {
-                    return Ok(Some(self.bitmap_record(storage, 0, record)));
-                }
-            }
+        if let Some(source) = &self.root.resident
+            && let Some(storage) = source.source.glyph_data(glyph)?
+            && let Some(record) =
+                sbix::select(&storage, self.metadata().glyph_count, glyph, target_ppem)
+        {
+            return Ok(Some(self.bitmap_record(storage, 0, record)));
         }
-        if let Some((_, span)) = self.source().table_span(Tag::new(*b"CBDT")) {
-            if let Some(cblc) = self.source().table(Tag::new(*b"CBLC")) {
-                let data = &self.source().data()[span.offset..span.offset + span.length];
-                if let Some(record) = cbdt::select(cblc.bytes, data, glyph, target_ppem) {
-                    return Ok(Some(self.bitmap_record(
-                        self.source().storage().clone(),
-                        span.offset,
-                        record,
-                    )));
-                }
+        if let Some((_, span)) = self.source().table_span(Tag::new(*b"CBDT"))
+            && let Some(cblc) = self.source().table(Tag::new(*b"CBLC"))
+        {
+            let data = &self.source().data()[span.offset..span.offset + span.length];
+            if let Some(record) = cbdt::select(cblc.bytes, data, glyph, target_ppem) {
+                return Ok(Some(self.bitmap_record(
+                    self.source().storage().clone(),
+                    span.offset,
+                    record,
+                )));
             }
         }
         Ok(None)

@@ -323,7 +323,7 @@ fn typed_admission<T: bytemuck::Pod>(info: &ImageInfo, row_bytes: i32) -> Result
     let size = std::mem::size_of::<T>();
     if size == 0
         || info.bytes_per_pixel() as usize != size
-        || (info.height > 1 && row_bytes as usize % size != 0)
+        || (info.height > 1 && !(row_bytes as usize).is_multiple_of(size))
     {
         return Err(E::InvalidStorage);
     }

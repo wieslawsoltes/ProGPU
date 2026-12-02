@@ -105,7 +105,7 @@ pub(super) fn parse(input: &[u8]) -> Result<(Metadata<'_>, Layout), Error> {
                     || data_seen
                     || length == 0
                     || length > 768
-                    || length % 3 != 0
+                    || !length.is_multiple_of(3)
                     || matches!(r.color_type, 0 | 4)
                     || r.color_type == 3 && length / 3 > (1usize << r.bit_depth)
                 {

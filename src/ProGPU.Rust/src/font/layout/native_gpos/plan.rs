@@ -19,13 +19,12 @@ impl NativePositioningPlan {
             if tag != Tag::new(*b"GPOS") {
                 return Err(FontError::InvalidArgument);
             }
-            if let Some(source) = gdef.as_ref().and_then(OwnedGdef::source) {
-                if !font.storage().same_owner(source.storage())
+            if let Some(source) = gdef.as_ref().and_then(OwnedGdef::source)
+                && (!font.storage().same_owner(source.storage())
                     || font.storage().owner_range() != source.storage().owner_range()
-                    || font.face_index() != source.face_index()
-                {
-                    return Err(FontError::InvalidArgument);
-                }
+                    || font.face_index() != source.face_index())
+            {
+                return Err(FontError::InvalidArgument);
             }
         }
         Ok(Self { selection, gdef })

@@ -22,7 +22,20 @@ mod shaping;
 pub use managed_shaping::ManagedShapingGlyph;
 pub mod preparation;
 pub mod script_actions;
+// Both shaping pipelines consume these same category grammars and source facts.
+#[path = "text/script_actions/arabic_fallback_data.rs"]
+mod arabic_fallback_data;
+#[path = "text/script_actions/indic_syllables.rs"]
+mod indic_syllables;
+#[path = "text/script_actions/khmer_syllables.rs"]
+mod khmer_syllables;
+#[path = "text/script_actions/myanmar_syllables.rs"]
+mod myanmar_syllables;
 mod simple;
+#[path = "text/script_actions/use_syllables.rs"]
+mod use_syllables;
+#[path = "text/script_actions/vowel_data.rs"]
+mod vowel_data;
 pub use shaping::ShapingGlyph;
 pub mod unicode;
 pub use simple::{
@@ -45,9 +58,9 @@ pub mod typeface;
 /// Original native nested block/table, anchor and pagination flow.
 pub mod native_document;
 
+/// Original source color-glyph selection over native retained font producers.
+pub mod native_color;
 /// Original native metadata catalog, selected file owners and source queries.
 pub mod native_font_catalog;
 /// Original native host/browser provider selection and fallback preferences.
 pub mod native_font_provider;
-/// Original source color-glyph selection over native retained font producers.
-pub mod native_color;

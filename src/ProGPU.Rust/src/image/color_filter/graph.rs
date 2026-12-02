@@ -203,12 +203,20 @@ impl ColorFilter {
     ) -> Self {
         Self::leaf(ColorFilterKind::Runtime(instance))
     }
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "The retained filter graph shares source node identity with thread-confined runtime effects"
+    )]
     fn node(kind: ColorFilterKind, depth: u16) -> Result<Self, Error> {
         if depth > 256 {
             return Err(Error::Capacity);
         }
         Ok(Self(Arc::new(Node { kind, depth })))
     }
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Leaf nodes use the same retained identity as composite filter nodes"
+    )]
     fn leaf(kind: ColorFilterKind) -> Self {
         Self(Arc::new(Node { kind, depth: 1 }))
     }

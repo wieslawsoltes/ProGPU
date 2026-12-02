@@ -1,8 +1,7 @@
 //! Original native initial mapping, complex-script preprocessing and final
 //! default-ignorable handling. All source indices and mutation order are retained.
 use super::*;
-#[path = "../../script_actions/vowel_data.rs"]
-mod vowels;
+use crate::text::vowel_data as vowels;
 pub(super) fn unicode_error(error: unicode::UnicodeError) -> FontError {
     if error == unicode::UnicodeError::Capacity {
         FontError::Capacity
@@ -180,13 +179,13 @@ pub(super) fn policy(kind: NativeComplexKind) -> GraphemePolicy {
 pub(super) fn map(
     font: &SfntFace,
     input: &[UnicodeScalar],
-    kind: NativeComplexKind,
-    level: NativeClusterLevel,
+    policy: (NativeComplexKind, NativeClusterLevel),
     normalization: Option<NormalizationData<'_>>,
     clusters: &mut [GraphemeCluster],
     joining: Option<(&[u8], &[u32])>,
     b: &mut Buffer<'_>,
 ) -> Result<(), FontError> {
+    let (kind, level) = policy;
     let count =
         grapheme::segment_into(input, policy(kind), clusters).map_err(unicode_error)? as usize;
     let mut mapped = 0;
@@ -427,16 +426,20 @@ fn use_additions(
 }
 pub(super) fn preprocess(
     font: &SfntFace,
-    script: Tag,
-    kind: NativeComplexKind,
+    route: NativeShapingRoute,
     level: NativeClusterLevel,
     flags: NativeBufferFlags,
     has_pre_context: bool,
-    arabic: bool,
-    compose_hebrew: bool,
     normalization: Option<NormalizationData<'_>>,
     b: &mut Buffer<'_>,
 ) -> Result<(), FontError> {
+    let NativeShapingRoute {
+        unicode_script: script,
+        complex: kind,
+        arabic_joining: arabic,
+        compose_hebrew,
+        ..
+    } = route;
     let data = if kind == NativeComplexKind::Use {
         normalization
     } else {

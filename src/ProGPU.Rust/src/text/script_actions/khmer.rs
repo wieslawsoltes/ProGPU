@@ -1,11 +1,10 @@
 //! Original ProGPU Khmer preparation surrounding independent syllable parsing.
 use super::{ManagedShapingGlyph, insert, merge};
+use crate::text::khmer_syllables as syllables;
 use crate::{
     font::{FontError, ManagedFont},
     text::{preparation::ManagedBufferFlags, unicode::ManagedIndicProperties},
 };
-#[path = "khmer_syllables.rs"]
-mod syllables;
 
 pub(super) fn prepare(
     glyphs: &mut Vec<ManagedShapingGlyph>,

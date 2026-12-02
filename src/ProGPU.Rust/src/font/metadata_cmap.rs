@@ -66,16 +66,15 @@ impl MetadataCharacterMap {
     /// Resolve a nominal glyph from the selected subtables, returning zero for no mapping.
     pub fn glyph_index(&self, codepoint: u32) -> Result<u16, FontError> {
         for (index, constant) in [(1, false), (2, true)] {
-            if self.selected[index].length != 0 {
-                if let Some(glyph) = super::managed_cmap::groups(
+            if self.selected[index].length != 0
+                && let Some(glyph) = super::managed_cmap::groups(
                     self.selected[index].get(&self.data),
                     codepoint,
                     constant,
-                )? {
-                    if glyph != 0 || self.selected[0].length == 0 {
-                        return Ok(glyph);
-                    }
-                }
+                )?
+                && (glyph != 0 || self.selected[0].length == 0)
+            {
+                return Ok(glyph);
             }
         }
         Ok(lookup_format4(self.selected[0].get(&self.data), codepoint, self.ordered).unwrap_or(0))

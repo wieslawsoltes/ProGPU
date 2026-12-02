@@ -27,7 +27,7 @@ impl Layout {
             return Err(Error::UnsupportedFormat);
         }
         let mut result = Self {
-            bytes_per_pixel: if bits < 8 { 1 } else { (bits + 7) / 8 },
+            bytes_per_pixel: bits.div_ceil(8),
             ..Self::default()
         };
         match r.interlace_method {

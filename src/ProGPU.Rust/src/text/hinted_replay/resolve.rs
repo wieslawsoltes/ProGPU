@@ -28,13 +28,10 @@ impl HintedReplayDraw {
         if let Some(brush) = &self.brush {
             match brush.kind {
                 BrushKind::Solid(color)
-                    if color.iter().all(|v| v.is_finite()) && brush.opacity.is_finite() =>
-                {
-                    ()
-                }
+                    if color.iter().all(|v| v.is_finite()) && brush.opacity.is_finite() => {}
                 BrushKind::Solid(_) => return Err(Error::InvalidInput),
                 _ if !brush.opacity.is_finite() => return Err(Error::InvalidInput),
-                _ => (),
+                _ => {}
             }
         }
         let spatial = self.image_brush.is_some()

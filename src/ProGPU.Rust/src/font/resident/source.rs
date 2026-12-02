@@ -51,25 +51,22 @@ impl GlyphBitmapSource {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if !cache.attempted {
                 cache.attempted = true;
-                if let Source::Retained(data) = &self.source {
-                    // A supplied safe lease can borrow the full sbix table without
-                    // a second allocation. File sources keep the actual fallback
-                    // route because this crate has no safe OS mapping provider.
-                    if let Some(face) = selected_face(data, self.face_index) {
-                        if let Some((_, span)) = face.table_span(super::super::Tag::new(*b"sbix")) {
-                            cache.borrowed =
-                                data.slice(span.offset..span.offset + span.length).ok();
-                        }
-                    }
+                // A supplied safe lease can borrow the full sbix table without
+                // a second allocation. File sources use the actual reader below.
+                if let Source::Retained(data) = &self.source
+                    && let Some(face) = selected_face(data, self.face_index)
+                    && let Some((_, span)) = face.table_span(super::super::Tag::new(*b"sbix"))
+                {
+                    cache.borrowed = data.slice(span.offset..span.offset + span.length).ok();
                 }
             }
             if let Some(data) = &cache.borrowed {
                 return Ok(Some(data.clone()));
             }
-            if let Some((previous, data)) = &cache.last {
-                if *previous == glyph {
-                    return Ok(Some(data.clone()));
-                }
+            if let Some((previous, data)) = &cache.last
+                && *previous == glyph
+            {
+                return Ok(Some(data.clone()));
             }
         }
         let loaded = match &self.source {

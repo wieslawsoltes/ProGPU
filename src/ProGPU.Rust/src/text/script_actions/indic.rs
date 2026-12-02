@@ -3,6 +3,7 @@ use super::{ManagedShapingGlyph, insert, merge};
 use crate::{
     font::{FontError, ManagedFont, layout::ManagedSubstitutionPlan},
     text::{
+        indic_syllables as syllables,
         preparation::{ManagedBufferFlags, ManagedPreparationOptions, PreparationError},
         unicode::{
             GeneralCategory, ManagedIndicProperties, ManagedMarkProfile, UnicodeError,
@@ -442,9 +443,6 @@ fn feature_masks(
     }
     Ok(())
 }
-
-#[path = "indic_syllables.rs"]
-mod syllables;
 
 pub(super) fn prepare(glyphs: &mut [ManagedShapingGlyph], enabled: bool) {
     if !enabled {

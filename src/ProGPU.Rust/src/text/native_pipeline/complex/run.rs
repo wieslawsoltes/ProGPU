@@ -399,8 +399,7 @@ impl NativeShaper {
             source,
             scratch,
             flags,
-            pre_context,
-            post_context,
+            [pre_context, post_context],
             glyph_limit,
             None,
         )
@@ -410,11 +409,11 @@ impl NativeShaper {
         source: &[UnicodeScalar],
         scratch: &mut NativeShapeScratch,
         flags: NativeBufferFlags,
-        pre_context: &[UnicodeScalar],
-        post_context: &[UnicodeScalar],
+        context: [&[UnicodeScalar]; 2],
         glyph_limit: usize,
         mut device: Option<&mut native_device::DeviceOwner<'_>>,
     ) -> Result<(), FontError> {
+        let [pre_context, post_context] = context;
         scratch.glyph_count = 0;
         let r = self.requirements(source)?;
         if glyph_limit > scratch.glyphs.len()
@@ -516,8 +515,7 @@ impl NativeShaper {
         input::map(
             &self.font,
             shaping_input,
-            self.route.complex,
-            self.level,
+            (self.route.complex, self.level),
             self.normalization(),
             graphemes,
             self.route
@@ -555,13 +553,10 @@ impl NativeShaper {
                 )?;
                 input::preprocess(
                     &self.font,
-                    self.route.unicode_script,
-                    self.route.complex,
+                    self.route,
                     self.level,
                     flags,
                     !pre_context.is_empty(),
-                    self.route.arabic_joining,
-                    self.route.compose_hebrew,
                     self.normalization(),
                     &mut b,
                 )?;
@@ -596,7 +591,7 @@ impl NativeShaper {
                 plan: &self.features,
                 route: self.route,
                 alternate: self.alternate,
-                flags: flags,
+                flags,
                 gdef,
                 random: std::cell::Cell::new(1),
                 zero_mark_advances: self.zero_marks,
@@ -619,8 +614,7 @@ impl NativeShaper {
                 &mut attachments[..count],
                 attachment_states,
                 gdef,
-                bounds,
-                *bounds_generation,
+                (bounds, *bounds_generation),
                 flags,
             )?;
             if self.route.arabic_joining {
@@ -654,8 +648,7 @@ impl NativeShaper {
         attachments: &mut [GposAttachment],
         states: &mut [u8],
         gdef: Option<Gdef<'_>>,
-        bounds: &mut [fallback_marks::Cached],
-        generation: u64,
+        bounds_cache: (&mut [fallback_marks::Cached], u64),
         flags: NativeBufferFlags,
     ) -> Result<(), FontError> {
         let direction = self.route.direction;
@@ -796,8 +789,7 @@ impl NativeShaper {
                 direction,
                 attachments,
                 self.fallback_bounds,
-                bounds,
-                generation,
+                bounds_cache,
             )?;
         }
         if matches!(

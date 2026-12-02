@@ -341,7 +341,7 @@ pub(super) async fn generate_mips(
             label: Some("ProGPU canonical image mip generator"),
             source: wgpu::ShaderSource::Wgsl(crate::shaders::MIP_GENERATOR.into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ProGPU retained image mip chain"),
             layout: None,
             vertex: wgpu::VertexState {
@@ -365,8 +365,7 @@ pub(super) async fn generate_mips(
             }),
             multiview_mask: None,
             cache: None,
-        });
-        pipeline
+        })
     };
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         min_filter: wgpu::FilterMode::Linear,

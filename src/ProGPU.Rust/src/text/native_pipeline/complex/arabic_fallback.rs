@@ -1,7 +1,6 @@
 //! Original native presentation replacement and ordered required-ligature fallback.
 use super::*;
-#[path = "../../script_actions/arabic_fallback_data.rs"]
-mod data;
+use crate::text::arabic_fallback_data as data;
 fn map(font: &SfntFace, cp: u32) -> Result<u32, FontError> {
     font.glyph_index(cp)
         .map(u32::from)

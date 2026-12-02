@@ -1,14 +1,10 @@
 //! Native capacity/index/serial wrapper over the existing independent category
 //! grammars. No managed glyph or font object enters this boundary.
 use super::*;
-#[path = "../../script_actions/indic_syllables.rs"]
-mod indic;
-#[path = "../../script_actions/khmer_syllables.rs"]
-mod khmer;
-#[path = "../../script_actions/myanmar_syllables.rs"]
-mod myanmar;
-#[path = "../../script_actions/use_syllables.rs"]
-mod use_machine;
+use crate::text::{
+    indic_syllables as indic, khmer_syllables as khmer, myanmar_syllables as myanmar,
+    use_syllables as use_machine,
+};
 pub(super) fn assign(
     kind: NativeComplexKind,
     categories: &[u8],

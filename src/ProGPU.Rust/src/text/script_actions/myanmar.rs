@@ -6,8 +6,7 @@ use crate::{
 };
 #[path = "myanmar_sort_storage.rs"]
 mod storage;
-#[path = "myanmar_syllables.rs"]
-mod syllables;
+use crate::text::myanmar_syllables as syllables;
 
 pub(super) fn prepare(glyphs: &mut [ManagedShapingGlyph], enabled: bool) {
     if !enabled {

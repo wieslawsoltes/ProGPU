@@ -10,8 +10,7 @@ use crate::{
 };
 #[path = "use_indices.rs"]
 mod indices;
-#[path = "use_syllables.rs"]
-mod syllables;
+use crate::text::use_syllables as syllables;
 
 pub(super) fn prepare(
     glyphs: &mut [ManagedShapingGlyph],

@@ -73,7 +73,7 @@ impl Default for GposAttachment {
 const _: () = assert!(size_of::<GposAttachment>() == 8);
 
 /// Original native positioning options, independent of feature/script selection.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct GposOptions<'a> {
     /// Optional exact GDEF generation.
     pub gdef: Option<Gdef<'a>>,
@@ -93,21 +93,6 @@ pub struct GposOptions<'a> {
     pub lookup_context_subtables: &'a [ContextSubtable],
     /// Original coverage owners selected by the context descriptors.
     pub lookup_context_coverages: &'a [ContextCoverage<'a>],
-}
-impl Default for GposOptions<'_> {
-    fn default() -> Self {
-        Self {
-            gdef: None,
-            direction: Default::default(),
-            font: None,
-            normalized_coordinates: &[],
-            pixels_per_em: [0; 2],
-            lookup_digest: None,
-            lookup_coverage: None,
-            lookup_context_subtables: &[],
-            lookup_context_coverages: &[],
-        }
-    }
 }
 /// Original independent four-lane metric addition policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -433,7 +418,7 @@ impl Executor<'_, '_, '_, '_> {
             1 => self.single(s, frame.position),
             2 => self.pair(s, frame),
             3 => self.cursive(s, frame),
-            4 | 5 | 6 => self.mark(s, kind, frame),
+            4..=6 => self.mark(s, kind, frame),
             7 | 8 => self.context(s, kind == 8, frame),
             9 => {
                 self.check(s, 8)?;
