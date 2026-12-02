@@ -1,12 +1,14 @@
 //! Owned bitmap decoder boundary and original TtfFont presentation equations.
 use super::*;
-use crate::image::{EncodedRasterDecoder, Image, ImageAlpha};
-/// Actual decoder route. Native PNG retains its original owned algorithm;
-/// JPEG uses the safe dependency boundary. TIFF remains an explicit provider.
+use crate::image::{
+    EncodedRasterDecoder, Image, ImageAlpha,
+    native_codec::{NativeImageError, NativeImageFormat, NativeRasterDecoder},
+};
+/// The selected owned native decoder or caller-supplied raster provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeBitmapDecodeExecution {
     NativePng,
-    /// Safe owned JPEG adapter; this is not an original C++ JPEG codec.
+    /// Original native sequential and progressive JPEG decoder.
     JpegCodec,
     ExternalRaster,
 }
@@ -77,12 +79,14 @@ pub(super) fn decode(
         };
         (image, NativeBitmapDecodeExecution::NativePng)
     } else if data.graphic_type == crate::font::Tag::new(*b"jpg ") {
-        let image = match Image::decode_jpeg(data.bytes) {
+        let decoder = match NativeRasterDecoder::new(data.bytes) {
+            Ok(decoder) if decoder.size().format == NativeImageFormat::Jpeg => decoder,
+            Err(NativeImageError::OutOfMemory) => return Err(Error::Capacity.into()),
+            _ => return Ok(None),
+        };
+        let image = match decoder.decode_image() {
             Ok(image) => image,
-            Err(crate::image::JpegDecodeError::Capacity)
-            | Err(crate::image::JpegDecodeError::Image(Error::Capacity)) => {
-                return Err(Error::Capacity.into());
-            }
+            Err(NativeImageError::OutOfMemory) => return Err(Error::Capacity.into()),
             Err(_) => return Ok(None),
         };
         (image, NativeBitmapDecodeExecution::JpegCodec)

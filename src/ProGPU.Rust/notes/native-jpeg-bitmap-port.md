@@ -45,10 +45,12 @@ its original headerless-TGA fallback and explicit no-default-allocation-limit
 policy, checks RGBA inventory before publication, and explicitly rejects TIFF even
 if another dependency feature is later enabled. Original `Image::decode_png` and
 all native PNG parsing/filter/CRC/palette/interlace behavior remain unchanged.
-The native color adapter preserves its declared PNG/JPEG routes, reports
-`NativeBitmapDecodeExecution::JpegCodec`, and retains the exact selected font and
-bitmap source. Default unsupported TIFF becomes a selected-source decode miss;
-the old public capability error value remains available for explicit callers.
+The native color adapter uses the original Rust native JPEG decoder for a
+selected JPEG strike and reports `NativeBitmapDecodeExecution::JpegCodec`.
+It retains the exact selected font and bitmap source and admits the image
+extent before allocating raster output. PNG keeps its original owned route.
+Default TIFF is a selected-source decode miss. The public capability error
+remains available to explicit callers.
 
 `ManagedFont::decode_bitmap_glyph_with` adds explicit owned-provider injection;
 the ordinary method shares the checked default backend. Returned
