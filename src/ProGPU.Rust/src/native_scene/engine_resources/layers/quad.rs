@@ -20,6 +20,7 @@ fn admit(size: [u32; 2], dpi: f32, opacity: f32) -> Result<(), Error> {
         Ok(())
     }
 }
+/// Build the original fixed layer composite quad in the actual parent frame.
 pub fn native_layer_quad(
     source: NativeScissor,
     target: NativeScissor,
@@ -42,11 +43,15 @@ pub fn native_layer_quad(
         opacity,
     ))
 }
+/// Selected original native transformed layer geometry preparation route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeLayerQuadPath {
+    /// Use the admitted native SIMD source-coordinate path.
     CpuSimd,
+    /// Use the explicit scalar reference path.
     ScalarReference,
 }
+/// Build the transformed original layer quad after native SIMD admission.
 pub fn native_transformed_layer_quad(
     source: NativeScissor,
     target: NativeScissor,
@@ -68,6 +73,7 @@ pub fn native_transformed_layer_quad(
     )
     .map(|result| result.0)
 }
+/// Build the same original layer quad with an explicit execution preference.
 pub fn native_transformed_layer_quad_with_preference(
     source: NativeScissor,
     target: NativeScissor,

@@ -5,13 +5,19 @@ use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
 use crate::native_scene::engine_resources::{
     NativeExternalImages, NativeImageTexture, native_image_sampler,
 };
+/// Exact retained GPU texture, sampler and original per-draw glyph paint binding.
 #[derive(Clone, Debug)]
 pub struct NativeGlyphPaintTextureBinding {
+    /// Original native glyph paint source kind.
     pub kind: u32,
+    /// Actual texture selected by this original glyph paint.
     pub image: NativeImageTexture,
+    /// Actual sampler selected by the original glyph paint.
     pub sampler: wgpu::Sampler,
+    /// GPU group binding the selected texture, sampler and paint record.
     pub binding: wgpu::BindGroup,
 }
+/// Prepared paint bindings for one exact native glyph generation.
 pub struct NativeGlyphPaintBindings {
     page: Arc<PreparedNativeGlyphPage>,
     external: NativeExternalImages,
@@ -35,6 +41,7 @@ impl NativeGlyphPaintBindings {
             layout: self.layout.clone(),
         }
     }
+    /// Check actual glyph paint limits and selected external source metadata.
     pub fn preflight(
         device: &wgpu::Device,
         page: &PreparedNativeGlyphPage,
@@ -114,6 +121,7 @@ impl NativeGlyphPaintBindings {
         }
         Ok(())
     }
+    /// Prepare immutable paint bindings and retain their actual texture sources.
     pub async fn prepare(
         device: &wgpu::Device,
         page: Arc<PreparedNativeGlyphPage>,
@@ -196,18 +204,23 @@ impl NativeGlyphPaintBindings {
             layout: texture_layout.clone(),
         }))
     }
+    /// Borrow the exact GPU glyph page consumed by these paints.
     pub fn page(&self) -> &Arc<PreparedNativeGlyphPage> {
         &self.page
     }
+    /// Borrow the actual owning WebGPU device.
     pub fn device(&self) -> &wgpu::Device {
         self.page.device()
     }
+    /// Borrow prepared glyph paint bind groups in original order.
     pub fn bindings(&self) -> &[wgpu::BindGroup] {
         &self.bindings
     }
+    /// Borrow actual image and sampler owners selected by these paints.
     pub fn textures(&self) -> &[NativeGlyphPaintTextureBinding] {
         &self.textures
     }
+    /// Borrow the actual glyph paint layout used for preparation.
     pub fn layout(&self) -> &wgpu::BindGroupLayout {
         &self.layout
     }
@@ -215,6 +228,7 @@ impl NativeGlyphPaintBindings {
     pub fn external_images(&self) -> &NativeExternalImages {
         &self.external
     }
+    /// Retain all original glyph paint owners through queue completion.
     pub fn retain_submitted(self: &Arc<Self>, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

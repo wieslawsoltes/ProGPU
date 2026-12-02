@@ -18,13 +18,18 @@ use crate::native_scene::{
 };
 use std::num::NonZeroU64;
 
+/// Complete physical scratch inventory needed by advanced layer resolution.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeAdvancedScratchRequest {
+    /// Actual root frame owning the destination sampling storage.
     pub frame: NativeSceneFrame,
+    /// Maximum physical extent of the layer source scratch texture.
     pub source_size: [u32; 2],
+    /// Whether the scene requires an independent coverage attachment.
     pub needs_layer_coverage: bool,
 }
 impl NativeAdvancedScratchRequest {
+    /// Derive the admitted scratch extents from the original layer plan.
     pub fn from_layer_plan(
         plan: &crate::native_scene::execution::NativeLayerExecutionPlan,
     ) -> Self {
@@ -40,26 +45,45 @@ impl NativeAdvancedScratchRequest {
 /// separate sampling descriptor retains original semantic (possibly empty) bounds.
 #[derive(Clone)]
 pub struct NativeAdvancedBlendRequest {
+    /// Actual isolated source layer target and its retained allocations.
     pub source: Arc<NativeLayerTarget>,
+    /// Actual destination layer target sampled by the operator.
     pub parent: Arc<NativeLayerTarget>,
+    /// Exact original source placement and blend uniforms.
     pub sampling: NativeAdvancedBlendSampling,
+    /// Scratch texture slot of the final source effect, when selected.
     pub final_effect_texture: Option<u8>,
+    /// Actual composited source mask binding, when selected.
     pub mask: Option<Arc<NativeMaskBinding>>,
+    /// First vertex of the blend resolve quad.
     pub first_resolve_vertex: u32,
+    /// First vertex of the destination copy-back quad.
     pub first_copy_vertex: u32,
+    /// Whether the actual parent ignores storage alpha.
     pub target_ignores_alpha: bool,
 }
+/// Physical advanced resolve work for one preparation and replay batch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeAdvancedBlendMetrics {
+    /// Number of recorded advanced resolution render passes.
     pub render_passes: u64,
+    /// Number of advanced resolution draws.
     pub draws: u64,
+    /// Actual advanced blend sampling uniform upload bytes.
     pub uniform_upload_bytes: u64,
+    /// Allocated bytes for actual blend parameter buffers.
     pub allocated_buffer_bytes: u64,
+    /// Number of actual parameter buffer allocations.
     pub buffer_allocations: u64,
+    /// Number of advanced blend bind groups created.
     pub bind_groups: u64,
+    /// Number of new advanced blend pipelines.
     pub pipelines_created: u64,
+    /// Byte size of the actual independent coverage texture allocation.
     pub coverage_texture_bytes: u64,
+    /// Number of actual independent coverage texture allocations.
     pub coverage_texture_allocations: u64,
+    /// Scratch layer color, depth and frame work.
     pub layers: NativeLayerResourceMetrics,
 }
 struct Coverage {
@@ -91,6 +115,7 @@ pub struct NativeAdvancedBlendEngine {
     resources: Option<Resources>,
     capacity: u64,
 }
+/// Advanced operators with their actual device, source, destination and scratch leases.
 #[derive(Clone)]
 pub struct PreparedNativeAdvancedBlends {
     device: wgpu::Device,
@@ -104,6 +129,7 @@ pub struct PreparedNativeAdvancedBlends {
     metrics: NativeAdvancedBlendMetrics,
 }
 impl NativeAdvancedBlendEngine {
+    /// Start advanced layer execution for the actual target format and residency owner.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -120,6 +146,7 @@ impl NativeAdvancedBlendEngine {
             capacity: 0,
         })
     }
+    /// Admit the requested execution preference and initialize advanced layer ownership.
     pub fn new_with_preference(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -136,15 +163,19 @@ impl NativeAdvancedBlendEngine {
         }
         Self::new(device, queue, format, residency)
     }
+    /// Return the selected advanced layer execution backend.
     pub fn execution_path(&self) -> crate::path::ExecutionPath {
         crate::path::ExecutionPath::GpuShader
     }
+    /// Borrow the device owning advanced blend resources.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual receiving texture format.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.format
     }
+    /// Check original requests against device and physical scratch limits.
     pub fn preflight(
         &self,
         pipelines: &NativePipelineCache,
@@ -297,6 +328,7 @@ impl NativeAdvancedBlendEngine {
         metrics.uniform_upload_bytes = requests.len() as u64 * 96;
         Ok(metrics)
     }
+    /// Prepare ordered destination-aware operators and their exact GPU owners.
     pub async fn prepare(
         &mut self,
         pipelines: &mut NativePipelineCache,
@@ -495,33 +527,43 @@ impl NativeAdvancedBlendEngine {
     }
 }
 impl PreparedNativeAdvancedBlends {
+    /// Borrow the actual device owning these prepared operators.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual format selected for the receiving attachments.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.format
     }
+    /// Return preparation metrics for the selected operator batch.
     pub fn metrics(&self) -> NativeAdvancedBlendMetrics {
         self.metrics
     }
+    /// Count the prepared operators in source order.
     pub fn len(&self) -> usize {
         self.operations.len()
     }
+    /// Report whether there are no prepared operators.
     pub fn is_empty(&self) -> bool {
         self.operations.is_empty()
     }
+    /// Borrow the original selected request by its prepared index.
     pub fn request(&self, index: usize) -> Option<&NativeAdvancedBlendRequest> {
         self.operations.get(index).map(|v| &v.request)
     }
+    /// Borrow the actual packed sampling uniform buffer, when present.
     pub fn uniform_buffer(&self) -> Option<&wgpu::Buffer> {
         self.uniforms.as_ref()
     }
+    /// Borrow the allocated scratch target plan, when present.
     pub fn scratch(&self) -> Option<&PreparedNativeLayerTargets> {
         self.scratch.as_ref()
     }
+    /// Borrow the independently retained coverage texture, when present.
     pub fn coverage_texture(&self) -> Option<&wgpu::Texture> {
         self.coverage.as_ref().map(|v| &v.texture)
     }
+    /// Encode source capture, destination resolve and copy-back for one prepared operator.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, index: usize) -> Result<(), Error> {
         let op = self.operations.get(index).ok_or(Error::InvalidInput)?;
         let scratch = self.scratch.as_ref().ok_or(Error::ResourceDomain)?;
@@ -608,6 +650,7 @@ impl PreparedNativeAdvancedBlends {
         }
         Ok(())
     }
+    /// Retain all operator targets and bindings through actual queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

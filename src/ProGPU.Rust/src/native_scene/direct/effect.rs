@@ -3,8 +3,11 @@ use super::*;
 /// Complete immutable ordered input; the revision belongs to the whole chain.
 #[derive(Clone, Debug)]
 pub struct NativeDirectEffectChain {
+    /// Original ordered built-in effect inventory.
     pub effects: Arc<[wire::GroupEffect]>,
+    /// Source revision participating in the retained effect identity.
     pub revision: u32,
+    /// Reserved original field. Must be zero.
     pub reserved: u32,
 }
 impl NativeDirectEffectChain {

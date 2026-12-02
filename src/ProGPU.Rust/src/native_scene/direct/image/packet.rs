@@ -7,10 +7,14 @@ use crate::native_scene::identity::{
 /// of the content revision that controls the four source vertices.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeDirectImageUpload {
+    /// Whether original selected inline pixels need an upload.
     pub upload: bool,
+    /// Whether the existing allocation must be replaced for this request.
     pub replace: bool,
+    /// Number of original pixel bytes selected for upload.
     pub upload_bytes: u64,
 }
+/// Immutable original direct image geometry, sampler and source identity.
 #[derive(Clone, Debug)]
 pub struct NativeDirectImagePacket<T> {
     source: Arc<NativeDirectImageSource<T>>,
@@ -24,7 +28,9 @@ pub struct NativeDirectImagePacket<T> {
     reused_vertices: bool,
 }
 impl<T> NativeDirectImagePacket<T> {
+    /// Shared original six quad indices.
     pub const INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
+    /// Admit source and sampling state and compile the exact direct image quad.
     pub fn compile(
         source: Arc<NativeDirectImageSource<T>>,
         frame: NativeDirectFrame,
@@ -152,30 +158,39 @@ impl<T> NativeDirectImagePacket<T> {
             upload_bytes,
         })
     }
+    /// Borrow the original frozen direct image source.
     pub fn source(&self) -> &Arc<NativeDirectImageSource<T>> {
         &self.source
     }
+    /// Return the actual direct image frame.
     pub fn frame(&self) -> NativeDirectFrame {
         self.frame
     }
+    /// Return the admitted original native sampler settings.
     pub fn sampler(&self) -> NativeDirectImageSampler {
         self.sampler
     }
+    /// Borrow the exact original four image vertices.
     pub fn vertices(&self) -> &[VectorVertex; 4] {
         &self.vertices
     }
+    /// Borrow the retained owner of the prepared image vertices.
     pub fn vertices_owner(&self) -> &Arc<[VectorVertex; 4]> {
         &self.vertices
     }
+    /// Report whether the original packed vertex records were reused.
     pub fn reused_vertices(&self) -> bool {
         self.reused_vertices
     }
+    /// Return the original direct image draw and source payload hash.
     pub fn payload_hash(&self) -> u64 {
         self.payload_hash
     }
+    /// Return the selected original draw opacity.
     pub fn draw_opacity(&self) -> f32 {
         self.draw_opacity
     }
+    /// Determine whether this admitted image draw emits original content.
     pub fn draws_content(&self, state: &NativeResolvedDirectState<T>, use_group: bool) -> bool {
         self.source.opacity != 0.0
             && self.draw_opacity != 0.0

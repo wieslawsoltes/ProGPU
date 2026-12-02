@@ -9,6 +9,7 @@ pub use gpu::{
     NativeEffectEngine, NativeEffectMetrics, NativeEffectRequest, PreparedNativeEffects,
 };
 
+/// Original ordered built-in effect program with source and physical parameters.
 pub struct NativeEffectPlan {
     source: Arc<NativeScene>,
     resource_index: u32,
@@ -19,6 +20,7 @@ pub struct NativeEffectPlan {
     uniforms: Arc<[u8]>,
 }
 impl NativeEffectPlan {
+    /// Read an original effect chain and map its parameters to the actual presentation.
     pub fn from_resource(
         source: Arc<NativeScene>,
         resource_index: u32,
@@ -100,30 +102,39 @@ impl NativeEffectPlan {
             uniforms: uniforms.into(),
         })
     }
+    /// Borrow the immutable native scene owning the effect declaration.
     pub fn source(&self) -> &Arc<NativeScene> {
         &self.source
     }
+    /// Return the source resource index of the effect chain.
     pub fn resource_index(&self) -> u32 {
         self.resource_index
     }
+    /// Return the complete original effect chain declaration.
     pub fn header(&self) -> wire::EffectChain {
         self.header
     }
+    /// Borrow the original logical effect records.
     pub fn raw_effects(&self) -> &[wire::GroupEffect] {
         &self.raw
     }
+    /// Borrow the effect records projected to the receiving physical frame.
     pub fn physical_effects(&self) -> &[wire::GroupEffect] {
         &self.physical
     }
+    /// Return the original per-axis presentation scales used for the effect.
     pub fn dpi(&self) -> [f32; 2] {
         self.plan.dpi()
     }
+    /// Borrow the admitted ordered effect execution steps.
     pub fn steps(&self) -> &[EffectStep] {
         self.plan.steps()
     }
+    /// Count physical built-in effect passes.
     pub fn pass_count(&self) -> u32 {
         self.plan.pass_count()
     }
+    /// Return the final output texture index within the original effect scratch set.
     pub fn final_texture(&self) -> u8 {
         self.plan
             .steps()
@@ -131,6 +142,7 @@ impl NativeEffectPlan {
             .expect("admitted nonempty chain")
             .texture_slots()[2]
     }
+    /// Borrow the original aligned effect uniform staging bytes.
     pub fn uniform_bytes(&self) -> &[u8] {
         &self.uniforms
     }

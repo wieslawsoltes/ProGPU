@@ -66,15 +66,31 @@ impl<T: Scalar, const N: usize> Scalar for [T; N] {
 }
 /// Safe original byte-codec contract; Rust memory layout is never the wire ABI.
 pub trait WireRecord: Copy + sealed::Sealed {
+    /// Number of bytes in the original encoded record, including reserved words.
     const WIRE_SIZE: usize;
+    /// Decode the fixed prefix and preserve each field's raw scalar bits.
     fn read(bytes: &[u8]) -> Option<Self>;
+    /// Encode the fixed prefix after checking capacity, leaving the suffix intact.
     fn write_into(self, bytes: &mut [u8]) -> TransportResult<()>;
 }
 macro_rules! record {
     ($(#[$meta:meta])* $name:ident, $size:expr, {$($field:ident: $ty:ty),* $(,)?}) => {
         $(#[$meta])*
+        #[doc = concat!(
+            "The original ProGPU `", stringify!($name), "` payload uses ",
+            stringify!($size), " bytes in little-endian wire order. ",
+            "The transport codec preserves inactive and reserved values for semantic admission."
+        )]
         #[derive(Clone, Copy, Debug, PartialEq)]
-        pub struct $name { $(pub $field: $ty,)* }
+        pub struct $name {
+            $(
+                #[doc = concat!(
+                    "Native `", stringify!($field), "` member, stored as `",
+                    stringify!($ty), "` in wire order without Rust padding."
+                )]
+                pub $field: $ty,
+            )*
+        }
         impl sealed::Sealed for $name {}
         impl Default for $name {
             fn default() -> Self { Self { $($field: <$ty as Scalar>::zero(),)* } }
@@ -93,6 +109,7 @@ macro_rules! record {
             }
         }
         impl $name {
+            /// Encoded byte width of this record's original fixed prefix.
             pub const WIRE_SIZE: usize = $size;
             /// Read the original fixed prefix, leaving future extension bytes raw.
             pub fn read(bytes: &[u8]) -> Option<Self> {

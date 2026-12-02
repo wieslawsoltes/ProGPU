@@ -8,14 +8,22 @@ use crate::native_scene::{
     },
 };
 
+/// Direct path coverage, retained atlas and actual rendering work.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeDirectPathRenderMetrics {
+    /// Original direct rendering and group composition metrics.
     pub rendering: NativeDirectRenderMetrics,
+    /// Number of original direct path coverage tiles rasterized.
     pub rasterized_path_count: u32,
+    /// Actual physical path atlas width and height.
     pub atlas_size: [u32; 2],
+    /// Actual path atlas allocation generation.
     pub atlas_generation: u32,
+    /// Original path geometry upload bytes.
     pub path_upload_bytes: u64,
+    /// Number of compute passes for direct path coverage.
     pub compute_passes: u64,
+    /// Whether the original compiled path payload was reused.
     pub compiled_payload_hit: bool,
 }
 

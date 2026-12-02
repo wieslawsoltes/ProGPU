@@ -4,6 +4,7 @@ use crate::geometry::Affine;
 use crate::native_scene::engine_resources::path::raster::program;
 use crate::native_scene::{execution, semantic::values};
 use std::collections::HashMap;
+/// Admitted original direct path coverage jobs and compositing quads.
 #[derive(Clone, Debug)]
 pub struct NativeDirectPathRaster {
     source: Arc<NativeDirectPathInput>,
@@ -29,6 +30,7 @@ struct Key {
     bits: [u32; 9],
 }
 impl NativeDirectPathRaster {
+    /// Compile original direct paths into selected native coverage dispatches.
     pub fn compile(
         source: Arc<NativeDirectPathInput>,
         retained_atlas_size: u32,
@@ -343,51 +345,67 @@ impl NativeDirectPathRaster {
             only_lines_or_cubics,
         })
     }
+    /// Borrow the complete original direct path input.
     pub fn source(&self) -> &Arc<NativeDirectPathInput> {
         &self.source
     }
+    /// Borrow original physical atlas placement and staging records.
     pub fn rasters(&self) -> &[NativePathRaster] {
         &self.rasters
     }
+    /// Borrow packed native GPU path descriptors.
     pub fn records(&self) -> &[GpuPathRecord] {
         &self.records
     }
+    /// Borrow original per-raster coverage uniforms.
     pub fn uniforms(&self) -> &[NativePathUniforms] {
         &self.uniforms
     }
+    /// Borrow original staged Boolean leaf dispatch uniforms.
     pub fn split_leaf_uniforms(&self) -> &[Arc<[NativePathUniforms]>] {
         &self.split_leaves
     }
+    /// Borrow original staged signed winding leaf dispatch uniforms.
     pub fn signed_leaf_uniforms(&self) -> &[Arc<[NativePathUniforms]>] {
         &self.signed_leaves
     }
+    /// Borrow original staged Boolean combination records.
     pub fn combine_uniforms(&self) -> &[NativePathCombineUniforms] {
         &self.combines
     }
+    /// Borrow original staged signed winding combination records.
     pub fn signed_combine_uniforms(&self) -> &[NativePathCombineUniforms] {
         &self.signed_combines
     }
+    /// Borrow original packed path coverage quad vertices.
     pub fn vertices(&self) -> &[VectorVertex] {
         &self.vertices
     }
+    /// Borrow original packed path coverage quad indices.
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
+    /// Return actual square path atlas extent in pixels.
     pub fn atlas_size(&self) -> u32 {
         self.atlas_size
     }
+    /// Return bytes required for native path coverage staging.
     pub fn coverage_staging_bytes(&self) -> u64 {
         self.coverage_staging_bytes
     }
+    /// Report whether the page needs original inline Boolean or signed dispatches.
     pub fn has_inline_operations(&self) -> bool {
         self.inline_operations
     }
+    /// Report whether selected signed winding work executes inline.
     pub fn has_inline_signed_winding(&self) -> bool {
         self.inline_signed
     }
+    /// Report whether the complete source geometry consists only of lines.
     pub fn has_only_lines(&self) -> bool {
         self.only_lines
     }
+    /// Report whether the complete source geometry consists only of lines or cubics.
     pub fn has_only_lines_or_cubics(&self) -> bool {
         self.only_lines_or_cubics
     }

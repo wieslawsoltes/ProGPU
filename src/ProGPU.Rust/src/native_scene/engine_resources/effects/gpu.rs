@@ -7,19 +7,30 @@ use crate::{
 };
 use std::num::NonZeroU64;
 
+/// One original built-in effect chain and its actual allocated layer target.
 #[derive(Clone)]
 pub struct NativeEffectRequest {
+    /// Admitted effect plan and exact source parameter inventory.
     pub plan: Arc<NativeEffectPlan>,
+    /// Actual input layer and independently owned effect scratch textures.
     pub target: Arc<NativeLayerTarget>,
 }
+/// Physical built-in effect preparation and compute work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeEffectMetrics {
+    /// Number of built-in effect compute passes.
     pub compute_passes: u64,
+    /// Number of compute workgroups for the admitted dispatches.
     pub workgroups: u64,
+    /// Original aligned effect uniform upload bytes.
     pub uniform_upload_bytes: u64,
+    /// Number of actual uniform buffer allocations.
     pub buffer_allocations: u64,
+    /// Actual allocated uniform buffer bytes.
     pub allocated_buffer_bytes: u64,
+    /// Number of actual effect bind groups created.
     pub bind_groups: u64,
+    /// Number of newly initialized compute pipelines.
     pub pipelines_created: u64,
 }
 #[derive(Clone)]
@@ -52,6 +63,7 @@ pub struct NativeEffectEngine {
     resources: Option<Resources>,
     capacity: u64,
 }
+/// Prepared immutable effect uniforms and passes for actual layer targets.
 #[derive(Clone)]
 pub struct PreparedNativeEffects {
     device: wgpu::Device,
@@ -60,6 +72,7 @@ pub struct PreparedNativeEffects {
     metrics: NativeEffectMetrics,
 }
 impl NativeEffectEngine {
+    /// Start built-in effect preparation on the actual device and queue.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self {
             device: device.clone(),
@@ -68,6 +81,7 @@ impl NativeEffectEngine {
             capacity: 0,
         }
     }
+    /// Start effect preparation with the selected execution preference.
     pub fn new_with_preference(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -82,17 +96,21 @@ impl NativeEffectEngine {
         }
         Ok(Self::new(device, queue))
     }
+    /// Borrow the device owning this effect engine.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual execution path used by built-in effects.
     pub fn execution_path(&self) -> crate::path::ExecutionPath {
         crate::path::ExecutionPath::NativeCompute
     }
+    /// Number of effect pipelines initialized by this engine.
     pub fn initialized_pipeline_count(&self) -> usize {
         self.resources
             .as_ref()
             .map_or(0, |r| 2 + usize::from(r.drop_shadow.is_some()))
     }
+    /// Check the workgroup, texture and uniform limits for the actual layer requests.
     pub fn preflight(
         &self,
         requests: &[NativeEffectRequest],
@@ -204,6 +222,7 @@ impl NativeEffectEngine {
         )?;
         Ok(m)
     }
+    /// Prepare immutable effect programs for the exact submitted layer targets.
     pub async fn prepare(
         &mut self,
         requests: &[NativeEffectRequest],
@@ -211,6 +230,7 @@ impl NativeEffectEngine {
         let metrics = self.preflight(requests)?;
         self.prepare_admitted(requests, metrics, false).await
     }
+    /// Prepare programs with the original full-plan effect uniform capacity.
     pub async fn prepare_for_plan(
         &mut self,
         plan: &crate::native_scene::execution::NativeLayerExecutionPlan,
@@ -415,21 +435,27 @@ impl NativeEffectEngine {
     }
 }
 impl PreparedNativeEffects {
+    /// Borrow the device owning the prepared effect programs.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return preparation and dispatch counters for these programs.
     pub fn metrics(&self) -> NativeEffectMetrics {
         self.metrics
     }
+    /// Count original prepared effect chain requests.
     pub fn len(&self) -> usize {
         self.programs.len()
     }
+    /// Report whether the prepared chain inventory is empty.
     pub fn is_empty(&self) -> bool {
         self.programs.is_empty()
     }
+    /// Borrow the input request selected at the given original index.
     pub fn request(&self, index: usize) -> Option<&NativeEffectRequest> {
         self.programs.get(index).map(|p| &p.request)
     }
+    /// Borrow the actual final output texture of the requested chain.
     pub fn output(&self, index: usize) -> Option<&NativeLayerTexture> {
         let p = self.programs.get(index)?;
         p.request
@@ -438,14 +464,17 @@ impl PreparedNativeEffects {
             .textures()
             .get(p.request.plan.final_texture() as usize)
     }
+    /// Borrow the owned effect uniform buffer, when required by the requests.
     pub fn uniform_buffer(&self) -> Option<&wgpu::Buffer> {
         self.uniform_buffer.as_ref()
     }
+    /// Encode an entire prepared effect chain into the selected encoder.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, index: usize) -> Result<(), Error> {
         let p = self.programs.get(index).ok_or(Error::InvalidInput)?;
         encode_passes(encoder, &p.passes, p.workgroups);
         Ok(())
     }
+    /// Encode one original effect step and its required compute passes.
     pub fn encode_step(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -457,6 +486,7 @@ impl PreparedNativeEffects {
         encode_passes(encoder, &p.passes[range], p.workgroups);
         Ok(())
     }
+    /// Retain the immutable parameters and actual scratch owners through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

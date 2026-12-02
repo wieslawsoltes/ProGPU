@@ -5,6 +5,7 @@ use crate::native_scene::{
     semantic::{glyph_scan, values},
 };
 use std::collections::HashMap;
+/// Exact original direct glyph coverage jobs and atlas placement.
 #[derive(Clone, Debug)]
 pub struct NativeDirectGlyphRaster {
     source: Arc<NativeDirectGlyphInput>,
@@ -18,6 +19,7 @@ pub struct NativeDirectGlyphRaster {
     has_vector: bool,
 }
 impl NativeDirectGlyphRaster {
+    /// Compile the admitted original direct glyph source into coverage dispatches.
     pub fn compile(
         source: Arc<NativeDirectGlyphInput>,
         retained_atlas_size: u32,
@@ -183,30 +185,39 @@ impl NativeDirectGlyphRaster {
             has_vector,
         })
     }
+    /// Borrow the immutable original direct glyph request.
     pub fn source(&self) -> &Arc<NativeDirectGlyphInput> {
         &self.source
     }
+    /// Borrow prepared GPU outline records.
     pub fn records(&self) -> &[GpuGlyphRecord] {
         &self.records
     }
+    /// Borrow original per-raster coverage uniforms.
     pub fn uniforms(&self) -> &[GlyphUniforms] {
         &self.uniforms
     }
+    /// Borrow physical atlas placement and staging for each glyph raster.
     pub fn rasters(&self) -> &[NativeGlyphRaster] {
         &self.rasters
     }
+    /// Borrow original coverage positions that need new raster work.
     pub fn work_indices(&self) -> &[u32] {
         &self.work_indices
     }
+    /// Return the actual glyph coverage atlas extent in pixels.
     pub fn atlas_size(&self) -> u32 {
         self.atlas_size
     }
+    /// Return the original coverage staging byte count.
     pub fn coverage_staging_bytes(&self) -> u64 {
         self.coverage_staging_bytes
     }
+    /// Report whether the raster page has original binary coverage jobs.
     pub fn has_binary_glyphs(&self) -> bool {
         self.has_binary
     }
+    /// Report whether the raster page has original vector coverage jobs.
     pub fn has_vector_glyphs(&self) -> bool {
         self.has_vector
     }

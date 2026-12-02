@@ -40,26 +40,44 @@ use memory::SubmittedDirectFrame;
 pub use path::NativeDirectPathRenderMetrics;
 use resources::*;
 
+/// Actual preparation, cache and replay work from an original direct render.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeDirectRenderMetrics {
+    /// Original native frame metrics and actual submission accounting.
     pub frame: wire::FrameMetrics,
     /// Original layer counter layout, independent of aggregate GPU work.
     pub layer: wire::LayerMetrics,
+    /// Number of packed content vertices selected by the draw.
     pub vertex_count: u32,
+    /// Number of packed content indices selected by the draw.
     pub index_count: u32,
+    /// Whether the original content result was reused.
     pub content_cache_hit: bool,
+    /// Whether the exact original effect result was reused.
     pub effect_cache_hit: bool,
+    /// Whether the exact original advanced blend source was reused.
     pub blend_source_cache_hit: bool,
+    /// Number of original content render passes.
     pub content_passes: u32,
+    /// Number of original effect passes.
     pub effect_passes: u32,
+    /// Number of original group composite passes.
     pub composite_passes: u32,
+    /// Number of actual advanced blend preparation passes.
     pub blend_source_passes: u32,
+    /// Number of actual render passes encoded.
     pub render_passes: u32,
+    /// Number of actual texture allocations engaged by the draw.
     pub texture_allocations: u64,
+    /// Texture storage bytes charged to this frame's resource work.
     pub texture_bytes: u64,
+    /// Bytes uploaded into the original group quad vertex buffer.
     pub group_vertex_upload_bytes: u64,
+    /// Bytes uploaded to original group uniform buffers.
     pub group_uniform_upload_bytes: u64,
+    /// Bytes uploaded to original effect parameter buffers.
     pub effect_uniform_upload_bytes: u64,
+    /// Mask and clipping work performed for this original draw.
     pub mask: NativeMaskMetrics,
 }
 
@@ -125,6 +143,7 @@ impl PreparedDirectFrame {
 }
 
 impl NativeDirectRenderer {
+    /// Create a direct native renderer for the actual device, queue and attachment format.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -180,22 +199,27 @@ impl NativeDirectRenderer {
             glyphs: glyph::DirectGlyphState::new(device, queue),
         })
     }
+    /// Borrow the actual WebGPU device owning the renderer.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the original attachment format admitted at creation.
     pub fn target_format(&self) -> NativeTargetFormat {
         self.format
     }
+    /// Read cache raster limits from the actual live device.
     pub fn cache_raster_limits(&self) -> Result<wire::CacheRasterLimits, Error> {
         self.require_live()?;
         cache_raster_limits(&self.device)
     }
 
+    /// Read the renderer's last actual queue submission receipt, when present.
     pub fn last_submission(&self) -> Result<Option<NativeSubmissionReceipt>, Error> {
         self.require_live()?;
         Ok(self.submitted.last())
     }
 
+    /// Check completion of the supplied renderer-owned submission receipt.
     pub fn poll_submission(
         &mut self,
         receipt: &NativeSubmissionReceipt,
@@ -217,6 +241,7 @@ impl NativeDirectRenderer {
     pub fn adopt_owner_thread(&mut self) {
         self.owner_thread = thread::current().id();
     }
+    /// Mark the actual direct renderer device terminal on its current owner thread.
     pub fn mark_device_lost(&mut self) -> Result<(), Error> {
         if self.owner_thread != thread::current().id() {
             return Err(Error::ResourceDomain);
@@ -321,6 +346,7 @@ impl NativeDirectRenderer {
         prepared.bindings = Some(bindings);
         Ok(())
     }
+    /// Prepare and submit original native vector rendering to the actual attachment.
     pub async fn render_vector(
         &mut self,
         source: NativeDirectVectorSource,

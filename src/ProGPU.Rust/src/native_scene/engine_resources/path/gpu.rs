@@ -7,20 +7,33 @@ mod phase;
 mod plan;
 use phase::{Kernel, Phase};
 pub use plan::NativeRasterPlan;
+/// Physical buffer, texture and coverage work for a prepared raster page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeRasterResourceMetrics {
+    /// Number of packed coverage quad vertex bytes uploaded.
     pub vertex_upload_bytes: u64,
+    /// Number of packed coverage quad index bytes uploaded.
     pub index_upload_bytes: u64,
+    /// Number of packed glyph instance bytes uploaded.
     pub instance_upload_bytes: u64,
+    /// Number of original path or glyph outline bytes uploaded.
     pub outline_upload_bytes: u64,
+    /// Number of original raster uniform bytes uploaded.
     pub uniform_upload_bytes: u64,
+    /// Number of original texture data bytes uploaded.
     pub texture_upload_bytes: u64,
+    /// Texture storage bytes charged to this preparation.
     pub texture_bytes: u64,
+    /// Original coverage staging bytes used for this page.
     pub coverage_staging_bytes: u64,
+    /// Number of path or glyph coverage tiles rasterized.
     pub raster_count: u64,
+    /// Number of compute passes for the coverage page.
     pub compute_passes: u64,
+    /// Number of original coverage raster passes.
     pub raster_passes: u64,
 }
+/// Device-owned original path coverage resources and atlas preparation.
 pub struct NativePathPageEngine {
     device: wgpu::Device,
     layout: Option<wgpu::BindGroupLayout>,
@@ -31,6 +44,7 @@ struct OwnedPhase {
     bindings: Vec<(wgpu::BindGroup, [u32; 3])>,
     split_after: bool,
 }
+/// Prepared original path raster buffers and coverage atlas.
 pub type PreparedNativePathPage = PreparedNativeRaster<NativePathRasterPage>;
 pub struct PreparedNativeRaster<P: NativeRasterPlan> {
     device: wgpu::Device,
@@ -49,10 +63,13 @@ pub struct PreparedNativeRaster<P: NativeRasterPlan> {
 /// Original command-buffer boundaries. Submit `preceding` individually in
 /// order, then continue recording consumers in `encoder` on the same queue.
 pub struct NativePathCoverageCommands {
+    /// Command buffers that must be submitted before the final coverage encoder.
     pub preceding: Vec<wgpu::CommandBuffer>,
+    /// Final live encoder receiving original ordered coverage and replay.
     pub encoder: wgpu::CommandEncoder,
 }
 impl NativePathPageEngine {
+    /// Start native path raster preparation on the specified device.
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
             device: device.clone(),
@@ -60,9 +77,11 @@ impl NativePathPageEngine {
             pipelines: BTreeMap::new(),
         }
     }
+    /// Borrow the actual native path coverage device.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Check original path coverage and staging against actual device limits.
     pub fn preflight(
         &self,
         page: &NativePathRasterPage,
@@ -129,6 +148,7 @@ impl NativePathPageEngine {
             ..Default::default()
         })
     }
+    /// Prepare the admitted path atlas and original raster work.
     pub async fn prepare(
         &mut self,
         page: Arc<NativePathRasterPage>,

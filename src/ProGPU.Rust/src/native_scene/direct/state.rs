@@ -4,12 +4,19 @@ use super::*;
 /// or dependence on the host pointer width. Later fields remain unselected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NativeDirectStatePrefix {
+    /// Original descriptor prefix with source opacity and clip.
     Legacy,
+    /// Original group opacity and revision fields are available.
     Group,
+    /// Original group mask fields are available.
     Mask,
+    /// Original single effect fields are available.
     Effect,
+    /// Original effect-chain fields are available.
     EffectChain,
+    /// Original group blend-mode field is available.
     BlendMode,
+    /// All current original direct-state fields are available.
     #[default]
     Current,
 }
@@ -18,17 +25,29 @@ pub enum NativeDirectStatePrefix {
 /// applies once to the resulting group. Neither value substitutes for the other.
 #[derive(Clone, Debug)]
 pub struct NativeDirectDrawState<T> {
+    /// Original prefix proving which optional fields have been supplied.
     pub prefix: NativeDirectStatePrefix,
+    /// Original direct draw state flags.
     pub flags: u32,
+    /// Original direct draw opacity.
     pub opacity: f32,
+    /// Reserved original state field. Must be zero.
     pub reserved: u32,
+    /// Original logical source clip rectangle.
     pub clip_rect: wire::ImageRect,
+    /// Original isolated group opacity.
     pub group_opacity: f32,
+    /// Original group content revision.
     pub group_revision: u32,
+    /// Original optional group coverage mask.
     pub group_mask: Option<Arc<NativeDirectMask<T>>>,
+    /// Original optional single built-in group effect.
     pub group_effect: Option<wire::GroupEffect>,
+    /// Original optional ordered built-in effect chain.
     pub group_effect_chain: Option<Arc<NativeDirectEffectChain>>,
+    /// Original native group blend selection.
     pub group_blend_mode: u32,
+    /// Reserved original blend field. Must be zero when present.
     pub reserved2: u32,
 }
 impl<T> Default for NativeDirectDrawState<T> {
@@ -54,14 +73,23 @@ impl<T> Default for NativeDirectDrawState<T> {
 /// and `has_drawable_clip == false`, independently of the no-clip default.
 #[derive(Clone, Debug)]
 pub struct NativeResolvedDirectState<T> {
+    /// Admitted original direct draw opacity.
     pub opacity: f32,
+    /// Admitted original group opacity.
     pub group_opacity: f32,
+    /// Original revision selected for retained group output.
     pub group_revision: u32,
+    /// Admitted native group blend mode.
     pub group_blend_mode: u32,
+    /// Optional exact physical clip as X, Y, width and height.
     pub clip: Option<[u32; 4]>,
+    /// Whether original clip admission leaves drawable target pixels.
     pub has_drawable_clip: bool,
+    /// Exact selected original group mask and source owner.
     pub group_mask: Option<NativeDirectMask<T>>,
+    /// Original ordered built-in group effect inventory.
     pub effects: Arc<[wire::GroupEffect]>,
+    /// Original revision identifying the selected effect chain.
     pub effect_chain_revision: u32,
 }
 impl<T> Default for NativeResolvedDirectState<T> {
@@ -80,6 +108,7 @@ impl<T> Default for NativeResolvedDirectState<T> {
     }
 }
 impl<T> NativeResolvedDirectState<T> {
+    /// Borrow the first selected built-in group effect, when present.
     pub fn group_effect(&self) -> Option<&wire::GroupEffect> {
         self.effects.last()
     }

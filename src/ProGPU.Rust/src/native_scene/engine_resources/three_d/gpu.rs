@@ -47,6 +47,7 @@ pub struct PreparedNativeThreeDPage {
     metrics: NativeThreeDMetrics,
 }
 impl NativeThreeDPageEngine {
+    /// Start native 3D page preparation for the actual device and target format.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -61,6 +62,7 @@ impl NativeThreeDPageEngine {
             cache: None,
         }
     }
+    /// Start native 3D preparation with an explicit execution preference.
     pub fn new_with_preference(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -76,18 +78,23 @@ impl NativeThreeDPageEngine {
         }
         Ok(Self::new(device, queue, target_format))
     }
+    /// Return the actual native record preparation path.
     pub fn execution_path(&self) -> crate::path::ExecutionPath {
         crate::path::ExecutionPath::GpuShader
     }
+    /// Borrow the actual owning WebGPU device.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the admitted 3D render attachment format.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.format
     }
+    /// Count initialized native 3D pipeline variants.
     pub fn initialized_pipeline_count(&self) -> usize {
         self.pipelines.len()
     }
+    /// Retire current lookup ownership of the retained 3D GPU page.
     pub fn clear_page_cache(&mut self) {
         self.cache = None;
     }
@@ -337,18 +344,23 @@ fn payloads(page: &NativeThreeDPage) -> Result<[Vec<u8>; 9], Error> {
     ])
 }
 impl PreparedNativeThreeDPage {
+    /// Borrow the exact admitted CPU source page behind this GPU page.
     pub fn page(&self) -> &Arc<NativeThreeDPage> {
         &self.page
     }
+    /// Borrow the device owning this prepared 3D page.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual target format for which this page was prepared.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.format
     }
+    /// Return actual native 3D preparation metrics.
     pub fn metrics(&self) -> NativeThreeDMetrics {
         self.metrics
     }
+    /// Return the physical work counters for replaying this already prepared page.
     pub fn replay_metrics(&self) -> NativeThreeDMetrics {
         NativeThreeDMetrics {
             command_draws: self.metrics.command_draws,
@@ -356,6 +368,7 @@ impl PreparedNativeThreeDPage {
             ..Default::default()
         }
     }
+    /// Borrow actual packed camera, line, mesh and geometry storage buffers.
     pub fn storage_buffers(&self) -> &[wgpu::Buffer] {
         self.buffers.as_ref().map_or(&[], |b| &b.buffers)
     }
@@ -414,6 +427,7 @@ impl PreparedNativeThreeDPage {
         }
         Ok(())
     }
+    /// Encode the exact selected native 3D draw in the depth-qualified render bundle.
     pub fn encode_bundle_draw<'a>(
         &'a self,
         encoder: &mut wgpu::RenderBundleEncoder<'a>,
@@ -475,6 +489,7 @@ pub struct NativeThreeDDepthTarget {
     size: [u32; 2],
 }
 impl NativeThreeDDepthTarget {
+    /// Create an actual Depth24Plus attachment at the validated physical dimensions.
     pub async fn new(device: &wgpu::Device, size: [u32; 2]) -> Result<Self, Error> {
         if size.contains(&0) {
             return Err(Error::InvalidInput);
@@ -511,15 +526,19 @@ impl NativeThreeDDepthTarget {
             size,
         })
     }
+    /// Borrow the actual device owning this depth target.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow the actual depth texture.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }
+    /// Borrow the exact depth attachment view.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
     }
+    /// Return the allocated depth dimensions in pixels.
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
@@ -528,6 +547,7 @@ impl NativeThreeDDepthTarget {
     pub fn native_budget_bytes(&self) -> u64 {
         u64::from(self.size[0]) * u64::from(self.size[1]) * 4
     }
+    /// Retain the actual depth texture through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

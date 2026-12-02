@@ -5,38 +5,64 @@ use super::*;
 /// validates every original range, Boolean node and segment before GPU mutation.
 #[derive(Clone, Debug)]
 pub struct NativeDirectClipChain {
+    /// Original native clip-chain flags.
     pub flags: u32,
+    /// Original ordered vector clip path descriptors.
     pub paths: Arc<[wire::ClipPath]>,
+    /// Original path geometry referenced by the clip chain.
     pub segments: Arc<[wire::PathSegment]>,
+    /// Original Boolean path program nodes referenced by the clip chain.
     pub boolean_nodes: Arc<[wire::PathBooleanNode]>,
 }
+/// Original direct mask descriptor prefix provided by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDirectMaskPrefix {
+    /// Legacy direct mask with sampled or analytic original fields.
     Legacy,
+    /// Complete mask descriptor including original clip-chain selection.
     ClipChain,
 }
 /// The raw source fields remain independent. Unused fields are not sanitized
 /// into an admitted kind, and a selected texture retains its real owner.
 #[derive(Clone, Debug)]
 pub struct NativeDirectMask<T> {
+    /// Original descriptor prefix proving the available mask fields.
     pub prefix: NativeDirectMaskPrefix,
+    /// Original native group mask kind.
     pub kind: u32,
+    /// Original mask interpretation flags.
     pub flags: u32,
+    /// Reserved original mask word. Must be zero.
     pub reserved: u32,
+    /// Actual selected sampled coverage texture, when present.
     pub texture: Option<T>,
+    /// Physical mask texture width.
     pub width: u32,
+    /// Physical mask texture height.
     pub height: u32,
+    /// Original sampled mask filter selection.
     pub sampling: u32,
+    /// Original mask texture pixel format code.
     pub texture_format: u32,
+    /// Original mask content revision.
     pub revision: u32,
+    /// Reserved original mask word. Must be zero.
     pub reserved2: u32,
+    /// Original logical destination rectangle for sampled coverage.
     pub destination_rect: wire::ImageRect,
+    /// Original logical source bounds for analytic coverage.
     pub bounds: wire::ImageRect,
+    /// Original native mask transform.
     pub transform: wire::Affine2d,
+    /// Original horizontal corner radii.
     pub corner_radii_x: [f32; 4],
+    /// Original vertical corner radii.
     pub corner_radii_y: [f32; 4],
+    /// Original mask opacity multiplier.
     pub opacity: f32,
+    /// Reserved original mask word. Must be zero.
     pub reserved3: u32,
+    /// Owned original vector clip coverage inventory, when selected.
     pub clip_chain: Option<Arc<NativeDirectClipChain>>,
 }
 impl<T: Clone> NativeDirectMask<T> {

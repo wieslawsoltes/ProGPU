@@ -28,6 +28,7 @@ pub struct NativeShaderEffectPlan {
     picture_bytes: u64,
 }
 impl NativeShaderEffectPlan {
+    /// Admit the versioned ShaderEffect, exact frame and complete picture source inventory.
     pub fn new(replay: Arc<NativeReplayShader>) -> Result<Self, Error> {
         let entry = replay
             .scene
@@ -179,9 +180,11 @@ impl NativeShaderEffectPlan {
             picture_bytes,
         })
     }
+    /// Borrow the ordered replay record selecting the actual effect and frame.
     pub fn replay(&self) -> &Arc<NativeReplayShader> {
         &self.replay
     }
+    /// Borrow the admitted shader program and original metadata.
     pub fn resource(&self) -> &ShaderResource {
         &self.resource
     }
@@ -190,18 +193,23 @@ impl NativeShaderEffectPlan {
     pub fn pictures(&self) -> &[NativePictureImageSource] {
         &self.pictures
     }
+    /// Return bounded retained sampler and input picture bytes.
     pub fn picture_bytes(&self) -> u64 {
         self.picture_bytes
     }
+    /// Report whether the actual receiving clip suppresses effect drawing.
     pub fn suppressed(&self) -> bool {
         self.replay.suppressed
     }
+    /// Report whether the effect evaluates directly on the receiving device target.
     pub fn final_sample(&self) -> bool {
         self.replay.final_sample()
     }
+    /// Return the exact receiving physical sample lattice.
     pub fn target(&self) -> SampleLattice {
         Self::lattice_for(&self.replay)
     }
+    /// Number of physical bytes in this effect's actual GPU uniform record.
     pub fn actual_uniform_bytes(&self) -> u64 {
         if self.suppressed() {
             0

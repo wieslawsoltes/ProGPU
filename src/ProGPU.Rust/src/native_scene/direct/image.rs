@@ -4,9 +4,12 @@ use crate::{geometry::VectorVertex, mask::MaskUniforms};
 mod packet;
 pub use packet::{NativeDirectImagePacket, NativeDirectImageUpload};
 
+/// Original direct image descriptor prefix available to the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDirectImagePrefix {
+    /// Legacy image placement and original sampling flags.
     Legacy,
+    /// Complete original image sampler descriptor, including cubic and anisotropy.
     FullSampler,
 }
 
@@ -14,10 +17,15 @@ pub enum NativeDirectImagePrefix {
 /// owner requires the complete zero descriptor; it is not an empty mask image.
 #[derive(Clone, Debug)]
 pub struct NativeDirectImageMask<T> {
+    /// Actual optional sampled coverage texture.
     pub texture: Option<T>,
+    /// Physical width and height of the mask texture.
     pub size: [u32; 2],
+    /// Original logical destination rectangle for the mask.
     pub destination: wire::ImageRect,
+    /// Immutable source revision used by mask reuse.
     pub revision: u32,
+    /// Original mask sampling flags.
     pub sampling: u32,
 }
 impl<T> Default for NativeDirectImageMask<T> {
@@ -84,36 +92,63 @@ impl<T> NativeDirectImageMask<T> {
 /// Pixel availability is checked only when the actual texture needs uploading.
 #[derive(Clone, Debug)]
 pub struct NativeDirectImageSource<T> {
+    /// Original descriptor prefix proving the available sampler and source fields.
     pub prefix: NativeDirectImagePrefix,
+    /// Exact owned inline pixel bytes, when selected by the source flags.
     pub pixels: Option<Arc<[u8]>>,
+    /// Physical width and height of the actual image source.
     pub image_size: [u32; 2],
+    /// Original byte distance between adjacent source rows.
     pub row_bytes: u32,
+    /// Original image filter and sampling flags.
     pub sampling: u32,
+    /// Immutable pixel or external view source revision.
     pub image_revision: u32,
+    /// Original draw-content revision for retained geometry and placement.
     pub content_revision: u32,
+    /// Original source rectangle in image coordinates.
     pub source_rect: wire::ImageRect,
+    /// Original destination rectangle in logical target coordinates.
     pub destination_rect: wire::ImageRect,
+    /// Original draw transform applied to destination placement.
     pub transform: wire::Affine2d,
+    /// Original straight draw opacity.
     pub opacity: f32,
+    /// Reserved original source field. Must be zero.
     pub reserved: u32,
+    /// Actual borrowed external source view owner, when selected.
     pub external_source: Option<T>,
+    /// Original source ownership, format and alpha flags.
     pub source_flags: u32,
+    /// Reserved original source field. Must be zero.
     pub reserved2: u32,
+    /// Original independent image coverage mask.
     pub mask: NativeDirectImageMask<T>,
+    /// Cubic sampler B coefficient for the full sampler prefix.
     pub cubic_b: f32,
+    /// Cubic sampler C coefficient for the full sampler prefix.
     pub cubic_c: f32,
+    /// Original requested maximum anisotropic sampling level.
     pub max_anisotropy: u32,
+    /// Reserved full sampler field. Must be zero when present.
     pub reserved3: u32,
 }
+/// Actual admitted native sampler settings for a direct image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeDirectImageSampler {
+    /// Whether original magnification filtering is linear.
     pub mag_linear: bool,
+    /// Whether original minification filtering is linear.
     pub min_linear: bool,
+    /// Whether original mip filtering is linear.
     pub mip_linear: bool,
+    /// Selected WebGPU anisotropic sampling level.
     pub max_anisotropy: u16,
+    /// Original cubic B and C coefficients.
     pub cubic: [f32; 2],
 }
 impl<T> NativeDirectImageSource<T> {
+    /// Report whether the original source flags select an actual external view.
     pub fn is_external(&self) -> bool {
         self.source_flags & IMAGE_SOURCE_EXTERNAL_VIEW != 0
     }

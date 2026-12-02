@@ -18,12 +18,14 @@ pub trait NativePictureExecutorFactory: NativePictureFactoryThread {
     fn glyph_outline_registry(&self) -> Option<&NativeGlyphOutlineRegistry> {
         None
     }
+    /// Admit the actual nested picture resource plan before rendering.
     fn preflight(
         &self,
         request: &Arc<NativePictureExecutionRequest>,
         external: &NativeExternalImages,
         pictures: &NativePictureRuntime,
     ) -> Result<NativePictureWorkMetrics, Error>;
+    /// Create a child using the selected device, target format and parent policy.
     fn create(
         &self,
         device: &wgpu::Device,
@@ -50,6 +52,7 @@ pub trait NativePictureExecutor: NativePictureExecutorThread {
     fn mark_device_lost(&mut self) -> Result<(), Error> {
         Err(Error::UnsupportedExecution)
     }
+    /// Execute the preflighted original child plan on the actual capture attachment.
     fn execute<'a>(
         &'a mut self,
         request: Arc<NativePictureExecutionRequest>,
@@ -145,11 +148,17 @@ struct OutputOwner {
 /// A completed capture and the work actually performed to obtain it. A cache
 /// hit retains the old exact texture and reports zero allocations/submissions.
 pub struct NativePictureCapture {
+    /// Actual capture output retaining the nested source and GPU owners.
     pub texture: NativeImageTexture,
+    /// Actual work emitted by the selected child executor.
     pub metrics: NativePictureWorkMetrics,
+    /// Storage bytes of newly allocated capture output.
     pub output_allocation_bytes: u64,
+    /// Original descriptor's output size budget in bytes.
     pub output_budget_bytes: u64,
+    /// Number of new capture output allocations.
     pub output_allocations: u64,
+    /// Whether the exact original capture reused cached output.
     pub cache_hit: bool,
 }
 /// One original parent engine's bounded picture history and independent child
@@ -176,6 +185,7 @@ pub struct NativePictureRuntime {
     outputs: NativePictureOutputMetrics,
 }
 impl NativePictureRuntime {
+    /// Start nested picture execution for the supplied device and parent format.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -226,6 +236,7 @@ impl NativePictureRuntime {
         }
         Ok(())
     }
+    /// Report whether the original picture runtime was marked device lost.
     pub fn is_device_lost(&self) -> bool {
         self.device_lost
     }
@@ -268,6 +279,7 @@ impl NativePictureRuntime {
     pub fn mask_work_metrics(&self) -> NativePictureWorkMetrics {
         self.mask_work
     }
+    /// Return actual capture output allocation work observed in this frame.
     pub fn output_metrics(&self) -> NativePictureOutputMetrics {
         self.outputs
     }
@@ -315,24 +327,31 @@ impl NativePictureRuntime {
         self.outputs = outputs;
         Ok(())
     }
+    /// Borrow the actual device owning nested picture resources.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual parent target format selected for child execution.
     pub fn format(&self) -> NativeTargetFormat {
         self.format
     }
+    /// Borrow the external image table currently selected for captures.
     pub fn external_images(&self) -> &NativeExternalImages {
         &self.external
     }
+    /// Return the associated external resource scope.
     pub fn resource_scope(&self) -> u64 {
         self.snapshot().map_or(0, |c| c.scope)
     }
+    /// Count retained image picture cache entries.
     pub fn cached_image_count(&self) -> usize {
         self.images.len()
     }
+    /// Count retained mask picture cache entries.
     pub fn cached_mask_count(&self) -> usize {
         self.masks.len()
     }
+    /// Current byte cost of image and mask cache entries.
     pub fn retained_bytes(&self) -> u64 {
         self.images
             .iter()
@@ -340,6 +359,7 @@ impl NativePictureRuntime {
             .map(|e| e.cost())
             .sum()
     }
+    /// Retire current cache lookup ownership while preserving submitted leases.
     pub fn clear_cache(&mut self) {
         self.images.clear();
         self.masks.clear();
@@ -372,18 +392,21 @@ impl NativePictureRuntime {
         }
         Ok(())
     }
+    /// Preflight the complete original retained image picture.
     pub fn preflight_image(
         &self,
         source: &NativePictureImageSource,
     ) -> Result<NativePictureWorkMetrics, Error> {
         self.preflight_recipe(self.image_recipe(source)?)
     }
+    /// Preflight the complete original retained picture mask.
     pub fn preflight_mask(
         &self,
         source: &NativePictureMaskSource,
     ) -> Result<NativePictureWorkMetrics, Error> {
         self.preflight_recipe(self.mask_recipe(source)?)
     }
+    /// Render or select the original admitted retained image output.
     pub async fn capture_image(
         &mut self,
         source: NativePictureImageSource,
@@ -391,6 +414,7 @@ impl NativePictureRuntime {
         let recipe = self.image_recipe(&source)?;
         self.capture(recipe).await
     }
+    /// Render or select the original admitted retained mask output.
     pub async fn capture_mask(
         &mut self,
         source: NativePictureMaskSource,

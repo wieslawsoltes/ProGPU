@@ -1,12 +1,17 @@
 //! Actual subtree diagnostics, distinct from original parent FrameMetrics fields.
 use super::*;
+/// Actual output allocation and source admission budgets for picture captures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativePictureOutputMetrics {
+    /// Number of actual capture textures allocated.
     pub allocations: u64,
+    /// Bytes charged to allocated capture textures.
     pub bytes: u64,
+    /// Source descriptor's admitted output texture byte budget.
     pub descriptor_budget_bytes: u64,
 }
 impl NativePictureWorkMetrics {
+    /// Combine independent picture output work with checked counter arithmetic.
     pub fn checked_add(self, other: Self) -> Result<Self, Error> {
         let (a, b) = (self.frame, other.frame);
         macro_rules! frame {

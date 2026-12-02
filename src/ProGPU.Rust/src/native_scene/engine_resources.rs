@@ -76,17 +76,24 @@ pub use gpu::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum NativeImageRole {
+    /// Primary color or luma texture for the image.
     Primary = 0,
+    /// Optional independent chroma plane for native YUV sampling.
     Chroma = 1,
+    /// Optional independent coverage or alpha mask plane.
     Mask = 2,
 }
 /// Device-independent original external-image metadata. Ordering is by ID then
 /// role; generation participates in exact lookup, not in sort order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeExternalImageInfo {
+    /// Stable source identity of the external image resource.
     pub resource_id: u64,
+    /// Exact source generation of the supplied view.
     pub generation: u64,
+    /// Original texture role within the resource.
     pub role: NativeImageRole,
+    /// Physical view width and height in pixels.
     pub size: [u32; 2],
 }
 pub(crate) fn external_info_valid(info: &[NativeExternalImageInfo]) -> bool {
@@ -120,17 +127,27 @@ fn allocate<T>(count: usize) -> Result<Vec<T>, Error> {
 /// Original page costs and actual resource preparation counters stay separate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeImageResourceMetrics {
+    /// Ordered image draws in the admitted resource page.
     pub draws: u64,
+    /// Bytes contributed by the packed image vertices.
     pub vertex_bytes: u64,
+    /// Bytes contributed by the packed image indices.
     pub index_bytes: u64,
+    /// Image and capture texture storage bytes charged by this work.
     pub texture_bytes: u64,
+    /// Actual source pixel upload bytes.
     pub texture_upload_bytes: u64,
+    /// Image sampling, matrix and filter uniform upload bytes.
     pub uniform_upload_bytes: u64,
+    /// Number of actual image or capture texture allocations.
     pub texture_allocations: u64,
+    /// Number of nested source picture captures.
     pub nested_pictures: u64,
+    /// Number of compute passes for live image blur.
     pub live_blur_passes: u64,
 }
 impl NativeImageResourceMetrics {
+    /// Combine independent image work with checked counter arithmetic.
     pub fn checked_add(self, other: Self) -> Result<Self, Error> {
         macro_rules! add {
             ($field:ident) => {

@@ -6,38 +6,64 @@ use crate::native_scene::semantic::{image_payload, values};
 /// target. It is not reconstructed from a command's optional resource index.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeImageCommandInput {
+    /// Zero-based source command index in the retained scene.
     pub command_index: u32,
+    /// Resolved original state for this image draw.
     pub state: wire::State,
+    /// Scalar raster scale of the actual target-local frame.
     pub dpi_scale: f32,
 }
+/// Original storage source selected by the native image resource.
 #[derive(Clone, Copy, Debug)]
 pub enum NativeImageStorage {
+    /// Owned inline pixel upload.
     Upload {
+        /// Original byte format of the selected image pixels.
         format: crate::image::ImageFormat,
+        /// Number of original pixel bytes uploaded for this source.
         upload_bytes: u64,
     },
+    /// External texture views bound for the selected source.
     External {
+        /// Binding-table index of the primary source plane.
         primary: usize,
+        /// Binding-table index of the optional chroma plane.
         chroma: Option<usize>,
+        /// Binding-table index of the optional sampled mask plane.
         mask: Option<usize>,
     },
+    /// Nested retained scene used as an image source.
     Picture {
+        /// Original retained picture placement and sampling descriptor.
         descriptor: wire::PictureImage,
+        /// Original explicit picture presentation.
         presentation: wire::Presentation,
     },
 }
+/// Native image draw and its selected resource, geometry and sampling.
 #[derive(Clone, Debug)]
 pub struct NativeImageDrawPage {
+    /// Zero-based index of the original draw command.
     pub command_index: u32,
+    /// Source scene resource index selected by the command.
     pub resource_index: u32,
+    /// Original immutable image resource record.
     pub resource: wire::Resource,
+    /// Resolved original image draw and sampling values.
     pub image: wire::ImageDraw,
+    /// Original pixel ownership route selected for this draw.
     pub storage: NativeImageStorage,
+    /// First vertex in the packed image vertex page.
     pub first_vertex: u32,
+    /// Number of consecutive image vertices selected by the draw.
     pub vertex_count: u32,
+    /// Whether this draw uses the shared native quad indices.
     pub indexed: bool,
+    /// Original cubic sampling coefficients.
     pub cubic: [f32; 2],
+    /// Original sampled color-matrix declaration, if selected.
     pub color_matrix: Option<wire::ImageColorMatrix>,
+    /// Original live image effect declaration, if selected.
     pub effect: Option<wire::ImageEffect>,
     /// Present when compiled from the actual ordered target/state cursor.
     pub frame: Option<crate::native_scene::execution::NativeCommandFrame>,
@@ -47,8 +73,11 @@ pub struct NativeImageDrawPage {
 #[derive(Clone, Debug)]
 pub struct NativePictureImageSource {
     owner: Arc<NativeScene>,
+    /// Source resource index of the retained image.
     pub resource_index: u32,
+    /// Original nested-picture descriptor.
     pub descriptor: wire::PictureImage,
+    /// Presentation supplied by the retained picture resource.
     pub presentation: wire::Presentation,
 }
 impl NativePictureImageSource {
@@ -73,6 +102,7 @@ impl NativePictureImageSource {
             presentation,
         })
     }
+    /// Borrow the exact immutable nested scene bytes.
     pub fn bytes(&self) -> &[u8] {
         self.owner
             .envelope()
@@ -80,10 +110,12 @@ impl NativePictureImageSource {
             .expect("retained selected picture")
             .auxiliary
     }
+    /// Borrow the actual source scene owning these retained picture bytes.
     pub fn owner(&self) -> &Arc<NativeScene> {
         &self.owner
     }
 }
+/// Complete original CPU image draw page and its immutable source inventory.
 #[derive(Clone, Debug)]
 pub struct NativeImagePage {
     owner: Arc<NativeScene>,
@@ -351,12 +383,15 @@ impl NativeImagePage {
             metrics: metric,
         })
     }
+    /// Borrow the native scene generation backing these image draws.
     pub fn owner(&self) -> &Arc<NativeScene> {
         &self.owner
     }
+    /// Borrow admitted image draws in source order.
     pub fn draws(&self) -> &[NativeImageDrawPage] {
         &self.draws
     }
+    /// Borrow the exact packed image vertex inventory.
     pub fn vertices(&self) -> &[VectorVertex] {
         &self.vertices
     }
@@ -364,12 +399,15 @@ impl NativeImagePage {
     pub fn quad_indices(&self) -> [u32; 6] {
         [0, 1, 2, 0, 2, 3]
     }
+    /// Borrow the selected external view metadata required by the page.
     pub fn external_images(&self) -> &[NativeExternalImageInfo] {
         &self.external
     }
+    /// Return original image staging and nested capture budget counters.
     pub fn metrics(&self) -> NativeImageResourceMetrics {
         self.metrics
     }
+    /// Borrow the exact original inline pixel source for this draw.
     pub fn source_pixels(&self, draw: &NativeImageDrawPage) -> Result<&[u8], Error> {
         let resource = self
             .owner
@@ -384,6 +422,7 @@ impl NativeImagePage {
             .get(..upload_bytes as usize)
             .ok_or(Error::InvalidInput)
     }
+    /// Borrow the retained source picture selected by this image draw, if any.
     pub fn picture_source(&self, draw: &NativeImageDrawPage) -> Option<NativePictureImageSource> {
         let NativeImageStorage::Picture {
             descriptor,

@@ -5,6 +5,7 @@ use crate::native_scene::engine_resources::shader_effects::{
 };
 use std::{future::Future, pin::Pin};
 impl NativePictureWorkMetrics {
+    /// Adapt actual child capture work to the native image resolver counters.
     pub fn image_metrics(&self) -> NativeImageResourceMetrics {
         NativeImageResourceMetrics {
             draws: u64::from(self.frame.draw_call_count),
@@ -18,6 +19,7 @@ impl NativePictureWorkMetrics {
             live_blur_passes: self.live_blur_passes,
         }
     }
+    /// Adapt actual child capture work to the original picture-mask counters.
     pub fn mask_metrics(&self) -> Result<NativeMaskMetrics, Error> {
         Ok(NativeMaskMetrics {
             texture_bytes: self.texture_bytes,
@@ -41,6 +43,7 @@ impl NativePictureWorkMetrics {
     }
 }
 impl NativePictureCapture {
+    /// Adapt the child work and actual output storage to image resource metrics.
     pub fn image_metrics(&self) -> Result<NativeImageResourceMetrics, Error> {
         self.metrics
             .image_metrics()

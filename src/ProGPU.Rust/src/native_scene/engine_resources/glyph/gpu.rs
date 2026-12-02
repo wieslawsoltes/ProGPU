@@ -22,6 +22,7 @@ struct Fragment {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
 }
+/// Device-owned original glyph coverage and atlas preparation.
 pub struct NativeGlyphPageEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -29,6 +30,7 @@ pub struct NativeGlyphPageEngine {
     binary: Option<Binary>,
     fragment: Option<Fragment>,
 }
+/// Prepared original glyph atlas and retained GPU draw resources.
 pub type PreparedNativeGlyphPage = PreparedNativeGlyph<NativeGlyphRasterPage>;
 pub struct PreparedNativeGlyph<P: NativeGlyphRasterPlan> {
     device: wgpu::Device,
@@ -91,9 +93,11 @@ impl NativeGlyphPageEngine {
             fragment: None,
         }
     }
+    /// Borrow the device owning glyph coverage resources.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Check complete glyph raster costs and limits on the actual device.
     pub fn preflight(
         &self,
         page: &NativeGlyphRasterPage,
@@ -196,6 +200,7 @@ impl NativeGlyphPageEngine {
             ..Default::default()
         })
     }
+    /// Prepare GPU glyph draw resources and the admitted coverage producer.
     pub async fn prepare(
         &mut self,
         page: Arc<NativeGlyphRasterPage>,

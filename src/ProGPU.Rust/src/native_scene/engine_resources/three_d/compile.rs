@@ -287,6 +287,7 @@ impl NativeThreeDPage {
             crate::path::ExecutionPreference::Automatic,
         )
     }
+    /// Lower original 3D frames using the selected admitted CPU record producer.
     pub fn compile_frames_with_preference(
         owner: Arc<NativeScene>,
         frame: NativeSceneFrame,

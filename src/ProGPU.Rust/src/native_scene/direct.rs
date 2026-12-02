@@ -57,6 +57,7 @@ pub type NativeGpuDirectDrawState =
     NativeDirectDrawState<super::engine_resources::NativeImageTexture>;
 #[cfg(feature = "gpu")]
 impl NativeGpuDirectDrawState {
+    /// Resolve direct draw state for the actual attachment and optional viewport.
     pub fn resolve_for_attachment(
         &self,
         target: &super::engine_gpu::NativeRenderAttachment,

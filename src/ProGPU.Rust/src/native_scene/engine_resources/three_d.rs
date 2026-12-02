@@ -12,7 +12,9 @@ pub use gpu::{NativeThreeDDepthTarget, NativeThreeDPageEngine, PreparedNativeThr
 /// Resolved CPU record production; actual native drawing remains on the GPU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeThreeDLoweringPath {
+    /// Use the admitted native SIMD record lowering.
     CpuSimd,
+    /// Use the explicit scalar source record lowering.
     ScalarReference,
 }
 impl NativeThreeDLoweringPath {
@@ -38,18 +40,27 @@ impl NativeThreeDLoweringPath {
 /// Original command batch, including its actual ordered source/target frame.
 #[derive(Clone, Debug)]
 pub struct NativeThreeDDraw {
+    /// Original command and the actual source frame for this draw.
     pub frame: NativeCommandFrame,
+    /// First packed line or mesh record selected by the command.
     pub first_record: u32,
+    /// Number of consecutive original 3D records selected.
     pub record_count: u32,
 }
 /// Per-mesh original replay values, after triangle-strip expansion.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeThreeDMeshDraw {
+    /// Original mesh primitive topology.
     pub topology: u32,
+    /// Original mesh options and native render flags.
     pub flags: u32,
+    /// Number of original indices selected by this mesh.
     pub index_count: u32,
+    /// First packed edge selected by the mesh.
     pub edge_offset: u32,
+    /// Number of consecutive packed edges selected.
     pub edge_count: u32,
+    /// Number of generated edge vertices submitted for this mesh.
     pub edge_vertex_count: u32,
     /// Exact selected primary image binding. None selects the original sentinel.
     pub material_image: Option<usize>,
@@ -57,15 +68,25 @@ pub struct NativeThreeDMeshDraw {
 /// Actual storage/upload costs, distinct from the original coarse admission estimate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeThreeDMetrics {
+    /// Number of original 3D draw commands.
     pub command_draws: u64,
+    /// Number of actual native GPU 3D draws.
     pub gpu_draws: u64,
+    /// Bytes charged to prepared native 3D storage buffers.
     pub storage_bytes: u64,
+    /// Bytes uploaded for native 3D source records.
     pub upload_bytes: u64,
+    /// Number of actual native 3D buffer allocations.
     pub buffer_allocations: u64,
+    /// Texture storage bytes charged to selected 3D sources.
     pub texture_bytes: u64,
+    /// Number of actual native 3D texture allocations.
     pub texture_allocations: u64,
+    /// Number of native 3D bind groups created.
     pub bind_groups: u64,
+    /// Number of new native 3D pipeline variants.
     pub pipelines_created: u64,
+    /// Original native admission budget in bytes.
     pub native_admission_bytes: u64,
 }
 /// Immutable native records retain the admitted scene, exact frame and sideband
@@ -90,51 +111,67 @@ pub struct NativeThreeDPage {
     lowering: NativeThreeDLoweringPath,
 }
 impl NativeThreeDPage {
+    /// Return the selected scalar or native SIMD record lowering route.
     pub fn lowering_path(&self) -> NativeThreeDLoweringPath {
         self.lowering
     }
+    /// Borrow the original scene generation owning the complete 3D source inventory.
     pub fn owner(&self) -> &Arc<NativeScene> {
         &self.owner
     }
+    /// Return the actual selected root frame.
     pub fn frame(&self) -> NativeSceneFrame {
         self.frame
     }
+    /// Borrow original ordered 3D draw ranges.
     pub fn draws(&self) -> &[NativeThreeDDraw] {
         &self.draws
     }
+    /// Borrow prepared native 3D cameras in source draw order.
     pub fn cameras(&self) -> &[NativeThreeDCamera] {
         &self.cameras
     }
+    /// Borrow packed original 3D line records.
     pub fn lines(&self) -> &[NativeThreeDLine] {
         &self.lines
     }
+    /// Borrow packed original 3D mesh records.
     pub fn meshes(&self) -> &[NativeThreeDMesh] {
         &self.meshes
     }
+    /// Borrow original retained mesh vertices.
     pub fn vertices(&self) -> &[wire::Mesh3dVertex] {
         &self.vertices
     }
+    /// Borrow admitted packed mesh indices.
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
+    /// Borrow the original selected light inventory.
     pub fn lights(&self) -> &[wire::Light3d] {
         &self.lights
     }
+    /// Borrow original packed 3D material brushes.
     pub fn materials(&self) -> &[wire::Brush] {
         &self.materials
     }
+    /// Borrow original material gradient stops.
     pub fn gradient_stops(&self) -> &[wire::GradientStop] {
         &self.stops
     }
+    /// Borrow generated edge records for original edge draws.
     pub fn edges(&self) -> &[NativeThreeDEdge] {
         &self.edges
     }
+    /// Borrow the exact topology and execution ranges for each mesh.
     pub fn mesh_draws(&self) -> &[NativeThreeDMeshDraw] {
         &self.mesh_draws
     }
+    /// Borrow original external image declarations required by 3D materials.
     pub fn external_images(&self) -> &[NativeExternalImageInfo] {
         &self.external
     }
+    /// Return native 3D source and GPU preparation counters.
     pub fn metrics(&self) -> NativeThreeDMetrics {
         self.metrics
     }
@@ -142,6 +179,7 @@ impl NativeThreeDPage {
     pub fn content_hash(&self, resource_scope: u64) -> u64 {
         self.owner.content_hashes(resource_scope).three_d
     }
+    /// Return physical buffer capacity in bytes for each binding in the original storage order.
     pub fn storage_sizes(&self) -> [u64; 9] {
         if self.draws.is_empty() {
             return [0; 9];

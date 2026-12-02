@@ -7,15 +7,22 @@ mod roots;
 mod scan;
 use crossings::{Crossing, CurveMetadata, visit};
 
+/// Explicit original CPU glyph coverage policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeGlyphCpuPolicy {
+    /// Select the scalar reference coverage producer.
     ScalarReference,
+    /// Select the original intrinsic SIMD coverage producer.
     IntrinsicSimd,
 }
+/// Actual CPU implementation selected by the admitted policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeGlyphCpuImplementation {
+    /// Scalar reference glyph coverage.
     ScalarReference,
+    /// x86 SSE2 glyph coverage.
     Sse2,
+    /// AArch64 NEON glyph coverage.
     Neon,
     /// Original lane construction through safe portable lanes on an ISA for
     /// which the current `wide` dependency has no native implementation.
@@ -24,6 +31,7 @@ pub enum NativeGlyphCpuImplementation {
     CachedScalar,
 }
 impl NativeGlyphCpuPolicy {
+    /// Decode explicit CPU glyph policy from the original engine flags.
     pub fn from_engine_flags(flags: u32) -> Result<Option<Self>, Error> {
         let selected = flags
             & (ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK
@@ -40,6 +48,7 @@ impl NativeGlyphCpuPolicy {
             None
         })
     }
+    /// Return the actual implementation used by this admitted policy.
     pub fn implementation(self) -> NativeGlyphCpuImplementation {
         if self == Self::ScalarReference {
             NativeGlyphCpuImplementation::ScalarReference
@@ -61,15 +70,23 @@ impl NativeGlyphCpuPolicy {
 /// Exactly one original queue-write source range per unique raster work item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeGlyphCpuUpload {
+    /// Original raster inventory index for this staged upload.
     pub raster_index: u32,
+    /// Destination glyph atlas origin in pixels.
     pub atlas_origin: [u32; 2],
+    /// Width and height of this upload in pixels.
     pub size: [u32; 2],
+    /// Byte offset in the owned coverage staging arena.
     pub offset: u32,
+    /// Byte stride between staged coverage rows.
     pub bytes_per_row: u32,
+    /// Number of original CPU coverage bytes written for this tile.
     pub source_bytes: u64,
 }
+/// CPU glyph coverage work for the admitted raster page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeGlyphCpuMetrics {
+    /// Number of glyph coverage tiles rasterized on the CPU.
     pub raster_count: u64,
     /// Complete original zero-initialized arena, including row/record padding.
     pub coverage_staging_bytes: u64,
@@ -86,6 +103,7 @@ pub struct NativeGlyphCoverage<P: NativeGlyphRasterPlan> {
     uploads: Arc<[NativeGlyphCpuUpload]>,
     metrics: NativeGlyphCpuMetrics,
 }
+/// Original native glyph page with its explicit CPU coverage inventory.
 pub type NativeGlyphCpuCoverage = NativeGlyphCoverage<NativeGlyphRasterPage>;
 impl<P: NativeGlyphRasterPlan> NativeGlyphCoverage<P> {
     pub fn compile(page: Arc<P>) -> Result<Self, Error> {

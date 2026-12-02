@@ -9,6 +9,7 @@ use crate::native_scene::{
         NativeLayerTargetId, PreparedNativeLayerComposite, PreparedNativeLayerTargets,
     },
 };
+/// Actual isolated-root replacement copy with its original source quad.
 #[derive(Clone)]
 pub struct PreparedNativeRootCopy {
     destination: NativeRenderAttachment,
@@ -19,6 +20,7 @@ pub struct PreparedNativeRootCopy {
     pipeline_created: bool,
 }
 impl PreparedNativeRootCopy {
+    /// Prepare the final copy between exact source and presentation attachments.
     pub async fn prepare(
         pipelines: &mut NativePipelineCache,
         targets: &PreparedNativeLayerTargets,
@@ -53,12 +55,15 @@ impl PreparedNativeRootCopy {
             pipeline_created: !hit,
         })
     }
+    /// Borrow the actual presentation attachment receiving the copy.
     pub fn destination(&self) -> &NativeRenderAttachment {
         &self.destination
     }
+    /// Report whether preparation created a new copy pipeline.
     pub fn pipeline_created(&self) -> bool {
         self.pipeline_created
     }
+    /// Encode the ordered isolated-root copy into the actual destination.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) -> Result<(), Error> {
         let root = self
             .targets
@@ -82,6 +87,7 @@ impl PreparedNativeRootCopy {
         pass.set_bind_group(1, root.linear_binding(), &[]);
         self.composite.encode_quad(&mut pass, self.first_vertex)
     }
+    /// Retain both source and destination owners through actual queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

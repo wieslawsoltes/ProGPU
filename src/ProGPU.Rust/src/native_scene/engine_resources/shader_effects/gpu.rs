@@ -26,6 +26,7 @@ pub trait NativeShaderPictureResolver {
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
     ) -> Result<NativeImageResourceMetrics, Error>;
+    /// Prepare the admitted original picture input on the actual shader device.
     fn prepare<'a>(
         &'a mut self,
         source: NativePictureImageSource,
@@ -37,20 +38,29 @@ pub trait NativeShaderPictureResolver {
 /// A completed exact original physical picture capture in the enclosing native target format. Actual metrics include
 /// its output allocation when created; a retained cache hit reports no upload.
 pub struct NativeShaderPictureCapture {
+    /// Actual captured source view retained for shader evaluation.
     pub texture: NativeImageTexture,
+    /// Image resource work performed by the picture capture.
     pub metrics: NativeImageResourceMetrics,
 }
 /// Preparation inventory; preflight returns a budget, preparation returns actual
 /// allocations/uploads. Source descriptor retention is reported independently.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeShaderEffectMetrics {
+    /// Actual translated shader upload and draw work.
     pub shader: ShaderEffectMetrics,
+    /// Work executed by original nested sampler or input pictures.
     pub pictures: NativeImageResourceMetrics,
+    /// Number of source picture requests owned by the effect.
     pub picture_requests: u64,
+    /// Actual retained sampler and input texture bytes.
     pub retained_picture_bytes: u64,
+    /// Number of legacy isolated-source effect passes.
     pub legacy_passes: u64,
+    /// Number of final-device shader draws.
     pub final_draws: u64,
 }
+/// Prepared original shader program, actual source textures and target frame bindings.
 pub struct PreparedNativeShaderEffect {
     plan: Arc<NativeShaderEffectPlan>,
     prepared: Option<PreparedShaderEffect>,
@@ -61,24 +71,31 @@ pub struct PreparedNativeShaderEffect {
     metrics: NativeShaderEffectMetrics,
 }
 impl PreparedNativeShaderEffect {
+    /// Borrow the exact original shader resource plan consumed by this effect.
     pub fn plan(&self) -> &Arc<NativeShaderEffectPlan> {
         &self.plan
     }
+    /// Report whether the actual receiving clip suppresses this prepared draw.
     pub fn suppressed(&self) -> bool {
         self.plan.suppressed()
     }
+    /// Report whether this effect evaluates on the actual final target.
     pub fn final_sample(&self) -> bool {
         self.plan.final_sample()
     }
+    /// Borrow the actual legacy effect output texture, when present.
     pub fn output(&self) -> Option<&NativeLayerTexture> {
         self.output.as_ref()
     }
+    /// Borrow actual picture and sampler owners selected by the prepared shader.
     pub fn pictures(&self) -> &[NativeImageTexture] {
         &self.pictures
     }
+    /// Borrow the original prepared source mask, if selected.
     pub fn mask(&self) -> Option<&Arc<PreparedNativeMask>> {
         self.mask.as_ref()
     }
+    /// Return actual shader and nested source work.
     pub fn metrics(&self) -> NativeShaderEffectMetrics {
         self.metrics
     }
@@ -163,6 +180,7 @@ pub struct NativeShaderEffectEngine {
     format: wgpu::TextureFormat,
 }
 impl NativeShaderEffectEngine {
+    /// Start original shader-effect preparation for this device and target format.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -176,6 +194,7 @@ impl NativeShaderEffectEngine {
             format: target_format,
         })
     }
+    /// Count validated shader programs retained by this engine.
     pub fn cached_program_count(&self) -> usize {
         self.shaders.cached_program_count()
     }

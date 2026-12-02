@@ -18,15 +18,20 @@ pub use source::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeDirectVectorFamily {
+    /// Original optimized solid rectangle draw family.
     Solid = 1,
+    /// Original analytic primitive draw family.
     Analytic = 2,
+    /// Original general geometry and stroke draw family.
     Geometry = 3,
 }
 /// Selected CPU work for independent alpha lanes. Stroke/curve dependencies
 /// always retain their original scalar visit order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDirectVectorExecution {
+    /// Original native SIMD geometry production.
     CpuSimd,
+    /// Explicit scalar reference geometry production.
     ScalarReference,
 }
 
@@ -54,33 +59,43 @@ pub struct NativeDirectVectorPacket {
     execution: NativeDirectVectorExecution,
 }
 impl NativeDirectVectorPacket {
+    /// Borrow the packed native vector vertices.
     pub fn vertices(&self) -> &[VectorVertex] {
         &self.payload.geometry.vertices
     }
+    /// Borrow the packed native vector indices.
     pub fn indices(&self) -> &[u32] {
         &self.payload.geometry.indices
     }
+    /// Borrow the original packed vector material records.
     pub fn brush_bytes(&self) -> &[u8] {
         &self.payload.brushes
     }
+    /// Borrow the exact original direct geometry source.
     pub fn source(&self) -> &NativeDirectVectorSource {
         &self.payload.source
     }
+    /// Return the admitted native vector draw family.
     pub fn family(&self) -> NativeDirectVectorFamily {
         self.source().family()
     }
+    /// Report whether this draw uses the packed index buffer.
     pub fn indexed(&self) -> bool {
         self.family() != NativeDirectVectorFamily::Solid
     }
+    /// Report whether preparation reused exact original compiled geometry.
     pub fn compiled_cache_hit(&self) -> bool {
         self.compiled_cache_hit
     }
+    /// Report whether retained materials need an opacity update.
     pub fn material_opacity_changed(&self) -> bool {
         self.material_opacity_changed
     }
+    /// Return the admitted original vector draw opacity.
     pub fn opacity(&self) -> f32 {
         self.payload.opacity
     }
+    /// Return the actual selected geometry production route.
     pub fn execution(&self) -> NativeDirectVectorExecution {
         self.execution
     }
@@ -96,6 +111,7 @@ impl NativeDirectVectorPacket {
     pub fn same_geometry(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.payload.geometry, &other.payload.geometry)
     }
+    /// Compare the exact packed original material inventories.
     pub fn same_materials(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.payload.brushes, &other.payload.brushes)
     }
@@ -114,6 +130,7 @@ impl Default for NativeDirectVectorCompiler {
     }
 }
 impl NativeDirectVectorCompiler {
+    /// Start original direct vector recording with automatic CPU preparation.
     pub fn new() -> Self {
         Self {
             retained: None,
@@ -124,6 +141,7 @@ impl NativeDirectVectorCompiler {
             },
         }
     }
+    /// Start direct vector recording with an explicit execution preference.
     pub fn with_execution(preference: ExecutionPreference) -> Result<Self, Error> {
         let execution = match preference {
             ExecutionPreference::Automatic => return Ok(Self::new()),
@@ -138,6 +156,7 @@ impl NativeDirectVectorCompiler {
             execution,
         })
     }
+    /// Return the actual selected geometry production route.
     pub fn execution(&self) -> NativeDirectVectorExecution {
         self.execution
     }
@@ -149,6 +168,7 @@ impl NativeDirectVectorCompiler {
             self.retained = None;
         }
     }
+    /// Retire the existing direct vector geometry lookup entry.
     pub fn invalidate_geometry(&mut self) {
         self.retained = None;
     }

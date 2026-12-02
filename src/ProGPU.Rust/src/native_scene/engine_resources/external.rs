@@ -1,6 +1,7 @@
 //! Actual device-bound image views and exact ordered native sideband identity.
 use super::*;
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+/// An owned source lease retained alongside actual external texture handles.
 #[cfg(not(target_arch = "wasm32"))]
 pub trait NativeImageTextureOwner: std::fmt::Debug + Send + Sync {}
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +23,7 @@ struct TextureStorage {
 #[derive(Clone, Debug)]
 pub struct NativeImageTexture(Arc<TextureStorage>);
 impl NativeImageTexture {
+    /// Retain one admitted actual texture view and its optional source owner.
     pub fn from_view(
         device: &wgpu::Device,
         texture: &wgpu::Texture,
@@ -46,6 +48,7 @@ impl NativeImageTexture {
             _producer: producer,
         })))
     }
+    /// Retain the texture and producer of an admitted GPU image.
     pub fn from_image(image: &crate::image::GpuImage) -> Result<Self, Error> {
         Self::from_view(
             image.device(),
@@ -55,18 +58,23 @@ impl NativeImageTexture {
             Some(Arc::new(image.clone())),
         )
     }
+    /// Borrow the actual owning WebGPU device.
     pub fn device(&self) -> &wgpu::Device {
         &self.0.device
     }
+    /// Borrow the actual source texture backing this view.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.0.texture
     }
+    /// Borrow the exact view selected for sampling.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.0.view
     }
+    /// Return the selected physical texture view dimensions.
     pub fn size(&self) -> [u32; 2] {
         self.0.size
     }
+    /// Compare the actual view and device identities for reuse.
     pub fn same_view(&self, other: &Self) -> bool {
         self.0.view == other.0.view
     }
@@ -80,11 +88,15 @@ impl NativeImageTexture {
         crate::submission::retain_submitted(queue, owner);
     }
 }
+/// One original external image declaration and its actual view owner.
 #[derive(Clone, Debug)]
 pub struct NativeExternalImageBinding {
+    /// Exact resource identity, generation, role and physical dimensions.
     pub info: NativeExternalImageInfo,
+    /// Actual device-owned texture view and its source lease.
     pub image: NativeImageTexture,
 }
+/// Ordered original external image bindings admitted for one actual device.
 #[derive(Clone, Debug)]
 pub struct NativeExternalImages {
     device: wgpu::Device,
@@ -92,6 +104,7 @@ pub struct NativeExternalImages {
     info: Arc<[NativeExternalImageInfo]>,
 }
 impl NativeExternalImages {
+    /// Admit the complete ordered external binding table on this device.
     pub fn new(
         device: &wgpu::Device,
         bindings: Vec<NativeExternalImageBinding>,
@@ -112,15 +125,19 @@ impl NativeExternalImages {
             info: info.into(),
         })
     }
+    /// Borrow the device owning all admitted views.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow the original ordered source declarations and actual view owners.
     pub fn bindings(&self) -> &[NativeExternalImageBinding] {
         &self.bindings
     }
+    /// Borrow the device-independent declaration inventory for scene preflight.
     pub fn metadata(&self) -> &[NativeExternalImageInfo] {
         &self.info
     }
+    /// Look up the exact resource identity, generation and role.
     pub fn find(
         &self,
         id: u64,
@@ -141,6 +158,7 @@ impl NativeExternalImages {
                 .zip(other.bindings.iter())
                 .all(|(a, b)| a.image.same_view(&b.image))
     }
+    /// Retain these actual views and source leases through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

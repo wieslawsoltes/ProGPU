@@ -8,6 +8,7 @@ use crate::native_scene::{
     },
     execution::budget::{NativeResidencyBudget, NativeResidencyReservation},
 };
+/// Actual layer texture, sampling bindings and shared residency charge.
 #[derive(Clone, Debug)]
 pub struct NativeLayerTexture(Arc<TextureOwner>);
 #[derive(Debug)]
@@ -22,24 +23,31 @@ struct TextureOwner {
     _reservation: NativeResidencyReservation,
 }
 impl NativeLayerTexture {
+    /// Borrow the WebGPU device owning this texture generation.
     pub fn device(&self) -> &wgpu::Device {
         &self.0.device
     }
+    /// Borrow the actual layer color or effect texture.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.0.texture
     }
+    /// Borrow the selected view of the actual layer allocation.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.0.view
     }
+    /// Borrow the original linear sampling bind group.
     pub fn linear_binding(&self) -> &wgpu::BindGroup {
         &self.0.linear
     }
+    /// Borrow the original nearest sampling group, when retained by this texture.
     pub fn nearest_binding(&self) -> Option<&wgpu::BindGroup> {
         self.0.nearest.as_ref()
     }
+    /// Return the actual allocated dimensions in pixels.
     pub fn size(&self) -> [u32; 2] {
         self.0.size
     }
+    /// Return the immutable allocation generation of this layer texture.
     pub fn generation(&self) -> u32 {
         self.0.generation
     }
@@ -54,23 +62,28 @@ impl NativeLayerTexture {
             Some(Arc::new(self.clone())),
         )
     }
+    /// Retain this actual texture generation through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
     }
 }
+/// Three actual retained intermediate textures for native built-in effects.
 #[derive(Clone)]
 pub struct NativeLayerEffects {
     textures: [NativeLayerTexture; 3],
     generation: u32,
 }
 impl NativeLayerEffects {
+    /// Borrow all actual original intermediate textures in slot order.
     pub fn textures(&self) -> &[NativeLayerTexture; 3] {
         &self.textures
     }
+    /// Return the allocation generation shared by all three textures.
     pub fn generation(&self) -> u32 {
         self.generation
     }
+    /// Return the physical extent shared by all three textures.
     pub fn size(&self) -> [u32; 2] {
         self.textures[0].size()
     }
@@ -80,18 +93,23 @@ struct DepthOwner {
     target: super::super::three_d::NativeThreeDDepthTarget,
     _reservation: NativeResidencyReservation,
 }
+/// Actual native depth texture and its shared residency charge.
 #[derive(Clone, Debug)]
 pub struct NativeLayerDepthTarget(Arc<DepthOwner>);
 impl NativeLayerDepthTarget {
+    /// Return the physical dimensions of the depth texture.
     pub fn size(&self) -> [u32; 2] {
         self.0.target.size()
     }
+    /// Borrow the actual depth attachment view.
     pub fn view(&self) -> &wgpu::TextureView {
         self.0.target.view()
     }
+    /// Borrow the actual texture backing this depth attachment.
     pub fn texture(&self) -> &wgpu::Texture {
         self.0.target.texture()
     }
+    /// Retain the actual depth allocation through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
@@ -108,21 +126,27 @@ pub struct NativeLayerTarget {
     frame: Option<Arc<NativeFrameBindings>>,
 }
 impl NativeLayerTarget {
+    /// Return the original allocation request selecting these resources.
     pub fn request(&self) -> NativeLayerTargetRequest {
         self.request
     }
+    /// Borrow the actual color target, when prepared for this slot.
     pub fn color(&self) -> Option<&NativeLayerTexture> {
         self.color.as_ref()
     }
+    /// Borrow actual effect intermediates, when prepared for this slot.
     pub fn effects(&self) -> Option<&NativeLayerEffects> {
         self.effects.as_ref()
     }
+    /// Borrow the actual depth target, when prepared for this slot.
     pub fn depth(&self) -> Option<&NativeLayerDepthTarget> {
         self.depth.as_ref()
     }
+    /// Borrow immutable frame bindings for this actual allocation.
     pub fn frame(&self) -> Option<&Arc<NativeFrameBindings>> {
         self.frame.as_ref()
     }
+    /// Borrow the original input color view or selected effect scratch view.
     pub fn effect_source(&self, index: i32) -> Option<&wgpu::TextureView> {
         if index < 0 {
             self.color.as_ref().map(NativeLayerTexture::view)
@@ -134,6 +158,7 @@ impl NativeLayerTarget {
                 .map(NativeLayerTexture::view)
         }
     }
+    /// Build an output identity from the actual allocation generation and size.
     pub fn output_key(
         &self,
         scene_hash: u64,
@@ -200,6 +225,7 @@ pub struct NativeLayerTargetPool {
     caches: [NativeLayerOutputCache; LAYER_SLOT_COUNT as usize],
     composite_frame: Option<Arc<NativeFrameBindings>>,
 }
+/// Immutable prepared physical slot assignment and the actual GPU resource owners.
 #[derive(Clone)]
 pub struct PreparedNativeLayerTargets {
     owner: Arc<()>,
@@ -212,6 +238,7 @@ pub struct PreparedNativeLayerTargets {
     composite_frame: Option<Arc<NativeFrameBindings>>,
     metrics: NativeLayerResourceMetrics,
 }
+/// Pending output-cache updates belonging to one exact pool epoch.
 #[derive(Clone)]
 pub struct NativeLayerOutputUpdates {
     owner: Arc<()>,
@@ -220,6 +247,7 @@ pub struct NativeLayerOutputUpdates {
     updated: [bool; LAYER_SLOT_COUNT as usize],
 }
 impl NativeLayerTargetPool {
+    /// Start actual layer target ownership on the supplied device and residency budget.
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -258,18 +286,23 @@ impl NativeLayerTargetPool {
             composite_frame: self.composite_frame.clone(),
         }
     }
+    /// Borrow the actual device owning this target pool.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual color texture format used by the pool.
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
     }
+    /// Borrow the shared byte budget charged by actual target allocations.
     pub fn residency(&self) -> &Arc<NativeResidencyBudget> {
         &self.residency
     }
+    /// Borrow the latest retained cache identities in physical slot order.
     pub fn cache_identities(&self) -> &[u64; MAX_CACHED_LAYERS] {
         &self.identities
     }
+    /// Plan the original physical target assignments for this frame.
     pub fn plan(
         &self,
         frame: NativeSceneFrame,
@@ -279,6 +312,7 @@ impl NativeLayerTargetPool {
     ) -> Result<NativeLayerTargetPlan, Error> {
         NativeLayerTargetPlan::new(frame, layers, caches, self.identities, options)
     }
+    /// Retire pool eligibility and reset the retained slot lookup state.
     pub fn clear(&mut self) {
         self.root = None;
         self.slots.fill(None);
@@ -287,6 +321,7 @@ impl NativeLayerTargetPool {
         self.composite_frame = None;
         self.epoch = self.epoch.wrapping_add(1);
     }
+    /// Validate the target plan and frame bindings against actual device limits.
     pub fn preflight(
         &self,
         pipelines: &NativePipelineCache,
@@ -333,6 +368,7 @@ impl NativeLayerTargetPool {
         }
         Ok(())
     }
+    /// Prepare native allocations and immutable frame bindings for the original target requests.
     pub async fn prepare(
         &mut self,
         pipelines: &NativePipelineCache,
@@ -768,18 +804,23 @@ async fn prepare_frame(
     Ok(result)
 }
 impl PreparedNativeLayerTargets {
+    /// Borrow the exact original target assignment plan consumed by these resources.
     pub fn plan(&self) -> &Arc<NativeLayerTargetPlan> {
         &self.plan
     }
+    /// Return physical texture and binding work for this preparation.
     pub fn metrics(&self) -> NativeLayerResourceMetrics {
         self.metrics
     }
+    /// Borrow the actual owning device.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Return the actual target format for the prepared allocations.
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
     }
+    /// Borrow the actual prepared target selected by its original slot identity.
     pub fn target(&self, id: NativeLayerTargetId) -> Option<&Arc<NativeLayerTarget>> {
         if !self.plan.requests().iter().any(|r| r.target == id) {
             return None;
@@ -789,18 +830,22 @@ impl PreparedNativeLayerTargets {
             NativeLayerTargetId::Slot(i) => self.slots.get(i as usize)?.as_ref(),
         }
     }
+    /// Borrow the complete target-size frame used by layer composition.
     pub fn composite_frame(&self) -> Option<&Arc<NativeFrameBindings>> {
         self.composite_frame.as_ref()
     }
+    /// Retain all actual native target resources through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);
     }
 }
 impl NativeLayerOutputUpdates {
+    /// Check whether the candidate journal owns this exact retained output.
     pub fn hit(&self, slot: u32, key: NativeLayerOutputKey) -> bool {
         self.caches.get(slot as usize).is_some_and(|c| c.hit(key))
     }
+    /// Record the actual encoded output generation in the unpublished candidate journal.
     pub fn record_encoded_output(
         &mut self,
         prepared: &PreparedNativeLayerTargets,

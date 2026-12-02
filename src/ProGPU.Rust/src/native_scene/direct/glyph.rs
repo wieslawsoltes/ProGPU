@@ -11,26 +11,39 @@ use crate::text::{
 };
 mod raster;
 pub use raster::NativeDirectGlyphRaster;
+/// CPU glyph coverage prepared for the original direct draw inventory.
 pub type NativeDirectGlyphCpuCoverage =
     crate::native_scene::engine_resources::glyph::NativeGlyphCoverage<NativeDirectGlyphPacket>;
+/// GPU glyph coverage and draw bindings for the original direct raster page.
 #[cfg(feature = "gpu")]
 pub type PreparedNativeDirectGlyph =
     crate::native_scene::engine_resources::glyph::PreparedNativeGlyph<NativeDirectGlyphPacket>;
 
+/// Original direct glyph descriptor prefix supplied by the caller.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NativeDirectGlyphPrefix {
+    /// Original glyphs and outlines without the additive draw state.
     Initial,
+    /// Complete glyph descriptor with the optional original draw state.
     #[default]
     DrawState,
 }
+/// Owned direct glyph outlines, placement and actual frame metadata.
 #[derive(Clone, Debug)]
 pub struct NativeDirectGlyphInput {
+    /// Actual receiving frame dimensions, DPI and clear color.
     pub frame: NativeDirectFrame,
+    /// Original typed source outline records.
     pub outlines: Arc<[wire::GlyphOutline]>,
+    /// Original path segments addressed by those outlines.
     pub segments: Arc<[wire::PathSegment]>,
+    /// Original positioned glyph occurrences.
     pub glyphs: Arc<[wire::PositionedGlyph]>,
+    /// Original direct glyph execution flags.
     pub flags: u32,
+    /// Source revision of the selected glyph content.
     pub content_revision: u32,
+    /// Original descriptor prefix proving the available fields.
     pub prefix: NativeDirectGlyphPrefix,
 }
 impl NativeDirectGlyphInput {
@@ -51,10 +64,12 @@ impl NativeDirectGlyphInput {
         }
         Ok(())
     }
+    /// Report whether the supplied prefix includes the original draw state.
     pub fn has_draw_state(&self) -> bool {
         self.prefix == NativeDirectGlyphPrefix::DrawState
     }
 }
+/// Prepared direct glyph source, raster inventory and selected cache identity.
 #[derive(Clone, Debug)]
 pub struct NativeDirectGlyphPacket {
     request: Arc<NativeDirectGlyphInput>,
@@ -70,48 +85,63 @@ pub struct NativeDirectGlyphPacket {
     cached_atlas_generation: Option<u32>,
 }
 impl NativeDirectGlyphPacket {
+    /// Return the actual direct draw frame.
     pub fn frame(&self) -> NativeDirectFrame {
         self.request.frame
     }
+    /// Borrow the original current direct source request.
     pub fn request(&self) -> &Arc<NativeDirectGlyphInput> {
         &self.request
     }
+    /// Borrow the selected CPU glyph coverage preparation.
     pub fn raster(&self) -> &Arc<NativeDirectGlyphRaster> {
         &self.raster
     }
+    /// Borrow the exact source generation owning retained glyph geometry.
     pub fn geometry_source(&self) -> &Arc<NativeDirectGlyphInput> {
         self.raster.source()
     }
+    /// Borrow original prepared glyph instance records.
     pub fn instances(&self) -> &[GlyphInstance] {
         &self.instances
     }
+    /// Borrow the original alpha of each positioned source glyph.
     pub fn source_alphas(&self) -> &[f32] {
         &self.source_alphas
     }
+    /// Return the selected original draw opacity.
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
+    /// Return the original engine capability and execution flags.
     pub fn engine_flags(&self) -> u32 {
         self.engine_flags
     }
+    /// Report exact reuse of the compiled direct glyph payload.
     pub fn compiled_payload_hit(&self) -> bool {
         self.compiled_payload_hit
     }
+    /// Report exact reuse of the direct glyph raster payload.
     pub fn raster_payload_hit(&self) -> bool {
         self.raster_payload_hit
     }
+    /// Report whether the actual next submission must regenerate glyph coverage.
     pub fn rebuild_rasters(&self) -> bool {
         !self.compiled_payload_hit && !self.raster_payload_hit
     }
+    /// Report whether a reused payload needs a new application of draw opacity.
     pub fn opacity_changed(&self) -> bool {
         self.opacity_changed
     }
+    /// Return the exact admitted submitted atlas generation, when reusable.
     pub fn cached_atlas_generation(&self) -> Option<u32> {
         self.cached_atlas_generation
     }
+    /// Return the original payload hash before projected draw state.
     pub fn raw_payload_hash(&self) -> u64 {
         self.payload_hash
     }
+    /// Return the admitted glyph payload identity selected by the actual frame.
     pub fn payload_hash(&self) -> u64 {
         if self.request.flags & GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH == 0 {
             0
@@ -122,6 +152,7 @@ impl NativeDirectGlyphPacket {
         }
     }
 }
+/// Original direct glyph compiled and submitted raster cache.
 #[derive(Default)]
 pub struct NativeDirectGlyphCache {
     retained: Option<(Arc<NativeDirectGlyphPacket>, u32)>,
@@ -129,11 +160,13 @@ pub struct NativeDirectGlyphCache {
     raster_valid: bool,
 }
 impl NativeDirectGlyphCache {
+    /// Retire cache eligibility for the current direct glyph payload.
     pub fn invalidate(&mut self) {
         self.retained = None;
         self.compiled_valid = false;
         self.raster_valid = false;
     }
+    /// Prepare direct glyph geometry and select matching retained coverage.
     pub fn prepare(
         &mut self,
         input: Arc<NativeDirectGlyphInput>,
@@ -224,6 +257,7 @@ impl NativeDirectGlyphCache {
             cached_atlas_generation: previous.map(|(_, generation)| *generation),
         }))
     }
+    /// Publish the actual submitted direct glyph atlas generation.
     pub fn commit_submitted(
         &mut self,
         packet: Arc<NativeDirectGlyphPacket>,

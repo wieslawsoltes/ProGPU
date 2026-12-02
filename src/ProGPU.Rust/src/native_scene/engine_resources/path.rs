@@ -19,29 +19,47 @@ pub use gpu::{
 pub use raster::{
     NativePathCombineUniforms, NativePathRaster, NativePathRasterPage, NativePathUniforms,
 };
+/// Original source path placement preserved through coverage preparation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourcePathFrame {
+    /// Whether source path geometry is already in physical coordinates.
     pub physical: bool,
+    /// Original horizontal placement offset.
     pub offset_x: f32,
+    /// Original vertical placement offset.
     pub offset_y: f32,
+    /// Horizontal DPI scale selected for source placement.
     pub dpi_x: f32,
+    /// Vertical DPI scale selected for source placement.
     pub dpi_y: f32,
 }
+/// Native path source inventory and preparation byte counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativePathPageMetrics {
+    /// Number of original ordered path draw commands.
     pub draw_count: u64,
+    /// Number of original path fill records selected by these draws.
     pub path_count: u64,
+    /// Number of selected source path segment records.
     pub segment_count: u64,
+    /// Number of selected source Boolean path nodes.
     pub boolean_node_count: u64,
+    /// Original packed path quad vertex bytes.
     pub vertex_bytes: u64,
+    /// Original packed path quad index bytes.
     pub index_bytes: u64,
+    /// Original path coverage staging byte budget.
     pub coverage_bytes: u64,
 }
+/// Path coverage draw range tied to a source stream command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativePathDrawRange {
+    /// Zero-based index of the original path draw command.
     pub command_index: u32,
+    /// First index and count in the original path coverage geometry.
     pub draw: NativePathDraw,
 }
+/// Immutable CPU path geometry, source placement and material choices.
 #[derive(Clone, Debug)]
 pub struct NativePathPage {
     scene: Arc<NativeScene>,
@@ -56,33 +74,43 @@ pub struct NativePathPage {
     metrics: NativePathPageMetrics,
 }
 impl NativePathPage {
+    /// Borrow the native scene generation behind the original path source.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Borrow original path draw frames in source order.
     pub fn frames(&self) -> &[NativeCommandFrame] {
         &self.frames
     }
+    /// Borrow the actual admitted brush and gradient inventory.
     pub fn materials(&self) -> &NativeBrushPage {
         &self.materials
     }
+    /// Borrow original source path fill descriptors.
     pub fn paths(&self) -> &[wire::PathFill] {
         &self.paths
     }
+    /// Borrow original packed path segments.
     pub fn segments(&self) -> &[wire::PathSegment] {
         &self.segments
     }
+    /// Borrow original path Boolean program nodes.
     pub fn boolean_nodes(&self) -> &[wire::PathBooleanNode] {
         &self.nodes
     }
+    /// Borrow the placement frame selected by each source path.
     pub fn source_frames(&self) -> &[NativeSourcePathFrame] {
         &self.source_frames
     }
+    /// Borrow packed material brush indices selected by source paths.
     pub fn brush_indices(&self) -> &[u32] {
         &self.brush_indices
     }
+    /// Borrow original path draw ranges.
     pub fn draws(&self) -> &[NativePathDrawRange] {
         &self.draws
     }
+    /// Return original path source and preparation counters.
     pub fn metrics(&self) -> NativePathPageMetrics {
         self.metrics
     }

@@ -8,21 +8,36 @@ use crate::native_scene::{
     engine_resources::{NativeGlyphCpuImplementation, NativeGlyphPageEngine},
 };
 
+/// Actual direct glyph coverage, retained atlas and submission work.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeDirectGlyphRenderMetrics {
+    /// Original direct rendering and group composition metrics.
     pub rendering: NativeDirectRenderMetrics,
+    /// Number of positioned glyph instances selected by the draw.
     pub glyph_count: u32,
+    /// Number of original glyph coverage tiles rasterized.
     pub rasterized_glyph_count: u32,
+    /// Physical extent of the actual glyph atlas.
     pub atlas_size: u32,
+    /// Actual glyph atlas allocation generation.
     pub atlas_generation: u32,
+    /// Number of atlas growth events during this draw.
     pub atlas_growth_count: u32,
+    /// Bytes uploaded for original positioned glyph instances.
     pub instance_upload_bytes: u64,
+    /// Bytes uploaded for original glyph outline geometry.
     pub outline_upload_bytes: u64,
+    /// Original glyph coverage staging bytes used.
     pub coverage_staging_bytes: u64,
+    /// Bytes uploaded for original glyph raster uniforms.
     pub uniform_upload_bytes: u64,
+    /// Original selected glyph payload hash.
     pub payload_hash: u64,
+    /// Whether the exact original compiled glyph payload was reused.
     pub compiled_payload_hit: bool,
+    /// Whether retained original glyph coverage was reused.
     pub raster_payload_hit: bool,
+    /// Actual explicit CPU coverage backend, when selected.
     pub cpu_implementation: Option<NativeGlyphCpuImplementation>,
 }
 pub(super) struct DirectGlyphState {
@@ -58,6 +73,7 @@ impl DirectGlyphState {
     }
 }
 impl NativeDirectRenderer {
+    /// Render the original direct glyph input to the actual admitted target.
     pub async fn render_glyphs(
         &mut self,
         input: Arc<NativeDirectGlyphInput>,

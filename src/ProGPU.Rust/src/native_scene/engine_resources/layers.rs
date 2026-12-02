@@ -30,12 +30,16 @@ pub use gpu::{
     NativeLayerDepthTarget, NativeLayerEffects, NativeLayerOutputUpdates, NativeLayerTarget,
     NativeLayerTargetPool, NativeLayerTexture, PreparedNativeLayerTargets,
 };
+/// Original presentation root or isolated texture slot identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeLayerTargetId {
+    /// The actual frame root attachment.
     Root,
+    /// One assigned depth-indexed or retained cache target slot.
     Slot(u32),
 }
 impl NativeLayerTargetId {
+    /// Admit an original native target index or the root sentinel.
     pub fn from_wire(value: u32) -> Result<Self, Error> {
         if value == SCENE_NO_INDEX {
             Ok(Self::Root)
@@ -45,6 +49,7 @@ impl NativeLayerTargetId {
             Err(Error::InvalidInput)
         }
     }
+    /// Encode this target in the original native target index domain.
     pub fn wire(self) -> u32 {
         match self {
             Self::Root => SCENE_NO_INDEX,
@@ -52,18 +57,28 @@ impl NativeLayerTargetId {
         }
     }
 }
+/// Select additional actual root color or depth storage for this frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeLayerPoolOptions {
+    /// Whether destination sampling requires private root color storage.
     pub root_color: bool,
+    /// Whether native 3D draws require the original per-target depth attachments.
     pub depth: bool,
 }
+/// Requested physical allocation and original slot ownership for one target.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeLayerTargetRequest {
+    /// Original root or materialized slot identity.
     pub target: NativeLayerTargetId,
+    /// Width and height of the actual requested allocation in pixels.
     pub size: [u32; 2],
+    /// Whether this request needs an owned color texture.
     pub color: bool,
+    /// Whether this request needs the original three effect textures.
     pub effects: bool,
+    /// Whether this request needs depth storage.
     pub depth: bool,
+    /// Original stable cache owner identity, or zero for transient storage.
     pub cache_identity: u64,
 }
 /// Exact stable cache-slot assignment. Previous owners remain reserved when
@@ -78,6 +93,7 @@ pub struct NativeLayerTargetPlan {
     depth_bytes: u64,
 }
 impl NativeLayerTargetPlan {
+    /// Assign stable physical target slots from the complete native layer budget.
     pub fn new(
         frame: NativeSceneFrame,
         layers: &NativeLayerBudget,
@@ -198,21 +214,27 @@ impl NativeLayerTargetPlan {
             depth_bytes,
         })
     }
+    /// Return the actual frame selected by this allocation plan.
     pub fn frame(&self) -> NativeSceneFrame {
         self.frame
     }
+    /// Borrow the complete original physical target allocation requests.
     pub fn requests(&self) -> &[NativeLayerTargetRequest] {
         &self.requests
     }
+    /// Borrow the original cache budgets with actual slot assignments.
     pub fn cache_budget(&self) -> &NativeCacheBudget {
         &self.cache_budget
     }
+    /// Borrow the stable retained cache ownership inventory by slot.
     pub fn cache_identities(&self) -> &[u64; MAX_CACHED_LAYERS] {
         &self.identities
     }
+    /// Return the original pooled color and effect storage estimate in bytes.
     pub fn source_texture_bytes(&self) -> u64 {
         self.source_texture_bytes
     }
+    /// Return physical depth texture storage in bytes.
     pub fn depth_budget_bytes(&self) -> u64 {
         self.depth_bytes
     }
@@ -224,15 +246,25 @@ fn texture_bytes(size: [u32; 2], count: u64) -> Result<u64, Error> {
         .and_then(|v| v.checked_mul(count))
         .ok_or(Error::Capacity)
 }
+/// Actual native layer texture and frame binding preparation work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeLayerResourceMetrics {
+    /// Number of new actual color textures.
     pub color_allocations: u64,
+    /// Number of new actual depth textures.
     pub depth_allocations: u64,
+    /// Number of new actual effect textures.
     pub effect_allocations: u64,
+    /// Color texture allocation bytes.
     pub color_bytes: u64,
+    /// Depth texture allocation bytes.
     pub depth_bytes: u64,
+    /// Effect texture allocation bytes.
     pub effect_bytes: u64,
+    /// Actual layer frame uniform uploads in bytes.
     pub uniform_upload_bytes: u64,
+    /// Number of actual layer frame uniform allocations.
     pub uniform_allocations: u64,
+    /// Number of actual layer frame or texture bindings created.
     pub bind_groups: u64,
 }

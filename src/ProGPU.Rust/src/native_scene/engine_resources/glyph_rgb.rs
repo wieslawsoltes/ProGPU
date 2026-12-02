@@ -21,54 +21,91 @@ pub use gpu::{
 /// Original CPU replay tile, retaining exact source geometry and physical samples.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeRgbGlyphTile {
+    /// Exact source outline record selected by this RGB tile.
     pub outline: GpuGlyphRecord,
+    /// Original horizontal sampling start in outline coordinates.
     pub x_start: f32,
+    /// Original vertical sampling start in outline coordinates.
     pub y_start: f32,
+    /// Original physical outline scaling factor.
     pub scale: f32,
+    /// Original horizontal subpixel sampling offset.
     pub subpixel_x: f32,
+    /// Physical tile width in pixels.
     pub width: u32,
+    /// Physical tile height in pixels.
     pub height: u32,
+    /// Actual horizontal target origin in pixels.
     pub target_x: i32,
+    /// Actual vertical target origin in pixels.
     pub target_y: i32,
+    /// Original straight foreground color with source opacity.
     pub foreground: wire::Color,
 }
+/// Prepared GPU instance under the admitted original RGB coverage model.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct NativeRgbInstance {
+    /// Actual target origin of the glyph tile in pixels.
     pub target_origin: [f32; 2],
+    /// Physical extent of the glyph tile.
     pub extent: [f32; 2],
+    /// Integer atlas origin of the prepared coverage tile.
     pub atlas_origin: [u32; 2],
+    /// Reserved alignment words in the original GPU layout.
     pub reserved: [u32; 2],
+    /// Original straight foreground components after source opacity.
     pub foreground: [f32; 4],
 }
+/// Ordered RGB composition cell with its exact overlapping glyph inventory.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct NativeRgbCell {
+    /// Physical origin of the target-local composition cell.
     pub origin: [u32; 2],
+    /// Physical dimensions of the target-local composition cell.
     pub extent: [u32; 2],
+    /// First ordered glyph reference for this cell.
     pub first: u32,
+    /// Number of ordered glyph references in this cell.
     pub count: u32,
+    /// Reserved alignment words in the original GPU layout.
     pub reserved: [u32; 2],
 }
+/// Exact target and copied-backdrop frame for original RGB composition.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct NativeRgbCompositeFrame {
+    /// Physical extent of the selected RGB target.
     pub extent: [f32; 2],
+    /// Render origin of the selected target frame.
     pub render_origin: [f32; 2],
+    /// Origin of the copied destination backdrop in physical pixels.
     pub backdrop_origin: [u32; 2],
+    /// Original RGB coverage transfer selector and reserved word packed for the shader.
     pub coverage_transfer: [u32; 2],
 }
+/// Original RGB coverage preparation and actual composition work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeRgbGlyphMetrics {
+    /// Bytes uploaded for render geometry and ordered RGB instances.
     pub vertex_upload_bytes: u64,
+    /// Bytes uploaded for original RGB raster and composition uniforms.
     pub uniform_upload_bytes: u64,
+    /// Texture storage bytes charged to RGB coverage and its backdrop.
     pub texture_bytes: u64,
+    /// Bytes of staged original RGB glyph coverage.
     pub coverage_staging_bytes: u64,
+    /// Number of original RGB composition draws.
     pub draw_calls: u32,
+    /// Number of RGB coverage compute passes.
     pub compute_passes: u32,
+    /// Number of RGB coverage raster passes.
     pub raster_passes: u32,
+    /// Bytes copied from the exact selected destination before RGB composition.
     pub destination_copy_bytes: u64,
 }
+/// Exact typed RGB draw and its admitted target, coverage and source glyph inventory.
 #[derive(Clone, Debug)]
 pub struct NativeRgbGlyphPage {
     frame: NativeCommandFrame,
@@ -238,61 +275,80 @@ impl NativeRgbGlyphPage {
             source_vertex_bytes,
         )
     }
+    /// Borrow the original ordered source command frame.
     pub fn frame(&self) -> &NativeCommandFrame {
         &self.frame
     }
+    /// Return the explicitly selected original RGB draw policy.
     pub fn policy(&self) -> wire::RgbGlyphDraw {
         self.policy
     }
+    /// Return the exact target-local scissor for RGB composition.
     pub fn scissor(&self) -> NativeScissor {
         self.scissor
     }
+    /// Return actual materialized target dimensions in pixels.
     pub fn actual_target_size(&self) -> [u32; 2] {
         self.actual_target_size
     }
+    /// Report whether this admitted packet touches the selected target.
     pub fn drawable(&self) -> bool {
         self.scissor.drawable && self.scissor.width != 0 && self.scissor.height != 0
     }
+    /// Return the original per-draw mask resource index, when supplied.
     pub fn mask_resource_index(&self) -> Option<u32> {
         (self.frame.source_state.flags & SCENE_STATE_MASK != 0)
             .then_some(self.frame.source_state.mask_resource_index)
     }
+    /// Borrow original source glyph coverage tiles.
     pub fn tiles(&self) -> &[NativeRgbGlyphTile] {
         &self.tiles
     }
+    /// Borrow exact source outline segment records.
     pub fn segments(&self) -> &[wire::PathSegment] {
         &self.segments
     }
+    /// Borrow the packed GPU glyph outline descriptors.
     pub fn records(&self) -> &[GpuGlyphRecord] {
         &self.records
     }
+    /// Borrow the original GPU coverage sampling uniforms.
     pub fn uniforms(&self) -> &[GlyphUniforms] {
         &self.uniforms
     }
+    /// Borrow prepared RGB glyph instances in source order.
     pub fn instances(&self) -> &[NativeRgbInstance] {
         &self.instances
     }
+    /// Borrow ordered composition cells.
     pub fn cells(&self) -> &[NativeRgbCell] {
         &self.cells
     }
+    /// Borrow original glyph occurrence indices addressed by the cells.
     pub fn references(&self) -> &[u32] {
         &self.references
     }
+    /// Return the exact GPU parameter record for destination-dependent composition.
     pub fn composite_frame(&self) -> NativeRgbCompositeFrame {
         self.composite
     }
+    /// Count prepared original RGB composition cells.
     pub fn cell_count(&self) -> u32 {
         self.cell_count
     }
+    /// Return actual RGB coverage atlas dimensions in pixels.
     pub fn atlas_size(&self) -> [u32; 2] {
         self.atlas_size
     }
+    /// Return the cropped destination backdrop dimensions in pixels.
     pub fn backdrop_size(&self) -> [u32; 2] {
         self.backdrop_size
     }
+    /// Return bytes required by the original RGB coverage staging.
     pub fn coverage_bytes(&self) -> u64 {
         self.coverage_bytes
     }
+    /// Return bytes in the original RGB source vertex and instance buffers.
     pub fn source_vertex_bytes(&self) -> u64 {
         self.source_vertex_bytes
     }
@@ -301,9 +357,11 @@ impl NativeRgbGlyphPage {
     pub fn source_texture_bytes(&self) -> u64 {
         u64::from(self.atlas_size[0]) * u64::from(self.atlas_size[1]) * 4
     }
+    /// Return original engine capabilities used during RGB page admission.
     pub fn engine_flags(&self) -> u32 {
         self.engine_flags
     }
+    /// Return RGB coverage preparation and composition counters.
     pub fn metrics(&self) -> NativeRgbGlyphMetrics {
         if !self.drawable() {
             return Default::default();

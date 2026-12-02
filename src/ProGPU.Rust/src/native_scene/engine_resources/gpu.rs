@@ -20,12 +20,14 @@ pub(crate) use layout::image_sampler as native_image_sampler;
 /// from the returned child metrics. `prepare` returns that actual rendered
 /// texture with its complete retained source lease.
 pub trait NativePictureImageResolver {
+    /// Admit the actual picture source and target's bounded resource requirements.
     fn preflight(
         &self,
         source: &NativePictureImageSource,
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
     ) -> Result<NativeImageResourceMetrics, Error>;
+    /// Prepare the admitted source picture on the supplied WebGPU device and queue.
     fn prepare<'a>(
         &'a mut self,
         source: NativePictureImageSource,
@@ -37,22 +39,35 @@ pub trait NativePictureImageResolver {
 /// Actual child work including only newly allocated capture output storage.
 /// Warm retained captures return zero allocation/upload work.
 pub struct NativePictureImageCapture {
+    /// Actual captured view retaining its nested source owner.
     pub texture: NativeImageTexture,
+    /// Work performed by the nested picture capture.
     pub metrics: NativeImageResourceMetrics,
 }
 /// Original source shader bindings and their retained source generation.
 #[derive(Clone)]
 pub struct PreparedNativeImageDraw {
+    /// Original compiled image draw and source binding request.
     pub descriptor: NativeImageDrawPage,
+    /// Actual image texture selected by the source resource.
     pub source: NativeImageTexture,
+    /// Render source after any original normalization or effect preparation.
     pub render_source: NativeImageTexture,
+    /// Actual retained chroma plane, if selected.
     pub chroma: Option<NativeImageTexture>,
+    /// Actual retained sampled mask plane, if selected.
     pub mask: Option<NativeImageTexture>,
+    /// Sampler selected by the original image filter and address policy.
     pub sampler: wgpu::Sampler,
+    /// GPU binding for the selected original image source.
     pub texture_binding: Option<wgpu::BindGroup>,
+    /// Optional immutable original color-matrix binding.
     pub color_matrix_binding: Option<wgpu::BindGroup>,
+    /// Optional immutable image-effect parameter binding.
     pub effect_uniform_binding: Option<wgpu::BindGroup>,
+    /// Optional actual image-effect texture binding.
     pub effect_texture_binding: Option<wgpu::BindGroup>,
+    /// Optional original sampled coverage binding for the image effect.
     pub effect_mask_binding: Option<wgpu::BindGroup>,
     /// Original effect after only the live-blur/YUV fields are cleared.
     pub render_effect: Option<wire::ImageEffect>,
@@ -60,18 +75,23 @@ pub struct PreparedNativeImageDraw {
     blur: Option<PreparedBlur>,
 }
 impl PreparedNativeImageDraw {
+    /// Report whether replay must encode the image's live blur passes.
     pub fn has_live_blur(&self) -> bool {
         self.blur.is_some()
     }
+    /// Borrow GPU buffers holding this draw's original sampling parameters.
     pub fn uniform_buffers(&self) -> &[wgpu::Buffer] {
         &self.uniforms
     }
 }
+/// Retained GPU image geometry, actual textures and sampling bindings.
 pub struct PreparedNativeImagePage {
     owner: Arc<()>,
     device: wgpu::Device,
     page: Arc<NativeImagePage>,
+    /// Packed GPU vertex buffer for original image draws.
     pub vertices: wgpu::Buffer,
+    /// Shared quad index buffer, when the page contains indexed draws.
     pub quad_indices: Option<wgpu::Buffer>,
     draws: Vec<PreparedNativeImageDraw>,
     layouts: NativeImageLayouts,
@@ -111,12 +131,15 @@ impl PreparedNativeImagePage {
             external,
         })
     }
+    /// Borrow the exact original CPU image page used for preparation.
     pub fn page(&self) -> &Arc<NativeImagePage> {
         &self.page
     }
+    /// Borrow actual prepared image draws in source order.
     pub fn draws(&self) -> &[PreparedNativeImageDraw] {
         &self.draws
     }
+    /// Borrow the layouts used by the native image draw groups.
     pub fn layouts(&self) -> &NativeImageLayouts {
         &self.layouts
     }
@@ -136,6 +159,7 @@ impl PreparedNativeImagePage {
             ..Default::default()
         }
     }
+    /// Borrow the actual device owning images and bindings.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
@@ -177,6 +201,7 @@ impl NativeImagePageEngine {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self::new_with_target_format(device, queue, wgpu::TextureFormat::Rgba8Unorm)
     }
+    /// Start native image preparation for the specified device, queue and target format.
     pub fn new_with_target_format(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -364,6 +389,7 @@ impl NativeImagePageEngine {
         }
         Ok(metrics)
     }
+    /// Prepare all admitted image sources, geometry and sampling bindings.
     pub async fn prepare(
         &mut self,
         page: Arc<NativeImagePage>,

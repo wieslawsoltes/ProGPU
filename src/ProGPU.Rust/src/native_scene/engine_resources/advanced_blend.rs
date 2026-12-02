@@ -13,13 +13,21 @@ pub use gpu::{
 };
 #[cfg(feature = "gpu")]
 pub use root_copy::PreparedNativeRootCopy;
+/// Original destination-aware layer operation selected during replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeAdvancedBlendMode {
+    /// Ordinary advanced group blending into captured destination pixels.
     Normal,
-    ReplaceAxisBackground { linear_byte: bool },
+    /// Replace actual background under explicit fractional axis-clip coverage.
+    ReplaceAxisBackground {
+        /// Apply the original linear byte opacity arithmetic when selected.
+        linear_byte: bool,
+    },
+    /// Composite nested source axis-clip coverage into the receiving target.
     AxisClipComposite,
 }
 impl NativeAdvancedBlendMode {
+    /// Test whether this operator requires an independent coverage attachment.
     pub fn coverage(self) -> bool {
         self != Self::Normal
     }
@@ -36,25 +44,42 @@ impl NativeAdvancedBlendMode {
 /// The ordered producer stops this chain at the first ordinary group.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeAxisClipBounds {
+    /// Left, top, right and bottom physical edges of the original parent clip.
     pub parent: [f32; 4],
+    /// Left, top, right and bottom physical edges of the original child clip.
     pub child: [f32; 4],
 }
+/// Original 96-byte advanced blend uniform record.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct NativeAdvancedBlendUniforms {
+    /// Actual source texture origin in destination-local pixels.
     pub source_origin: [f32; 2],
+    /// Physical source extent sampled by the resolve.
     pub source_extent: [f32; 2],
+    /// Original native group blend selection.
     pub blend_mode: u32,
+    /// Original destination-aware shader operation selector.
     pub operation_kind: u32,
+    /// Original raster-operation truth table value.
     pub raster_operation_code: u32,
+    /// Original raster-operation pattern family.
     pub pattern_kind: u32,
+    /// Original foreground pattern color.
     pub pattern_color: [f32; 4],
+    /// Original background pattern color.
     pub pattern_background_color: [f32; 4],
+    /// Original pattern origin in the selected target frame.
     pub pattern_origin: [f32; 2],
+    /// Low word of the original pattern mask bits.
     pub pattern_mask_low: u32,
+    /// High word of the original pattern mask bits.
     pub pattern_mask_high: u32,
+    /// Original pattern interpretation flags.
     pub pattern_flags: u32,
+    /// Reserved alignment word in the original shader layout.
     pub padding: u32,
+    /// Actual pattern texture extent in texels.
     pub pattern_texture_extent: [f32; 2],
 }
 const _: () = {
@@ -62,6 +87,7 @@ const _: () = {
     assert!(std::mem::offset_of!(NativeAdvancedBlendUniforms, operation_kind) == 20);
     assert!(std::mem::offset_of!(NativeAdvancedBlendUniforms, pattern_texture_extent) == 88);
 };
+/// Exact source, destination and shader sampling state for one advanced blend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeAdvancedBlendSampling {
     source: NativeScissor,
@@ -70,6 +96,7 @@ pub struct NativeAdvancedBlendSampling {
     uniforms: NativeAdvancedBlendUniforms,
 }
 impl NativeAdvancedBlendSampling {
+    /// Admit the original operator, source placement and receiving target frame.
     pub fn new(
         source: NativeScissor,
         target: NativeScissor,
@@ -120,15 +147,19 @@ impl NativeAdvancedBlendSampling {
             uniforms,
         })
     }
+    /// Return the actual source physical extent.
     pub fn source(&self) -> NativeScissor {
         self.source
     }
+    /// Return the actual receiving physical extent.
     pub fn target(&self) -> NativeScissor {
         self.target
     }
+    /// Return the selected original destination-aware operation.
     pub fn mode(&self) -> NativeAdvancedBlendMode {
         self.mode
     }
+    /// Borrow the exact original blend shader uniform record.
     pub fn uniforms(&self) -> &NativeAdvancedBlendUniforms {
         &self.uniforms
     }

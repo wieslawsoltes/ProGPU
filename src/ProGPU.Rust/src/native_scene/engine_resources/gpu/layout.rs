@@ -1,9 +1,14 @@
 use super::*;
+/// Original render layouts shared by native image consumers.
 #[derive(Clone, Debug)]
 pub struct NativeImageLayouts {
+    /// Ordinary source texture and sampler layout.
     pub texture: wgpu::BindGroupLayout,
+    /// Original sampled coverage-mask layout.
     pub mask: wgpu::BindGroupLayout,
+    /// Original image effect sampling uniform layout.
     pub effect_uniform: wgpu::BindGroupLayout,
+    /// Original image effect source texture layout.
     pub effect_texture: wgpu::BindGroupLayout,
 }
 fn sampler(binding: u32, filtering: bool) -> wgpu::BindGroupLayoutEntry {

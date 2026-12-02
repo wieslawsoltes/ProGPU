@@ -4,11 +4,15 @@ use super::*;
 /// Family-specific retention flags and revisions belong to their own inputs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeDirectFrame {
+    /// Width and height of the actual receiving attachment, in pixels.
     pub size: [u32; 2],
+    /// Positive scalar physical pixels per logical unit.
     pub dpi_scale: f32,
+    /// Original straight clear color for the receiving frame.
     pub clear_color: wire::Color,
 }
 impl NativeDirectFrame {
+    /// Admit direct frame dimensions, DPI and clear color.
     pub fn validate(&self) -> Result<(), Error> {
         if self.size.contains(&0)
             || !self.dpi_scale.is_finite()

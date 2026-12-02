@@ -8,20 +8,32 @@ use crate::text::{
 };
 use std::collections::HashMap;
 
+/// Original grayscale glyph coverage tile and its staging placement.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeGlyphRaster {
+    /// Selected horizontal destination coordinate in the grayscale atlas.
     pub atlas_x: u32,
+    /// Selected vertical destination coordinate in the grayscale atlas.
     pub atlas_y: u32,
+    /// Width of the admitted glyph tile in pixels.
     pub width: u32,
+    /// Height of the admitted glyph tile in pixels.
     pub height: u32,
+    /// Byte offset of the tile's staged coverage output.
     pub output_offset: u32,
+    /// Byte stride between packed coverage rows.
     pub output_bytes_per_row: u32,
+    /// Original horizontal sampling start in outline coordinates.
     pub x_start: f32,
+    /// Original vertical sampling start in outline coordinates.
     pub y_start: f32,
 }
+/// Original color bitmap placement in the retained color glyph atlas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeColorGlyphRaster {
+    /// Horizontal destination coordinate of the color glyph bitmap.
     pub atlas_x: u32,
+    /// Vertical destination coordinate of the color glyph bitmap.
     pub atlas_y: u32,
 }
 
@@ -420,36 +432,47 @@ impl NativeGlyphRasterPage {
             has_vector,
         })
     }
+    /// Borrow the immutable original glyph page backing these raster requests.
     pub fn source(&self) -> &Arc<NativeGlyphPage> {
         &self.source
     }
+    /// Borrow the packed source outline geometry selected for coverage.
     pub fn segments(&self) -> &[wire::PathSegment] {
         self.segments.as_deref().unwrap_or(&self.source.segments)
     }
+    /// Borrow the original prepared GPU outline records.
     pub fn records(&self) -> &[GpuGlyphRecord] {
         &self.records
     }
+    /// Borrow coverage uniforms for the actual selected glyph work.
     pub fn uniforms(&self) -> &[GlyphUniforms] {
         &self.uniforms
     }
+    /// Borrow original grayscale coverage tile descriptors.
     pub fn rasters(&self) -> &[NativeGlyphRaster] {
         &self.rasters
     }
+    /// Borrow the original raster indices selected for this frame's new work.
     pub fn work_indices(&self) -> &[u32] {
         &self.work_indices
     }
+    /// Borrow original color bitmap atlas placements.
     pub fn color_rasters(&self) -> &[NativeColorGlyphRaster] {
         &self.color_rasters
     }
+    /// Borrow exact glyph instances used by the render page.
     pub fn instances(&self) -> &[GlyphInstance] {
         &self.instances
     }
+    /// Borrow retained source alpha for the selected glyph occurrences.
     pub fn source_alphas(&self) -> &[f32] {
         &self.source_alphas
     }
+    /// Return the actual grayscale coverage atlas extent.
     pub fn atlas_size(&self) -> u32 {
         self.atlas_size
     }
+    /// Return original retained coverage reuse and atlas growth counters.
     pub fn atlas_metrics(&self) -> NativeGlyphAtlasMetrics {
         self.atlas_update
             .as_ref()
@@ -458,15 +481,19 @@ impl NativeGlyphRasterPage {
     pub(crate) fn atlas_update(&self) -> Option<&NativeGlyphAtlasUpdate> {
         self.atlas_update.as_deref()
     }
+    /// Return the actual color glyph atlas extent.
     pub fn color_atlas_size(&self) -> u32 {
         self.color_atlas_size
     }
+    /// Return the prepared coverage staging byte requirement.
     pub fn coverage_staging_bytes(&self) -> u64 {
         self.coverage_staging_bytes
     }
+    /// Test whether the page needs original binary coverage.
     pub fn has_binary_glyphs(&self) -> bool {
         self.has_binary
     }
+    /// Test whether the page needs original vector glyph coverage.
     pub fn has_vector_glyphs(&self) -> bool {
         self.has_vector
     }

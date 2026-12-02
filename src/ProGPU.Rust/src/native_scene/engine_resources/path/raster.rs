@@ -4,49 +4,85 @@ use crate::{geometry::Affine, vector::GpuPathRecord};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 pub(crate) mod program;
+/// Original per-path coverage dispatch uniform record.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct NativePathUniforms {
+    /// Source sample origin for this tile.
     pub origin: [f32; 2],
+    /// Source sample scale on each axis.
     pub scale: [f32; 2],
+    /// Index of the original path selected for coverage.
     pub path_index: u32,
+    /// Destination coverage offset in 32-bit words.
     pub output_offset_words: u32,
+    /// Number of 32-bit words per destination coverage row.
     pub output_row_words: u32,
+    /// Actual physical tile width in pixels.
     pub width: u32,
+    /// Actual physical tile height in pixels.
     pub height: u32,
+    /// Original sample grid dimension.
     pub sample_grid: u32,
+    /// Second original path index for inline Boolean operations.
     pub path_index_b: u32,
+    /// Original inline signed or Boolean operation selector.
     pub path_op_kind: u32,
 }
+/// Original staged Boolean or signed-winding coverage combine record.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct NativePathCombineUniforms {
+    /// First input coverage offset in 32-bit words.
     pub source_offset_words: u32,
+    /// Stride between source coverage planes in 32-bit words.
     pub source_stride_words: u32,
+    /// Number of staged source coverages read by the combine.
     pub source_count: u32,
+    /// First selected node of the original Boolean program.
     pub program_index: u32,
+    /// Number of selected program nodes.
     pub program_count: u32,
+    /// Destination coverage offset in 32-bit words.
     pub destination_offset_words: u32,
+    /// Number of 32-bit words per destination row.
     pub destination_row_words: u32,
+    /// Physical coverage width in pixels.
     pub width: u32,
+    /// Physical coverage height in pixels.
     pub height: u32,
+    /// Original sample grid dimension.
     pub sample_grid: u32,
 }
+/// Selected atlas coordinates, original placement and coverage staging for one tile.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativePathRaster {
+    /// Horizontal placement in the actual path atlas.
     pub atlas_x: u32,
+    /// Vertical placement in the actual path atlas.
     pub atlas_y: u32,
+    /// Width of the admitted path tile in pixels.
     pub width: u32,
+    /// Height of the admitted path tile in pixels.
     pub height: u32,
+    /// Byte offset of this tile's staged coverage.
     pub output_offset: u32,
+    /// Byte stride between staged coverage rows.
     pub output_bytes_per_row: u32,
+    /// Resolved horizontal sample scale.
     pub scale_x: f32,
+    /// Resolved vertical sample scale.
     pub scale_y: f32,
+    /// Original minimum X of the raster domain.
     pub raster_min_x: f32,
+    /// Original minimum Y of the raster domain.
     pub raster_min_y: f32,
+    /// Original horizontal subpixel phase.
     pub subpixel_x: f32,
+    /// Original vertical subpixel phase.
     pub subpixel_y: f32,
 }
+/// Prepared original path coverage jobs, atlas placement and compositing quads.
 #[derive(Clone, Debug)]
 pub struct NativePathRasterPage {
     source: Arc<NativePathPage>,
@@ -72,6 +108,7 @@ struct Key {
     bits: [u32; 9],
 }
 impl NativePathRasterPage {
+    /// Compile admitted path geometry to native coverage dispatch and atlas records.
     pub fn compile(
         source: Arc<NativePathPage>,
         retained_atlas_size: u32,
@@ -408,51 +445,67 @@ impl NativePathRasterPage {
             only_lines_or_cubics,
         })
     }
+    /// Borrow the immutable original path page.
     pub fn source(&self) -> &Arc<NativePathPage> {
         &self.source
     }
+    /// Borrow the original path raster placement inventory.
     pub fn rasters(&self) -> &[NativePathRaster] {
         &self.rasters
     }
+    /// Borrow the prepared GPU path geometry descriptors.
     pub fn records(&self) -> &[GpuPathRecord] {
         &self.records
     }
+    /// Borrow original per-path dispatch uniforms.
     pub fn uniforms(&self) -> &[NativePathUniforms] {
         &self.uniforms
     }
+    /// Borrow independently staged Boolean leaf dispatch uniforms.
     pub fn split_leaf_uniforms(&self) -> &[Arc<[NativePathUniforms]>] {
         &self.split_leaves
     }
+    /// Borrow independently staged signed winding leaf dispatch uniforms.
     pub fn signed_leaf_uniforms(&self) -> &[Arc<[NativePathUniforms]>] {
         &self.signed_leaves
     }
+    /// Borrow original staged Boolean program combine records.
     pub fn combine_uniforms(&self) -> &[NativePathCombineUniforms] {
         &self.combines
     }
+    /// Borrow original staged signed winding combine records.
     pub fn signed_combine_uniforms(&self) -> &[NativePathCombineUniforms] {
         &self.signed_combines
     }
+    /// Borrow original path coverage quad vertices.
     pub fn vertices(&self) -> &[VectorVertex] {
         &self.vertices
     }
+    /// Borrow original path coverage quad indices.
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
+    /// Return the physical path atlas extent.
     pub fn atlas_size(&self) -> u32 {
         self.atlas_size
     }
+    /// Return original path coverage staging byte requirements.
     pub fn coverage_staging_bytes(&self) -> u64 {
         self.coverage_staging_bytes
     }
+    /// Test whether coverage includes the original inline operation route.
     pub fn has_inline_operations(&self) -> bool {
         self.inline_operations
     }
+    /// Test whether original signed winding combines run inline.
     pub fn has_inline_signed_winding(&self) -> bool {
         self.inline_signed
     }
+    /// Test whether the complete original path inventory consists only of lines.
     pub fn has_only_lines(&self) -> bool {
         self.only_lines
     }
+    /// Test whether the original path inventory contains only lines or cubic curves.
     pub fn has_only_lines_or_cubics(&self) -> bool {
         self.only_lines_or_cubics
     }

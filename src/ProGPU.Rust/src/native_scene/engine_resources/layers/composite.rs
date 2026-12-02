@@ -1,13 +1,19 @@
 //! Immutable original layer-quad GPU page and native content reuse key.
 use super::*;
 use crate::native_scene::engine_gpu::{GpuMemoryOwner, NativeGpuMemoryInventory};
+/// Actual upload and buffer allocation work for the native layer quad page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeLayerCompositeMetrics {
+    /// Number of layer quad vertex bytes uploaded.
     pub vertex_upload_bytes: u64,
+    /// Number of shared quad index bytes uploaded.
     pub index_upload_bytes: u64,
+    /// Capacity in bytes of the actual owned layer geometry buffers.
     pub allocated_bytes: u64,
+    /// Number of actual layer geometry buffer allocations.
     pub buffer_allocations: u64,
 }
+/// Immutable layer quad geometry and its actual GPU buffers.
 #[derive(Clone)]
 pub struct PreparedNativeLayerComposite {
     device: wgpu::Device,
@@ -18,6 +24,7 @@ pub struct PreparedNativeLayerComposite {
     capacity: u64,
     metrics: NativeLayerCompositeMetrics,
 }
+/// Device-owned native layer composite geometry and reuse state.
 pub struct NativeLayerCompositeEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -26,6 +33,7 @@ pub struct NativeLayerCompositeEngine {
     capacity: u64,
 }
 impl NativeLayerCompositeEngine {
+    /// Start layer quad preparation for the actual device and queue.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         Self {
             device: device.clone(),
@@ -35,9 +43,11 @@ impl NativeLayerCompositeEngine {
             capacity: 0,
         }
     }
+    /// Retire the current quad page lookup owner.
     pub fn clear_cache(&mut self) {
         self.cache = None;
     }
+    /// Bound the complete packed geometry inventory against the device limits.
     pub fn preflight(&self, vertices: &[VectorVertex]) -> Result<u64, Error> {
         if vertices.is_empty() || vertices.len() % 4 != 0 || vertices.len() > u32::MAX as usize {
             return Err(Error::InvalidInput);
@@ -52,6 +62,7 @@ impl NativeLayerCompositeEngine {
             self.device.limits().max_buffer_size,
         )
     }
+    /// Prepare an immutable native layer quad page or reuse the matching generation.
     pub async fn prepare(
         &mut self,
         vertices: Arc<[VectorVertex]>,
@@ -119,24 +130,31 @@ impl NativeLayerCompositeEngine {
     }
 }
 impl PreparedNativeLayerComposite {
+    /// Borrow the actual device owning this prepared layer quad page.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow original packed layer vertices in source order.
     pub fn vertices(&self) -> &[VectorVertex] {
         &self.vertices
     }
+    /// Borrow the actual packed layer vertex buffer.
     pub fn buffer(&self) -> &wgpu::Buffer {
         &self.buffer
     }
+    /// Borrow the actual shared six-index layer quad buffer.
     pub fn indices(&self) -> &wgpu::Buffer {
         &self.indices
     }
+    /// Return the prepared vertex buffer capacity in bytes.
     pub fn capacity(&self) -> u64 {
         self.capacity
     }
+    /// Return actual upload and allocation counters for this page.
     pub fn metrics(&self) -> NativeLayerCompositeMetrics {
         self.metrics
     }
+    /// Encode one original quad by binding its exact vertex slice.
     pub fn encode_quad<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -153,6 +171,7 @@ impl PreparedNativeLayerComposite {
         pass.draw_indexed(0..6, first_vertex as i32, 0..1);
         Ok(())
     }
+    /// Retain actual geometry buffers and source records until queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         let owner = self.clone();
         crate::submission::retain_submitted(queue, owner);

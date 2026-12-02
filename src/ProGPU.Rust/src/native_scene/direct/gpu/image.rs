@@ -5,10 +5,14 @@ use crate::native_scene::{
     engine_resources::native_image_sampler,
 };
 
+/// Direct image preparation, source generation and actual rendering work.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeDirectImageRenderMetrics {
+    /// Original direct rendering and group composition metrics.
     pub rendering: NativeDirectRenderMetrics,
+    /// Actual texture generation selected by the direct image draw.
     pub texture_generation: u32,
+    /// Original admitted image payload hash.
     pub payload_hash: u64,
 }
 
@@ -40,6 +44,7 @@ pub(super) struct PreparedDirectImage {
     allocation_bytes: u64,
 }
 impl NativeDirectRenderer {
+    /// Render the selected original direct image on the actual attachment.
     pub async fn render_image(
         &mut self,
         source: Arc<NativeDirectImageSource<NativeImageTexture>>,

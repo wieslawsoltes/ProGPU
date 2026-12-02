@@ -14,19 +14,30 @@ pub use raster::NativeDirectPathRaster;
 /// when the corresponding producer prefix was not present.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NativeDirectPathPrefix {
+    /// Legacy path geometry prefix without optional draw state.
     Initial,
+    /// Additive original draw state is available.
     DrawState,
+    /// Original Boolean path program fields are also available.
     #[default]
     BooleanPrograms,
 }
+/// Owned direct path geometry, source policy and actual frame metadata.
 #[derive(Clone, Debug)]
 pub struct NativeDirectPathInput {
+    /// Actual receiving direct frame.
     pub frame: NativeDirectFrame,
+    /// Original ordered source path fill descriptors.
     pub paths: Arc<[wire::PathFill]>,
+    /// Original path geometry referenced by the fill records.
     pub segments: Arc<[wire::PathSegment]>,
+    /// Original Boolean operation nodes selected by the complete prefix.
     pub boolean_nodes: Arc<[wire::PathBooleanNode]>,
+    /// Original direct path execution flags.
     pub flags: u32,
+    /// Original immutable source-content revision.
     pub content_revision: u32,
+    /// Original descriptor prefix proving the available optional fields.
     pub prefix: NativeDirectPathPrefix,
 }
 impl NativeDirectPathInput {
@@ -50,6 +61,7 @@ impl NativeDirectPathInput {
         }
         Ok(())
     }
+    /// Borrow original path Boolean nodes covered by the descriptor prefix.
     pub fn boolean_nodes(&self) -> &[wire::PathBooleanNode] {
         if self.prefix == NativeDirectPathPrefix::BooleanPrograms {
             &self.boolean_nodes
@@ -57,11 +69,13 @@ impl NativeDirectPathInput {
             &[]
         }
     }
+    /// Report whether original additive draw-state metadata is available.
     pub fn has_draw_state(&self) -> bool {
         self.prefix != NativeDirectPathPrefix::Initial
     }
 }
 
+/// Prepared direct path source, coverage and retained payload identity.
 #[derive(Clone, Debug)]
 pub struct NativeDirectPathPacket {
     request: Arc<NativeDirectPathInput>,
@@ -74,9 +88,11 @@ pub struct NativeDirectPathPacket {
     cached_atlas_generation: Option<u32>,
 }
 impl NativeDirectPathPacket {
+    /// Return the actual selected direct frame.
     pub fn frame(&self) -> NativeDirectFrame {
         self.request.frame
     }
+    /// Borrow the immutable original direct path input.
     pub fn request(&self) -> &Arc<NativeDirectPathInput> {
         &self.request
     }
@@ -85,24 +101,31 @@ impl NativeDirectPathPacket {
     pub fn geometry_source(&self) -> &Arc<NativeDirectPathInput> {
         self.raster.source()
     }
+    /// Borrow the actual selected path coverage raster plan.
     pub fn raster(&self) -> &Arc<NativeDirectPathRaster> {
         &self.raster
     }
+    /// Borrow the packed original path brush records.
     pub fn brushes(&self) -> &[wire::Brush] {
         &self.brushes
     }
+    /// Borrow exact original path coverage quad vertices.
     pub fn vertices(&self) -> &[VectorVertex] {
         self.raster.vertices()
     }
+    /// Borrow exact original path coverage quad indices.
     pub fn indices(&self) -> &[u32] {
         self.raster.indices()
     }
+    /// Report whether the original compiled path payload was reused.
     pub fn compiled_payload_hit(&self) -> bool {
         self.compiled_payload_hit
     }
+    /// Report whether retained geometry needs a new application of draw opacity.
     pub fn opacity_changed(&self) -> bool {
         self.opacity_changed
     }
+    /// Return the actual reusable submitted atlas generation, when admitted.
     pub fn cached_atlas_generation(&self) -> Option<u32> {
         self.cached_atlas_generation
     }
@@ -114,9 +137,11 @@ impl NativeDirectPathPacket {
             0
         }
     }
+    /// Return the original source payload identity before draw-state projection.
     pub fn raw_payload_hash(&self) -> u64 {
         self.payload_hash
     }
+    /// Return the selected original draw opacity.
     pub fn opacity(&self) -> f32 {
         self.opacity
     }
@@ -129,9 +154,11 @@ pub struct NativeDirectPathCache {
     retained: Option<(Arc<NativeDirectPathPacket>, u32)>,
 }
 impl NativeDirectPathCache {
+    /// Retire cache eligibility of previous direct path work.
     pub fn invalidate(&mut self) {
         self.retained = None;
     }
+    /// Admit original path resources and prepare a direct draw or exact reuse.
     pub fn prepare(
         &mut self,
         input: Arc<NativeDirectPathInput>,

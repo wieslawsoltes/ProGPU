@@ -1,19 +1,30 @@
 //! Atomic native packed vector page, with a complete preflight before emission.
 use super::*;
 use crate::native_scene::execution::budget::NativeCompilationBudget;
+/// Original source planning and actual packed vector geometry sizes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeVectorPageMetrics {
+    /// Number of admitted original vector draw commands.
     pub draw_count: u64,
+    /// Number of packed vector vertices.
     pub vertex_count: u64,
+    /// Number of packed vector indices.
     pub index_count: u64,
+    /// Number of actual packed vertex bytes.
     pub vertex_bytes: u64,
+    /// Number of actual packed index bytes.
     pub index_bytes: u64,
+    /// Vertex staging bytes charged during source preflight.
     pub preflight_vertex_bytes: u64,
+    /// Index staging bytes charged during source preflight.
     pub preflight_index_bytes: u64,
 }
+/// Original vector draw range and its retained stream command index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeVectorDrawRange {
+    /// Zero-based index of the original source command.
     pub command_index: u32,
+    /// Exact packed native vertex and index selection.
     pub draw: NativeAnalyticDraw,
 }
 /// Immutable original source, material generation and actual ordered target frames.
@@ -30,6 +41,7 @@ pub struct NativeVectorPage {
     metrics: NativeVectorPageMetrics,
 }
 impl NativeVectorPage {
+    /// Compile original vector draw families into an ordered packed geometry page.
     pub fn compile(
         scene: Arc<NativeScene>,
         frames: &[NativeCommandFrame],
@@ -110,27 +122,35 @@ impl NativeVectorPage {
             metrics,
         })
     }
+    /// Borrow the original immutable native scene backing the vector page.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Borrow original vector command frames in source order.
     pub fn frames(&self) -> &[NativeCommandFrame] {
         &self.frames
     }
+    /// Borrow the admitted brush and gradient inventory.
     pub fn materials(&self) -> &NativeBrushPage {
         &self.materials
     }
+    /// Borrow packed original vector draw vertices.
     pub fn vertices(&self) -> &[VectorVertex] {
         &self.vertices
     }
+    /// Borrow packed original vector draw indices.
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
+    /// Borrow original ordered native vector draw ranges.
     pub fn draws(&self) -> &[NativeVectorDrawRange] {
         &self.draws
     }
+    /// Return the bounded original vector source staging budget.
     pub fn budget(&self) -> NativeCompilationBudget {
         self.budget
     }
+    /// Return original vector planning and packed-page size counters.
     pub fn metrics(&self) -> NativeVectorPageMetrics {
         self.metrics
     }

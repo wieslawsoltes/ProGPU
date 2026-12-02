@@ -18,12 +18,17 @@ pub use gpu::{
 /// actual extent rather than inheriting the receiving attachment's dimensions.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeMaskTarget {
+    /// Physical selected target extent before layer-local rebasing.
     pub extent: NativeScissor,
+    /// Original presentation mapping for this mask's receiving target.
     pub presentation: wire::Presentation,
+    /// Scalar raster scale of the actual target-local frame.
     pub dpi_scale: f32,
+    /// Source state DPI throughout original placement and guideline resolution.
     pub source_state_dpi: [f32; 2],
 }
 impl NativeMaskTarget {
+    /// Select the exact admitted mask target from an original command frame.
     pub fn from_command(frame: &NativeCommandFrame) -> Self {
         Self {
             extent: frame.target,
@@ -32,6 +37,7 @@ impl NativeMaskTarget {
             source_state_dpi: frame.source_state_dpi,
         }
     }
+    /// Return the selected output width and height in physical pixels.
     pub fn size(self) -> [u32; 2] {
         [self.extent.width, self.extent.height]
     }
@@ -68,6 +74,7 @@ pub struct NativeMaskRequest {
     node: Arc<MaskNode>,
 }
 impl NativeMaskRequest {
+    /// Admit original mask resources and their exact physical target.
     pub fn new(
         scene: Arc<NativeScene>,
         resource_index: u32,
@@ -86,9 +93,11 @@ impl NativeMaskRequest {
         result.preflight()?;
         Ok(result)
     }
+    /// Borrow the immutable source scene owning this mask request.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the original scene resource index of the selected mask.
     pub fn resource_index(&self) -> u32 {
         self.resource_index
     }
@@ -106,9 +115,11 @@ impl NativeMaskRequest {
             MaskNode::Composite { .. } => SCENE_LAYER_MASK_COMPOSITE,
         }
     }
+    /// Return the exact actual target frame for this mask.
     pub fn target(&self) -> NativeMaskTarget {
         self.target
     }
+    /// Return the original composite draw state, when selected.
     pub fn composite_state(&self) -> Option<wire::State> {
         self.composite_state
     }
@@ -126,13 +137,17 @@ impl NativeMaskRequest {
 /// separate. Geometry upload bytes include original material/outline storage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeMaskMetrics {
+    /// Texture storage bytes retained by this mask operation.
     pub texture_bytes: u64,
     /// Actual newly allocated storage, separate from retained clip-cache bytes.
     pub texture_allocation_bytes: u64,
+    /// Number of actual texture allocations by this operation.
     pub texture_allocations: u64,
     /// Actual local mask-engine submissions, excluding nested picture executors.
     pub submission_count: u64,
+    /// Actual sampled mask texture upload bytes.
     pub texture_upload_bytes: u64,
+    /// Original source-accounted uniform upload bytes.
     pub uniform_upload_bytes: u64,
     /// Allocations of original 256-slot analytic uniform pages.
     pub analytic_uniform_pages: u64,
@@ -140,17 +155,27 @@ pub struct NativeMaskMetrics {
     pub analytic_slot_bindings: u64,
     /// Physical queue writes, including the original zero-padded slots and gaps.
     pub analytic_uniform_write_bytes: u64,
+    /// Number of physical queue writes into pooled analytic pages.
     pub analytic_uniform_writes: u64,
+    /// Actual generated geometry upload bytes.
     pub geometry_upload_bytes: u64,
+    /// Number of mask render passes.
     pub render_passes: u32,
+    /// Number of path coverage rasters produced by the mask.
     pub path_rasters: u32,
+    /// Number of original nested picture-mask captures.
     pub picture_captures: u32,
+    /// Number of nested mask picture output cache hits.
     pub picture_cache_hits: u32,
+    /// Number of original vector clip cache hits.
     pub clip_cache_hits: u32,
+    /// Number of mask compute passes.
     pub compute_passes: u32,
+    /// Path coverage staging bytes used by this mask.
     pub coverage_staging_bytes: u64,
 }
 impl NativeMaskMetrics {
+    /// Combine the complete mask work counters with checked accounting.
     pub fn add(&mut self, b: Self) -> Result<(), Error> {
         macro_rules! add {
             ($field:ident) => {
@@ -181,8 +206,11 @@ impl NativeMaskMetrics {
 /// Real child source generation, target frame and original sampling descriptor.
 #[derive(Clone, Debug)]
 pub struct NativePictureMaskSource {
+    /// Actual original source scene retained for mask rendering.
     pub scene: Arc<NativeScene>,
+    /// Original source picture-mask declaration.
     pub descriptor: wire::LayerPictureMask,
+    /// Exact physical picture-mask capture frame.
     pub frame: NativeSceneFrame,
 }
 #[derive(Clone, Debug)]

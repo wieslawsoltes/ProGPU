@@ -1,6 +1,7 @@
 //! Native source inventory admission, material mapping and guideline deformation.
 use super::*;
 impl NativePathPage {
+    /// Compile original path fills, clips and source placement into one admitted page.
     pub fn compile(
         scene: Arc<NativeScene>,
         frames: &[NativeCommandFrame],

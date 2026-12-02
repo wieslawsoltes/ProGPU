@@ -47,15 +47,19 @@ impl NativeRgbTarget {
             _producer: producer,
         })
     }
+    /// Borrow the actual device owning the selected RGB target.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Borrow the actual materialized destination texture.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }
+    /// Borrow the exact destination attachment view.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
     }
+    /// Borrow the RGB draw page certified for this actual attachment.
     pub fn page(&self) -> &Arc<NativeRgbGlyphPage> {
         &self.page
     }
@@ -83,13 +87,16 @@ impl NativeRgbMaskSource {
         }
         Ok(Self { page, mask })
     }
+    /// Borrow the exact RGB draw page owning the source mask.
     pub fn page(&self) -> &Arc<NativeRgbGlyphPage> {
         &self.page
     }
+    /// Borrow the actual prepared mask retained by the RGB draw.
     pub fn mask(&self) -> &Arc<NativeMaskBinding> {
         &self.mask
     }
 }
+/// Device-owned original RGB coverage and destination composition engine.
 pub struct NativeRgbGlyphEngine {
     device: wgpu::Device,
     format: wgpu::TextureFormat,
@@ -116,10 +123,12 @@ struct Resources {
 pub struct PreparedNativeRgbGlyphPage {
     resources: Arc<Resources>,
 }
+/// Submission-owned original RGB coverage resources and actual work.
 pub struct NativeRgbGlyphSubmission {
     resources: Arc<Resources>,
 }
 impl NativeRgbGlyphEngine {
+    /// Start the original RGB renderer for the actual device and target format.
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -137,9 +146,11 @@ impl NativeRgbGlyphEngine {
             pipelines: pipeline::Cache::new(device, format, layouts),
         })
     }
+    /// Borrow the actual RGB renderer device.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
+    /// Preflight original RGB coverage geometry, storage and device limits.
     pub fn preflight(
         &self,
         page: &Arc<NativeRgbGlyphPage>,
@@ -223,6 +234,7 @@ impl NativeRgbGlyphEngine {
         }
         Ok(page.metrics())
     }
+    /// Prepare the exact RGB source, destination and optional mask before encoding.
     pub async fn prepare(
         &mut self,
         page: Arc<NativeRgbGlyphPage>,
@@ -393,12 +405,15 @@ impl NativeRgbGlyphEngine {
     }
 }
 impl PreparedNativeRgbGlyphPage {
+    /// Borrow the immutable original RGB draw page.
     pub fn page(&self) -> &Arc<NativeRgbGlyphPage> {
         &self.resources.page
     }
+    /// Borrow the actual prepared GPU device owner.
     pub fn device(&self) -> &wgpu::Device {
         &self.resources.device
     }
+    /// Return the physical preparation metrics.
     pub fn metrics(&self) -> NativeRgbGlyphMetrics {
         self.resources.metrics
     }
@@ -531,9 +546,11 @@ impl PreparedNativeRgbGlyphPage {
     }
 }
 impl NativeRgbGlyphSubmission {
+    /// Return the RGB work emitted by the actual ordered submission.
     pub fn metrics(&self) -> NativeRgbGlyphMetrics {
         self.resources.metrics
     }
+    /// Borrow the original RGB draw page retained through submission.
     pub fn page(&self) -> &Arc<NativeRgbGlyphPage> {
         &self.resources.page
     }

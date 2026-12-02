@@ -22,12 +22,14 @@ pub trait NativePictureMaskResolver {
     fn owns_raster_cache(&self) -> bool {
         false
     }
+    /// Admit the original picture-mask resource plan for this target and format.
     fn preflight(
         &self,
         source: &NativePictureMaskSource,
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
     ) -> Result<NativeMaskMetrics, Error>;
+    /// Render the actual original picture-mask source on the specified device.
     fn prepare<'a>(
         &'a mut self,
         source: NativePictureMaskSource,
@@ -39,7 +41,9 @@ pub trait NativePictureMaskResolver {
 /// Completed exact-frame nested capture and actual child preparation work.
 /// Child metrics exclude this capture's output texture, counted by the mask.
 pub struct NativePictureMaskCapture {
+    /// Actual retained picture-mask output texture and selected source owner.
     pub texture: NativeImageTexture,
+    /// Work performed by the nested source capture.
     pub metrics: NativeMaskMetrics,
     /// Actual newly allocated output bytes; zero on a retained raster hit.
     pub output_texture_bytes: u64,
@@ -96,27 +100,34 @@ impl GpuMemoryOwner for PreparedNode {
     }
 }
 
+/// Prepared native mask with actual coverage, bindings and source ownership.
 pub struct PreparedNativeMask {
     request: Arc<NativeMaskRequest>,
     node: PreparedNode,
     metrics: NativeMaskMetrics,
 }
 impl PreparedNativeMask {
+    /// Borrow the exact mask request identifying the source and actual target.
     pub fn request(&self) -> &Arc<NativeMaskRequest> {
         &self.request
     }
+    /// Borrow the actual sampled or analytic-chain GPU binding.
     pub fn binding(&self) -> &Arc<NativeMaskBinding> {
         &self.node.binding
     }
+    /// Borrow the texture sampled by this prepared mask.
     pub fn source(&self) -> &NativeImageTexture {
         &self.node.texture
     }
+    /// Return physical mask preparation metrics.
     pub fn metrics(&self) -> NativeMaskMetrics {
         self.metrics
     }
+    /// Encode the remaining ordered mask coverage render passes.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         self.node.encode(encoder)
     }
+    /// Retain the actual coverage sources and bindings through queue completion.
     pub fn retain_submitted(&self, queue: &wgpu::Queue) {
         self.node.retain_submitted(queue);
         let owner = self.request.clone();
@@ -130,6 +141,7 @@ impl GpuMemoryOwner for PreparedNativeMask {
     }
 }
 
+/// Device-owned native mask preparation and retained coverage caches.
 pub struct NativeMaskEngine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -164,6 +176,7 @@ impl GpuMemoryOwner for NativeMaskEngine {
 }
 
 impl NativeMaskEngine {
+    /// Start GPU mask preparation for the actual device and receiving format.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -199,6 +212,7 @@ impl NativeMaskEngine {
             binding_generation: 0,
         })
     }
+    /// Admit complete source mask and device costs before preparation.
     pub fn preflight(
         &self,
         request: &NativeMaskRequest,

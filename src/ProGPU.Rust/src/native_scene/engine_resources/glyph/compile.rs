@@ -53,6 +53,7 @@ struct Layout {
     pixel: usize,
 }
 impl NativeGlyphPage {
+    /// Admit and pack the original glyph sources, placement, paint and text styles.
     pub fn compile(
         scene: Arc<NativeScene>,
         frames: &[NativeCommandFrame],

@@ -14,9 +14,13 @@ use std::{
 /// tiles count distinct coverages referenced by the frame, excluding aliases.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeGlyphAtlasMetrics {
+    /// Distinct glyph coverage tiles reused from the submitted atlas.
     pub kept_tiles: u64,
+    /// Bytes preserved by an actual atlas growth copy.
     pub growth_copy_bytes: u64,
+    /// Whether placement restarted the retained atlas generation.
     pub restarted: bool,
+    /// Whether the original scalar DPI forced a new glyph atlas generation.
     pub dpi_changed: bool,
 }
 
