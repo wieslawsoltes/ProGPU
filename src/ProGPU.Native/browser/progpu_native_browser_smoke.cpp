@@ -857,10 +857,12 @@ bool render_browser_frame(double, void*) {
     builder_frame_metrics = {};
     builder_frame_metrics.struct_size = sizeof(builder_frame_metrics);
     EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-render2-stable"; });
-    if (progpu_native_engine_render_scene(
+    const auto builder_stable2_status = progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
-            &builder_frame_metrics) != PROGPU_NATIVE_STATUS_SUCCESS ||
+            &builder_frame_metrics);
+    EM_ASM({ document.body.dataset.progpuNativeStage = "builder-scene-render2-stable-done"; });
+    if (builder_stable2_status != PROGPU_NATIVE_STATUS_SUCCESS ||
         builder_frame_metrics.brush_upload_bytes != 0U ||
         builder_frame_metrics.vertex_upload_bytes != 0U ||
         builder_frame_metrics.index_upload_bytes != 0U ||

@@ -2012,10 +2012,10 @@ void verify_group_pixels(const gpu_context& gpu)
         require(metrics.command_count == 0U && metrics.draw_call_count != 0U &&
                 (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
             "a frame of path groups with no delta compiled them again");
-        // The path vertices are in the shared page: the paths of the groups are
-        // batched with each other, as their backgrounds are (eight draws, a
-        // background and a path draw per group, without the page).
-        require(metrics.draw_call_count <= 3U, "the path draws of the groups were not batched");
+        // The path vertices are in the shared page: all three path draws batch into
+        // one draw, and the backgrounds split only by analytic family (opaque vs
+        // solid-box) and overlap with group 2's path quad (4 draws instead of 7).
+        require(metrics.draw_call_count <= 4U, "the path draws of the groups were not batched");
         // A move by whole pixels compiles the group, and its paths keep their tiles.
         groups::delta_writer move;
         auto moved = groups::default_properties();

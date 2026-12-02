@@ -904,6 +904,7 @@ progpu_native_status render_scene(
     const bool can_use_fast_instanced =
         !engine->semantic_compile_only &&
         !compiled.late_translation &&
+        !mapped_presentation &&
         &compiled == &engine->compiled_root &&
         engine->target_format != WGPUTextureFormat_R8Unorm;
     const auto stroke_qualifies_for_fast_instanced =
@@ -3152,6 +3153,7 @@ progpu_native_status render_scene(
                         const bool solid_box_shape = material != nullptr &&
                             material->type == PROGPU_NATIVE_SCENE_BRUSH_SOLID &&
                             primitive.stroke_thickness >= 0.0F &&
+                            (primitive.flags & PROGPU_NATIVE_PRIMITIVE_FLAG_EDGE_ALIASED) == 0U &&
                             (primitive.kind == PROGPU_NATIVE_PRIMITIVE_RECTANGLE ||
                                 primitive.kind ==
                                     PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE ||
@@ -3242,10 +3244,11 @@ progpu_native_status render_scene(
                             const auto& primitive = prepared.primitive;
                             gpu_solid_box_instance inst{};
                             if (inst_opaque) {
-                                float left = prepared.left;
-                                float top = prepared.top;
-                                float right = prepared.right;
-                                float bottom = prepared.bottom;
+                                const float inv_dpi = 1.0F / frame->dpi_scale;
+                                float left = prepared.left * inv_dpi;
+                                float top = prepared.top * inv_dpi;
+                                float right = prepared.right * inv_dpi;
+                                float bottom = prepared.bottom * inv_dpi;
                                 if (clamp_opaque_to_scissor) {
                                     left = std::max(left, clamp_x0);
                                     top = std::max(top, clamp_y0);

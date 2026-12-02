@@ -726,7 +726,12 @@ bool dump(const gpu& g, const std::string& path) {
         (void)wgpuDevicePoll(g.device, true, nullptr);
     }
     const auto* pixels = static_cast<const std::uint8_t*>(wgpuBufferGetConstMappedRange(buffer, 0U, descriptor.size));
-    std::FILE* file = std::fopen(path.c_str(), "wb");
+    std::FILE* file = nullptr;
+#if defined(_WIN32)
+    (void)fopen_s(&file, path.c_str(), "wb");
+#else
+    file = std::fopen(path.c_str(), "wb");
+#endif
     if (file == nullptr || pixels == nullptr) return false;
     const std::uint32_t header[2]{target_width, target_height};
     std::fwrite(header, sizeof(header), 1U, file);

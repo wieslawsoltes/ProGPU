@@ -586,7 +586,12 @@ bool dump(const gpu& g, const std::string& path) {
         (void)wgpuDevicePoll(g.device, true, nullptr);
     }
     const auto* pixels = static_cast<const std::uint8_t*>(wgpuBufferGetConstMappedRange(buffer, 0U, descriptor.size));
-    std::FILE* file = std::fopen(path.c_str(), "wb");
+    std::FILE* file = nullptr;
+#if defined(_WIN32)
+    (void)fopen_s(&file, path.c_str(), "wb");
+#else
+    file = std::fopen(path.c_str(), "wb");
+#endif
     if (file == nullptr || pixels == nullptr) return false;
     const std::uint32_t header[2]{target_width, target_height};
     std::fwrite(header, sizeof(header), 1U, file);
@@ -705,7 +710,12 @@ int main(int argc, char** argv) {
                 wait_idle(g);
                 const std::string name = directory + (variant ? "/plain-" : "/frame-") + std::to_string(f);
                 need(dump(g, name + ".rgba"), "dump");
-                std::FILE* file = std::fopen((name + ".stream").c_str(), "wb");
+                std::FILE* file = nullptr;
+#if defined(_WIN32)
+                (void)fopen_s(&file, (name + ".stream").c_str(), "wb");
+#else
+                file = std::fopen((name + ".stream").c_str(), "wb");
+#endif
                 need(file != nullptr && std::fwrite(stream.data(), 1U, stream.size(), file) == stream.size(), "stream");
                 std::fclose(file);
             }
@@ -778,10 +788,23 @@ int main(int argc, char** argv) {
     progpu_native_memory_census census{};
     census.struct_size = sizeof(census);
     double memory = 0.0;
+    bool print_census = false;
+#if defined(_WIN32)
+    {
+        char* env_value = nullptr;
+        std::size_t env_len = 0U;
+        if (_dupenv_s(&env_value, &env_len, "FRAME_BENCHMARK_CENSUS") == 0 && env_value != nullptr) {
+            print_census = true;
+            std::free(env_value);
+        }
+    }
+#else
+    print_census = std::getenv("FRAME_BENCHMARK_CENSUS") != nullptr;
+#endif
     if (progpu_native_engine_get_memory_census(g.engine, &census) == PROGPU_NATIVE_STATUS_SUCCESS) {
         for (std::uint32_t owner = 0U; owner < census.owner_count && owner < PROGPU_NATIVE_MEMORY_OWNER_COUNT; ++owner) {
             memory += static_cast<double>(census.bytes[owner]);
-            if (std::getenv("FRAME_BENCHMARK_CENSUS") != nullptr && census.bytes[owner] != 0U) {
+            if (print_census && census.bytes[owner] != 0U) {
                 std::printf("owner %u: %.2f MB, %llu objects\n", owner, static_cast<double>(census.bytes[owner]) / 1048576.0,
                     static_cast<unsigned long long>(census.objects[owner]));
             }
