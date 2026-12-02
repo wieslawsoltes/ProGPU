@@ -110,7 +110,10 @@ if (-not (Test-Path -LiteralPath $WgpuSource)) {
 }
 Invoke-Checked 'python' @($Verifier, '--prepare-source', $WgpuSource) | Out-Null
 $NagaPath = [IO.Path]::GetFullPath((Join-Path $WgpuSource 'naga')).Replace('\', '/')
-$NagaTomlPath = ConvertTo-Json -Compress -InputObject $NagaPath
+# The manifest names Naga relative to itself: source and wgpu are siblings in the
+# build directory. An absolute path would tie the cached manifest to the drive of
+# the runner that wrote it, and a cache restored on another drive would differ.
+$NagaTomlPath = ConvertTo-Json -Compress -InputObject '../wgpu/naga'
 $OriginalManifest = (Invoke-Checked 'git.exe' @('--no-pager', '-C', $Source, 'show', 'HEAD:Cargo.toml') | Out-String).Replace("`r`n", "`n")
 $OriginalLock = (Invoke-Checked 'git.exe' @('--no-pager', '-C', $Source, 'show', 'HEAD:Cargo.lock') | Out-String).Replace("`r`n", "`n")
 $Overlay = [IO.File]::ReadAllText((Join-Path $InputRoot 'dependency.toml')).Replace("`r`n", "`n")
