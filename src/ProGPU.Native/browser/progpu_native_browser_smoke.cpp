@@ -715,12 +715,14 @@ bool render_browser_frame(double, void*) {
     semantic_frame.generation = native_builder.generation();
     progpu_native_scene_frame_metrics builder_frame_metrics{};
     builder_frame_metrics.struct_size = sizeof(builder_frame_metrics);
+    // Six draws: the solid rounded rectangle is a solid-box analytic draw, which
+    // is not merged with the general analytic draw of the line and the stroke.
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
             &builder_frame_metrics) != PROGPU_NATIVE_STATUS_SUCCESS ||
         builder_frame_metrics.command_count != 11U ||
-        builder_frame_metrics.draw_call_count != 5U ||
+        builder_frame_metrics.draw_call_count != 6U ||
         builder_frame_metrics.submission_count != 1U ||
         builder_frame_metrics.brush_upload_bytes == 0U ||
         builder_frame_metrics.vertex_upload_bytes == 0U ||
