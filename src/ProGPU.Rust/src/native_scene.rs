@@ -15,6 +15,7 @@ pub use builder::{
 pub mod identity;
 pub use identity::NativeSceneContentHashes;
 pub mod direct;
+pub mod direct2d;
 pub mod draw;
 #[cfg(feature = "gpu")]
 pub mod engine_gpu;
