@@ -34,6 +34,17 @@ pub struct ArchiveThreeDDraw {
     data_pen: bool,
     route: ThreeDRoute,
 }
+
+#[derive(Clone, Copy)]
+enum DrawPlacement {
+    Scene {
+        transform: Matrix4,
+        opacity: f32,
+        camera: Option<Matrix4>,
+    },
+    StaticAcis(Matrix4),
+}
+
 impl ArchiveThreeDDraw {
     /// Retain an actual picture provider and raw source command. ACIS provider
     /// selection remains independent of inline edge presence, as in the source.
@@ -49,9 +60,11 @@ impl ArchiveThreeDDraw {
             picture.floats.clone(),
             picture.lines_3d.clone(),
             true,
-            transform,
-            opacity,
-            camera,
+            DrawPlacement::Scene {
+                transform,
+                opacity,
+                camera,
+            },
             None,
         )
     }
@@ -67,9 +80,11 @@ impl ArchiveThreeDDraw {
             Arc::from([]),
             Arc::from([]),
             false,
-            transform,
-            opacity,
-            camera,
+            DrawPlacement::Scene {
+                transform,
+                opacity,
+                camera,
+            },
             None,
         )
     }
@@ -101,9 +116,11 @@ impl ArchiveThreeDDraw {
             Arc::from([]),
             Arc::from([]),
             false,
-            transform,
-            opacity,
-            camera,
+            DrawPlacement::Scene {
+                transform,
+                opacity,
+                camera,
+            },
             Some(pen),
         )
     }
@@ -134,32 +151,54 @@ impl ArchiveThreeDDraw {
             Arc::from([]),
             edges,
             true,
-            transform,
-            opacity,
-            camera,
+            DrawPlacement::Scene {
+                transform,
+                opacity,
+                camera,
+            },
             Some(pen),
         )
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "provider presence and inline data have independent original ACIS semantics"
-    )]
+
+    pub(super) fn from_static_acis(
+        command: Arc<ArchiveCommand>,
+        provider: Option<&ArchivePicture>,
+        transform: Matrix4,
+    ) -> Result<Self, Error> {
+        Self::create(
+            command,
+            Arc::from([]),
+            provider.map_or_else(|| Arc::from([]), |picture| picture.lines_3d.clone()),
+            provider.is_some(),
+            DrawPlacement::StaticAcis(transform),
+            None,
+        )
+    }
+
     fn create(
         command: Arc<ArchiveCommand>,
         floats: Arc<[f32]>,
         edges: Arc<[[[f32; 3]; 2]]>,
         provider: bool,
-        transform: Matrix4,
-        opacity: f32,
-        camera: Option<Matrix4>,
+        placement: DrawPlacement,
         typed_pen: Option<Arc<Pen>>,
     ) -> Result<Self, Error> {
+        let static_acis = matches!(placement, DrawPlacement::StaticAcis(_));
         let route = match (command.kind, command.extension_id) {
             (ArchiveCommandKind::DrawLine3D, _) => ThreeDRoute::Line,
+            (ArchiveCommandKind::DrawAcisSolid, _) if static_acis => ThreeDRoute::AcisExtension,
             (ArchiveCommandKind::DrawAcisSolid, _) => ThreeDRoute::Acis,
             (ArchiveCommandKind::DrawExtension, 2) => ThreeDRoute::LineExtension,
             (ArchiveCommandKind::DrawExtension, 1) => ThreeDRoute::AcisExtension,
             _ => return Err(Error::UnsupportedExecution),
+        };
+        let (transform, opacity, camera) = match placement {
+            DrawPlacement::Scene {
+                transform,
+                opacity,
+                camera,
+            } => (transform, opacity, camera),
+            DrawPlacement::StaticAcis(transform) => (transform, 1.0, None),
         };
         let data_pen = typed_pen.is_some() && route == ThreeDRoute::LineExtension;
         let pen = match typed_pen {
@@ -172,7 +211,7 @@ impl ArchiveThreeDDraw {
                 .map_err(drawing_error)?,
         };
         let material = pen.as_ref().map(|p| {
-            if data_pen {
+            if data_pen || static_acis {
                 p.brush.clone()
             } else {
                 placed_brush(&p.brush, transform)
@@ -410,6 +449,30 @@ pub(crate) struct ThreeDBatch {
     pub records: Vec<AcisRecord>,
     pub edges: Vec<AcisEdge>,
     pub sources: Vec<Arc<ArchiveThreeDDraw>>,
+}
+
+impl ThreeDBatch {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn validate_acis(&self) -> Result<(), Error> {
+        if self.records.iter().any(|record| {
+            record
+                .transform
+                .iter()
+                .flatten()
+                .chain(&record.color)
+                .any(|value| !value.is_finite())
+                || !record.pen_thickness.is_finite()
+                || !record.opacity.is_finite()
+        }) || self.edges.iter().any(|edge| {
+            edge.p0
+                .iter()
+                .chain(&edge.p1)
+                .any(|value| !value.is_finite())
+        }) {
+            return Err(Error::InvalidInput);
+        }
+        Ok(())
+    }
 }
 
 // Original TransformCommandBrush: an uninvertible command leaves the original

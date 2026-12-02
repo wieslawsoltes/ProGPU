@@ -1,4 +1,4 @@
-//! Original mixed static-DXF vector/text producer and immutable generation.
+//! Original mixed static-DXF producer and immutable generation.
 use super::{
     ArchiveCommand, ArchiveCommandKind as K, ArchiveMaterialEnvironment, ArchivePicture,
     ArchiveReplayOptions,
@@ -58,6 +58,8 @@ pub enum StaticDxfBatchKind {
     Vector,
     /// Batch using the original hatch pipeline.
     Hatch,
+    /// Dedicated ACIS edge draw with immutable record and edge bindings.
+    Acis,
     /// Batch of glyph atlas text instances.
     Text,
 }
@@ -66,7 +68,7 @@ pub enum StaticDxfBatchKind {
 pub struct StaticDxfBatch {
     /// Execution family of this source batch.
     pub kind: StaticDxfBatchKind,
-    /// Vector/Hatch index range or Text instance range, in its original stream.
+    /// An index range for geometry or an instance range for text.
     pub indices: Range<u32>,
 }
 
@@ -82,7 +84,7 @@ struct Data {
 }
 
 /// A complete static source generation with original geometry, path raster
-/// requests, materials, original Vector/Text/Hatch flush ranges and final retained
+/// requests, materials, ordered vector, text, Hatch and ACIS ranges and final retained
 /// analytic glyph pass. Actual source owners survive independent target replay.
 #[derive(Clone, Debug)]
 pub struct StaticDxfBuffer(Arc<Data>);
@@ -157,10 +159,13 @@ impl StaticDxfBuffer {
             if command.kind == K::DrawVertexMesh && command.brush.is_none() {
                 continue;
             }
-            let extension = matches!(
-                command.kind,
-                K::DrawHatch | K::DrawSpline | K::DrawExtension
-            );
+            let acis = command.kind == K::DrawAcisSolid
+                || command.kind == K::DrawExtension && command.extension_id == 1;
+            let extension = acis
+                || matches!(
+                    command.kind,
+                    K::DrawHatch | K::DrawSpline | K::DrawExtension
+                );
             let gpu_active = command.use_gpu_transforms;
             // Original static compilation sets the active flag, but never
             // loads the command camera or performs ordinary brush rebasing.
@@ -180,6 +185,27 @@ impl StaticDxfBuffer {
             }
             let chunk = if matches!(command.kind, K::DrawText | K::DrawGlyphRun) {
                 text.chunks.remove(&command_index).unwrap_or_default()
+            } else if acis {
+                // DrawAcisSolid passes the raw model. Extension1 applies the
+                // original default-to-identity rule before retaining its model.
+                let model = if command.kind == K::DrawAcisSolid {
+                    command.transform
+                } else {
+                    transform
+                };
+                if let Some(environment) = &options.materials {
+                    command = environment
+                        .command(&command)
+                        .map_err(super::drawing_error)?
+                        .into_owned();
+                }
+                let mut chunk = crate::scene::Scene::default();
+                chunk.draw_archive_three_d(super::ArchiveThreeDDraw::from_static_acis(
+                    Arc::new(command),
+                    provider.then_some(source.as_ref()),
+                    model,
+                )?)?;
+                chunk
             } else {
                 let execution = source.with_commands(Arc::from([command]));
                 execution
@@ -224,7 +250,7 @@ impl StaticDxfBuffer {
         })))
     }
     /// No-provider source overload. The original helper consumes inline point,
-    /// knot and weight arrays; it does not invent a side-buffer provider.
+    /// knot, weight and ACIS edge arrays with no side-buffer provider.
     #[cfg_attr(
         all(target_arch = "wasm32", feature = "gpu"),
         expect(
@@ -400,6 +426,7 @@ fn admit_source(source: &ArchivePicture, options: &StaticDxfCompileOptions) -> R
             | K::DrawDeviceDotGrid
             | K::DrawVertexMesh
             | K::DrawHatch
+            | K::DrawAcisSolid
             | K::DrawLine
             | K::DrawBezier
             | K::DrawCubicBezier
@@ -417,9 +444,116 @@ fn admit_source(source: &ArchivePicture, options: &StaticDxfCompileOptions) -> R
             | K::PushBlendMode
             | K::PopBlendMode => {}
             K::DrawText | K::DrawGlyphRun => {}
-            K::DrawExtension if matches!(c.extension_id, 3 | 4) => {}
+            K::DrawExtension if matches!(c.extension_id, 1 | 3 | 4) => {}
             _ => return Err(Error::UnsupportedExecution),
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        picture_archive::{ArchiveBrush, ArchivePen},
+        vector::{Brush, BrushKind, PenOptions},
+    };
+
+    #[test]
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the fixture exercises the public retained picture provider"
+        )
+    )]
+    fn static_acis_preserves_model_and_original_edge_provider() {
+        let mut brush = Brush::new(BrushKind::Solid([1.0, 0.0, 0.0, 1.0]));
+        brush.opacity = 0.75;
+        let brush = Arc::new(ArchiveBrush::from(brush));
+        let pen = Arc::new(ArchivePen {
+            brush: brush.clone(),
+            options: PenOptions {
+                thickness: 8.0,
+                ..Default::default()
+            },
+            dashes: None,
+        });
+        let provider_edge = [[2.0, 3.0, 4.0], [24.0, 7.0, 6.0]];
+        let inline_edge = [[0.0, 0.0, 0.0], [24.0, 0.0, 0.0]];
+        let mut model = Matrix4::IDENTITY;
+        model.0[3] = [18.0, 14.0, 0.0, 1.0];
+        let acis = ArchiveCommand {
+            kind: K::DrawAcisSolid,
+            transform: model,
+            pen: Some(pen),
+            edges3d: Some(Arc::from([inline_edge])),
+            line3d_buffer_offset: 1,
+            line3d_buffer_count: 1,
+            ..Default::default()
+        };
+        let rectangle = ArchiveCommand {
+            kind: K::DrawRect,
+            rect: [4.0, 5.0, 8.0, 9.0],
+            brush: Some(brush),
+            ..Default::default()
+        };
+        let picture = Arc::new(ArchivePicture {
+            commands: Arc::from([rectangle.clone(), acis.clone(), rectangle]),
+            lines_3d: Arc::from([[[0.0; 3]; 2], provider_edge]),
+            ..Default::default()
+        });
+        let buffer = StaticDxfBuffer::compile(picture.clone(), Default::default()).unwrap();
+        assert!(Arc::ptr_eq(buffer.source(), &picture));
+        assert_eq!(
+            buffer
+                .batches()
+                .iter()
+                .map(|batch| (batch.kind, batch.indices.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (StaticDxfBatchKind::Vector, 0..6),
+                (StaticDxfBatchKind::Acis, 6..12),
+                (StaticDxfBatchKind::Vector, 12..18),
+            ]
+        );
+        let record = &buffer.0.compiled.three_d.records[0];
+        assert_eq!(record.transform, model.0);
+        assert_eq!((record.start_edge, record.edge_count), (0, 1));
+        assert_eq!((record.pen_thickness, record.opacity), (8.0, 0.75));
+        assert_eq!(buffer.0.compiled.three_d.edges[0].p0, [2.0, 3.0, 4.0, 0.0]);
+        assert_eq!(buffer.0.compiled.three_d.edges[0].p1, [24.0, 7.0, 6.0, 0.0]);
+        for (corner, vertex) in buffer.mesh().vertices()[4..8].iter().enumerate() {
+            assert_eq!(vertex.position, [0.0, corner as f32]);
+            assert_eq!(vertex.shape_size, [0.0; 2]);
+            assert_eq!(vertex.shape_type, 210.0);
+        }
+
+        let zeros = Matrix4([[0.0; 4]; 4]);
+        let cases = [
+            (K::DrawAcisSolid, 0, zeros, zeros),
+            (K::DrawExtension, 1, zeros, Matrix4::IDENTITY),
+            (K::DrawExtension, 1, model, model),
+        ];
+        for (kind, extension_id, transform, expected_model) in cases {
+            let command = ArchiveCommand {
+                kind,
+                extension_id,
+                transform,
+                line3d_buffer_offset: -1,
+                line3d_buffer_count: -1,
+                ..acis.clone()
+            };
+            let buffer =
+                StaticDxfBuffer::compile_commands(Arc::from([command]), Default::default())
+                    .unwrap();
+            assert_eq!(buffer.batches()[0].kind, StaticDxfBatchKind::Acis);
+            assert_eq!(
+                buffer.0.compiled.three_d.records[0].transform,
+                expected_model.0
+            );
+            assert_eq!(buffer.0.compiled.three_d.edges[0].p0, [0.0; 4]);
+            assert_eq!(buffer.0.compiled.three_d.edges[0].p1, [24.0, 0.0, 0.0, 0.0]);
+        }
+    }
 }

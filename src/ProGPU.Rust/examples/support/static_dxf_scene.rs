@@ -111,6 +111,27 @@ async fn mixed_source(
         is_pen_thickness_local: true,
         ..Default::default()
     })?;
+    let edges = source.append_lines_3d(&[
+        [[0.0, 6.0, 0.0], [15.0, 0.0, 0.0]],
+        [[15.0, 0.0, 0.0], [32.0, 8.0, 0.0]],
+        [[32.0, 8.0, 0.0], [18.0, 14.0, 0.0]],
+        [[18.0, 14.0, 0.0], [0.0, 6.0, 0.0]],
+    ])?;
+    source.record(ArchiveCommand {
+        kind: Kind::DrawAcisSolid,
+        line3d_buffer_offset: edges.offset,
+        line3d_buffer_count: edges.count,
+        transform: Matrix4::from_affine(Affine([1.0, 0.0, 0.0, 1.0, 197.0, 104.0])),
+        pen: Some(Arc::new(ArchivePen {
+            brush: brush([0.85, 0.96, 1.0, 1.0]),
+            options: PenOptions {
+                thickness: 2.5,
+                ..Default::default()
+            },
+            dashes: None,
+        })),
+        ..Default::default()
+    })?;
     let has_text = font.is_some();
     if let Some(font) = font {
         let indices = "Retained Rust"

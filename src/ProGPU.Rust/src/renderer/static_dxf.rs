@@ -340,6 +340,7 @@ impl Renderer {
                 upload
                     .geometry_upload_bytes
                     .checked_add(upload.boundary_upload_bytes)
+                    .and_then(|bytes| bytes.checked_add(upload.acis_upload_bytes))
                     .ok_or(Error::Capacity)?,
             )?;
             add(

@@ -39,6 +39,7 @@ pub(super) fn finish(
             }
             DrawRange::Vector(range) => (StaticDxfBatchKind::Vector, range),
             DrawRange::Hatch(range) => (StaticDxfBatchKind::Hatch, range),
+            DrawRange::ThreeDAcis(range) => (StaticDxfBatchKind::Acis, range),
             #[cfg(feature = "gpu")]
             DrawRange::Text(range) => (StaticDxfBatchKind::Text, range),
             _ => return Err(Error::UnsupportedExecution),
@@ -194,6 +195,7 @@ pub(super) fn finish(
             Ok(match b.kind {
                 StaticDxfBatchKind::Vector => DrawRange::Vector(b.indices.clone()),
                 StaticDxfBatchKind::Hatch => DrawRange::Hatch(b.indices.clone()),
+                StaticDxfBatchKind::Acis => DrawRange::ThreeDAcis(b.indices.clone()),
                 StaticDxfBatchKind::Text => {
                     #[cfg(feature = "gpu")]
                     {

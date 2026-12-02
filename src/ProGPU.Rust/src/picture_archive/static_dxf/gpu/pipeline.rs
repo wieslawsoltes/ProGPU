@@ -1,4 +1,4 @@
-use super::{Error, PipelineKey};
+use super::{Error, PipelineKey, PipelineKind};
 use crate::{geometry::VectorVertex, shaders};
 pub(super) struct Pipeline {
     pub pipeline: wgpu::RenderPipeline,
@@ -45,37 +45,42 @@ fn texture() -> wgpu::BindGroupLayoutEntry {
 impl Pipeline {
     pub async fn new(device: &wgpu::Device, key: PipelineKey) -> Result<Self, Error> {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let vector = key.kind == PipelineKind::Vector;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ProGPU original static DXF shader"),
             source: wgpu::ShaderSource::Wgsl(
-                if key.hatch {
-                    shaders::HATCH
-                } else {
-                    shaders::VECTOR
+                match key.kind {
+                    PipelineKind::Vector => shaders::VECTOR,
+                    PipelineKind::Hatch => shaders::HATCH,
+                    PipelineKind::Acis => shaders::ACIS_SOLID,
                 }
                 .into(),
             ),
         });
-        let entries = if key.hatch {
-            vec![
+        let entries = match key.kind {
+            PipelineKind::Vector => vec![
+                buffer(0, false, 224),
+                buffer(1, true, 256),
+                buffer(2, true, 32),
+            ],
+            PipelineKind::Hatch => vec![
                 buffer(0, false, 192),
                 buffer(1, true, 256),
                 buffer(2, true, 32),
                 buffer(3, true, 48),
                 buffer(4, true, 32),
-            ]
-        } else {
-            vec![
-                buffer(0, false, 224),
-                buffer(1, true, 256),
+            ],
+            PipelineKind::Acis => vec![
+                buffer(0, false, 192),
+                buffer(1, true, 96),
                 buffer(2, true, 32),
-            ]
+            ],
         };
         let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU original static frame/material layout"),
             entries: &entries,
         });
-        let coverage = (!key.hatch).then(|| {
+        let coverage = vector.then(|| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("ProGPU original static path atlas layout"),
                 entries: &[sampler(), texture()],
@@ -99,16 +104,16 @@ impl Pipeline {
             bind_group_layouts: &layouts,
             immediate_size: 0,
         });
-        let premultiplied = !key.hatch && key.blend.requires_premultiplied();
-        let entry = if key.hatch {
-            "fs_main"
-        } else {
+        let entry = if vector {
+            let premultiplied = key.blend.requires_premultiplied();
             match (key.masked, premultiplied) {
                 (false, false) => "fs_main_unmasked",
                 (false, true) => "fs_main_premultiplied_unmasked",
                 (true, false) => "fs_main",
                 (true, true) => "fs_main_premultiplied",
             }
+        } else {
+            "fs_main"
         };
         let attributes = wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x4,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32,6=>Float32,7=>Float32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -136,10 +141,10 @@ impl Pipeline {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: key.format,
-                    blend: Some(if key.hatch {
-                        wgpu::BlendState::ALPHA_BLENDING
-                    } else {
+                    blend: Some(if vector {
                         key.blend.straight_draw_state()?
+                    } else {
+                        wgpu::BlendState::ALPHA_BLENDING
                     }),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],

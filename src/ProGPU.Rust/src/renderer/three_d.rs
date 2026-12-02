@@ -162,22 +162,7 @@ impl Renderer {
                 return Err(Error::Capacity);
             }
         }
-        if compiled.three_d.records.iter().any(|v| {
-            bytemuck::cast_slice::<_, f32>(std::slice::from_ref(v))
-                .iter()
-                .take(20)
-                .any(|v| !v.is_finite())
-                || !v.pen_thickness.is_finite()
-                || !v.opacity.is_finite()
-        }) || compiled
-            .three_d
-            .edges
-            .iter()
-            .any(|v| v.p0.iter().chain(v.p1.iter()).any(|v| !v.is_finite()))
-        {
-            return Err(Error::InvalidInput);
-        }
-        Ok(())
+        compiled.three_d.validate_acis()
     }
     pub(super) async fn prepare_three_d(
         &mut self,

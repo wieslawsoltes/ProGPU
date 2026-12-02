@@ -78,6 +78,8 @@ pub struct StaticDxfMetrics {
     pub vector_draws: u32,
     /// Count of encoded hatch draw ranges.
     pub hatch_draws: u32,
+    /// Count of encoded dedicated ACIS draw ranges.
+    pub acis_draws: u32,
     /// Count of encoded glyph-atlas text ranges.
     pub text_draws: u32,
     /// Count of encoded retained analytic glyph draw ranges.
@@ -94,6 +96,8 @@ pub struct StaticDxfMetrics {
     pub material_upload_bytes: u64,
     /// Bytes uploaded for static hatch boundary buffers.
     pub boundary_upload_bytes: u64,
+    /// Bytes uploaded for static ACIS record and edge buffers.
+    pub acis_upload_bytes: u64,
     /// Bytes uploaded for destination frame uniforms.
     pub uniform_upload_bytes: u64,
     /// Bytes uploaded for target-local mask uniforms.
@@ -106,10 +110,11 @@ pub struct StaticDxfMetrics {
     pub generation_cache_hits: u32,
 }
 impl StaticDxfMetrics {
-    /// Sum the actual draw range counts across all four rendering families.
+    /// Sum the actual draw range counts across the retained rendering families.
     pub fn draw_count(self) -> u64 {
         u64::from(self.vector_draws)
             + u64::from(self.hatch_draws)
+            + u64::from(self.acis_draws)
             + u64::from(self.text_draws)
             + u64::from(self.retained_glyph_draws)
     }
@@ -125,6 +130,11 @@ impl StaticDxfMetrics {
                 .batches()
                 .iter()
                 .filter(|b| b.kind == StaticDxfBatchKind::Hatch && !b.indices.is_empty())
+                .count() as u32,
+            acis_draws: source
+                .batches()
+                .iter()
+                .filter(|b| b.kind == StaticDxfBatchKind::Acis && !b.indices.is_empty())
                 .count() as u32,
             path_rasters: source.path_raster_count() as u32,
             text_draws: source
@@ -147,6 +157,7 @@ struct Uploaded {
     stops: wgpu::Buffer,
     hatch_records: Option<wgpu::Buffer>,
     hatch_segments: Option<wgpu::Buffer>,
+    acis: Option<[wgpu::Buffer; 2]>,
     coverage: Option<CoverageAtlas>,
     resident: u64,
     text: Option<text::UploadedText>,
@@ -184,6 +195,7 @@ struct Prepared {
     _mask_uniform: Option<wgpu::Buffer>,
     vector: Option<(Arc<Pipeline>, VectorBindings)>,
     hatch: Option<(Arc<Pipeline>, wgpu::BindGroup)>,
+    acis: Option<(Arc<Pipeline>, wgpu::BindGroup)>,
     metrics: StaticDxfMetrics,
     text: Option<text::PreparedText>,
 }
@@ -266,6 +278,12 @@ impl PreparedStaticDxf {
                         pass.set_pipeline(&pipeline.pipeline);
                         pass.set_bind_group(0, binding, &[]);
                     }
+                    StaticDxfBatchKind::Acis => {
+                        let (pipeline, binding) =
+                            self.0.acis.as_ref().ok_or(Error::ResourceDomain)?;
+                        pass.set_pipeline(&pipeline.pipeline);
+                        pass.set_bind_group(0, binding, &[]);
+                    }
                     StaticDxfBatchKind::Text => return Err(Error::ResourceDomain),
                 }
                 family = Some(batch.kind);
@@ -294,10 +312,17 @@ impl PreparedStaticDxf {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PipelineKind {
+    Vector,
+    Hatch,
+    Acis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PipelineKey {
     format: wgpu::TextureFormat,
     samples: u32,
-    hatch: bool,
+    kind: PipelineKind,
     blend: LayerBlend,
     masked: bool,
 }
@@ -399,6 +424,8 @@ impl StaticDxfEngine {
             bytes::<GpuGradientStop>(source.materials().records().len().max(1))?,
             bytes::<super::super::GpuHatchRecord>(compiled.hatches.records.len())?,
             bytes::<super::super::GpuHatchSegment>(compiled.hatches.segments.len())?,
+            size_of_val(compiled.three_d.records.as_slice()) as u64,
+            size_of_val(compiled.three_d.edges.as_slice()) as u64,
         ];
         let geometry = [
             bytes::<crate::geometry::VectorVertex>(source.mesh().vertices().len())?.max(4),
@@ -416,6 +443,7 @@ impl StaticDxfEngine {
         {
             return Err(Error::Capacity);
         }
+        compiled.three_d.validate_acis()?;
         let atlas = u64::from(source.atlas_size()).pow(2);
         let total = storage.iter().chain(&geometry).try_fold(
             atlas.checked_add(text_bytes).ok_or(Error::Capacity)?,
@@ -509,6 +537,22 @@ impl StaticDxfEngine {
                 wgpu::BufferUsages::STORAGE,
             )
         });
+        let acis = (!compiled.three_d.records.is_empty()).then(|| {
+            [
+                buffer(
+                    &self.device,
+                    "ProGPU immutable static ACIS records",
+                    &compiled.three_d.records,
+                    wgpu::BufferUsages::STORAGE,
+                ),
+                buffer(
+                    &self.device,
+                    "ProGPU immutable static ACIS edges",
+                    &compiled.three_d.edges,
+                    wgpu::BufferUsages::STORAGE,
+                ),
+            ]
+        });
         let text = text::upload(&self.device, source);
         if let Some(error) = scope.pop().await {
             return Err(error.into());
@@ -518,6 +562,9 @@ impl StaticDxfEngine {
             material_upload_bytes: brushes.size() + stops.size(),
             boundary_upload_bytes: hatch_records.as_ref().map_or(0, |v| v.size())
                 + hatch_segments.as_ref().map_or(0, |v| v.size()),
+            acis_upload_bytes: acis
+                .as_ref()
+                .map_or(0, |[records, edges]| records.size() + edges.size()),
             static_resident_bytes: resident,
             coverage_texture_bytes: u64::from(source.atlas_size()).pow(2),
             text_upload_bytes: text.as_ref().map_or(0, |v| v.bytes()),
@@ -536,6 +583,7 @@ impl StaticDxfEngine {
             stops,
             hatch_records,
             hatch_segments,
+            acis,
             coverage,
             resident,
             text,
@@ -546,18 +594,19 @@ impl StaticDxfEngine {
     async fn pipeline(
         &mut self,
         target: &StaticDxfTarget,
-        hatch: bool,
+        kind: PipelineKind,
     ) -> Result<Arc<Pipeline>, Error> {
+        let vector = kind == PipelineKind::Vector;
         let key = PipelineKey {
             format: target.frame.format,
             samples: target.frame.sample_count,
-            hatch,
-            blend: if hatch {
-                LayerBlend::SrcOver
-            } else {
+            kind,
+            blend: if vector {
                 target.blend.managed_vector_effective_mode()
+            } else {
+                LayerBlend::SrcOver
             },
-            masked: !hatch && target.mask.is_some(),
+            masked: vector && target.mask.is_some(),
         };
         if let Some(value) = self.pipelines.get(&key) {
             return Ok(value.clone());
@@ -587,17 +636,22 @@ impl StaticDxfEngine {
             .batches()
             .iter()
             .any(|b| b.kind == StaticDxfBatchKind::Hatch && !b.indices.is_empty());
+        let resources = &uploaded.resources;
         let vector = if has_vector {
-            Some(self.pipeline(&target, false).await?)
+            Some(self.pipeline(&target, PipelineKind::Vector).await?)
         } else {
             None
         };
         let hatch = if has_hatch {
-            Some(self.pipeline(&target, true).await?)
+            Some(self.pipeline(&target, PipelineKind::Hatch).await?)
         } else {
             None
         };
-        let resources = &uploaded.resources;
+        let acis = if resources.acis.is_some() {
+            Some(self.pipeline(&target, PipelineKind::Acis).await?)
+        } else {
+            None
+        };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let uniform = buffer(
             &self.device,
@@ -703,18 +757,26 @@ impl StaticDxfEngine {
                 label: Some("ProGPU static Hatch frame"),
                 layout: &pipeline.frame,
                 entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &uniform,
-                            offset: 0,
-                            size: std::num::NonZeroU64::new(192),
-                        }),
-                    },
+                    extension_frame(&uniform),
                     entry(1, &resources.brushes),
                     entry(2, records),
                     entry(3, segments),
                     entry(4, &resources.stops),
+                ],
+            });
+            Some((pipeline, binding))
+        } else {
+            None
+        };
+        let acis = if let Some(pipeline) = acis {
+            let [records, edges] = resources.acis.as_ref().ok_or(Error::ResourceDomain)?;
+            let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU static ACIS frame and records"),
+                layout: &pipeline.frame,
+                entries: &[
+                    extension_frame(&uniform),
+                    entry(1, records),
+                    entry(2, edges),
                 ],
             });
             Some((pipeline, binding))
@@ -761,6 +823,7 @@ impl StaticDxfEngine {
             _mask_uniform: mask_uniform,
             vector,
             hatch,
+            acis,
             metrics,
             text,
         });
@@ -803,5 +866,16 @@ fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
         resource: buffer.as_entire_binding(),
+    }
+}
+
+fn extension_frame(buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding: 0,
+        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer,
+            offset: 0,
+            size: std::num::NonZeroU64::new(192),
+        }),
     }
 }

@@ -68,6 +68,115 @@ fn read_pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Textu
 fn mixed_retained_scene_matches_painter_order_and_physical_samples() {
     check_mixed_retained_scene(0);
 }
+
+#[test]
+#[ignore = "requires a real GPU adapter; mandatory static ACIS replay validation"]
+fn static_dxf_acis_retains_independent_target_placements() {
+    use progpu::{
+        geometry::Affine,
+        picture_archive::{
+            ArchiveBrush, ArchiveCommand, ArchiveCommandKind, ArchivePen, StaticDxfBuffer,
+        },
+        scene::{LayerBlend, Scene, StaticDxfDraw},
+        vector::{Brush, BrushKind, Matrix4, PenOptions},
+    };
+    use std::sync::Arc;
+
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("GPU adapter required");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .unwrap();
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)
+            .await
+            .unwrap();
+        let source = StaticDxfBuffer::compile_commands(
+            Arc::from([ArchiveCommand {
+                kind: ArchiveCommandKind::DrawExtension,
+                extension_id: 1,
+                transform: Matrix4::from_affine(Affine([1.0, 0.0, 0.0, 1.0, 18.0, 14.0])),
+                edges3d: Some(Arc::from([[[0.0, 0.0, 0.0], [24.0, 0.0, 0.0]]])),
+                pen: Some(Arc::new(ArchivePen {
+                    brush: Arc::new(ArchiveBrush::from(Brush::new(BrushKind::Solid([
+                        1.0, 0.0, 0.0, 1.0,
+                    ])))),
+                    options: PenOptions {
+                        thickness: 8.0,
+                        ..Default::default()
+                    },
+                    dashes: None,
+                })),
+                ..Default::default()
+            }]),
+            Default::default(),
+        )
+        .unwrap();
+        let scene = |dy, blend| {
+            let mut draw = StaticDxfDraw::new(source.clone());
+            draw.transform = Matrix4::from_affine(Affine([1.0, 0.0, 0.0, 1.0, 4.0, dy]));
+            let mut scene = Scene::default();
+            scene.push_blend(blend).unwrap();
+            scene.draw_static_dxf(draw).unwrap();
+            scene.pop_blend().unwrap();
+            scene
+        };
+        let frame = Frame {
+            width: 64,
+            height: 64,
+            dpi_scale: 1.0,
+        };
+        let first = renderer
+            .prepare_scene(&scene(6.0, LayerBlend::SrcOver), frame)
+            .await
+            .unwrap();
+        let second = renderer
+            .prepare_scene(&scene(24.0, LayerBlend::Clear), frame)
+            .await
+            .unwrap();
+        let cold = first.static_dxf_metrics().next().unwrap();
+        let warm = second.static_dxf_metrics().next().unwrap();
+        assert_eq!(cold.upload.acis_upload_bytes, 96 + 32);
+        assert_eq!(warm.upload.acis_upload_bytes, 0);
+        assert_eq!(warm.upload.generation_cache_hits, 1);
+        assert_eq!(cold.target.acis_draws, 1);
+        assert_eq!(warm.target.acis_draws, 1);
+        drop(source);
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("static ACIS replay test target"),
+            size: wgpu::Extent3d {
+                width: frame.width,
+                height: frame.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        for (prepared, covered, empty) in [(&first, 20, 38), (&second, 38, 20)] {
+            renderer
+                .render(prepared, &view, wgpu::Color::TRANSPARENT)
+                .unwrap();
+            let pixels = read_pixels(&device, &queue, &texture);
+            let pixel = |y: usize| {
+                let offset = (y * 64 + 28) * 4;
+                &pixels[offset..offset + 4]
+            };
+            assert_eq!(pixel(covered), [255, 0, 0, 255]);
+            assert_eq!(pixel(empty), [0, 0, 0, 0]);
+        }
+    });
+}
+
 #[test]
 #[ignore = "requires a real GPU adapter; mandatory CFF-to-GPU pixel validation"]
 fn cff_outlines_render_through_retained_gpu_paths() {
