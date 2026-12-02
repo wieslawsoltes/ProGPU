@@ -138,7 +138,13 @@ impl Renderer {
         }
         Ok(())
     }
-    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "Shader draws and the preparation cache share the actual mask owner on the browser event loop"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Shader draws and the preparation cache share the actual mask owner on the browser event loop"
+        )
+    )]
     pub(super) async fn prepare_managed_shaders(
         &mut self,
         compiled: &CompiledScene,

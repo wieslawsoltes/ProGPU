@@ -207,7 +207,13 @@ impl Renderer {
         }
         Ok((cost.bytes, cost.passes))
     }
-    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The prepared static draw shares its original mask owner with the renderer on both host types"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The prepared static draw shares its original mask owner with the renderer on both host types"
+        )
+    )]
     pub(super) async fn prepare_static_dxf(
         &mut self,
         compiled: &CompiledScene,

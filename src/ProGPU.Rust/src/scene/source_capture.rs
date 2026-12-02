@@ -834,7 +834,13 @@ impl Scene {
 
 // Original active-opacity stack affects source draws rather than isolating each
 // visual. A retained explicit ordinary layer owns its own composite boundary.
-#[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "Translated archive, series and Mesh3D commands retain their existing shared GPU source owners"))]
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        clippy::arc_with_non_send_sync,
+        reason = "Translated archive, series and Mesh3D commands retain their existing shared GPU source owners"
+    )
+)]
 fn apply_opacity(scene: &mut Scene, opacity: f32) -> Result<(), Error> {
     for command in &mut scene.commands {
         let command = if let Command::LateCamera(inner, camera) = command {

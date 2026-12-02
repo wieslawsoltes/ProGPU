@@ -2,7 +2,13 @@
 use super::*;
 impl Scene {
     /// Record an original archived geometric draw at this painter-order position.
-    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The recorded geometry draw shares the original material or image owner with retained replay"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The recorded geometry draw shares the original material or image owner with retained replay"
+        )
+    )]
     pub fn draw_archive_geometry(
         &mut self,
         draw: crate::picture_archive::ArchiveGeometryDraw,

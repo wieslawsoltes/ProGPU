@@ -46,7 +46,13 @@ impl SourceMask {
     /// Original brush opacity-mask producer. The actual rectangle and brush are
     /// retained; the solid fast path remains subject to receiving-depth and
     /// preceding-mask admission, independently of declared storage bounds.
-    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "The original retained brush occurrence shares its complete GPU-source identity on the browser event loop"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "The original retained brush occurrence shares its complete GPU-source identity on the browser event loop"
+        )
+    )]
     pub fn bounded_brush(
         brush: Arc<crate::vector::Brush>,
         bounds: [f32; 4],

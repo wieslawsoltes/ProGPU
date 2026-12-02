@@ -118,7 +118,8 @@ impl BrowserReadback {
             || limits.max_compute_invocations_per_workgroup < 64
             || limits.max_compute_workgroup_size_x < 64
             || limits.max_compute_workgroups_per_dimension < Self::workgroups()
-            || !BROWSER_STRIDE_BYTES.is_multiple_of(u64::from(limits.min_storage_buffer_offset_alignment))
+            || !BROWSER_STRIDE_BYTES
+                .is_multiple_of(u64::from(limits.min_storage_buffer_offset_alignment))
         {
             return Err(Error::UnsupportedExecution.into());
         }

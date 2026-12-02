@@ -237,7 +237,13 @@ impl ShaderEffectEngine {
     }
     /// Accept only a completed native vector resource in the exact actual parent
     /// frame. Generic sampled coverage never supplies this source proof.
-    #[cfg_attr(target_arch = "wasm32", expect(clippy::arc_with_non_send_sync, reason = "Completed texture views retain the actual browser-local vector mask producer through the original owner interface"))]
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "Completed texture views retain the actual browser-local vector mask producer through the original owner interface"
+        )
+    )]
     pub(crate) fn native_vector_mask(
         &self,
         mask: Arc<crate::native_scene::engine_resources::PreparedNativeMask>,
