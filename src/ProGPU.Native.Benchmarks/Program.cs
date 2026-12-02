@@ -4002,7 +4002,10 @@ static (
             0.25f + 0.65f * (0.5f + 0.5f * MathF.Sin((phase + 0.333f) * MathF.Tau)),
             0.3f + 0.6f * (0.5f + 0.5f * MathF.Sin((phase + 0.666f) * MathF.Tau)),
             1f);
-        Matrix3x2 transform = Matrix3x2.CreateScale(scale) *
+        float pathScale = forceUniqueOutlines
+            ? scale + index * 0.0005f
+            : scale;
+        Matrix3x2 transform = Matrix3x2.CreateScale(pathScale) *
             Matrix3x2.CreateTranslation(
                 (column + 0.5f) * cellWidth,
                 (row + 0.5f) * cellHeight);
@@ -4391,7 +4394,10 @@ static DrawingVisual CreateManagedPathVisual(
             0.25f + 0.65f * (0.5f + 0.5f * MathF.Sin((phase + 0.333f) * MathF.Tau)),
             0.3f + 0.6f * (0.5f + 0.5f * MathF.Sin((phase + 0.666f) * MathF.Tau)),
             1f);
-        Matrix3x2 affine = Matrix3x2.CreateScale(scale) *
+        float pathScale = forceAtlasGrowth
+            ? scale + index * 0.0005f
+            : scale;
+        Matrix3x2 affine = Matrix3x2.CreateScale(pathScale) *
             Matrix3x2.CreateTranslation(
                 (column + 0.5f) * cellWidth,
                 (row + 0.5f) * cellHeight);

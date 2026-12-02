@@ -2689,6 +2689,7 @@ struct progpu_native_engine {
     void begin_semantic_image_frame() noexcept {
         ++semantic_image_frame;
         if (semantic_image_textures.empty()) return;
+        const progpu::native::webgpu::dispatch_scope dispatch_scope(&webgpu_dispatch);
         for (auto entry = semantic_image_textures.begin(); entry != semantic_image_textures.end();) {
             if (entry->second.last_frame + semantic_image_texture_frames < semantic_image_frame) {
                 if (entry->second.view != nullptr) wgpuTextureViewRelease(entry->second.view);
