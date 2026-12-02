@@ -38,19 +38,36 @@ struct state final {
 
 inline state* active() noexcept {
     static state* const instance = []() noexcept -> state* {
+#if defined(_WIN32)
+        // The Windows runtime deprecates getenv and fopen.
+        char* path = nullptr;
+        std::size_t length = 0U;
+        if (_dupenv_s(&path, &length, "PROGPU_NATIVE_PIPELINE_TRACE") != 0) {
+            return nullptr;
+        }
+#else
         const char* path = std::getenv("PROGPU_NATIVE_PIPELINE_TRACE");
-        if (path == nullptr || *path == '\0') {
-            return nullptr;
+#endif
+        state* result = nullptr;
+        if (path != nullptr && *path != '\0') {
+            result = new (std::nothrow) state{};
         }
-        auto* result = new (std::nothrow) state{};
-        if (result == nullptr) {
-            return nullptr;
+        if (result != nullptr) {
+#if defined(_WIN32)
+            if (fopen_s(&result->file, path, "a") != 0) {
+                result->file = nullptr;
+            }
+#else
+            result->file = std::fopen(path, "a");
+#endif
+            if (result->file == nullptr) {
+                delete result;
+                result = nullptr;
+            }
         }
-        result->file = std::fopen(path, "a");
-        if (result->file == nullptr) {
-            delete result;
-            return nullptr;
-        }
+#if defined(_WIN32)
+        std::free(path);
+#endif
         return result;
     }();
     return instance;
