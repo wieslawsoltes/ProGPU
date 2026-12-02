@@ -275,6 +275,7 @@ struct semantic_compiled_scene {
     std::vector<gpu_glyph_instance> batched_glyph_instances;
     WGPUBuffer batched_glyph_buffer = nullptr;
     std::uint64_t batched_glyph_capacity = 0U;
+    progpu::native::range_upload_mirror batched_glyph_mirror;
     std::vector<progpu::native::gpu_upright_glyph_instance, no_init_allocator<progpu::native::gpu_upright_glyph_instance>> upright_glyph_instances;
     bool upright_glyphs_direct = false;
     std::vector<progpu::native::gpu_upright_glyph_instance, no_init_allocator<progpu::native::gpu_upright_glyph_instance>> batched_upright_glyph_instances;
@@ -441,6 +442,10 @@ struct semantic_group_prepared {
 // compiled scene read only for the groups a frame compiles (and the command lists
 // of its spans by `walk_page_draws`). A field read by those visits belongs here,
 // not after them.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 struct alignas(64) semantic_group_compiled {
     // The first line holds what `check_tree` reads (`alone_hash`, `alone`,
     // `last_frame`); the walk reads up to `order_index`.
@@ -499,6 +504,9 @@ struct alignas(64) semantic_group_compiled {
     // Its stream made ahead of the walk, when a frame compiles many groups.
     semantic_group_prepared prepared;
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 // Commands of the root pass over the shared page under one scissor: words of the
 // page's command store.
@@ -1202,6 +1210,7 @@ struct progpu_native_engine {
         scene.path_index_mirror.trim();
         scene.batched_analytic_index_mirror.trim();
         scene.batched_path_index_mirror.trim();
+        scene.batched_glyph_mirror.trim();
         scene.batched_upright_glyph_mirror.trim();
         scene.inline_analytic_clip_mirror.trim();
         scene.batched_solid_box_mirror.trim();
@@ -2357,6 +2366,7 @@ struct progpu_native_engine {
         scene.path_index_mirror.invalidate();
         scene.batched_analytic_index_mirror.invalidate();
         scene.batched_path_index_mirror.invalidate();
+        scene.batched_glyph_mirror.invalidate();
         scene.batched_upright_glyph_mirror.invalidate();
         scene.inline_analytic_clip_mirror.invalidate();
         scene.batched_solid_box_mirror.invalidate();

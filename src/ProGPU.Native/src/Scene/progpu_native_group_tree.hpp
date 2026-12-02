@@ -334,8 +334,8 @@ public:
             result.status = PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
             return result;
         }
-        for (const auto& parsed : records) {
-            apply_record(parsed, result);
+        for (const auto& record : records) {
+            apply_record(record, result);
         }
         return result;
     }

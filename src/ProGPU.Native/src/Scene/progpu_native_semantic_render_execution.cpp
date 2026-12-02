@@ -6155,9 +6155,11 @@ progpu_native_status render_scene(
                 compiled.batched_path_index_mirror.invalidate();
             }
             if (!compiled.glyph_instances.empty()) {
-                ensure_batched_buffer(compiled.batched_glyph_buffer, compiled.batched_glyph_capacity,
-                    compiled.glyph_instances.size() * sizeof(gpu_glyph_instance),
-                    WGPUBufferUsage_Vertex, "ProGPU semantic batched glyph instances");
+                if (ensure_batched_buffer(compiled.batched_glyph_buffer, compiled.batched_glyph_capacity,
+                        compiled.glyph_instances.size() * sizeof(gpu_glyph_instance),
+                        WGPUBufferUsage_Vertex, "ProGPU semantic batched glyph instances")) {
+                    compiled.batched_glyph_mirror.invalidate();
+                }
             }
             if (upright_glyph_count != 0U) {
                 if (ensure_batched_buffer(compiled.batched_upright_glyph_buffer, compiled.batched_upright_glyph_capacity,
@@ -8834,8 +8836,24 @@ progpu_native_status render_scene(
                     engine->counted_uploads,
                     progpu::native::range_upload_content::indices);
             }
-            const auto bg_bytes = write(compiled.batched_glyph_buffer, compiled.batched_glyph_instances);
-            const auto bug_bytes = write(compiled.batched_upright_glyph_buffer, compiled.batched_upright_glyph_instances);
+            std::uint64_t bg_bytes = 0U;
+            if (!compiled.batched_glyph_instances.empty() && compiled.batched_glyph_buffer != nullptr) {
+                bg_bytes = compiled.batched_glyph_mirror.upload(
+                    std::as_bytes(std::span(compiled.batched_glyph_instances)),
+                    [engine, buf = compiled.batched_glyph_buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                        wgpuQueueWriteBuffer(engine->queue, buf, offset, data, size);
+                    },
+                    engine->counted_uploads);
+            }
+            std::uint64_t bug_bytes = 0U;
+            if (!compiled.batched_upright_glyph_instances.empty() && compiled.batched_upright_glyph_buffer != nullptr) {
+                bug_bytes = compiled.batched_upright_glyph_mirror.upload(
+                    std::as_bytes(std::span(compiled.batched_upright_glyph_instances)),
+                    [engine, buf = compiled.batched_upright_glyph_buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                        wgpuQueueWriteBuffer(engine->queue, buf, offset, data, size);
+                    },
+                    engine->counted_uploads);
+            }
             std::uint64_t bsb_bytes = 0U;
             if (!compiled.batched_solid_box_instances.empty() && compiled.batched_solid_box_buffer != nullptr) {
                 bsb_bytes = compiled.batched_solid_box_mirror.upload(
@@ -9834,12 +9852,12 @@ progpu_native_status render_scene(
     if (present_copy_source != nullptr && present_copy_destination != nullptr &&
         engine->semantic_encoder != nullptr &&
         frame->width > 0U && frame->height > 0U) {
-        WGPUTexelCopyTextureInfo src_info{};
+        progpu::native::webgpu::image_copy_texture src_info{};
         src_info.texture = present_copy_source;
         src_info.mipLevel = 0U;
         src_info.origin = {0U, 0U, 0U};
         src_info.aspect = WGPUTextureAspect_All;
-        WGPUTexelCopyTextureInfo dst_info{};
+        progpu::native::webgpu::image_copy_texture dst_info{};
         dst_info.texture = present_copy_destination;
         dst_info.mipLevel = 0U;
         dst_info.origin = {0U, 0U, 0U};
@@ -9897,10 +9915,10 @@ progpu_native_status render_scene(
         enc_desc.label = progpu::native::webgpu::string_view("ProGPU present copy");
         WGPUCommandEncoder copy_enc = wgpuDeviceCreateCommandEncoder(engine->device, &enc_desc);
         if (copy_enc != nullptr) {
-            WGPUTexelCopyTextureInfo src_info{};
+            progpu::native::webgpu::image_copy_texture src_info{};
             src_info.texture = present_copy_source;
             src_info.aspect = WGPUTextureAspect_All;
-            WGPUTexelCopyTextureInfo dst_info{};
+            progpu::native::webgpu::image_copy_texture dst_info{};
             dst_info.texture = present_copy_destination;
             dst_info.aspect = WGPUTextureAspect_All;
             const WGPUExtent3D copy_extent{frame->width, frame->height, 1U};
