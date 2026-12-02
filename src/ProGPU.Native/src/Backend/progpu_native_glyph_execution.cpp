@@ -1479,6 +1479,10 @@ progpu_native_status render_glyphs(
                 } else {
                     instance.brush_index = -1.0F;
                 }
+                instance.clip_packed = (engine->compiled->glyph_draw_active &&
+                    engine->compiled->glyph_cache.inline_clips.size() == frame->glyph_count)
+                    ? engine->compiled->glyph_cache.inline_clips[index]
+                    : 0U;
                 if (engine->compiled->glyph_draw_active &&
                     engine->compiled->glyph_cache.paint_indices.size() == frame->glyph_count &&
                     engine->compiled->glyph_cache.paint_indices[index] != PROGPU_NATIVE_SCENE_NO_INDEX) {
@@ -1488,7 +1492,7 @@ progpu_native_status render_glyphs(
                         engine->compiled->glyph_cache.rendering_modes[index] > PROGPU_NATIVE_SCENE_TEXT_ALIASED)
                         return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                             "An original hinted glyph paint occurrence is incomplete.");
-                    instance.padding = std::bit_cast<float>(paint_index);
+                    instance.clip_packed = paint_index;
                     instance.scale_bold_italic_flags[3] =
                         engine->compiled->glyph_cache.rendering_modes[index] == PROGPU_NATIVE_SCENE_TEXT_ALIASED
                         ? -1.0F : 16.0F * static_cast<float>(

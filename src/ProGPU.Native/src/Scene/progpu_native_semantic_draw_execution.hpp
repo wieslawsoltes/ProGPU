@@ -76,6 +76,32 @@ progpu_native_status record_semantic_image_draw(
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group);
 
+progpu_native_status record_semantic_solid_box_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    const semantic_solid_box_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer = nullptr);
+
+progpu_native_status encode_semantic_solid_box_bundle_draw(
+    progpu_native_engine& engine,
+    WGPURenderBundleEncoder encoder,
+    const semantic_solid_box_draw& draw,
+    std::uint32_t target_layer);
+
+progpu_native_status record_semantic_stroke_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    const semantic_stroke_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer = nullptr);
+
+progpu_native_status encode_semantic_stroke_bundle_draw(
+    progpu_native_engine& engine,
+    WGPURenderBundleEncoder encoder,
+    const semantic_stroke_draw& draw,
+    std::uint32_t target_layer);
+
 // Replays a command list into a render pass. state is what the pass was last
 // given by such a replay; reset it when anything else drew into the pass.
 bool replay_semantic_span_commands(

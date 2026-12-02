@@ -710,6 +710,60 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native browser hit-test readback shader"
     VERBATIM)
+set(generated_native_solid_box_shader
+    "${generated_directory}/NativeSolidBoxWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_solid_box_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeSolidBox.wgsl"
+        "-DOUTPUT=${generated_native_solid_box_shader}"
+        "-DSYMBOL=native_solid_box_wgsl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeSolidBox.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native instanced solid-box shader"
+    VERBATIM)
+set(generated_native_stroke_shader
+    "${generated_directory}/NativeStrokeWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_stroke_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeStroke.wgsl"
+        "-DOUTPUT=${generated_native_stroke_shader}"
+        "-DSYMBOL=native_stroke_wgsl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeStroke.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native GPU-expanded instanced stroke shader"
+    VERBATIM)
+set(generated_native_text_clip_shader
+    "${generated_directory}/NativeTextClipWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_text_clip_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphGeometryCommon.wgsl"
+        "-DSECOND_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "-DTHIRD_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DFOURTH_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextClip.wgsl"
+        "-DOUTPUT=${generated_native_text_clip_shader}"
+        "-DSYMBOL=native_text_clip_wgsl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphGeometryCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextClip.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native inline-clipped text shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -744,7 +798,10 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_layer_effects_shader}"
         "${generated_native_3d_shader}"
         "${generated_hit_test_shader}"
-        "${generated_hit_test_readback_shader}")
+        "${generated_hit_test_readback_shader}"
+        "${generated_native_solid_box_shader}"
+        "${generated_native_stroke_shader}"
+        "${generated_native_text_clip_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp
@@ -761,6 +818,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_device_recovery.cpp
     src/Backend/progpu_native_device_recovery.hpp
     src/Backend/progpu_native_engine.hpp
+    src/Backend/progpu_native_fast_pipelines.cpp
+    src/Backend/progpu_native_fast_pipelines.hpp
     src/Backend/progpu_native_effect_plan.cpp
     src/Backend/progpu_native_effect_plan.hpp
     src/Backend/progpu_native_frame_execution.hpp

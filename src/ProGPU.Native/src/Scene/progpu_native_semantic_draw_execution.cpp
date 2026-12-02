@@ -268,6 +268,32 @@ WGPUBindGroup select_semantic_image_uniform_bind_group(
             : nullptr;
 }
 
+WGPUBindGroup select_semantic_native_fast_uniform_bind_group(
+    progpu_native_engine& engine,
+    std::uint32_t target_layer) noexcept {
+    return target_layer == PROGPU_NATIVE_SCENE_NO_INDEX
+        ? engine.semantic_destination_sampling_active
+            ? engine.semantic_root_slot.native_fast_uniform_bind_group
+            : engine.compiled->native_fast_uniform_bind_group
+        : target_layer < engine.semantic_layer_slots.size()
+            ? engine.semantic_layer_slots[target_layer]
+                .native_fast_uniform_bind_group
+            : nullptr;
+}
+
+WGPUBindGroup select_semantic_native_text_clip_uniform_bind_group(
+    progpu_native_engine& engine,
+    std::uint32_t target_layer) noexcept {
+    return target_layer == PROGPU_NATIVE_SCENE_NO_INDEX
+        ? engine.semantic_destination_sampling_active
+            ? engine.semantic_root_slot.native_text_clip_uniform_bind_group
+            : engine.compiled->native_text_clip_uniform_bind_group
+        : target_layer < engine.semantic_layer_slots.size()
+            ? engine.semantic_layer_slots[target_layer]
+                .native_text_clip_uniform_bind_group
+            : nullptr;
+}
+
 template<typename Commands>
 progpu_native_status encode_semantic_analytic_draw(
     progpu_native_engine& engine,
@@ -480,6 +506,30 @@ progpu_native_status encode_semantic_glyph_draw(
         const std::uint32_t vertex_count = paint.kind == PROGPU_NATIVE_SCENE_GLYPH_PAINT_TEXTURE &&
             (paint.flags & PROGPU_NATIVE_SCENE_GLYPH_PAINT_BOUNDED) != 0U ? 12U : 6U;
         Commands::draw(encoder, vertex_count, draw.instance_count, 0U, draw.first_instance);
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (!masked && draw.uses_inline_clip) {
+        if (!ensure_native_text_clip_uniform_bind_group(engine)) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The native inline-clipped glyph pipeline could not be prepared.");
+        }
+        WGPUBindGroup clip_uniform_group =
+            select_semantic_native_text_clip_uniform_bind_group(engine, target_layer);
+        if (clip_uniform_group == nullptr || engine.native_text_clip_pipeline == nullptr) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The native inline-clipped glyph binding is incomplete.");
+        }
+        Commands::set_pipeline(encoder, engine.native_text_clip_pipeline);
+        Commands::set_bind_group(encoder, 0U, clip_uniform_group);
+        Commands::set_bind_group(encoder, 1U, engine.text_atlas_bind_group);
+        Commands::set_vertex_buffer(
+            encoder,
+            batched_instance_buffer != nullptr ? batched_instance_buffer : engine.compiled->text_vertex_buffer,
+            instance_bytes);
+        Commands::draw(
+            encoder, 6U, draw.instance_count, 0U, draw.first_instance);
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
     if (masked && !chained && engine.text_masked_pipeline == nullptr &&
@@ -748,6 +798,116 @@ progpu_native_status record_semantic_image_draw(
     return encode_semantic_image_draw<semantic_span_record_commands>(
         engine, &store, draw, target_layer, mask_bind_group,
         mask_chain_bind_group);
+}
+
+template<typename Commands>
+progpu_native_status encode_semantic_solid_box_draw(
+    progpu_native_engine& engine,
+    typename Commands::encoder_type encoder,
+    const semantic_solid_box_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer = nullptr) {
+    if (draw.instance_count == 0U) {
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (!ensure_native_fast_uniform_bind_group(engine)) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native instanced solid-box pipeline could not be prepared.");
+    }
+    WGPUBindGroup uniform_group =
+        select_semantic_native_fast_uniform_bind_group(engine, target_layer);
+    WGPUBuffer vertex_buffer = batched_instance_buffer != nullptr
+        ? batched_instance_buffer
+        : engine.compiled->solid_box_buffer;
+    const std::uint64_t bytes = batched_instance_buffer != nullptr
+        ? engine.compiled->batched_solid_box_capacity
+        : engine.compiled->solid_box_buffer_size;
+    if (encoder == nullptr || uniform_group == nullptr || vertex_buffer == nullptr) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native instanced solid-box draw binding is incomplete.");
+    }
+    Commands::set_pipeline(
+        encoder,
+        draw.opaque ? engine.native_solid_box_opaque_pipeline : engine.native_solid_box_pipeline);
+    Commands::set_bind_group(encoder, 0U, uniform_group);
+    Commands::set_vertex_buffer(encoder, vertex_buffer, bytes);
+    Commands::draw(encoder, 6U, draw.instance_count, 0U, draw.first_instance);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+template<typename Commands>
+progpu_native_status encode_semantic_stroke_draw(
+    progpu_native_engine& engine,
+    typename Commands::encoder_type encoder,
+    const semantic_stroke_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer = nullptr) {
+    if (draw.instance_count == 0U) {
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (!ensure_native_fast_uniform_bind_group(engine)) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native instanced stroke pipeline could not be prepared.");
+    }
+    WGPUBindGroup uniform_group =
+        select_semantic_native_fast_uniform_bind_group(engine, target_layer);
+    WGPUBuffer vertex_buffer = batched_instance_buffer != nullptr
+        ? batched_instance_buffer
+        : engine.compiled->stroke_buffer;
+    const std::uint64_t bytes = batched_instance_buffer != nullptr
+        ? engine.compiled->batched_stroke_capacity
+        : engine.compiled->stroke_buffer_size;
+    if (encoder == nullptr || uniform_group == nullptr || vertex_buffer == nullptr) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native instanced stroke draw binding is incomplete.");
+    }
+    Commands::set_pipeline(encoder, engine.native_stroke_pipeline);
+    Commands::set_bind_group(encoder, 0U, uniform_group);
+    Commands::set_vertex_buffer(encoder, vertex_buffer, bytes);
+    Commands::draw(encoder, 6U, draw.instance_count, 0U, draw.first_instance);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status record_semantic_solid_box_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    const semantic_solid_box_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer) {
+    return encode_semantic_solid_box_draw<semantic_span_record_commands>(
+        engine, &store, draw, target_layer, batched_instance_buffer);
+}
+
+progpu_native_status encode_semantic_solid_box_bundle_draw(
+    progpu_native_engine& engine,
+    WGPURenderBundleEncoder encoder,
+    const semantic_solid_box_draw& draw,
+    std::uint32_t target_layer) {
+    return encode_semantic_solid_box_draw<semantic_render_bundle_commands>(
+        engine, encoder, draw, target_layer);
+}
+
+progpu_native_status record_semantic_stroke_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    const semantic_stroke_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer) {
+    return encode_semantic_stroke_draw<semantic_span_record_commands>(
+        engine, &store, draw, target_layer, batched_instance_buffer);
+}
+
+progpu_native_status encode_semantic_stroke_bundle_draw(
+    progpu_native_engine& engine,
+    WGPURenderBundleEncoder encoder,
+    const semantic_stroke_draw& draw,
+    std::uint32_t target_layer) {
+    return encode_semantic_stroke_draw<semantic_render_bundle_commands>(
+        engine, encoder, draw, target_layer);
 }
 
 bool replay_semantic_span_commands(

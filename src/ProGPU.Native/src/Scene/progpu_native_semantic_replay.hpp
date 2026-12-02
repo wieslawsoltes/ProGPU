@@ -31,6 +31,11 @@ struct semantic_analytic_page {
     std::uint32_t target_height = 0U;
     bool cache_valid = false;
     std::vector<semantic_analytic_draw> draws;
+    // Per-draw routing: 0 = legacy vector_vertex, 1 = instanced solid_box, 2 = instanced stroke.
+    std::vector<std::uint8_t> draw_fast_kind;
+    std::vector<std::uint32_t> draw_fast_index;
+    std::vector<semantic_solid_box_draw> solid_box_draws;
+    std::vector<semantic_stroke_draw> stroke_draws;
     // What the two buffers hold, so that a new page writes what changed.
     progpu::native::range_upload_mirror vertex_mirror;
     progpu::native::range_upload_mirror index_mirror;
@@ -86,6 +91,7 @@ struct semantic_glyph_page {
     std::vector<progpu_native_path_segment> segments;
     std::vector<progpu_native_positioned_glyph> glyphs;
     std::vector<std::uint32_t> style_indices;
+    std::vector<std::uint32_t> inline_clips;
     std::vector<std::uint32_t> paint_indices;
     std::vector<std::uint32_t> rendering_modes;
     std::vector<progpu_native_scene_glyph_paint> paints;
@@ -443,9 +449,13 @@ struct semantic_layer_slot {
     WGPUBindGroup analytic_uniform_bind_group = nullptr;
     WGPUBindGroup text_uniform_bind_group = nullptr;
     WGPUBindGroup image_uniform_bind_group = nullptr;
+    WGPUBindGroup native_fast_uniform_bind_group = nullptr;
+    WGPUBindGroup native_text_clip_uniform_bind_group = nullptr;
     WGPUBuffer bound_analytic_brush_buffer = nullptr;
     WGPUBuffer bound_analytic_gradient_buffer = nullptr;
     WGPUBuffer bound_text_style_buffer = nullptr;
+    WGPUBuffer bound_inline_clip_buffer = nullptr;
+    WGPUBuffer bound_native_text_style_buffer = nullptr;
     progpu::native::gpu_uniforms cached_uniforms{};
     bool uniform_cache_valid = false;
     std::uint32_t width = 0U;

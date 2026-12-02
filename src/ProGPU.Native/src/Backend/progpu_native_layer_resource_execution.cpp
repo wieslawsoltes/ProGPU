@@ -11,6 +11,7 @@
 
 #include "progpu_webgpu_compat.hpp"
 #include "progpu_native_engine.hpp"
+#include "progpu_native_fast_pipelines.hpp"
 #include "progpu_native_effect_plan.hpp"
 #include "progpu_native_pipeline.hpp"
 #include "progpu_native_replay_execution.hpp"
@@ -406,6 +407,9 @@ bool ensure_semantic_layer_slot_bindings(
             return false;
         }
         slot.bound_text_style_buffer = engine.compiled->text_style_buffer;
+    }
+    if (!ensure_semantic_layer_fast_bindings(engine, slot)) {
+        return false;
     }
     return true;
 }
@@ -1083,6 +1087,74 @@ bool create_semantic_layer_mask_binding(
         operation.mask_uniform_upload_bytes += sizeof(chain_uniforms);
     }
     ++engine.layer_mask_bind_group_generation;
+    return true;
+}
+
+bool create_inline_analytic_mask_uniforms(
+    const std::byte* bytes,
+    const progpu_native_scene_resource& resource,
+    const semantic::scissor& target_extent,
+    float dpi_scale,
+    const progpu_native_scene_presentation& presentation,
+    std::array<gpu_mask_sampling_uniforms, 4U>& out_uniforms,
+    std::uint32_t& out_count) noexcept {
+    out_count = 0U;
+    semantic::semantic_layer_mask parsed{};
+    std::uint32_t error_offset = 0U;
+    if (!semantic::validate_layer_mask_resource(
+            bytes, resource, error_offset, &parsed)) {
+        return false;
+    }
+    if (parsed.kind != PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE &&
+        parsed.kind != PROGPU_NATIVE_SCENE_LAYER_MASK_ANALYTIC_CHAIN) {
+        return false;
+    }
+    const auto build_one = [&](
+        const progpu_native_scene_layer_mask& source,
+        gpu_mask_sampling_uniforms& uniforms) noexcept {
+        if ((source.flags & PROGPU_NATIVE_SCENE_LAYER_MASK_AXIS_CLIP_AREA) != 0U) {
+            std::array<float, 4U> bounds{};
+            if (!semantic::try_resolve_semantic_axis_clip_pixel_bounds(
+                    source.bounds, target_extent, presentation, bounds)) {
+                return false;
+            }
+            uniforms = {};
+            uniforms.coordinate0[0] = 1.0F;
+            uniforms.coordinate1[1] = 1.0F;
+            std::copy(bounds.begin(), bounds.end(), uniforms.bounds);
+            uniforms.options[0] = 5.0F;
+            uniforms.options[1] = 1.0F;
+            return true;
+        }
+        progpu_native_group_mask mask{};
+        mask.struct_size = sizeof(mask);
+        mask.kind = PROGPU_NATIVE_GROUP_MASK_ROUNDED_RECTANGLE;
+        mask.bounds = source.bounds;
+        mask.transform = semantic::localize_semantic_transform(
+            source.transform, target_extent, presentation, dpi_scale);
+        std::copy_n(source.corner_radii_x, 4U, mask.corner_radii_x);
+        std::copy_n(source.corner_radii_y, 4U, mask.corner_radii_y);
+        mask.opacity = source.opacity;
+        normalize_group_mask_radii(mask);
+        return create_rounded_group_mask_uniforms(mask, dpi_scale, uniforms);
+    };
+    if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_ROUNDED_RECTANGLE) {
+        if (!build_one(parsed.analytic, out_uniforms[0])) {
+            return false;
+        }
+        out_count = 1U;
+        return true;
+    }
+    const std::uint32_t count = parsed.chain.mask_count;
+    if (count == 0U || count > 4U) {
+        return false;
+    }
+    for (std::uint32_t i = 0U; i < count; ++i) {
+        if (!build_one(parsed.chain.masks[i], out_uniforms[i])) {
+            return false;
+        }
+    }
+    out_count = count;
     return true;
 }
 

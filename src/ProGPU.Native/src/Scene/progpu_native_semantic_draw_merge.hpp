@@ -75,6 +75,12 @@ struct semantic_glyph_draw {
     std::uint32_t first_instance = 0U;
     std::uint32_t instance_count = 0U;
     std::uint32_t paint_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    bool uses_inline_clip = false;
+    bool has_inline_scissor = false;
+    std::uint32_t scissor_x = 0U;
+    std::uint32_t scissor_y = 0U;
+    std::uint32_t scissor_width = 0U;
+    std::uint32_t scissor_height = 0U;
 
     bool operator==(const semantic_glyph_draw&) const = default;
 };
@@ -83,7 +89,56 @@ inline bool try_merge_semantic_glyph_draw(
     semantic_glyph_draw& retained,
     const semantic_glyph_draw& next) noexcept {
     if (retained.paint_index != next.paint_index ||
+        retained.uses_inline_clip != next.uses_inline_clip ||
         retained.instance_count == 0U || next.instance_count == 0U ||
+        retained.instance_count >
+            std::numeric_limits<std::uint32_t>::max() - next.instance_count ||
+        retained.first_instance + retained.instance_count !=
+            next.first_instance) {
+        return false;
+    }
+    retained.instance_count += next.instance_count;
+    return true;
+}
+
+struct semantic_solid_box_draw {
+    std::uint32_t first_instance = 0U;
+    std::uint32_t instance_count = 0U;
+    bool opaque = false;
+    float bounds_min[2]{};
+    float bounds_max[2]{};
+
+    bool operator==(const semantic_solid_box_draw&) const = default;
+};
+
+inline bool try_merge_semantic_solid_box_draw(
+    semantic_solid_box_draw& retained,
+    const semantic_solid_box_draw& next) noexcept {
+    if (retained.opaque != next.opaque ||
+        retained.instance_count == 0U || next.instance_count == 0U ||
+        retained.instance_count >
+            std::numeric_limits<std::uint32_t>::max() - next.instance_count ||
+        retained.first_instance + retained.instance_count !=
+            next.first_instance) {
+        return false;
+    }
+    retained.instance_count += next.instance_count;
+    return true;
+}
+
+struct semantic_stroke_draw {
+    std::uint32_t first_instance = 0U;
+    std::uint32_t instance_count = 0U;
+    float bounds_min[2]{};
+    float bounds_max[2]{};
+
+    bool operator==(const semantic_stroke_draw&) const = default;
+};
+
+inline bool try_merge_semantic_stroke_draw(
+    semantic_stroke_draw& retained,
+    const semantic_stroke_draw& next) noexcept {
+    if (retained.instance_count == 0U || next.instance_count == 0U ||
         retained.instance_count >
             std::numeric_limits<std::uint32_t>::max() - next.instance_count ||
         retained.first_instance + retained.instance_count !=

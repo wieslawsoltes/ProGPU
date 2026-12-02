@@ -221,6 +221,25 @@ struct semantic_compiled_scene {
     std::vector<gpu_glyph_instance> batched_glyph_instances;
     WGPUBuffer batched_glyph_buffer = nullptr;
     std::uint64_t batched_glyph_capacity = 0U;
+    // Inline storage-buffer analytic clips + compact instanced solid-box and stroke pages.
+    std::vector<progpu::native::gpu_mask_sampling_uniforms> inline_analytic_clips;
+    WGPUBuffer inline_analytic_clip_buffer = nullptr;
+    std::uint64_t inline_analytic_clip_buffer_size = 0U;
+    WGPUBindGroup native_fast_uniform_bind_group = nullptr;
+    WGPUBindGroup native_text_clip_uniform_bind_group = nullptr;
+    WGPUBuffer native_text_clip_bound_style_buffer = nullptr;
+    std::vector<progpu::native::gpu_solid_box_instance> solid_box_instances;
+    WGPUBuffer solid_box_buffer = nullptr;
+    std::uint64_t solid_box_buffer_size = 0U;
+    std::vector<progpu::native::gpu_solid_box_instance> batched_solid_box_instances;
+    WGPUBuffer batched_solid_box_buffer = nullptr;
+    std::uint64_t batched_solid_box_capacity = 0U;
+    std::vector<progpu::native::gpu_stroke_instance> stroke_instances;
+    WGPUBuffer stroke_buffer = nullptr;
+    std::uint64_t stroke_buffer_size = 0U;
+    std::vector<progpu::native::gpu_stroke_instance> batched_stroke_instances;
+    WGPUBuffer batched_stroke_buffer = nullptr;
+    std::uint64_t batched_stroke_capacity = 0U;
     std::vector<std::byte> path_brush_bytes;
     std::uint32_t path_content_revision = 0U;
     float path_dpi_scale = 0.0F;
@@ -623,6 +642,16 @@ struct progpu_native_engine {
     WGPURenderPipeline analytic_opaque_pipeline = nullptr;
     WGPURenderPipeline analytic_mask_chain_pipeline = nullptr;
     WGPURenderPipeline analytic_brush_mask_pipeline = nullptr;
+    // Native lean instanced pipelines with inline storage-buffer analytic clipping.
+    WGPUShaderModule native_solid_box_shader = nullptr;
+    WGPUShaderModule native_stroke_shader = nullptr;
+    WGPUShaderModule native_text_clip_shader = nullptr;
+    WGPUBindGroupLayout native_fast_uniform_layout = nullptr;
+    WGPUBindGroupLayout native_text_clip_uniform_layout = nullptr;
+    WGPURenderPipeline native_solid_box_pipeline = nullptr;
+    WGPURenderPipeline native_solid_box_opaque_pipeline = nullptr;
+    WGPURenderPipeline native_stroke_pipeline = nullptr;
+    WGPURenderPipeline native_text_clip_pipeline = nullptr;
     WGPUBindGroupLayout uniform_layout = nullptr;
     WGPUBindGroupLayout analytic_uniform_layout = nullptr;
     WGPUBindGroupLayout analytic_atlas_layout = nullptr;
@@ -2068,6 +2097,19 @@ struct progpu_native_engine {
         auto& scene = *compiled;
         release_bind_group(scene.analytic_uniform_bind_group);
         release_bind_group(scene.text_uniform_bind_group);
+        release_bind_group(scene.native_fast_uniform_bind_group);
+        release_bind_group(scene.native_text_clip_uniform_bind_group);
+        scene.native_text_clip_bound_style_buffer = nullptr;
+        release_buffer(scene.inline_analytic_clip_buffer);
+        scene.inline_analytic_clip_buffer_size = 0U;
+        release_buffer(scene.solid_box_buffer);
+        scene.solid_box_buffer_size = 0U;
+        release_buffer(scene.batched_solid_box_buffer);
+        scene.batched_solid_box_capacity = 0U;
+        release_buffer(scene.stroke_buffer);
+        scene.stroke_buffer_size = 0U;
+        release_buffer(scene.batched_stroke_buffer);
+        scene.batched_stroke_capacity = 0U;
         release_buffer(scene.analytic_brush_buffer);
         release_buffer(scene.analytic_gradient_buffer);
         release_buffer(scene.text_style_buffer);
@@ -2246,6 +2288,14 @@ struct progpu_native_engine {
                 wgpuBindGroupRelease(slot.image_uniform_bind_group);
                 slot.image_uniform_bind_group = nullptr;
             }
+            if (slot.native_fast_uniform_bind_group != nullptr) {
+                wgpuBindGroupRelease(slot.native_fast_uniform_bind_group);
+                slot.native_fast_uniform_bind_group = nullptr;
+            }
+            if (slot.native_text_clip_uniform_bind_group != nullptr) {
+                wgpuBindGroupRelease(slot.native_text_clip_uniform_bind_group);
+                slot.native_text_clip_uniform_bind_group = nullptr;
+            }
             if (slot.bind_group != nullptr) {
                 wgpuBindGroupRelease(slot.bind_group);
                 slot.bind_group = nullptr;
@@ -2280,6 +2330,8 @@ struct progpu_native_engine {
             slot.bound_analytic_brush_buffer = nullptr;
             slot.bound_analytic_gradient_buffer = nullptr;
             slot.bound_text_style_buffer = nullptr;
+            slot.bound_inline_clip_buffer = nullptr;
+            slot.bound_native_text_style_buffer = nullptr;
             slot.uniform_cache_valid = false;
             slot.width = 0U;
             slot.height = 0U;
@@ -2485,7 +2537,35 @@ struct progpu_native_engine {
                 wgpuBindGroupRelease(slot.text_uniform_bind_group);
                 slot.text_uniform_bind_group = nullptr;
             }
+            if (slot.native_text_clip_uniform_bind_group != nullptr) {
+                wgpuBindGroupRelease(slot.native_text_clip_uniform_bind_group);
+                slot.native_text_clip_uniform_bind_group = nullptr;
+            }
             slot.bound_text_style_buffer = nullptr;
+            slot.bound_native_text_style_buffer = nullptr;
+        };
+        for (auto& slot : semantic_layer_slots) {
+            release_slot(slot);
+        }
+        release_slot(semantic_root_slot);
+        release_slot(semantic_advanced_source_slot);
+        release_slot(semantic_layer_coverage_slot);
+        release_slot(semantic_advanced_output_slot);
+    }
+
+    void release_semantic_layer_inline_clip_bindings() noexcept {
+        release_semantic_render_bundle();
+        const auto release_slot = [](semantic_layer_slot& slot) noexcept {
+            if (slot.native_fast_uniform_bind_group != nullptr) {
+                wgpuBindGroupRelease(slot.native_fast_uniform_bind_group);
+                slot.native_fast_uniform_bind_group = nullptr;
+            }
+            if (slot.native_text_clip_uniform_bind_group != nullptr) {
+                wgpuBindGroupRelease(slot.native_text_clip_uniform_bind_group);
+                slot.native_text_clip_uniform_bind_group = nullptr;
+            }
+            slot.bound_inline_clip_buffer = nullptr;
+            slot.bound_native_text_style_buffer = nullptr;
         };
         for (auto& slot : semantic_layer_slots) {
             release_slot(slot);
@@ -3078,6 +3158,33 @@ struct progpu_native_engine {
         }
         if (analytic_brush_mask_pipeline != nullptr) {
             wgpuRenderPipelineRelease(analytic_brush_mask_pipeline);
+        }
+        if (native_solid_box_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_solid_box_pipeline);
+        }
+        if (native_solid_box_opaque_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_solid_box_opaque_pipeline);
+        }
+        if (native_stroke_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_stroke_pipeline);
+        }
+        if (native_text_clip_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_text_clip_pipeline);
+        }
+        if (native_fast_uniform_layout != nullptr) {
+            wgpuBindGroupLayoutRelease(native_fast_uniform_layout);
+        }
+        if (native_text_clip_uniform_layout != nullptr) {
+            wgpuBindGroupLayoutRelease(native_text_clip_uniform_layout);
+        }
+        if (native_solid_box_shader != nullptr) {
+            wgpuShaderModuleRelease(native_solid_box_shader);
+        }
+        if (native_stroke_shader != nullptr) {
+            wgpuShaderModuleRelease(native_stroke_shader);
+        }
+        if (native_text_clip_shader != nullptr) {
+            wgpuShaderModuleRelease(native_text_clip_shader);
         }
         if (semantic_mask_chain_layout != nullptr) {
             wgpuBindGroupLayoutRelease(semantic_mask_chain_layout);
