@@ -22,16 +22,22 @@ const MAX_FONT_BYTES: usize = 256 * 1024 * 1024;
 /// Original geometry/import error classes. A failed candidate is never published.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeParagraphGeometryError {
+    /// A geometry request or shared raster parameter is invalid.
     #[error("invalid native paragraph geometry argument")]
     InvalidArgument,
+    /// A retained layout or imported record failed source admission.
     #[error("invalid retained paragraph layout or resource records")]
     InvalidLayout,
+    /// A requested logical-to-physical mapping could not be represented exactly.
     #[error("unsupported exact physical paragraph mapping")]
     UnsupportedMapping,
+    /// The original outline converter rejected the request.
     #[error("native outline conversion failed: {0:?}")]
     OutlineConversion(NativeHintedOutlineError),
+    /// A required output inventory exceeds its supported extent.
     #[error("native paragraph resource capacity exceeded")]
     InsufficientCapacity,
+    /// A private retained resource could not be allocated.
     #[error("native paragraph resource allocation failed")]
     ResourceExhausted,
 }
@@ -479,44 +485,57 @@ impl NativeParagraphGeometry {
         let source = records.copy_into(source)?;
         Ok((base, source))
     }
+    /// Borrow the original source-double paragraph when retained by this producer.
     pub fn source_paragraph(&self) -> Option<&Arc<NativeSourceParagraph>> {
         self.source_paragraph.as_ref()
     }
+    /// Borrow original source-precision interaction records when available.
     pub fn source_interaction(&self) -> Option<NativeSourceInteraction<'_>> {
         self.source_records
             .as_ref()
             .map(NativeSourceResource::interaction)
     }
+    /// Borrow the complete source-double companion resource when present.
     pub fn source_records(&self) -> Option<&NativeSourceResource> {
         self.source_records.as_ref()
     }
+    /// Borrow the original hinted paragraph for a directly produced generation.
     pub fn paragraph(&self) -> Option<&Arc<NativeHintedParagraph>> {
         self.paragraph.as_ref()
     }
+    /// Borrow the full retained flat geometry and placement records.
     pub fn records(&self) -> &NativeParagraphResource {
         &self.records
     }
+    /// Whether this geometry was constructed from copied resource records.
     pub fn is_imported(&self) -> bool {
         self.paragraph.is_none()
     }
+    /// Exact DPI scale of the captured physical outline frame.
     pub fn dpi_scale(&self) -> f32 {
         self.records.metadata.dpi_scale
     }
+    /// Projection policy retained by the geometry producer.
     pub fn projection(&self) -> NativeHintedProjection {
         self.records.metadata.projection
     }
+    /// Original coverage policy retained by the geometry producer.
     pub fn coverage(&self) -> NativeHintedCoverage {
         self.records.metadata.coverage
     }
+    /// Borrow the canonical outline descriptors, including empty slots.
     pub fn outlines(&self) -> &[NativeHintedOutline] {
         &self.records.outlines
     }
+    /// Borrow the exact segment stream indexed by the outline descriptors.
     pub fn segments(&self) -> &[Segment] {
         &self.records.segments
     }
+    /// Borrow original positioned occurrences and their descriptor ownership.
     pub fn occurrences(&self) -> &[NativeParagraphOccurrence] {
         &self.occurrences
     }
+    /// Retain this geometry as replay input with its original placement and frames.
     pub fn into_replay(self: Arc<Self>) -> Result<FontReplayGeometry, FontPolicyError> {
         FontReplayGeometry::from_paragraph_source(self)
     }

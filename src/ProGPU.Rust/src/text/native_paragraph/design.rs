@@ -6,32 +6,51 @@ pub use flow::*;
 /// Original explicit styled selection; empty inventory selects native fallback.
 #[derive(Clone, Debug)]
 pub struct NativeDesignStyle {
+    /// First source scalar covered by this style.
     pub scalar_start: u32,
+    /// Number of consecutive covered scalars.
     pub scalar_count: u32,
+    /// Selected font in the paragraph inventory.
     pub font_index: u32,
+    /// Conversion from design units to the source logical frame.
     pub scale: f32,
+    /// Original OpenType feature overrides for this style.
     pub features: Vec<NativeFeature>,
+    /// Original language tag used for shaping.
     pub language: Tag,
+    /// Original number-symbol settings for this interval.
     pub number_substitution: NativeNumberSubstitution,
 }
 /// Original inline-object slot. Objects are retained items, never shaped glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeInlineObject {
+    /// Source scalar identifying the object occurrence.
     pub scalar_index: u32,
+    /// Logical inline measure.
     pub width: f32,
+    /// Logical extent above the baseline.
     pub ascent: f32,
+    /// Logical extent below the baseline.
     pub descent: f32,
 }
+/// Retained original inline objects and style metrics used by the line writer.
 #[derive(Clone, Debug, Default)]
 pub struct NativeInlineFlow {
+    /// Original vertical text metrics in style order.
     pub style_metrics: Vec<NativeTextItemMetrics>,
+    /// Inline object descriptors keyed by their source scalar slots.
     pub objects: Vec<NativeInlineObject>,
 }
+/// Layout and continuation policy for an unhinted design paragraph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeDesignOptions {
+    /// Original line-fitting, alignment, and trimming options.
     pub layout: NativeTextLayoutOptions,
+    /// Original tab stops and reference frame.
     pub tabs: NativeTextTabs,
+    /// Optional continuation at a complete source cluster boundary.
     pub continuation_start: Option<i32>,
+    /// Whether to measure intrinsic widths on the retained source.
     pub measure_intrinsic_widths: bool,
 }
 impl Default for NativeDesignOptions {
@@ -47,26 +66,42 @@ impl Default for NativeDesignOptions {
 /// Actual design-run ownership or the original explicit nonfont item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDesignOccurrence {
+    /// An actual shaped glyph from one retained design run.
     Glyph {
+        /// Slot of the retained source run.
         run_index: u32,
+        /// Original occurrence within the run's glyph output.
         run_glyph_index: u32,
     },
+    /// Original tab represented as an independent layout item.
     Tab {
+        /// Source scalar slot of the tab.
         scalar_index: u32,
+        /// Font slot associated with the tab's original style.
         font_index: u32,
     },
+    /// Original inline object represented as an independent layout item.
     InlineObject {
+        /// Slot in the retained inline object inventory.
         object_index: u32,
     },
 }
+/// Actual unhinted shaping generation and its source partition.
 #[derive(Debug)]
 pub struct NativeDesignRun {
+    /// Original owned shaping output for this run.
     pub generation: Arc<NativeRun>,
+    /// Range of original scalar slots consumed by the run.
     pub scalar_range: Range<u32>,
+    /// Range in the retained logical glyph order.
     pub logical_range: Range<u32>,
+    /// Index of the original source font.
     pub font_index: u32,
+    /// Explicit source style index when the paragraph supplied styles.
     pub style_index: Option<u32>,
+    /// Source embedding level resolved before visual permutation.
     pub bidi_level: i8,
+    /// Original style scale applied to the design glyphs.
     pub scale: f32,
 }
 /// Complete original paragraph generation. Reflow does not discard hidden runs,
@@ -98,76 +133,100 @@ pub struct NativeDesignSource {
     metrics: Vec<NativeTextItemMetrics>,
 }
 impl NativeDesignSource {
+    /// Borrow original decoded scalars and their exact source spans.
     pub fn source(&self) -> &[UnicodeScalar] {
         &self.source
     }
+    /// Borrow source scalars after any original number substitution.
     pub fn admitted_source(&self) -> &[UnicodeScalar] {
         &self.input
     }
+    /// Borrow the entire source font inventory.
     pub fn fonts(&self) -> &[SfntFace] {
         &self.fonts
     }
+    /// Borrow the original ordered explicit style intervals.
     pub fn styles(&self) -> &[NativeDesignStyle] {
         &self.styles
     }
+    /// Borrow frozen shaping settings shared by reflow.
     pub fn shaping(&self) -> &NativeParagraphShaping {
         &self.shaping
     }
+    /// Borrow explicit original inline object and style-metric records when present.
     pub fn inline_flow(&self) -> Option<&NativeInlineFlow> {
         self.inline.as_ref()
     }
+    /// Base embedding level of the resolved paragraph.
     pub fn paragraph_level(&self) -> i8 {
         self.paragraph_level
     }
+    /// Whether original digit classes were used in bidi resolution.
     pub fn preserves_source_digit_bidi(&self) -> bool {
         self.source_digit_bidi
     }
+    /// Resolved bidi levels in source scalar order.
     pub fn scalar_levels(&self) -> &[BidiLevel] {
         &self.scalar_levels
     }
+    /// Borrow the resolved source script partition.
     pub fn script_runs(&self) -> &[ScriptRun] {
         &self.scripts
     }
+    /// Borrow the complete original grapheme inventory.
     pub fn graphemes(&self) -> &[GraphemeCluster] {
         &self.graphemes
     }
+    /// Borrow the source runs and their selected font fallback slots.
     pub fn fallback_runs(&self) -> &[NativeFallbackRun] {
         &self.fallback
     }
+    /// Line-break classes in original scalar order.
     pub fn line_break_classes(&self) -> &[LineBreakClass] {
         &self.line_classes
     }
+    /// Resolved break opportunities in source scalar order.
     pub fn scalar_breaks(&self) -> &[LineBreakKind] {
         &self.scalar_breaks
     }
+    /// Borrow the complete original design run inventory.
     pub fn runs(&self) -> &[NativeDesignRun] {
         &self.runs
     }
+    /// Borrow logical layout items before visual permutation or trimming.
     pub fn logical_glyphs(&self) -> &[ShapingGlyph] {
         &self.logical
     }
+    /// Original resolved levels in logical layout item order.
     pub fn logical_bidi_levels(&self) -> &[i8] {
         &self.levels
     }
+    /// Original font slots in logical layout item order.
     pub fn logical_font_indices(&self) -> &[u32] {
         &self.font_indices
     }
+    /// Source design scale for each logical item.
     pub fn glyph_scales(&self) -> &[f32] {
         &self.scales
     }
+    /// Original shaping or nonfont owner for each logical item.
     pub fn logical_owners(&self) -> &[NativeDesignOccurrence] {
         &self.owners
     }
+    /// Break opportunities following logical item slots.
     pub fn breaks_after(&self) -> &[LineBreakKind] {
         &self.breaks
     }
+    /// Original vertical metrics in logical item order.
     pub fn item_metrics(&self) -> &[NativeTextItemMetrics] {
         &self.metrics
     }
+    /// Whether original tabs are resolved incrementally during line placement.
     pub fn uses_incremental_tabs(&self) -> bool {
         self.tab_flow
     }
 }
+/// Width-specific design placement retaining its complete original source.
 #[derive(Debug)]
 pub struct NativeDesignParagraph {
     source: Arc<NativeDesignSource>,
@@ -373,24 +432,31 @@ impl NativeDesignParagraph {
     pub fn reflow(&self, options: NativeDesignOptions) -> Result<Arc<Self>, NativeParagraphError> {
         Self::place(self.source.clone(), options)
     }
+    /// Borrow the complete source generation shared by reflowed placements.
     pub fn source(&self) -> &Arc<NativeDesignSource> {
         &self.source
     }
+    /// Original layout and continuation options used by this placement.
     pub fn options(&self) -> NativeDesignOptions {
         self.options
     }
+    /// Borrow positioned layout items in visual line order.
     pub fn glyphs(&self) -> &[NativeParagraphPositionedRecord] {
         &self.glyphs
     }
+    /// Borrow the original positioned lines and glyph ranges.
     pub fn lines(&self) -> &[NativePositionedTextLine] {
         &self.lines
     }
+    /// Original owners in placed order. Inserted trimming records may omit one.
     pub fn owners(&self) -> &[Option<NativeDesignOccurrence>] {
         &self.owners
     }
+    /// Aggregate metrics produced for this position set.
     pub fn metrics(&self) -> NativeTextLayoutMetrics {
         self.metrics
     }
+    /// Intrinsic widths when requested by the layout options.
     pub fn intrinsic_widths(&self) -> Option<NativeTextIntrinsicWidths> {
         self.intrinsic
     }

@@ -1,11 +1,15 @@
 //! Original bounded native source candidate fitting and placement witnesses.
 use super::*;
 const MAX_VISITS: usize = 1 << 24;
+/// Original positioned slice retained as a witness for source fitting.
 #[derive(Clone, Debug)]
 pub struct NativeSourceFittedSlice {
+    /// Source run that owns the positioned slice.
     pub run_index: u32,
+    /// Actual original prepared glyph slice and its device placement.
     pub placement: Arc<NativeDevicePositionedSlice>,
 }
+/// Retained source fit, with measured widths and complete placement witnesses.
 #[derive(Debug)]
 pub struct NativeSourceFitting {
     pub(super) first: usize,
@@ -18,27 +22,35 @@ pub struct NativeSourceFitting {
     pub(super) slice_glyph_indices: Vec<u32>,
 }
 impl NativeSourceFitting {
+    /// First logical glyph considered by this fitted paragraph view.
     pub fn first_logical_glyph(&self) -> usize {
         self.first
     }
+    /// Original line measure used for this view.
     pub fn width_policy(&self) -> NativeSourceWidthPolicy {
         self.width_policy
     }
+    /// Borrow the effective glyph fields in the original logical inventory.
     pub fn fitting_glyphs(&self) -> &[ShapingGlyph] {
         &self.glyphs
     }
+    /// Borrow original source advances and offsets in logical order.
     pub fn metrics(&self) -> &[NativeSourceGlyphMetrics] {
         &self.metrics
     }
+    /// Borrow the original ordered fitted line ranges and measures.
     pub fn lines(&self) -> &[NativeSourceFittedLine] {
         &self.lines
     }
+    /// Borrow the actual positioned slices used by the source fit.
     pub fn slices(&self) -> &[NativeSourceFittedSlice] {
         &self.slices
     }
+    /// Borrow the positioning slice index for each logical glyph slot.
     pub fn slice_indices(&self) -> &[u32] {
         &self.slice_indices
     }
+    /// Borrow the matching glyph index inside each selected positioning slice.
     pub fn slice_glyph_indices(&self) -> &[u32] {
         &self.slice_glyph_indices
     }

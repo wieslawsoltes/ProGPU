@@ -1,10 +1,14 @@
 //! Original native raw-directory and selected-SBIX immutable snapshot writer.
 //! This is independent of the managed reader's ASCII tag and signed-size policy.
 use super::*;
+/// Required capacities for a one-glyph SBIX table and its enclosing SFNT.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeGlyphResidentRequirements {
+    /// Required bytes for the rewritten SBIX table.
     pub sbix_bytes: usize,
+    /// Required bytes for the complete standalone SFNT, including alignment.
     pub font_bytes: usize,
+    /// Number of original strike records copied into the resident table.
     pub strike_count: u32,
 }
 struct Record<'a> {
@@ -230,6 +234,7 @@ fn checksum(input: &[u8]) -> u32 {
     sum
 }
 impl SfntFace {
+    /// Validate the complete source inventory and size both resident outputs.
     pub fn native_glyph_resident_requirements(
         &self,
         glyph: u16,

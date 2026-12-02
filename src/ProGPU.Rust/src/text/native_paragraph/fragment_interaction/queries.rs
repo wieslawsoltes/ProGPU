@@ -1,6 +1,7 @@
 //! Original native nearest-hit, source-affinity and full-cluster selection.
 use super::*;
 
+/// Find the nearest measured cluster and report independently whether it contains the point.
 pub fn native_fragment_hit_test(
     boxes: &[NativeClusterBox],
     x: f32,
@@ -102,6 +103,7 @@ pub fn native_fragment_caret_index(
     Ok(caret_index(carets, input_position, trailing_affinity, false)? as u32)
 }
 
+/// Select the original caret for an input boundary and requested affinity.
 pub fn native_fragment_caret(
     carets: &[NativeCaretStop],
     input_position: i32,
@@ -127,6 +129,7 @@ pub fn native_fragment_move_visual_caret(
     Ok(carets[i])
 }
 
+/// Validate the input and count the original merged selection rectangles.
 pub fn native_fragment_selection_requirements(
     boxes: &[NativeClusterBox],
     start: i32,

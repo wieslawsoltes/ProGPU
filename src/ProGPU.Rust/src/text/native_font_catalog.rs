@@ -27,52 +27,73 @@ pub use resident::NativeGlyphResidentRequirements;
 /// a missing character; only actual allocation failure escapes that lazy query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeCatalogError {
+    /// An index, family name, or character lies outside the catalog API's domain.
     #[error("invalid native font catalog argument")]
     InvalidArgument,
+    /// Path conversion or a required file operation failed.
     #[error("native font catalog filesystem failure")]
     Filesystem,
+    /// The selected bytes cannot produce the requested native SFNT face.
     #[error("invalid selected native font")]
     InvalidFont,
+    /// A required scan, cache, or file buffer could not be allocated.
     #[error("native font catalog allocation failed")]
     OutOfMemory,
 }
 /// Counts from the actual bounded discovery reads, including work before failure.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeCatalogScanMetrics {
+    /// Bytes from completed metadata reads, including files later skipped.
     pub bytes_read: u64,
+    /// Supplied roots admitted as directories.
     pub directory_count: u32,
+    /// Distinct supported paths admitted to metadata inspection.
     pub file_count: u32,
+    /// Selected face records published by the scan.
     pub face_count: u32,
+    /// Candidate paths whose resolution or metadata inspection failed.
     pub skipped_file_count: u32,
 }
 /// Failed discovery retains its complete prior catalog and reports actual work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("native font discovery: {error}")]
 pub struct NativeCatalogScanError {
+    /// Failure that prevented the replacement catalog from publishing.
     pub error: NativeCatalogError,
+    /// Work completed by the failed candidate scan.
     pub metrics: NativeCatalogScanMetrics,
 }
 /// Exact native metadata. Strings and paths borrow one immutable catalog
 /// generation; successful discovery requires an exclusive mutable catalog.
 #[derive(Clone, Debug)]
 pub struct NativeCatalogFaceInfo {
+    /// Selected full-name bytes, with family name as the fallback.
     pub full_name: Arc<[u8]>,
+    /// Preferred family, legacy family, or the native filename stem.
     pub family_name: Arc<[u8]>,
     /// Original native narrow path bytes, retained independently of OS path storage.
     pub source_path: Arc<[u8]>,
     /// Actual absolute path used for metadata discovery.
     pub file_path: PathBuf,
+    /// Nonzero native identity derived from the narrow path and collection index.
     pub identity: u64,
+    /// Nonzero ASCII-folded identity of the selected family bytes.
     pub family_identity: u64,
+    /// Zero-based index of the selected face within the original container.
     pub face_index: u32,
+    /// Native OpenType weight class in 1 through 1,000.
     pub weight: u16,
+    /// Native OpenType width class in 1 through 9.
     pub width: u8,
+    /// Upright or italic catalog classification from the original face flags.
     pub slant: NativeFontProviderSlant,
 }
 impl NativeCatalogFaceInfo {
+    /// Borrow the selected full name if its bytes are valid UTF-8.
     pub fn full_name_utf8(&self) -> Option<&str> {
         std::str::from_utf8(&self.full_name).ok()
     }
+    /// Borrow the selected family if its bytes are valid UTF-8.
     pub fn family_name_utf8(&self) -> Option<&str> {
         std::str::from_utf8(&self.family_name).ok()
     }
@@ -121,7 +142,9 @@ struct CharacterKey {
 /// glyph-ink guarantee. Catalog matches deliberately differ from provider matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeCatalogCharacter {
+    /// Selected face in the current sorted catalog.
     pub catalog_index: u32,
+    /// Nonzero glyph from that face's nominal character map.
     pub glyph_index: u16,
 }
 #[derive(Debug)]
@@ -145,12 +168,15 @@ pub struct NativeSystemFontCatalog {
     cache: Mutex<Cache>,
 }
 impl NativeSystemFontCatalog {
+    /// Create an empty catalog. Discovery is explicit and replaces the inventory.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Return the number of sorted face records in the current generation.
     pub fn face_count(&self) -> u32 {
         self.entries.len() as u32
     }
+    /// Borrow one zero-based catalog record until the next successful discovery.
     pub fn face_info(&self, index: u32) -> Option<&NativeCatalogFaceInfo> {
         self.entries.get(index as usize).map(|entry| &entry.info)
     }

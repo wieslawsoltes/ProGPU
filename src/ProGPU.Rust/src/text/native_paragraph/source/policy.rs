@@ -1,55 +1,81 @@
 //! Original native source capture and independent ideal-unit measurement policies.
 use super::*;
+/// Original physical em selection policy for a source capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSourceEmPolicy {
+    /// Require exact representability in 26.6 physical units.
     #[default]
     Exact26_6 = 0,
+    /// Round the double physical em to the nearest pixel with half ties upward.
     NearestHalfUp = 1,
+    /// Round the double physical em to the nearest even pixel on exact ties.
     NearestTiesToEven = 2,
+    /// Multiply the capture floats before rounding to pixels with half ties upward.
     FloatCaptureNearestHalfUp = 3,
 }
+/// Source advance policy applied to the configured native capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSourceAdvancePolicy {
+    /// Keep original physical advances and project their original values to DIPs.
     #[default]
     Unchanged = 0,
+    /// Round the captured X advance to the nearest physical even pixel on ties.
     PhysicalTiesToEven = 1,
+    /// Use original ideal-unit draw advances and a separate ideal line measure.
     SourceIdealUnits = 2,
 }
+/// Source-specific projection policy for captured glyph offsets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSourceOffsetPolicy {
+    /// Project the original captured offsets directly to logical units.
     #[default]
     Unchanged = 0,
+    /// Convert offsets through the original ideal-unit truncation.
     SourceIdealUnits = 1,
 }
 /// Original source doubles and explicit physical capture/projection choices.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourcePolicy {
+    /// Requested scale in logical units per em.
     pub em_size: f64,
+    /// Original physical pixels per DIP.
     pub pixels_per_dip: f64,
+    /// Policy used to resolve the device's physical em.
     pub em_policy: NativeSourceEmPolicy,
+    /// Original captured advance and measurement policy.
     pub advance_policy: NativeSourceAdvancePolicy,
+    /// Original captured offset projection policy.
     pub offset_policy: NativeSourceOffsetPolicy,
 }
+/// Admitted physical settings for the original source capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceDeviceSelection {
+    /// Selected physical pixels per em in 26.6 units.
     pub pixels_per_em_26_6: u32,
+    /// Validated float conversion from physical pixels to logical units.
     pub logical_units_per_physical_pixel: f32,
 }
 /// Original sequential line measure. IdealUnits is independent of draw advances.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum NativeSourceWidthPolicy {
+    /// Accumulate the original logical advances in source order.
     #[default]
     DoubleAdvances,
+    /// Accumulate independent integer ideal widths and project the measured line.
     IdealUnits {
+        /// Original positive DPI shared by every participating style.
         pixels_per_dip: f64,
     },
 }
+/// Current measured source width and its independent integer ideal count.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceWidthAccumulator {
+    /// Current logical line measure.
     pub width: f64,
+    /// Accumulated ideal units when the ideal width policy is active.
     pub ideal_width: i64,
 }
 fn max(a: f64, b: f64) -> f64 {
@@ -74,6 +100,7 @@ pub(super) fn ties_even(v: f64) -> f64 {
     }
 }
 impl NativeSourceWidthPolicy {
+    /// Check whether this measure admits the supplied source DPI.
     pub fn is_valid(self) -> bool {
         match self {
             Self::DoubleAdvances => true,
@@ -82,6 +109,7 @@ impl NativeSourceWidthPolicy {
             }
         }
     }
+    /// Select ideal units only when all styles agree on that policy and DPI.
     pub fn select(styles: &[NativeSourcePolicy]) -> Self {
         let Some(first) = styles.first() else {
             return Self::DoubleAdvances;
@@ -141,6 +169,8 @@ impl NativeSourceWidthAccumulator {
         *self = c;
         Ok(())
     }
+    /// Test the original width constraint with the selected measure.
+    /// An ideal constraint floors the requested width independently.
     pub fn fits(self, maximum_width: f64, policy: NativeSourceWidthPolicy) -> bool {
         if !policy.is_valid() || !maximum_width.is_finite() || maximum_width < 0.0 {
             return false;

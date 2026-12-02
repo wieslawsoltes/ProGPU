@@ -5,8 +5,11 @@ use crate::font::{FontError, SfntFace, Tag, VariationAxis};
 /// Original catalog/variation request; independent of provider's raw u16/u8 style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NativeFontStyleRequest {
+    /// Requested OpenType weight before the selected producer's normalization.
     pub weight: i32,
+    /// Requested OpenType width class before normalization.
     pub width: i32,
+    /// Requested upright, italic, or oblique style.
     pub slant: NativeFontProviderSlant,
     /// Signed 16.16 optical size; nonpositive keeps the face's original default.
     pub optical_size_fixed: i32,
@@ -46,9 +49,13 @@ impl NativeFontStyleRequest {
 /// uses the axis range. Recognized duplicate tags remain separate source slots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeFontStyleVariation {
+    /// Original axis tag for this recognized style setting.
     pub tag: Tag,
+    /// Selected user coordinate in signed 16.16 units.
     pub user_fixed: i32,
+    /// Normalized coordinate in the native signed 2.14 representation.
     pub normalized: i16,
+    /// Original zero-based axis slot within the font.
     pub axis_index: u16,
 }
 fn selected(axis: VariationAxis, request: NativeFontStyleRequest) -> Option<i32> {

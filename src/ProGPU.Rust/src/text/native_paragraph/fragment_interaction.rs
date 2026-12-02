@@ -19,9 +19,13 @@ pub use queries::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NativeFragmentCaretDirection {
+    /// Move to the physical left.
     Left = 0,
+    /// Move to the physical right.
     Right = 1,
+    /// Move to the previous physical row.
     Up = 2,
+    /// Move to the next physical row.
     Down = 3,
 }
 
@@ -29,7 +33,9 @@ pub enum NativeFragmentCaretDirection {
 /// original caller's line origin and ordered advance sum, excluding offsets.
 #[derive(Clone, Copy, Debug)]
 pub enum NativeFragmentCoordinates<'a> {
+    /// Measure from the original positioned glyph coordinates.
     Positioned,
+    /// Measure ordered advances beginning at one original X origin per line.
     AdvanceOrigins(&'a [f32]),
 }
 
@@ -37,24 +43,35 @@ pub enum NativeFragmentCoordinates<'a> {
 /// cluster ends and bidi levels in positioned occurrence order, not source order.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeFragmentInteractionInput<'a> {
+    /// Original positioned glyph records in visual order.
     pub glyphs: &'a [NativeParagraphPositionedRecord],
+    /// Original line records indexing the positioned glyph inventory.
     pub lines: &'a [NativePositionedTextLine],
+    /// Original frame placement for each retained line fragment.
     pub placements: &'a [NativeFragmentPlacement],
+    /// Exclusive source cluster endpoints in positioned order.
     pub cluster_ends: &'a [i32],
+    /// Resolved source levels in positioned order.
     pub bidi_levels: &'a [i8],
+    /// Coordinate policy and any original line X origins.
     pub coordinates: NativeFragmentCoordinates<'a>,
 }
 
+/// Complete caller output capacities required for native fragment interaction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeFragmentInteractionRequirements {
+    /// One cluster box per measured original cluster.
     pub cluster_box_capacity: u32,
     /// Original two-per-cluster upper bound, before caret deduplication.
     pub caret_stop_capacity: u32,
 }
 
+/// Counts written after admission and original caret deduplication.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeFragmentInteractionCounts {
+    /// Number of original measured cluster boxes.
     pub cluster_box_count: u32,
+    /// Number of emitted caret stops in visual order.
     pub caret_stop_count: u32,
 }
 

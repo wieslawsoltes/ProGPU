@@ -4,17 +4,27 @@ use super::*;
 /// does not decode pixels or infer image dimensions from the strike metadata.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeBitmapGlyphData<'a> {
+    /// Encoded image bytes in the selected original strike.
     pub bytes: &'a [u8],
+    /// Original SBIX graphic type or the PNG tag for CBDT.
     pub graphic_type: Tag,
+    /// Selected strike size in pixels per em.
     pub pixels_per_em: u16,
+    /// SBIX strike resolution, or 72 for CBDT.
     pub pixels_per_inch: u16,
+    /// Signed SBIX origin offset on X in strike pixels.
     pub origin_offset_x: i16,
+    /// Signed SBIX origin offset on Y in strike pixels.
     pub origin_offset_y: i16,
+    /// Whether this strike uses the CBDT horizontal bearing fields.
     pub uses_horizontal_metrics: bool,
+    /// Signed horizontal bearing in strike pixels.
     pub bearing_x: i16,
+    /// Signed vertical bearing in strike pixels.
     pub bearing_y: i16,
 }
 impl SfntFace {
+    /// Select the original SBIX strike and resolve its encoded glyph payload.
     pub fn native_sbix_glyph(
         &self,
         glyph: u16,
@@ -47,6 +57,7 @@ impl SfntFace {
         }
         best.ok_or(FontError::InvalidGlyph)
     }
+    /// Select a supported CBLC/CBDT strike and borrow its actual PNG payload.
     pub fn native_cbdt_glyph(
         &self,
         glyph: u16,

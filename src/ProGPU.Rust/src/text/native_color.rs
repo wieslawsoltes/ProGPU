@@ -18,12 +18,16 @@ mod layers;
 mod plan;
 pub use bitmap::{NativeBitmapDecodeExecution, NativeDecodedColorBitmap};
 pub use plan::{NativeColorReplay, NativeColorReplayStep, NativeColorVectorPath};
+/// Failures while selecting or preparing one native color glyph generation.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeColorError {
+    /// Font metadata, source outline, or encoded glyph validation failed.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// Design geometry could not be prepared for replay.
     #[error(transparent)]
     Geometry(#[from] NativeDesignGeometryError),
+    /// Image or retained draw admission failed.
     #[error(transparent)]
     Drawing(#[from] Error),
     /// Retained error value for callers with explicit codec capability admission.
@@ -44,23 +48,32 @@ fn reserve<T>(count: usize) -> Result<Vec<T>> {
 /// Original native foreground entries remain white and keep their independent flag.
 #[derive(Clone, Debug, Default)]
 pub struct NativeColorPaletteSelection {
+    /// Selected original palette index. An unavailable index defaults to zero.
     pub palette_index: u16,
+    /// Immutable ordered CPAL replacements for this resolver.
     pub overrides: Arc<[NativeColorPaletteOverride]>,
 }
+/// One selected COLR layer and its matching design outline owner.
 #[derive(Clone, Debug)]
 pub struct NativeColrLayer {
+    /// Original layer glyph, palette information, and resolved straight color.
     pub record: NativeColorGlyphLayer,
+    /// Outline of that actual glyph at the selected variation coordinates.
     pub outline: Arc<NativeDesignOutline>,
 }
+/// Source presentation selected in the native color-glyph fallback order.
 #[derive(Clone, Debug)]
 pub enum NativeColorPresentation {
     /// Original nonempty COLR v0-prefix layer order, including no-ink layer slots.
     Colr(Arc<[NativeColrLayer]>),
+    /// Decoded OpenType SVG layers from the original font document.
     Svg(NativeSvgGlyph),
+    /// Decoded pixels and placement from the selected bitmap strike.
     Bitmap(NativeDecodedColorBitmap),
     /// No selected color presentation; actual outline/no-ink admission stays separate.
     Monochrome,
 }
+/// One glyph selection retaining its design source, target size, and presentation.
 #[derive(Clone, Debug)]
 pub struct NativeColorGlyph {
     source: Arc<NativeDesignGlyphSource>,
@@ -68,12 +81,15 @@ pub struct NativeColorGlyph {
     presentation: NativeColorPresentation,
 }
 impl NativeColorGlyph {
+    /// Borrow the selected glyph, font, and variation owner.
     pub fn source(&self) -> &Arc<NativeDesignGlyphSource> {
         &self.source
     }
+    /// Physical size used to select and place the color strike.
     pub fn target_pixels_per_em(&self) -> f32 {
         self.target_pixels_per_em
     }
+    /// Borrow the actual selected color or monochrome route.
     pub fn presentation(&self) -> &NativeColorPresentation {
         &self.presentation
     }
@@ -114,6 +130,7 @@ impl Default for NativeColorResolver {
     }
 }
 impl NativeColorResolver {
+    /// Create an empty resolver with an immutable palette policy.
     pub fn new(palette: NativeColorPaletteSelection) -> Self {
         Self {
             palette,
@@ -121,15 +138,19 @@ impl NativeColorResolver {
             paths: HashMap::new(),
         }
     }
+    /// Borrow the palette selection used for all cached generations.
     pub fn palette(&self) -> &NativeColorPaletteSelection {
         &self.palette
     }
+    /// Number of retained default-decoder glyph selections.
     pub fn cached_glyph_count(&self) -> usize {
         self.cache.len()
     }
+    /// Number of retained color layer path records.
     pub fn cached_path_count(&self) -> usize {
         self.paths.len()
     }
+    /// Retire cached glyph and path references. Existing replay owners remain valid.
     pub fn clear(&mut self) {
         self.paths.clear();
         self.cache.clear();

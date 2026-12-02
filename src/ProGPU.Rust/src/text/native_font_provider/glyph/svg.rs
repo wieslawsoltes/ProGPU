@@ -4,9 +4,13 @@ use super::*;
 /// implied by this source query; first matching range and byte bits survive.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSvgGlyphDocument<'a> {
+    /// Original SVG table payload, either XML bytes or one gzip member.
     pub bytes: &'a [u8],
+    /// Inclusive first glyph in the selected range.
     pub first_glyph: u16,
+    /// Inclusive last glyph in the selected range.
     pub last_glyph: u16,
+    /// Whether the selected payload begins with the original gzip signature.
     pub gzip_compressed: bool,
 }
 impl NativeSvgGlyphDocument<'_> {
@@ -54,6 +58,7 @@ impl NativeSvgGlyphDocument<'_> {
     }
 }
 impl SfntFace {
+    /// Borrow the first matching original OpenType SVG document range.
     pub fn native_svg_glyph_document(&self, glyph: u16) -> Result<NativeSvgGlyphDocument<'_>> {
         let bytes = self
             .table(Tag::new(*b"SVG "))

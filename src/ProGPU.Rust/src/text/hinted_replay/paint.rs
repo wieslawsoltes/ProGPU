@@ -57,6 +57,7 @@ pub(crate) struct HintedMaterialInstances {
     pub paint: HintedMaterialPaint,
 }
 
+#[cfg(feature = "gpu")]
 impl HintedMaterialPaint {
     pub(crate) fn resolve_sampling(&mut self, path: crate::image::ImageSamplingPath) {
         use crate::image::{ImageSampling, ImageSamplingPath};
@@ -71,6 +72,7 @@ impl HintedMaterialPaint {
         }
     }
 }
+#[cfg(feature = "gpu")]
 impl HintedReplayDraw {
     pub(super) fn texture_paint(
         &self,

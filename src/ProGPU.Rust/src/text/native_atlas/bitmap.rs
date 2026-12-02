@@ -5,19 +5,28 @@ use bytemuck::{Pod, Zeroable};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct NativeColorGlyphBitmap {
+    /// Byte offset in the owning packed pixel inventory.
     pub pixel_offset: u64,
+    /// Original bitmap width in pixels.
     pub width: u32,
+    /// Original bitmap height in pixels.
     pub height: u32,
+    /// Original byte stride, including row padding.
     pub row_bytes: u32,
+    /// First reserved zero word.
     pub reserved0: u32,
+    /// Original bitmap offset relative to its glyph position.
     pub bearing: [f32; 2],
+    /// Optional source render extent. A zero axis uses the bitmap dimension.
     pub render_size: [f32; 2],
+    /// Remaining reserved zero words.
     pub reserved: [u32; 2],
 }
 const _: () = {
     assert!(size_of::<NativeColorGlyphBitmap>() == 48);
 };
 impl NativeColorGlyphBitmap {
+    /// Validate the descriptor and return the original byte range through its last row.
     pub fn pixel_range(self, pixel_bytes: usize) -> Result<std::ops::Range<usize>, Error> {
         if self.width == 0
             || self.height == 0
@@ -51,9 +60,12 @@ impl NativeColorGlyphBitmap {
 /// atlas-to-logical ratio. This is not inferred from font em or image dimensions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeColorGlyphPlacement {
+    /// Index into the owning bitmap descriptor inventory.
     pub bitmap_index: u32,
+    /// Original conversion from bitmap atlas units to receiving logical units.
     pub atlas_to_logical_scale: f32,
 }
+/// Complete retained color pixel generation and its source slot mapping.
 #[derive(Debug)]
 pub struct NativeColorGlyphBatch {
     source: Arc<NativeDesignGeometry>,
@@ -122,27 +134,35 @@ impl NativeColorGlyphBatch {
             .resolve_source_positions = true;
         Ok(result)
     }
+    /// Whether the original unsnapped positions still need target-frame resolution.
     pub fn resolves_source_positions(&self) -> bool {
         self.resolve_source_positions
     }
+    /// Borrow the exact design geometry associated with every bitmap slot.
     pub fn source(&self) -> &Arc<NativeDesignGeometry> {
         &self.source
     }
+    /// Physical DPI selected for this bitmap generation.
     pub fn dpi_scale(&self) -> f32 {
         self.dpi_scale
     }
+    /// Borrow all original bitmap records, including unreferenced descriptors.
     pub fn records(&self) -> &[NativeColorGlyphBitmap] {
         &self.records
     }
+    /// Borrow the complete original packed RGBA byte inventory.
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
+    /// Borrow optional bitmap placement in original positioned slot order.
     pub fn placements(&self) -> &[Option<NativeColorGlyphPlacement>] {
         &self.placements
     }
+    /// Select the bitmap associated with a positioned source slot.
     pub fn bitmap_for_slot(&self, slot: u32) -> Option<NativeColorGlyphPlacement> {
         self.placements.get(slot as usize).copied().flatten()
     }
+    /// Copy all original inventories after validating complete output capacity.
     pub fn copy_into(
         &self,
         records: &mut [NativeColorGlyphBitmap],

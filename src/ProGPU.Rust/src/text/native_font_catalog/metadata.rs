@@ -1,9 +1,13 @@
 //! Fixed-work native OS/2/head metadata, distinct from managed defaults.
 use super::*;
+/// Native OS/2 and head style classification for a selected SFNT face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeFaceStyle {
+    /// Weight class 1 through 1,000. Missing OS/2 data uses 400.
     pub weight: u16,
+    /// Width class 1 through 9. Missing OS/2 data uses 5.
     pub width: u16,
+    /// Italic bit from either the OS/2 selection or head style flags.
     pub italic: bool,
 }
 impl Default for NativeFaceStyle {

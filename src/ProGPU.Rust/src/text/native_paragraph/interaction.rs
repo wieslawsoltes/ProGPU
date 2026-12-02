@@ -3,38 +3,59 @@ use super::*;
 /// Original full-cluster advance rectangle, including L1-adjusted output level.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeClusterBox {
+    /// First source input unit covered by the cluster.
     pub input_start: i32,
+    /// Exclusive source input end.
     pub input_end: i32,
+    /// Original positioned line slot.
     pub line_index: u32,
+    /// Resolved visual bidi level.
     pub bidi_level: i8,
+    /// Measured advance rectangle in logical coordinates.
     pub bounds: NativeTextRectangle,
 }
 /// Exact emitted native caret and affinity; no empty-hard-row carets are invented.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeCaretStop {
+    /// Original source insertion boundary.
     pub input_position: i32,
+    /// Original positioned line slot.
     pub line_index: u32,
+    /// Logical X and Y coordinates of the caret.
     pub position: [f32; 2],
+    /// Logical caret height.
     pub height: f32,
+    /// Resolved level at this caret.
     pub bidi_level: i8,
+    /// Whether this stop uses the cluster's trailing affinity.
     pub trailing: bool,
 }
 /// Original horizontal interaction rectangle.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeTextRectangle {
+    /// Logical left edge.
     pub x: f32,
+    /// Logical top edge.
     pub y: f32,
+    /// Nonnegative logical width.
     pub width: f32,
+    /// Nonnegative logical height.
     pub height: f32,
 }
 /// Original nearest-cluster hit result with independent inside state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeTextHit {
+    /// Selected original input boundary.
     pub input_position: i32,
+    /// Original positioned line slot.
     pub line_index: u32,
+    /// Bounds of the selected measured cluster.
     pub bounds: NativeTextRectangle,
+    /// Resolved level of that selected cluster.
     pub bidi_level: i8,
+    /// Whether the hit chose the trailing affinity.
     pub trailing: bool,
+    /// Whether the point lies inside the selected cluster bounds.
     pub inside: bool,
 }
 /// Retains the exact paragraph generation and original measured interaction.
@@ -238,12 +259,15 @@ impl NativeParagraphInteraction {
             carets,
         })
     }
+    /// Borrow the exact positioned generation that produced these records.
     pub fn paragraph(&self) -> &Arc<NativeHintedParagraph> {
         &self.paragraph
     }
+    /// Borrow original cluster boxes in visual line order.
     pub fn boxes(&self) -> &[NativeClusterBox] {
         &self.boxes
     }
+    /// Borrow the emitted caret stops in original navigation order.
     pub fn carets(&self) -> &[NativeCaretStop] {
         &self.carets
     }
@@ -419,6 +443,7 @@ impl NativeParagraphInteraction {
         }
         Ok(written)
     }
+    /// Return owned visual selection rectangles for the original input range.
     pub fn selection(&self, start: i32, end: i32) -> Result<Vec<NativeTextRectangle>, FontError> {
         let count = self.selection_count(start, end)?;
         let mut output = filled(count, NativeTextRectangle::default())?;

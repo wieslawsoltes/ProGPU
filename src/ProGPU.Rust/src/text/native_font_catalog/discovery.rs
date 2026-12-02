@@ -264,6 +264,7 @@ impl NativeSystemFontCatalog {
             .unwrap_or_default()
     }
 
+    /// Scan the original system roots and atomically publish their face metadata.
     pub fn discover_system_fonts(
         &mut self,
     ) -> Result<NativeCatalogScanMetrics, NativeCatalogScanError> {

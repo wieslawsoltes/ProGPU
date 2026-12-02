@@ -1,10 +1,15 @@
 //! Native COLR v0-prefix lookup and CPAL v0/v1 palettes.
 use super::*;
+/// One straight-alpha color resolved from CPAL or an ARGB override.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeColorRgba8 {
+    /// Red component in 0 through 255.
     pub red: u8,
+    /// Green component in 0 through 255.
     pub green: u8,
+    /// Blue component in 0 through 255.
     pub blue: u8,
+    /// Independent alpha component in 0 through 255.
     pub alpha: u8,
 }
 impl Default for NativeColorRgba8 {
@@ -17,21 +22,32 @@ impl Default for NativeColorRgba8 {
         }
     }
 }
+/// Caller override for a selected CPAL palette entry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeColorPaletteOverride {
+    /// Zero-based index of the actual palette entry.
     pub palette_entry_index: u16,
+    /// Straight 8-bit components packed as 0xAARRGGBB.
     pub argb: u32,
 }
+/// A glyph layer with the resolved source color and independent foreground flag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeColorGlyphLayer {
+    /// Actual outline glyph index for this source layer.
     pub glyph_index: u16,
+    /// Original palette index, including 0xFFFF for foreground.
     pub palette_entry_index: u16,
+    /// Resolved straight color, including the native opaque-white default.
     pub color: NativeColorRgba8,
+    /// Whether the original layer selected the foreground color sentinel.
     pub uses_foreground_color: bool,
 }
+/// Selected CPAL color or native default with the original foreground flag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativePaletteColor {
+    /// Resolved straight 8-bit color.
     pub color: NativeColorRgba8,
+    /// Whether the original request used the foreground sentinel.
     pub uses_foreground_color: bool,
 }
 /// Validated complete palette-index inventory. Payloads remain borrowed.
@@ -43,6 +59,7 @@ pub struct NativeColorPalette<'a> {
     palettes: u16,
 }
 impl<'a> NativeColorPalette<'a> {
+    /// Validate every palette's entry range in a native CPAL v0 or v1 table.
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         if bytes.len() < 12 || u16be(bytes, 0).is_none_or(|v| v > 1) {
             return Err(FontError::InvalidFace);
@@ -72,12 +89,15 @@ impl<'a> NativeColorPalette<'a> {
             palettes,
         })
     }
+    /// Borrow the complete original CPAL table.
     pub fn bytes(self) -> &'a [u8] {
         self.bytes
     }
+    /// Common number of entries in each admitted palette.
     pub fn entries_per_palette(self) -> u16 {
         self.entries
     }
+    /// Number of complete palettes in the original index.
     pub fn palette_count(self) -> u16 {
         self.palettes
     }
@@ -117,15 +137,19 @@ pub struct NativeColorGlyphLayers<'a> {
     count: u16,
 }
 impl<'a> NativeColorGlyphLayers<'a> {
+    /// Count of original layer records for this glyph.
     pub fn len(self) -> u16 {
         self.count
     }
+    /// Whether the selected layer range contains no records.
     pub fn is_empty(self) -> bool {
         self.count == 0
     }
+    /// Borrow the raw four-byte records in source order.
     pub fn bytes(self) -> &'a [u8] {
         &self.bytes[self.offset..self.offset + usize::from(self.count) * 4]
     }
+    /// Read one source-layer glyph index and palette entry index.
     pub fn layer(self, index: u16) -> Option<(u16, u16)> {
         if index >= self.count {
             return None;
@@ -135,6 +159,7 @@ impl<'a> NativeColorGlyphLayers<'a> {
     }
 }
 impl SfntFace {
+    /// Borrow the validated CPAL palette inventory from this selected face.
     pub fn native_color_palette(&self) -> Result<NativeColorPalette<'_>> {
         NativeColorPalette::parse(
             self.table(Tag::new(*b"CPAL"))
@@ -142,6 +167,7 @@ impl SfntFace {
                 .bytes,
         )
     }
+    /// Select a nonempty native COLR v0-prefix layer range for this glyph.
     pub fn native_colr_layers(&self, glyph: u16) -> Result<NativeColorGlyphLayers<'_>> {
         glyph_count(self, glyph)?;
         let bytes = self
@@ -188,6 +214,7 @@ impl SfntFace {
         }
         Err(FontError::InvalidGlyph)
     }
+    /// Count the selected original COLR layers before allocating output.
     pub fn native_colr_layer_count(&self, glyph: u16) -> Result<u16> {
         Ok(self.native_colr_layers(glyph)?.len())
     }

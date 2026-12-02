@@ -37,14 +37,17 @@ fn copy<T: Copy>(values: &[T]) -> Result<Vec<T>> {
 /// source's platform `long double` pow/narrowing is a separate qualification gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeSvgNumberArithmetic {
+    /// Host double-precision parsing before narrowing to the layer's float fields.
     HostF64,
 }
 /// Complete native auto-closed path inventory and original control-point bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeSvgPathRequirements {
+    /// Segment count including the original implicit closing edges.
     pub segment_count: usize,
     /// Original minimum X/Y, maximum X/Y; not recomputed tight curve bounds.
     pub bounds: [f32; 4],
+    /// Fill rule used by the decoded path.
     pub fill_rule: FillRule,
 }
 impl Default for NativeSvgPathRequirements {
@@ -60,11 +63,17 @@ impl Default for NativeSvgPathRequirements {
 /// transformed into the original glyph coordinate system by the native producer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeSvgGlyphLayer {
+    /// First local segment in the glyph's retained segment array.
     pub segment_offset: usize,
+    /// Number of original segments belonging to this layer.
     pub segment_count: usize,
+    /// Local control-point bounds as minimum X/Y and maximum X/Y.
     pub bounds: [f32; 4],
+    /// Affine mapping from local path coordinates into glyph coordinates.
     pub transform: Affine,
+    /// Index into the owning glyph's brush array.
     pub brush_index: u32,
+    /// Winding rule applied to the layer's path.
     pub fill_rule: FillRule,
 }
 impl Default for NativeSvgGlyphLayer {
@@ -79,11 +88,16 @@ impl Default for NativeSvgGlyphLayer {
         }
     }
 }
+/// Caller output capacities for one complete decoded SVG glyph.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSvgGlyphRequirements {
+    /// Number of ordered paint layers.
     pub layer_count: usize,
+    /// Number of segments across all layers.
     pub segment_count: usize,
+    /// Number of retained brush records.
     pub brush_count: usize,
+    /// Number of retained gradient stop records.
     pub gradient_stop_count: usize,
 }
 /// Actual immutable XML source and its complete canonical decoded generation.
@@ -129,36 +143,47 @@ impl NativeSvgGlyph {
             }),
         })
     }
+    /// Borrow the XML document bytes used by this decoded generation.
     pub fn source_bytes(&self) -> &[u8] {
         &self.inner.source
     }
+    /// Borrow the selected font when the document was decoded from a face.
     pub fn source_font(&self) -> Option<&SfntFace> {
         self.inner.font.as_ref()
     }
+    /// Selected glyph index from its original XML element identifier.
     pub fn glyph(&self) -> u16 {
         self.inner.glyph
     }
+    /// Font units per em used to establish the glyph coordinate system.
     pub fn units_per_em(&self) -> u16 {
         self.inner.units
     }
+    /// Borrow the canonical paint layers in original source order.
     pub fn layers(&self) -> &[NativeSvgGlyphLayer] {
         &self.inner.layers
     }
+    /// Borrow the original local segments for all layers.
     pub fn segments(&self) -> &[Segment] {
         &self.inner.segments
     }
+    /// Borrow brush records indexed by the retained layers.
     pub fn brushes(&self) -> &[GpuBrush] {
         &self.inner.brushes
     }
+    /// Borrow the stop inventory referenced by the retained gradient brushes.
     pub fn gradient_stops(&self) -> &[GpuGradientStop] {
         &self.inner.stops
     }
+    /// Report the number arithmetic used by this decoded generation.
     pub fn arithmetic(&self) -> NativeSvgNumberArithmetic {
         NativeSvgNumberArithmetic::HostF64
     }
+    /// Check whether both views retain the same decoded glyph owner.
     pub fn same_generation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
+    /// Report the sizes of all four retained output inventories.
     pub fn requirements(&self) -> NativeSvgGlyphRequirements {
         NativeSvgGlyphRequirements {
             layer_count: self.inner.layers.len(),

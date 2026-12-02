@@ -34,15 +34,22 @@ fn glyph_count(face: &SfntFace, glyph: u16) -> Result<u16> {
 /// varied TrueType generation or pad the empty CFF2 coordinate inventory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NativeGlyphOutlineSource {
+    /// No default-coordinate outline source is present.
     #[default]
     None,
+    /// Native glyf and loca tables selected the static TrueType route.
     TrueTypeStatic,
+    /// A CFF1 charstring supplies the outline.
     Cff1,
+    /// A CFF2 charstring supplies the outline at the original default coordinates.
     Cff2,
 }
+/// Source choice and any CFF segment count needed for the native outline probe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeGlyphOutlineRequirements {
+    /// Selected original source.
     pub source: NativeGlyphOutlineSource,
+    /// Native CFF path segments. The TrueType probe retains zero in this field.
     pub path_segment_count: u32,
 }
 impl SfntFace {

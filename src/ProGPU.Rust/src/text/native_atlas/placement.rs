@@ -1,21 +1,29 @@
 //! Original native double affine source placement and physical quarter phase.
 use super::*;
+/// Original ordinary atlas placement hint selected by the source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NativeAtlasHinting {
+    /// Apply original position snapping when the frame admits it.
     #[default]
     Auto = 0,
+    /// Original fixed hint with ordinary frame admission.
     Fixed = 1,
+    /// Keep animated placement unsnapped at phase zero.
     Animated = 2,
 }
+/// Original double affine frame and independent text placement policies.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeAtlasFrame {
     /// Original row-vector double affine M11,M12,M21,M22,M31,M32.
     pub transform: [f64; 6],
+    /// Independent target opacity applied to prepared text styles.
     pub opacity: f32,
+    /// Source-selected ordinary atlas placement hint.
     pub hinting: NativeAtlasHinting,
     /// Actual original resolved baseline guideline policy, independent of X.
     pub preserve_baseline: bool,
+    /// Whether preparation replaces requested ClearType with grayscale.
     pub suppress_cleartype: bool,
 }
 impl Default for NativeAtlasFrame {
@@ -30,6 +38,7 @@ impl Default for NativeAtlasFrame {
     }
 }
 impl NativeAtlasFrame {
+    /// Validate the complete transform, original scale, and opacity domain.
     pub fn validate(self) -> Result<(), Error> {
         if self.transform.into_iter().any(|v| !finite_float(v)) || !self.opacity.is_finite() {
             return Err(Error::InvalidInput);

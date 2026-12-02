@@ -111,12 +111,15 @@ impl Default for NativeFallbackPreferences {
     }
 }
 impl NativeFallbackPreferences {
+    /// Borrow the distinct fallback families in original priority order.
     pub fn as_slice(&self) -> &[&'static str] {
         &self.values[..self.count]
     }
+    /// Number of populated preference slots.
     pub fn len(&self) -> usize {
         self.count
     }
+    /// Whether the language and code point selected no preference families.
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }

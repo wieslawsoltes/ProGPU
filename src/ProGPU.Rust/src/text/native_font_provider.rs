@@ -18,9 +18,12 @@ pub use style::{NativeFontStyleRequest, NativeFontStyleVariation};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum NativeFontProviderSlant {
+    /// Upright face or request.
     #[default]
     Normal = 0,
+    /// Italic face or request.
     Italic = 1,
+    /// Oblique face or request. Matching shares the italic distance penalty.
     Oblique = 2,
 }
 impl TryFrom<u8> for NativeFontProviderSlant {
@@ -38,13 +41,21 @@ impl TryFrom<u8> for NativeFontProviderSlant {
 /// The immutable storage lease survives all later callbacks and provider disposal.
 #[derive(Clone, Debug)]
 pub struct NativeFontProviderFace {
+    /// Complete immutable font container owned by the provider lease.
     pub data: FontData,
+    /// Stable provider face identity used for exclusion in fallback.
     pub identity: u64,
+    /// Provider-defined family identity used in request matching.
     pub family_identity: u64,
+    /// Zero-based index of the selected face within `data`.
     pub face_index: u32,
+    /// Original provider weight for style distance calculation.
     pub weight: u16,
+    /// Original provider stretch class carried directly into the score.
     pub stretch: u8,
+    /// Original provider slant for style distance calculation.
     pub slant: NativeFontProviderSlant,
+    /// Whether this face participates in the registered fallback tier.
     pub is_fallback: bool,
 }
 impl NativeFontProviderFace {
@@ -67,7 +78,9 @@ impl NativeFontProviderFace {
 /// false-callback behavior. Source ownership and generation changes are explicit.
 /// No Send/Sync bound, host rendering callback or filesystem policy is imposed.
 pub trait NativeFontProvider {
+    /// Number of slots in the current provider generation.
     fn face_count(&mut self) -> u32;
+    /// Acquire the immutable source lease for a slot. Absent slots are skipped.
     fn face(&mut self, index: u32) -> Option<NativeFontProviderFace>;
 }
 /// A convenient immutable host/browser byte inventory, with no OS discovery.
@@ -76,11 +89,13 @@ pub struct OwnedNativeFontProvider {
     faces: Arc<[NativeFontProviderFace]>,
 }
 impl OwnedNativeFontProvider {
+    /// Retain the supplied collection in its original order, with a u32 slot bound.
     pub fn new(faces: impl Into<Arc<[NativeFontProviderFace]>>) -> Result<Self, FontError> {
         let faces = faces.into();
         u32::try_from(faces.len()).map_err(|_| FontError::Capacity)?;
         Ok(Self { faces })
     }
+    /// Borrow the complete ordered source inventory.
     pub fn faces(&self) -> &[NativeFontProviderFace] {
         &self.faces
     }
@@ -97,10 +112,15 @@ impl NativeFontProvider for OwnedNativeFontProvider {
 /// not normalized or clamped to the separate catalog/style-variation range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeFontProviderRequest {
+    /// Requested family identity, or zero to match all families.
     pub family_identity: u64,
+    /// Requested weight used directly in the native distance calculation.
     pub weight: u16,
+    /// Requested stretch class in 1 through 9.
     pub stretch: u8,
+    /// Requested slant, including its distinct cache identity.
     pub slant: NativeFontProviderSlant,
+    /// Requested Unicode code point in 0 through U+10FFFF.
     pub code_point: u32,
 }
 impl NativeFontProviderRequest {
@@ -116,14 +136,23 @@ impl NativeFontProviderRequest {
 /// provider index zero remain distinct; replacement never retains font bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeFontProviderCacheEntry {
+    /// Provider generation that produced this match.
     pub generation: u64,
+    /// Exact requested family, including the zero wildcard.
     pub family_identity: u64,
+    /// Exact requested Unicode code point.
     pub code_point: u32,
+    /// Provider slot of a positive hit, independent of the collection index.
     pub face_index: u32,
+    /// Requested native weight.
     pub weight: u16,
+    /// Requested native stretch.
     pub stretch: u8,
+    /// Requested native slant.
     pub slant: NativeFontProviderSlant,
+    /// Whether an occupied slot holds a positive result.
     pub found: bool,
+    /// Whether this entry currently holds a result, including a cached miss.
     pub occupied: bool,
 }
 impl NativeFontProviderCacheEntry {
@@ -140,16 +169,21 @@ impl NativeFontProviderCacheEntry {
 /// One actual selected callback generation and its already-resolved glyph.
 #[derive(Clone, Debug)]
 pub struct NativeFontProviderSelection {
+    /// Original descriptor and retained font bytes returned by the provider.
     pub face: NativeFontProviderFace,
     /// Parsed original native SFNT view sharing that same immutable byte lease.
     pub font: SfntFace,
+    /// Source slot in the provider inventory.
     pub provider_index: u32,
+    /// Nonzero nominal glyph admitted by the native renderability query.
     pub glyph_index: u16,
 }
 /// Frozen original generation number and an exclusive callback lease. Cache
 /// identity comes from this exact number, not a platform or provider-name guess.
 pub struct NativeFontProviderView<'a> {
+    /// Identity of the source generation, reused on subsequent cache lookups.
     pub generation: u64,
+    /// Exclusive callback access for this selection transaction.
     pub provider: &'a mut dyn NativeFontProvider,
 }
 impl NativeFontProviderView<'_> {

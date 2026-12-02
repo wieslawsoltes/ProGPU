@@ -30,6 +30,7 @@ fn family_matches(info: &NativeCatalogFaceInfo, family: &[u8]) -> bool {
     equal(&info.family_name, family) || equal(&info.full_name, family)
 }
 impl NativeSystemFontCatalog {
+    /// Match a UTF-8 family or full name using the original catalog style order.
     pub fn match_family(
         &self,
         family: &str,
@@ -135,6 +136,8 @@ impl NativeSystemFontCatalog {
             Ok(best)
         }
     }
+    /// Select nominal character coverage using UTF-8 family and language tags.
+    /// A nonzero excluded identity removes that source face from all passes.
     pub fn match_character(
         &self,
         family: &str,

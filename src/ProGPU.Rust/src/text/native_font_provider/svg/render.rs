@@ -15,12 +15,17 @@ use crate::{
 /// actual text producer rather than being inferred from this XML document.
 #[derive(Clone, Debug)]
 pub struct NativeSvgGlyphDraw {
+    /// Immutable decoded glyph layers and their actual source owner.
     pub glyph: NativeSvgGlyph,
+    /// Additional glyph-to-scene transform applied after each layer transform.
     pub transform: Affine,
+    /// Sampling policy for the resulting retained paths.
     pub sampling: PathSampling,
+    /// Opacity multiplied into every emitted layer.
     pub opacity: f32,
 }
 impl NativeSvgGlyphDraw {
+    /// Create a replay at identity placement with unit opacity.
     pub fn new(glyph: NativeSvgGlyph) -> Self {
         Self {
             glyph,

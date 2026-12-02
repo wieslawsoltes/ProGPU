@@ -2,68 +2,114 @@
 use super::*;
 mod admission;
 
+/// Prepared positioning inventory from one original source run.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSourcePositioningRun {
+    /// Offset in the complete prepared glyph inventory.
     pub prepared_start: u32,
+    /// Number of original prepared glyphs for this run.
     pub prepared_count: u32,
+    /// Reserved zero words.
     pub reserved: [u32; 2],
 }
+/// One original source slice relating prepared glyphs to logical occurrences.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSourcePositioningSlice {
+    /// Owning original source run.
     pub run_index: u32,
+    /// First prepared glyph in the complete resource inventory.
     pub prepared_start: u32,
+    /// Number of original prepared glyphs in this slice.
     pub prepared_count: u32,
+    /// First logical glyph associated with the slice.
     pub logical_start: u32,
+    /// Number of original logical glyph occurrences.
     pub logical_count: u32,
+    /// Reserved zero word.
     pub reserved: u32,
 }
 /// Independent source-v2 metadata; typed options exclude unknown ABI enum values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeSourceResourceMetadata {
+    /// Version of the original source resource extension.
     pub version: u32,
+    /// Original source transport flags, currently zero.
     pub flags: u32,
+    /// Reserved zero word.
     pub reserved: u32,
+    /// First logical glyph considered by this fitted view.
     pub first_logical_glyph: u32,
+    /// Original source options and common physical mapping.
     pub options: NativeSourceOptions,
+    /// Original intrinsic measurements when requested by the options.
     pub intrinsic_widths: NativeSourceIntrinsicWidths,
 }
 /// Complete original source extension. Import admits this together with every
 /// base font, run, descriptor, outline and source occurrence record.
 #[derive(Debug)]
 pub struct NativeSourceResource {
+    /// Common metadata for this exact source-precision resource.
     pub metadata: NativeSourceResourceMetadata,
+    /// Original source-double style metrics in base style order.
     pub styles: Vec<NativeSourceStyle>,
+    /// Original source advances and offsets for logical glyphs.
     pub logical_metrics: Vec<NativeSourceGlyphMetrics>,
+    /// Source-double positions and advances in visual line order.
     pub glyph_metrics: Vec<NativeSourceGlyphPosition>,
+    /// Source-double widths, heights, baselines, and glyph ranges.
     pub line_metrics: Vec<NativeSourceLineMetrics>,
+    /// Original source-double interaction boxes.
     pub boxes: Vec<NativeSourceClusterBox>,
+    /// Original source-double caret positions and affinity.
     pub carets: Vec<NativeSourceCaretStop>,
+    /// Actual captured glyph fields in the source transport coordinate frame.
     pub raw_logical_glyphs: Vec<ShapingGlyph>,
+    /// Logical glyph fields used by the source placement policy.
     pub effective_logical_glyphs: Vec<ShapingGlyph>,
+    /// Per-run ranges of the original prepared positions.
     pub positioning_runs: Vec<NativeSourcePositioningRun>,
+    /// Complete original prepared positioning glyphs in run order.
     pub prepared_glyphs: Vec<ShapingGlyph>,
+    /// Original prepared-to-logical placement slices.
     pub slices: Vec<NativeSourcePositioningSlice>,
+    /// Placement slice index for each logical glyph.
     pub slice_indices: Vec<u32>,
+    /// Original fitted logical ranges and widths.
     pub fitted_lines: Vec<NativeSourceFittedLine>,
+    /// Original break opportunities in logical glyph order.
     pub breaks_after: Vec<LineBreakKind>,
 }
 /// Safe disjoint spans replace original full-capacity output alias checks.
 pub struct NativeSourceResourceBuffers<'a> {
+    /// Destination for original source-double style metrics in base style order.
     pub styles: &'a mut [NativeSourceStyle],
+    /// Destination for original source advances and offsets for logical glyphs.
     pub logical_metrics: &'a mut [NativeSourceGlyphMetrics],
+    /// Destination for source-double positions and advances in visual line order.
     pub glyph_metrics: &'a mut [NativeSourceGlyphPosition],
+    /// Destination for source-double widths, heights, baselines, and glyph ranges.
     pub line_metrics: &'a mut [NativeSourceLineMetrics],
+    /// Destination for original source-double interaction boxes.
     pub boxes: &'a mut [NativeSourceClusterBox],
+    /// Destination for original source-double caret positions and affinity.
     pub carets: &'a mut [NativeSourceCaretStop],
+    /// Destination for actual captured glyph fields in the source transport coordinate frame.
     pub raw_logical_glyphs: &'a mut [ShapingGlyph],
+    /// Destination for logical glyph fields used by the source placement policy.
     pub effective_logical_glyphs: &'a mut [ShapingGlyph],
+    /// Destination for per-run ranges of the original prepared positions.
     pub positioning_runs: &'a mut [NativeSourcePositioningRun],
+    /// Destination for complete original prepared positioning glyphs in run order.
     pub prepared_glyphs: &'a mut [ShapingGlyph],
+    /// Destination for original prepared-to-logical placement slices.
     pub slices: &'a mut [NativeSourcePositioningSlice],
+    /// Destination for placement slice index for each logical glyph.
     pub slice_indices: &'a mut [u32],
+    /// Destination for original fitted logical ranges and widths.
     pub fitted_lines: &'a mut [NativeSourceFittedLine],
+    /// Destination for original break opportunities in logical glyph order.
     pub breaks_after: &'a mut [LineBreakKind],
 }
 impl NativeSourceResource {
@@ -86,6 +132,7 @@ impl NativeSourceResource {
             breaks_after: Vec::new(),
         }
     }
+    /// Copy the complete source resource with independent owned storage.
     pub fn try_copy(&self) -> Result<Self, NativeSourceError> {
         Ok(Self {
             metadata: self.metadata,
@@ -240,6 +287,7 @@ fn wire(mut g: ShapingGlyph) -> Result<ShapingGlyph, NativeSourceError> {
     Ok(g)
 }
 impl NativeSourceResource {
+    /// Capture the full original version-two source records and fitting witnesses.
     pub fn from_paragraph(p: &NativeSourceParagraph) -> Result<Self, NativeSourceError> {
         fitting::admit(p)?;
         let s = &p.raster.source;

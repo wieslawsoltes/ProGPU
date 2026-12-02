@@ -10,18 +10,25 @@ pub use fitting::{NativeSourceFittedSlice, NativeSourceFitting};
 pub use interaction::*;
 pub use policy::*;
 pub use transport::*;
+/// Failure while preparing, transporting, or replaying a source-double paragraph.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeSourceError {
+    /// An original source option, range, or metric failed admission.
     #[error("invalid original source paragraph metadata")]
     InvalidArgument,
+    /// The requested source boundary or physical mapping is outside this route.
     #[error("unsupported original source boundary or mapping")]
     Unsupported,
+    /// Source font or numeric layout work failed.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// Original retained geometry could not be produced or imported.
     #[error(transparent)]
     Geometry(#[from] NativeParagraphGeometryError),
+    /// Replay rejected the actual retained glyph generation.
     #[error(transparent)]
     Replay(#[from] crate::text::font_policy::FontPolicyError),
+    /// Native paragraph shaping or layout failed before publication.
     #[error(transparent)]
     Paragraph(#[from] NativeParagraphError),
 }
@@ -41,81 +48,131 @@ fn alloc<T: Clone>(n: usize, v: T) -> Result<Vec<T>, NativeSourceError> {
 fn reserve<T>(n: usize) -> Result<Vec<T>, NativeSourceError> {
     Ok(reserved(n)?)
 }
+/// Original source-precision move and placement of a logical glyph.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceGlyphMetrics {
+    /// Logical horizontal advance.
     pub advance_x: f64,
+    /// Logical vertical advance.
     pub advance_y: f64,
+    /// Logical horizontal placement offset.
     pub offset_x: f64,
+    /// Logical vertical placement offset.
     pub offset_y: f64,
 }
+/// Original source-precision vertical extents for one logical text item.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceItemMetrics {
+    /// Logical distance above the item's baseline.
     pub ascent: f64,
+    /// Logical distance below the item's baseline.
     pub descent: f64,
 }
+/// Original source glyph placement before narrowing to the raster shadow.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceGlyphPosition {
+    /// Logical glyph X coordinate.
     pub x: f64,
+    /// Logical glyph Y coordinate.
     pub y: f64,
+    /// Original logical horizontal advance.
     pub advance_x: f64,
+    /// Original logical vertical advance.
     pub advance_y: f64,
+    /// Original cluster start in input units.
     pub cluster: i32,
+    /// Reserved zero word.
     pub reserved: u32,
 }
+/// Original source-precision line extent and its positioned glyph range.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceLineMetrics {
+    /// Original fitted width in logical units.
     pub width: f64,
+    /// Logical line top.
     pub top: f64,
+    /// Original logical line height.
     pub height: f64,
+    /// Logical distance from the line top to its baseline.
     pub baseline_offset: f64,
+    /// Logical baseline coordinate.
     pub baseline_y: f64,
+    /// Original horizontal placement offset.
     pub origin_x: f64,
+    /// First glyph in this line's positioned output.
     pub glyph_start: u32,
+    /// Number of glyphs belonging to the positioned line.
     pub glyph_count: u32,
 }
+/// One original fitted line before its source glyphs are positioned.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceFittedLine {
+    /// First logical glyph occurrence in the fitted range.
     pub glyph_start: u32,
+    /// Number of logical glyphs selected for this line.
     pub glyph_count: u32,
+    /// Original fitting width in logical units.
     pub width: f64,
+    /// One when fitting clips the selected line.
     pub clipped: u32,
+    /// Reserved zero word.
     pub reserved: u32,
 }
+/// Original source style metrics associated with a complete style interval.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceStyle {
+    /// Requested scale in logical units per em.
     pub em_size: f64,
+    /// Original logical distance above the baseline.
     pub ascent: f64,
+    /// Original logical distance below the baseline.
     pub descent: f64,
 }
+/// Minimum and maximum intrinsic widths in original logical units.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceIntrinsicWidths {
+    /// Minimum measured width under source break admission.
     pub minimum: f64,
+    /// Maximum line width measured without soft wrapping.
     pub maximum: f64,
 }
 /// Explicit original source options; no source-host policy is inferred from DPI.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeSourceOptions {
+    /// Original paragraph em in logical units.
     pub em_size: f64,
+    /// Original physical pixels per logical DIP.
     pub pixels_per_dip: f64,
+    /// Source width constraint, retained before physical rounding.
     pub maximum_width: f64,
+    /// Optional source line height, with zero selecting normal line metrics.
     pub line_height: f64,
+    /// Original horizontal reference for tab placement.
     pub tab_origin: f64,
+    /// Policy that resolves the original physical em request.
     pub em_policy: NativeSourceEmPolicy,
+    /// Original advance mapping and line-width policy.
     pub advance_policy: NativeSourceAdvancePolicy,
+    /// Original source mapping of native glyph offsets.
     pub offset_policy: NativeSourceOffsetPolicy,
+    /// Permit a source-safe emergency break when the preferred break cannot fit.
     pub allow_emergency_break: bool,
+    /// Request original intrinsic measurements during preparation.
     pub measure_intrinsic_widths: bool,
+    /// Restrict fitting to boundaries that preserve the original run placement.
     pub preserve_whole_run_placement: bool,
+    /// Retain the source soft-wrap space placement and measured content frame.
     pub preserve_soft_wrap_space_geometry: bool,
 }
 impl NativeSourceOptions {
+    /// Resolve the selected style em under this paragraph's common source policy.
     pub fn policy(self, em_size: f64) -> NativeSourcePolicy {
         NativeSourcePolicy {
             em_size,
@@ -343,27 +400,35 @@ impl NativeSourceParagraph {
         )?;
         Ok(result)
     }
+    /// Borrow the corresponding raster placement and actual captured glyph owners.
     pub fn raster(&self) -> &Arc<NativeHintedParagraph> {
         &self.raster
     }
+    /// Original options used to fit and position this generation.
     pub fn options(&self) -> NativeSourceOptions {
         self.options
     }
+    /// Borrow the original ordered source style metrics.
     pub fn styles(&self) -> &[NativeSourceStyle] {
         &self.styles
     }
+    /// Borrow this generation's original fitting metrics and boundaries.
     pub fn fitting(&self) -> &Arc<NativeSourceFitting> {
         &self.fitting
     }
+    /// Borrow source metrics in logical item order.
     pub fn item_metrics(&self) -> &[NativeSourceItemMetrics] {
         &self.item_metrics
     }
+    /// Borrow original double-precision glyph placement in visual line order.
     pub fn glyphs(&self) -> &[NativeSourceGlyphPosition] {
         &self.glyphs
     }
+    /// Borrow exact source line metrics and their positioned glyph ranges.
     pub fn lines(&self) -> &[NativeSourceLineMetrics] {
         &self.lines
     }
+    /// Borrow original source-precision caret, cluster, and line geometry.
     pub fn interaction(&self) -> NativeSourceInteraction<'_> {
         NativeSourceInteraction {
             boxes: &self.boxes,

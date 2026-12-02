@@ -1,5 +1,6 @@
 //! Original native raster descriptors, source slots and ordered text instances.
 use super::*;
+/// One actual native outline and its canonical physical atlas raster request.
 #[derive(Clone, Debug)]
 pub struct NativeAtlasRaster {
     pub(super) outline: Arc<NativeDesignOutline>,
@@ -10,45 +11,66 @@ pub struct NativeAtlasRaster {
     pub(super) size: [u32; 2],
 }
 impl NativeAtlasRaster {
+    /// Borrow the original design outline and selected font owner.
     pub fn outline(&self) -> &Arc<NativeDesignOutline> {
         &self.outline
     }
+    /// Canonical native glyph record supplied to the raster kernel.
     pub fn record(&self) -> GpuGlyphRecord {
         self.record
     }
+    /// Borrow the original design segments used by that record.
     pub fn segments(&self) -> &[Segment] {
         self.outline.segments()
     }
+    /// Physical raster pixels per original design unit.
     pub fn scale(&self) -> f32 {
         self.scale
     }
+    /// Original horizontal quarter-pixel phase index in 0 through 3.
     pub fn phase(&self) -> u8 {
         self.phase
     }
+    /// Padded physical origin relative to the source glyph.
     pub fn origin(&self) -> [f32; 2] {
         self.origin
     }
+    /// Padded physical raster width and height in pixels.
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
 }
+/// Original selected atlas input for one draw occurrence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeAtlasReference {
+    /// Canonical outline raster index, including its selected phase.
     Outline(u32),
+    /// Original bitmap descriptor index in the retained color owner.
     Bitmap(u32),
 }
+/// Original positioned glyph and style fields for one atlas paint pass.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeAtlasOccurrence {
+    /// Positioned slot in the original geometry.
     pub source_slot: u32,
+    /// Actual selected outline raster or bitmap descriptor.
     pub reference: NativeAtlasReference,
+    /// Index into the prepared style inventory.
     pub style_index: u32,
+    /// Target logical position after the original placement policy.
     pub position: [f32; 2],
+    /// Original transformed X basis vector.
     pub basis_x: [f32; 2],
+    /// Original transformed Y basis vector.
     pub basis_y: [f32; 2],
+    /// Conversion from atlas pixels to logical glyph size.
     pub atlas_to_logical_scale: f32,
+    /// Original synthetic bold offset in logical units.
     pub bold_offset: f32,
+    /// Original synthetic italic shear.
     pub italic_skew: f32,
 }
+/// Immutable target-specific atlas plan retaining its source and raster requests.
 #[derive(Debug)]
 pub struct NativeAtlasPlan {
     pub(super) draw: NativeDesignAtlasDraw,
@@ -58,18 +80,23 @@ pub struct NativeAtlasPlan {
     pub(super) styles: Vec<GpuTextStyle>,
 }
 impl NativeAtlasPlan {
+    /// Borrow the exact immutable draw source used for planning.
     pub fn draw(&self) -> &NativeDesignAtlasDraw {
         &self.draw
     }
+    /// Physical DPI used to select the original raster and placement.
     pub fn dpi_scale(&self) -> f32 {
         self.dpi_scale
     }
+    /// Borrow canonical outline raster records, including their phase variants.
     pub fn rasters(&self) -> &[Arc<NativeAtlasRaster>] {
         &self.rasters
     }
+    /// Borrow prepared atlas paint passes in original source order.
     pub fn occurrences(&self) -> &[NativeAtlasOccurrence] {
         &self.occurrences
     }
+    /// Borrow the original style records after frame opacity admission.
     pub fn styles(&self) -> &[GpuTextStyle] {
         &self.styles
     }

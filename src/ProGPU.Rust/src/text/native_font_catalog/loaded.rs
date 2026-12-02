@@ -8,6 +8,8 @@ pub trait NativeMappedFontLease: FontDataLease + std::fmt::Debug {}
 /// Optional native mapping provider. Failure/absence selects the original owned
 /// file-read fallback. Implementations may not return temporary/borrowed views.
 pub trait NativeFontFileMapper {
+    /// Return a nonempty immutable lease over the complete file at this OS path.
+    /// Returning `None` lets the catalog use its owned read.
     fn try_map_font(&self, path: &Path) -> Option<Arc<dyn NativeMappedFontLease>>;
 }
 impl FontDataLease for FileStorage {
@@ -42,18 +44,23 @@ impl NativeLoadedFontFace {
             identity,
         })
     }
+    /// Borrow the parsed selected face backed by this immutable file owner.
     pub fn font(&self) -> &SfntFace {
         &self.font
     }
+    /// Borrow the complete retained file or the new resident font container.
     pub fn data(&self) -> &[u8] {
         self.storage.data.as_ref()
     }
+    /// Report whether the current retained storage is an actual mapped lease.
     pub fn is_memory_mapped(&self) -> bool {
         self.storage.mapped
     }
+    /// Index of the selected source face in its discovery generation.
     pub fn catalog_index(&self) -> u32 {
         self.catalog_index
     }
+    /// Original narrow-path and collection-face identity, including after residency.
     pub fn identity(&self) -> u64 {
         self.identity
     }
@@ -92,6 +99,8 @@ impl NativeSystemFontCatalog {
     ) -> Result<NativeLoadedFontFace, NativeCatalogError> {
         self.load(catalog_index, None)
     }
+    /// Consult the mapper on a file cache miss. An existing live storage owner
+    /// takes precedence and an unavailable mapping falls back to an owned read.
     pub fn load_face_with_mapper(
         &self,
         catalog_index: u32,

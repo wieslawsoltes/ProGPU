@@ -1,79 +1,151 @@
 //! Owned native flat resource transport. Borrowed pointers/counts become typed
 //! slices; fixed record payloads retain their original fields and reserved bytes.
 use super::*;
-macro_rules! record {($name:ident {$($field:ident : $ty:ty),* $(,)?})=>{
-    #[repr(C)] #[derive(Clone,Copy,Debug,Default,PartialEq)]
-    pub struct $name {$(pub $field:$ty),*}
-};}
-record!(NativeParagraphFontSource {
-    byte_offset: u32,
-    byte_count: u32,
-    face_index: u32,
-    units_per_em: u32
-});
-record!(NativeParagraphDeviceStyle {
-    font_index: u32,
-    source_scale: f32,
-    logical_units_per_physical_pixel: f32,
-    x_pixels_per_em_26_6: u32,
-    y_pixels_per_em_26_6: u32,
-    interpreter: u32,
-    x_phase_26_6: u32,
-    y_phase_26_6: u32,
-    variation_start: u32,
-    variation_count: u32,
-    reserved: u32
-});
-record!(NativeParagraphStyleRecord {
-    scalar_start: u32,
-    scalar_count: u32,
-    font_index: u32,
-    scale: f32,
-    feature_start: u32,
-    feature_count: u32,
-    language: u32,
-    digit_substitution: u32,
-    percent: u32,
-    group_separator: u32,
-    decimal_separator: u32
-});
-record!(NativeParagraphRunRecord {
-    scalar_start: u32,
-    scalar_count: u32,
-    logical_start: u32,
-    logical_count: u32,
-    font_index: u32,
-    style_index: u32,
-    bidi_level: i32,
-    source_scale: f32,
-    logical_units_per_physical_pixel: f32,
-    source_descriptor_count: u32
-});
-record!(NativeParagraphRunSlice {
-    source_start: u32,
-    source_count: u32,
-    run_start: u32,
-    run_count: u32,
-    outline_start: u32,
-    outline_count: u32,
-    segment_start: u32,
-    segment_count: u32
-});
-record!(NativeParagraphOutlineOwner {
-    run_index: u32,
-    descriptor_index: u32
-});
-record!(NativeParagraphPositionedRecord {
-    glyph_index: u32,
-    glyph_id: u32,
-    font_index: u32,
-    cluster: i32,
-    x: f32,
-    y: f32,
-    advance_x: f32,
-    advance_y: f32
-});
+/// One actual selected SFNT face in the packed font source inventory.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphFontSource {
+    /// Offset in the complete resource's font bytes.
+    pub byte_offset: u32,
+    /// Length of the original font container.
+    pub byte_count: u32,
+    /// Selected zero-based collection face index.
+    pub face_index: u32,
+    /// Validated source units per em.
+    pub units_per_em: u32,
+}
+/// Frozen original physical capture request for one paragraph style.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphDeviceStyle {
+    /// Index into the resource's source font inventory.
+    pub font_index: u32,
+    /// Original source style scale.
+    pub source_scale: f32,
+    /// Logical text units represented by one physical pixel.
+    pub logical_units_per_physical_pixel: f32,
+    /// Requested horizontal pixels per em in 26.6 fixed point.
+    pub x_pixels_per_em_26_6: u32,
+    /// Requested vertical pixels per em in 26.6 fixed point.
+    pub y_pixels_per_em_26_6: u32,
+    /// Original numeric native hint interpreter policy.
+    pub interpreter: u32,
+    /// Original horizontal phase in 26.6 physical units.
+    pub x_phase_26_6: u32,
+    /// Original vertical phase in 26.6 physical units.
+    pub y_phase_26_6: u32,
+    /// First source coordinate in the packed user variation inventory.
+    pub variation_start: u32,
+    /// Number of original user coordinates in the request.
+    pub variation_count: u32,
+    /// Reserved zero word.
+    pub reserved: u32,
+}
+/// Compact source style interval carried by a paragraph resource.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphStyleRecord {
+    /// First scalar slot covered by this style.
+    pub scalar_start: u32,
+    /// Number of consecutive covered scalars.
+    pub scalar_count: u32,
+    /// Original selected source font index.
+    pub font_index: u32,
+    /// Original style scale.
+    pub scale: f32,
+    /// First feature in the shared resource feature inventory.
+    pub feature_start: u32,
+    /// Number of original style features.
+    pub feature_count: u32,
+    /// Original language tag as a native four-byte value.
+    pub language: u32,
+    /// Original digit substitution scalar and policy bits.
+    pub digit_substitution: u32,
+    /// Replacement percent scalar, or zero to keep the original.
+    pub percent: u32,
+    /// Replacement group separator scalar, or zero to keep the original.
+    pub group_separator: u32,
+    /// Replacement decimal separator scalar, or zero to keep the original.
+    pub decimal_separator: u32,
+}
+/// Original source run with its logical partition and capture dimensions.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphRunRecord {
+    /// First source scalar in the resolved run.
+    pub scalar_start: u32,
+    /// Number of source scalars belonging to the run.
+    pub scalar_count: u32,
+    /// First occurrence in the resource's logical glyph order.
+    pub logical_start: u32,
+    /// Number of original logical glyph occurrences.
+    pub logical_count: u32,
+    /// Actual selected source font index.
+    pub font_index: u32,
+    /// Actual original style index.
+    pub style_index: u32,
+    /// Original resolved bidi level.
+    pub bidi_level: i32,
+    /// Original scale carried by the run's source style.
+    pub source_scale: f32,
+    /// Logical text units represented by one device pixel.
+    pub logical_units_per_physical_pixel: f32,
+    /// Total captured source descriptors for this run.
+    pub source_descriptor_count: u32,
+}
+/// Ranges owned by one original run in the flat geometry resource.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphRunSlice {
+    /// Offset into the descriptor-to-outline mapping.
+    pub source_start: u32,
+    /// Number of captured source descriptor slots.
+    pub source_count: u32,
+    /// Offset into the run-occurrence-to-outline mapping.
+    pub run_start: u32,
+    /// Number of original run glyph occurrences.
+    pub run_count: u32,
+    /// First canonical outline owned by this run.
+    pub outline_start: u32,
+    /// Number of canonical outlines.
+    pub outline_count: u32,
+    /// First original segment in the combined resource.
+    pub segment_start: u32,
+    /// Number of segments across this run's outlines.
+    pub segment_count: u32,
+}
+/// Actual run and descriptor associated with a canonical outline.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphOutlineOwner {
+    /// Source run index.
+    pub run_index: u32,
+    /// Owning captured descriptor slot within the run.
+    pub descriptor_index: u32,
+}
+/// Flat original paragraph glyph placement, with its source font slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphPositionedRecord {
+    /// Occurrence index in the logical glyph inventory.
+    pub glyph_index: u32,
+    /// Actual glyph identifier from the selected font.
+    pub glyph_id: u32,
+    /// Source font inventory slot.
+    pub font_index: u32,
+    /// Original source cluster start in input units.
+    pub cluster: i32,
+    /// Positioned logical X coordinate.
+    pub x: f32,
+    /// Positioned logical Y coordinate.
+    pub y: f32,
+    /// Logical horizontal advance.
+    pub advance_x: f32,
+    /// Logical vertical advance.
+    pub advance_y: f32,
+}
 impl NativeParagraphPositionedRecord {
+    /// Convert the original placement to the layout writer's glyph descriptor.
     pub fn positioned(self) -> NativePositionedTextGlyph {
         NativePositionedTextGlyph {
             glyph_index: self.glyph_index,
@@ -96,20 +168,35 @@ impl NativeParagraphPositionedRecord {
         }
     }
 }
-record!(NativeParagraphLineRecord {
-    glyph_start: u32,
-    glyph_count: u32,
-    input_start: i32,
-    input_end: i32,
-    width: f32,
-    baseline_y: f32,
-    height: f32,
-    clipped: u8,
-    flags: u8,
-    reserved0: u8,
-    reserved1: u8
-});
+/// Flat original line placement and fit flags.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphLineRecord {
+    /// First visual glyph slot in the positioned output.
+    pub glyph_start: u32,
+    /// Number of glyphs belonging to the positioned line.
+    pub glyph_count: u32,
+    /// First original input unit in this line's source range.
+    pub input_start: i32,
+    /// Exclusive end of this line's source range.
+    pub input_end: i32,
+    /// Original measured line width.
+    pub width: f32,
+    /// Logical line baseline on Y.
+    pub baseline_y: f32,
+    /// Original logical line height.
+    pub height: f32,
+    /// One if the original line was clipped.
+    pub clipped: u8,
+    /// Original native line flags.
+    pub flags: u8,
+    /// First reserved zero byte.
+    pub reserved0: u8,
+    /// Second reserved zero byte.
+    pub reserved1: u8,
+}
 impl NativeParagraphLineRecord {
+    /// Convert the flat placement to the original typed line descriptor.
     pub fn positioned(self) -> NativePositionedTextLine {
         NativePositionedTextLine {
             glyph_start: self.glyph_start,
@@ -139,17 +226,29 @@ impl NativeParagraphLineRecord {
         }
     }
 }
-record!(NativeParagraphBoxRecord {
-    input_start: i32,
-    input_end: i32,
-    line_index: u32,
-    bidi_level: i8,
-    reserved: [u8; 3],
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32
-});
+/// Original visual cluster bounds and source interval.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphBoxRecord {
+    /// Cluster start in original input units.
+    pub input_start: i32,
+    /// Exclusive cluster end in original input units.
+    pub input_end: i32,
+    /// Index of the associated positioned line.
+    pub line_index: u32,
+    /// Original cluster embedding level.
+    pub bidi_level: i8,
+    /// Reserved zero bytes.
+    pub reserved: [u8; 3],
+    /// Logical left edge.
+    pub x: f32,
+    /// Logical top edge.
+    pub y: f32,
+    /// Logical horizontal extent.
+    pub width: f32,
+    /// Logical vertical extent.
+    pub height: f32,
+}
 impl From<NativeClusterBox> for NativeParagraphBoxRecord {
     fn from(b: NativeClusterBox) -> Self {
         Self {
@@ -165,16 +264,27 @@ impl From<NativeClusterBox> for NativeParagraphBoxRecord {
         }
     }
 }
-record!(NativeParagraphCaretRecord {
-    input_position: i32,
-    line_index: u32,
-    x: f32,
-    y: f32,
-    height: f32,
-    bidi_level: i8,
-    trailing: u8,
-    reserved: [u8; 2]
-});
+/// Original caret position, embedding level, and affinity.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NativeParagraphCaretRecord {
+    /// Original input boundary in source units.
+    pub input_position: i32,
+    /// Index of the associated positioned line.
+    pub line_index: u32,
+    /// Logical caret X coordinate.
+    pub x: f32,
+    /// Logical caret Y coordinate.
+    pub y: f32,
+    /// Logical caret height.
+    pub height: f32,
+    /// Original caret embedding level.
+    pub bidi_level: i8,
+    /// One for an original trailing caret.
+    pub trailing: u8,
+    /// Reserved zero bytes.
+    pub reserved: [u8; 2],
+}
 impl From<NativeCaretStop> for NativeParagraphCaretRecord {
     fn from(c: NativeCaretStop) -> Self {
         Self {
@@ -192,28 +302,46 @@ impl From<NativeCaretStop> for NativeParagraphCaretRecord {
 /// Original positioned source occurrence; all indices survive selected views.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeParagraphOccurrence {
+    /// Original slot in the complete positioned glyph inventory.
     pub positioned_index: u32,
+    /// Source occurrence in the logical glyph inventory.
     pub logical_index: u32,
+    /// Original resolved run index.
     pub run_index: u32,
+    /// Original occurrence within the run's glyph output.
     pub run_glyph_index: u32,
+    /// Actual captured descriptor index within the run.
     pub descriptor_index: u32,
+    /// Original source font slot.
     pub font_index: u32,
+    /// Original source style slot.
     pub style_index: u32,
+    /// Canonical outline slot or the original no-outline sentinel.
     pub outline_index: u32,
+    /// Actual glyph identifier from the selected font.
     pub glyph_id: u32,
+    /// Original cluster start in input units.
     pub cluster: i32,
+    /// Exclusive end of the source cluster.
     pub cluster_end: i32,
+    /// Original resolved embedding level.
     pub bidi_level: i8,
+    /// Positioned logical X and Y coordinates.
     pub position: [f32; 2],
+    /// Original logical X and Y advances.
     pub advance: [f32; 2],
 }
 /// Optional original C++ producer counters, retained verbatim when supplied by
 /// that producer. The Rust owner does not fabricate a C++ context/plan cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeParagraphProducerDiagnostics {
+    /// Original number of shaping runs.
     pub shaping_run_count: u32,
+    /// Original producer's retained shaping plan count.
     pub cached_plan_count: u32,
+    /// Original count of shaping-plan builds.
     pub plan_build_count: u32,
+    /// Original producer's reported scratch bytes.
     pub scratch_bytes_used: u64,
 }
 /// Pointer-free original raw resource metadata. Slice lengths replace readable
@@ -221,93 +349,172 @@ pub struct NativeParagraphProducerDiagnostics {
 /// This is an owned transport, never proof of an actual hinted producer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeParagraphResourceMetadata {
+    /// Diagnostics supplied by an original native producer when available.
     pub native_diagnostics: Option<NativeParagraphProducerDiagnostics>,
+    /// Exact captured physical pixels per logical unit.
     pub dpi_scale: f32,
+    /// Original fixed-point projection policy.
     pub projection: NativeHintedProjection,
+    /// Original physical outline coverage policy.
     pub coverage: NativeHintedCoverage,
+    /// Whether original digit classes were retained through bidi resolution.
     pub source_digit_bidi: bool,
+    /// Resolved base embedding level of the paragraph.
     pub paragraph_level: i8,
+    /// Base direction supplied to the shaping producer.
     pub shaping_direction: GposDirection,
+    /// Whether the original request zeroed mark advances.
     pub zero_mark_advances: bool,
+    /// Original layout constraints and fitting options.
     pub layout: NativeTextLayoutOptions,
+    /// Exact metrics produced for the retained positioned result.
     pub metrics: NativeTextLayoutMetrics,
 }
 /// Complete independent flat resource. Imports validate every inventory before
 /// copying; no native paragraph, driver batch or provider identity is fabricated.
 #[derive(Debug)]
 pub struct NativeParagraphResource {
+    /// Common captured frame, shaping policy, and layout metadata.
     pub metadata: NativeParagraphResourceMetadata,
+    /// Selected font records indexing the packed container bytes.
     pub font_sources: Vec<NativeParagraphFontSource>,
+    /// Complete original font containers, packed in source inventory order.
     pub font_bytes: Vec<u8>,
+    /// Actual physical capture parameters for each source style.
     pub device_styles: Vec<NativeParagraphDeviceStyle>,
+    /// Packed source variation requests in signed 16.16 units.
     pub variation_coordinates_16_16: Vec<i32>,
+    /// Frozen paragraph normalization coordinates in signed 2.14 units.
     pub normalized_coordinates: Vec<i16>,
+    /// Original decoded scalars and source spans.
     pub source_scalars: Vec<UnicodeScalar>,
+    /// Scalars passed to shaping after source substitution.
     pub admitted_scalars: Vec<UnicodeScalar>,
+    /// Original context immediately before the shaping range.
     pub pre_context: Vec<UnicodeScalar>,
+    /// Original context immediately after the shaping range.
     pub post_context: Vec<UnicodeScalar>,
+    /// Resolved bidi levels for the source scalars.
     pub scalar_levels: Vec<BidiLevel>,
+    /// Ordered source style intervals and feature ranges.
     pub styles: Vec<NativeParagraphStyleRecord>,
+    /// Original line metrics for the retained source styles.
     pub source_metrics: Vec<NativeTextItemMetrics>,
+    /// Complete original resolved runs, including those omitted by fitting.
     pub runs: Vec<NativeParagraphRunRecord>,
+    /// Actual shaped glyphs in logical order.
     pub logical_glyphs: Vec<ShapingGlyph>,
+    /// Exact run and captured descriptor for each logical glyph.
     pub logical_owners: Vec<NativeParagraphGlyphOwner>,
+    /// Exclusive input cluster endpoints in logical glyph order.
     pub logical_cluster_ends: Vec<i32>,
+    /// Original resolved levels in logical glyph order.
     pub logical_bidi_levels: Vec<i8>,
+    /// Advance conversion factors in logical glyph order.
     pub glyph_scales: Vec<f32>,
+    /// Placed glyph occurrences in visual line order.
     pub positioned_glyphs: Vec<NativeParagraphPositionedRecord>,
+    /// Exact run and captured descriptor for each positioned glyph.
     pub positioned_owners: Vec<NativeParagraphGlyphOwner>,
+    /// Exclusive input cluster endpoints in positioned order.
     pub positioned_cluster_ends: Vec<i32>,
+    /// Original resolved levels in positioned order.
     pub positioned_bidi_levels: Vec<i8>,
+    /// Original measured and positioned line records.
     pub lines: Vec<NativeParagraphLineRecord>,
+    /// Original horizontal line placement offsets.
     pub line_origins: Vec<f32>,
+    /// Original layout cluster boxes for interaction.
     pub boxes: Vec<NativeParagraphBoxRecord>,
+    /// Original logical caret positions and affinity.
     pub carets: Vec<NativeParagraphCaretRecord>,
+    /// Packed original OpenType feature requests.
     pub features: Vec<NativeFeature>,
+    /// Canonical captured outline descriptors.
     pub outlines: Vec<NativeHintedOutline>,
+    /// Complete segment stream referenced by the outlines.
     pub segments: Vec<Segment>,
+    /// Run ranges in the flat outline and mapping inventories.
     pub run_slices: Vec<NativeParagraphRunSlice>,
+    /// Mapping from captured descriptor slots to canonical outlines.
     pub source_outline_indices: Vec<u32>,
+    /// Mapping from original run occurrences to canonical outlines.
     pub run_outline_indices: Vec<u32>,
+    /// Actual captured source descriptor for each canonical outline.
     pub outline_owners: Vec<NativeParagraphOutlineOwner>,
+    /// Mapping from positioned glyph occurrences to canonical outlines.
     pub positioned_outline_indices: Vec<u32>,
 }
 /// Complete independently writable capacity inventory; safe borrows exclude all
 /// source/output and output/output aliases, including unused tails.
 pub struct NativeParagraphResourceBuffers<'a> {
+    /// Destination for selected font records indexing the packed container bytes.
     pub font_sources: &'a mut [NativeParagraphFontSource],
+    /// Destination for complete original font containers, packed in source inventory order.
     pub font_bytes: &'a mut [u8],
+    /// Destination for actual physical capture parameters for each source style.
     pub device_styles: &'a mut [NativeParagraphDeviceStyle],
+    /// Destination for packed source variation requests in signed 16.16 units.
     pub variation_coordinates_16_16: &'a mut [i32],
+    /// Destination for frozen paragraph normalization coordinates in signed 2.14 units.
     pub normalized_coordinates: &'a mut [i16],
+    /// Destination for original decoded scalars and source spans.
     pub source_scalars: &'a mut [UnicodeScalar],
+    /// Destination for scalars passed to shaping after source substitution.
     pub admitted_scalars: &'a mut [UnicodeScalar],
+    /// Destination for original context immediately before the shaping range.
     pub pre_context: &'a mut [UnicodeScalar],
+    /// Destination for original context immediately after the shaping range.
     pub post_context: &'a mut [UnicodeScalar],
+    /// Destination for resolved bidi levels for the source scalars.
     pub scalar_levels: &'a mut [BidiLevel],
+    /// Destination for ordered source style intervals and feature ranges.
     pub styles: &'a mut [NativeParagraphStyleRecord],
+    /// Destination for original line metrics for the retained source styles.
     pub source_metrics: &'a mut [NativeTextItemMetrics],
+    /// Destination for complete original resolved runs, including those omitted by fitting.
     pub runs: &'a mut [NativeParagraphRunRecord],
+    /// Destination for actual shaped glyphs in logical order.
     pub logical_glyphs: &'a mut [ShapingGlyph],
+    /// Destination for exact run and captured descriptor for each logical glyph.
     pub logical_owners: &'a mut [NativeParagraphGlyphOwner],
+    /// Destination for exclusive input cluster endpoints in logical glyph order.
     pub logical_cluster_ends: &'a mut [i32],
+    /// Destination for original resolved levels in logical glyph order.
     pub logical_bidi_levels: &'a mut [i8],
+    /// Destination for advance conversion factors in logical glyph order.
     pub glyph_scales: &'a mut [f32],
+    /// Destination for placed glyph occurrences in visual line order.
     pub positioned_glyphs: &'a mut [NativeParagraphPositionedRecord],
+    /// Destination for exact run and captured descriptor for each positioned glyph.
     pub positioned_owners: &'a mut [NativeParagraphGlyphOwner],
+    /// Destination for exclusive input cluster endpoints in positioned order.
     pub positioned_cluster_ends: &'a mut [i32],
+    /// Destination for original resolved levels in positioned order.
     pub positioned_bidi_levels: &'a mut [i8],
+    /// Destination for original measured and positioned line records.
     pub lines: &'a mut [NativeParagraphLineRecord],
+    /// Destination for original horizontal line placement offsets.
     pub line_origins: &'a mut [f32],
+    /// Destination for original layout cluster boxes for interaction.
     pub boxes: &'a mut [NativeParagraphBoxRecord],
+    /// Destination for original logical caret positions and affinity.
     pub carets: &'a mut [NativeParagraphCaretRecord],
+    /// Destination for packed original OpenType feature requests.
     pub features: &'a mut [NativeFeature],
+    /// Destination for canonical captured outline descriptors.
     pub outlines: &'a mut [NativeHintedOutline],
+    /// Destination for complete segment stream referenced by the outlines.
     pub segments: &'a mut [Segment],
+    /// Destination for run ranges in the flat outline and mapping inventories.
     pub run_slices: &'a mut [NativeParagraphRunSlice],
+    /// Destination for mapping from captured descriptor slots to canonical outlines.
     pub source_outline_indices: &'a mut [u32],
+    /// Destination for mapping from original run occurrences to canonical outlines.
     pub run_outline_indices: &'a mut [u32],
+    /// Destination for actual captured source descriptor for each canonical outline.
     pub outline_owners: &'a mut [NativeParagraphOutlineOwner],
+    /// Destination for mapping from positioned glyph occurrences to canonical outlines.
     pub positioned_outline_indices: &'a mut [u32],
 }
 impl NativeParagraphResource {

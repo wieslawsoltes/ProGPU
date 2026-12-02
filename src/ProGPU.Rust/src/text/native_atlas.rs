@@ -26,14 +26,21 @@ pub use resolve::ResolvedNativeAtlas;
 /// Original independent em, solid text style and synthetic simulation policy.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeAtlasPaint {
+    /// Original font size in logical units per em.
     pub font_size: f32,
+    /// Original straight text color.
     pub color: [f32; 4],
+    /// Whether to emit the original additional synthetic bold pass.
     pub bold: bool,
+    /// Whether to apply the original synthetic italic shear.
     pub italic: bool,
+    /// Original glyph coverage mode.
     pub rendering_mode: TextRenderingMode,
+    /// Original grayscale coverage transfer.
     pub coverage_transfer: GlyphCoverageTransfer,
 }
 impl NativeAtlasPaint {
+    /// Create original grayscale paint with the selected logical size and color.
     pub fn new(font_size: f32, color: [f32; 4]) -> Self {
         Self {
             font_size,
@@ -58,6 +65,7 @@ pub struct NativeDesignAtlasDraw {
     frame: NativeAtlasFrame,
 }
 impl NativeDesignAtlasDraw {
+    /// Freeze and validate the selected original occurrence slots and target frame.
     pub fn selected(
         geometry: Arc<NativeDesignGeometry>,
         selected: Arc<[u32]>,
@@ -77,6 +85,7 @@ impl NativeDesignAtlasDraw {
         draw.validate()?;
         Ok(draw)
     }
+    /// Record every positioned slot in the original geometry order.
     pub fn all(
         geometry: Arc<NativeDesignGeometry>,
         paints: Arc<[NativeAtlasPaint]>,
@@ -91,24 +100,31 @@ impl NativeDesignAtlasDraw {
         selected.extend(0..geometry.slots().len() as u32);
         Self::selected(geometry, selected.into(), paints, colors, position, frame)
     }
+    /// Borrow the immutable original geometry owner.
     pub fn geometry(&self) -> &Arc<NativeDesignGeometry> {
         &self.geometry
     }
+    /// Borrow selected slots in draw order, including repeated occurrences.
     pub fn selected_slots(&self) -> &[u32] {
         &self.selected
     }
+    /// Borrow paint metadata in geometry style order.
     pub fn paints(&self) -> &[NativeAtlasPaint] {
         &self.paints
     }
+    /// Borrow the exact bitmap owner when one was attached for this source.
     pub fn colors(&self) -> Option<&Arc<NativeColorGlyphBatch>> {
         self.colors.as_ref()
     }
+    /// Logical translation applied to the original positioned slots.
     pub fn position(&self) -> [f32; 2] {
         self.position
     }
+    /// Original affine and sampling policy applied during atlas preparation.
     pub fn frame(&self) -> NativeAtlasFrame {
         self.frame
     }
+    /// Validate a replacement target frame while retaining the same source.
     pub fn with_frame(&self, frame: NativeAtlasFrame) -> Result<Self, Error> {
         let mut result = self.clone();
         result.frame = frame;

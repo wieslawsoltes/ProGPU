@@ -300,6 +300,7 @@ impl FontReplayGeometry {
             paragraph_occurrences,
         })
     }
+    #[cfg(feature = "gpu")]
     pub(crate) fn generation_identity(&self) -> usize {
         Arc::as_ptr(&self.generation) as usize
     }

@@ -17,39 +17,64 @@ pub use paint::{
     NativeDesignPaint, NativeDesignVectorDraw, NativeDesignVectorPainter, NativeDesignVectorPath,
     NativeDesignVectorPlan,
 };
+/// Actual positioned source owner for an immutable design geometry generation.
 #[derive(Clone, Debug)]
 pub enum NativeDesignGeometrySource {
+    /// One complete positioned unhinted paragraph.
     Paragraph(Arc<NativeDesignParagraph>),
+    /// Original retained line fragments and their placements.
     Fragments(Arc<NativeFragmentParagraph>),
+    /// Original vertically positioned source.
     Vertical(Arc<NativeVerticalText>),
 }
+/// Source ownership of a selected placed item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDesignPlacementOwner {
+    /// Actual logical run glyph, tab, or inline object from a paragraph.
     Paragraph(NativeDesignOccurrence),
+    /// An original trimming ellipsis produced by the line writer.
     Ellipsis,
-    Vertical { run_glyph_index: u32 },
+    /// Original occurrence from a vertical source run.
+    Vertical {
+        /// Glyph occurrence index in the retained vertical run.
+        run_glyph_index: u32,
+    },
 }
 /// Actual source style and original independent geometry scale. Em size remains
 /// caller-supplied paint metadata; it is never recovered by a lossy multiply.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeDesignGeometryStyle {
+    /// Index into the original source font inventory.
     pub font_index: u32,
+    /// Original explicit source style slot when one was selected.
     pub source_style_index: Option<u32>,
+    /// Original logical scale per design unit.
     pub scale: f32,
+    /// Units per em from the actual selected source face.
     pub units_per_em: u16,
 }
 /// Complete original placed inventory, including tabs, objects and no-ink glyphs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeDesignGeometrySlot {
+    /// Original position in the complete visual glyph inventory.
     pub positioned_index: u32,
+    /// Original logical glyph or layout item index.
     pub source_glyph_index: u32,
+    /// Actual glyph identifier from the source font.
     pub glyph_id: u32,
+    /// Actual source font inventory slot.
     pub font_index: u32,
+    /// Index in the retained geometry style array, when applicable.
     pub style_index: Option<u32>,
+    /// Index in the retained outline array, when an outline was selected.
     pub outline_index: Option<u32>,
+    /// Original cluster start in input units.
     pub cluster: i32,
+    /// Logical X and Y coordinates in the original positioned frame.
     pub position: [f32; 2],
+    /// Original logical horizontal and vertical advances.
     pub advance: [f32; 2],
+    /// Original glyph or nonfont layout owner.
     pub owner: NativeDesignPlacementOwner,
 }
 /// Full native source ownership. Outlines are immutable canonical design records;
@@ -85,20 +110,26 @@ impl NativeDesignGlyphSource {
             coordinates: frozen.into(),
         }))
     }
+    /// Borrow the actual selected face and its storage lease.
     pub fn font(&self) -> &SfntFace {
         &self.font
     }
+    /// Original glyph index in the retained face.
     pub fn glyph(&self) -> u16 {
         self.glyph
     }
+    /// Borrow the retained normalized variation coordinates in signed 2.14 units.
     pub fn normalized_coordinates(&self) -> &[i16] {
         &self.coordinates
     }
 }
+/// Failure while selecting or preparing native design geometry.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeDesignGeometryError {
+    /// Source font or glyph decoding failed.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// The retained path, mapping, or paint failed drawing admission.
     #[error(transparent)]
     Drawing(#[from] Error),
 }
@@ -123,18 +154,23 @@ impl NativeDesignGeometry {
     pub fn new_for_color(source: NativeDesignGeometrySource) -> Result<Arc<Self>> {
         source::build(source, true)
     }
+    /// Borrow the actual font-backed glyph source for a positioned slot.
     pub fn glyph_source(&self, slot: u32) -> Option<&Arc<NativeDesignGlyphSource>> {
         self.glyph_sources.get(slot as usize)?.as_ref()
     }
+    /// Borrow the complete original positioned source owner.
     pub fn source(&self) -> &NativeDesignGeometrySource {
         &self.source
     }
+    /// Borrow source styles indexed by the placed geometry.
     pub fn styles(&self) -> &[NativeDesignGeometryStyle] {
         &self.styles
     }
+    /// Borrow canonical native design outlines and their actual font owners.
     pub fn outlines(&self) -> &[Arc<NativeDesignOutline>] {
         &self.outlines
     }
+    /// Borrow all original placed slots in their retained order.
     pub fn slots(&self) -> &[NativeDesignGeometrySlot] {
         &self.slots
     }

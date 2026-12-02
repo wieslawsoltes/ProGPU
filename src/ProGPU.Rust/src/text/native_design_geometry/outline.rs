@@ -1,11 +1,16 @@
 //! Original native TrueType/gvar/CFF1/CFF2 route selection and owned decoding.
 use super::*;
 use crate::font::{GlyphOutline, VariedGlyphOutline, cff};
+/// Original font decoder selected for a native design outline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeDesignOutlineKind {
+    /// Static TrueType glyf outline.
     TrueType,
+    /// TrueType outline varied with the selected gvar coordinates.
     VariedTrueType,
+    /// Native CFF1 charstring outline.
     Cff1,
+    /// Native CFF2 charstring outline at the selected coordinates.
     Cff2,
 }
 #[derive(Debug)]
@@ -15,6 +20,7 @@ enum Owner {
     Cff1(cff::Outline),
     Cff2(cff::Outline2),
 }
+/// Canonical outline in design units with the actual retained font and instance.
 #[derive(Debug)]
 pub struct NativeDesignOutline {
     font: SfntFace,
@@ -61,15 +67,19 @@ impl NativeDesignOutline {
         }
         Ok(result)
     }
+    /// Borrow the actual selected face for this outline.
     pub fn font(&self) -> &SfntFace {
         &self.font
     }
+    /// Original glyph identifier within the face.
     pub fn glyph_id(&self) -> u16 {
         self.glyph
     }
+    /// Borrow the original normalized variation coordinates.
     pub fn normalized_coordinates(&self) -> &[i16] {
         &self.coordinates
     }
+    /// Identify the actual decoder and outline generation.
     pub fn kind(&self) -> NativeDesignOutlineKind {
         match self.owner {
             Owner::TrueType(_) => NativeDesignOutlineKind::TrueType,
@@ -78,6 +88,7 @@ impl NativeDesignOutline {
             Owner::Cff2(_) => NativeDesignOutlineKind::Cff2,
         }
     }
+    /// Borrow the native segments in their original design frame.
     pub fn segments(&self) -> &[Segment] {
         match &self.owner {
             Owner::TrueType(v) => v.segments(),
@@ -86,9 +97,11 @@ impl NativeDesignOutline {
             Owner::Cff2(v) => v.segments(),
         }
     }
+    /// Whether this selected outline contains any drawable segments.
     pub fn has_ink(&self) -> bool {
         !self.segments().is_empty()
     }
+    /// Copy the complete segment inventory after validating caller capacity.
     pub fn copy_segments_into(&self, output: &mut [Segment]) -> Result<usize> {
         let source = self.segments();
         if output.len() < source.len() {

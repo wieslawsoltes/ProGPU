@@ -6,18 +6,28 @@ use crate::{
     text::paint::{GlyphCoverageTransfer, TextPaintContext, TextPathPolicy, TextRenderingMode},
     vector::{Brush, Matrix4},
 };
+/// Original paint and synthetic style choices for one native design style.
 #[derive(Clone, Debug)]
 pub struct NativeDesignPaint {
+    /// Original font size in logical units per em.
     pub font_size: f32,
+    /// Actual retained material. An absent brush emits no draw.
     pub brush: Option<Arc<Brush>>,
+    /// Whether to emit the original additional synthetic bold pass.
     pub bold: bool,
+    /// Whether to apply the original synthetic italic shear.
     pub italic: bool,
+    /// Optional original horizontal scale and skew.
     pub font_transform: Option<[f32; 2]>,
+    /// Source glyph coverage mode.
     pub rendering_mode: TextRenderingMode,
+    /// Original grayscale coverage transfer.
     pub coverage_transfer: GlyphCoverageTransfer,
+    /// Whether the source selects logical atlas resolution.
     pub logical_atlas_resolution: bool,
 }
 impl NativeDesignPaint {
+    /// Create original grayscale paint with the selected brush and font size.
     pub fn new(font_size: f32, brush: Option<Arc<Brush>>) -> Self {
         Self {
             font_size,
@@ -43,6 +53,7 @@ pub struct NativeDesignVectorDraw {
     context: TextPaintContext,
 }
 impl NativeDesignVectorDraw {
+    /// Freeze a caller-selected ordered occurrence list and validate its paint frame.
     pub fn selected(
         geometry: Arc<NativeDesignGeometry>,
         selected: &[u32],
@@ -66,6 +77,7 @@ impl NativeDesignVectorDraw {
         value.validate()?;
         Ok(value)
     }
+    /// Record every slot in the original geometry order.
     pub fn all(
         geometry: Arc<NativeDesignGeometry>,
         paints: &[NativeDesignPaint],
@@ -77,24 +89,31 @@ impl NativeDesignVectorDraw {
         indices.extend(0..geometry.slots.len() as u32);
         Self::selected(geometry, &indices, paints, position, rotation, context)
     }
+    /// Borrow the immutable original geometry owner.
     pub fn geometry(&self) -> &Arc<NativeDesignGeometry> {
         &self.geometry
     }
+    /// Borrow original selected indices in draw order, including duplicates.
     pub fn selected_indices(&self) -> &[u32] {
         &self.selected
     }
+    /// Borrow the retained paint for each source style.
     pub fn paints(&self) -> &[NativeDesignPaint] {
         &self.paints
     }
+    /// Original target frame and source opacity used by this recording.
     pub fn context(&self) -> TextPaintContext {
         self.context
     }
+    /// Logical translation of the original placed glyphs.
     pub fn position(&self) -> [f32; 2] {
         self.position
     }
+    /// Additional rotation in radians around the supplied placement.
     pub fn rotation(&self) -> f32 {
         self.rotation
     }
+    /// Validate a replacement target context while retaining the same source.
     pub fn with_context(&self, context: TextPaintContext) -> Result<Self> {
         let value = Self {
             context,
@@ -103,6 +122,7 @@ impl NativeDesignVectorDraw {
         value.validate()?;
         Ok(value)
     }
+    /// Validate the complete source selection, paint inventory, and target frame.
     pub fn validate(&self) -> Result<()> {
         let c = self.context;
         if !self.position.into_iter().all(f32::is_finite)
@@ -146,25 +166,36 @@ impl NativeDesignVectorDraw {
         Ok(())
     }
 }
+/// One prepared retained path for a native glyph painting pass.
 #[derive(Clone, Debug)]
 pub struct NativeDesignVectorPath {
+    /// Original outline mapped into the selected path-cache phase.
     pub path: Path,
+    /// Remaining glyph-to-target transform for the prepared path.
     pub transform: Matrix4,
+    /// Actual retained source material.
     pub brush: Arc<Brush>,
+    /// Independent ancestor opacity.
     pub semantic_opacity: f32,
+    /// Original path sampling and coverage parameters.
     pub policy: TextPathPolicy,
+    /// Positioned slot in the source geometry.
     pub source_slot: u32,
+    /// Zero for the base pass or one for synthetic bold.
     pub pass: u8,
 }
+/// Complete original ordered vector paint plan with the source draw lease.
 #[derive(Debug)]
 pub struct NativeDesignVectorPlan {
     source: NativeDesignVectorDraw,
     paths: Vec<NativeDesignVectorPath>,
 }
 impl NativeDesignVectorPlan {
+    /// Borrow the source recording and its complete ownership.
     pub fn source(&self) -> &NativeDesignVectorDraw {
         &self.source
     }
+    /// Borrow prepared paths in original occurrence and pass order.
     pub fn paths(&self) -> &[NativeDesignVectorPath] {
         &self.paths
     }
@@ -174,6 +205,7 @@ struct Key {
     outline: usize,
     values: [u32; 5],
 }
+/// Bounded cache of actual native glyph outlines and prepared path phases.
 #[derive(Default)]
 pub struct NativeDesignVectorPainter {
     cache: HashMap<Key, (Arc<NativeDesignOutline>, Path)>,
@@ -194,9 +226,11 @@ fn min(a: f32, b: f32) -> f32 {
     if b < a { b } else { a }
 }
 impl NativeDesignVectorPainter {
+    /// Number of retained outline/phase path entries.
     pub fn cached_path_count(&self) -> usize {
         self.cache.len()
     }
+    /// Retire cached paths. Prepared plans retain their own source leases.
     pub fn clear(&mut self) {
         self.cache.clear();
     }

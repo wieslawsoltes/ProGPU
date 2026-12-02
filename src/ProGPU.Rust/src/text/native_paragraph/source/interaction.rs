@@ -1,47 +1,79 @@
 //! Original double advance interaction; draw offsets do not become caret advances.
 use super::*;
+/// One original measured cluster with a source-precision advance rectangle.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceClusterBox {
+    /// First original input unit of the cluster.
     pub input_start: i32,
+    /// Exclusive end in original input units.
     pub input_end: i32,
+    /// Original positioned line slot.
     pub line_index: u32,
+    /// Resolved original visual bidi level.
     pub bidi_level: i8,
+    /// Reserved zero bytes.
     pub reserved: [u8; 3],
+    /// Logical left edge.
     pub x: f64,
+    /// Logical top edge.
     pub y: f64,
+    /// Nonnegative logical width.
     pub width: f64,
+    /// Nonnegative logical height.
     pub height: f64,
 }
+/// One original source-precision caret stop.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceCaretStop {
+    /// Original input boundary in source units.
     pub input_position: i32,
+    /// Original positioned line slot.
     pub line_index: u32,
+    /// Logical caret X coordinate.
     pub x: f64,
+    /// Logical caret Y coordinate.
     pub y: f64,
+    /// Logical caret height.
     pub height: f64,
+    /// Resolved original bidi level.
     pub bidi_level: i8,
+    /// One for the trailing affinity, zero for the leading affinity.
     pub trailing: u8,
+    /// Reserved zero bytes.
     pub reserved: [u8; 2],
 }
+/// Logical interaction rectangle in the original double-precision frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceRectangle {
+    /// Logical left edge.
     pub x: f64,
+    /// Logical top edge.
     pub y: f64,
+    /// Nonnegative logical width.
     pub width: f64,
+    /// Nonnegative logical height.
     pub height: f64,
 }
+/// Nearest measured source cluster and its selected input boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NativeSourceHit {
+    /// Selected original input boundary.
     pub input_position: i32,
+    /// Original positioned line slot.
     pub line_index: u32,
+    /// Original measured bounds of the selected cluster.
     pub bounds: NativeSourceRectangle,
+    /// Resolved level of the selected cluster.
     pub bidi_level: i8,
+    /// Whether the hit chose the trailing affinity.
     pub trailing: bool,
+    /// Whether the point lies inside the selected cluster.
     pub inside: bool,
 }
+/// Borrowed original double-precision interaction records for a paragraph or line.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSourceInteraction<'a> {
     pub(super) boxes: &'a [NativeSourceClusterBox],
@@ -277,12 +309,15 @@ pub(super) fn admit_records(
     require(box_index == boxes.len() && caret_index == carets.len())
 }
 impl<'a> NativeSourceInteraction<'a> {
+    /// Borrow the selected measured cluster boxes.
     pub fn boxes(self) -> &'a [NativeSourceClusterBox] {
         self.boxes
     }
+    /// Borrow the selected emitted caret stops in original order.
     pub fn carets(self) -> &'a [NativeSourceCaretStop] {
         self.carets
     }
+    /// Select the interaction records for one original positioned line.
     pub fn line(self, index: u32) -> Result<Self, FontError> {
         if index as usize >= self.lines.len() {
             return Err(FontError::InvalidArgument);
@@ -297,10 +332,12 @@ impl<'a> NativeSourceInteraction<'a> {
             lines: self.lines,
         })
     }
+    /// Hit test the original logical X coordinate within a selected line.
     pub fn hit_test_line(self, index: u32, x: f64) -> Result<NativeSourceHit, FontError> {
         let row = self.line(index)?;
         row.hit_test(x, self.lines[index as usize].top)
     }
+    /// Resolve a source-precision position to the nearest measured cluster.
     pub fn hit_test(self, x: f64, y: f64) -> Result<NativeSourceHit, FontError> {
         if self.boxes.is_empty() || !x.is_finite() || !y.is_finite() {
             return Err(FontError::InvalidArgument);
@@ -384,9 +421,11 @@ impl<'a> NativeSourceInteraction<'a> {
         }
         Ok(best)
     }
+    /// Resolve an original input boundary with the requested caret affinity.
     pub fn caret(self, input: i32, trailing: bool) -> Result<NativeSourceCaretStop, FontError> {
         Ok(self.carets[self.caret_index(input, trailing, false)?])
     }
+    /// Move to the adjacent emitted caret using the sign of the direction.
     pub fn move_caret(
         self,
         input: i32,

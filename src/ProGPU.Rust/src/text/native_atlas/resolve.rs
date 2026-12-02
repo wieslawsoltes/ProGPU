@@ -1,10 +1,14 @@
 //! Original native instance transport, with immutable source and atlas leases.
 use super::*;
 use crate::text::{glyph::GlyphAtlas, paint::GlyphInstance};
+/// Ordered draw records resolved inside the caller's active atlas transaction.
 #[derive(Debug)]
 pub struct ResolvedNativeAtlas {
+    /// Glyph instances referencing the selected atlas pages.
     pub instances: Vec<GlyphInstance>,
+    /// Prepared text styles indexed by the glyph instances.
     pub styles: Vec<GpuTextStyle>,
+    /// Actual immutable source plan retained for the resolved instances.
     pub source: Arc<NativeAtlasPlan>,
 }
 impl NativeAtlasPlan {

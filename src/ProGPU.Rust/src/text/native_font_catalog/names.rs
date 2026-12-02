@@ -3,10 +3,15 @@ use super::*;
 /// Complete selected original name-record metadata, before any output write.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeNameRequirements {
+    /// UTF-8 output length after the original trimming and NUL removal.
     pub utf8_bytes: usize,
+    /// Native preference score of the winning source record.
     pub score: i32,
+    /// Original OpenType platform identifier.
     pub platform_id: u16,
+    /// Encoding identifier in the selected platform's namespace.
     pub encoding_id: u16,
+    /// Original language identifier from the winning record.
     pub language_id: u16,
 }
 fn decode(input: &[u8], platform: u16, encoding: u16, offset: usize) -> (char, usize) {

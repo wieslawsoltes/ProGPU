@@ -170,21 +170,26 @@ impl NativeFragmentInteraction {
         }))
     }
 
+    /// Borrow the actual fragment paragraph that owns these records.
     pub fn paragraph(&self) -> &Arc<NativeFragmentParagraph> {
         &self.paragraph
     }
+    /// Borrow exclusive original cluster endpoints in positioned order.
     pub fn cluster_ends(&self) -> &[i32] {
         &self.cluster_ends
     }
+    /// Borrow original resolved levels in positioned order.
     pub fn bidi_levels(&self) -> &[i8] {
         &self.bidi_levels
     }
+    /// Borrow the retained coordinate policy and any actual line origins.
     pub fn coordinates(&self) -> NativeFragmentCoordinates<'_> {
         self.origins.as_deref().map_or(
             NativeFragmentCoordinates::Positioned,
             NativeFragmentCoordinates::AdvanceOrigins,
         )
     }
+    /// Borrow the complete original input used to build or validate these records.
     pub fn input(&self) -> NativeFragmentInteractionInput<'_> {
         input(
             &self.paragraph,
@@ -193,21 +198,27 @@ impl NativeFragmentInteraction {
             self.coordinates(),
         )
     }
+    /// Borrow measured cluster boxes in the original visual order.
     pub fn boxes(&self) -> &[NativeClusterBox] {
         &self.boxes
     }
+    /// Borrow actual emitted caret stops in original navigation order.
     pub fn carets(&self) -> &[NativeCaretStop] {
         &self.carets
     }
+    /// Resolve a logical point through the original nearest-cluster hit policy.
     pub fn hit_test(&self, x: f32, y: f32) -> Result<NativeTextHit, FontError> {
         native_fragment_hit_test(&self.boxes, x, y)
     }
+    /// Find a retained caret slot for the requested input position and affinity.
     pub fn caret_index(&self, position: i32, trailing: bool) -> Result<u32, FontError> {
         native_fragment_caret_index(&self.carets, position, trailing)
     }
+    /// Return the original caret selected for the requested boundary and affinity.
     pub fn caret(&self, position: i32, trailing: bool) -> Result<NativeCaretStop, FontError> {
         native_fragment_caret(&self.carets, position, trailing)
     }
+    /// Follow the sign of the direction to the adjacent emitted visual caret.
     pub fn move_visually(
         &self,
         position: i32,
@@ -233,6 +244,7 @@ impl NativeFragmentInteraction {
             preferred_x,
         )
     }
+    /// Write all original selection rectangles after checking complete capacity.
     pub fn selection_into(
         &self,
         start: i32,
@@ -241,6 +253,7 @@ impl NativeFragmentInteraction {
     ) -> Result<u32, FontError> {
         native_fragment_selection_into(&self.boxes, start, end, rectangles)
     }
+    /// Return owned selection rectangles for the original input range.
     pub fn selection(&self, start: i32, end: i32) -> Result<Vec<NativeTextRectangle>, FontError> {
         let count = native_fragment_selection_requirements(&self.boxes, start, end)?;
         let mut rectangles = filled(count as usize, NativeTextRectangle::default())?;
@@ -248,6 +261,7 @@ impl NativeFragmentInteraction {
         rectangles.truncate(written as usize);
         Ok(rectangles)
     }
+    /// Check that supplied records exactly match this paragraph's original input.
     pub fn validate_retained_records(
         &self,
         boxes: &[NativeClusterBox],

@@ -36,20 +36,29 @@ pub use interaction::{
 /// Original stage attached to a failed private paragraph candidate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeParagraphStage {
+    /// Styled-run shaping or actual device capture failed.
     Shaping,
+    /// Paragraph or run-level bidirectional resolution failed.
     Bidi,
+    /// Source line-break classification or fitting input failed.
     LineBreak,
+    /// Logical glyphs could not be associated with complete source clusters.
     ClusterMap,
+    /// Positioned lines or their metrics could not be produced.
     Layout,
+    /// Retained selection, caret, or line interaction failed.
     Interaction,
 }
 /// Exact underlying native font, Unicode or actual-provider error.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeParagraphCause {
+    /// Native font or shaping error.
     #[error(transparent)]
     Font(#[from] FontError),
+    /// Source Unicode segmentation or bidi error.
     #[error(transparent)]
     Unicode(#[from] UnicodeError),
+    /// Failure reported by the selected hinted-device route.
     #[error(transparent)]
     Device(#[from] NativeDeviceError),
 }
@@ -57,7 +66,9 @@ pub enum NativeParagraphCause {
 #[derive(Debug, thiserror::Error)]
 #[error("native paragraph {stage:?}: {cause}")]
 pub struct NativeParagraphError {
+    /// Stage that rejected the unpublished candidate.
     pub stage: NativeParagraphStage,
+    /// Actual failure reported by that stage.
     pub cause: NativeParagraphCause,
 }
 fn error(
@@ -95,23 +106,31 @@ pub struct NativeNumberSubstitution {
     pub digits: u32,
     /// Zero leaves the corresponding original ASCII symbol unchanged.
     pub percent: u32,
+    /// Replacement scalar for the source grouping separator, or zero.
     pub group_separator: u32,
+    /// Replacement scalar for the source decimal separator, or zero.
     pub decimal_separator: u32,
 }
 /// One complete native style, covering an exact contiguous scalar range.
 #[derive(Clone, Debug)]
 pub struct NativeParagraphStyle {
+    /// First source scalar covered by this style.
     pub scalar_start: u32,
+    /// Number of consecutive source scalars covered.
     pub scalar_count: u32,
     /// Index in the retained immutable font inventory; no per-glyph OS discovery.
     pub font_index: u32,
     /// Original style identity. Device advances use units_per_pixel / 64 instead.
     pub source_scale: f32,
+    /// Original style-specific OpenType feature overrides.
     pub features: Vec<NativeFeature>,
+    /// Style language tag used for shaping.
     pub language: Tag,
+    /// Original number-symbol settings for this scalar interval.
     pub number_substitution: NativeNumberSubstitution,
     /// Actual frozen requested size, interpreter, phase and user coordinates.
     pub hinting: NativeHintedRequest,
+    /// Actual logical scale of one captured physical pixel.
     pub logical_units_per_physical_pixel: f32,
     /// Original caller-resolved horizontal source line metrics.
     pub metrics: NativeTextItemMetrics,
@@ -119,37 +138,61 @@ pub struct NativeParagraphStyle {
 /// Exact source run occurrence ownership, including repeated/no-ink descriptors.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeParagraphGlyphOwner {
+    /// Index of the retained source run.
     pub run_index: u32,
+    /// Occurrence index within that run's original glyph output.
     pub run_glyph_index: u32,
+    /// Actual captured descriptor index, including repeated or empty outlines.
     pub descriptor_index: u32,
 }
 /// Native run partition and its complete actual captured generation.
 #[derive(Debug)]
 pub struct NativeParagraphRun {
+    /// Immutable actual device generation for this run.
     pub generation: Arc<NativeDeviceRun>,
+    /// Range of original scalar slots consumed by the run.
     pub scalar_range: Range<u32>,
+    /// Range in the retained logical glyph order.
     pub logical_range: Range<u32>,
+    /// Index of the run's source font.
     pub font_index: u32,
+    /// Index of the run's original style interval.
     pub style_index: u32,
+    /// Resolved source level retained before visual permutation.
     pub bidi_level: i8,
+    /// Original scale carried by the selected style.
     pub source_scale: f32,
+    /// Actual logical scale of one device pixel.
     pub logical_units_per_physical_pixel: f32,
 }
 /// Frozen shaping settings. Reflow shares this exact source, never a new request.
 #[derive(Clone, Debug)]
 pub struct NativeParagraphShaping {
+    /// Original Unicode script request.
     pub unicode_script: Tag,
+    /// Original OpenType language request.
     pub language: Tag,
+    /// Base shaping direction.
     pub direction: GposDirection,
+    /// Ordered paragraph-level OpenType feature requests.
     pub features: Vec<NativeFeature>,
+    /// Selected normalized font coordinates in native signed 2.14 units.
     pub normalized_coordinates: Vec<i16>,
+    /// Original alternate substitution selector.
     pub alternate_value: u32,
+    /// Whether the original request zeroes mark advances.
     pub zero_mark_advances: bool,
+    /// Original miss-glyph fallback bounds policy.
     pub fallback_bounds: NativeFallbackBounds,
+    /// Clustering level selected for the native buffer.
     pub cluster_level: NativeClusterLevel,
+    /// Original native shaping buffer flags.
     pub flags: NativeBufferFlags,
+    /// Original normalization plan when supplied by the shaping request.
     pub normalization: Option<unicode::normalization::NormalizationPlan>,
+    /// Frozen scalar context before the paragraph.
     pub pre_context: Vec<UnicodeScalar>,
+    /// Frozen scalar context after the paragraph.
     pub post_context: Vec<UnicodeScalar>,
 }
 impl NativeParagraphShaping {
@@ -219,78 +262,103 @@ pub struct NativeParagraphSource {
     justification: Vec<NativeTextJustification>,
 }
 impl NativeParagraphSource {
+    /// Borrow the explicit source policies when this is a source-specific generation.
     pub fn source_policies(&self) -> Option<&[NativeSourcePolicy]> {
         self.source_policies.as_deref()
     }
+    /// Borrow original decoded scalars and their exact source spans.
     pub fn source(&self) -> &[UnicodeScalar] {
         &self.source
     }
+    /// Borrow the effective scalar array after source number substitution.
     pub fn shaping_input(&self) -> &[UnicodeScalar] {
         &self.input
     }
+    /// Borrow the complete immutable font inventory.
     pub fn fonts(&self) -> &[SfntFace] {
         &self.fonts
     }
+    /// Borrow the original ordered scalar style intervals.
     pub fn styles(&self) -> &[NativeParagraphStyle] {
         &self.styles
     }
+    /// Borrow frozen shaping settings shared by reflowed layouts.
     pub fn shaping(&self) -> &NativeParagraphShaping {
         &self.shaping
     }
+    /// Base embedding level of the resolved paragraph.
     pub fn paragraph_level(&self) -> i8 {
         self.paragraph_level
     }
+    /// Whether original digit classes were used during bidi resolution.
     pub fn preserves_source_digit_bidi(&self) -> bool {
         self.source_digit_bidi
     }
+    /// Bidi levels in source scalar order.
     pub fn scalar_levels(&self) -> &[BidiLevel] {
         &self.scalar_levels
     }
+    /// Borrow the original resolved script partition.
     pub fn script_runs(&self) -> &[ScriptRun] {
         &self.scripts
     }
+    /// Borrow the complete source grapheme inventory.
     pub fn graphemes(&self) -> &[GraphemeCluster] {
         &self.graphemes
     }
+    /// Borrow source runs with their selected font fallback slots.
     pub fn fallback_runs(&self) -> &[NativeFallbackRun] {
         &self.fallback
     }
+    /// Line-break classes in source scalar order.
     pub fn line_break_classes(&self) -> &[LineBreakClass] {
         &self.line_classes
     }
+    /// Resolved break opportunities in source scalar order.
     pub fn scalar_breaks(&self) -> &[LineBreakKind] {
         &self.scalar_breaks
     }
+    /// Borrow actual captured runs, including those omitted by fitting.
     pub fn runs(&self) -> &[NativeParagraphRun] {
         &self.runs
     }
+    /// Borrow shaped glyph occurrences before line-level visual permutation.
     pub fn logical_glyphs(&self) -> &[ShapingGlyph] {
         &self.logical
     }
+    /// Original embedding levels in logical glyph order.
     pub fn logical_bidi_levels(&self) -> &[i8] {
         &self.levels
     }
+    /// Font inventory slots in logical glyph order.
     pub fn logical_font_indices(&self) -> &[u32] {
         &self.font_indices
     }
+    /// Original style scales in logical glyph order.
     pub fn logical_source_scales(&self) -> &[f32] {
         &self.source_scales
     }
+    /// Device advance conversion factors in logical glyph order.
     pub fn glyph_scales(&self) -> &[f32] {
         &self.scales
     }
+    /// Exact captured descriptor owners in logical glyph order.
     pub fn logical_owners(&self) -> &[NativeParagraphGlyphOwner] {
         &self.owners
     }
+    /// Break opportunities after logical glyph slots.
     pub fn breaks_after(&self) -> &[LineBreakKind] {
         &self.breaks
     }
+    /// Preserved original line metrics in logical glyph order.
     pub fn item_metrics(&self) -> &[NativeTextItemMetrics] {
         &self.metrics
     }
+    /// Exclusive source cluster endpoints in logical glyph order.
     pub fn logical_cluster_ends(&self) -> &[i32] {
         &self.ends
     }
+    /// Justification classifications in logical glyph order.
     pub fn justification_classes(&self) -> &[NativeTextJustification] {
         &self.justification
     }
@@ -471,36 +539,47 @@ impl NativeHintedParagraph {
         }
         Ok(result)
     }
+    /// Borrow the complete source generation, including for positioned suffixes.
     pub fn source(&self) -> &Arc<NativeParagraphSource> {
         &self.source
     }
+    /// Layout options used to produce this immutable position set.
     pub fn options(&self) -> NativeTextLayoutOptions {
         self.options
     }
+    /// First logical occurrence considered by this positioned view.
     pub fn logical_start(&self) -> usize {
         self.logical_start
     }
+    /// Positioned glyphs in the original line writer's visual order.
     pub fn glyphs(&self) -> &[NativePositionedTextGlyph] {
         &self.glyphs
     }
+    /// Positioned lines with their retained glyph ranges and metrics.
     pub fn lines(&self) -> &[NativePositionedTextLine] {
         &self.lines
     }
+    /// Actual captured run and descriptor owners in positioned order.
     pub fn owners(&self) -> &[NativeParagraphGlyphOwner] {
         &self.owners
     }
+    /// Resolved levels corresponding to the positioned glyph inventory.
     pub fn bidi_levels(&self) -> &[i8] {
         &self.levels
     }
+    /// Exclusive source cluster endpoints in positioned order.
     pub fn cluster_ends(&self) -> &[i32] {
         &self.ends
     }
+    /// Original horizontal placement offset of each positioned line.
     pub fn line_origins(&self) -> &[f32] {
         &self.origins
     }
+    /// Complete retained frame for each positioned line.
     pub fn line_frames(&self) -> &[NativeTextLineFrame] {
         &self.frames
     }
+    /// Aggregate metrics produced for this position set.
     pub fn metrics(&self) -> NativeTextLayoutMetrics {
         self.metrics
     }

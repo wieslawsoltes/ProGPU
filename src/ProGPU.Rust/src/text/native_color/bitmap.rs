@@ -7,27 +7,39 @@ use crate::image::{
 /// The selected owned native decoder or caller-supplied raster provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeBitmapDecodeExecution {
+    /// Original native PNG decoder.
     NativePng,
     /// Original native sequential and progressive JPEG decoder.
     JpegCodec,
+    /// Explicit caller-provided raster decoder.
     ExternalRaster,
 }
+/// Decoded strike pixels with the source-specific glyph placement information.
 #[derive(Clone, Debug)]
 pub struct NativeDecodedColorBitmap {
     image: Image,
     source: Arc<NativeDesignGlyphSource>,
+    /// Original selected graphic tag.
     pub graphic_type: crate::font::Tag,
+    /// Encoded strike size in pixels per em.
     pub pixels_per_em: u16,
+    /// Encoded or source-default strike resolution in pixels per inch.
     pub pixels_per_inch: u16,
+    /// X/Y offset used to place the bitmap relative to the positioned glyph.
     pub bearing: [f32; 2],
+    /// Target outline extent when the source selects outline-based placement.
     pub render_size: [f32; 2],
+    /// Scale of source pixels when dimensions come from the bitmap strike.
     pub raster_scale: f32,
+    /// The decoder that produced the retained pixels.
     pub execution: NativeBitmapDecodeExecution,
 }
 impl NativeDecodedColorBitmap {
+    /// Borrow the immutable straight-alpha image generation.
     pub fn image(&self) -> &Image {
         &self.image
     }
+    /// Borrow the actual selected font and glyph source.
     pub fn source(&self) -> &Arc<NativeDesignGlyphSource> {
         &self.source
     }

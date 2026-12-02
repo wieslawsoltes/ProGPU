@@ -16,28 +16,43 @@ use crate::{
     },
     vector::{Brush, BrushKind, Matrix4},
 };
+/// One retained vector layer of an original COLR glyph occurrence.
 #[derive(Clone, Debug)]
 pub struct NativeColorVectorPath {
+    /// Original design outline converted to a retained path.
     pub path: Path,
+    /// Placement of this layer in the receiving coordinate system.
     pub transform: Matrix4,
+    /// Actual selected layer brush or original foreground brush.
     pub brush: Arc<Brush>,
+    /// Independent ancestor opacity applied to the layer.
     pub semantic_opacity: f32,
+    /// Sampling and coverage policy inherited from the positioned glyph.
     pub policy: TextPathPolicy,
+    /// Slot of the glyph occurrence in its source geometry.
     pub source_slot: u32,
+    /// Retained source generation for this layer.
     pub source: Arc<NativeColorGlyph>,
 }
+/// One ordered paint step in an immutable native color replay.
 #[derive(Clone, Debug)]
 pub enum NativeColorReplayStep {
+    /// Contiguous bitmap and eligible monochrome atlas occurrences.
     Atlas(NativeDesignAtlasDraw),
+    /// One retained layer from the selected COLR presentation.
     Colr(NativeColorVectorPath),
     /// Native SVG layer contract keeps local geometry and the actual full affine
     /// layer placement; it is not rewritten through the managed DOM path parser.
     Svg {
+        /// Retained source font, glyph, and SVG document generation.
         source: Arc<NativeColorGlyph>,
+        /// Prepared glyph placement and opacity for replay.
         draw: NativeSvgGlyphDraw,
     },
+    /// Monochrome vector fallback for the original positioned glyph.
     Vector(NativeDesignVectorDraw),
 }
+/// Complete source-ordered color replay with its immutable glyph and bitmap owners.
 #[derive(Debug)]
 pub struct NativeColorReplay {
     geometry: Arc<NativeDesignGeometry>,
@@ -48,18 +63,23 @@ pub struct NativeColorReplay {
     owner_draw: NativeDesignAtlasDraw,
 }
 impl NativeColorReplay {
+    /// Borrow the original design geometry and its source placement records.
     pub fn geometry(&self) -> &Arc<NativeDesignGeometry> {
         &self.geometry
     }
+    /// Actual physical DPI scale selected when the replay was prepared.
     pub fn dpi_scale(&self) -> f32 {
         self.dpi
     }
+    /// Borrow the complete ordered paint plan.
     pub fn steps(&self) -> &[NativeColorReplayStep] {
         &self.steps
     }
+    /// Borrow retained selections for the source glyph occurrences.
     pub fn glyph_sources(&self) -> &[Arc<NativeColorGlyph>] {
         &self.sources
     }
+    /// Borrow bitmap strike pixels and their atlas placement inventory.
     pub fn bitmap_batch(&self) -> &Arc<NativeColorGlyphBatch> {
         &self.colors
     }

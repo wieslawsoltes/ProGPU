@@ -11,7 +11,9 @@ use wide::u32x4;
 /// Actual JPEG output representation supplied by the selected dependency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JpegPixelLayout {
+    /// One grayscale byte per pixel before channel expansion.
     Gray8,
+    /// Three red, green, and blue bytes per pixel.
     Rgb8,
 }
 impl JpegPixelLayout {
@@ -26,8 +28,11 @@ impl JpegPixelLayout {
 /// count bound, without adding the dependency's unrelated default allocation cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JpegDecodeLimits {
+    /// Maximum width admitted by the decoder.
     pub max_width: u32,
+    /// Maximum height admitted by the decoder.
     pub max_height: u32,
+    /// Maximum tightly packed straight-alpha output size.
     pub max_rgba_bytes: usize,
 }
 impl Default for JpegDecodeLimits {
@@ -49,29 +54,38 @@ impl JpegDecodeLimits {
         }
     }
 }
+/// Dimensions and storage requirements of an admitted JPEG header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JpegDecodeRequirements {
+    /// Encoded image width and height in pixels.
     pub size: [u32; 2],
     /// Exact dependency output before adding opaque alpha.
     pub decoded_bytes: usize,
     /// Tightly packed straight-alpha RGBA8 output.
     pub rgba_bytes: usize,
+    /// The decoder's original grayscale or RGB layout.
     pub layout: JpegPixelLayout,
 }
 /// Native PNG errors remain a separate original numeric contract. These errors
 /// describe the explicit JPEG dependency and Rust publication boundary.
 #[derive(Debug, thiserror::Error)]
 pub enum JpegDecodeError {
+    /// Empty input, malformed dimensions, or invalid limits.
     #[error("invalid JPEG source or decode limits")]
     InvalidInput,
+    /// The backend announced a layout outside this pixel conversion's domain.
     #[error("JPEG decoder returned an unsupported output representation")]
     UnsupportedOutput,
+    /// A size exceeded the selected limits or an allocation failed.
     #[error("JPEG storage capacity exceeded")]
     Capacity,
+    /// Caller-owned storage cannot hold the full RGBA image.
     #[error("insufficient JPEG RGBA output capacity")]
     InsufficientBuffer,
+    /// The underlying compressed-stream decoder reported a failure.
     #[error("JPEG decoder failed: {0}")]
     Backend(String),
+    /// The resulting pixels failed immutable Image construction.
     #[error(transparent)]
     Image(#[from] Error),
 }
@@ -132,9 +146,11 @@ impl std::fmt::Debug for JpegDecoder<'_> {
     }
 }
 impl<'a> JpegDecoder<'a> {
+    /// Parse the borrowed stream header under the default size limits.
     pub fn new(source: &'a [u8]) -> Result<Self, JpegDecodeError> {
         Self::with_limits(source, JpegDecodeLimits::default())
     }
+    /// Admit dimensions and byte counts under caller-selected limits.
     pub fn with_limits(
         source: &'a [u8],
         limits: JpegDecodeLimits,
@@ -206,12 +222,15 @@ impl<'a> JpegDecoder<'a> {
         };
         Ok(self)
     }
+    /// Return the selected scalar or SIMD route for RGBA channel expansion.
     pub fn pixel_conversion(&self) -> EncodedImageExecution {
         self.conversion
     }
+    /// Borrow the original compressed payload unchanged.
     pub fn encoded(&self) -> &'a [u8] {
         self.source
     }
+    /// Return sizes determined at admission, before consuming the decoder.
     pub fn requirements(&self) -> JpegDecodeRequirements {
         self.requirements
     }
