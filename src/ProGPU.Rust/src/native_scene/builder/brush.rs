@@ -18,6 +18,7 @@ fn same_color(a: wire::Color, b: wire::Color) -> bool {
     [a.r, a.g, a.b, a.a].map(f32::to_bits) == [b.r, b.g, b.b, b.a].map(f32::to_bits)
 }
 impl NativeSceneBuilder {
+    /// Record an ordinary solid color brush with its explicit native opacity.
     pub fn add_solid_brush(&mut self, color: wire::Color, opacity: f32) -> BuildResult<u32> {
         if !finite_color(color) || !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
             return Err(B::InvalidArgument);

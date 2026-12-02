@@ -28,6 +28,7 @@ mod scopes;
 mod serialization;
 mod state;
 
+/// Result of recording or publishing an owned original native scene.
 pub type BuildResult<T> = Result<T, NativeSceneBuildError>;
 
 /// Original builder failure categories, returned directly instead of a mutable
@@ -35,47 +36,70 @@ pub type BuildResult<T> = Result<T, NativeSceneBuildError>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[repr(u32)]
 pub enum NativeSceneBuildError {
+    /// A source argument or typed record was invalid.
     #[error("invalid native scene builder argument")]
     InvalidArgument = 1,
+    /// Current writer state cannot accept the operation.
     #[error("invalid native scene builder state")]
     InvalidState = 2,
+    /// The original save or layer scope stack is unbalanced.
     #[error("unbalanced native scene builder stack")]
     UnbalancedStack = 3,
+    /// The requested source records or output exceed a bounded capacity.
     #[error("native scene builder capacity exceeded")]
     CapacityExceeded = 4,
+    /// An owned recording allocation failed.
     #[error("native scene builder allocation failed")]
     OutOfMemory = 5,
+    /// The source input coverage is outside the native hit capture contract.
     #[error("native scene input coverage is unsupported")]
     UnsupportedHitTest = 6,
 }
 
+/// Original input ownership policy for materialized source layers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSceneLayerHitTestMode {
+    /// The layer supplies no input-neutrality proof.
     #[default]
     Unspecified = 0,
+    /// Original source-opacity layer preserves input geometry.
     SourceOpacity = 1,
+    /// Original identity effect preserves input geometry.
     SourceIdentityEffect = 2,
+    /// Original admitted cache layer retains its source input frame.
     SourceLocalCache = 3,
+    /// Original source opacity mask preserves its explicitly admitted hit geometry.
     SourceOpacityMask = 4,
 }
 
+/// Select the original visibility or source geometry rules for input capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSceneHitTestOpacityMode {
+    /// Include input under the rendered visibility and opacity policy.
     #[default]
     RenderedVisibility = 0,
+    /// Capture explicitly retained source geometry independently of paint.
     SourceGeometry = 1,
 }
 
+/// Counters for one complete native scene recording and serialization.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSceneBuildMetrics {
+    /// Number of ordered recorded commands.
     pub command_count: u32,
+    /// Number of retained resources.
     pub resource_count: u32,
+    /// Number of published material brush records.
     pub brush_count: u32,
+    /// Number of published glyph text style records.
     pub text_style_count: u32,
+    /// Maximum recorded source scope depth.
     pub maximum_stack_depth: u32,
+    /// Bytes held by the writer's source arenas.
     pub arena_bytes: u64,
+    /// Bytes required by the complete native stream.
     pub stream_bytes: u64,
 }
 
@@ -83,10 +107,15 @@ pub struct NativeSceneBuildMetrics {
 /// actual hit owner is selected; source input never uses culling bounds.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeSceneSaveOptions {
+    /// Optional original logical hit rectangle recorded for this save scope.
     pub local_hit_rectangle: Option<wire::ImageRect>,
+    /// Restrict the retained rectangle to original point-query input.
     pub point_only_rectangle: bool,
+    /// Capture input without lowering this scope's paint into the scene.
     pub input_only: bool,
+    /// Record explicit empty point-region coverage for this source scope.
     pub empty_point_region: bool,
+    /// Keep the source scope's draw commands out of recorded hit geometry.
     pub render_only: bool,
 }
 
@@ -177,6 +206,7 @@ pub struct NativeSceneBuilder {
 }
 
 impl NativeSceneBuilder {
+    /// Create an empty original-format writer with nonzero scene identity and generation.
     pub fn new(scene_id: u64, generation: u64) -> BuildResult<Self> {
         if scene_id == 0 || generation == 0 {
             return Err(B::InvalidArgument);
@@ -210,13 +240,16 @@ impl NativeSceneBuilder {
         })
     }
 
+    /// Return the writer's current source scene identity.
     pub fn scene_id(&self) -> u64 {
         self.scene_id
     }
+    /// Return the writer's current native scene generation.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// Reserve reusable capacity for the requested command, resource and arena counts.
     pub fn reserve(
         &mut self,
         command_count: u32,
@@ -239,6 +272,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Reset the writer to a new scene identity while retaining reusable capacity.
     pub fn reset(&mut self, scene_id: u64, generation: u64) -> BuildResult<()> {
         if scene_id == 0 || generation == 0 {
             return Err(B::InvalidArgument);
@@ -271,6 +305,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Select a later generation for the same retained recording.
     pub fn advance_generation(&mut self, generation: u64) -> BuildResult<()> {
         if generation <= self.generation {
             return Err(B::InvalidArgument);
@@ -279,6 +314,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Assign an original stable identity and revision to the selected resource.
     pub fn set_resource_identity(
         &mut self,
         index: u32,
@@ -297,6 +333,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Construct a native identity affine transform for source records.
     pub fn identity_transform() -> wire::Affine2d {
         wire::Affine2d {
             m11: 1.0,
@@ -304,6 +341,7 @@ impl NativeSceneBuilder {
             ..Default::default()
         }
     }
+    /// Construct the native identity draw state with unit opacity.
     pub fn identity_state() -> wire::State {
         wire::State {
             struct_size: wire::State::WIRE_SIZE as u32,

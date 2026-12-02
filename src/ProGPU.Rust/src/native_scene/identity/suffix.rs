@@ -2,6 +2,7 @@
 //! preserve independent 3D depth history or external image mutations.
 use super::*;
 impl NativeScene {
+    /// Return the first appended command index when the complete prior color-only recording is preserved.
     pub fn append_only_suffix(&self, previous: &Self) -> Option<u32> {
         let old = previous.envelope().header();
         let next = self.envelope().header();

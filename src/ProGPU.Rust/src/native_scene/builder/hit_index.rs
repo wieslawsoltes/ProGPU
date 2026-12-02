@@ -9,7 +9,9 @@ const MAXIMUM_PREALLOCATED_NODE_CAPACITY: u64 = 65_536;
 /// root, and the per-node limit determines when subdivision is attempted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeHitTestBuildOptions {
+    /// Maximum subdivision depth. The original format admits zero through 64.
     pub maximum_depth: u32,
+    /// Positive threshold at which a populated node stops subdividing.
     pub maximum_primitives_per_node: u32,
 }
 
@@ -22,13 +24,17 @@ impl Default for NativeHitTestBuildOptions {
     }
 }
 
+/// Original broad-phase index construction error categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[repr(u32)]
 pub enum NativeHitTestBuildError {
+    /// Source bounds, option values or source inventory lengths were invalid.
     #[error("invalid native hit-test bounds or build options")]
     InvalidArgument = 1,
+    /// The requested tree exceeds the index or address-space capacity.
     #[error("native hit-test index capacity exceeded")]
     CapacityExceeded = 2,
+    /// An owned source or node allocation failed.
     #[error("native hit-test index allocation failed")]
     OutOfMemory = 3,
 }
@@ -67,18 +73,22 @@ impl NativeHitTestIndex {
         Self::build_owned(primitives, path_segments, options)
     }
 
+    /// Borrow the original ordered hit primitives copied into this index.
     pub fn primitives(&self) -> &[wire::HitTestPrimitive] {
         &self.primitives
     }
 
+    /// Borrow the exact original path segments selected by the primitives.
     pub fn path_segments(&self) -> &[wire::PathSegment] {
         &self.path_segments
     }
 
+    /// Borrow all broad-phase nodes in the original serialized order.
     pub fn nodes(&self) -> &[wire::HitTestNode] {
         &self.nodes
     }
 
+    /// Borrow the stable primitive index references addressed by the nodes.
     pub fn primitive_indices(&self) -> &[u32] {
         &self.primitive_indices
     }

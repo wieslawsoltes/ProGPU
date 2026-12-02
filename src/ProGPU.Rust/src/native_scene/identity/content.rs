@@ -2,6 +2,7 @@
 use super::*;
 
 impl NativeScene {
+    /// Derive independent original family identities in the selected resource scope.
     pub fn content_hashes(&self, resource_scope: u64) -> NativeSceneContentHashes {
         let mut brush_commands = CONTENT_HASH_SEED;
         let mut style_commands = CONTENT_HASH_SEED;

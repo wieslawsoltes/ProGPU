@@ -2,6 +2,7 @@
 use super::*;
 
 impl NativeSceneBuilder {
+    /// Save source state with the selected clip or input ownership metadata.
     pub fn save(&mut self, state_index: u32, options: NativeSceneSaveOptions) -> BuildResult<()> {
         if (options.point_only_rectangle && options.local_hit_rectangle.is_none())
             || (options.empty_point_region && !options.point_only_rectangle)
@@ -93,6 +94,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Restore the most recent original save-state scope.
     pub fn restore(&mut self) -> BuildResult<()> {
         if self.stack_depth == 0 || self.stack_kinds[self.stack_depth as usize - 1] != 1 {
             return Err(B::UnbalancedStack);
@@ -150,6 +152,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// Append an ordered analytic draw batch under the selected state.
     pub fn draw_analytic(
         &mut self,
         primitives: &[wire::AnalyticPrimitive],

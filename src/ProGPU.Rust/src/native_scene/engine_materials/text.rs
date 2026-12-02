@@ -1,5 +1,6 @@
 //! Original text alpha variants and styled/painted/legacy payload prefixes.
 use super::*;
+/// Original glyph text style inventory with stable command remapping.
 #[derive(Clone, Debug)]
 pub struct NativeTextStylePage {
     scene: Arc<NativeScene>,
@@ -18,6 +19,7 @@ impl NativeTextStylePage {
         result.scene = scene;
         Some(result)
     }
+    /// Compile text style records referenced by the original glyph commands.
     pub fn compile(scene: Arc<NativeScene>, scene_hash: u64) -> Result<Self, Error> {
         let mut styles = allocate(32)?;
         styles.push(wire::TextStyle::default());
@@ -65,18 +67,23 @@ impl NativeTextStylePage {
             command_styles: indices.into(),
         })
     }
+    /// Borrow the exact retained source scene for this text style page.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the original independent text style family identity.
     pub fn scene_hash(&self) -> u64 {
         self.scene_hash
     }
+    /// Borrow the packed original text styles.
     pub fn styles(&self) -> &[wire::TextStyle] {
         &self.styles
     }
+    /// Borrow the packed style index selected by each source command.
     pub fn command_style_indices(&self) -> &[u32] {
         &self.command_styles
     }
+    /// Resolve a source command's selected packed text style index.
     pub fn command_style_index(&self, command: u32) -> Option<u32> {
         let index = *self.command_styles.get(command as usize)?;
         (index == SCENE_NO_INDEX || (index as usize) < self.styles.len()).then_some(index)

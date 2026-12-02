@@ -41,46 +41,82 @@ pub use writer::{
     NativeSceneCommandSource, NativeScenePacket, NativeSceneResourceSource, NativeSceneStreamLayout,
 };
 
+/// Magic identifying an original native scene stream header.
 pub const STREAM_MAGIC: u32 = 0x31534750;
+/// Supported original scene transport version.
 pub const STREAM_VERSION: u32 = 1;
+/// Marker identifying the original little-endian wire representation.
 pub const ENDIAN_MARKER: u32 = 0x01020304;
+/// Maximum complete scene stream size in bytes.
 pub const MAX_STREAM_BYTES: u32 = 256 * 1024 * 1024;
+/// Maximum commands admitted in one scene.
 pub const MAX_COMMANDS: u32 = 1024 * 1024;
+/// Maximum resource records admitted in one scene.
 pub const MAX_RESOURCES: u32 = 256 * 1024;
+/// Maximum native save and layer scope depth.
 pub const MAX_STACK_DEPTH: u32 = 64;
+/// Maximum simultaneous materialized layer depth.
 pub const MAX_MATERIALIZED_LAYERS: u32 = 16;
+/// Maximum nested picture-ownership depth.
 pub const MAX_PICTURE_DEPTH: u32 = 16;
+/// Original wire sentinel for an absent resource or record index.
 pub const NO_INDEX: u32 = u32::MAX;
+/// Flag requiring the reader to recognize this resource or command record.
 pub const RECORD_REQUIRED: u32 = 1;
+/// Glyph resource flag selecting original styled outline records.
 pub const GLYPH_STYLED: u32 = 1 << 1;
+/// Glyph resource flag indicating original color bitmap data.
 pub const COLOR_GLYPH_BITMAPS: u32 = 1 << 2;
+/// Image resource flag selecting an externally supplied view.
 pub const EXTERNAL_IMAGE: u32 = 1 << 3;
+/// Image resource flag selecting BGRA8 byte order.
 pub const IMAGE_BGRA8: u32 = 1 << 4;
+/// Image resource flag selecting single-channel R8 storage.
 pub const IMAGE_R8: u32 = 1 << 5;
+/// Image resource flag selecting an owned nested scene picture.
 pub const IMAGE_PICTURE: u32 = 1 << 6;
 
 /// Original record values, separate from the managed picture command enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSceneResourceKind {
+    /// Ordered original analytic primitive batch.
     AnalyticBatch = 1,
+    /// Path fill descriptors and their source geometry inventory.
     PathBatch = 2,
+    /// Original glyph outlines, placement or color bitmap inventory.
     GlyphRun = 3,
+    /// Inline, external or retained picture image resource.
     Image = 4,
+    /// Immutable draw-state record.
     State = 5,
+    /// Layer or draw coverage mask and its typed source inventory.
     LayerMask = 6,
+    /// Ordered original group-effect chain.
     EffectChain = 7,
+    /// Native brushes and gradient stop inventory.
     BrushTable = 8,
+    /// Original native glyph text styles.
     TextStyleTable = 9,
+    /// Original geometry primitive batch.
     GeometryBatch = 10,
+    /// Original packed point batch.
     PointBatch = 11,
+    /// Original textured or colored vertex mesh batch.
     VertexMesh = 12,
+    /// Original path-like stroke batch.
     StrokeBatch = 13,
+    /// Original native 3D line batch.
     Line3DBatch = 14,
+    /// Original native 3D mesh, material and geometry batch.
     Mesh3DBatch = 15,
+    /// Retained source input primitives and their broad-phase index.
     HitTestIndex = 16,
+    /// Original uniform or point guideline coordinates.
     GuidelineSet = 17,
+    /// Original tile composite placement and sampling state.
     TileComposite = 18,
+    /// Original WPF ShaderEffect bytecode and source metadata.
     WpfShaderEffect = 19,
 }
 impl TryFrom<u32> for NativeSceneResourceKind {
@@ -110,27 +146,47 @@ impl TryFrom<u32> for NativeSceneResourceKind {
         })
     }
 }
+/// Original native scene command codes, including ordered storage operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSceneCommandKind {
+    /// Push source draw state on the save stack.
     Save = 1,
+    /// Restore the most recent saved state.
     Restore = 2,
+    /// Enter an original source layer.
     PushLayer = 3,
+    /// End the source layer and composite it if materialized.
     PopLayer = 4,
+    /// Replace actual target storage under the original pixel-center clip.
     ClearTarget = 5,
+    /// Render an original analytic primitive batch.
     DrawAnalytic = 16,
+    /// Render original retained path coverage.
     DrawPath = 17,
+    /// Render an original glyph run.
     DrawGlyphRun = 18,
+    /// Render an admitted image or picture.
     DrawImage = 19,
+    /// Render an original geometry primitive batch.
     DrawGeometry = 20,
+    /// Render a packed original point batch.
     DrawPointBatch = 21,
+    /// Render an original vertex mesh batch.
     DrawVertexMesh = 22,
+    /// Render the ordered original stroke records.
     DrawStrokeBatch = 23,
+    /// Render an original native 3D line batch.
     DrawLine3DBatch = 24,
+    /// Render an original native 3D mesh batch.
     DrawMesh3DBatch = 25,
+    /// Render a glyph run with explicit source paint.
     DrawPaintedGlyphRun = 26,
+    /// Render admitted original RGB glyph coverage on a materialized target.
     DrawRgbGlyphRun = 27,
+    /// Render explicit source coverage geometry.
     DrawSourceCoverage = 28,
+    /// Render original source path coverage with its own source placement.
     DrawSourcePath = 29,
 }
 impl TryFrom<u32> for NativeSceneCommandKind {
@@ -161,9 +217,11 @@ impl TryFrom<u32> for NativeSceneCommandKind {
     }
 }
 impl NativeSceneCommandKind {
+    /// Test whether the command belongs to an original raster draw family.
     pub fn is_draw(self) -> bool {
         self as u32 >= 16
     }
+    /// Return the required resource family for commands that select one.
     pub fn expected_resource(self) -> Option<NativeSceneResourceKind> {
         use NativeSceneResourceKind as R;
         Some(match self {
@@ -185,21 +243,33 @@ impl NativeSceneCommandKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum NativeSceneValidationError {
+    /// Transport validation reported no failure.
     #[default]
     None = 0,
+    /// Scene header or original protocol marker was invalid.
     Header = 1,
+    /// Record offsets, extents or array ranges were outside the stream.
     Range = 2,
+    /// A required record, stride or record kind was invalid.
     Record = 3,
+    /// Scene or resource identity was invalid.
     Id = 4,
+    /// Source state or layer scopes did not balance.
     Stack = 5,
+    /// A source field or typed payload was outside its contract.
     Value = 6,
+    /// An immutable source generation changed or regressed.
     Generation = 7,
+    /// A required original record could not be admitted.
     Unsupported = 8,
 }
+/// Native scene wire transport failure and its original byte location.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("native scene transport {kind:?} at byte {offset}")]
 pub struct NativeSceneTransportError {
+    /// Original validation failure category.
     pub kind: NativeSceneValidationError,
+    /// Byte offset of the relevant invalid field or record.
     pub offset: u32,
     /// Original allocation-failure status is distinct from malformed input.
     pub out_of_memory: bool,

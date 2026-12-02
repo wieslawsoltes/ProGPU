@@ -3,6 +3,7 @@ use super::*;
 use crate::native_scene::semantic::stroke;
 use crate::native_scene::semantic::{source_draw, values, vertex_mesh as mesh};
 impl NativeSceneBuilder {
+    /// Append an ordered native geometry batch using the original primitive records.
     pub fn draw_geometry(
         &mut self,
         primitives: &[wire::GeometryPrimitive],
@@ -38,6 +39,7 @@ impl NativeSceneBuilder {
         self.commands.push(command);
         Ok(())
     }
+    /// Append native vertex-mesh draws and their exact geometry indices.
     pub fn draw_vertex_meshes(
         &mut self,
         meshes: &[wire::VertexMesh],
@@ -57,6 +59,7 @@ impl NativeSceneBuilder {
             None,
         )
     }
+    /// Append original source coverage geometry independent of ordinary paint.
     pub fn draw_source_coverage(
         &mut self,
         meshes: &[wire::VertexMesh],
@@ -160,6 +163,7 @@ impl NativeSceneBuilder {
         self.commands.push(command);
         Ok(())
     }
+    /// Append ordered native stroke records, points and dash inventory.
     pub fn draw_strokes(
         &mut self,
         strokes: &[wire::Stroke],

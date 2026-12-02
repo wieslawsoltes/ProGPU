@@ -2,6 +2,7 @@
 use super::*;
 use crate::native_scene::semantic::{stored_stop_count, valid_brush_records, values};
 impl NativeSceneBuilder {
+    /// Append an original retained 3D line batch and its camera.
     pub fn draw_lines_3d(
         &mut self,
         lines: &[wire::Line3d],
@@ -34,6 +35,7 @@ impl NativeSceneBuilder {
         self.commands.push(command);
         Ok(())
     }
+    /// Append original retained mesh geometry and its camera.
     pub fn draw_meshes_3d(
         &mut self,
         meshes: &[wire::Mesh3d],
@@ -55,6 +57,7 @@ impl NativeSceneBuilder {
             state_resource_index,
         )
     }
+    /// Append original mesh geometry with an explicit source light inventory.
     pub fn draw_meshes_3d_with_lights(
         &mut self,
         meshes: &[wire::Mesh3d],

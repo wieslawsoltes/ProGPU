@@ -17,22 +17,28 @@ impl<'a, T: wire::WireRecord> NativeWireRecords<'a, T> {
             marker: PhantomData,
         }
     }
+    /// Borrow the complete original bytes, including any incomplete trailing record.
     pub fn bytes(self) -> &'a [u8] {
         self.bytes
     }
+    /// Count complete fixed-size records.
     pub fn len(self) -> usize {
         self.bytes.len() / T::WIRE_SIZE
     }
+    /// Report whether this original byte inventory is empty.
     pub fn is_empty(self) -> bool {
         self.bytes.is_empty()
     }
+    /// Report whether complete fixed-size records exactly cover the inventory.
     pub fn is_exact(self) -> bool {
         self.bytes.len() % T::WIRE_SIZE == 0
     }
+    /// Decode the original record at the selected zero-based index.
     pub fn get(self, index: usize) -> Option<T> {
         let start = index.checked_mul(T::WIRE_SIZE)?;
         T::read(self.bytes.get(start..start.checked_add(T::WIRE_SIZE)?)?)
     }
+    /// Iterate complete original records in source order.
     pub fn iter(self) -> impl ExactSizeIterator<Item = T> + 'a
     where
         T: 'a,
@@ -42,24 +48,40 @@ impl<'a, T: wire::WireRecord> NativeWireRecords<'a, T> {
             .map(|bytes| T::read(bytes).expect("complete original fixed record"))
     }
 }
+/// Original typed layer and per-draw mask declaration.
 #[derive(Clone, Copy, Debug)]
 pub enum NativeSceneMask {
+    /// Analytic rounded rectangle or admitted explicit axis-area coverage.
     Analytic(wire::LayerMask),
+    /// Sampled coverage bitmap.
     Coverage(wire::LayerCoverageMask),
+    /// Original ordered chain of analytic masks.
     Chain(wire::LayerMaskChain),
+    /// Original retained vector clip coverage.
     Vector(wire::LayerVectorMask),
+    /// Spatial brush mask and its typed source inventory.
     Brush(wire::LayerBrushMask),
+    /// Combination of original coverage and sampled mask sources.
     Composite(wire::LayerCompositeMask),
+    /// Geometry coverage mask.
     Geometry(wire::LayerGeometryMask),
+    /// Mask rendered from an actual retained source picture.
     Picture(wire::LayerPictureMask),
 }
+/// Original native ShaderEffect packet and its versioned source frame.
 #[derive(Clone, Copy, Debug)]
 pub enum NativeSceneShader {
+    /// Bytecode and constants of a basic ShaderEffect program.
     Program(wire::ShaderEffect),
+    /// Program with an original explicit sampler picture.
     Picture(wire::ShaderEffectPicture),
+    /// Program with an original derivative register declaration.
     Derivatives(wire::ShaderEffectDerivatives),
+    /// Program with original captured source extents.
     Capture(wire::ShaderEffectCapture),
+    /// Program with an original final-device sample frame.
     Samples(wire::ShaderEffectSamples),
+    /// Program with the original full affine sample frame.
     Affine(wire::ShaderEffectAffine),
 }
 /// Actual original resource payload family. Auxiliary arenas remain available
@@ -67,38 +89,66 @@ pub enum NativeSceneShader {
 /// inactive source fields. Classification does not skip engine admission.
 #[derive(Clone, Copy, Debug)]
 pub enum NativeScenePayload<'a> {
+    /// Original analytic primitive records.
     Analytic(NativeWireRecords<'a, wire::AnalyticPrimitive>),
+    /// Original path fill descriptors.
     Paths(NativeWireRecords<'a, wire::PathFill>),
+    /// Original inline glyph-outline descriptors.
     Glyphs(NativeWireRecords<'a, wire::GlyphOutline>),
+    /// Original registered glyph-outline references.
     GlyphKeys(NativeWireRecords<'a, wire::GlyphKey>),
+    /// Original color bitmap glyph descriptors.
     ColorGlyphs(NativeWireRecords<'a, wire::ColorGlyphBitmap>),
+    /// Exact original inline image pixel bytes.
     ImagePixels(&'a [u8]),
+    /// Image supplied by an actual binding for the external resource.
     ExternalImage,
+    /// Image captured from a retained source scene.
     PictureImage {
+        /// Original owned picture placement and source descriptor.
         picture: wire::PictureImage,
+        /// Original selected presentation of the retained source picture.
         presentation: wire::Presentation,
     },
+    /// Original resolved draw state declaration.
     State(wire::State),
+    /// Original typed layer or draw mask resource.
     Mask(NativeSceneMask),
+    /// Original effect chain declaration.
     EffectChain(wire::EffectChain),
+    /// Original brush inventory.
     Brushes(NativeWireRecords<'a, wire::Brush>),
+    /// Original glyph text style inventory.
     TextStyles(NativeWireRecords<'a, wire::TextStyle>),
+    /// Original native geometry primitives.
     Geometry(NativeWireRecords<'a, wire::GeometryPrimitive>),
+    /// Original native point batches.
     Points(NativeWireRecords<'a, wire::PointBatch>),
+    /// Original native vertex mesh descriptors.
     VertexMeshes(NativeWireRecords<'a, wire::VertexMesh>),
+    /// Original ordered native stroke descriptors.
     Strokes(NativeWireRecords<'a, wire::Stroke>),
+    /// Original retained native 3D lines.
     Lines3d(NativeWireRecords<'a, wire::Line3d>),
+    /// Original retained native 3D mesh descriptors.
     Meshes3d(NativeWireRecords<'a, wire::Mesh3d>),
+    /// Original retained hit-test index descriptor.
     HitTest(wire::HitTestIndex),
+    /// Original uniform or point guideline declaration.
     Guidelines(wire::GuidelineSet),
+    /// Original tile placement and sampling declaration.
     TileComposite(wire::TileComposite),
+    /// Original typed native WPF ShaderEffect declaration.
     Shader(NativeSceneShader),
     /// Only original optional unknown kinds can reach this retained view.
     OptionalUnknown {
+        /// Original unrecognized optional resource kind.
         kind: u32,
+        /// Exact original payload bytes of the optional resource.
         payload: &'a [u8],
     },
 }
+/// Typed inspection of one resource of an admitted native scene.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneResource<'a> {
     view: ResourceView<'a>,
@@ -107,12 +157,15 @@ impl<'a> NativeSceneResource<'a> {
     pub(super) fn new(view: ResourceView<'a>) -> Self {
         Self { view }
     }
+    /// Borrow the original framed resource and both typed byte inventories.
     pub fn raw(self) -> ResourceView<'a> {
         self.view
     }
+    /// Inspect the auxiliary payload as fixed-size original wire records.
     pub fn auxiliary_records<T: wire::WireRecord>(self) -> NativeWireRecords<'a, T> {
         NativeWireRecords::new(self.view.auxiliary)
     }
+    /// Classify the resource's original payload by its admitted family and flags.
     pub fn payload(self) -> TransportResult<NativeScenePayload<'a>> {
         use NativeScenePayload as P;
         let r = self.view.record;

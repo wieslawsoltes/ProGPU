@@ -96,6 +96,7 @@ pub(super) fn read_header(bytes: &[u8]) -> TransportResult<wire::Header> {
     }
     Ok(h)
 }
+/// Original framed native stream and its immutable byte owner.
 #[derive(Clone, Debug)]
 pub struct NativeSceneEnvelope {
     bytes: Arc<[u8]>,
@@ -226,24 +227,29 @@ impl NativeSceneEnvelope {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+    /// Borrow the exact immutable byte owner backing all borrowed records.
     pub fn owner(&self) -> &Arc<[u8]> {
         &self.bytes
     }
+    /// Return the complete validated original stream header.
     pub fn header(&self) -> wire::Header {
         self.header
     }
+    /// Iterate framed resource records in original inventory order.
     pub fn resources(&self) -> Resources<'_> {
         Resources {
             source: self,
             next: 0,
         }
     }
+    /// Iterate framed commands in original stream order.
     pub fn commands(&self) -> Commands<'_> {
         Commands {
             source: self,
             next: 0,
         }
     }
+    /// Read a framed original resource by its zero-based index.
     pub fn resource(&self, index: u32) -> Option<ResourceView<'_>> {
         let h = self.header;
         if index >= h.resource_count {
@@ -264,6 +270,7 @@ impl NativeSceneEnvelope {
                 ..(record.auxiliary_offset + record.auxiliary_size) as usize],
         })
     }
+    /// Read a framed original command by its zero-based index.
     pub fn command(&self, index: u32) -> Option<CommandView<'_>> {
         let h = self.header;
         if index >= h.command_count {
@@ -317,21 +324,33 @@ impl NativeSceneEnvelope {
         unique_command_ids(&self.bytes, self.header)
     }
 }
+/// Borrowed original resource table record and its selected byte ranges.
 #[derive(Clone, Copy, Debug)]
 pub struct ResourceView<'a> {
+    /// Decoded original resource record.
     pub record: wire::Resource,
+    /// Byte offset of this original record within the complete stream.
     pub offset: u32,
+    /// Exact original resource record bytes, including any extension.
     pub raw: &'a [u8],
+    /// Resource payload selected by the original offset and length.
     pub payload: &'a [u8],
+    /// Resource auxiliary bytes selected by the original offset and length.
     pub auxiliary: &'a [u8],
 }
+/// Borrowed original command record and its selected payload.
 #[derive(Clone, Copy, Debug)]
 pub struct CommandView<'a> {
+    /// Decoded original command record.
     pub record: wire::Command,
+    /// Byte offset of this original command record.
     pub offset: u32,
+    /// Exact original command record bytes, including any extension.
     pub raw: &'a [u8],
+    /// Command payload selected by the original offset and length.
     pub payload: &'a [u8],
 }
+/// Ordered iterator over the envelope's admitted original resources.
 pub struct Resources<'a> {
     source: &'a NativeSceneEnvelope,
     next: u32,
@@ -350,6 +369,7 @@ impl<'a> Iterator for Resources<'a> {
 }
 impl ExactSizeIterator for Resources<'_> {}
 impl std::iter::FusedIterator for Resources<'_> {}
+/// Ordered iterator over the envelope's admitted original commands.
 pub struct Commands<'a> {
     source: &'a NativeSceneEnvelope,
     next: u32,

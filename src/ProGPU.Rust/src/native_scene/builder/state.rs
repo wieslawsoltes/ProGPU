@@ -6,6 +6,7 @@ use crate::native_scene::execution::{
 };
 
 impl NativeSceneBuilder {
+    /// Add an admitted immutable source draw state and return its resource index.
     pub fn add_state(&mut self, source: wire::State) -> BuildResult<u32> {
         let has = |flag| source.flags & flag != 0;
         let kind_is = |index: u32, kind| {
@@ -59,6 +60,7 @@ impl NativeSceneBuilder {
         Ok(index)
     }
 
+    /// Add the original static or dynamic guideline coordinate inventory.
     pub fn add_guideline_set(
         &mut self,
         x: &[f64],
@@ -68,6 +70,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_guidelines(x, y, None, composite_only, per_point)
     }
+    /// Add guideline records with the original explicit per-axis offsets.
     pub fn add_guideline_set_with_offsets(
         &mut self,
         x: &[f64],
@@ -212,6 +215,7 @@ impl NativeSceneBuilder {
         Ok(index)
     }
 
+    /// Resolve the original source glyph Y snap offset at the given DPI.
     pub fn glyph_guideline_offset(&self, index: u32, origin_y: f32, dpi: f32) -> Option<f32> {
         if !origin_y.is_finite() || !dpi.is_finite() || dpi <= 0.0 || !(origin_y * dpi).is_finite()
         {
@@ -242,6 +246,7 @@ impl NativeSceneBuilder {
         offset.is_finite().then_some(offset)
     }
 
+    /// Resolve the source guideline set's uniform translation at the given DPI.
     pub fn uniform_guideline_translation(&self, index: u32, dpi: f32) -> Option<wire::Point> {
         let resource = self
             .resources

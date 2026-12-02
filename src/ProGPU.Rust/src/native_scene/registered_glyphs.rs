@@ -13,22 +13,30 @@ use std::{
     },
 };
 
+/// Original native outline registry admission and lifetime errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeGlyphRegistrationError {
+    /// The renderer owner thread is required for this operation.
     #[error("glyph outline registration must run on the engine's owner thread")]
     WrongThread,
+    /// The original outline bounds, record or segment inventory is invalid.
     #[error("invalid registered glyph outline inventory, bounds, or segment")]
     InvalidOutline,
+    /// The original face key has been permanently retired.
     #[error("the glyph face was released")]
     ReleasedFace,
+    /// The same glyph key already owns different outline bytes.
     #[error("the glyph key is already registered with different outline bytes")]
     OtherContent,
+    /// The requested inventory exceeds registry capacity.
     #[error("glyph outline registry capacity exceeded")]
     Capacity,
+    /// The actual registry state is unavailable.
     #[error("glyph outline registry state is unavailable")]
     State,
 }
 impl NativeGlyphRegistrationError {
+    /// Return the original native glyph registration status.
     pub fn status(self) -> u32 {
         use wire::constants::*;
         match self {
@@ -81,6 +89,7 @@ pub struct NativeGlyphOutlineRegistry {
     epoch: Arc<AtomicU64>,
 }
 impl NativeGlyphOutlineRegistry {
+    /// Start an empty owned registry of original source outlines.
     pub fn new() -> Self {
         Self::default()
     }
@@ -90,6 +99,7 @@ impl NativeGlyphOutlineRegistry {
             epoch: self.epoch.clone(),
         }
     }
+    /// Atomically register the selected complete original outline and path inventory.
     pub fn register(
         &mut self,
         outlines: &[wire::RegisteredGlyphOutline],
@@ -191,6 +201,7 @@ impl NativeGlyphOutlineRegistry {
         state.last_serial = serial;
         Ok(())
     }
+    /// Retire the given original face key and preserve leases already selected by replay.
     pub fn release_face(&mut self, face: u64) -> RegistryResult<()> {
         let mut state = self.state.lock().map_err(|_| RegistrationError::State)?;
         if state.released_faces.contains(&face) {

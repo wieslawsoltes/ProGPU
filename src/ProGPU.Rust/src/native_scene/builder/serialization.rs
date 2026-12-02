@@ -9,6 +9,7 @@ struct Layout {
 }
 
 impl NativeSceneBuilder {
+    /// Calculate the byte size needed by the complete original scene stream.
     pub fn required_stream_size(&self) -> BuildResult<usize> {
         Ok(self.measure_stream()?.header.total_size as usize)
     }

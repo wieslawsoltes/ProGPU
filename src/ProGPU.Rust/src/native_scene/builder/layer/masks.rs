@@ -5,18 +5,29 @@ use crate::native_scene::semantic::layer_mask as scalar;
 /// Borrowed complete source inventories for one immutable composite resource.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneCompositeMask<'a> {
+    /// Ordered brush-mask inputs in the typed composite inventory.
     pub brush_masks: &'a [wire::LayerBrushMask],
+    /// Ordered original geometry-mask inputs.
     pub geometry_masks: &'a [wire::LayerGeometryMask],
+    /// Source primitives addressed by the geometry masks.
     pub geometry_primitives: &'a [wire::GeometryPrimitive],
+    /// Ordered typed picture-mask inputs.
     pub picture_masks: &'a [wire::LayerPictureMask],
+    /// Retained scene stream bytes addressed by the picture-mask descriptors.
     pub picture_streams: &'a [u8],
+    /// Original clip paths addressed by the mask inputs.
     pub paths: &'a [wire::ClipPath],
+    /// Complete source path segment inventory.
     pub segments: &'a [wire::PathSegment],
+    /// Original path Boolean program nodes.
     pub boolean_nodes: &'a [wire::PathBooleanNode],
+    /// Source gradient stop inventory for brush components.
     pub gradient_stops: &'a [wire::GradientStop],
+    /// Original composed mask opacity.
     pub opacity: f32,
 }
 impl NativeSceneBuilder {
+    /// Record explicit axis-aligned pixel-area coverage for the supplied logical clip.
     pub fn add_axis_aligned_clip_mask(&mut self, bounds: wire::ImageRect) -> BuildResult<u32> {
         self.add_rounded_rectangle_mask(wire::LayerMask {
             bounds,
@@ -26,6 +37,7 @@ impl NativeSceneBuilder {
             ..Default::default()
         })
     }
+    /// Record an original analytic rounded rectangle coverage mask.
     pub fn add_rounded_rectangle_mask(&mut self, source: wire::LayerMask) -> BuildResult<u32> {
         let mask = canonical_analytic(source);
         if !scalar::analytic(&mask) || self.resources.len() >= MAX_RESOURCES as usize {
@@ -33,6 +45,7 @@ impl NativeSceneBuilder {
         }
         self.publish_layer_resource(SCENE_RESOURCE_LAYER_MASK, &mask, Vec::new(), false)
     }
+    /// Record a sampled coverage bitmap with its original footprint.
     pub fn add_coverage_mask(
         &mut self,
         source: wire::LayerCoverageMask,
@@ -55,6 +68,7 @@ impl NativeSceneBuilder {
         let auxiliary = copy_bytes(coverage)?;
         self.publish_layer_resource(SCENE_RESOURCE_LAYER_MASK, &mask, auxiliary, false)
     }
+    /// Record a spatial brush opacity mask and its actual source inventory.
     pub fn add_brush_mask(
         &mut self,
         source: wire::LayerBrushMask,
@@ -82,6 +96,7 @@ impl NativeSceneBuilder {
         }
         self.publish_layer_resource(SCENE_RESOURCE_LAYER_MASK, &mask, encode(stops)?, false)
     }
+    /// Record geometry coverage with its original primitives and clips.
     pub fn add_geometry_mask(
         &mut self,
         source: wire::LayerGeometryMask,
@@ -115,6 +130,7 @@ impl NativeSceneBuilder {
         append_encoded(&mut auxiliary, stops)?;
         self.publish_layer_resource(SCENE_RESOURCE_LAYER_MASK, &mask, auxiliary, false)
     }
+    /// Record a picture mask retaining the exact original nested scene.
     pub fn add_picture_mask(
         &mut self,
         source: wire::LayerPictureMask,
@@ -145,6 +161,7 @@ impl NativeSceneBuilder {
             false,
         )
     }
+    /// Record an ordered analytic per-draw mask chain.
     pub fn add_analytic_mask_chain(&mut self, masks: &[wire::LayerMask]) -> BuildResult<u32> {
         if !(2..=SCENE_MAX_ANALYTIC_MASKS as usize).contains(&masks.len())
             || self.resources.len() >= MAX_RESOURCES as usize
@@ -165,6 +182,7 @@ impl NativeSceneBuilder {
         }
         self.publish_layer_resource(SCENE_RESOURCE_LAYER_MASK, &chain, Vec::new(), false)
     }
+    /// Record an original vector clip coverage program with complete source arrays.
     pub fn add_vector_clip_mask(
         &mut self,
         paths: &[wire::ClipPath],
@@ -201,6 +219,7 @@ impl NativeSceneBuilder {
             source_geometry_clip,
         )
     }
+    /// Record a typed composite mask and all referenced original inventories.
     pub fn add_composite_mask(&mut self, source: NativeSceneCompositeMask<'_>) -> BuildResult<u32> {
         let input = admission::Composite {
             brushes: source.brush_masks,
@@ -268,6 +287,7 @@ impl NativeSceneBuilder {
         append_encoded(&mut auxiliary, input.stops)?;
         self.publish_layer_resource(SCENE_RESOURCE_LAYER_MASK, &mask, auxiliary, false)
     }
+    /// Record the ordered original group-effect chain and its revision.
     pub fn add_effect_chain(
         &mut self,
         sources: &[wire::GroupEffect],
@@ -308,6 +328,7 @@ impl NativeSceneBuilder {
             false,
         )
     }
+    /// Record original source tile placement and sampling metadata.
     pub fn add_tile_composite(&mut self, tile: wire::TileComposite) -> BuildResult<u32> {
         if !values::tile_composite(&tile) || self.resources.len() >= MAX_RESOURCES as usize {
             return Err(B::InvalidArgument);

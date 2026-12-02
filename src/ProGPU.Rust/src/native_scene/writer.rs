@@ -2,13 +2,18 @@
 //! Semantic producers supply actual resolved resource and command payload bytes.
 use super::*;
 use NativeSceneValidationError as E;
+/// Original resource record and the immutable bytes it selects for serialization.
 #[derive(Clone, Debug)]
 pub struct NativeSceneResourceSource {
+    /// Original resource descriptor before packing final byte offsets.
     pub record: wire::Resource,
+    /// Immutable original resource payload.
     pub payload: Arc<[u8]>,
+    /// Immutable original auxiliary source inventory.
     pub auxiliary: Arc<[u8]>,
 }
 impl NativeSceneResourceSource {
+    /// Create a source resource with its original identities and owned byte ranges.
     pub fn new(
         kind: NativeSceneResourceKind,
         identity: u64,
@@ -30,12 +35,16 @@ impl NativeSceneResourceSource {
         }
     }
 }
+/// Original command record and immutable payload for serialization.
 #[derive(Clone, Debug)]
 pub struct NativeSceneCommandSource {
+    /// Original command descriptor before packing final payload offsets.
     pub record: wire::Command,
+    /// Immutable original command payload.
     pub payload: Arc<[u8]>,
 }
 impl NativeSceneCommandSource {
+    /// Create an original command with its kind, identity and immutable payload.
     pub fn new(kind: NativeSceneCommandKind, identity: u64, payload: impl Into<Arc<[u8]>>) -> Self {
         Self {
             record: wire::Command {
@@ -56,17 +65,27 @@ impl NativeSceneCommandSource {
 /// descriptor copies and retains the exact input float bits and payload bytes.
 #[derive(Clone, Debug)]
 pub struct NativeScenePacket {
+    /// Original nonzero native scene identity.
     pub scene_id: u64,
+    /// Original nonzero immutable scene generation.
     pub generation: u64,
+    /// Complete source resource inventory in serialization order.
     pub resources: Arc<[NativeSceneResourceSource]>,
+    /// Complete ordered source command inventory.
     pub commands: Arc<[NativeSceneCommandSource]>,
 }
+/// Offsets and scoped inventory bounds for an original packed scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSceneStreamLayout {
+    /// Byte offset of the command record table.
     pub command_offset: u32,
+    /// Byte offset of the resource record table.
     pub resource_offset: u32,
+    /// Byte offset of the packed source payload arena.
     pub arena_offset: u32,
+    /// Complete original stream size in bytes.
     pub total_size: u32,
+    /// Maximum source save and layer stack depth during serialization.
     pub maximum_stack_depth: u32,
 }
 fn align8(value: u64) -> u64 {

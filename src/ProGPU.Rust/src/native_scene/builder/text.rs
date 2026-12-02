@@ -2,13 +2,20 @@
 use super::*;
 use crate::text::{ShapingGlyph, native_layout::NativePositionedTextGlyph};
 
+/// Original placement and paint settings for a shaped native text draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeShapedTextSceneOptions {
+    /// Logical X basis of the original glyph placement frame.
     pub basis_x: wire::Point,
+    /// Logical Y basis of the original glyph placement frame.
     pub basis_y: wire::Point,
+    /// Original draw color and opacity for the shaped glyphs.
     pub color: wire::Color,
+    /// Scale converting atlas glyph positions to caller logical coordinates.
     pub atlas_to_logical_scale: f32,
+    /// Original logical offset for the selected bold treatment.
     pub bold_offset: f32,
+    /// Original italic basis skew selected for the glyph placement.
     pub italic_skew: f32,
 }
 impl Default for NativeShapedTextSceneOptions {

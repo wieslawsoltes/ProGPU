@@ -1,10 +1,14 @@
 //! Original material variants, source-opacity placement and shared stop ranges.
 use super::*;
+/// Packed per-command brush selection range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeBrushDraw {
+    /// First packed brush index reference used by the command.
     pub first_index: u32,
+    /// Number of original brush index references in the range.
     pub index_count: u32,
 }
+/// Original brush and gradient inventory with source draw remapping.
 #[derive(Clone, Debug)]
 pub struct NativeBrushPage {
     scene: Arc<NativeScene>,
@@ -25,6 +29,7 @@ impl NativeBrushPage {
         result.scene = scene;
         Some(result)
     }
+    /// Compile the original selected material inventory for the admitted scene.
     pub fn compile(scene: Arc<NativeScene>, scene_hash: u64) -> Result<Self, Error> {
         let mut brushes = allocate(64)?;
         let mut stops = allocate(64)?;
@@ -177,27 +182,35 @@ impl NativeBrushPage {
             command_draws: draws.into(),
         })
     }
+    /// Borrow the exact native scene generation behind the material page.
     pub fn scene(&self) -> &Arc<NativeScene> {
         &self.scene
     }
+    /// Return the original brush family content identity.
     pub fn scene_hash(&self) -> u64 {
         self.scene_hash
     }
+    /// Borrow the packed original brush inventory.
     pub fn brushes(&self) -> &[wire::Brush] {
         &self.brushes
     }
+    /// Borrow the packed original gradient stops.
     pub fn gradient_stops(&self) -> &[wire::GradientStop] {
         &self.gradient_stops
     }
+    /// Borrow the original source-to-packed brush index references.
     pub fn remapped_indices(&self) -> &[u32] {
         &self.remapped_indices
     }
+    /// Borrow each command's selected packed brush map.
     pub fn command_draws(&self) -> &[NativeBrushDraw] {
         &self.command_draws
     }
+    /// Borrow a packed brush by its resolved zero-based index.
     pub fn packed_brush(&self, index: u32) -> Option<&wire::Brush> {
         self.brushes.get(index as usize)
     }
+    /// Resolve the packed brush index selected by one command record.
     pub fn draw_brush_index(&self, command: u32, record: u32) -> Option<u32> {
         let draw = self.command_draws.get(command as usize)?;
         if draw.index_count == 0 {
@@ -214,6 +227,7 @@ impl NativeBrushPage {
             .get(draw.first_index as usize + record as usize)?;
         ((index as usize) < self.brushes.len()).then_some(index)
     }
+    /// Resolve an admitted command record's actual native brush.
     pub fn draw_brush(
         &self,
         command: u32,

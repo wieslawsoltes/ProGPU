@@ -27,10 +27,13 @@ pub use inventory::{
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[error("native scene semantic {error}")]
 pub struct NativeSceneAdmissionError {
+    /// Original stream header admitted before the semantic failure.
     pub header: wire::Header,
+    /// Original validation category and byte location.
     pub error: NativeSceneTransportError,
 }
 impl NativeSceneAdmissionError {
+    /// Return the original scene admission status code.
     pub fn status(&self) -> u32 {
         if self.error.out_of_memory {
             STATUS_OUT_OF_MEMORY
@@ -44,6 +47,7 @@ impl NativeSceneAdmissionError {
     pub fn metrics(&self) -> wire::Metrics {
         metrics(self.header, 0, 0, 0, self.error.kind, self.error.offset)
     }
+    /// Publish the original failure diagnostics into an admitted wire metrics record.
     pub fn write_metrics(&self, destination: &mut wire::Metrics) {
         publish_metrics(destination, self.metrics());
     }
@@ -59,6 +63,7 @@ pub struct NativeScene {
     pub(super) raw_hash: std::sync::OnceLock<u64>,
 }
 impl NativeScene {
+    /// Admit both framing and supported semantic records from immutable source bytes.
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Result<Self, NativeSceneAdmissionError> {
         let bytes = bytes.into();
         let admitted = admit(&bytes, 0)?;
@@ -75,21 +80,27 @@ impl NativeScene {
             ),
         })
     }
+    /// Borrow the framed source stream backing the admitted scene.
     pub fn envelope(&self) -> &NativeSceneEnvelope {
         &self.envelope
     }
+    /// Return the original successful scene admission metrics.
     pub fn metrics(&self) -> wire::Metrics {
         self.metrics
     }
+    /// Publish original scene admission metrics into a size-admitted wire record.
     pub fn write_metrics(&self, destination: &mut wire::Metrics) {
         publish_metrics(destination, self.metrics);
     }
+    /// Borrow the typed admitted resource at the specified source index.
     pub fn resource(&self, index: u32) -> Option<NativeSceneResource<'_>> {
         self.envelope.resource(index).map(NativeSceneResource::new)
     }
+    /// Iterate typed admitted resources in original inventory order.
     pub fn resources(&self) -> impl ExactSizeIterator<Item = NativeSceneResource<'_>> {
         self.envelope.resources().map(NativeSceneResource::new)
     }
+    /// Iterate command views from the original admitted stream.
     pub fn commands(&self) -> Commands<'_> {
         self.envelope.commands()
     }

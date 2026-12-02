@@ -6,6 +6,7 @@ use crate::{
 };
 use std::sync::Arc;
 impl NativeSceneBuilder {
+    /// Record the original simple effect declaration and bytecode.
     pub fn add_shader_effect(
         &mut self,
         effect: wire::ShaderEffect,
@@ -13,6 +14,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_shader_resource(NativeSceneShader::Program(effect), bytecode)
     }
+    /// Record the original ShaderEffect with an explicit sampler picture.
     pub fn add_shader_effect_with_sampler(
         &mut self,
         effect: wire::ShaderEffect,
@@ -30,6 +32,7 @@ impl NativeSceneBuilder {
             bytecode,
         )
     }
+    /// Record the ShaderEffect form carrying a derivative source register.
     pub fn add_shader_effect_derivatives(
         &mut self,
         effect: wire::ShaderEffectDerivatives,
@@ -37,6 +40,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_shader_resource(NativeSceneShader::Derivatives(effect), bytecode)
     }
+    /// Record the ShaderEffect form with a source capture frame.
     pub fn add_shader_effect_capture(
         &mut self,
         effect: wire::ShaderEffectCapture,
@@ -44,6 +48,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_shader_resource(NativeSceneShader::Capture(effect), bytecode)
     }
+    /// Record the ShaderEffect form with explicit final-device samples.
     pub fn add_shader_effect_samples(
         &mut self,
         effect: wire::ShaderEffectSamples,
@@ -51,6 +56,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_shader_resource(NativeSceneShader::Samples(effect), bytecode)
     }
+    /// Record the ShaderEffect form with the original affine source frame.
     pub fn add_shader_effect_affine(
         &mut self,
         effect: wire::ShaderEffectAffine,
@@ -58,6 +64,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_shader_resource(NativeSceneShader::Affine(effect), bytecode)
     }
+    /// Record an admitted typed native ShaderEffect resource version.
     pub fn add_shader_resource(
         &mut self,
         effect: NativeSceneShader,

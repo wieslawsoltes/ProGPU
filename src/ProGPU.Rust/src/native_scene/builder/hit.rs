@@ -4,6 +4,7 @@ use super::*;
 use crate::native_scene::semantic::{hit, values};
 
 impl NativeSceneBuilder {
+    /// Set the source input owner for subsequent recording.
     pub fn set_hit_test_owner(&mut self, owner: Option<i32>) -> BuildResult<()> {
         if (self.hit_test_owners.is_empty() && owner.is_none())
             || self
@@ -40,6 +41,7 @@ impl NativeSceneBuilder {
         )
     }
 
+    /// Validate and record original input geometry and its complete ordered index.
     pub fn add_hit_test_index(
         &mut self,
         primitives: &[wire::HitTestPrimitive],

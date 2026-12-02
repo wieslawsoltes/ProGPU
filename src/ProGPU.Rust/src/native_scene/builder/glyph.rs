@@ -4,6 +4,7 @@ use crate::native_scene::semantic::glyph_scan as scan;
 use crate::native_scene::semantic::{rgb_glyph, values};
 
 impl NativeSceneBuilder {
+    /// Retain one admitted native glyph text style and return its table index.
     pub fn add_text_style(&mut self, source: &wire::TextStyle) -> BuildResult<u32> {
         let style = wire::TextStyle {
             reserved1: 0,
@@ -41,6 +42,7 @@ impl NativeSceneBuilder {
         self.text_styles.push(style);
         Ok(index)
     }
+    /// Record exact source outline descriptors and their owned path segments.
     pub fn add_glyph_outlines(
         &mut self,
         outlines: &[wire::GlyphOutline],
@@ -81,6 +83,7 @@ impl NativeSceneBuilder {
         self.resources.push(resource);
         Ok(index)
     }
+    /// Record original color bitmap glyphs and their pixel inventory.
     pub fn add_color_glyph_bitmaps(
         &mut self,
         bitmaps: &[wire::ColorGlyphBitmap],
@@ -125,6 +128,7 @@ impl NativeSceneBuilder {
         self.resources.push(resource);
         Ok(index)
     }
+    /// Append an explicit RGB glyph coverage draw with its original placement.
     pub fn draw_rgb_glyph_run(
         &mut self,
         glyph_resource_index: u32,
@@ -172,6 +176,7 @@ impl NativeSceneBuilder {
         self.commands.push(command);
         Ok(())
     }
+    /// Append an ordinary retained glyph draw over an exact outline inventory.
     pub fn draw_glyph_run(
         &mut self,
         glyph_resource_index: u32,

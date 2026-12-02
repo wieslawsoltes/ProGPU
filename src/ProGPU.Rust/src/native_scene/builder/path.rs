@@ -2,6 +2,7 @@
 use super::*;
 use crate::native_scene::semantic::{source_draw, values};
 impl NativeSceneBuilder {
+    /// Append original path fill draws with their complete source segment inventory.
     pub fn draw_paths(
         &mut self,
         paths: &[wire::PathFill],
@@ -21,6 +22,7 @@ impl NativeSceneBuilder {
             None,
         )
     }
+    /// Append explicit source path coverage preserving its source placement records.
     pub fn draw_source_paths(
         &mut self,
         paths: &[wire::PathFill],

@@ -4,10 +4,15 @@ use super::*;
 /// Complete copied metadata; no pointer into mutable builder storage escapes.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSceneFullImageCopy {
+    /// Resource index of the exact source image selected for copying.
     pub resource_index: u32,
+    /// Original format and source flags of the image resource.
     pub resource_flags: u32,
+    /// Admitted full-source draw and sampling descriptor.
     pub image: wire::ImageDraw,
+    /// Original image color-matrix declaration associated with the copy.
     pub color_matrix: wire::ImageColorMatrix,
+    /// Original picture metadata for a nested source image.
     pub picture: wire::PictureImage,
 }
 impl Default for NativeSceneFullImageCopy {
@@ -36,6 +41,7 @@ impl NativeSceneBuilder {
             self.full_image_copy_with_presentation(bounds, pixel_width, pixel_height)?;
         (copy.picture.flags & SCENE_PICTURE_IMAGE_PRESENTATION == 0).then_some(copy)
     }
+    /// Read the full image-copy source using the supplied original presentation.
     pub fn full_image_copy_with_presentation(
         &self,
         bounds: wire::ImageRect,
@@ -143,6 +149,7 @@ impl NativeSceneBuilder {
         }
         Some((copy, presentation))
     }
+    /// Clone an image resource and its original source bytes from another writer.
     pub fn copy_image_resource_from(
         &mut self,
         source: &Self,
@@ -181,6 +188,7 @@ impl NativeSceneBuilder {
         self.resources.push(resource);
         Ok(index)
     }
+    /// Copy source pixels into an admitted native image and record its draw.
     pub fn copy_image_from_memory(
         &mut self,
         image: wire::ImageDraw,
@@ -236,6 +244,7 @@ impl NativeSceneBuilder {
         }
         result
     }
+    /// Copy an image from memory while isolating the draw from active clips.
     pub fn copy_image_from_memory_outside_clips(
         &mut self,
         image: wire::ImageDraw,
@@ -247,6 +256,7 @@ impl NativeSceneBuilder {
             this.copy_image_from_memory(image, storage_flags, pixels, matrix)
         })
     }
+    /// Copy an actual image resource from another builder outside active clips.
     pub fn copy_image_from_builder_outside_clips(
         &mut self,
         source: Self,

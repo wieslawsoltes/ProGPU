@@ -8,11 +8,15 @@ pub use copy::NativeSceneFullImageCopy;
 /// and records are rejected; no defaults are inferred for cubic or effect input.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeSceneImageOptions<'a> {
+    /// Optional original sampling state for this image draw.
     pub sampling: Option<&'a wire::ImageSamplingOptions>,
+    /// Optional original image color-matrix declaration.
     pub color_matrix: Option<&'a wire::ImageColorMatrix>,
+    /// Optional original image effect attached to this draw.
     pub effect: Option<&'a wire::ImageEffect>,
 }
 impl NativeSceneBuilder {
+    /// Copy an admitted RGBA8 image into owned scene storage.
     pub fn add_rgba8_image(
         &mut self,
         width: u32,
@@ -22,6 +26,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_upload_image(width, height, row_bytes, pixels, false, false)
     }
+    /// Copy an admitted BGRA8 image into owned scene storage.
     pub fn add_bgra8_image(
         &mut self,
         width: u32,
@@ -31,6 +36,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<u32> {
         self.add_upload_image(width, height, row_bytes, pixels, true, false)
     }
+    /// Copy an admitted R8 image into owned scene storage.
     pub fn add_r8_image(
         &mut self,
         width: u32,
@@ -138,6 +144,7 @@ impl NativeSceneBuilder {
         self.resources.push(resource);
         Ok(index)
     }
+    /// Replace the selected RGBA8 resource with a new owned pixel generation.
     pub fn update_rgba8_image(
         &mut self,
         index: u32,
@@ -149,6 +156,7 @@ impl NativeSceneBuilder {
     ) -> BuildResult<()> {
         self.update_32bit_image(index, width, height, row_bytes, pixels, generation, false)
     }
+    /// Replace the selected BGRA8 resource with a new owned pixel generation.
     pub fn update_bgra8_image(
         &mut self,
         index: u32,
@@ -191,6 +199,7 @@ impl NativeSceneBuilder {
         resource.record.generation = generation;
         Ok(())
     }
+    /// Record an image draw using the selected source and explicit sampling options.
     pub fn draw_image(
         &mut self,
         index: u32,
@@ -212,6 +221,7 @@ impl NativeSceneBuilder {
         self.commands.push(command);
         Ok(())
     }
+    /// Record an original ordered image patch batch using a shared source.
     pub fn draw_image_patches(
         &mut self,
         index: u32,

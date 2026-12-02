@@ -8,10 +8,12 @@ mod shader;
 pub use masks::NativeSceneCompositeMask;
 
 impl NativeSceneBuilder {
+    /// Begin a source layer with the original default input policy.
     pub fn push_layer(&mut self, layer: wire::Layer) -> BuildResult<()> {
         self.push_layer_with_source(layer, NativeSceneLayerHitTestMode::Unspecified, None)
     }
 
+    /// Begin a source layer with its explicit retained input ownership policy.
     pub fn push_layer_with_source(
         &mut self,
         source: wire::Layer,
@@ -175,6 +177,7 @@ impl NativeSceneBuilder {
         Ok(())
     }
 
+    /// End the current source layer using the original ordered pop.
     pub fn pop_layer(&mut self) -> BuildResult<()> {
         if self.stack_depth == 0 {
             return Err(B::UnbalancedStack);

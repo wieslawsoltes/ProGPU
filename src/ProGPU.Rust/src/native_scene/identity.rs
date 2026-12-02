@@ -6,15 +6,24 @@ mod commands;
 mod content;
 mod suffix;
 
+/// Independent original native resource-family content identities for retained reuse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeSceneContentHashes {
+    /// Hash of the original brush and gradient inventory.
     pub brush: u64,
+    /// Hash of the original text style inventory.
     pub text_style: u64,
+    /// Hash of original analytic and other vector draw content.
     pub analytic: u64,
+    /// Hash of original retained path draw content.
     pub path: u64,
+    /// Hash of original glyph outline and placement draw content.
     pub glyph: u64,
+    /// Hash of original image sources and sampling state.
     pub image: u64,
+    /// Hash of original native 3D geometry, materials and placement.
     pub three_d: u64,
+    /// Hash of the retained source hit-test input inventory.
     pub hit_test: u64,
 }
 

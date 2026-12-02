@@ -2,14 +2,20 @@
 //! order or changes shader data; callers still admit equal state/target scopes.
 use super::NO_INDEX;
 
+/// Original packed native vector draw range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativeAnalyticDraw {
+    /// Byte offset of the range's first vertex.
     pub vertex_offset_bytes: u64,
+    /// Byte offset of the range's first index.
     pub index_offset_bytes: u64,
+    /// Number of vertices selected by the range.
     pub vertex_count: u32,
+    /// Number of indices selected by the range.
     pub index_count: u32,
 }
 impl NativeAnalyticDraw {
+    /// Extend this range only when the next original geometry is adjacent.
     pub fn merge(&mut self, next: Self) -> bool {
         if self.vertex_count == 0
             || self.index_count == 0
@@ -34,12 +40,16 @@ impl NativeAnalyticDraw {
     }
 }
 
+/// Original retained path coverage quad index range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NativePathDraw {
+    /// First index in the shared path coverage quad inventory.
     pub first_index: u32,
+    /// Number of indices selected by this draw.
     pub index_count: u32,
 }
 impl NativePathDraw {
+    /// Merge the next immediately adjacent path index range.
     pub fn merge(&mut self, next: Self) -> bool {
         if self.index_count == 0
             || next.index_count == 0
@@ -53,10 +63,14 @@ impl NativePathDraw {
     }
 }
 
+/// Original retained positioned glyph drawing range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeGlyphDraw {
+    /// First glyph instance selected by this draw.
     pub first_instance: u32,
+    /// Number of consecutive glyph instances selected.
     pub instance_count: u32,
+    /// Original paint binding index for this range.
     pub paint_index: u32,
 }
 impl Default for NativeGlyphDraw {
@@ -69,6 +83,7 @@ impl Default for NativeGlyphDraw {
     }
 }
 impl NativeGlyphDraw {
+    /// Merge immediately adjacent glyph ranges with the same paint identity.
     pub fn merge(&mut self, next: Self) -> bool {
         if self.paint_index != next.paint_index
             || self.instance_count == 0

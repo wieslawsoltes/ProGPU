@@ -7,10 +7,12 @@ struct Pending {
     value: wire::Layer,
 }
 impl NativeSceneBuilder {
+    /// Ensure the current source layer owns actual storage before target Clear.
     pub fn isolate_current_layer(&mut self) -> BuildResult<()> {
         self.prepare_antialiased_clear_layers(0, true)
     }
 
+    /// Prepare original antialiased clip layers for a scoped target Clear.
     pub fn prepare_antialiased_clear_layers(
         &mut self,
         antialiased_layer_count: u32,
