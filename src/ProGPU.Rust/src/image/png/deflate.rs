@@ -282,7 +282,7 @@ pub(crate) fn inflate(input: &[u8], output: &mut [u8]) -> Result<usize, Error> {
     }
     Ok(written)
 }
-fn adler32(bytes: &[u8]) -> u32 {
+pub(in crate::image) fn adler32(bytes: &[u8]) -> u32 {
     let mut first = 1u32;
     let mut second = 0u32;
     for block in bytes.chunks(5552) {

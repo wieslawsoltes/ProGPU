@@ -1,7 +1,7 @@
 //! Original in-place filter ordering; independent Up lanes use SIMD.
 use super::{PngDecodeError as Error, PngDecodeExecution, layout::Layout};
 use wide::u32x4;
-fn paeth(left: u8, above: u8, upper_left: u8) -> u8 {
+pub(in crate::image) fn paeth(left: u8, above: u8, upper_left: u8) -> u8 {
     let [a, b, c] = [left, above, upper_left].map(i32::from);
     let prediction = a + b - c;
     let [da, db, dc] = [

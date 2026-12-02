@@ -5,8 +5,11 @@ use super::{Image, ImageAlpha};
 use crate::Error;
 
 mod deflate;
+pub(super) use deflate::adler32;
 pub(crate) use deflate::inflate as inflate_native_deflate;
 pub(crate) use deflate::inflate_zlib as inflate_native_zlib;
+pub(super) use filter::paeth;
+pub(super) use parse::crc32;
 mod filter;
 mod layout;
 mod parse;

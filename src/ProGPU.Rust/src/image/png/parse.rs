@@ -8,7 +8,7 @@ pub(super) fn read_u32(bytes: &[u8], offset: usize) -> u32 {
         bytes[offset + 3],
     ])
 }
-fn crc32(mut value: u32, bytes: &[u8]) -> u32 {
+pub(in crate::image) fn crc32(mut value: u32, bytes: &[u8]) -> u32 {
     // Original bit recurrence depends on the immediately preceding CRC state.
     for &byte in bytes {
         value ^= u32::from(byte);

@@ -26,6 +26,7 @@ mod jpeg;
 pub use jpeg::{
     JpegDecodeError, JpegDecodeLimits, JpegDecodeRequirements, JpegDecoder, JpegPixelLayout,
 };
+pub mod native_codec;
 mod png;
 pub(crate) use png::{inflate_native_deflate, inflate_native_zlib};
 pub mod raster;
