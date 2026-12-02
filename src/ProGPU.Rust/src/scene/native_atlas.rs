@@ -1,6 +1,7 @@
 //! Ordinary native text commands remain deferred until the actual target DPI.
 use super::*;
 impl Scene {
+    /// Record the selected native design glyph atlas with its retained owners.
     pub fn draw_native_design_atlas(
         &mut self,
         draw: crate::text::native_atlas::NativeDesignAtlasDraw,

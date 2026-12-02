@@ -2,6 +2,7 @@
 use super::*;
 use crate::picture_archive::{ArchiveCommand, ArchiveCommandKind};
 impl Scene {
+    /// Record a validated original CustomGrid extension command.
     pub fn draw_custom_grid(&mut self, command: Arc<ArchiveCommand>) -> Result<(), Error> {
         validate(&command)?;
         self.commands.try_reserve(1).map_err(|_| Error::Capacity)?;

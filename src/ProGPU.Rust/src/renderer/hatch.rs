@@ -5,7 +5,9 @@ use crate::picture_archive::ArchiveHatchDraw;
 /// Actual uploaded original hatch records for one prepared generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HatchMetrics {
+    /// Original hatch records in the prepared draw inventory.
     pub records: u32,
+    /// Original source segments in the hatch boundary storage.
     pub segments: u32,
     /// Original 32-byte record and 48-byte boundary payloads, uploaded once.
     pub boundary_bytes: u64,

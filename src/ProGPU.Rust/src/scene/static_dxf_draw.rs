@@ -21,12 +21,17 @@ pub enum StaticDxfRoute {
 /// Static extension rendering does not consume the outer semantic opacity.
 #[derive(Clone, Debug)]
 pub struct StaticDxfDraw {
+    /// Optional original uploaded static DXF generation.
     pub buffer: Option<StaticDxfBuffer>,
+    /// Full transform applied at the final consumer.
     pub transform: Matrix4,
+    /// Optional original late viewport used by the static extension.
     pub viewport: Option<StaticHatchViewport>,
+    /// Original extension or legacy admission policy.
     pub route: StaticDxfRoute,
 }
 impl StaticDxfDraw {
+    /// Create an extension draw with identity placement and the actual owned buffer.
     pub fn new(buffer: StaticDxfBuffer) -> Self {
         Self {
             buffer: Some(buffer),
@@ -44,6 +49,7 @@ impl StaticDxfDraw {
             route,
         }
     }
+    /// Check the source placement and its composed viewport for finite values.
     pub fn validate(&self) -> Result<(), Error> {
         if self.transform.0.iter().flatten().any(|v| !v.is_finite())
             || self.viewport.is_some_and(|v| {
@@ -81,6 +87,7 @@ impl StaticDxfDraw {
     }
 }
 impl Scene {
+    /// Validate and append the owned static DXF draw in painter order.
     pub fn draw_static_dxf(&mut self, draw: StaticDxfDraw) -> Result<(), Error> {
         draw.validate()?;
         self.commands.try_reserve(1).map_err(|_| Error::Capacity)?;

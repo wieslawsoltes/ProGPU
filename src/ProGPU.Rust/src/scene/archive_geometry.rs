@@ -1,6 +1,7 @@
 //! Deferred original archive geometry decisions at the actual target boundary.
 use super::*;
 impl Scene {
+    /// Record an original archived geometric draw at this painter-order position.
     pub fn draw_archive_geometry(
         &mut self,
         draw: crate::picture_archive::ArchiveGeometryDraw,

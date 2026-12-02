@@ -1,30 +1,54 @@
 //! Pointer-free parameter records for the native layer-effect entry points.
 use super::*;
 
+/// Maximum original light records in one lighting pass.
 pub const LAYER_EFFECT_MAX_LIGHTS: usize = 8;
+/// Fixed convolution element capacity.
 pub const LAYER_EFFECT_MAX_KERNEL_ELEMENTS: usize = 25;
+/// Maximum admitted convolution width or height.
 pub const LAYER_EFFECT_MAX_KERNEL_SIDE: u32 = 5;
+/// Maximum bound image inputs in a layer program.
 pub const LAYER_EFFECT_MAX_PROGRAM_IMAGES: usize = 8;
 
+/// Matrix flag indicating a premultiplied input color.
 pub const LAYER_COLOR_MATRIX_PREMULTIPLIED_INPUT: u32 = 1;
+/// Convolution flag retaining unfiltered center alpha.
 pub const LAYER_CONVOLUTION_KEEP_ALPHA: u32 = 1;
+/// Convolution flag extending the edge texels.
 pub const LAYER_CONVOLUTION_REPEAT_EDGES: u32 = 2;
+/// Composite operation using an original blend mode.
 pub const LAYER_COMPOSITE_BLEND: u32 = 0;
+/// Composite operation using the four original coefficients.
 pub const LAYER_COMPOSITE_ARITHMETIC: u32 = 1;
+/// Composite operation using inverted mask coverage.
 pub const LAYER_COMPOSITE_MASK_INVERT: u32 = 2;
+/// Layer composite blend mode for Dissolve.
 pub const LAYER_BLEND_DISSOLVE: u32 = 4;
+/// Layer composite blend mode for Linear Burn.
 pub const LAYER_BLEND_LINEAR_BURN: u32 = 6;
+/// Layer composite blend mode for Darker Color.
 pub const LAYER_BLEND_DARKER_COLOR: u32 = 7;
+/// Layer composite blend mode for Lighter Color.
 pub const LAYER_BLEND_LIGHTER_COLOR: u32 = 8;
+/// Layer composite blend mode for Vivid Light.
 pub const LAYER_BLEND_VIVID_LIGHT: u32 = 14;
+/// Layer composite blend mode for Linear Light.
 pub const LAYER_BLEND_LINEAR_LIGHT: u32 = 15;
+/// Layer composite blend mode for Pin Light.
 pub const LAYER_BLEND_PIN_LIGHT: u32 = 16;
+/// Layer composite blend mode for Hard Mix.
 pub const LAYER_BLEND_HARD_MIX: u32 = 17;
+/// Layer composite blend mode for Subtract.
 pub const LAYER_BLEND_SUBTRACT: u32 = 24;
+/// Layer composite blend mode for Division.
 pub const LAYER_BLEND_DIVISION: u32 = 25;
+/// Positional point-light record.
 pub const LAYER_LIGHT_POINT: u32 = 1;
+/// Positional spot-light record with directional cone falloff.
 pub const LAYER_LIGHT_SPOT: u32 = 2;
+/// Lighting output using the original fill policy.
 pub const LAYER_LIGHTING_FILL: u32 = 0;
+/// Lighting output multiplied by the original sampled color.
 pub const LAYER_LIGHTING_MULTIPLY: u32 = 1;
 
 record!(

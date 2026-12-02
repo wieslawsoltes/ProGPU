@@ -14,7 +14,9 @@ use std::collections::HashSet;
 /// its actual resident resources while reporting zero repeated source uploads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticDxfFrameMetrics {
+    /// Work recorded while uploading the immutable source generation.
     pub upload: StaticDxfMetrics,
+    /// Work recorded for this final target and placement.
     pub target: StaticDxfMetrics,
 }
 pub(super) struct PreparedStaticDxfDraws {
@@ -46,6 +48,7 @@ impl PreparedStaticDxfDraws {
     }
 }
 impl PreparedScene {
+    /// Iterate over the upload and target work for each prepared static draw.
     pub fn static_dxf_metrics(&self) -> impl Iterator<Item = StaticDxfFrameMetrics> + '_ {
         self.static_dxf
             .iter()

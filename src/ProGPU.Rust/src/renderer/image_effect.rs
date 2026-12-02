@@ -40,6 +40,7 @@ pub struct ImageEffectMetrics {
     pub blur_texture_allocations: u32,
     /// Actual completed private parameter-slot reuse and view-binding cache hits.
     pub parameter_reuses: u32,
+    /// Image effect draws reusing their exact source texture bindings.
     pub texture_binding_hits: u32,
     /// Pool parameter, texture-binding and two-target storage counts at publication.
     /// Merged captures report each observed maximum, not a sum of shared caches.

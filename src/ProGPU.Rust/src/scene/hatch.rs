@@ -20,6 +20,7 @@ impl CompiledScene {
     pub fn hatch_records(&self) -> &[crate::picture_archive::GpuHatchRecord] {
         &self.hatches.records
     }
+    /// Borrow the retained source segment inventory for compiled hatch records.
     pub fn hatch_segments(&self) -> &[crate::picture_archive::GpuHatchSegment] {
         &self.hatches.segments
     }

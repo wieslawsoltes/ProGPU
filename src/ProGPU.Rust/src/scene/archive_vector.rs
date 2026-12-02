@@ -1,6 +1,7 @@
 //! Original archive analytic vector records remain deferred to actual Scene compilation.
 use super::*;
 impl Scene {
+    /// Record the owned archived vector draw and its selected placement.
     pub fn draw_archive_vector(
         &mut self,
         draw: crate::picture_archive::ArchiveVectorDraw,

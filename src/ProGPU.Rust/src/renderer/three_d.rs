@@ -1,13 +1,20 @@
 //! Original Line3D/ACIS shaders and immutable source generation bindings.
 use super::*;
 use crate::picture_archive::ArchiveThreeDDraw;
+/// Actual prepared Line3D and ACIS drawable and buffer inventory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ThreeDMetrics {
+    /// Prepared Line3D draw occurrences.
     pub line_draws: u32,
+    /// Prepared ACIS solid or edge draw occurrences.
     pub acis_draws: u32,
+    /// Original ACIS records staged in GPU storage.
     pub acis_records: u32,
+    /// Original ACIS edge records staged in GPU storage.
     pub acis_edges: u32,
+    /// Actual allocated storage-buffer bytes for the prepared 3D draws.
     pub storage_bytes: u64,
+    /// Actual uniform-buffer bytes for the prepared camera and frame.
     pub uniform_bytes: u64,
 }
 pub(super) struct ThreeDPipeline {
@@ -61,6 +68,7 @@ impl PreparedThreeD {
     }
 }
 impl PreparedScene {
+    /// Work recorded for this scene’s original Line3D and ACIS draws.
     pub fn three_d_metrics(&self) -> ThreeDMetrics {
         self.three_d
             .as_ref()
