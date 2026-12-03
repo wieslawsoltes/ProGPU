@@ -9491,6 +9491,18 @@ progpu_native_status render_scene(
             }
             finish_pass();
         }
+        if (engine->semantic_destination_sampling_active &&
+            semantic_preserve_target_active) {
+            if (!encode_semantic_root_preserve_seed(
+                    *engine,
+                    engine->semantic_encoder,
+                    reinterpret_cast<WGPUTextureView>(frame->target_view),
+                    engine->semantic_root_copy_vertex)) {
+                return fail_replay(
+                    "The semantic destination-aware root preserve seed could not be encoded.");
+            }
+            ++executed_draw_calls;
+        }
         if (!begin_pass(
                 PROGPU_NATIVE_SCENE_NO_INDEX,
                 (semantic_preserve_target_active || band_cull_active)

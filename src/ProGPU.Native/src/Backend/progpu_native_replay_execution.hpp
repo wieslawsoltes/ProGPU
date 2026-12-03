@@ -95,6 +95,12 @@ bool encode_semantic_advanced_blend(
     WGPUBindGroup parent_uniform_group,
     const semantic_render_bundle_span& operation);
 
+bool encode_semantic_root_preserve_seed(
+    progpu_native_engine& engine,
+    WGPUCommandEncoder encoder,
+    WGPUTextureView source_view,
+    std::uint32_t first_vertex);
+
 bool encode_semantic_root_copy(
     progpu_native_engine& engine,
     WGPUCommandEncoder encoder,
