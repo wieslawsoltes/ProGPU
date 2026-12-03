@@ -2387,6 +2387,74 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
     return vec4<f32>(finalColor.rgb, finalColor.a * shapeAlpha * maskAlpha * stateOpacity);
 }
 
+// Solid-brush fills of boxes and circular rounded boxes (shape types 0 and 2
+// without a stroke) evaluate exactly the coverage and solid material of
+// vector_fs_main, without the general program's register footprint. The
+// semantic scene selects this entry point for a draw whose every primitive is
+// such a fill. O(1) arithmetic and one brush read per fragment.
+fn analytic_solid_box_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
+    let atlasCoordDx = dpdx(input.texCoord);
+    let atlasCoordDy = dpdy(input.texCoord);
+    var encodedShapeType = input.shapeType;
+    let aliasedEdge = encodedShapeType >= 1000.0;
+    if (aliasedEdge) {
+        encodedShapeType = encodedShapeType - 1000.0;
+    }
+    let sType = u32(round(encodedShapeType));
+    if (input.localStrokeMode < -0.5) {
+        discard;
+    }
+    var shapeAlpha: f32;
+    if (sType == 0u) {
+        let edgeDistance = abs(input.texCoord) - input.shapeSize * 0.5;
+        let edgeWidth = max(
+            abs(atlasCoordDx) + abs(atlasCoordDy),
+            vec2<f32>(0.0001));
+        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
+            -0.5 * edgeWidth,
+            0.5 * edgeWidth,
+            edgeDistance);
+        let aliasedCoverage = select(
+            vec2<f32>(0.0),
+            vec2<f32>(1.0),
+            edgeDistance <= vec2<f32>(0.0));
+        let coverage = select(antialiasedCoverage, aliasedCoverage, aliasedEdge);
+        shapeAlpha = coverage.x * coverage.y;
+    } else {
+        let distanceGradient = box_distance_gradient(
+            input.texCoord,
+            input.shapeSize * 0.5,
+            input.cornerRadius);
+        let d = distanceGradient.x;
+        let gradient = distanceGradient.yz;
+        let fw = max(
+            abs(dot(gradient, atlasCoordDx)) + abs(dot(gradient, atlasCoordDy)),
+            0.0001);
+        let antialiasedAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, d);
+        let aliasedAlpha = select(0.0, 1.0, d <= 0.0);
+        shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
+    }
+    if (shapeAlpha <= 0.0) {
+        discard;
+    }
+    let opacity = brushes[u32(round(input.brushIndex))].opacity;
+    return vec4<f32>(input.color.rgb, input.color.a * opacity * shapeAlpha * maskAlpha);
+}
+
+@fragment
+fn fs_solid_box_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
+    return analytic_solid_box_fs(input, 1.0);
+}
+
+// Opaque solid rectangles whose edges lie on framebuffer pixel boundaries
+// have a coverage of exactly one at every pixel center they rasterize: the
+// semantic scene draws them as exact quads with blending disabled, so the
+// color is written as is and tile-based GPUs can remove overdrawn fragments.
+@fragment
+fn fs_opaque_fill(input: VertexOutput) -> @location(0) vec4<f32> {
+    return input.color;
+}
+
 @fragment
 fn fs_mask_target_space(input: VertexOutput) -> @location(0) vec4<f32> {
     let color = vector_fs_main(input, 1.0, true);

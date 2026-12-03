@@ -134,6 +134,48 @@ void mark_unsafe(
     detail::mark_gpos_dependency(glyphs, first, last);
 }
 
+// An input or lookahead match from `position` that failed at `failed` (the
+// glyph that did not match, or the size of the run when it ended first).
+void mark_failed_forward_match(
+    bool enabled,
+    std::span<shaping_glyph> glyphs,
+    std::size_t position,
+    std::size_t failed) noexcept {
+    if (!enabled || glyphs.empty()) {
+        return;
+    }
+    detail::mark_gpos_concat_dependency(
+        glyphs, position, failed < glyphs.size() ? failed : glyphs.size() - 1U);
+}
+
+// A backtrack match before `position` that failed at `failed`: from the glyph
+// before it through the input and lookahead glyphs the rule would examine.
+void mark_failed_backtrack_match(
+    bool enabled,
+    std::span<shaping_glyph> glyphs,
+    std::size_t position,
+    std::size_t failed,
+    std::size_t forward_glyphs,
+    std::uint16_t lookup_flags,
+    std::uint16_t mark_filtering_set,
+    const open_type_gdef_view* gdef) noexcept {
+    if (!enabled || position >= glyphs.size()) {
+        return;
+    }
+    const std::size_t first = failed < glyphs.size() && failed != 0U ? failed - 1U : 0U;
+    std::size_t last = position;
+    for (std::size_t index = 0U; index < forward_glyphs; ++index) {
+        const std::size_t next = next_eligible(
+            glyphs, last + 1U, lookup_flags, mark_filtering_set, gdef);
+        if (next >= glyphs.size()) {
+            last = glyphs.size() - 1U;
+            break;
+        }
+        last = next;
+    }
+    detail::mark_gpos_concat_dependency(glyphs, first, last);
+}
+
 apply_result match_coverage(
     std::span<const std::byte> table,
     std::size_t parent,
@@ -236,6 +278,7 @@ apply_result apply_context_format3(
                 mark_filtering_set,
                 options.base.gdef);
             if (match >= glyphs.size()) {
+                mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
                 return apply_result::no_match;
             }
         }
@@ -250,6 +293,7 @@ apply_result apply_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             return apply_result::no_match;
         }
     }
@@ -382,6 +426,7 @@ apply_result apply_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             continue;
         }
         mark_unsafe(glyphs, position, match);
@@ -567,6 +612,7 @@ apply_result apply_chain_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_backtrack_match(options.base.mark_unsafe_to_concat, glyphs, position, match, static_cast<std::size_t>(input_count - 1U) + lookahead_count, lookup_flags, mark_filtering_set, options.base.gdef);
             continue;
         }
         match = position;
@@ -593,6 +639,7 @@ apply_result apply_chain_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             continue;
         }
         const std::size_t input_end = match;
@@ -621,6 +668,7 @@ apply_result apply_chain_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             continue;
         }
         mark_unsafe(glyphs, match_start, match_end);
@@ -703,6 +751,7 @@ apply_result apply_chain_context_format3(
             mark_filtering_set,
             options.base.gdef);
         if (match >= glyphs.size()) {
+            mark_failed_backtrack_match(options.base.mark_unsafe_to_concat, glyphs, position, match, static_cast<std::size_t>(input_count - 1U) + lookahead_count, lookup_flags, mark_filtering_set, options.base.gdef);
             return apply_result::no_match;
         }
         match_start = match;
@@ -717,6 +766,7 @@ apply_result apply_chain_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_backtrack_match(options.base.mark_unsafe_to_concat, glyphs, position, match, static_cast<std::size_t>(input_count - 1U) + lookahead_count, lookup_flags, mark_filtering_set, options.base.gdef);
             return apply_result::no_match;
         }
     }
@@ -731,6 +781,7 @@ apply_result apply_chain_context_format3(
                 mark_filtering_set,
                 options.base.gdef);
             if (match >= glyphs.size()) {
+                mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
                 return apply_result::no_match;
             }
         }
@@ -745,6 +796,7 @@ apply_result apply_chain_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             return apply_result::no_match;
         }
     }
@@ -758,6 +810,7 @@ apply_result apply_chain_context_format3(
             mark_filtering_set,
             options.base.gdef);
         if (match >= glyphs.size()) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             return apply_result::no_match;
         }
         match_end = match;
@@ -772,6 +825,7 @@ apply_result apply_chain_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_forward_match(options.base.mark_unsafe_to_concat, glyphs, position, match);
             return apply_result::no_match;
         }
     }

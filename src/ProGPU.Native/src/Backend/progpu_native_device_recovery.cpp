@@ -60,15 +60,15 @@ progpu_native_status clone_retained_cpu_state(
     try {
         replacement->semantic_scene_snapshot =
             source->semantic_scene_snapshot;
-        replacement->semantic_brush_cache =
-            source->semantic_brush_cache;
-        replacement->semantic_text_style_cache =
-            source->semantic_text_style_cache;
+        replacement->compiled->brush_cache =
+            source->compiled->brush_cache;
+        replacement->compiled->text_style_cache =
+            source->compiled->text_style_cache;
         replacement->semantic_scene_id = source->semantic_scene_id;
         replacement->semantic_scene_generation =
             source->semantic_scene_generation;
         replacement->semantic_scene_hash = source->semantic_scene_hash;
-        replacement->semantic_hashes = source->semantic_hashes;
+        replacement->compiled->hashes = source->compiled->hashes;
         replacement->semantic_scene_header =
             source->semantic_scene_header;
         replacement->semantic_scene_metrics =

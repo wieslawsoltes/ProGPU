@@ -4,7 +4,12 @@
 
 #include "progpu_native.h"
 #include "progpu_native_layer_effects.h"
-#include "LayerEffectsWgsl.generated.hpp"
+#include "NativeLayerEffectColorMatrixWgsl.generated.hpp"
+#include "NativeLayerEffectCompositeWgsl.generated.hpp"
+#include "NativeLayerEffectConvolutionWgsl.generated.hpp"
+#include "NativeLayerEffectFactorMultiplyWgsl.generated.hpp"
+#include "NativeLayerEffectLightingWgsl.generated.hpp"
+#include "NativeLayerEffectMaterialNoiseWgsl.generated.hpp"
 
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
 #include <webgpu.h>
@@ -202,9 +207,36 @@ bool submit_pass(progpu_native_engine& engine, WGPURenderPipeline pipeline, WGPU
 
 } // namespace
 
+struct split_effect_shader_source {
+    const unsigned char* bytes;
+    std::size_t size;
+    const char* label;
+};
+
+constexpr std::array<split_effect_shader_source, static_cast<std::size_t>(pass_kind::count)> split_effect_sources{{
+    {progpu::native::generated::native_layer_effect_color_matrix_wgsl,
+        progpu::native::generated::native_layer_effect_color_matrix_wgsl_size,
+        "ProGPU NativeLayerEffectColorMatrix.wgsl"},
+    {progpu::native::generated::native_layer_effect_convolution_wgsl,
+        progpu::native::generated::native_layer_effect_convolution_wgsl_size,
+        "ProGPU NativeLayerEffectConvolution.wgsl"},
+    {progpu::native::generated::native_layer_effect_composite_wgsl,
+        progpu::native::generated::native_layer_effect_composite_wgsl_size,
+        "ProGPU NativeLayerEffectComposite.wgsl"},
+    {progpu::native::generated::native_layer_effect_lighting_wgsl,
+        progpu::native::generated::native_layer_effect_lighting_wgsl_size,
+        "ProGPU NativeLayerEffectLighting.wgsl"},
+    {progpu::native::generated::native_layer_effect_factor_multiply_wgsl,
+        progpu::native::generated::native_layer_effect_factor_multiply_wgsl_size,
+        "ProGPU NativeLayerEffectFactorMultiply.wgsl"},
+    {progpu::native::generated::native_layer_effect_material_noise_wgsl,
+        progpu::native::generated::native_layer_effect_material_noise_wgsl_size,
+        "ProGPU NativeLayerEffectMaterialNoise.wgsl"},
+}};
+
 struct progpu_native_layer_effects final {
     progpu_native_engine* engine = nullptr;
-    WGPUShaderModule shader = nullptr;
+    std::array<WGPUShaderModule, static_cast<std::size_t>(pass_kind::count)> shaders{};
     WGPUBindGroupLayout layout = nullptr;
     WGPUPipelineLayout pipeline_layout = nullptr;
     std::array<WGPURenderPipeline, static_cast<std::size_t>(pass_kind::count)> pipelines{};
@@ -220,21 +252,15 @@ struct progpu_native_layer_effects final {
         }
         if (pipeline_layout != nullptr) wgpuPipelineLayoutRelease(pipeline_layout);
         if (layout != nullptr) wgpuBindGroupLayoutRelease(layout);
-        if (shader != nullptr) wgpuShaderModuleRelease(shader);
+        for (WGPUShaderModule module : shaders) {
+            if (module != nullptr) wgpuShaderModuleRelease(module);
+        }
         if (uniforms != nullptr) wgpuBufferRelease(uniforms);
         if (empty_view != nullptr) wgpuTextureViewRelease(empty_view);
         if (empty_texture != nullptr) wgpuTextureRelease(empty_texture);
     }
 
     bool initialize() {
-        webgpu::wgsl_source source(
-            progpu::native::generated::layer_effects_wgsl,
-            progpu::native::generated::layer_effects_wgsl_size);
-        WGPUShaderModuleDescriptor shader_descriptor{};
-        shader_descriptor.nextInChain = source.chain();
-        shader_descriptor.label = webgpu::string_view("ProGPU LayerEffects.wgsl");
-        shader = wgpuDeviceCreateShaderModule(engine->device, &shader_descriptor);
-        if (shader == nullptr) return false;
         const std::array entries{
             uniform_entry(0U, sizeof(parameter_block)),
             texture_entry(1U),
@@ -271,10 +297,24 @@ struct progpu_native_layer_effects final {
 
     progpu_native_status run(pass_kind kind, const progpu_native_layer_effect_target& target,
         const parameter_block& block) {
-        auto& pipeline = pipelines[static_cast<std::size_t>(kind)];
+        const auto index = static_cast<std::size_t>(kind);
+        auto& pipeline = pipelines[index];
         if (pipeline == nullptr) {
-            pipeline = create_pipeline(engine->device, pipeline_layout, shader, "vs_layer_effect",
-                fragment_entries[static_cast<std::size_t>(kind)]);
+            auto& module = shaders[index];
+            if (module == nullptr) {
+                const auto& desc = split_effect_sources[index];
+                webgpu::wgsl_source source(desc.bytes, desc.size);
+                WGPUShaderModuleDescriptor shader_descriptor{};
+                shader_descriptor.nextInChain = source.chain();
+                shader_descriptor.label = webgpu::string_view(desc.label);
+                module = wgpuDeviceCreateShaderModule(engine->device, &shader_descriptor);
+                if (module == nullptr) {
+                    return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                        "A layer effect shader module could not be compiled.");
+                }
+            }
+            pipeline = create_pipeline(engine->device, pipeline_layout, module, "vs_layer_effect",
+                fragment_entries[index]);
             if (pipeline == nullptr) {
                 return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                     "A layer effect pipeline could not be created.");

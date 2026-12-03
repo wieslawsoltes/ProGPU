@@ -324,13 +324,34 @@ inline bool polyline_capacity(
             ? 1U : 0U) +
           ((polyline.flags & PROGPU_NATIVE_POLYLINE_END_CAP_MASK) != 0U
             ? 1U : 0U);
+    const std::uint32_t join_kind =
+        (polyline.flags & PROGPU_NATIVE_POLYLINE_JOIN_MASK) >>
+        PROGPU_NATIVE_POLYLINE_JOIN_SHIFT;
+    const bool device_stroke =
+        (polyline.flags & (
+            PROGPU_NATIVE_POLYLINE_FLAG_HAIRLINE |
+            PROGPU_NATIVE_POLYLINE_FLAG_FIXED_DEVICE_STROKE)) != 0U;
+    const bool clipped_miter =
+        (polyline.flags & (
+            PROGPU_NATIVE_POLYLINE_FLAG_WPF_JOIN_SEMANTICS |
+            PROGPU_NATIVE_POLYLINE_FLAG_CLIP_MITER_AT_LIMIT)) != 0U;
+    const std::size_t join_vertices = device_stroke
+        ? 4U
+        : join_kind == PROGPU_NATIVE_STROKE_JOIN_BEVEL
+            ? 4U
+            : join_kind == PROGPU_NATIVE_STROKE_JOIN_MITER_OR_BEVEL
+                ? 8U
+                : join_kind == PROGPU_NATIVE_STROKE_JOIN_MITER
+                    ? (clipped_miter ? 12U : 8U)
+                    : 32U;
+    const std::size_t join_indices = (join_vertices / 4U) * 6U;
     if (segment_count > std::numeric_limits<std::size_t>::max() / 4U ||
-        join_count > std::numeric_limits<std::size_t>::max() / 32U ||
+        join_count > std::numeric_limits<std::size_t>::max() / join_vertices ||
         cap_count > std::numeric_limits<std::size_t>::max() / 32U) {
         return false;
     }
-    vertex_count = segment_count * 4U + join_count * 32U + cap_count * 32U;
-    index_count = segment_count * 6U + join_count * 48U + cap_count * 48U;
+    vertex_count = segment_count * 4U + join_count * join_vertices + cap_count * 32U;
+    index_count = segment_count * 6U + join_count * join_indices + cap_count * 48U;
     return true;
 }
 

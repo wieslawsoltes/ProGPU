@@ -1361,7 +1361,7 @@ public sealed class SampleProjectSplitTests
         Assert.Contains("DeviceCreateRenderBundleEncoder", dawn, StringComparison.Ordinal);
         Assert.Contains("RenderPassEncoderExecuteBundles", dawn, StringComparison.Ordinal);
         Assert.DoesNotContain("IWebGpuRenderBundleApi", browser, StringComparison.Ordinal);
-        Assert.Contains("semantic_render_bundle_valid", native, StringComparison.Ordinal);
+        Assert.Contains("compiled.render_bundle_valid", native, StringComparison.Ordinal);
         Assert.Contains("wgpuDeviceCreateRenderBundleEncoder", native, StringComparison.Ordinal);
         Assert.Contains("wgpuRenderPassEncoderExecuteBundles", native, StringComparison.Ordinal);
         Assert.Contains("wgpuRenderBundleRelease", native, StringComparison.Ordinal);

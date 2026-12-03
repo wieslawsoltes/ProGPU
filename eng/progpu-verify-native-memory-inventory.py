@@ -67,17 +67,31 @@ owners = [
     ("Backend/progpu_native_webgpu_resources.hpp", "path_raster_resources", "value", "path_raster_resources"),
     ("Scene/progpu_native_semantic_replay.hpp", "semantic_layer_slot", "value", "semantic_layer_slot"),
     ("Scene/progpu_native_semantic_replay.hpp", "semantic_image_draw", "value", "semantic_image_draw"),
-    ("Scene/progpu_native_semantic_replay.hpp", "semantic_analytic_page", "semantic_analytic_cache", None),
-    ("Scene/progpu_native_semantic_replay.hpp", "semantic_image_page", "semantic_image_cache", None),
-    ("Scene/progpu_native_semantic_replay.hpp", "semantic_3d_page", "semantic_3d_cache", None),
+    ("Scene/progpu_native_semantic_replay.hpp", "semantic_analytic_page", "analytic_cache", None),
+    ("Scene/progpu_native_semantic_replay.hpp", "semantic_image_page", "image_cache", None),
+    ("Scene/progpu_native_semantic_replay.hpp", "semantic_3d_page", "scene_3d_cache", None),
     ("Scene/progpu_native_semantic_replay.hpp", "semantic_picture_backing", "picture", None),
     ("Scene/progpu_native_semantic_replay.hpp", "semantic_render_bundle_span", "span", None),
     ("Scene/progpu_native_semantic_replay.hpp", "semantic_glyph_paint_uniform_binding", "binding", None),
 ]
-aliases = {"bound_analytic_brush_buffer", "bound_analytic_gradient_buffer", "bound_text_style_buffer"}
+aliases = {
+    "bound_analytic_brush_buffer",
+    "bound_analytic_gradient_buffer",
+    "bound_text_style_buffer",
+    "bound_inline_clip_buffer",
+    "bound_native_text_style_buffer",
+}
+transient_present_handles = {
+    "pending_present_copy_source",
+    "pending_present_copy_destination",
+}
 count = 0
 for path, name, prefix, visitor in owners:
     declared = fields(source(root / path), name)
+    if name == "progpu_native_engine":
+        if not transient_present_handles <= declared:
+            raise ValueError("Transient present-copy handle exemptions need review")
+        declared -= transient_present_handles
     if name == "semantic_layer_slot":
         if not aliases <= declared:
             raise ValueError("Binding-cache alias exemptions need review")

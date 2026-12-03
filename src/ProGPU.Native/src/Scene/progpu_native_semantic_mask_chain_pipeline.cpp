@@ -114,7 +114,8 @@ bool create_vector_chain_pipeline(progpu_native_engine& engine) {
     if (!create_analytic_pipeline(engine) ||
         !create_analytic_bind_group_layouts(engine) ||
         !create_layer_mask_binding_resources(engine) ||
-        !create_chain_layouts(engine)) {
+        !create_chain_layouts(engine) ||
+        !ensure_vector_shader(engine)) {
         return false;
     }
     const std::array<WGPUBindGroupLayout, 3U> layouts{{
@@ -194,6 +195,9 @@ bool create_image_chain_pipelines(progpu_native_engine& engine) {
     }
     if (!progpu::native::execution::create_image_mask_resources(engine) ||
         !create_chain_layouts(engine)) {
+        return false;
+    }
+    if (!ensure_image_shader(engine)) {
         return false;
     }
     const std::array<WGPUVertexAttribute, 8U> attributes{{

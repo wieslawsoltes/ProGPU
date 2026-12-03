@@ -273,6 +273,84 @@ std::uint32_t previous_eligible(
     return static_cast<std::uint32_t>(glyphs.size());
 }
 
+// The unsafe-to-concat flag of a context that was examined and did not match,
+// as HarfBuzz marks it on failed backtrack, input and lookahead matches and on
+// failed ligature components: a glyph in [first, last] outside the lowest
+// cluster of the range may change when the text on one side of it changes.
+// Marked only for open_type_gsub_apply_options::mark_unsafe_to_concat, which
+// the shaper sets for PRODUCE_UNSAFE_TO_CONCAT.
+void mark_gsub_concat_dependency(
+    std::span<shaping_glyph> glyphs,
+    std::uint32_t first,
+    std::uint32_t last) noexcept {
+    if (first >= glyphs.size() || last >= glyphs.size() || first >= last) {
+        return;
+    }
+    std::int32_t minimum_cluster = glyphs[first].cluster;
+    for (std::uint32_t index = first + 1U; index <= last; ++index) {
+        minimum_cluster = std::min(minimum_cluster, glyphs[index].cluster);
+    }
+    for (std::uint32_t index = first; index <= last; ++index) {
+        if (glyphs[index].cluster != minimum_cluster) {
+            glyphs[index].flags = static_cast<shaping_glyph_flags>(
+                static_cast<std::uint32_t>(glyphs[index].flags) |
+                static_cast<std::uint32_t>(
+                    shaping_glyph_flags::unsafe_to_concat));
+        }
+    }
+}
+
+// An input or lookahead match from `position` that failed at `failed` (the
+// glyph that did not match, or `count` when the run ended first).
+void mark_failed_forward_match(
+    bool enabled,
+    std::span<shaping_glyph> storage,
+    std::uint32_t count,
+    std::uint32_t position,
+    std::uint32_t failed) noexcept {
+    if (!enabled || count == 0U) {
+        return;
+    }
+    mark_gsub_concat_dependency(
+        storage.first(count), position, failed < count ? failed : count - 1U);
+}
+
+// A backtrack match before `position` that failed at `failed` (the glyph that
+// did not match, or `count` when the run began first): from the glyph before
+// it through the input and lookahead glyphs the rule would examine.
+void mark_failed_backtrack_match(
+    bool enabled,
+    std::span<shaping_glyph> storage,
+    std::uint32_t count,
+    std::uint32_t position,
+    std::uint32_t failed,
+    std::uint32_t forward_glyphs,
+    std::uint16_t lookup_flags,
+    std::uint16_t mark_filtering_set,
+    const open_type_gdef_view* gdef,
+    std::uint8_t restricted_syllable) noexcept {
+    if (!enabled || count == 0U || position >= count) {
+        return;
+    }
+    const std::uint32_t first = failed < count && failed != 0U ? failed - 1U : 0U;
+    std::uint32_t last = position;
+    for (std::uint32_t index = 0U; index < forward_glyphs; ++index) {
+        const std::uint32_t next = next_eligible(
+            std::span<const shaping_glyph>{storage.data(), count},
+            last + 1U,
+            lookup_flags,
+            mark_filtering_set,
+            gdef,
+            restricted_syllable);
+        if (next >= count) {
+            last = count - 1U;
+            break;
+        }
+        last = next;
+    }
+    mark_gsub_concat_dependency(storage.first(count), first, last);
+}
+
 apply_result match_coverage_at(
     std::span<const std::byte> table,
     std::size_t parent,
@@ -384,7 +462,8 @@ apply_result replace_ligature(
     bool track_fallback_mark_metadata,
     std::uint8_t restricted_syllable,
     bool mark_substituted,
-    bool track_substitution_provenance) noexcept {
+    bool track_substitution_provenance,
+    bool mark_unsafe_to_concat) noexcept {
     if (!can_read(table, ligature, 4U)) {
         return apply_result::malformed;
     }
@@ -408,6 +487,7 @@ apply_result replace_ligature(
             restricted_syllable);
         if (candidate >= count || storage[candidate].glyph_id !=
                 read_u16(table, ligature + 4U + (component - 1U) * 2U)) {
+            mark_failed_forward_match(mark_unsafe_to_concat, storage, count, position, candidate);
             return apply_result::no_match;
         }
     }
@@ -588,6 +668,7 @@ apply_result apply_context_format3(
                 options.gdef,
                 options.restricted_syllable);
             if (match >= count) {
+                mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
                 return apply_result::no_match;
             }
         }
@@ -602,6 +683,7 @@ apply_result apply_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             return apply_result::no_match;
         }
     }
@@ -736,6 +818,7 @@ apply_result apply_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             continue;
         }
         mark_gsub_dependency(storage, position, match);
@@ -819,6 +902,7 @@ apply_result apply_chain_context_format3(
             options.gdef,
             options.restricted_syllable);
         if (match >= count) {
+            mark_failed_backtrack_match(options.mark_unsafe_to_concat, storage, count, position, match, static_cast<std::uint32_t>(input_count - 1U) + lookahead_count, lookup_flags, mark_filtering_set, options.gdef, options.restricted_syllable);
             return apply_result::no_match;
         }
         match_start = std::min(match_start, match);
@@ -833,6 +917,7 @@ apply_result apply_chain_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_backtrack_match(options.mark_unsafe_to_concat, storage, count, position, match, static_cast<std::uint32_t>(input_count - 1U) + lookahead_count, lookup_flags, mark_filtering_set, options.gdef, options.restricted_syllable);
             return apply_result::no_match;
         }
     }
@@ -847,6 +932,7 @@ apply_result apply_chain_context_format3(
                 options.gdef,
                 options.restricted_syllable);
             if (match >= count) {
+                mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
                 return apply_result::no_match;
             }
         }
@@ -861,6 +947,7 @@ apply_result apply_chain_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             return apply_result::no_match;
         }
     }
@@ -875,6 +962,7 @@ apply_result apply_chain_context_format3(
             options.gdef,
             options.restricted_syllable);
         if (match >= count) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             return apply_result::no_match;
         }
         match_end = std::max(match_end, match + 1U);
@@ -889,6 +977,7 @@ apply_result apply_chain_context_format3(
             return coverage_result;
         }
         if (!matches) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             return apply_result::no_match;
         }
     }
@@ -1071,6 +1160,7 @@ apply_result apply_chain_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_backtrack_match(options.mark_unsafe_to_concat, storage, count, position, match, static_cast<std::uint32_t>(input_count - 1U) + lookahead_count, lookup_flags, mark_filtering_set, options.gdef, options.restricted_syllable);
             continue;
         }
         match = position;
@@ -1098,6 +1188,7 @@ apply_result apply_chain_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             continue;
         }
         const std::uint32_t input_end = match;
@@ -1127,6 +1218,7 @@ apply_result apply_chain_context_format1_or2(
             }
         }
         if (!matches) {
+            mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
             continue;
         }
         mark_gsub_dependency(storage, match_start, match_end - 1U);
@@ -1308,6 +1400,7 @@ apply_result apply_subtable(
                 options.gdef,
                 options.restricted_syllable);
             if (match >= count) {
+                mark_failed_backtrack_match(options.mark_unsafe_to_concat, storage, count, position, match, lookahead_count, lookup_flags, mark_filtering_set, options.gdef, options.restricted_syllable);
                 return apply_result::no_match;
             }
             match_start = std::min(match_start, match);
@@ -1322,6 +1415,7 @@ apply_result apply_subtable(
                 return coverage_result;
             }
             if (!matches) {
+                mark_failed_backtrack_match(options.mark_unsafe_to_concat, storage, count, position, match, lookahead_count, lookup_flags, mark_filtering_set, options.gdef, options.restricted_syllable);
                 return apply_result::no_match;
             }
         }
@@ -1335,6 +1429,7 @@ apply_result apply_subtable(
                 options.gdef,
                 options.restricted_syllable);
             if (match >= count) {
+                mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
                 return apply_result::no_match;
             }
             match_end = std::max(match_end, match + 1U);
@@ -1349,6 +1444,7 @@ apply_result apply_subtable(
                 return coverage_result;
             }
             if (!matches) {
+                mark_failed_forward_match(options.mark_unsafe_to_concat, storage, count, position, match);
                 return apply_result::no_match;
             }
         }
@@ -1481,7 +1577,8 @@ apply_result apply_subtable(
                 options.track_fallback_mark_metadata,
                 options.restricted_syllable,
                 options.mark_substituted,
-                options.track_substitution_provenance);
+                options.track_substitution_provenance,
+                options.mark_unsafe_to_concat);
             if (result != apply_result::no_match) {
                 return result;
             }
