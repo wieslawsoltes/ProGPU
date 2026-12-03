@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <cstddef>
 #include <cstdint>
 #include <atomic>
@@ -57,6 +59,12 @@ public:
         std::uint64_t submitted_count) noexcept {
         retired_count_ = submitted_count;
         polled_count_ = submitted_count;
+    }
+
+    // The completion of an earlier submission and of all before it.
+    void observe_completion(std::uint64_t completed_count) noexcept {
+        retired_count_ = std::max(retired_count_, completed_count);
+        polled_count_ = std::max(polled_count_, completed_count);
     }
 
     [[nodiscard]] std::uint64_t retired_count() const noexcept {

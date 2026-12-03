@@ -557,3 +557,380 @@ fn cs_split_boolean_combine(
         uniforms.destinationOffsetWords +
         y * uniforms.destinationRowWords + wordX] = coverageWord;
 }
+
+// Tiled single-path coverage (docs/native/fast-paths.md). A workgroup owns a
+// tile of 64 x 16 texels. Before any texel is evaluated, its invocations visit
+// the record's segments once, together, and sort each segment against the
+// tile's sample bounds:
+// - a segment above, below or left of every sample adds no crossing to it;
+// - a line right of every sample crosses each sample row it spans at every
+//   sample of the row, so it adds its direction to those rows' backdrop;
+// - any other segment is listed in the rows of texels its Y range meets, and a
+//   texel visits only the segments of its row.
+// Winding is an integer sum, so the order of the visits does not matter, and
+// every visit keeps the arithmetic of add_segment_winding (for a line, the
+// terms that do not depend on the texel are computed once per sample row): the
+// coverage is that of the untiled entries. A left or right test keeps a margin
+// above the rounding of an intersection's X, and a sample row's Y is computed
+// once per tile and read by every texel of the row. A row that lists more
+// segments than it holds evaluates every segment, as untiled.
+const TILE_ROW_CAPACITY: u32 = 64u;
+
+var<workgroup> tileRejected: atomic<u32>;
+var<workgroup> tileRowCount: array<atomic<u32>, 16>;
+var<workgroup> tileRowSegments: array<u32, 1024>;
+var<workgroup> tileBackdrop: array<atomic<i32>, 128>;
+var<workgroup> tileSampleY: array<f32, 128>;
+
+fn tile_x_margin(a: f32, b: f32) -> f32 {
+    return 1.0e-6 + 1.0e-5 * max(abs(a), abs(b));
+}
+
+// Lists a segment in the rows of texels whose sample rows its Y range meets.
+fn tile_list_segment(index: u32, segmentMinY: f32, segmentMaxY: f32, sampleGrid: u32, rowCount: u32) {
+    for (var row = 0u; row * sampleGrid < rowCount; row = row + 1u) {
+        let first = tileSampleY[row * sampleGrid];
+        let last = tileSampleY[row * sampleGrid + sampleGrid - 1u];
+        if (segmentMaxY < min(first, last) || segmentMinY > max(first, last)) {
+            continue;
+        }
+        let slot = atomicAdd(&tileRowCount[row], 1u);
+        if (slot < TILE_ROW_CAPACITY) {
+            tileRowSegments[row * TILE_ROW_CAPACITY + slot] = index;
+        }
+    }
+}
+
+// kinds: 0 admits every kind, 1 only lines, 2 lines and polynomial cubics; a
+// record with another kind is rejected whole, before any write, as untiled.
+fn tile_classify_segment(
+    index: u32,
+    kinds: u32,
+    minSampleX: f32,
+    maxSampleX: f32,
+    minSampleY: f32,
+    maxSampleY: f32,
+    rowCount: u32,
+    sampleGrid: u32) {
+    let seg = segments[index];
+    let kind = seg.segmentType;
+    if ((kinds == 1u && kind != 0u) ||
+        (kinds == 2u && kind != 0u && kind != 2u)) {
+        atomicStore(&tileRejected, 1u);
+        return;
+    }
+    if (kind == 0u) {
+        let A = seg.p0;
+        let B = seg.p1;
+        if (A.y == B.y || max(A.y, B.y) < minSampleY || min(A.y, B.y) > maxSampleY) {
+            return;
+        }
+        let segmentMinX = min(A.x, B.x);
+        let segmentMaxX = max(A.x, B.x);
+        let margin = tile_x_margin(segmentMinX, segmentMaxX);
+        if (segmentMaxX + margin < minSampleX) {
+            return;
+        }
+        if (segmentMinX - margin > maxSampleX) {
+            // The rows it crosses are consecutive (a row's Y is monotonic in its
+            // index): their direction is added at the first and taken away after
+            // the last, and the prefix sum after this pass makes the backdrop.
+            var first = rowCount;
+            var end = rowCount;
+            for (var row = 0u; row < rowCount; row = row + 1u) {
+                let sampleY = tileSampleY[row];
+                let rowUpward = A.y <= sampleY;
+                let crosses = select(B.y <= sampleY, B.y > sampleY, rowUpward);
+                if (crosses && first == rowCount) {
+                    first = row;
+                }
+                if (!crosses && first != rowCount && end == rowCount) {
+                    end = row;
+                }
+            }
+            if (first != rowCount) {
+                let direction = select(-1, 1, A.y < B.y);
+                atomicAdd(&tileBackdrop[first], direction);
+                if (end < rowCount) {
+                    atomicAdd(&tileBackdrop[end], -direction);
+                }
+            }
+            return;
+        }
+        tile_list_segment(index, min(A.y, B.y), max(A.y, B.y), sampleGrid, rowCount);
+        return;
+    }
+    var segmentMinY = -3.0e38;
+    var segmentMaxY = 3.0e38;
+    if (kind == 1u || kind == 2u) {
+        let D = select(seg.p2, seg.p3, kind == 2u);
+        segmentMinY = min(min(seg.p0.y, seg.p1.y), min(seg.p2.y, D.y));
+        segmentMaxY = max(max(seg.p0.y, seg.p1.y), max(seg.p2.y, D.y));
+        if (segmentMaxY < minSampleY || segmentMinY > maxSampleY) {
+            return;
+        }
+        let segmentMinX = min(min(seg.p0.x, seg.p1.x), min(seg.p2.x, D.x));
+        let segmentMaxX = max(max(seg.p0.x, seg.p1.x), max(seg.p2.x, D.x));
+        if (segmentMaxX + tile_x_margin(segmentMinX, segmentMaxX) < minSampleX) {
+            return;
+        }
+    }
+    tile_list_segment(index, segmentMinY, segmentMaxY, sampleGrid, rowCount);
+}
+
+fn tile_sample_positions(px: f32, sampleGrid: u32, scaleX: f32) -> SampleRow {
+    return SampleRow(
+        vec4<f32>(
+            path_sample_x(px, 0u, sampleGrid, scaleX),
+            path_sample_x(px, 1u, sampleGrid, scaleX),
+            path_sample_x(px, 2u, sampleGrid, scaleX),
+            path_sample_x(px, 3u, sampleGrid, scaleX)),
+        vec4<f32>(
+            path_sample_x(px, 4u, sampleGrid, scaleX),
+            path_sample_x(px, 5u, sampleGrid, scaleX),
+            path_sample_x(px, 6u, sampleGrid, scaleX),
+            path_sample_x(px, 7u, sampleGrid, scaleX)));
+}
+
+// Whether a texel's samples lie left or right of the record's bounds: its
+// winding is then zero, as in row_winding_classified.
+fn tile_outside_x(px: f32, sampleGrid: u32, scaleX: f32, record: PathRecord) -> bool {
+    return path_sample_x(px, sampleGrid - 1u, sampleGrid, scaleX) < record.minX ||
+        path_sample_x(px, 0u, sampleGrid, scaleX) > record.maxX;
+}
+
+fn tile_coverage(covered: u32, sampleGrid: u32) -> u32 {
+    let sampleWeight = 1.0 / f32(sampleGrid * sampleGrid);
+    return min(255u, u32(round(f32(covered) * sampleWeight * 255.0)));
+}
+
+// Whether every lane of q is a whole number within the bounded 1/16 grid of
+// add_nonvertical_line_crossing (q is already multiplied by 16).
+fn tile_on_grid(q: vec4<f32>) -> bool {
+    return all(abs(q) <= vec4<f32>(16383.0)) && all(q == vec4<f32>(vec4<i32>(q)));
+}
+
+// One texel's crossings of a line in one sample row, with the arithmetic of
+// add_line_crossing: the exact half-plane test where the segment, the row and
+// the texel's samples are all on the 1/16 grid, else the comparison with the
+// intersection's X. The intersection, the segment's and the row's admission
+// and integer terms do not depend on the texel and are computed once.
+fn tile_line_texel(
+    winding: ptr<function, WindingRow>,
+    samples: SampleRow,
+    exactLow: vec4<i32>,
+    exactHigh: vec4<i32>,
+    exact: bool,
+    intersectX: f32,
+    left: i32,
+    deltaY: i32,
+    anchorX: i32,
+    direction: i32) {
+    var crossesLow = samples.low < vec4<f32>(intersectX);
+    var crossesHigh = samples.high < vec4<f32>(intersectX);
+    if (exact) {
+        let rightLow = vec4<i32>(deltaY) * (exactLow - vec4<i32>(anchorX));
+        let rightHigh = vec4<i32>(deltaY) * (exactHigh - vec4<i32>(anchorX));
+        crossesLow = select(vec4<i32>(left) < rightLow, vec4<i32>(left) > rightLow, direction > 0);
+        crossesHigh = select(vec4<i32>(left) < rightHigh, vec4<i32>(left) > rightHigh, direction > 0);
+    }
+    (*winding).low += select(vec4<i32>(0), vec4<i32>(direction), crossesLow);
+    (*winding).high += select(vec4<i32>(0), vec4<i32>(direction), crossesHigh);
+}
+
+// The coverage of one texel of a row of the tile. A row that lists no segment
+// has the backdrop's winding at every sample of a sample row.
+fn tiled_texel_coverage(
+    x: u32,
+    row: u32,
+    uniforms: PathUniforms,
+    record: PathRecord,
+    sampleGrid: u32,
+    listed: u32,
+    linearOnly: bool,
+    cubicOnly: bool) -> u32 {
+    let scaleX = uniforms.scaleX;
+    let px = uniforms.xStart + f32(x);
+    if (tile_outside_x(px, sampleGrid, scaleX, record)) {
+        return 0u;
+    }
+    let validMask = (1u << sampleGrid) - 1u;
+    var covered = 0u;
+    if (listed == 0u) {
+        for (var sampleRow = 0u; sampleRow < sampleGrid; sampleRow = sampleRow + 1u) {
+            let rowIndex = row * sampleGrid + sampleRow;
+            let sampleY = tileSampleY[rowIndex];
+            if (sampleY >= record.minY && sampleY <= record.maxY) {
+                let backdrop = vec4<i32>(atomicLoad(&tileBackdrop[rowIndex]));
+                covered = covered + countOneBits(winding_row_coverage_mask(
+                    WindingRow(backdrop, backdrop), sampleGrid, record.fillRule) & validMask);
+            }
+        }
+        return tile_coverage(covered, sampleGrid);
+    }
+    let samples = tile_sample_positions(px, sampleGrid, scaleX);
+    let exactLow = vec4<i32>(samples.low * 16.0);
+    let exactHigh = vec4<i32>(samples.high * 16.0);
+    let exactTexel = tile_on_grid(samples.low * 16.0) && tile_on_grid(samples.high * 16.0);
+    for (var sampleRow = 0u; sampleRow < sampleGrid; sampleRow = sampleRow + 1u) {
+        let rowIndex = row * sampleGrid + sampleRow;
+        let sampleY = tileSampleY[rowIndex];
+        if (sampleY < record.minY || sampleY > record.maxY) {
+            continue;
+        }
+        let qy = sampleY * 16.0;
+        let rowExact = exactTexel && abs(qy) <= 16383.0 && qy == f32(i32(qy));
+        let iy = i32(qy);
+        let backdrop = vec4<i32>(atomicLoad(&tileBackdrop[rowIndex]));
+        var winding = WindingRow(backdrop, backdrop);
+        for (var i = 0u; i < listed; i = i + 1u) {
+            let seg = segments[tileRowSegments[row * TILE_ROW_CAPACITY + i]];
+            if (linearOnly || seg.segmentType == 0u) {
+                let A = seg.p0;
+                let B = seg.p1;
+                if (A.y == B.y) {
+                    continue;
+                }
+                let upward = A.y <= sampleY;
+                if (!select(B.y <= sampleY, B.y > sampleY, upward)) {
+                    continue;
+                }
+                let t = (sampleY - A.y) / (B.y - A.y);
+                let intersectX = A.x + t * (B.x - A.x);
+                let qa = A * 16.0;
+                let qb = B * 16.0;
+                // A vertical line keeps the floating comparison, as add_line_crossing.
+                let exact = rowExact && A.x != B.x &&
+                    all(abs(qa) <= vec2<f32>(16383.0)) && all(abs(qb) <= vec2<f32>(16383.0)) &&
+                    all(qa == vec2<f32>(vec2<i32>(qa))) && all(qb == vec2<f32>(vec2<i32>(qb)));
+                let ia = vec2<i32>(qa);
+                let delta = vec2<i32>(qb) - ia;
+                tile_line_texel(&winding, samples, exactLow, exactHigh, exact, intersectX,
+                    delta.x * (iy - ia.y), delta.y, ia.x, select(-1, 1, upward));
+            } else {
+                add_segment_winding(&winding, seg, samples, sampleY, linearOnly, cubicOnly);
+            }
+        }
+        covered = covered + countOneBits(
+            winding_row_coverage_mask(winding, sampleGrid, record.fillRule) & validMask);
+    }
+    return tile_coverage(covered, sampleGrid);
+}
+
+fn tiled_single_path(localId: vec3<u32>, groupId: vec3<u32>, kinds: u32) {
+    let uniforms = pathUniforms[groupId.z];
+    let tileX0 = groupId.x * 64u;
+    let tileY0 = groupId.y * 16u;
+    if (uniforms.pathOpKind != 0u || tileX0 >= uniforms.width || tileY0 >= uniforms.height) {
+        return;
+    }
+    if (kinds != 0u && uniforms.pathIndex >= arrayLength(&pathRecords)) {
+        return;
+    }
+    let record = pathRecords[uniforms.pathIndex];
+    let segmentLength = arrayLength(&segments);
+    if (kinds != 0u && (record.startSegment > segmentLength ||
+        record.segmentCount > segmentLength - record.startSegment)) {
+        return;
+    }
+    let sampleGrid = clamp(uniforms.sampleGrid, 1u, 8u);
+    let invocation = localId.y * 16u + localId.x;
+    // The tile's counts and sums start at zero. WGSL zero-initializes workgroup
+    // memory, but a WebGPU implementation may compile compute pipelines without
+    // that initialization (wgpu-native does); the pass would then start from what
+    // an earlier workgroup left in the same memory. The barrier after the sample
+    // rows orders these stores before every read.
+    if (invocation < 128u) {
+        atomicStore(&tileBackdrop[invocation], 0);
+    }
+    if (invocation < 16u) {
+        atomicStore(&tileRowCount[invocation], 0u);
+    }
+    if (invocation == 0u) {
+        atomicStore(&tileRejected, 0u);
+    }
+    let lastRow = min(15u, uniforms.height - 1u - tileY0);
+    let rowCount = (lastRow + 1u) * sampleGrid;
+    if (invocation < rowCount) {
+        let py = uniforms.yStart + f32(tileY0 + invocation / sampleGrid);
+        let samplePositionY = py + (f32(invocation % sampleGrid) + 0.5) / f32(sampleGrid);
+        tileSampleY[invocation] = samplePositionY / uniforms.scaleY;
+    }
+    workgroupBarrier();
+    let firstY = tileSampleY[0];
+    let lastY = tileSampleY[rowCount - 1u];
+    let lastX = min(tileX0 + 63u, uniforms.width - 1u);
+    let firstX = path_sample_x(uniforms.xStart + f32(tileX0), 0u, sampleGrid, uniforms.scaleX);
+    let lastXSample = path_sample_x(uniforms.xStart + f32(lastX), sampleGrid - 1u, sampleGrid, uniforms.scaleX);
+    let minSampleX = min(firstX, lastXSample);
+    let maxSampleX = max(firstX, lastXSample);
+    let minSampleY = min(firstY, lastY);
+    let maxSampleY = max(firstY, lastY);
+    for (var base = 0u; base < record.segmentCount; base = base + 256u) {
+        if (invocation < record.segmentCount - base) {
+            tile_classify_segment(record.startSegment + base + invocation, kinds,
+                minSampleX, maxSampleX, minSampleY, maxSampleY, rowCount, sampleGrid);
+        }
+    }
+    workgroupBarrier();
+    if (invocation == 0u) {
+        var sum = 0;
+        for (var row = 0u; row < rowCount; row = row + 1u) {
+            sum = sum + atomicLoad(&tileBackdrop[row]);
+            atomicStore(&tileBackdrop[row], sum);
+        }
+    }
+    workgroupBarrier();
+    if (atomicLoad(&tileRejected) != 0u) {
+        return;
+    }
+    let y = tileY0 + localId.y;
+    let wordX = groupId.x * 16u + localId.x;
+    let firstTexel = wordX * 4u;
+    if (firstTexel >= uniforms.width || y >= uniforms.height) {
+        return;
+    }
+    let listed = atomicLoad(&tileRowCount[localId.y]);
+    let linearOnly = kinds == 1u;
+    let cubicOnly = kinds == 2u;
+    var coverageWord = 0u;
+    if (listed > TILE_ROW_CAPACITY) {
+        for (var lane = 0u; lane < 4u; lane = lane + 1u) {
+            let x = firstTexel + lane;
+            if (x < uniforms.width) {
+                coverageWord = coverageWord | (single_path_coverage_byte_classified(
+                    x, y, uniforms, linearOnly, cubicOnly) << (lane * 8u));
+            }
+        }
+    } else {
+        for (var lane = 0u; lane < 4u; lane = lane + 1u) {
+            let x = firstTexel + lane;
+            if (x < uniforms.width) {
+                coverageWord = coverageWord | (tiled_texel_coverage(x, localId.y, uniforms, record,
+                    sampleGrid, listed, linearOnly, cubicOnly) << (lane * 8u));
+            }
+        }
+    }
+    coverageOutput[uniforms.outputOffsetWords + y * uniforms.outputRowWords + wordX] = coverageWord;
+}
+
+@compute @workgroup_size(16, 16)
+fn cs_tiled_single_path(
+    @builtin(local_invocation_id) localId: vec3<u32>,
+    @builtin(workgroup_id) groupId: vec3<u32>) {
+    tiled_single_path(localId, groupId, 0u);
+}
+
+@compute @workgroup_size(16, 16)
+fn cs_tiled_linear_path(
+    @builtin(local_invocation_id) localId: vec3<u32>,
+    @builtin(workgroup_id) groupId: vec3<u32>) {
+    tiled_single_path(localId, groupId, 1u);
+}
+
+@compute @workgroup_size(16, 16)
+fn cs_tiled_cubic_path(
+    @builtin(local_invocation_id) localId: vec3<u32>,
+    @builtin(workgroup_id) groupId: vec3<u32>) {
+    tiled_single_path(localId, groupId, 2u);
+}

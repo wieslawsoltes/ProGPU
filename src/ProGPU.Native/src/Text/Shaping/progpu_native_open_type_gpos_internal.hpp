@@ -64,6 +64,34 @@ inline void mark_gpos_dependency(
     }
 }
 
+// The unsafe-to-concat flag of a context or pair that was examined and did
+// not match (HarfBuzz marks it on failed backtrack, input and lookahead matches
+// and on failed pair positioning): a glyph in [first, last] outside the lowest
+// cluster of the range may change when the text on one side of it changes.
+// Marked only for open_type_gpos_apply_options::mark_unsafe_to_concat.
+inline void mark_gpos_concat_dependency(
+    std::span<shaping_glyph> glyphs,
+    std::size_t first,
+    std::size_t last) noexcept {
+    if (first >= last || last >= glyphs.size()) {
+        return;
+    }
+    std::int32_t minimum_cluster = glyphs[first].cluster;
+    for (std::size_t index = first + 1U; index <= last; ++index) {
+        if (glyphs[index].cluster < minimum_cluster) {
+            minimum_cluster = glyphs[index].cluster;
+        }
+    }
+    for (std::size_t index = first; index <= last; ++index) {
+        if (glyphs[index].cluster == minimum_cluster) {
+            continue;
+        }
+        glyphs[index].flags = static_cast<shaping_glyph_flags>(
+            static_cast<std::uint32_t>(glyphs[index].flags) |
+            static_cast<std::uint32_t>(shaping_glyph_flags::unsafe_to_concat));
+    }
+}
+
 gpos_apply_result apply_gpos_lookup_at(
     const open_type_layout_table_view&,
     std::uint16_t,

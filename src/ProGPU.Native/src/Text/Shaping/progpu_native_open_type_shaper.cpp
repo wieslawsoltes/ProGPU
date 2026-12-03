@@ -640,6 +640,8 @@ bool apply_arabic_stretch_feature(
                 &context_match_end,
                 track_fallback_marks,
                 true};
+            apply_options.mark_unsafe_to_concat = has_buffer_flag(
+                run_options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
             apply_options.track_substitution_provenance = true;
             if (!try_apply_open_type_gsub_lookup_at(
                     gsub,
@@ -881,6 +883,8 @@ bool apply_complex_feature(
             ? 0U
             : required_private_mask << complex_detail::feature_shift,
         true};
+    apply_options.mark_unsafe_to_concat = has_buffer_flag(
+        run_options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
     apply_options.track_substitution_provenance = true;
     apply_options.restrict_to_syllable =
         is_complex_per_syllable_feature(
@@ -1022,6 +1026,8 @@ bool apply_complex_script_features(
         bool applied = false;
         auto apply_options = open_type_gsub_apply_options{
             gdef, options.alternate_value};
+        apply_options.mark_unsafe_to_concat = has_buffer_flag(
+            options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
         apply_options.mark_substituted = true;
         apply_options.track_substitution_provenance = true;
         if (!try_apply_open_type_gsub_lookup(
@@ -2583,6 +2589,8 @@ static bool shape_open_type_run_core(
                 false,
                 nullptr,
                 fallback_mark_positioning};
+            apply_options.mark_unsafe_to_concat = has_buffer_flag(
+                options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
             apply_options.track_substitution_provenance = true;
             for (const auto& [feature, action] : arabic_form_features) {
                 if (!apply_arabic_form_feature(
@@ -2733,6 +2741,8 @@ static bool shape_open_type_run_core(
                 false,
                 nullptr,
                 fallback_mark_positioning};
+            apply_options.mark_unsafe_to_concat = has_buffer_flag(
+                options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
             apply_options.track_substitution_provenance = true;
             constexpr std::array jamo_features{
                 std::pair{open_type_tag::from_chars('l', 'j', 'm', 'o'),
@@ -2863,6 +2873,8 @@ static bool shape_open_type_run_core(
         if (!device->prepare(device->owner, font, options, glyph_storage.first(glyph_count), device_frame, error)) return false;
         auto base = open_type_gpos_apply_options{};
         base.font = &font;
+        base.mark_unsafe_to_concat = has_buffer_flag(
+            options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
         base.normalized_coordinates = options.normalized_coordinates;
         if (!detail::try_validate_device_gpos_frame(base, device_frame.gpos, error)) return false;
         if (device_frame.spaces.owner == nullptr || device_frame.spaces.get_advances == nullptr ||
@@ -3037,12 +3049,14 @@ static bool shape_open_type_run_core(
         }
         const auto glyphs = glyph_storage.first(glyph_count);
         const auto attachments = scratch.attachments.first(glyph_count);
-        const open_type_gpos_apply_options apply_options{
+        open_type_gpos_apply_options apply_options{
             gdef_pointer,
             options.direction,
             attachments,
             &font,
             options.normalized_coordinates};
+        apply_options.mark_unsafe_to_concat = has_buffer_flag(
+            options.buffer_flags, shaping_buffer_flags::produce_unsafe_to_concat);
         const bool has_accelerators = plan != nullptr &&
             plan->gpos_accelerators.size() == selected_lookups.size();
         if (has_accelerators) {

@@ -7,6 +7,7 @@
 #include "PathSignedWindingCoverageWgsl.generated.hpp"
 #include "PathSignedWindingEvaluateWgsl.generated.hpp"
 #include "PathSignedWindingLeafWgsl.generated.hpp"
+#include "NativePathScatterWgsl.generated.hpp"
 #include "TextWgsl.generated.hpp"
 
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
@@ -190,8 +191,11 @@ bool create_path_resources(progpu_native_engine& engine) {
 
     WGPUTextureDescriptor texture_descriptor{};
     texture_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
+    // Copied from when it grows, so that the tiles the cache keeps stay; written
+    // by the scatter pass (ensure_path_scatter_pipeline).
     texture_descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_CopyDst;
+        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
+        WGPUTextureUsage_RenderAttachment;
     texture_descriptor.dimension = WGPUTextureDimension_2D;
     texture_descriptor.size = {
         engine.path_atlas_size,
@@ -309,15 +313,15 @@ bool ensure_path_raster_pipelines(
         (!required.linear_path || ensure(
             engine.path_raster_linear_path_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
-            "cs_main_linear_path", "ProGPU native linear path raster pipeline")) &&
+            "cs_tiled_linear_path", "ProGPU native linear path raster pipeline")) &&
         (!required.cubic_path || ensure(
             engine.path_raster_cubic_path_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
-            "cs_main_cubic_path", "ProGPU native cubic path raster pipeline")) &&
+            "cs_tiled_cubic_path", "ProGPU native cubic path raster pipeline")) &&
         (!required.single_path || ensure(
             engine.path_raster_single_path_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
-            "cs_main_single_path", "ProGPU native single path raster pipeline")) &&
+            "cs_tiled_single_path", "ProGPU native single path raster pipeline")) &&
         (!required.ordinary || ensure(
             engine.path_raster_ordinary_pipeline, engine.path_raster_shader,
             path_rasterizer_wgsl, path_rasterizer_wgsl_size,
@@ -569,14 +573,59 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
     return true;
 }
 
+namespace {
+
+// The text style sentinel and the text uniform bind group of the compiled scene
+// the engine compiles into. Each compiled scene has its own (a retained group's
+// too), while the text pipeline and the atlas belong to the engine.
+bool create_compiled_text_bindings(progpu_native_engine& engine) {
+    if (engine.compiled->text_uniform_bind_group != nullptr) {
+        return true;
+    }
+    if (engine.compiled->text_style_buffer != nullptr) {
+        return false;
+    }
+    WGPUBufferDescriptor style_descriptor{};
+    style_descriptor.label = progpu::native::webgpu::string_view("ProGPU native text style sentinel");
+    style_descriptor.usage = WGPUBufferUsage_Storage |
+        WGPUBufferUsage_CopyDst;
+    style_descriptor.size = 32U;
+    engine.compiled->text_style_buffer = wgpuDeviceCreateBuffer(
+        engine.device,
+        &style_descriptor);
+    if (engine.compiled->text_style_buffer == nullptr) {
+        return false;
+    }
+    engine.compiled->text_style_buffer_size = style_descriptor.size;
+    std::array<std::byte, 32U> style_bytes{};
+    wgpuQueueWriteBuffer(
+        engine.queue,
+        engine.compiled->text_style_buffer,
+        0U,
+        style_bytes.data(),
+        style_bytes.size());
+    engine.compiled->text_uniform_bind_group = create_text_uniform_bind_group(
+        engine,
+        engine.compiled->text_style_buffer,
+        engine.compiled->text_style_buffer_size,
+        "ProGPU native text uniform bind group");
+    if (engine.compiled->text_uniform_bind_group == nullptr) {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster) {
     if (!create_analytic_resources(engine) ||
         (require_vector_raster && !create_vector_glyph_raster_resources(engine))) return false;
-    if (engine.text_pipeline != nullptr && engine.text_uniform_bind_group != nullptr &&
-        engine.text_atlas_bind_group != nullptr) return true;
+    if (engine.text_pipeline != nullptr && engine.text_atlas_bind_group != nullptr) {
+        return create_compiled_text_bindings(engine);
+    }
     if (engine.text_shader != nullptr || engine.text_pipeline != nullptr ||
         engine.text_uniform_layout != nullptr || engine.text_atlas_layout != nullptr ||
-        engine.text_style_buffer != nullptr || engine.text_uniform_bind_group != nullptr ||
+        engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
         engine.glyph_atlas_sampler != nullptr || engine.glyph_atlas_texture != nullptr ||
         engine.glyph_atlas_texture_view != nullptr || engine.text_atlas_bind_group != nullptr) return false;
 
@@ -597,31 +646,7 @@ bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_ra
         return false;
     }
 
-    WGPUBufferDescriptor style_descriptor{};
-    style_descriptor.label = progpu::native::webgpu::string_view("ProGPU native text style sentinel");
-    style_descriptor.usage = WGPUBufferUsage_Storage |
-        WGPUBufferUsage_CopyDst;
-    style_descriptor.size = 32U;
-    engine.text_style_buffer = wgpuDeviceCreateBuffer(
-        engine.device,
-        &style_descriptor);
-    if (engine.text_style_buffer == nullptr) {
-        return false;
-    }
-    engine.text_style_buffer_size = style_descriptor.size;
-    std::array<std::byte, 32U> style_bytes{};
-    wgpuQueueWriteBuffer(
-        engine.queue,
-        engine.text_style_buffer,
-        0U,
-        style_bytes.data(),
-        style_bytes.size());
-    engine.text_uniform_bind_group = create_text_uniform_bind_group(
-        engine,
-        engine.text_style_buffer,
-        engine.text_style_buffer_size,
-        "ProGPU native text uniform bind group");
-    if (engine.text_uniform_bind_group == nullptr) {
+    if (!create_compiled_text_bindings(engine)) {
         return false;
     }
 
@@ -682,13 +707,13 @@ bool ensure_text_style_buffer(
         engine.analytic_uniform_buffer == nullptr) {
         return false;
     }
-    if (engine.text_style_buffer != nullptr &&
-        required_size <= engine.text_style_buffer_size) {
+    if (engine.compiled->text_style_buffer != nullptr &&
+        required_size <= engine.compiled->text_style_buffer_size) {
         return true;
     }
     std::uint64_t capacity = 0U;
     if (!progpu::native::try_calculate_buffer_capacity(
-            engine.text_style_buffer_size,
+            engine.compiled->text_style_buffer_size,
             required_size,
             32U,
             engine.max_buffer_size,
@@ -717,30 +742,103 @@ bool ensure_text_style_buffer(
         return false;
     }
     engine.release_semantic_layer_text_bindings();
-    if (engine.text_uniform_bind_group != nullptr) {
-        wgpuBindGroupRelease(engine.text_uniform_bind_group);
+    if (engine.compiled->text_uniform_bind_group != nullptr) {
+        wgpuBindGroupRelease(engine.compiled->text_uniform_bind_group);
     }
-    if (engine.text_style_buffer != nullptr) {
-        wgpuBufferDestroy(engine.text_style_buffer);
-        wgpuBufferRelease(engine.text_style_buffer);
+    if (engine.compiled->text_style_buffer != nullptr) {
+        wgpuBufferDestroy(engine.compiled->text_style_buffer);
+        wgpuBufferRelease(engine.compiled->text_style_buffer);
     }
-    engine.text_style_buffer = replacement;
-    engine.text_style_buffer_size = capacity;
-    engine.text_uniform_bind_group = replacement_group;
-    engine.text_style_owner_hash = 0U;
+    engine.compiled->text_style_buffer = replacement;
+    engine.compiled->text_style_buffer_size = capacity;
+    engine.compiled->text_uniform_bind_group = replacement_group;
+    engine.compiled->text_style_owner_hash = 0U;
     return true;
+}
+
+bool ensure_path_scatter_pipeline(progpu_native_engine& engine) {
+    if (engine.path_scatter_pipeline != nullptr) {
+        return true;
+    }
+    if (engine.path_scatter_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_path_scatter_wgsl,
+            progpu::native::generated::native_path_scatter_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter");
+        engine.path_scatter_shader = wgpuDeviceCreateShaderModule(engine.device, &shader_descriptor);
+        if (engine.path_scatter_shader == nullptr) {
+            return false;
+        }
+    }
+    if (engine.path_scatter_layout == nullptr) {
+        std::array<WGPUBindGroupLayoutEntry, 2U> entries{};
+        entries[0].binding = 0U;
+        entries[0].visibility = WGPUShaderStage_Fragment;
+        entries[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        entries[0].buffer.minBindingSize = sizeof(std::uint32_t);
+        entries[1].binding = 1U;
+        entries[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        entries[1].buffer.minBindingSize = 8U * sizeof(std::uint32_t);
+        WGPUBindGroupLayoutDescriptor layout_descriptor{};
+        layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter bindings");
+        layout_descriptor.entryCount = entries.size();
+        layout_descriptor.entries = entries.data();
+        engine.path_scatter_layout = wgpuDeviceCreateBindGroupLayout(engine.device, &layout_descriptor);
+        if (engine.path_scatter_layout == nullptr) {
+            return false;
+        }
+    }
+    if (engine.path_scatter_pipeline_layout == nullptr) {
+        WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
+        pipeline_layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter layout");
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
+        pipeline_layout_descriptor.bindGroupLayouts = &engine.path_scatter_layout;
+        engine.path_scatter_pipeline_layout =
+            wgpuDeviceCreatePipelineLayout(engine.device, &pipeline_layout_descriptor);
+        if (engine.path_scatter_pipeline_layout == nullptr) {
+            return false;
+        }
+    }
+    WGPUVertexState vertex{};
+    vertex.module = engine.path_scatter_shader;
+    vertex.entryPoint = progpu::native::webgpu::string_view("vs_scatter");
+    WGPUColorTargetState target{};
+    target.format = WGPUTextureFormat_R8Unorm;
+    target.writeMask = WGPUColorWriteMask_All;
+    WGPUFragmentState fragment{};
+    fragment.module = engine.path_scatter_shader;
+    fragment.entryPoint = progpu::native::webgpu::string_view("fs_scatter");
+    fragment.targetCount = 1U;
+    fragment.targets = &target;
+    WGPURenderPipelineDescriptor descriptor{};
+    descriptor.label = progpu::native::webgpu::string_view("ProGPU native path coverage scatter pipeline");
+    descriptor.layout = engine.path_scatter_pipeline_layout;
+    descriptor.vertex = vertex;
+    descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+    descriptor.primitive.cullMode = WGPUCullMode_None;
+    descriptor.multisample.count = 1U;
+    descriptor.multisample.mask = 0xFFFFFFFFU;
+    descriptor.fragment = &fragment;
+    engine.path_scatter_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    return engine.path_scatter_pipeline != nullptr;
 }
 
 bool resize_path_atlas(
     progpu_native_engine& engine,
-    std::uint32_t requested_size) {
+    std::uint32_t requested_size,
+    bool preserve_content) {
     if (requested_size <= engine.path_atlas_size) {
         return true;
     }
     WGPUTextureDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained path atlas");
     descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_CopyDst;
+        WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
+        WGPUTextureUsage_RenderAttachment;
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {requested_size, requested_size, 1U};
     descriptor.format = WGPUTextureFormat_R8Unorm;
@@ -776,16 +874,63 @@ bool resize_path_atlas(
         return false;
     }
 
+    // The tiles the cache keeps are copied into the larger atlas. An open scene
+    // encoder may hold raster work into the old atlas that is not submitted yet
+    // (the compiles before this one in a frame): the copy then goes into that
+    // encoder, after that work and before the work for the new atlas, and the old
+    // texture lives until the encoder is done.
+    WGPUTexture old_texture = engine.path_atlas_texture;
+    const bool in_scene_encoder = preserve_content && engine.semantic_encoder != nullptr;
+    bool preserved = false;
+    const auto copy_into = [&](WGPUCommandEncoder encoder) noexcept {
+        progpu::native::webgpu::image_copy_texture source{};
+        source.texture = old_texture;
+        source.aspect = WGPUTextureAspect_All;
+        progpu::native::webgpu::image_copy_texture destination{};
+        destination.texture = texture;
+        destination.aspect = WGPUTextureAspect_All;
+        const WGPUExtent3D extent{engine.path_atlas_size, engine.path_atlas_size, 1U};
+        wgpuCommandEncoderCopyTextureToTexture(encoder, &source, &destination, &extent);
+    };
+    if (in_scene_encoder) {
+        copy_into(engine.semantic_encoder);
+        preserved = true;
+    } else if (preserve_content) {
+        // The copy is its own submission, ahead of whatever is encoded for the new
+        // atlas afterwards.
+        WGPUCommandEncoderDescriptor encoder_descriptor{};
+        encoder_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path atlas growth encoder");
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(engine.device, &encoder_descriptor);
+        if (encoder != nullptr) {
+            copy_into(encoder);
+            WGPUCommandBufferDescriptor command_descriptor{};
+            command_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path atlas growth commands");
+            WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, &command_descriptor);
+            wgpuCommandEncoderRelease(encoder);
+            if (command != nullptr) {
+                engine.submit(command);
+                wgpuCommandBufferRelease(command);
+                preserved = true;
+            }
+        }
+    }
+    if (preserve_content && !preserved) {
+        // The larger atlas starts empty: nothing the cache holds is in it.
+        engine.path_atlas_cache.clear();
+    }
     wgpuBindGroupRelease(engine.path_atlas_bind_group);
     wgpuTextureViewRelease(engine.path_atlas_texture_view);
-    wgpuTextureDestroy(engine.path_atlas_texture);
-    wgpuTextureRelease(engine.path_atlas_texture);
+    if (!in_scene_encoder) {
+        wgpuTextureDestroy(old_texture);
+    }
+    wgpuTextureRelease(old_texture);
     engine.path_atlas_bind_group = group;
     engine.path_atlas_texture_view = view;
     engine.path_atlas_texture = texture;
     engine.path_atlas_size = requested_size;
     ++engine.path_atlas_generation;
-    return true;
+    // A caller that placed tiles next to the kept ones cannot go on without them.
+    return preserved || !preserve_content;
 }
 
 bool resize_glyph_atlas(
@@ -833,7 +978,25 @@ bool resize_glyph_atlas(
     wgpuBindGroupRelease(engine.text_atlas_bind_group);
     engine.text_atlas_bind_group = group;
     bool preserved = false;
-    if (preserve_content && old_texture != nullptr) {
+    // An open scene encoder may hold raster work into the old atlas that is not
+    // submitted yet (the retained groups compiled before this one in a frame):
+    // the copy then goes into that encoder, after that work and before the work
+    // for the new atlas, and the old texture lives until the encoder is done.
+    const bool in_scene_encoder = preserve_content && old_texture != nullptr &&
+        engine.semantic_encoder != nullptr;
+    if (in_scene_encoder) {
+        progpu::native::webgpu::image_copy_texture source{};
+        source.texture = old_texture;
+        source.aspect = WGPUTextureAspect_All;
+        progpu::native::webgpu::image_copy_texture destination{};
+        destination.texture = texture;
+        destination.aspect = WGPUTextureAspect_All;
+        const WGPUExtent3D extent{
+            engine.glyph_atlas_size, engine.glyph_atlas_size, 1U};
+        wgpuCommandEncoderCopyTextureToTexture(
+            engine.semantic_encoder, &source, &destination, &extent);
+        preserved = true;
+    } else if (preserve_content && old_texture != nullptr) {
         // The copy is its own submission, ahead of whatever is encoded for the
         // new atlas afterwards.
         WGPUCommandEncoderDescriptor encoder_descriptor{};
@@ -870,7 +1033,9 @@ bool resize_glyph_atlas(
         engine.glyph_atlas_cache.clear();
     }
     wgpuTextureViewRelease(old_view);
-    wgpuTextureDestroy(old_texture);
+    if (!in_scene_encoder) {
+        wgpuTextureDestroy(old_texture);
+    }
     wgpuTextureRelease(old_texture);
     engine.glyph_atlas_size = requested_size;
     ++engine.glyph_atlas_generation;
@@ -878,6 +1043,66 @@ bool resize_glyph_atlas(
     // A caller that placed tiles next to the kept ones cannot go on without
     // them.
     return preserved || !preserve_content;
+}
+
+bool recreate_glyph_atlas(progpu_native_engine& engine) {
+    if (engine.glyph_atlas_texture == nullptr ||
+        engine.glyph_atlas_sampler == nullptr ||
+        engine.glyph_atlas_size == 0U) {
+        return false;
+    }
+    WGPUTextureDescriptor descriptor{};
+    descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained glyph atlas");
+    descriptor.usage = glyph_atlas_usage(
+        (engine.engine_flags &
+            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U);
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {engine.glyph_atlas_size, engine.glyph_atlas_size, 1U};
+    descriptor.format = WGPUTextureFormat_R8Unorm;
+    descriptor.mipLevelCount = 1U;
+    descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(engine.device, &descriptor);
+    if (texture == nullptr) {
+        return false;
+    }
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    if (view == nullptr) {
+        wgpuTextureDestroy(texture);
+        wgpuTextureRelease(texture);
+        return false;
+    }
+    WGPUTexture old_texture = engine.glyph_atlas_texture;
+    WGPUTextureView old_view = engine.glyph_atlas_texture_view;
+    engine.glyph_atlas_texture = texture;
+    engine.glyph_atlas_texture_view = view;
+    WGPUBindGroup group = create_text_atlas_bind_group(
+        engine,
+        "ProGPU native text atlas bind group");
+    if (group == nullptr) {
+        engine.glyph_atlas_texture = old_texture;
+        engine.glyph_atlas_texture_view = old_view;
+        wgpuTextureViewRelease(view);
+        wgpuTextureDestroy(texture);
+        wgpuTextureRelease(texture);
+        return false;
+    }
+    if (engine.text_atlas_bind_group != nullptr) {
+        wgpuBindGroupRelease(engine.text_atlas_bind_group);
+    }
+    engine.text_atlas_bind_group = group;
+    if (old_view != nullptr) {
+        wgpuTextureViewRelease(old_view);
+    }
+    wgpuTextureRelease(old_texture);
+    return true;
+}
+
+WGPUBindGroup create_text_uniform_bind_group_for_buffer(
+    progpu_native_engine& engine,
+    WGPUBuffer style_buffer,
+    std::uint64_t style_buffer_size,
+    const char* label) {
+    return create_text_uniform_bind_group(engine, style_buffer, style_buffer_size, label);
 }
 
 bool refresh_text_atlas_bind_group(progpu_native_engine& engine) {

@@ -2,6 +2,9 @@
 #include "progpu_native_target_clear.hpp"
 #include "TargetClearWgsl.generated.hpp"
 
+#include <cmath>
+#include <cstring>
+
 namespace progpu::native::execution {
 namespace {
 
@@ -115,10 +118,69 @@ progpu_native_status encode_target_clear(progpu_native_engine& engine,
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
-
 // The prewarm of #466 makes this family before its first draw.
 bool prewarm_target_clear(progpu_native_engine& engine) {
     return ensure_target_clear_pipeline(engine);
+}
+
+progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,
+    WGPURenderPassEncoder pass, std::uint32_t width, std::uint32_t height,
+    const semantic::scissor& scissor, const progpu_native_color& straight_color,
+    bool ignores_alpha, std::uint64_t& uniform_upload_bytes) {
+    if (pass == nullptr || width == 0U || height == 0U ||
+        !scissor.drawable || scissor.width == 0U || scissor.height == 0U ||
+        scissor.x >= width || scissor.y >= height || scissor.width > width - scissor.x ||
+        scissor.height > height - scissor.y || !std::isfinite(straight_color.r) ||
+        !std::isfinite(straight_color.g) || !std::isfinite(straight_color.b) ||
+        !std::isfinite(straight_color.a) || straight_color.a < 0.0F || straight_color.a > 1.0F)
+        return engine.fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT, "The actual target Clear frame is invalid.");
+    if (!ensure_target_clear_pipeline(engine))
+        return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "The source target Clear pipeline could not be created.");
+    const float alpha = ignores_alpha ? 1.0F : straight_color.a;
+    const float color[4] = {straight_color.r * alpha, straight_color.g * alpha,
+        straight_color.b * alpha, alpha};
+    auto& owned = engine.target_clear_pipelines;
+    WGPUBindGroup bind_group = nullptr;
+    for (const auto& binding : owned.colors) {
+        if (binding.bind_group != nullptr && std::memcmp(binding.color, color, sizeof(color)) == 0) {
+            // The retained buffer already holds this exact color and is never overwritten in place.
+            bind_group = binding.bind_group;
+            break;
+        }
+    }
+    if (bind_group == nullptr) {
+        auto& binding = owned.colors[owned.next_color];
+        owned.next_color = (owned.next_color + 1U) % owned.color_binding_count;
+        owned.release_color(binding);
+        WGPUBufferDescriptor storage{};
+        storage.label = webgpu::string_view("ProGPU in-pass target Clear color");
+        storage.size = sizeof(color);
+        storage.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        binding.buffer = wgpuDeviceCreateBuffer(engine.device, &storage);
+        if (binding.buffer == nullptr)
+            return engine.fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "Source target Clear storage could not be retained.");
+        wgpuQueueWriteBuffer(engine.queue, binding.buffer, 0U, color, sizeof(color));
+        const WGPUBindGroupEntry entry{nullptr, 0U, binding.buffer, 0U, sizeof(color), nullptr, nullptr};
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.layout = owned.binding_layout;
+        descriptor.entryCount = 1U;
+        descriptor.entries = &entry;
+        binding.bind_group = wgpuDeviceCreateBindGroup(engine.device, &descriptor);
+        if (binding.bind_group == nullptr) {
+            owned.release_color(binding);
+            return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "Source target Clear binding could not be created.");
+        }
+        std::memcpy(binding.color, color, sizeof(color));
+        bind_group = binding.bind_group;
+    }
+    // The full-viewport triangle covers every viewport of the pass; the
+    // scissor alone selects the replaced pixels.
+    wgpuRenderPassEncoderSetPipeline(pass, owned.pipeline);
+    wgpuRenderPassEncoderSetBindGroup(pass, 0U, bind_group, 0U, nullptr);
+    wgpuRenderPassEncoderSetScissorRect(pass, scissor.x, scissor.y, scissor.width, scissor.height);
+    wgpuRenderPassEncoderDraw(pass, 3U, 1U, 0U, 0U);
+    uniform_upload_bytes += sizeof(color);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 } // namespace progpu::native::execution

@@ -17,6 +17,8 @@ progpu::native::gpu_uniforms create_uniforms(
     std::uint32_t height,
     float dpi_scale) noexcept;
 
+bool ensure_vector_shader(progpu_native_engine& engine);
+bool ensure_image_shader(progpu_native_engine& engine);
 bool create_pipeline(progpu_native_engine& engine);
 bool ensure_solid_pipeline(progpu_native_engine& engine);
 bool create_frame_uniform_binding(progpu_native_engine& engine);
@@ -43,6 +45,7 @@ bool create_analytic_pipeline(progpu_native_engine& engine);
 bool create_analytic_resources(progpu_native_engine& engine);
 bool create_analytic_bind_group_layouts(progpu_native_engine& engine);
 bool create_analytic_masked_pipeline(progpu_native_engine& engine);
+bool create_analytic_family_pipelines(progpu_native_engine& engine);
 bool create_analytic_brush_mask_pipeline(progpu_native_engine& engine);
 bool create_text_pipeline(progpu_native_engine& engine);
 bool create_text_masked_pipeline(progpu_native_engine& engine);
@@ -74,15 +77,21 @@ struct path_raster_pipeline_requirements {
 bool ensure_path_raster_pipelines(
     progpu_native_engine& engine,
     const path_raster_pipeline_requirements& required);
+// The render pipeline that writes rasters of a coverage staging buffer into the
+// path atlas with one draw, as their copies would.
+bool ensure_path_scatter_pipeline(progpu_native_engine& engine);
 bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster = true);
 bool create_binary_glyph_resources(progpu_native_engine& engine);
 bool ensure_text_style_buffer(
     progpu_native_engine& engine,
     std::uint64_t required_size);
 
+// `preserve_content` copies the tiles of the atlas into the larger one: in the
+// open scene encoder when there is one, after the raster work it holds.
 bool resize_path_atlas(
     progpu_native_engine& engine,
-    std::uint32_t requested_size);
+    std::uint32_t requested_size,
+    bool preserve_content);
 
 // `preserve_content` copies the coverage of the atlas into the larger one.
 bool resize_glyph_atlas(
@@ -90,7 +99,16 @@ bool resize_glyph_atlas(
     std::uint32_t requested_size,
     bool preserve_content);
 
+bool recreate_glyph_atlas(progpu_native_engine& engine);
+
 bool refresh_text_atlas_bind_group(progpu_native_engine& engine);
+// The text uniform bind group of the frame uniforms with a style buffer of the
+// caller's (the shared page of a tree of retained groups).
+WGPUBindGroup create_text_uniform_bind_group_for_buffer(
+    progpu_native_engine& engine,
+    WGPUBuffer style_buffer,
+    std::uint64_t style_buffer_size,
+    const char* label);
 
 WGPUBindGroup create_image_texture_bind_group(
     progpu_native_engine& engine,
