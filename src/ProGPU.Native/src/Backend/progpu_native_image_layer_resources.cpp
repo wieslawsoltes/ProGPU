@@ -2,6 +2,7 @@
 #include "progpu_native_geometry_spline.hpp"
 #include "progpu_native_gpu_records.hpp"
 #include "GroupBlendWgsl.generated.hpp"
+#include "NativeTextureRetainedUnmaskedWgsl.generated.hpp"
 #include "TextureWgsl.generated.hpp"
 
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
@@ -42,22 +43,10 @@ WGPUBindGroup create_image_texture_bind_group(
     return wgpuDeviceCreateBindGroup(engine.device, &descriptor);
 }
 
-bool create_image_binding_resources(progpu_native_engine& engine) {
-    if (engine.image_bindings_ready) {
+bool ensure_image_shader(progpu_native_engine& engine) {
+    if (engine.image_shader != nullptr) {
         return true;
     }
-    if (engine.image_shader != nullptr ||
-        engine.image_uniform_layout != nullptr ||
-        engine.image_texture_layout != nullptr ||
-        engine.image_uniform_buffer != nullptr ||
-        engine.image_uniform_bind_group != nullptr ||
-        engine.image_nearest_sampler != nullptr ||
-        engine.image_linear_sampler != nullptr ||
-        engine.image_vertex_buffer != nullptr ||
-        engine.image_index_buffer != nullptr) {
-        return false;
-    }
-
     progpu::native::webgpu::wgsl_source wgsl(
         progpu::native::generated::texture_wgsl,
         progpu::native::generated::texture_wgsl_size);
@@ -67,7 +56,21 @@ bool create_image_binding_resources(progpu_native_engine& engine) {
     engine.image_shader = wgpuDeviceCreateShaderModule(
         engine.device,
         &shader_descriptor);
-    if (engine.image_shader == nullptr) {
+    return engine.image_shader != nullptr;
+}
+
+bool create_image_binding_resources(progpu_native_engine& engine) {
+    if (engine.image_bindings_ready) {
+        return true;
+    }
+    if (engine.image_uniform_layout != nullptr ||
+        engine.image_texture_layout != nullptr ||
+        engine.image_uniform_buffer != nullptr ||
+        engine.image_uniform_bind_group != nullptr ||
+        engine.image_nearest_sampler != nullptr ||
+        engine.image_linear_sampler != nullptr ||
+        engine.image_vertex_buffer != nullptr ||
+        engine.image_index_buffer != nullptr) {
         return false;
     }
 
@@ -190,6 +193,29 @@ bool create_image_resources(progpu_native_engine& engine) {
     if (engine.image_pipeline != nullptr) return true;
     if (!create_image_binding_resources(engine)) return false;
 
+    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
+    if (WGPURenderPipeline cached = cache.get(
+            engine.device, engine.target_format,
+            progpu::native::shared_pipeline_kind::image_retained_unmasked)) {
+        engine.image_pipeline = cached;
+        return true;
+    }
+    if (engine.image_unmasked_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_texture_retained_unmasked_wgsl,
+            progpu::native::generated::native_texture_retained_unmasked_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view(
+            "ProGPU NativeTextureRetainedUnmasked.wgsl");
+        engine.image_unmasked_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.image_unmasked_shader == nullptr) {
+            return false;
+        }
+    }
+
     const std::array<WGPUBindGroupLayout, 2U> pipeline_layouts{{
         engine.image_uniform_layout,
         engine.image_texture_layout
@@ -229,7 +255,7 @@ bool create_image_resources(progpu_native_engine& engine) {
     vertex_layout.attributeCount = attributes.size();
     vertex_layout.attributes = attributes.data();
     WGPUVertexState vertex_state{};
-    vertex_state.module = engine.image_shader;
+    vertex_state.module = engine.image_unmasked_shader;
     vertex_state.entryPoint = progpu::native::webgpu::string_view("vs_main");
     vertex_state.bufferCount = 1U;
     vertex_state.buffers = &vertex_layout;
@@ -245,7 +271,7 @@ bool create_image_resources(progpu_native_engine& engine) {
     target.blend = &blend;
     target.writeMask = WGPUColorWriteMask_All;
     WGPUFragmentState fragment{};
-    fragment.module = engine.image_shader;
+    fragment.module = engine.image_unmasked_shader;
     fragment.entryPoint = progpu::native::webgpu::string_view("fs_retained_image_unmasked");
     fragment.targetCount = 1U;
     fragment.targets = &target;
@@ -264,6 +290,10 @@ bool create_image_resources(progpu_native_engine& engine) {
     if (engine.image_pipeline == nullptr) {
         return false;
     }
+    cache.put(
+        engine.device, engine.target_format,
+        progpu::native::shared_pipeline_kind::image_retained_unmasked,
+        engine.image_pipeline);
 
     return true;
 }
@@ -383,6 +413,10 @@ bool create_layer_resources(progpu_native_engine& engine) {
     vertex_layout.stepMode = WGPUVertexStepMode_Vertex;
     vertex_layout.attributeCount = attributes.size();
     vertex_layout.attributes = attributes.data();
+    if (!ensure_image_shader(engine)) {
+        wgpuPipelineLayoutRelease(pipeline_layout);
+        return false;
+    }
     WGPUVertexState vertex_state{};
     vertex_state.module = engine.image_shader;
     vertex_state.entryPoint =
@@ -612,7 +646,10 @@ bool create_layer_mask_resources(progpu_native_engine& engine) {
     WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(
         engine.device,
         &pipeline_layout_descriptor);
-    if (pipeline_layout == nullptr) {
+    if (pipeline_layout == nullptr || !ensure_image_shader(engine)) {
+        if (pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(pipeline_layout);
+        }
         return false;
     }
 
@@ -852,7 +889,10 @@ WGPURenderPipeline get_or_create_fixed_group_blend_pipeline(
     WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(
         engine.device,
         &layout_descriptor);
-    if (pipeline_layout == nullptr) {
+    if (pipeline_layout == nullptr || !ensure_image_shader(engine)) {
+        if (pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(pipeline_layout);
+        }
         return nullptr;
     }
 

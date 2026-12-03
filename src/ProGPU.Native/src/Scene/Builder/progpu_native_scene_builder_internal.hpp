@@ -3,14 +3,106 @@
 #include "progpu_native_scene_builder.hpp"
 #include "progpu_native_scene_builder_capacity.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <span>
 #include <vector>
 
 namespace progpu::native {
+
+namespace scene_builder_detail {
+
+// Finds the first of a list of records with the content of a new one, without
+// visiting the list: an open-addressed table of positions, keyed by a hash of
+// the content and checked against the record itself. A frame with thousands of
+// distinct brushes would otherwise compare every new brush with every earlier
+// one. The table holds positions only (the list holds the content), and it
+// keeps its capacity across scenes.
+class first_record_index final {
+public:
+    void clear() noexcept {
+        std::fill(slots_.begin(), slots_.end(), slot{});
+        count_ = 0U;
+    }
+
+    // The position of the first record equal to the one hashed, or none.
+    template<typename Same>
+    std::uint32_t find(std::uint64_t hash, Same&& same) const noexcept {
+        if (slots_.empty()) {
+            return none;
+        }
+        const std::size_t mask = slots_.size() - 1U;
+        for (std::size_t at = static_cast<std::size_t>(hash) & mask;; at = (at + 1U) & mask) {
+            const slot& value = slots_[at];
+            if (value.position_plus_one == 0U) {
+                return none;
+            }
+            if (value.hash == static_cast<std::uint32_t>(hash) && same(value.position_plus_one - 1U)) {
+                return value.position_plus_one - 1U;
+            }
+        }
+    }
+
+    // Room for one more position, allocated before the record is appended, so
+    // that the insertion that follows cannot fail.
+    void reserve_one() {
+        if ((count_ + 1U) * 2U <= slots_.size()) {
+            return;
+        }
+        std::vector<slot> grown(std::max<std::size_t>(64U, slots_.size() * 2U));
+        const std::size_t mask = grown.size() - 1U;
+        for (const slot& value : slots_) {
+            if (value.position_plus_one != 0U) {
+                std::size_t at = static_cast<std::size_t>(value.hash) & mask;
+                while (grown[at].position_plus_one != 0U) {
+                    at = (at + 1U) & mask;
+                }
+                grown[at] = value;
+            }
+        }
+        slots_.swap(grown);
+    }
+
+    // Adds a position; the caller found no equal record before it.
+    void insert(std::uint64_t hash, std::uint32_t position) noexcept {
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t at = static_cast<std::size_t>(hash) & mask;
+        while (slots_[at].position_plus_one != 0U) {
+            at = (at + 1U) & mask;
+        }
+        slots_[at] = {static_cast<std::uint32_t>(hash), position + 1U};
+        ++count_;
+    }
+
+    static constexpr std::uint32_t none = 0xFFFFFFFFU;
+
+private:
+    struct slot {
+        std::uint32_t hash = 0U;
+        std::uint32_t position_plus_one = 0U;
+    };
+    std::vector<slot> slots_{};
+    std::size_t count_ = 0U;
+};
+
+// A hash of the words of a record, for first_record_index.
+inline std::uint64_t record_words_hash(const void* data, std::size_t size) noexcept {
+    std::uint64_t hash = 0x9E3779B97F4A7C15ULL ^ size;
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    for (std::size_t at = 0U; at + 4U <= size; at += 4U) {
+        std::uint32_t word = 0U;
+        std::memcpy(&word, bytes + at, sizeof(word));
+        hash = (hash ^ word) * 0x100000001B3ULL;
+        hash ^= hash >> 29U;
+    }
+    return hash ^ (hash >> 32U);
+}
+
+} // namespace scene_builder_detail
 
 struct semantic_scene_builder::implementation final {
     struct resource_entry final {
@@ -108,6 +200,10 @@ struct semantic_scene_builder::implementation final {
     std::vector<progpu_native_scene_brush> brushes{};
     std::vector<progpu_native_scene_gradient_stop> gradient_stops{};
     std::vector<progpu_native_scene_text_style> text_styles{};
+    // The first solid brush of each color and opacity, and the first text style
+    // of each content: what add_solid_brush and add_text_style return again.
+    scene_builder_detail::first_record_index solid_brush_index{};
+    scene_builder_detail::first_record_index text_style_index{};
     std::uint32_t brush_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::uint32_t text_style_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::uint32_t stack_depth = 0U;

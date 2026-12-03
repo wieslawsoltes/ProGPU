@@ -449,12 +449,12 @@ progpu_native_status compile_semantic_3d_page(
     const progpu_native_scene_frame& frame,
     std::uint32_t expected_draw_count,
     std::uint64_t& upload_bytes) {
-    auto& page = engine.semantic_3d_cache;
+    auto& page = engine.compiled->scene_3d_cache;
     if (expected_draw_count == 0U) {
         upload_bytes = 0U;
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-    if (page.cache_valid && page.scene_hash == engine.semantic_hashes.three_d &&
+    if (page.cache_valid && page.scene_hash == engine.compiled->hashes.three_d &&
         page.dpi_scale == frame.dpi_scale &&
         page.target_width == frame.width && page.target_height == frame.height &&
         page.draws.size() == expected_draw_count) {
@@ -898,7 +898,7 @@ progpu_native_status compile_semantic_3d_page(
     page.mesh_edge_offsets = std::move(mesh_edge_offsets);
     page.mesh_edge_counts = std::move(mesh_edge_counts);
     page.mesh_edge_vertex_counts = std::move(mesh_edge_vertex_counts);
-    page.scene_hash = engine.semantic_hashes.three_d;
+    page.scene_hash = engine.compiled->hashes.three_d;
     page.dpi_scale = frame.dpi_scale;
     page.target_width = frame.width;
     page.target_height = frame.height;
@@ -917,12 +917,12 @@ progpu_native_status encode_semantic_3d_bundle_draw(
     progpu_native_engine& engine,
     WGPURenderBundleEncoder encoder,
     const semantic_3d_draw& draw) {
-    if (encoder == nullptr || engine.semantic_3d_cache.bind_group == nullptr) {
+    if (encoder == nullptr || engine.compiled->scene_3d_cache.bind_group == nullptr) {
         return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native retained 3D replay binding is unavailable.");
     }
     wgpuRenderBundleEncoderSetBindGroup(
-        encoder, 0U, engine.semantic_3d_cache.bind_group, 0U, nullptr);
+        encoder, 0U, engine.compiled->scene_3d_cache.bind_group, 0U, nullptr);
     if (draw.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH) {
         wgpuRenderBundleEncoderSetPipeline(
             encoder, engine.semantic_line_3d_pipeline);
@@ -932,29 +932,29 @@ progpu_native_status encode_semantic_3d_bundle_draw(
     }
     for (std::uint32_t index = 0U; index < draw.record_count; ++index) {
         const std::uint32_t record = draw.first_record + index;
-        if (record >= engine.semantic_3d_cache.mesh_face_flags.size() ||
-            record >= engine.semantic_3d_cache.mesh_topologies.size() ||
-            record >= engine.semantic_3d_cache.mesh_flags.size() ||
-            record >= engine.semantic_3d_cache.mesh_index_counts.size() ||
-            record >= engine.semantic_3d_cache.mesh_edge_offsets.size() ||
-            record >= engine.semantic_3d_cache.mesh_edge_counts.size() ||
-            record >= engine.semantic_3d_cache.mesh_edge_vertex_counts.size() ||
-            record >= engine.semantic_3d_cache.material_bind_groups.size()) {
+        if (record >= engine.compiled->scene_3d_cache.mesh_face_flags.size() ||
+            record >= engine.compiled->scene_3d_cache.mesh_topologies.size() ||
+            record >= engine.compiled->scene_3d_cache.mesh_flags.size() ||
+            record >= engine.compiled->scene_3d_cache.mesh_index_counts.size() ||
+            record >= engine.compiled->scene_3d_cache.mesh_edge_offsets.size() ||
+            record >= engine.compiled->scene_3d_cache.mesh_edge_counts.size() ||
+            record >= engine.compiled->scene_3d_cache.mesh_edge_vertex_counts.size() ||
+            record >= engine.compiled->scene_3d_cache.material_bind_groups.size()) {
             return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The native retained 3D mesh face-mode index is invalid.");
         }
-        const auto topology = engine.semantic_3d_cache.mesh_topologies[record];
+        const auto topology = engine.compiled->scene_3d_cache.mesh_topologies[record];
         wgpuRenderBundleEncoderSetBindGroup(
             encoder, 1U,
-            engine.semantic_3d_cache.material_bind_groups[record],
+            engine.compiled->scene_3d_cache.material_bind_groups[record],
             0U, nullptr);
         if (topology == PROGPU_NATIVE_MESH_3D_EDGE_LIST) {
             const auto edge_count =
-                engine.semantic_3d_cache.mesh_edge_counts[record];
+                engine.compiled->scene_3d_cache.mesh_edge_counts[record];
             const auto edge_offset =
-                engine.semantic_3d_cache.mesh_edge_offsets[record];
+                engine.compiled->scene_3d_cache.mesh_edge_offsets[record];
             const auto edge_vertex_count =
-                engine.semantic_3d_cache.mesh_edge_vertex_counts[record];
+                engine.compiled->scene_3d_cache.mesh_edge_vertex_counts[record];
             wgpuRenderBundleEncoderSetPipeline(
                 encoder,
                 engine.semantic_mesh_edge_3d_pipeline);
@@ -964,7 +964,7 @@ progpu_native_status encode_semantic_3d_bundle_draw(
                 edge_count,
                 0U,
                 edge_offset);
-            if ((engine.semantic_3d_cache.mesh_flags[record] &
+            if ((engine.compiled->scene_3d_cache.mesh_flags[record] &
                     PROGPU_NATIVE_MESH_3D_EDGE_DISPLAY_OCCLUDED) != 0U) {
                 wgpuRenderBundleEncoderSetPipeline(
                     encoder,
@@ -978,7 +978,7 @@ progpu_native_status encode_semantic_3d_bundle_draw(
             }
             continue;
         }
-        const auto face_flags = engine.semantic_3d_cache.mesh_face_flags[record];
+        const auto face_flags = engine.compiled->scene_3d_cache.mesh_face_flags[record];
         const bool strip = topology == PROGPU_NATIVE_MESH_3D_TRIANGLE_STRIP;
         const auto pipeline =
             (face_flags & PROGPU_NATIVE_MESH_3D_FRONT_FACE) != 0U
@@ -992,7 +992,7 @@ progpu_native_status encode_semantic_3d_bundle_draw(
         wgpuRenderBundleEncoderSetPipeline(encoder, pipeline);
         wgpuRenderBundleEncoderDraw(
             encoder,
-            engine.semantic_3d_cache.mesh_index_counts[record],
+            engine.compiled->scene_3d_cache.mesh_index_counts[record],
             1U,
             0U,
             record);

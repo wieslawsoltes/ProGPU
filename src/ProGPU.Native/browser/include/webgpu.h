@@ -1,9 +1,16 @@
 #pragma once
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC system_header
+#endif
 
-// Emdawnwebgpu exposes the modern WebGPU C API under this include path. The
-// browser adapter also needs the global proc resolver declared even though the
-// shared Dawn adapter normally asks a native host to provide that declaration.
+// The browser adapter calls the WebGPU C ABI directly (either emdawnwebgpu or
+// the JS-WebGPU binary bridge), so declarations must remain visible even when
+// files define WGPU_SKIP_DECLARATIONS for the shared Dawn adapter path.
 #if defined(PROGPU_NATIVE_BROWSER)
 #undef WGPU_SKIP_DECLARATIONS
 #endif
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+#include_next <webgpu.h>
+#else
 #include <webgpu/webgpu.h>
+#endif

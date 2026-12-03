@@ -95,12 +95,28 @@ int progpu_native_scene_builder_draw_paths(progpu_native_scene_builder* builder,
     const progpu_native_scene_path_fill* paths, size_t path_count, const progpu_native_path_segment* segments,
     size_t segment_count, const uint32_t* brush_indices, size_t brush_index_count, progpu_native_image_rect bounds,
     uint32_t state_resource_index);
+/* The index of the resource the last successful draw_paths added. */
+int progpu_native_scene_builder_last_path_resource(const progpu_native_scene_builder* builder,
+    uint32_t* resource_index);
+/* Draws the paths of a resource of this generation again, under another state and other brushes,
+   without copying its segments into the stream. */
+int progpu_native_scene_builder_draw_path_resource(progpu_native_scene_builder* builder, uint32_t resource_index,
+    const uint32_t* brush_indices, size_t brush_index_count, progpu_native_image_rect bounds,
+    uint32_t state_resource_index);
 int progpu_native_scene_builder_draw_image(progpu_native_scene_builder* builder, uint32_t image_resource_index,
     const progpu_native_scene_image_draw* image, progpu_native_image_rect bounds, uint32_t state_resource_index,
     const progpu_native_scene_image_sampling_options* sampling_options);
 int progpu_native_scene_builder_draw_glyph_run(progpu_native_scene_builder* builder,
     uint32_t glyph_resource_index, const progpu_native_positioned_glyph* glyphs, size_t glyph_count,
     progpu_native_image_rect bounds, uint32_t state_resource_index, uint32_t text_style_index);
+
+/* Glyphs with per-channel coverage, from a resource of whole outlines
+   (progpu_native_scene_builder_add_glyph_outlines), inside a layer with
+   PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA whose content is opaque. */
+int progpu_native_scene_builder_draw_rgb_glyph_run(progpu_native_scene_builder* builder,
+    uint32_t glyph_resource_index, const progpu_native_scene_rgb_glyph_draw* draw,
+    const progpu_native_scene_rgb_glyph_tile* glyphs, size_t glyph_count, progpu_native_image_rect bounds,
+    uint32_t state_resource_index);
 
 size_t progpu_native_scene_builder_required_stream_size(const progpu_native_scene_builder* builder);
 int progpu_native_scene_builder_build_into(const progpu_native_scene_builder* builder, void* destination,

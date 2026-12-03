@@ -10,33 +10,33 @@
       "mesaPackages": [
         {
           "Package": "libegl-mesa0",
-          "Version": "26.0.8-1ubuntu0.3",
-          "Filename": "pool/main/m/mesa/libegl-mesa0_26.0.8-1ubuntu0.3_amd64.deb",
-          "SHA256": "938813d9d6bb7ccf8315af1f8bb2770ad4b9d240ad177f0da420db3e94600d6b"
+          "Version": "26.2.4-1ubuntu1~26.04.1",
+          "Filename": "pool/main/m/mesa/libegl-mesa0_26.2.4-1ubuntu1~26.04.1_amd64.deb",
+          "SHA256": "27b9681671621096e8f39f0a7ae2b1608e3e359ed0b47d6dfa62fe3174fdea21"
         },
         {
           "Package": "libgbm1",
-          "Version": "26.0.8-1ubuntu0.3",
-          "Filename": "pool/main/m/mesa/libgbm1_26.0.8-1ubuntu0.3_amd64.deb",
-          "SHA256": "5d2d1eaf0f72c5a2c4aef692e5660c6fa61e46542c4d9cb5593ba8bd020b2eea"
+          "Version": "26.2.4-1ubuntu1~26.04.1",
+          "Filename": "pool/main/m/mesa/libgbm1_26.2.4-1ubuntu1~26.04.1_amd64.deb",
+          "SHA256": "9463c8f952271f212b1b735bdff4071073e4d4bf3082417462a00a33215e7148"
         },
         {
           "Package": "libgl1-mesa-dri",
-          "Version": "26.0.8-1ubuntu0.3",
-          "Filename": "pool/main/m/mesa/libgl1-mesa-dri_26.0.8-1ubuntu0.3_amd64.deb",
-          "SHA256": "585dfac64d7ca95a9813faad9f14c361d788069b7578859fb426c657dd528f08"
+          "Version": "26.2.4-1ubuntu1~26.04.1",
+          "Filename": "pool/main/m/mesa/libgl1-mesa-dri_26.2.4-1ubuntu1~26.04.1_amd64.deb",
+          "SHA256": "842e0e0329dbf48e3a81c87c054828f8667ebac130f650f8154699c7827d7548"
         },
         {
           "Package": "libglx-mesa0",
-          "Version": "26.0.8-1ubuntu0.3",
-          "Filename": "pool/main/m/mesa/libglx-mesa0_26.0.8-1ubuntu0.3_amd64.deb",
-          "SHA256": "17ff6239daaf75337d3697c1e5f1ef3e190c4c2dd73a9f0edfc36868ef41905c"
+          "Version": "26.2.4-1ubuntu1~26.04.1",
+          "Filename": "pool/main/m/mesa/libglx-mesa0_26.2.4-1ubuntu1~26.04.1_amd64.deb",
+          "SHA256": "a45ed187c5d67b840b81f9511603fb0eae341efdae4f70c600b19a1a6f48b3d6"
         },
         {
           "Package": "mesa-libgallium",
-          "Version": "26.0.8-1ubuntu0.3",
-          "Filename": "pool/main/m/mesa/mesa-libgallium_26.0.8-1ubuntu0.3_amd64.deb",
-          "SHA256": "7f123a545774034793ba3516c5fad0be88de68ad91319a4b220d98b32a289451"
+          "Version": "26.2.4-1ubuntu1~26.04.1",
+          "Filename": "pool/main/m/mesa/mesa-libgallium_26.2.4-1ubuntu1~26.04.1_amd64.deb",
+          "SHA256": "1fbcda09c805ddab93cb727d635ef9d7ee6baa5b0e0e6e942819de9905b9ddf9"
         }
       ]
     },
@@ -49,43 +49,43 @@
       "mesaPackages": [
         {
           "Package": "libegl-mesa0",
-          "Version": "26.0.8-1ubuntu0.3",
+          "Version": "26.2.4-1ubuntu1~26.04.1",
           "Architecture": "arm64",
-          "Filename": "pool/main/m/mesa/libegl-mesa0_26.0.8-1ubuntu0.3_arm64.deb",
-          "Size": "122936",
-          "SHA256": "97e44f9b28abbc58afd7c9a5bae99cdd62bed68a0338a701ec08fabd92936c6b"
+          "Filename": "pool/main/m/mesa/libegl-mesa0_26.2.4-1ubuntu1~26.04.1_arm64.deb",
+          "Size": "124134",
+          "SHA256": "1fb26d33eeff3675c60e7d803cfda1d831a8e73ff8021658ce641d022ebcdb2a"
         },
         {
           "Package": "libgbm1",
-          "Version": "26.0.8-1ubuntu0.3",
+          "Version": "26.2.4-1ubuntu1~26.04.1",
           "Architecture": "arm64",
-          "Filename": "pool/main/m/mesa/libgbm1_26.0.8-1ubuntu0.3_arm64.deb",
-          "Size": "41802",
-          "SHA256": "6455ee2c28ca4a5d33469d824818cd37b0dd564a82838a9025ed642d4befbadc"
+          "Filename": "pool/main/m/mesa/libgbm1_26.2.4-1ubuntu1~26.04.1_arm64.deb",
+          "Size": "42998",
+          "SHA256": "420989c823c229e127addd7fe0ade5cd64680684aaedd27b833102edd3ce1824"
         },
         {
           "Package": "libgl1-mesa-dri",
-          "Version": "26.0.8-1ubuntu0.3",
+          "Version": "26.2.4-1ubuntu1~26.04.1",
           "Architecture": "arm64",
-          "Filename": "pool/main/m/mesa/libgl1-mesa-dri_26.0.8-1ubuntu0.3_arm64.deb",
-          "Size": "37084",
-          "SHA256": "f279a6cdc08dd441baa27a05cd5eceaba65b6a08160f0f933295d0a941c467b6"
+          "Filename": "pool/main/m/mesa/libgl1-mesa-dri_26.2.4-1ubuntu1~26.04.1_arm64.deb",
+          "Size": "29924",
+          "SHA256": "f0571ed50b2df358d4cd1532967083c932be52ce162a3d81bd5c668118f3aecb"
         },
         {
           "Package": "libglx-mesa0",
-          "Version": "26.0.8-1ubuntu0.3",
+          "Version": "26.2.4-1ubuntu1~26.04.1",
           "Architecture": "arm64",
-          "Filename": "pool/main/m/mesa/libglx-mesa0_26.0.8-1ubuntu0.3_arm64.deb",
-          "Size": "117376",
-          "SHA256": "dc2bdafdfe76a8d3abbe7874fd8aad2dbb21b2be9337c3b5a343400cefc686a1"
+          "Filename": "pool/main/m/mesa/libglx-mesa0_26.2.4-1ubuntu1~26.04.1_arm64.deb",
+          "Size": "119116",
+          "SHA256": "7bde562758aa577dbf116de59ba9b6f63eaec370f7806048fe1c119bbd55a4d3"
         },
         {
           "Package": "mesa-libgallium",
-          "Version": "26.0.8-1ubuntu0.3",
+          "Version": "26.2.4-1ubuntu1~26.04.1",
           "Architecture": "arm64",
-          "Filename": "pool/main/m/mesa/mesa-libgallium_26.0.8-1ubuntu0.3_arm64.deb",
-          "Size": "12311360",
-          "SHA256": "55c272dbd275a27b4c32ae0f11655e5ba56f39e7fc576dd7a4cb0ecf8f356ae6"
+          "Filename": "pool/main/m/mesa/mesa-libgallium_26.2.4-1ubuntu1~26.04.1_arm64.deb",
+          "Size": "12746980",
+          "SHA256": "8d8547f8ab31c496c1fd371fad5ee90ce9ca5a1c8ef1bc9a6f8edaba3f7e78ba"
         }
       ]
     }
@@ -99,10 +99,10 @@
     "build_receipt.py": "d7fb147760d0707f15ff91964c77bb94044efc1031d61ef6e62b04e79d577904",
     "common.py": "fa9d84cf629392daff8d5b6e7fdfa056904b51237130f0351fc4f1923d44b843",
     "inside.py": "346a8279159db8f0ea124fce77d43799161d92d7690dcc53a677dd2099710fa4",
-    "linux-arm64.sha256": "bf5cfddd8d1bb1e3f1ec996775c182906bf4e42936f1718c2c270c22df9478dc",
-    "linux-x64.sha256": "294303662e4d695ea40d6f68e3bf59b1f8c8c942fe0459d473c3beb08eee9c48",
+    "linux-arm64.sha256": "c77f0c99dc88b3881d9075375cf9480a443b3d82e0911c1fed8bb67478d8b53e",
+    "linux-x64.sha256": "b2b3f3c50e32dc9239849cb945cba6fb12508b0495edd3249353082a6818b80d",
     "run.py": "f81ac8c489ef2f8abca7c0442fe0edf72ef7fb6422a8ef3ea913e4f3aa494c76",
-    "setup.sh": "2b16f5b6997bafe881e322f614364cf58d9a23f572b17ebe2c43ad8d9130b242",
+    "setup.sh": "498dc7e7104928bd31d9d78ebb1a8ecd3e2446afe63288da58cd5d4aa0e8183b",
     "test_controls.py": "e8f2781c93e56d5db525053f82241d2865fe318566c2f015d43a127641c0bb5f"
   }
 }

@@ -242,6 +242,22 @@ struct gpu_glyph_uniforms {
     float pad2;
 };
 
+struct gpu_solid_box_instance {
+    float center_half[4];
+    float axes[4];
+    float color[4];
+    float params[3];
+    std::uint32_t clip_flags;
+};
+
+struct gpu_stroke_instance {
+    float endpoints[4];
+    std::uint32_t color_rgba8;
+    float half_width;
+    std::uint32_t caps_flags;
+    std::uint32_t clip_packed;
+};
+
 struct gpu_glyph_instance {
     float snapped_logical_position[2];
     float basis_x[2];
@@ -251,8 +267,19 @@ struct gpu_glyph_instance {
     float color[4];
     float scale_bold_italic_flags[4];
     float brush_index;
-    float padding;
+    std::uint32_t clip_packed;
 };
+
+struct gpu_upright_glyph_instance {
+    float pos_xy[2];
+    std::uint32_t atlas_xy;
+    std::uint32_t atlas_wh;
+    std::uint32_t style_packed;
+    std::uint32_t color_rgba8;
+    std::uint32_t clip_packed;
+    std::uint32_t flags;
+};
+static_assert(sizeof(gpu_upright_glyph_instance) == 32U);
 
 struct native_glyph_raster {
     std::uint32_t atlas_x;
@@ -280,6 +307,8 @@ static_assert(sizeof(gpu_clip_vertex) == 16U);
 static_assert(sizeof(gpu_clip_compose_uniforms) == 32U);
 static_assert(sizeof(gpu_glyph_record) == 32U);
 static_assert(sizeof(gpu_glyph_uniforms) == 48U);
+static_assert(sizeof(gpu_solid_box_instance) == 64U);
+static_assert(sizeof(gpu_stroke_instance) == 32U);
 static_assert(sizeof(gpu_glyph_instance) == 96U);
 
 [[nodiscard]] constexpr std::uint32_t align_up(

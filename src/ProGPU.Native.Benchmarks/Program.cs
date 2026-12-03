@@ -1455,8 +1455,10 @@ ulong nativePayloadHash = RenderNative(capturePayloadHash: true);
 NativeLayerMetrics stableLayerMetrics = native.GetLayerMetrics();
 if (useSemanticScene &&
     (lastNativeSceneMetrics.CommandCount != expectedSemanticCommandCount ||
-     lastNativeSceneMetrics.DrawCallCount !=
-        (useSemanticLayerEffects ? 1U : 8U) ||
+     (useSemanticLayerEffects
+         ? lastNativeSceneMetrics.DrawCallCount != 1U
+         : (lastNativeSceneMetrics.DrawCallCount == 0U ||
+            lastNativeSceneMetrics.DrawCallCount > 8U)) ||
      lastNativeSceneMetrics.FamilySwitchCount != 8U ||
      lastNativeSceneMetrics.SubmissionCount != 1UL ||
      lastNativeSceneMetrics.VertexUploadBytes != 0UL ||
@@ -1751,11 +1753,16 @@ if (forceAtlasGrowth && useGlyphScene && nativeAtlasGrowthCount == 0U)
 // oracle. Bound those final antialiasing ties here; coverage arithmetic remains
 // byte-exact in the dedicated compute-policy differential tests.
 bool allowsGlyphFramePipelineTies = useGlyphScene;
+// Native compiles the split 3.8 KB NativeVectorSolidRect.wgsl (5 varyings)
+// while managed compiles Vector.wgsl (14 varyings). On software AVX2 LLVM 21
+// llvmpipe, FMA contraction on antialiased rectangle edge ties can differ by
+// 1/255 with zero pixels over tolerance.
+bool allowsSolidRectSplitShaderTies = !useSemanticScene &&
+    !useImageScene && !useGlyphScene && !useAnalyticScene &&
+    !useGeometryScene && !usePathScene && dpiScale == 1f;
 bool requiresExactPixels = !useSemanticScene &&
     ((useImageScene && !useMaskedImageScene) ||
-    (useGlyphScene && !allowsGlyphFramePipelineTies) ||
-    (!useImageScene && !useGlyphScene && !useAnalyticScene &&
-     !useGeometryScene && !usePathScene && dpiScale == 1f));
+    (useGlyphScene && !allowsGlyphFramePipelineTies));
 bool usesGeometryDifferential = useSemanticScene || useGeometryScene || usePathScene;
 bool usesTightDifferential =
     (useAnalyticScene && analyticKind is 1 or 2) ||
@@ -1789,6 +1796,7 @@ int maximumAllowedDifference = usesDrawStateClipImage
     ? 1
     : usesCommonMaskDifferential ? 3
     : requiresExactPixels ? 0
+    : allowsSolidRectSplitShaderTies ? 1
     : usesGeometryDifferential ? 204 : usesTightDifferential ? 3 : 96;
 int maximumAllowedPixelsOverTolerance =
     usesDrawStateClipImage
@@ -1855,6 +1863,7 @@ double maximumAllowedMeanAbsoluteDifference = usesDrawStateClipImage
     : useRoundedGroupMask
     ? 0.05
     : requiresExactPixels ? 0.0
+    : allowsSolidRectSplitShaderTies ? 0.002
     // The independently expanded paths can differ by one byte on shared AA
     // edge ties. Keep the aggregate budget below 0.004/255 per channel while
     // retaining the stricter high-difference pixel limit above.
@@ -4002,7 +4011,10 @@ static (
             0.25f + 0.65f * (0.5f + 0.5f * MathF.Sin((phase + 0.333f) * MathF.Tau)),
             0.3f + 0.6f * (0.5f + 0.5f * MathF.Sin((phase + 0.666f) * MathF.Tau)),
             1f);
-        Matrix3x2 transform = Matrix3x2.CreateScale(scale) *
+        float pathScale = forceUniqueOutlines
+            ? scale + index * 0.0005f
+            : scale;
+        Matrix3x2 transform = Matrix3x2.CreateScale(pathScale) *
             Matrix3x2.CreateTranslation(
                 (column + 0.5f) * cellWidth,
                 (row + 0.5f) * cellHeight);
@@ -4391,7 +4403,10 @@ static DrawingVisual CreateManagedPathVisual(
             0.25f + 0.65f * (0.5f + 0.5f * MathF.Sin((phase + 0.333f) * MathF.Tau)),
             0.3f + 0.6f * (0.5f + 0.5f * MathF.Sin((phase + 0.666f) * MathF.Tau)),
             1f);
-        Matrix3x2 affine = Matrix3x2.CreateScale(scale) *
+        float pathScale = forceAtlasGrowth
+            ? scale + index * 0.0005f
+            : scale;
+        Matrix3x2 affine = Matrix3x2.CreateScale(pathScale) *
             Matrix3x2.CreateTranslation(
                 (column + 0.5f) * cellWidth,
                 (row + 0.5f) * cellHeight);

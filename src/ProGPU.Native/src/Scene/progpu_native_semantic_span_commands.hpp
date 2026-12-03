@@ -20,6 +20,7 @@
 // policies named Ops and Sink do the calls. That keeps the rules testable
 // without a device.
 
+#include "../Backend/progpu_native_container_bytes.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -291,6 +292,14 @@ public:
         forget();
     }
 
+    // Releases every reference and frees backing heap buffers.
+    void trim() noexcept {
+        clear();
+        std::vector<std::uint64_t>().swap(words_);
+        std::vector<held_handle>().swap(held_);
+        held_set_.clear();
+    }
+
     // True once a list could not be stored. Such a store must not be replayed.
     bool failed() const noexcept {
         return failed_;
@@ -298,6 +307,11 @@ public:
 
     std::size_t size() const noexcept {
         return words_.size();
+    }
+
+    // The heap bytes of the lists and of the handles they hold.
+    std::uint64_t memory_bytes() const noexcept {
+        return vector_bytes(words_) + vector_bytes(held_) + hash_bytes(held_set_);
     }
 
     const std::uint64_t* data() const noexcept {
@@ -440,6 +454,20 @@ public:
 
     std::size_t size() const noexcept {
         return entries_.size();
+    }
+
+    // The heap bytes of the kept lists, and the count of their bundles.
+    std::uint64_t memory_bytes() const noexcept {
+        std::uint64_t total = hash_bytes(entries_) + hash_bytes(seen_) + hash_bytes(seen_next_);
+        for (const auto& [hash, entry] : entries_) {
+            total += vector_bytes(entry.words) + vector_bytes(entry.handles);
+        }
+        return total;
+    }
+    std::size_t bundle_count() const noexcept {
+        std::size_t count = 0U;
+        for (const auto& [hash, entry] : entries_) count += entry.bundle != 0U ? 1U : 0U;
+        return count;
     }
 
     void begin_compile() noexcept {

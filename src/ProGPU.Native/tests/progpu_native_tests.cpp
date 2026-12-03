@@ -2343,8 +2343,8 @@ void connected_strokes_encode_caps_joins_and_closed_contours() {
         open,
         vertex_capacity,
         index_capacity));
-    PROGPU_REQUIRE(vertex_capacity == 140U);
-    PROGPU_REQUIRE(index_capacity == 210U);
+    PROGPU_REQUIRE(vertex_capacity == 84U);
+    PROGPU_REQUIRE(index_capacity == 126U);
 
     std::vector<progpu::native::vector_vertex> vertices;
     std::vector<std::uint32_t> indices;

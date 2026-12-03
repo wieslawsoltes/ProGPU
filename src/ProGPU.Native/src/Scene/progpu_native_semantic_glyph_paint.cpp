@@ -187,7 +187,7 @@ bool ensure_glyph_paint_pipeline(progpu_native_engine& engine,
 bool prepare_glyph_paint_pipelines(progpu_native_engine& engine,
     bool masked, bool chained) {
     const bool alpha_mask_target = engine.target_format == WGPUTextureFormat_R8Unorm;
-    for (const auto& paint : engine.semantic_glyph_cache.paints) {
+    for (const auto& paint : engine.compiled->glyph_cache.paints) {
         if (!ensure_glyph_paint_pipeline(engine, masked, chained,
             glyph_paint_premultiplied_output(paint, alpha_mask_target))) return false;
     }
@@ -197,14 +197,14 @@ bool prepare_glyph_paint_pipelines(progpu_native_engine& engine,
 bool prepare_glyph_paints(progpu_native_engine& engine,
     std::uint64_t identity, std::uint64_t& upload_bytes) {
     upload_bytes = 0U;
-    const auto& page = engine.semantic_glyph_cache;
+    const auto& page = engine.compiled->glyph_cache;
     if (page.paints.empty()) return true;
     if (page.paints.size() != page.paint_resources.size() ||
         !prepare_glyph_paint_pipelines(engine, false, false)) return false;
     const std::uint64_t required = page.paints.size() * sizeof(progpu_native_scene_glyph_paint);
     if (!admit_glyph_paint_storage(engine, required) ||
-        engine.analytic_brush_buffer_size > engine.glyph_paint_storage_limit ||
-        engine.analytic_gradient_buffer_size > engine.glyph_paint_storage_limit) return false;
+        engine.compiled->analytic_brush_buffer_size > engine.glyph_paint_storage_limit ||
+        engine.compiled->analytic_gradient_buffer_size > engine.glyph_paint_storage_limit) return false;
     if (engine.glyph_paint_buffer == nullptr || required > engine.glyph_paint_buffer_size) {
         std::uint64_t capacity = 0U;
         if (!try_calculate_buffer_capacity(engine.glyph_paint_buffer_size, required, 96U,
@@ -292,17 +292,17 @@ bool prepare_glyph_paints(progpu_native_engine& engine,
 
 WGPUBindGroup glyph_paint_uniform_binding(progpu_native_engine& engine, std::uint32_t target_layer) {
     const auto uniform = select_uniform(engine, target_layer);
-    if (uniform == nullptr || engine.analytic_brush_buffer == nullptr ||
-        engine.analytic_gradient_buffer == nullptr || engine.glyph_paint_buffer == nullptr) return nullptr;
+    if (uniform == nullptr || engine.compiled->analytic_brush_buffer == nullptr ||
+        engine.compiled->analytic_gradient_buffer == nullptr || engine.glyph_paint_buffer == nullptr) return nullptr;
     for (const auto& binding : engine.glyph_paint_uniform_bindings)
-        if (binding.uniform == uniform && binding.brushes == engine.analytic_brush_buffer &&
-            binding.stops == engine.analytic_gradient_buffer && binding.paints == engine.glyph_paint_buffer)
+        if (binding.uniform == uniform && binding.brushes == engine.compiled->analytic_brush_buffer &&
+            binding.stops == engine.compiled->analytic_gradient_buffer && binding.paints == engine.glyph_paint_buffer)
             return binding.bind_group;
     std::array<WGPUBindGroupEntry, 4U> entries{};
-    const std::array<WGPUBuffer, 4U> buffers{{uniform, engine.analytic_brush_buffer,
-        engine.analytic_gradient_buffer, engine.glyph_paint_buffer}};
-    const std::array<std::uint64_t, 4U> sizes{{sizeof(gpu_uniforms), engine.analytic_brush_buffer_size,
-        engine.analytic_gradient_buffer_size, engine.glyph_paint_buffer_size}};
+    const std::array<WGPUBuffer, 4U> buffers{{uniform, engine.compiled->analytic_brush_buffer,
+        engine.compiled->analytic_gradient_buffer, engine.glyph_paint_buffer}};
+    const std::array<std::uint64_t, 4U> sizes{{sizeof(gpu_uniforms), engine.compiled->analytic_brush_buffer_size,
+        engine.compiled->analytic_gradient_buffer_size, engine.glyph_paint_buffer_size}};
     for (std::uint32_t i = 0U; i < entries.size(); ++i) {
         entries[i].binding = i; entries[i].buffer = buffers[i]; entries[i].size = sizes[i];
     }

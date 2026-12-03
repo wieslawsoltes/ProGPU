@@ -1109,6 +1109,11 @@ struct open_type_gsub_apply_options final {
      * latter overlaps Arabic joining actions. Raw lookup callers leave it
      * disabled; the complete shaper enables it for default-ignorable parity. */
     bool track_substitution_provenance = false;
+    /* Marks unsafe_to_concat on contexts examined without a match (failed
+     * backtrack, input and lookahead matches and ligature components), as
+     * HarfBuzz does for a buffer that produces the flag. The shaper sets it
+     * for PRODUCE_UNSAFE_TO_CONCAT; raw lookup callers leave it disabled. */
+    bool mark_unsafe_to_concat = false;
 };
 
 /*
@@ -1204,6 +1209,9 @@ struct open_type_gpos_apply_options final {
         lookup_context_subtables{};
     std::span<const open_type_context_coverage_requirement>
         lookup_context_coverages{};
+    /* Marks unsafe_to_concat on contexts and pairs examined without a match,
+     * as the GSUB option of the same name. */
+    bool mark_unsafe_to_concat = false;
 };
 
 /*
