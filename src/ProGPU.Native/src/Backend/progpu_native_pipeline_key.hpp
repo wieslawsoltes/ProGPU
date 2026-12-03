@@ -66,7 +66,14 @@ struct pipeline_key final {
     // The hash of a host program (shader effects, layer effect programs), or 0.
     std::uint64_t program = 0U;
 
-    friend bool operator==(const pipeline_key&, const pipeline_key&) = default;
+    friend bool operator==(const pipeline_key& left, const pipeline_key& right) noexcept {
+        return left.family == right.family &&
+            left.reserved0 == right.reserved0 &&
+            left.variant == right.variant &&
+            left.color_format == right.color_format &&
+            left.reserved1 == right.reserved1 &&
+            left.program == right.program;
+    }
 };
 static_assert(sizeof(pipeline_key) == 24U);
 

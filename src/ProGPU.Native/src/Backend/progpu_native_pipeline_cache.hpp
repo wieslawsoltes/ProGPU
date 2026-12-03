@@ -239,7 +239,9 @@ private:
 
     void note(const pipeline_key& key) noexcept {
         if (used_.size() >= used_capacity ||
-            std::find(used_.begin(), used_.end(), key) != used_.end()) {
+            std::find_if(used_.begin(), used_.end(), [&](const pipeline_key& existing) noexcept {
+                return existing == key;
+            }) != used_.end()) {
             return;
         }
         try {
