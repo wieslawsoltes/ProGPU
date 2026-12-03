@@ -3128,7 +3128,11 @@ void frame_counters_publish_and_pipeline_census_lines() {
         counters.current.draw_call_count == 0U);
 
     pipeline_trace::state trace;
+#if defined(_WIN32)
+    require(tmpfile_s(&trace.file) == 0);
+#else
     trace.file = std::tmpfile();
+#endif
     require(trace.file != nullptr);
     const int sampling_module = 0;
     const int plain_module = 0;
