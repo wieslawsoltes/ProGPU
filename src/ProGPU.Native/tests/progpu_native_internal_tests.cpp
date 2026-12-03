@@ -28,6 +28,8 @@
 #include "progpu_native_semantic_draw_merge.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_scene.hpp"
+#include "progpu_native_group_tree.hpp"
+#include "progpu_native_scene_builder.hpp"
 #include "progpu_native_scene_builder_tests.hpp"
 #include "progpu_native_semantic_state.hpp"
 #include "progpu_native_semantic_identity.hpp"
@@ -2294,8 +2296,8 @@ void semantic_original_glyph_paint_wire_is_exact_and_independent() {
     const std::uint32_t index = 0xfedcba98U;
     progpu::native::gpu_glyph_instance instance{};
     instance.brush_index = -1.0F;
-    instance.padding = std::bit_cast<float>(index);
-    require(std::bit_cast<std::uint32_t>(instance.padding) == index && instance.brush_index == -1.0F);
+    instance.clip_packed = index;
+    require(instance.clip_packed == index && instance.brush_index == -1.0F);
 }
 
 void semantic_color_glyph_resource_is_strictly_validated() {
@@ -3171,9 +3173,91 @@ void frame_counters_publish_and_pipeline_census_lines() {
     active_frame_counters = nullptr;
 }
 
+// Retained groups: deltas build a tree, a refused delta leaves it as it was,
+// and an unchanged content is told apart from a replaced one.
+void group_deltas_build_the_tree_and_refuse_as_a_whole() {
+    using namespace progpu::native;
+    const auto fragment = [](float x) {
+        semantic_scene_builder builder(0x9470U, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({1.0F, 0.0F, 0.0F, 1.0F}, 1.0F, brush));
+        progpu_native_analytic_primitive shape{};
+        shape.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+        shape.x = x;
+        shape.width = shape.height = 4.0F;
+        shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        shape.transform = semantic_scene_builder::identity_transform();
+        require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {x, 0.0F, 4.0F, 4.0F}));
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes));
+        return bytes;
+    };
+    auto properties = groups::default_properties();
+    groups::tree tree;
+    {
+        groups::delta_writer delta;
+        delta.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+        delta.add(2U, 1U, PROGPU_NATIVE_GROUP_APPEND, properties);
+        delta.add(3U, 1U, 0U, properties);
+        delta.content(2U, fragment(0.0F));
+        const auto result = tree.apply(delta.build(7U, 1U));
+        require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && result.record_count == 4U &&
+            result.contents_replaced == 1U && tree.size() == 3U);
+        const auto* parent = tree.find(1U);
+        require(parent != nullptr && parent->children == std::vector<std::uint64_t>{3U, 2U});
+        require(tree.find(2U)->content.size() == fragment(0.0F).size());
+    }
+    {
+        // The same content again is unchanged; a property change keeps the content.
+        groups::delta_writer delta;
+        delta.content(2U, fragment(0.0F));
+        properties.transform.m31 = 12.0F;
+        properties.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        delta.properties(2U, properties);
+        const auto result = tree.apply(delta.build(7U, 2U));
+        require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && result.contents_unchanged == 1U &&
+            result.contents_replaced == 0U && tree.find(2U)->properties.transform.m31 == 12.0F &&
+            tree.find(2U)->properties.opacity == 1.0F);
+    }
+    {
+        // A delta with one bad record applies none of its records.
+        groups::delta_writer delta;
+        delta.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, groups::default_properties());
+        delta.move(1U, 2U, PROGPU_NATIVE_GROUP_APPEND); // into its own subtree
+        const auto result = tree.apply(delta.build(7U, 3U));
+        require(result.status != PROGPU_NATIVE_STATUS_SUCCESS && result.error_record == 1U &&
+            tree.find(4U) == nullptr && tree.size() == 3U);
+    }
+    for (int defect = 0; defect < 5; ++defect) {
+        groups::delta_writer delta;
+        auto bad = groups::default_properties();
+        if (defect == 0) delta.remove(9U);
+        if (defect == 1) delta.add(1U, groups::root_id, 0U, bad);
+        if (defect == 2) { bad.opacity = 2.0F; delta.add(5U, groups::root_id, 0U, bad); }
+        if (defect == 3) { bad.transform.m11 = std::numeric_limits<float>::infinity(); delta.add(5U, groups::root_id, 0U, bad); }
+        if (defect == 4) { std::vector<std::byte> broken = fragment(1.0F); broken[4] = std::byte{0}; delta.content(2U, broken); }
+        require(tree.apply(delta.build(7U, 4U)).status != PROGPU_NATIVE_STATUS_SUCCESS && tree.size() == 3U);
+    }
+    {
+        // Moving and removing: the subtree goes with its group.
+        groups::delta_writer delta;
+        delta.move(3U, 2U, PROGPU_NATIVE_GROUP_APPEND);
+        delta.add(6U, 3U, PROGPU_NATIVE_GROUP_APPEND, groups::default_properties());
+        delta.remove(2U);
+        delta.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, groups::default_properties());
+        const auto result = tree.apply(delta.build(7U, 5U));
+        require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && tree.size() == 2U &&
+            tree.find(3U) == nullptr && tree.find(6U) == nullptr && tree.find(2U)->content.empty() &&
+            tree.find(1U)->children.empty() && tree.find(groups::root_id)->children ==
+                std::vector<std::uint64_t>{1U, 2U});
+    }
+    std::vector<std::byte> header_only(sizeof(progpu_native_scene_header));
+    require(tree.apply(header_only).status != PROGPU_NATIVE_STATUS_SUCCESS && tree.size() == 2U);
+}
 
 int main() {
     frame_counters_publish_and_pipeline_census_lines();
+    group_deltas_build_the_tree_and_refuse_as_a_whole();
     require(progpu::native::tests::miter_or_bevel_join_triangles_and_masks());
     require(progpu::native::tests::miter_or_bevel_semantic_resources());
     require(progpu::native::tests::clipped_miter_triangles_and_flags());

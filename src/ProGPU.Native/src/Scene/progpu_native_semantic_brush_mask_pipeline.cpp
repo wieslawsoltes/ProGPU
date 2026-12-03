@@ -22,7 +22,10 @@ bool create_analytic_brush_mask_pipeline(progpu_native_engine& engine) {
     WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(
         engine.device,
         &layout_descriptor);
-    if (pipeline_layout == nullptr) {
+    if (pipeline_layout == nullptr || !ensure_vector_shader(engine)) {
+        if (pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(pipeline_layout);
+        }
         return false;
     }
 

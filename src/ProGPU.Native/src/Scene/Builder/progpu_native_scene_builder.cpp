@@ -77,6 +77,8 @@ bool semantic_scene_builder::reset(
     implementation_->brushes.clear();
     implementation_->gradient_stops.clear();
     implementation_->text_styles.clear();
+    implementation_->solid_brush_index.clear();
+    implementation_->text_style_index.clear();
     implementation_->brush_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
     implementation_->text_style_resource_index =
         PROGPU_NATIVE_SCENE_NO_INDEX;

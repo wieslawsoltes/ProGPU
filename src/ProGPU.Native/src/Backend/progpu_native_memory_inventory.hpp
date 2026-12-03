@@ -64,21 +64,8 @@ public:
             textures_.capacity() * sizeof(WGPUTexture) + borrowed_views_.capacity() * sizeof(WGPUTextureView);
         for (auto value : buffers_) add_bytes(result.owned_buffer_bytes, wgpuBufferGetSize(value));
         for (auto value : textures_) {
-            std::uint32_t texel_bytes = 0U;
-            switch (wgpuTextureGetFormat(value)) {
-            case WGPUTextureFormat_R8Unorm: texel_bytes = 1U; break;
-            case WGPUTextureFormat_RGBA8Unorm:
-            case WGPUTextureFormat_RGBA8UnormSrgb:
-            case WGPUTextureFormat_BGRA8Unorm:
-            case WGPUTextureFormat_BGRA8UnormSrgb: texel_bytes = 4U; break;
-            case WGPUTextureFormat_RGBA32Uint: texel_bytes = 16U; break;
-            default: break; // Includes implementation-dependent Depth24Plus.
-            }
             std::uint64_t bytes = 0U;
-            if (!logical_texture_bytes(wgpuTextureGetWidth(value), wgpuTextureGetHeight(value),
-                    wgpuTextureGetDepthOrArrayLayers(value), wgpuTextureGetMipLevelCount(value),
-                    wgpuTextureGetSampleCount(value), texel_bytes,
-                    wgpuTextureGetDimension(value) == WGPUTextureDimension_3D, bytes)) {
+            if (!texture_bytes(value, bytes)) {
                 ++result.unquantified_texture_count;
             } else {
                 add_bytes(result.owned_texture_bytes, bytes);
@@ -86,6 +73,29 @@ public:
         }
         return result;
     }
+
+    // The logical bytes of a live texture by its descriptor; false for a format
+    // whose texel size is implementation-dependent.
+    static bool texture_bytes(WGPUTexture value, std::uint64_t& bytes) {
+        std::uint32_t texel_bytes = 0U;
+        switch (wgpuTextureGetFormat(value)) {
+        case WGPUTextureFormat_R8Unorm: texel_bytes = 1U; break;
+        case WGPUTextureFormat_RGBA8Unorm:
+        case WGPUTextureFormat_RGBA8UnormSrgb:
+        case WGPUTextureFormat_BGRA8Unorm:
+        case WGPUTextureFormat_BGRA8UnormSrgb: texel_bytes = 4U; break;
+        case WGPUTextureFormat_RGBA32Uint: texel_bytes = 16U; break;
+        default: break; // Includes implementation-dependent Depth24Plus.
+        }
+        return logical_texture_bytes(wgpuTextureGetWidth(value), wgpuTextureGetHeight(value),
+            wgpuTextureGetDepthOrArrayLayers(value), wgpuTextureGetMipLevelCount(value),
+            wgpuTextureGetSampleCount(value), texel_bytes,
+            wgpuTextureGetDimension(value) == WGPUTextureDimension_3D, bytes);
+    }
+
+    // The handles collected since the last reset, possibly repeated.
+    const std::vector<WGPUBuffer>& buffers() const noexcept { return buffers_; }
+    const std::vector<WGPUTexture>& textures() const noexcept { return textures_; }
 
 private:
     static void add_bytes(std::uint64_t& total, std::uint64_t bytes) {

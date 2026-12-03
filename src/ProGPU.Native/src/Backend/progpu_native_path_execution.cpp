@@ -76,9 +76,9 @@ progpu_native_status render_paths(
             PROGPU_NATIVE_STATUS_WRONG_THREAD,
             "The native renderer must be used from its owner thread.");
     }
-    if (!engine->semantic_path_draw_active) {
+    if (!engine->compiled->path_draw_active) {
         engine->release_semantic_render_bundle();
-        engine->semantic_path_gpu_scene_hash = 0U;
+        engine->compiled->path_gpu_scene_hash = 0U;
     }
     reset_layer_metrics(*engine);
     if (frame->path_count > (1U << 20U) ||
@@ -92,8 +92,8 @@ progpu_native_status render_paths(
     const bool semantic_materials =
         engine->semantic_path_materials_active;
     if (semantic_materials &&
-        (engine->semantic_path_cache.brush_indices.size() != frame->path_count ||
-         engine->semantic_path_cache.source_frames.size() != frame->path_count)) {
+        (engine->compiled->path_cache.brush_indices.size() != frame->path_count ||
+         engine->compiled->path_cache.source_frames.size() != frame->path_count)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic path brush map does not match the retained path page.");
@@ -125,10 +125,30 @@ progpu_native_status render_paths(
     const bool retain_compiled_payload =
         (frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD) != 0U;
+    // The vertices of a compiled scene name tiles of the path atlas epoch they were
+    // built in: another compiled scene (a retained group's, or one kept for another
+    // target) may have started a new epoch since.
+    auto& atlas_cache = engine->path_atlas_cache;
     const bool compiled_payload_hit = retain_compiled_payload &&
-        engine->path_cache_valid &&
-        engine->path_content_revision == frame->content_revision &&
-        engine->path_dpi_scale == frame->dpi_scale;
+        engine->compiled->path_cache_valid &&
+        engine->compiled->path_atlas_epoch == atlas_cache.epoch() &&
+        engine->compiled->path_content_revision == frame->content_revision &&
+        engine->compiled->path_dpi_scale == frame->dpi_scale;
+    // Tiles this compile adds to the cache are rasterized by the work it encodes:
+    // a compile that fails before that work is encoded forgets them.
+    struct atlas_cache_guard final {
+        progpu::native::path_atlas_cache& cache;
+        bool armed = false;
+        ~atlas_cache_guard() {
+            if (armed) {
+                cache.clear();
+            }
+        }
+    } atlas_guard{atlas_cache};
+    // The texels of the tiles this compile's paths use, and whether the atlas
+    // holds tiles of earlier compiles that a growth must keep.
+    std::uint64_t compile_area = 0U;
+    bool preserve_atlas = false;
     std::uint64_t coverage_staging_bytes = 0U;
     std::uint64_t path_upload_bytes = 0U;
     std::uint32_t rasterized_path_count = 0U;
@@ -148,12 +168,12 @@ progpu_native_status render_paths(
     std::vector<gpu_path_coverage_combine_uniforms>
         signed_coverage_combine_uniforms;
     if (!compiled_payload_hit) {
-        engine->path_cache_valid = false;
-        engine->path_gpu_cache_valid = false;
+        engine->compiled->path_cache_valid = false;
+        engine->compiled->path_gpu_cache_valid = false;
         try {
-            engine->path_vertices.clear();
-            engine->path_indices.clear();
-            engine->path_brush_bytes.clear();
+            engine->compiled->path_vertices.clear();
+            engine->compiled->path_indices.clear();
+            engine->compiled->path_brush_bytes.clear();
             engine->path_rasters.clear();
             path_uniforms.reserve(frame->path_count);
             coverage_combine_uniforms.reserve(frame->path_count);
@@ -161,25 +181,17 @@ progpu_native_status render_paths(
             path_records.reserve(
                 frame->path_count + boolean_node_count * 2U);
             engine->path_rasters.reserve(frame->path_count);
-            engine->path_vertices.reserve(frame->path_count * 4U);
-            engine->path_indices.reserve(frame->path_count * 6U);
+            engine->compiled->path_vertices.reserve(frame->path_count * 4U);
+            engine->compiled->path_indices.reserve(frame->path_count * 6U);
             if (!semantic_materials) {
-                engine->path_brush_bytes.resize(
+                engine->compiled->path_brush_bytes.resize(
                     (frame->path_count + 1U) * gpu_brush_size);
                 set_brush_opacity(
-                    engine->path_brush_bytes,
+                    engine->compiled->path_brush_bytes,
                     draw_state.opacity);
             }
 
-            std::uint32_t atlas_x = 2U;
-            std::uint32_t atlas_y = 2U;
-            std::uint32_t row_height = 0U;
             std::uint32_t output_offset = 0U;
-            std::unordered_map<
-                native_path_cache_key,
-                std::size_t,
-                native_path_cache_key_hash> retained_tiles;
-            retained_tiles.reserve(frame->path_count);
             for (std::size_t segment_index = 0U;
                  segment_index < frame->segment_count;
                  ++segment_index) {
@@ -246,6 +258,22 @@ progpu_native_status render_paths(
                         "A path segment kind, point, arc, rational weight, or reserved field is invalid.");
                 }
             }
+            // Direct path frames pack their atlas from the origin, as they always
+            // did: they start a new epoch. The scene path keeps the tiles.
+            if (!semantic_materials) {
+                atlas_cache.clear();
+            }
+            std::vector<std::byte> path_content;
+            // A compile that starts a new epoch places its paths again from the
+            // origin: at most once.
+          for (std::uint32_t attempt = 0U;; ++attempt) {
+            preserve_atlas = !atlas_cache.empty();
+            // The texels the tiles of this compiled scene's last compile cover, when
+            // they are of this epoch: they are counted in the cache's `live`.
+            const std::uint64_t own_live = engine->compiled->path_atlas_epoch == atlas_cache.epoch()
+                ? engine->compiled->path_atlas_area
+                : 0U;
+            bool restart = false;
             std::size_t expected_boolean_node_offset = 0U;
             for (std::size_t index = 0U;
                  index < frame->path_count;
@@ -277,7 +305,7 @@ progpu_native_status render_paths(
                         "A path range, bound, transform, fill rule, or sample grid is invalid.");
                 }
                 expected_boolean_node_offset += path.boolean_node_count;
-                const auto source_frame = semantic_materials ? engine->semantic_path_cache.source_frames[index] : semantic_source_path{};
+                const auto source_frame = semantic_materials ? engine->compiled->path_cache.source_frames[index] : semantic_source_path{};
                 float maximum_scale = 0.0F;
                 float minimum_scale = 0.0F;
                 if (!progpu::native::try_get_stroke_scales(
@@ -302,22 +330,19 @@ progpu_native_status render_paths(
                     path.transform.m31 * frame->dpi_scale);
                 const float subpixel_y = source_frame.physical ? 0.F : quantize_subpixel_phase(
                     path.transform.m32 * frame->dpi_scale);
-                native_path_cache_key cache_key{};
-                cache_key.segment_offset = path.segment_offset;
-                cache_key.segment_count = path.segment_count;
-                cache_key.boolean_node_offset = path.boolean_node_offset;
-                cache_key.boolean_node_count = path.boolean_node_count;
-                cache_key.min_x = std::bit_cast<std::uint32_t>(path.min_x);
-                cache_key.min_y = std::bit_cast<std::uint32_t>(path.min_y);
-                cache_key.max_x = std::bit_cast<std::uint32_t>(path.max_x);
-                cache_key.max_y = std::bit_cast<std::uint32_t>(path.max_y);
-                cache_key.scale = std::bit_cast<std::uint32_t>(raster_scale);
-                cache_key.subpixel_x =
-                    std::bit_cast<std::uint32_t>(subpixel_x);
-                cache_key.subpixel_y =
-                    std::bit_cast<std::uint32_t>(subpixel_y);
-                cache_key.fill_rule = path.fill_rule;
-                cache_key.sample_grid = path.sample_grid;
+                // A tile is found by the path's content, not by its place in
+                // the frame: the same path in another compile keeps its tile.
+                const progpu::native::path_raster_bits raster_bits{
+                    std::bit_cast<std::uint32_t>(path.min_x),
+                    std::bit_cast<std::uint32_t>(path.min_y),
+                    std::bit_cast<std::uint32_t>(path.max_x),
+                    std::bit_cast<std::uint32_t>(path.max_y),
+                    std::bit_cast<std::uint32_t>(raster_scale),
+                    std::bit_cast<std::uint32_t>(subpixel_x),
+                    std::bit_cast<std::uint32_t>(subpixel_y),
+                    path.fill_rule,
+                    path.sample_grid,
+                    staged_signed_winding ? 1U : 0U};
                 const float raster_min_x =
                     std::floor(path.min_x * raster_scale) - path_padding;
                 const float raster_min_y =
@@ -337,33 +362,65 @@ progpu_native_status render_paths(
                         PROGPU_NATIVE_STATUS_UNSUPPORTED,
                         "A transformed path exceeds the bounded native atlas tile size.");
                 }
-                std::size_t raster_index = 0U;
-                const auto retained_tile = retained_tiles.find(cache_key);
-                if (retained_tile != retained_tiles.end()) {
-                    raster_index = retained_tile->second;
+                progpu::native::write_path_content(
+                    path,
+                    boolean_nodes,
+                    std::span<const progpu_native_path_segment>(
+                        frame->segments,
+                        frame->segment_count),
+                    path_content);
+                const std::uint64_t content_hash =
+                    progpu::native::path_content_hash(raster_bits, path_content);
+                progpu::native::path_atlas_tile tile{};
+                if (const auto* found = atlas_cache.find(
+                        content_hash, raster_bits, path_content)) {
+                    tile = *found;
                 } else {
                     const auto width =
                         static_cast<std::uint32_t>(raster_width);
                     const auto height =
                         static_cast<std::uint32_t>(raster_height);
-                    while (width + 4U > required_atlas_size &&
-                           required_atlas_size < native_max_path_atlas_size) {
-                        required_atlas_size *= 2U;
+                    std::uint32_t atlas_x = atlas_cache.x();
+                    std::uint32_t atlas_y = atlas_cache.y();
+                    std::uint32_t row_height = atlas_cache.row_height();
+                    std::uint32_t atlas_size = required_atlas_size;
+                    while (width + 4U > atlas_size &&
+                           atlas_size < native_max_path_atlas_size) {
+                        atlas_size *= 2U;
                     }
-                    if (atlas_x + width + 2U > required_atlas_size) {
+                    if (atlas_x + width + 2U > atlas_size) {
                         atlas_x = 2U;
                         atlas_y += row_height + 2U;
                         row_height = 0U;
                     }
-                    while (atlas_y + height + 2U > required_atlas_size &&
-                           required_atlas_size < native_max_path_atlas_size) {
-                        required_atlas_size *= 2U;
+                    while (atlas_y + height + 2U > atlas_size &&
+                           atlas_size < native_max_path_atlas_size) {
+                        atlas_size *= 2U;
                     }
-                    if (atlas_y + height + 2U > required_atlas_size) {
-                        return engine->fail(
-                            PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                            "The retained native path set does not fit the bounded atlas.");
+                    // A tile that does not fit the atlas at its largest, or that
+                    // would grow an atlas whose epoch placed more than twice the
+                    // texels the compiled scenes use, starts a new epoch: the
+                    // cache is cleared and this compile places its paths again
+                    // from the origin. The tiles no compiled scene uses go, and
+                    // the atlas keeps its size.
+                    const std::uint64_t needed =
+                        atlas_cache.live() - std::min(atlas_cache.live(), own_live) +
+                        compile_area +
+                        progpu::native::path_atlas_cache::area({0U, 0U, width, height});
+                    if (atlas_y + height + 2U > atlas_size ||
+                        (attempt == 0U && atlas_size > engine->path_atlas_size &&
+                            atlas_cache.placed() > 2U * needed)) {
+                        if (attempt != 0U) {
+                            return engine->fail(
+                                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                                "The retained native path set does not fit the bounded atlas.");
+                        }
+                        atlas_cache.clear();
+                        restart = true;
+                        break;
                     }
+                    required_atlas_size = atlas_size;
+                    tile = {atlas_x, atlas_y, width, height};
                     const std::uint32_t output_bytes_per_row = align_up(
                         width,
                         webgpu_copy_row_alignment);
@@ -387,7 +444,6 @@ progpu_native_status render_paths(
                             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                             "The path coverage staging batch exceeds 4 GiB.");
                     }
-                    raster_index = engine->path_rasters.size();
                     engine->path_rasters.push_back({
                         atlas_x,
                         atlas_y,
@@ -539,11 +595,14 @@ progpu_native_status render_paths(
                         });
                         output_offset = static_cast<std::uint32_t>(next_output);
                     }
-                    retained_tiles.emplace(cache_key, raster_index);
-                    atlas_x += width + 2U;
-                    row_height = std::max(row_height, height);
+                    atlas_cache.insert(content_hash, raster_bits, path_content, tile);
+                    atlas_guard.armed = true;
+                    atlas_cache.set_cursor(
+                        atlas_x + width + 2U,
+                        atlas_y,
+                        std::max(row_height, height));
                 }
-                const auto& raster = engine->path_rasters[raster_index];
+                compile_area += progpu::native::path_atlas_cache::area(tile);
 
                 const float local_min_x = raster_min_x / raster_scale;
                 const float local_min_y = raster_min_y / raster_scale;
@@ -556,15 +615,15 @@ progpu_native_status render_paths(
                     {local_min_x, local_max_y}
                 }};
                 const std::array<progpu_native_point, 4U> atlas_points{{
-                    {raster.atlas_x + subpixel_x, raster.atlas_y + subpixel_y},
-                    {raster.atlas_x + raster.width + subpixel_x, raster.atlas_y + subpixel_y},
-                    {raster.atlas_x + raster.width + subpixel_x, raster.atlas_y + raster.height + subpixel_y},
-                    {raster.atlas_x + subpixel_x, raster.atlas_y + raster.height + subpixel_y}
+                    {tile.atlas_x + subpixel_x, tile.atlas_y + subpixel_y},
+                    {tile.atlas_x + tile.width + subpixel_x, tile.atlas_y + subpixel_y},
+                    {tile.atlas_x + tile.width + subpixel_x, tile.atlas_y + tile.height + subpixel_y},
+                    {tile.atlas_x + subpixel_x, tile.atlas_y + tile.height + subpixel_y}
                 }};
                 const std::uint32_t vertex_start = static_cast<std::uint32_t>(
-                    engine->path_vertices.size());
+                    engine->compiled->path_vertices.size());
                 const std::uint32_t brush_index = semantic_materials
-                    ? engine->semantic_path_cache.brush_indices[index]
+                    ? engine->compiled->path_cache.brush_indices[index]
                     : static_cast<std::uint32_t>(index + 1U);
                 std::array<progpu_native_point, 4U> device_points{};
                 for (std::size_t corner = 0U; corner < 4U; ++corner) {
@@ -594,56 +653,60 @@ progpu_native_status render_paths(
                         vertex.shape_size[1] = local_points[corner].y / source_frame.dpi_y;
                         vertex.shape_type = 27.F;
                     }
-                    engine->path_vertices.push_back(vertex);
+                    engine->compiled->path_vertices.push_back(vertex);
                 }
                 if (!source_frame.physical && exact_path_pixel_projection(frame->dpi_scale) &&
                     exact_path_pixel_mapping(device_points, atlas_points)) {
                     for (std::size_t corner = 0U; corner < 4U; ++corner)
-                        engine->path_vertices[vertex_start + corner].stroke_thickness =
+                        engine->compiled->path_vertices[vertex_start + corner].stroke_thickness =
                             frame->dpi_scale == 1.0F ? -1.0F : -2.0F;
                 }
-                engine->path_indices.insert(
-                    engine->path_indices.end(),
+                engine->compiled->path_indices.insert(
+                    engine->compiled->path_indices.end(),
                     {vertex_start, vertex_start + 1U, vertex_start + 2U,
                      vertex_start, vertex_start + 2U, vertex_start + 3U});
                 if (!semantic_materials) {
                     std::memcpy(
-                        engine->path_brush_bytes.data() +
+                        engine->compiled->path_brush_bytes.data() +
                             (index + 1U) * gpu_brush_size + 64U,
                         &path.color,
                         sizeof(path.color));
                 }
 
             }
+            if (restart) {
+                path_uniforms.clear();
+                split_leaf_uniforms.clear();
+                split_signed_leaf_uniforms.clear();
+                path_records.clear();
+                coverage_combine_uniforms.clear();
+                signed_coverage_combine_uniforms.clear();
+                engine->compiled->path_vertices.clear();
+                engine->compiled->path_indices.clear();
+                engine->path_rasters.clear();
+                output_offset = 0U;
+                has_inline_signed_winding = false;
+                has_inline_path_operation = false;
+                compile_area = 0U;
+                continue;
+            }
             if (expected_boolean_node_offset != boolean_node_count) {
                 return engine->fail(
                     PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                     "Every path boolean-program node must have one owner.");
             }
+            break;
+          }
             coverage_staging_bytes = output_offset;
             rasterized_path_count = static_cast<std::uint32_t>(
                 engine->path_rasters.size());
             if (retain_compiled_payload) {
-                engine->path_content_revision = frame->content_revision;
-                engine->path_dpi_scale = frame->dpi_scale;
-                engine->path_opacity = draw_state.opacity;
-                engine->path_payload_hash = 14695981039346656037ULL;
-                engine->path_payload_hash = append_content_hash64(
-                    engine->path_payload_hash,
-                    engine->path_vertices.data(),
-                    engine->path_vertices.size() *
-                        sizeof(progpu::native::vector_vertex));
-                engine->path_payload_hash = append_content_hash64(
-                    engine->path_payload_hash,
-                    engine->path_indices.data(),
-                    engine->path_indices.size() * sizeof(std::uint32_t));
-                if (!semantic_materials) {
-                    engine->path_payload_hash = append_content_hash64(
-                        engine->path_payload_hash,
-                        engine->path_brush_bytes.data(),
-                        engine->path_brush_bytes.size());
-                }
-                engine->path_cache_valid = true;
+                engine->compiled->path_content_revision = frame->content_revision;
+                engine->compiled->path_dpi_scale = frame->dpi_scale;
+                engine->compiled->path_opacity = draw_state.opacity;
+                engine->compiled->path_payload_hash_stale = true;
+                engine->compiled->path_payload_hash_brushes = !semantic_materials;
+                engine->compiled->path_cache_valid = true;
             }
         } catch (const std::bad_alloc&) {
             return engine->fail(
@@ -654,24 +717,12 @@ progpu_native_status render_paths(
 
     const bool opacity_changed = !semantic_materials &&
         compiled_payload_hit &&
-        engine->path_opacity != draw_state.opacity;
+        engine->compiled->path_opacity != draw_state.opacity;
     if (opacity_changed) {
-        set_brush_opacity(engine->path_brush_bytes, draw_state.opacity);
-        engine->path_opacity = draw_state.opacity;
-        engine->path_payload_hash = 14695981039346656037ULL;
-        engine->path_payload_hash = append_content_hash64(
-            engine->path_payload_hash,
-            engine->path_vertices.data(),
-            engine->path_vertices.size() *
-                sizeof(progpu::native::vector_vertex));
-        engine->path_payload_hash = append_content_hash64(
-            engine->path_payload_hash,
-            engine->path_indices.data(),
-            engine->path_indices.size() * sizeof(std::uint32_t));
-        engine->path_payload_hash = append_content_hash64(
-            engine->path_payload_hash,
-            engine->path_brush_bytes.data(),
-            engine->path_brush_bytes.size());
+        set_brush_opacity(engine->compiled->path_brush_bytes, draw_state.opacity);
+        engine->compiled->path_opacity = draw_state.opacity;
+        engine->compiled->path_payload_hash_stale = true;
+        engine->compiled->path_payload_hash_brushes = true;
     }
 
     const std::uint32_t atlas_generation_before =
@@ -684,7 +735,7 @@ progpu_native_status render_paths(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path atlas WebGPU resources could not be created.");
     }
-    if (!resize_path_atlas(*engine, required_atlas_size)) {
+    if (!resize_path_atlas(*engine, required_atlas_size, preserve_atlas)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path atlas WebGPU resources could not be created.");
@@ -693,17 +744,19 @@ progpu_native_status render_paths(
         engine->path_atlas_generation == atlas_generation_before) {
         ++engine->path_atlas_generation;
     }
-    const std::uint64_t vertex_bytes = engine->path_vertices.size() *
+    const std::uint64_t vertex_bytes = engine->compiled->path_vertices.size() *
         sizeof(progpu::native::vector_vertex);
-    const std::uint64_t index_bytes = engine->path_indices.size() *
+    const std::uint64_t index_bytes = engine->compiled->path_indices.size() *
         sizeof(std::uint32_t);
-    const std::uint64_t brush_bytes = engine->path_brush_bytes.size();
+    const std::uint64_t brush_bytes = engine->compiled->path_brush_bytes.size();
     const bool upload_draw_payload =
-        !compiled_payload_hit || !engine->path_gpu_cache_valid;
+        !compiled_payload_hit || !engine->compiled->path_gpu_cache_valid;
     const bool upload_brush_payload = !semantic_materials &&
         (upload_draw_payload || opacity_changed ||
-            engine->analytic_material_owner_hash != 0U);
+            engine->compiled->analytic_material_owner_hash != 0U);
     bool uploaded_uniforms = false;
+    std::uint64_t path_vertex_upload_bytes = 0U;
+    std::uint64_t path_index_upload_bytes = 0U;
     if (vertex_bytes != 0U &&
         (!engine->ensure_path_vertex_buffer(vertex_bytes) ||
          !engine->ensure_path_index_buffer(index_bytes) ||
@@ -718,39 +771,53 @@ progpu_native_status render_paths(
         frame->height,
         frame->dpi_scale);
     if (vertex_bytes != 0U) {
-        uploaded_uniforms = engine->upload_uniform_if_changed(
-            engine->analytic_uniform_buffer,
-            uniforms,
-            engine->cached_analytic_uniforms,
-            engine->analytic_uniform_cache_valid);
-        if (upload_draw_payload) {
-            wgpuQueueWriteBuffer(
-                engine->queue,
-                engine->path_vertex_buffer,
-                0U,
-                engine->path_vertices.data(),
-                vertex_bytes);
-            wgpuQueueWriteBuffer(
-                engine->queue,
-                engine->path_index_buffer,
-                0U,
-                engine->path_indices.data(),
-                index_bytes);
-            engine->path_gpu_cache_valid = retain_compiled_payload;
-            engine->geometry_gpu_cache_valid = false;
+        // A retained group's compile draws nothing: the root pass of its tree
+        // writes the frame uniforms, and its vertices and indices when it draws
+        // them from the group's own buffers (step 20).
+        uploaded_uniforms = !engine->semantic_compile_only &&
+            engine->upload_uniform_if_changed(
+                engine->analytic_uniform_buffer,
+                uniforms,
+                engine->cached_analytic_uniforms,
+                engine->analytic_uniform_cache_valid);
+        if (upload_draw_payload && engine->semantic_compile_only) {
+            engine->compiled->own_paths_pending = true;
+            engine->compiled->path_gpu_cache_valid = retain_compiled_payload;
+            engine->compiled->geometry_gpu_cache_valid = false;
+        } else if (upload_draw_payload) {
+            const auto write_to = [engine](WGPUBuffer buffer) noexcept {
+                return [engine, buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                    wgpuQueueWriteBuffer(engine->queue, buffer, offset, data, size);
+                };
+            };
+            path_vertex_upload_bytes = engine->compiled->path_vertex_mirror.upload(
+                std::span(reinterpret_cast<const std::byte*>(engine->compiled->path_vertices.data()),
+                    static_cast<std::size_t>(vertex_bytes)),
+                write_to(engine->compiled->path_vertex_buffer),
+                engine->counted_uploads);
+            path_index_upload_bytes = engine->compiled->path_index_mirror.upload(
+                std::span(reinterpret_cast<const std::byte*>(engine->compiled->path_indices.data()),
+                    static_cast<std::size_t>(index_bytes)),
+                write_to(engine->compiled->path_index_buffer),
+                engine->counted_uploads,
+                progpu::native::range_upload_content::indices);
+            engine->compiled->path_gpu_cache_valid = retain_compiled_payload;
+            engine->compiled->geometry_gpu_cache_valid = false;
         }
         if (upload_brush_payload) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->analytic_brush_buffer,
+                engine->compiled->analytic_brush_buffer,
                 0U,
-                engine->path_brush_bytes.data(),
+                engine->compiled->path_brush_bytes.data(),
                 brush_bytes);
-            engine->analytic_material_owner_hash = 0U;
+            engine->compiled->analytic_material_owner_hash = 0U;
         }
     }
+    // Only paths whose tiles the cache did not hold are rasterized.
+    const bool rasterizes = !compiled_payload_hit && !engine->path_rasters.empty();
     progpu_native_engine::raster_resource_lease temporary_lease(
-        *engine, !compiled_payload_hit && frame->path_count != 0U);
+        *engine, rasterizes);
     auto& temporary = temporary_lease.get();
     WGPUBuffer& path_uniform_buffer = temporary.uniforms;
     auto& split_leaf_uniform_buffers = temporary.split_leaf_uniforms;
@@ -791,7 +858,20 @@ progpu_native_status render_paths(
         descriptor.usage = usage;
         return wgpuDeviceCreateBuffer(engine->device, &descriptor);
     };
-    if (!compiled_payload_hit && frame->path_count != 0U) {
+    // The records, segments and scatter rasters are written whole before the
+    // passes read them, and bound by the bytes written: they come from the
+    // staging pool, which keeps them for the next frames. The coverage staging is
+    // made anew, as the passes rely on its zeroed bytes where they write none.
+    const auto staging_buffer = [&](
+        const char* label,
+        std::uint64_t size,
+        progpu::native::webgpu::buffer_usage_flags usage) -> WGPUBuffer {
+        if (size == 0U) {
+            return create_buffer(label, size, usage);
+        }
+        return engine->acquire_raster_staging(temporary, label, size, usage);
+    };
+    if (rasterizes) {
         path_uniform_buffer = create_buffer(
             "ProGPU native path uniforms",
             std::max<std::uint64_t>(uniform_bytes, sizeof(gpu_path_uniforms)),
@@ -825,18 +905,20 @@ progpu_native_status render_paths(
                         WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
             }
         }
-        path_record_buffer = create_buffer(
+        path_record_buffer = staging_buffer(
             "ProGPU native path records",
             path_records.size() * sizeof(gpu_path_record),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        path_segment_buffer = create_buffer(
+        path_segment_buffer = staging_buffer(
             "ProGPU native path segments",
             frame->segment_count * sizeof(progpu_native_path_segment),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        coverage_buffer = create_buffer(
+        const std::uint64_t coverage_alloc_bytes =
+            (coverage_staging_bytes + 3U) & ~std::uint64_t{3U};
+        coverage_buffer = staging_buffer(
             "ProGPU native path coverage staging",
-            coverage_staging_bytes,
-            WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+            coverage_alloc_bytes,
+            WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
         coverage_combine_uniform_buffer = create_buffer(
             "ProGPU native path coverage combine uniforms",
             std::max<std::size_t>(
@@ -1234,6 +1316,11 @@ progpu_native_status render_paths(
             wgpuComputePassEncoderRelease(compute_pass);
             return true;
         };
+        if (coverage_staging_bytes != 0U && coverage_buffer != nullptr) {
+            const std::uint64_t clear_bytes =
+                (coverage_staging_bytes + 3U) & ~std::uint64_t{3U};
+            wgpuCommandEncoderClearBuffer(encoder, coverage_buffer, 0U, clear_bytes);
+        }
         if (!encode_raster_pass(
                 "ProGPU native path coverage pass",
                 raster_bind_group,
@@ -1419,7 +1506,65 @@ progpu_native_status render_paths(
             wgpuComputePassEncoderRelease(combine_pass);
         }
 
-        for (const auto& raster : engine->path_rasters) {
+        // Many rasters go into the atlas with one draw of the scatter pass, which
+        // writes the texels their copies would; a few are copied, one command each.
+        constexpr std::size_t scatter_min_rasters = 8U;
+        bool scattered = false;
+        if (engine->path_rasters.size() >= scatter_min_rasters &&
+            engine->path_atlas_texture_view != nullptr &&
+            ensure_path_scatter_pipeline(*engine)) {
+            std::vector<std::uint32_t> words;
+            words.reserve(engine->path_rasters.size() * 8U);
+            for (const auto& raster : engine->path_rasters) {
+                words.insert(words.end(), {raster.atlas_x, raster.atlas_y, raster.width, raster.height,
+                    raster.output_offset, raster.output_bytes_per_row, engine->path_atlas_size, 0U});
+            }
+            temporary.scatter_rasters = staging_buffer(
+                "ProGPU native path coverage scatter rasters",
+                words.size() * sizeof(std::uint32_t),
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+            if (temporary.scatter_rasters != nullptr) {
+                wgpuQueueWriteBuffer(engine->queue, temporary.scatter_rasters, 0U, words.data(),
+                    words.size() * sizeof(std::uint32_t));
+                const std::array<WGPUBindGroupEntry, 2U> entries{{
+                    {nullptr, 0U, coverage_buffer, 0U, coverage_staging_bytes, nullptr, nullptr},
+                    {nullptr, 1U, temporary.scatter_rasters, 0U, words.size() * sizeof(std::uint32_t), nullptr,
+                        nullptr},
+                }};
+                WGPUBindGroupDescriptor group_descriptor{};
+                group_descriptor.label =
+                    progpu::native::webgpu::string_view("ProGPU native path coverage scatter bind group");
+                group_descriptor.layout = engine->path_scatter_layout;
+                group_descriptor.entryCount = entries.size();
+                group_descriptor.entries = entries.data();
+                temporary.scatter_bind_group = wgpuDeviceCreateBindGroup(engine->device, &group_descriptor);
+            }
+            if (temporary.scatter_bind_group != nullptr) {
+                WGPURenderPassColorAttachment scatter_attachment{};
+                progpu::native::webgpu::initialize_color_attachment(scatter_attachment);
+                scatter_attachment.view = engine->path_atlas_texture_view;
+                scatter_attachment.loadOp = WGPULoadOp_Load;
+                scatter_attachment.storeOp = WGPUStoreOp_Store;
+                WGPURenderPassDescriptor scatter_descriptor{};
+                scatter_descriptor.label =
+                    progpu::native::webgpu::string_view("ProGPU native path coverage scatter pass");
+                scatter_descriptor.colorAttachmentCount = 1U;
+                scatter_descriptor.colorAttachments = &scatter_attachment;
+                WGPURenderPassEncoder scatter_pass =
+                    wgpuCommandEncoderBeginRenderPass(encoder, &scatter_descriptor);
+                if (scatter_pass != nullptr) {
+                    wgpuRenderPassEncoderSetPipeline(scatter_pass, engine->path_scatter_pipeline);
+                    wgpuRenderPassEncoderSetBindGroup(scatter_pass, 0U, temporary.scatter_bind_group, 0U, nullptr);
+                    wgpuRenderPassEncoderDraw(scatter_pass, 6U,
+                        static_cast<std::uint32_t>(engine->path_rasters.size()), 0U, 0U);
+                    wgpuRenderPassEncoderEnd(scatter_pass);
+                    wgpuRenderPassEncoderRelease(scatter_pass);
+                    scattered = true;
+                }
+            }
+        }
+        for (std::size_t index = 0U; !scattered && index < engine->path_rasters.size(); ++index) {
+            const auto& raster = engine->path_rasters[index];
             progpu::native::webgpu::image_copy_buffer source{};
             source.buffer = coverage_buffer;
             source.layout.offset = raster.output_offset;
@@ -1439,13 +1584,13 @@ progpu_native_status render_paths(
     }
 
     const std::uint32_t selected_first_index =
-        engine->semantic_path_draw_active
-        ? engine->semantic_path_first_index
+        engine->compiled->path_draw_active
+        ? engine->compiled->path_first_index
         : 0U;
     const std::uint32_t selected_index_count =
-        engine->semantic_path_draw_active
-        ? engine->semantic_path_index_count
-        : static_cast<std::uint32_t>(engine->path_indices.size());
+        engine->compiled->path_draw_active
+        ? engine->compiled->path_index_count
+        : static_cast<std::uint32_t>(engine->compiled->path_indices.size());
     if (!engine->semantic_prepare_only) {
     WGPURenderPassColorAttachment color_attachment{};
     progpu::native::webgpu::initialize_color_attachment(color_attachment);
@@ -1479,9 +1624,9 @@ progpu_native_status render_paths(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path render pass could not be created.");
     }
-    if (selected_first_index > engine->path_indices.size() ||
+    if (selected_first_index > engine->compiled->path_indices.size() ||
         selected_index_count >
-            engine->path_indices.size() - selected_first_index) {
+            engine->compiled->path_indices.size() - selected_first_index) {
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
         if (owns_encoder) {
@@ -1498,14 +1643,14 @@ progpu_native_status render_paths(
         }
         wgpuRenderPassEncoderSetPipeline(pass, engine->analytic_pipeline);
         wgpuRenderPassEncoderSetBindGroup(
-            pass, 0U, engine->analytic_uniform_bind_group, 0U, nullptr);
+            pass, 0U, engine->compiled->analytic_uniform_bind_group, 0U, nullptr);
         wgpuRenderPassEncoderSetBindGroup(
             pass, 1U, engine->path_atlas_bind_group, 0U, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(
-            pass, 0U, engine->path_vertex_buffer, 0U, vertex_bytes);
+            pass, 0U, engine->compiled->path_vertex_buffer, 0U, vertex_bytes);
         wgpuRenderPassEncoderSetIndexBuffer(
             pass,
-            engine->path_index_buffer,
+            engine->compiled->path_index_buffer,
             WGPUIndexFormat_Uint32,
             0U,
             index_bytes);
@@ -1577,21 +1722,48 @@ progpu_native_status render_paths(
             draw_state);
     }
 
+    // The vertices name tiles of this epoch, and the commands that draw them
+    // (the scene path records them) the atlas bind group of now.
+    if (!compiled_payload_hit) {
+        atlas_cache.retain(
+            engine->compiled->path_atlas_epoch,
+            engine->compiled->path_atlas_area,
+            compile_area);
+        engine->compiled->path_atlas_area = compile_area;
+    }
+    engine->compiled->path_atlas_epoch = atlas_cache.epoch();
+    engine->compiled->path_atlas_bind_group = engine->path_atlas_bind_group;
+    atlas_guard.armed = false;
+
     std::uint64_t payload_hash = 0U;
     if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U) {
+        if (retain_compiled_payload && engine->compiled->path_payload_hash_stale) {
+            auto hash = append_content_hash64(
+                14695981039346656037ULL,
+                engine->compiled->path_vertices.data(),
+                engine->compiled->path_vertices.size() * sizeof(progpu::native::vector_vertex));
+            hash = append_content_hash64(hash, engine->compiled->path_indices.data(),
+                engine->compiled->path_indices.size() * sizeof(std::uint32_t));
+            if (engine->compiled->path_payload_hash_brushes) {
+                hash = append_content_hash64(hash, engine->compiled->path_brush_bytes.data(),
+                    engine->compiled->path_brush_bytes.size());
+            }
+            engine->compiled->path_payload_hash = hash;
+            engine->compiled->path_payload_hash_stale = false;
+        }
         payload_hash = retain_compiled_payload
-            ? engine->path_payload_hash
+            ? engine->compiled->path_payload_hash
             : append_content_hash64(
                 append_content_hash64(
                     append_content_hash64(
                         14695981039346656037ULL,
-                        engine->path_vertices.data(),
+                        engine->compiled->path_vertices.data(),
                         vertex_bytes),
-                    engine->path_indices.data(),
+                    engine->compiled->path_indices.data(),
                     index_bytes),
-                engine->path_brush_bytes.data(),
-                engine->path_brush_bytes.size());
+                engine->compiled->path_brush_bytes.data(),
+                engine->compiled->path_brush_bytes.size());
     }
     engine->last_error.clear();
     if (metrics != nullptr && metrics->struct_size >=
@@ -1603,15 +1775,15 @@ progpu_native_status render_paths(
             ? 0U
             : 1U;
         metrics->vertex_count = static_cast<std::uint32_t>(
-            engine->path_vertices.size());
+            engine->compiled->path_vertices.size());
         metrics->index_count = static_cast<std::uint32_t>(
-            engine->path_indices.size());
+            engine->compiled->path_indices.size());
         metrics->rasterized_path_count = rasterized_path_count;
         metrics->atlas_width = engine->path_atlas_size;
         metrics->atlas_height = engine->path_atlas_size;
         metrics->atlas_generation = engine->path_atlas_generation;
-        metrics->vertex_upload_bytes = upload_draw_payload ? vertex_bytes : 0U;
-        metrics->index_upload_bytes = upload_draw_payload ? index_bytes : 0U;
+        metrics->vertex_upload_bytes = path_vertex_upload_bytes;
+        metrics->index_upload_bytes = path_index_upload_bytes;
         metrics->brush_upload_bytes = upload_brush_payload ? brush_bytes : 0U;
         metrics->path_upload_bytes = path_upload_bytes;
         metrics->coverage_staging_bytes = coverage_staging_bytes;

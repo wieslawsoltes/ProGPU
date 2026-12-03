@@ -60,13 +60,14 @@ bool create_image_mask_resources(progpu_native_engine& engine) {
         engine.image_masked_color_matrix_pipeline != nullptr) {
         return true;
     }
-    if (engine.image_pipeline == nullptr || engine.image_shader == nullptr ||
+    if (engine.image_pipeline == nullptr ||
         engine.image_uniform_layout == nullptr ||
         engine.image_texture_layout == nullptr ||
         engine.image_mask_layout != nullptr ||
         engine.image_mask_uniform_buffer != nullptr ||
         engine.image_color_matrix_pipeline != nullptr ||
-        engine.image_masked_color_matrix_pipeline != nullptr) {
+        engine.image_masked_color_matrix_pipeline != nullptr ||
+        !ensure_image_shader(engine)) {
         return false;
     }
 

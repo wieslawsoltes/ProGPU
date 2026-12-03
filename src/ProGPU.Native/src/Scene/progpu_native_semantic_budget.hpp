@@ -84,27 +84,31 @@ struct scissor final {
 };
 
 inline constexpr std::uint32_t max_draw_passes = 16U * 1024U;
+inline constexpr std::uint32_t max_draw_commands = PROGPU_NATIVE_SCENE_MAX_COMMANDS;
 inline constexpr std::uint32_t max_effect_passes = 16U * 1024U;
 inline constexpr std::uint32_t max_cached_layers =
     PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS;
 inline constexpr std::uint32_t cached_layer_slot_base =
     PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS;
-inline constexpr std::uint32_t layer_slot_count =
+// The pages of the groups rendered before the root pass, one per nesting depth.
+inline constexpr std::uint32_t group_page_slot_base =
     PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS + max_cached_layers;
+inline constexpr std::uint32_t layer_slot_count =
+    group_page_slot_base + PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS;
 inline constexpr std::uint32_t effect_uniform_alignment = 256U;
 inline constexpr std::uint64_t max_vertex_bytes =
-    256ULL * 1024ULL * 1024ULL;
+    512ULL * 1024ULL * 1024ULL;
 inline constexpr std::uint64_t max_index_bytes =
-    64ULL * 1024ULL * 1024ULL;
+    128ULL * 1024ULL * 1024ULL;
 inline constexpr std::uint64_t max_texture_bytes =
     256ULL * 1024ULL * 1024ULL;
 inline constexpr std::uint64_t max_coverage_bytes =
     256ULL * 1024ULL * 1024ULL;
 inline constexpr std::uint64_t max_total_compiled_bytes =
-    512ULL * 1024ULL * 1024ULL;
+    1024ULL * 1024ULL * 1024ULL;
 
 struct compilation_budget {
-    std::uint32_t draw_passes = 0U;
+    std::uint32_t draw_commands = 0U;
     std::uint64_t vertex_bytes = 0U;
     std::uint64_t index_bytes = 0U;
     std::uint64_t texture_bytes = 0U;
@@ -129,7 +133,7 @@ struct compilation_budget {
         std::uint64_t next_indices = 0U;
         std::uint64_t next_textures = 0U;
         std::uint64_t next_coverage = 0U;
-        if (draw_passes == max_draw_passes ||
+        if (draw_commands == max_draw_commands ||
             !checked_add(vertex_bytes, vertices,
                 max_vertex_bytes, next_vertices) ||
             !checked_add(index_bytes, indices,
@@ -145,7 +149,7 @@ struct compilation_budget {
         if (total > max_total_compiled_bytes) {
             return false;
         }
-        ++draw_passes;
+        ++draw_commands;
         vertex_bytes = next_vertices;
         index_bytes = next_indices;
         texture_bytes = next_textures;

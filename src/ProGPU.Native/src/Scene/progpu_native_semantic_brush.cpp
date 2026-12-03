@@ -9,9 +9,84 @@
 #include <limits>
 #include <new>
 #include <unordered_map>
+#include <vector>
 
 namespace progpu::native::semantic {
 namespace {
+
+// Positions by key for one compile of a brush page: an open-addressed table that
+// keeps its slots across the compiles of a thread, where a node-based map would
+// allocate for every distinct brush of every frame.
+template<typename Key, typename Hash>
+class compile_positions final {
+public:
+    static constexpr std::uint32_t none = 0xFFFFFFFFU;
+
+    // Empties the table for a compile of about `expected` keys: only that many
+    // slots are cleared and used, so a small compile after a large one does not
+    // clear the large one's table. Throws std::bad_alloc.
+    void reset(std::size_t expected) {
+        std::size_t size = 16U;
+        while (size < expected * 2U && size < (std::size_t{1} << 30U)) {
+            size *= 2U;
+        }
+        if (slots_.size() < size) {
+            slots_.resize(size);
+        }
+        size_ = size;
+        std::fill(slots_.begin(), slots_.begin() + static_cast<std::ptrdiff_t>(size_), slot{});
+        count_ = 0U;
+    }
+
+    std::uint32_t find(const Key& key) const noexcept {
+        const std::size_t mask = size_ - 1U;
+        for (std::size_t at = Hash{}(key) & mask;; at = (at + 1U) & mask) {
+            const slot& value = slots_[at];
+            if (!value.used) {
+                return none;
+            }
+            if (value.key == key) {
+                return value.position;
+            }
+        }
+    }
+
+    // Adds a key the table does not hold. Throws std::bad_alloc.
+    void add(const Key& key, std::uint32_t position) {
+        if ((count_ + 1U) * 2U > size_) {
+            std::vector<slot> grown(std::max(slots_.size(), size_ * 2U));
+            for (std::size_t at = 0U; at < size_; ++at) {
+                if (slots_[at].used) {
+                    place(grown, size_ * 2U, slots_[at]);
+                }
+            }
+            slots_.swap(grown);
+            size_ *= 2U;
+        }
+        place(slots_, size_, slot{key, position, true});
+        ++count_;
+    }
+
+private:
+    struct slot {
+        Key key{};
+        std::uint32_t position = 0U;
+        bool used = false;
+    };
+
+    static void place(std::vector<slot>& slots, std::size_t size, const slot& value) noexcept {
+        const std::size_t mask = size - 1U;
+        std::size_t at = Hash{}(value.key) & mask;
+        while (slots[at].used) {
+            at = (at + 1U) & mask;
+        }
+        slots[at] = value;
+    }
+
+    std::vector<slot> slots_{};
+    std::size_t size_ = 0U;
+    std::size_t count_ = 0U;
+};
 
 template<typename T>
 T read_record(const std::byte* bytes, std::size_t offset) noexcept {
@@ -190,20 +265,33 @@ bool compile_brush_page(
     const progpu_native_scene_header& header,
     std::uint64_t scene_hash,
     semantic_brush_page& page) noexcept {
+    // The page is compiled into the containers of the page before, which keep
+    // their capacity: a large scene compiled again on every frame does not grow
+    // them from nothing each time. A failed compile leaves the page invalid.
+    semantic_brush_page compiled{};
+    compiled.brushes = std::move(page.brushes);
+    compiled.gradient_stops = std::move(page.gradient_stops);
+    compiled.remapped_indices = std::move(page.remapped_indices);
+    compiled.command_draws = std::move(page.command_draws);
+    page = semantic_brush_page{};
+    compiled.brushes.clear();
+    compiled.gradient_stops.clear();
+    compiled.remapped_indices.clear();
+    compiled.command_draws.clear();
     try {
-        semantic_brush_page compiled{};
-        compiled.brushes.reserve(64U);
-        compiled.gradient_stops.reserve(64U);
+        // A scene of a few commands (a retained group's) keeps a few brushes: the
+        // page is kept with its compile, so it reserves no more than its commands.
+        const std::size_t expected = std::min<std::size_t>(64U, header.command_count + 1U);
+        compiled.brushes.reserve(expected);
+        compiled.gradient_stops.reserve(expected);
         compiled.command_draws.resize(header.command_count);
         compiled.brushes.push_back(solid_sentinel());
         compiled.gradient_stops.push_back({});
 
-        std::unordered_map<brush_variant_key, std::uint32_t,
-            brush_variant_hash> variants;
-        std::unordered_map<brush_stop_key, std::uint32_t,
-            brush_stop_hash> stop_ranges;
-        variants.reserve(64U);
-        stop_ranges.reserve(32U);
+        thread_local compile_positions<brush_variant_key, brush_variant_hash> variants;
+        thread_local compile_positions<brush_stop_key, brush_stop_hash> stop_ranges;
+        variants.reset(static_cast<std::size_t>(header.command_count) + 1U);
+        stop_ranges.reset(std::min<std::size_t>(32U, static_cast<std::size_t>(header.command_count) + 1U));
         semantic_state_cursor state_cursor(bytes, header);
         for (std::uint32_t command_index = 0U;
              command_index < header.command_count;
@@ -264,8 +352,8 @@ bool compile_brush_page(
                     local_index,
                     std::bit_cast<std::uint32_t>(opacity)};
                 const auto found = variants.find(key);
-                if (found != variants.end()) {
-                    compiled.remapped_indices.push_back(found->second);
+                if (found != variants.none) {
+                    compiled.remapped_indices.push_back(found);
                     continue;
                 }
                 if (compiled.brushes.size() >
@@ -287,8 +375,8 @@ bool compile_brush_page(
                         brush.stop_offset,
                         physical_stop_count};
                     const auto retained_range = stop_ranges.find(stop_key);
-                    if (retained_range != stop_ranges.end()) {
-                        brush.stop_offset = retained_range->second;
+                    if (retained_range != stop_ranges.none) {
+                        brush.stop_offset = retained_range;
                     } else {
                         const std::size_t retained_stop_count =
                             compiled.gradient_stops.size() - 1U;
@@ -313,7 +401,7 @@ bool compile_brush_page(
                                             sizeof(
                                                 progpu_native_scene_gradient_stop)));
                         }
-                        stop_ranges.emplace(stop_key, packed_stop_offset);
+                        stop_ranges.add(stop_key, packed_stop_offset);
                         brush.stop_offset = packed_stop_offset;
                     }
                     if (brush.stop_offset == 0U) {
@@ -323,7 +411,7 @@ bool compile_brush_page(
                 const auto packed_index = static_cast<std::uint32_t>(
                     compiled.brushes.size());
                 compiled.brushes.push_back(brush);
-                variants.emplace(key, packed_index);
+                variants.add(key, packed_index);
                 compiled.remapped_indices.push_back(packed_index);
             }
         }
