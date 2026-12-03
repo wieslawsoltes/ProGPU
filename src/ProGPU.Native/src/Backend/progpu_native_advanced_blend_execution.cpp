@@ -115,7 +115,7 @@ bool create_advanced_blend_pipeline(progpu_native_engine& engine) {
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
     engine.semantic_advanced_blend_pipeline =
-        wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+        engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::destination_blend, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return engine.semantic_advanced_blend_pipeline != nullptr;
 }
@@ -521,6 +521,12 @@ bool encode_semantic_root_copy(
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     return copied;
+}
+
+
+// The prewarm of #466 makes this family before its first draw.
+bool prewarm_destination_blend(progpu_native_engine& engine) {
+    return create_advanced_blend_pipeline(engine);
 }
 
 } // namespace progpu::native::execution

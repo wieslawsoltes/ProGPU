@@ -106,6 +106,11 @@ progpu_native_status render_solid(
 
     const std::uint64_t vertex_bytes =
         engine->compiled->vertices.size() * sizeof(progpu::native::vector_vertex);
+    if (!engine->compiled->vertices.empty() && !ensure_solid_pipeline(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native solid rectangle pipeline could not be created.");
+    }
     if (!engine->ensure_vertex_buffer(vertex_bytes)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,

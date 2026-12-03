@@ -170,7 +170,7 @@ WGPURenderPipeline create_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    return wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    return engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::retained_3d, descriptor);
 }
 
 bool create_semantic_3d_resources(progpu_native_engine& engine) {
@@ -998,6 +998,16 @@ progpu_native_status encode_semantic_3d_bundle_draw(
             record);
     }
     return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+
+// The prewarm of #466 makes every pipeline of retained 3D.
+bool prewarm_retained_3d(progpu_native_engine& engine) {
+    pipeline_requirements required{};
+    required.line = required.mesh = required.front = required.back = true;
+    required.strip = required.front_strip = required.back_strip = true;
+    required.edge = required.occluded_edge = true;
+    return create_semantic_3d_resources(engine) && ensure_semantic_3d_pipelines(engine, required);
 }
 
 } // namespace progpu::native::execution

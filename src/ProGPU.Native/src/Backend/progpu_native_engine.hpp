@@ -18,6 +18,7 @@
 #include "progpu_native_semantic_identity.hpp"
 #include "progpu_native_semantic_text_style.hpp"
 #include "progpu_webgpu_compat.hpp"
+#include "progpu_native_pipeline_cache.hpp"
 #include "progpu_native_group_tree.hpp"
 #include "progpu_native_semantic_draw_bounds.hpp"
 #include "progpu_native_semantic_replay.hpp"
@@ -689,6 +690,14 @@ struct progpu_native_engine {
     progpu::native::gpu_memory_inventory memory_inventory;
     std::thread::id owner_thread;
     progpu::native::webgpu::dispatch webgpu_dispatch{};
+    // What the frames of this engine did; its dispatch table points here.
+    progpu::native::frame_counters frame_counters;
+    // The keys a host used (pipeline record) and its requests of the store.
+    progpu::native::pipeline_cache pipelines;
+    // The pipelines and shader modules of the device, shared by its engines.
+    // Released after the destructor's dispatch scope, when the last engine of
+    // the device goes, so the store can join its prewarm worker.
+    std::shared_ptr<progpu::native::device_pipeline_store> pipeline_store;
     // The trees of retained groups, one per scene id (docs/native/retained-groups.md).
     std::unordered_map<std::uint64_t, progpu::native::groups::tree> group_trees;
     // The scene stream of each tree as last flattened (stage 1 of #470).
@@ -706,6 +715,7 @@ struct progpu_native_engine {
     // from their live parent. Their frame uniforms and every mutable scene
     // resource remain independently owned.
     bool borrows_shared_vector_pipeline = false;
+    bool owns_solid_pipeline = false;
     bool borrows_shared_vector_shader = false;
     // The owning picture parent outlives this child. Its immutable analytic
     // pipeline and layouts may be borrowed; child resource readiness is separate.
@@ -1511,7 +1521,7 @@ struct progpu_native_engine {
                                 std::uint32_t x, std::uint32_t y,
                                 std::uint32_t z) noexcept {
         if (!compute_trace.enabled()) return;
-        const std::pair<WGPUComputePipeline, const char*> pipelines[]{
+        const std::pair<WGPUComputePipeline, const char*> traced[]{
             {path_raster_pipeline, "path_signed"},
             {path_raster_single_path_pipeline, "path_single"},
             {path_raster_linear_path_pipeline, "path_linear"},
@@ -1534,7 +1544,7 @@ struct progpu_native_engine {
         const char* name = "unknown";
         std::uint32_t slot = 0U;
         if (selected != nullptr) {
-            for (const auto& [owned_pipeline, key] : pipelines) {
+            for (const auto& [owned_pipeline, key] : traced) {
                 if (owned_pipeline == selected) { name = key; break; }
             }
             for (std::uint32_t index = 0U;
@@ -3434,7 +3444,7 @@ struct progpu_native_engine {
         if (semantic_mask_chain_layout != nullptr) {
             wgpuBindGroupLayoutRelease(semantic_mask_chain_layout);
         }
-        if (pipeline != nullptr && !borrows_shared_vector_pipeline) {
+        if (pipeline != nullptr && (!borrows_shared_vector_pipeline || owns_solid_pipeline)) {
             wgpuRenderPipelineRelease(pipeline);
         }
         if (shader != nullptr && !borrows_shared_vector_shader) {

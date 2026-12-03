@@ -164,9 +164,7 @@ bool create_analytic_masked_pipeline(progpu_native_engine& engine) {
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment_state;
-    engine.analytic_masked_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    engine.analytic_masked_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::masked_vector, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return engine.analytic_masked_pipeline != nullptr;
 }
@@ -258,9 +256,10 @@ WGPURenderPipeline create_analytic_fragment_variant(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment_state;
-    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(
+    WGPURenderPipeline pipeline = engine.pipelines.render(
         engine.device,
-        &descriptor);
+        ::progpu::native::pipeline_family::analytic_primitive,
+        descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return pipeline;
 }
@@ -276,21 +275,6 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
             !create_analytic_pipeline(engine)) ||
         !create_analytic_bind_group_layouts(engine)) {
         return false;
-    }
-    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
-    if (engine.analytic_solid_box_pipeline == nullptr) {
-        engine.analytic_solid_box_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::analytic_solid_box);
-    }
-    if (engine.analytic_opaque_pipeline == nullptr) {
-        engine.analytic_opaque_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::analytic_opaque);
-    }
-    if (engine.analytic_solid_box_pipeline != nullptr &&
-        engine.analytic_opaque_pipeline != nullptr) {
-        return true;
     }
     if (engine.solid_box_family_shader == nullptr) {
         progpu::native::webgpu::wgsl_source wgsl(
@@ -313,10 +297,6 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
             "fs_solid_box_unmasked",
             true,
             "ProGPU native solid-box vector pipeline");
-        cache.put(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::analytic_solid_box,
-            engine.analytic_solid_box_pipeline);
     }
     if (engine.analytic_opaque_pipeline == nullptr) {
         engine.analytic_opaque_pipeline = create_analytic_fragment_variant(
@@ -324,10 +304,6 @@ bool create_analytic_family_pipelines(progpu_native_engine& engine) {
             "fs_opaque_fill",
             false,
             "ProGPU native opaque fill vector pipeline");
-        cache.put(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::analytic_opaque,
-            engine.analytic_opaque_pipeline);
     }
     return engine.analytic_solid_box_pipeline != nullptr &&
         engine.analytic_opaque_pipeline != nullptr;

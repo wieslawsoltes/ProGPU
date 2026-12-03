@@ -135,7 +135,8 @@ std::shared_ptr<semantic_shader_program> program_for(progpu_native_engine& engin
     pipeline.primitive.cullMode = WGPUCullMode_None;
     pipeline.multisample.count = 1U; pipeline.multisample.mask = 0xFFFFFFFFU;
     pipeline.fragment = &fragment;
-    program->pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &pipeline);
+    program->pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::shader_effect, pipeline,
+        ::progpu::native::pipeline_fingerprint::mix(0xCBF29CE484222325ULL, std::string_view(source)));
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (program->pipeline == nullptr) return {};
     engine.semantic_shader_programs.push_back(program);

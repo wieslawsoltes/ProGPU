@@ -49,6 +49,18 @@ pub mod image {
     include!("image.rs");
 }
 
+/// What the engine did in a frame and what it cost (`progpu_native_engine_read_frame_counters`):
+/// [`counters::frame_counters`].
+pub mod counters {
+    include!("counters.rs");
+}
+
+/// The record of the pipelines a host used, by key (`progpu_native_engine_write_pipeline_record`):
+/// [`pipelines::pipeline_record`] and [`pipelines::set_pipeline_record`].
+pub mod pipelines {
+    include!("pipelines.rs");
+}
+
 /// The JS-WebGPU binary bridge and canvas swap chain on wasm32-unknown-emscripten
 /// (zero `wgpu` crate, zero `emdawnwebgpu`).
 #[cfg(target_os = "emscripten")]

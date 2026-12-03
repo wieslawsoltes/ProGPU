@@ -142,9 +142,7 @@ WGPURenderPipeline create_text_render_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    WGPURenderPipeline result = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    WGPURenderPipeline result = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::masked_text, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return result;
 }

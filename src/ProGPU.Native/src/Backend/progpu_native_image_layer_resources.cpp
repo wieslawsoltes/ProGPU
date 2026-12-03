@@ -193,13 +193,6 @@ bool create_image_resources(progpu_native_engine& engine) {
     if (engine.image_pipeline != nullptr) return true;
     if (!create_image_binding_resources(engine)) return false;
 
-    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
-    if (WGPURenderPipeline cached = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::image_retained_unmasked)) {
-        engine.image_pipeline = cached;
-        return true;
-    }
     if (engine.image_unmasked_shader == nullptr) {
         progpu::native::webgpu::wgsl_source wgsl(
             progpu::native::generated::native_texture_retained_unmasked_wgsl,
@@ -285,17 +278,11 @@ bool create_image_resources(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment;
-    engine.image_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.image_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::retained_image, pipeline_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.image_pipeline == nullptr) {
         return false;
     }
-    cache.put(
-        engine.device, engine.target_format,
-        progpu::native::shared_pipeline_kind::image_retained_unmasked,
-        engine.image_pipeline);
 
     return true;
 }
@@ -455,9 +442,7 @@ bool create_layer_resources(progpu_native_engine& engine) {
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    engine.layer_composite_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    engine.layer_composite_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::group_composite, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.layer_composite_pipeline == nullptr) {
         return false;
@@ -715,9 +700,7 @@ bool create_layer_mask_resources(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment;
-    engine.layer_mask_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.layer_mask_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::masked_group_composite, pipeline_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.layer_mask_pipeline == nullptr) {
         return false;
@@ -967,9 +950,12 @@ WGPURenderPipeline get_or_create_fixed_group_blend_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &descriptor);
+    // The recipe of the prewarm: the blend mode and the switches of this variant.
+    const std::uint32_t recipe = (blend_mode & 0xFFU) | (masked ? 1U << 8U : 0U) |
+        (coverage_only ? 1U << 9U : 0U) | (static_cast<std::uint32_t>(channels) << 10U) |
+        (linear_byte_opacity ? 1U << 12U : 0U);
+    pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::fixed_group_blend,
+        descriptor, 0U, recipe);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return pipeline;
 }
@@ -1060,9 +1046,7 @@ bool create_advanced_group_blend_resources(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment;
-    engine.group_blend_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.group_blend_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::advanced_group_blend, pipeline_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.group_blend_pipeline == nullptr) {
         return false;

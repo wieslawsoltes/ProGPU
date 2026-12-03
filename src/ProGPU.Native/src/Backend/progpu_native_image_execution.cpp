@@ -165,9 +165,7 @@ bool create_image_mask_resources(progpu_native_engine& engine) {
     pipeline_descriptor.multisample.count = 1U;
     pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
     pipeline_descriptor.fragment = &fragment;
-    engine.image_mask_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.image_mask_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::image_mask, pipeline_descriptor);
     // Direct image frames accept straight-alpha sources only, unlike mixed
     // retained scene commands. Keep their established fixed-function alpha
     // multiplication; shader premultiplication changes D3D12 UNORM rounding.
@@ -175,17 +173,13 @@ bool create_image_mask_resources(progpu_native_engine& engine) {
     fragment.entryPoint = ::progpu::native::webgpu::string_view("fs_main");
     pipeline_descriptor.label = ::progpu::native::webgpu::string_view(
         "ProGPU native straight-alpha masked image pipeline");
-    engine.image_straight_mask_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.image_straight_mask_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::image_mask, pipeline_descriptor);
     // The color-matrix entry points explicitly return straight RGB.
     fragment.entryPoint = ::progpu::native::webgpu::string_view(
         "fs_main_color_matrix_unmasked");
     pipeline_descriptor.label = ::progpu::native::webgpu::string_view(
         "ProGPU native retained image color-matrix pipeline");
-    engine.image_color_matrix_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.image_color_matrix_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::image_mask, pipeline_descriptor);
     const std::array<WGPUBindGroupLayout, 4U> combined_layouts{{
         engine.image_uniform_layout,
         engine.image_texture_layout,
@@ -212,9 +206,7 @@ bool create_image_mask_resources(progpu_native_engine& engine) {
             ::progpu::native::webgpu::string_view(
                 "ProGPU native retained masked color-matrix image pipeline");
         engine.image_masked_color_matrix_pipeline =
-            wgpuDeviceCreateRenderPipeline(
-                engine.device,
-                &pipeline_descriptor);
+            engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::image_mask, pipeline_descriptor);
         wgpuPipelineLayoutRelease(combined_layout);
     }
     wgpuPipelineLayoutRelease(pipeline_layout);

@@ -54,7 +54,7 @@ bool ensure_target_clear_pipeline(progpu_native_engine& engine) {
         pipeline.multisample.count = 1U;
         pipeline.multisample.mask = 0xFFFFFFFFU;
         pipeline.fragment = &fragment;
-        owned.pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &pipeline);
+        owned.pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::target_clear, pipeline);
         return owned.pipeline != nullptr;
     };
     if (create()) return true;
@@ -116,6 +116,11 @@ progpu_native_status encode_target_clear(progpu_native_engine& engine,
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+// The prewarm of #466 makes this family before its first draw.
+bool prewarm_target_clear(progpu_native_engine& engine) {
+    return ensure_target_clear_pipeline(engine);
 }
 
 progpu_native_status encode_target_clear_in_pass(progpu_native_engine& engine,

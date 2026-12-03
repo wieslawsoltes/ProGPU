@@ -1048,6 +1048,12 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_layer_effects.cpp
     src/Backend/progpu_native_backdrop_execution.cpp
     src/Backend/progpu_native.cpp
+    src/Backend/progpu_native_pipeline_record.cpp
+    src/Backend/progpu_native_prewarm.cpp
+    src/Backend/progpu_native_prewarm.hpp
+    src/Backend/progpu_native_pipeline_record.hpp
+    src/Backend/progpu_native_pipeline_cache.hpp
+    src/Backend/progpu_native_pipeline_key.hpp
     src/Backend/progpu_native_child_engine.hpp
     src/Backend/progpu_native_draw_state.cpp
     src/Backend/progpu_native_draw_state.hpp
@@ -1092,6 +1098,8 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_webgpu_resources.hpp
     src/Backend/progpu_native_vector_execution.cpp
     src/Backend/progpu_webgpu_compat.hpp
+    src/Backend/progpu_native_frame_counters.hpp
+    src/Backend/progpu_native_pipeline_trace.hpp
     src/HitTesting/progpu_native_hit_testing_execution.cpp
     src/HitTesting/progpu_native_hit_testing_execution.hpp)
 
@@ -2540,6 +2548,9 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
         src/Backend/progpu_native_range_upload.hpp
         src/Backend/progpu_native_glyph_raster_identity.hpp
         src/Backend/progpu_native_mask_uniform_slots.hpp
+        src/Backend/progpu_native_frame_counters.hpp
+        src/Backend/progpu_native_pipeline_trace.hpp
+        src/Backend/progpu_native_pipeline_key.hpp
         src/Backend/progpu_native_path_dispatch.hpp
         src/Backend/progpu_native_effect_plan.cpp
         src/Backend/progpu_native_effect_plan.hpp

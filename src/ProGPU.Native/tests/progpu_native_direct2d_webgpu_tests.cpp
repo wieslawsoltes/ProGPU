@@ -1052,6 +1052,326 @@ std::vector<std::uint8_t> render_hinted_glyphs(const gpu_context& gpu,
 }
 #endif
 
+// The frame counters: what a frame created, uploaded and encoded, published
+// when its outermost render call returns; the same scene rendered again
+// creates no pipeline and writes no texture.
+void verify_frame_counters(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    progpu_native_engine* engine = create_engine(gpu);
+    progpu_native_frame_counters before{};
+    before.struct_size = sizeof(before);
+    require(progpu_native_engine_read_frame_counters(engine, &before) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        before.struct_size == sizeof(before) && before.frame_index == 0U &&
+        before.render_pipelines_total == 0U && before.shader_modules_total == 0U,
+        "engine creation waited for a pipeline or its shader module was not counted");
+    progpu_native_frame_counters short_counters{};
+    short_counters.struct_size = offsetof(progpu_native_frame_counters, groups_reencoded) - 1U;
+    require(progpu_native_engine_read_frame_counters(engine, &short_counters) ==
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+        "frame counters accepted a structure without its glyph counters");
+    progpu_native_frame_counters minimal{};
+    minimal.struct_size = offsetof(progpu_native_frame_counters, groups_reencoded);
+    minimal.groups_reencoded = 77U;
+    require(progpu_native_engine_read_frame_counters(engine, &minimal) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        minimal.struct_size == offsetof(progpu_native_frame_counters, groups_reencoded) &&
+        minimal.groups_reencoded == 77U,
+        "frame counters wrote past the size the caller knows");
+    progpu_native_status wrong_thread = PROGPU_NATIVE_STATUS_SUCCESS;
+    std::thread worker([&] {
+        progpu_native_frame_counters other{};
+        other.struct_size = sizeof(other);
+        wrong_thread = progpu_native_engine_read_frame_counters(engine, &other);
+    });
+    worker.join();
+    require(wrong_thread == PROGPU_NATIVE_STATUS_WRONG_THREAD, "frame counters were read from another thread");
+
+    semantic_scene_builder builder(0x9463U, 1U);
+    std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    require(builder.add_solid_brush({0.2F, 0.5F, 0.8F, 1.0F}, 1.0F, brush), "frame counter brush");
+    for (std::uint32_t index = 0U; index < 16U; ++index) {
+        progpu_native_analytic_primitive rectangle{};
+        rectangle.kind = PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+        rectangle.x = static_cast<float>((index % 4U) * 16U);
+        rectangle.y = static_cast<float>((index / 4U) * 16U);
+        rectangle.width = rectangle.height = 12.0F;
+        rectangle.corner_radius = 3.0F;
+        rectangle.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        rectangle.transform = semantic_scene_builder::identity_transform();
+        require(builder.draw_analytic({&rectangle, 1U}, {&brush, 1U},
+                    {rectangle.x, rectangle.y, rectangle.width, rectangle.height}),
+            "frame counter rectangle");
+    }
+    std::vector<std::byte> stream;
+    require(builder.build(stream), "frame counter scene");
+    progpu_native_scene_metrics scene_metrics{};
+    scene_metrics.struct_size = sizeof(scene_metrics);
+    require(progpu_native_engine_update_scene(engine, stream.data(), stream.size(), &scene_metrics) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "frame counter scene update");
+
+    WGPUTextureDescriptor texture_descriptor{};
+    texture_descriptor.label = "ProGPU frame counter target";
+    texture_descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    texture_descriptor.dimension = WGPUTextureDimension_2D;
+    texture_descriptor.size = {64U, 64U, 1U};
+    texture_descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    texture_descriptor.mipLevelCount = 1U;
+    texture_descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(gpu.device, &texture_descriptor);
+    require(texture != nullptr, "frame counter target texture");
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    require(view != nullptr, "frame counter target view");
+    const auto render = [&] {
+        progpu_native_scene_frame frame{};
+        frame.struct_size = sizeof(frame);
+        frame.width = frame.height = 64U;
+        frame.dpi_scale = 1.0F;
+        frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+        frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+        frame.scene_id = 0x9463U;
+        frame.generation = 1U;
+        progpu_native_scene_frame_metrics metrics{};
+        metrics.struct_size = sizeof(metrics);
+        require(progpu_native_engine_render_scene(engine, &frame, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "frame counter render");
+        progpu_native_frame_counters counters{};
+        counters.struct_size = sizeof(counters);
+        require(progpu_native_engine_read_frame_counters(engine, &counters) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "frame counter read");
+        return counters;
+    };
+    const auto first = render();
+    const auto second = render();
+    std::fprintf(stderr,
+        "Frame counters: first pipelines=%llu modules=%llu buffer=%llu/%llu texture=%llu passes=%llu draws=%llu "
+        "submits=%llu encode=%lluns; second pipelines=%llu buffer=%llu/%llu draws=%llu encode=%lluns\n",
+        static_cast<unsigned long long>(first.render_pipelines_created),
+        static_cast<unsigned long long>(first.shader_modules_created),
+        static_cast<unsigned long long>(first.buffer_upload_bytes),
+        static_cast<unsigned long long>(first.buffer_write_count),
+        static_cast<unsigned long long>(first.texture_upload_bytes),
+        static_cast<unsigned long long>(first.render_pass_count),
+        static_cast<unsigned long long>(first.draw_call_count),
+        static_cast<unsigned long long>(first.submit_count),
+        static_cast<unsigned long long>(first.encode_nanoseconds),
+        static_cast<unsigned long long>(second.render_pipelines_created),
+        static_cast<unsigned long long>(second.buffer_upload_bytes),
+        static_cast<unsigned long long>(second.buffer_write_count),
+        static_cast<unsigned long long>(second.draw_call_count),
+        static_cast<unsigned long long>(second.encode_nanoseconds));
+    require(first.frame_index == 1U && first.render_pass_count != 0U && first.draw_call_count != 0U &&
+        first.submit_count != 0U && first.buffer_upload_bytes != 0U && first.buffer_write_count != 0U &&
+        first.encode_nanoseconds != 0U,
+        "the first frame counted no pass, draw, submission or upload");
+    require(second.frame_index == 2U && second.render_pipelines_created == 0U &&
+        second.compute_pipelines_created == 0U && second.shader_modules_created == 0U &&
+        second.pipeline_create_nanoseconds == 0U && second.texture_upload_bytes == 0U &&
+        second.buffer_upload_bytes == 0U && second.buffer_write_count == 0U &&
+        second.render_pipelines_total == first.render_pipelines_total &&
+        second.groups_reencoded == 0U &&
+        second.draw_call_count + second.render_bundles_replayed != 0U,
+        "the unchanged frame created pipelines or uploaded what did not change");
+    // The record of the keys this engine used, read back by a second engine.
+    progpu_native_pipeline_record_info info{};
+    info.struct_size = sizeof(info);
+    require(progpu_native_engine_get_pipeline_record_info(engine, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        info.used_keys >= 1U && info.stored_keys == 0U && info.key_mismatches == 0U,
+        "the engine noted no pipeline keys or a key named two pipelines");
+    std::size_t record_size = 0U;
+    require(progpu_native_engine_write_pipeline_record(engine, nullptr, 0U, &record_size) ==
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT && record_size == 32U + 24U * info.used_keys,
+        "the pipeline record size is not its header and keys");
+    std::vector<std::byte> record(record_size);
+    require(progpu_native_engine_write_pipeline_record(engine, record.data(), record.size(), &record_size) ==
+            PROGPU_NATIVE_STATUS_SUCCESS && record_size == record.size(),
+        "the pipeline record was not written");
+    progpu_native_engine* reader = create_engine(gpu);
+    progpu_native_pipeline_record_info read_info{};
+    read_info.struct_size = sizeof(read_info);
+    require(progpu_native_engine_read_pipeline_record(reader, record.data(), record.size()) ==
+            PROGPU_NATIVE_STATUS_SUCCESS &&
+        progpu_native_engine_get_pipeline_record_info(reader, &read_info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        read_info.stored_keys == info.used_keys,
+        "a record of the same build, adapter and format was not stored");
+    auto foreign = record;
+    foreign[8] ^= std::byte{1};
+    require(progpu_native_engine_read_pipeline_record(reader, foreign.data(), foreign.size()) ==
+            PROGPU_NATIVE_STATUS_SUCCESS &&
+        progpu_native_engine_get_pipeline_record_info(reader, &read_info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        read_info.stored_keys == 0U,
+        "a record of another build was not ignored");
+    require(progpu_native_engine_read_pipeline_record(reader, record.data(), record.size() - 1U) ==
+            PROGPU_NATIVE_STATUS_SUCCESS &&
+        progpu_native_engine_get_pipeline_record_info(reader, &read_info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        read_info.stored_keys == 0U,
+        "a truncated record was not ignored");
+    progpu_native_engine_destroy(reader);
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    progpu_native_engine_destroy(engine);
+}
+
+// A scene of rounded rectangles on an engine, rendered into a target of its
+// own; returns the counters of the frame.
+struct counted_scene final {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+
+    explicit counted_scene(const gpu_context& gpu) {
+        WGPUTextureDescriptor descriptor{};
+        descriptor.label = "ProGPU prewarm target";
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {64U, 64U, 1U};
+        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        descriptor.mipLevelCount = 1U;
+        descriptor.sampleCount = 1U;
+        texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+        require(texture != nullptr, "prewarm target texture");
+        view = wgpuTextureCreateView(texture, nullptr);
+        require(view != nullptr, "prewarm target view");
+    }
+
+    ~counted_scene() {
+        wgpuTextureViewRelease(view);
+        wgpuTextureDestroy(texture);
+        wgpuTextureRelease(texture);
+    }
+
+    progpu_native_frame_counters render(progpu_native_engine* engine, std::uint64_t scene_id) const {
+        using progpu::native::semantic_scene_builder;
+        semantic_scene_builder builder(scene_id, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({0.8F, 0.4F, 0.1F, 1.0F}, 1.0F, brush), "prewarm brush");
+        for (std::uint32_t index = 0U; index < 8U; ++index) {
+            progpu_native_analytic_primitive shape{};
+            shape.kind = PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+            shape.x = static_cast<float>(index * 8U);
+            shape.width = shape.height = 6.0F;
+            shape.corner_radius = 2.0F;
+            shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            shape.transform = semantic_scene_builder::identity_transform();
+            require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {shape.x, 0.0F, 6.0F, 6.0F}),
+                "prewarm rectangle");
+        }
+        std::vector<std::byte> stream;
+        require(builder.build(stream), "prewarm scene");
+        progpu_native_scene_metrics scene_metrics{};
+        scene_metrics.struct_size = sizeof(scene_metrics);
+        require(progpu_native_engine_update_scene(engine, stream.data(), stream.size(), &scene_metrics) ==
+                PROGPU_NATIVE_STATUS_SUCCESS, "prewarm scene update");
+        progpu_native_scene_frame frame{};
+        frame.struct_size = sizeof(frame);
+        frame.width = frame.height = 64U;
+        frame.dpi_scale = 1.0F;
+        frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+        frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+        frame.scene_id = scene_id;
+        frame.generation = 1U;
+        progpu_native_scene_frame_metrics metrics{};
+        metrics.struct_size = sizeof(metrics);
+        require(progpu_native_engine_render_scene(engine, &frame, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "prewarm render");
+        progpu_native_frame_counters counters{};
+        counters.struct_size = sizeof(counters);
+        require(progpu_native_engine_read_frame_counters(engine, &counters) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "prewarm counters");
+        return counters;
+    }
+};
+
+// The prewarm: pipelines of a record made on a worker thread before the first
+// draw, frames rendered while it runs, and an engine destroyed while it runs.
+// Each part has a device of its own, so its store starts empty.
+void verify_prewarm()
+{
+    std::vector<std::byte> record;
+    {
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        const counted_scene scene(gpu);
+        const auto first = scene.render(engine, 0x9466U);
+        require(first.render_pipelines_created != 0U, "the scene made no pipeline on a new device");
+        std::size_t size = 0U;
+        (void)progpu_native_engine_write_pipeline_record(engine, nullptr, 0U, &size);
+        record.resize(size);
+        require(progpu_native_engine_write_pipeline_record(engine, record.data(), size, &size) ==
+                PROGPU_NATIVE_STATUS_SUCCESS, "prewarm record");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+    {
+        // With the record: the prewarm makes the scene's pipelines, and the
+        // first frame after it creates none.
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        require(progpu_native_engine_read_pipeline_record(engine, record.data(), record.size()) ==
+                PROGPU_NATIVE_STATUS_SUCCESS &&
+            progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            progpu_native_engine_wait_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "the prewarm of a record could not run");
+        progpu_native_prewarm_status status{};
+        status.struct_size = sizeof(status);
+        require(progpu_native_engine_get_prewarm_status(engine, &status) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            status.running == 0U && status.queued != 0U && status.made != 0U,
+            "the prewarm made nothing of the record");
+        const counted_scene scene(gpu);
+        const auto first = scene.render(engine, 0x9466U);
+        progpu_native_pipeline_record_info prewarm_info{};
+        prewarm_info.struct_size = sizeof(prewarm_info);
+        (void)progpu_native_engine_get_pipeline_record_info(engine, &prewarm_info);
+        std::fprintf(stderr, "Prewarm keys: reused=%llu mismatches=%llu\n",
+            static_cast<unsigned long long>(prewarm_info.reused_pipelines),
+            static_cast<unsigned long long>(prewarm_info.key_mismatches));
+        std::fprintf(stderr, "Prewarm: queued=%llu made=%llu skipped=%llu %.2f ms; first frame pipelines=%llu waits=%llu\n",
+            static_cast<unsigned long long>(status.queued), static_cast<unsigned long long>(status.made),
+            static_cast<unsigned long long>(status.skipped), static_cast<double>(status.nanoseconds) / 1.0e6,
+            static_cast<unsigned long long>(first.render_pipelines_created),
+            static_cast<unsigned long long>(first.prewarm_waits));
+        require(first.render_pipelines_created == 0U && first.shader_modules_created == 0U,
+            "the first frame after the prewarm created a pipeline of the record");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+    {
+        // Frames while the prewarm runs: each draw gets its pipeline once,
+        // made by the frame, by the prewarm, or waited for.
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        require(progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the common prewarm");
+        const counted_scene scene(gpu);
+        std::uint64_t created_first = 0U;
+        std::uint64_t created_after = 0U;
+        for (std::uint64_t frame = 0U; frame < 8U; ++frame) {
+            const std::uint64_t count = scene.render(engine, 0x9467U + frame).render_pipelines_created;
+            if (frame == 0U) {
+                created_first = count;
+            } else {
+                created_after += count;
+            }
+        }
+        require(progpu_native_engine_wait_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the common prewarm wait");
+        require(created_first <= 4U && created_after == 0U,
+            "frames made a pipeline more than once while the prewarm ran");
+        progpu_native_pipeline_record_info info{};
+        info.struct_size = sizeof(info);
+        require(progpu_native_engine_get_pipeline_record_info(engine, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            info.key_mismatches == 0U, "a prewarmed pipeline did not match its key");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+    {
+        // An engine destroyed while its prewarm runs: the store stops the
+        // worker and releases what it made.
+        auto gpu = create_gpu();
+        progpu_native_engine* engine = create_engine(gpu);
+        require(progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the prewarm to cancel");
+        progpu_native_engine_destroy(engine);
+        release_gpu(gpu);
+    }
+}
+
 // One call per frame: a stream submitted renders what the same stream updated
 // and rendered renders; a stream the engine refuses renders nothing.
 std::vector<std::uint8_t> read_target(const gpu_context& gpu, WGPUTexture texture, std::uint32_t extent)
@@ -3771,6 +4091,8 @@ int main(int argc, char** argv)
     // A host owns one engine across scene updates. Keep its device-local
     // pipelines alive across fixtures too: recreating them per image repeats
     // expensive cold D3D12 shader compilation, not rendering validation.
+    verify_frame_counters(gpu);
+    verify_prewarm();
     verify_scene_stream_submit(gpu);
     verify_group_pixels(gpu);
     verify_group_compile_threads(gpu);
@@ -4441,6 +4763,16 @@ int main(int argc, char** argv)
     phase("MIL oversized cache effects passed");
     verify_mil_viewport_clips(gpu, engine);
     phase("MIL Viewport3D geometry clips passed");
+    // Every pipeline the suite made on this engine went through its key: no
+    // key named two different pipelines.
+    progpu_native_pipeline_record_info suite_record{};
+    suite_record.struct_size = sizeof(suite_record);
+    require(progpu_native_engine_get_pipeline_record_info(engine, &suite_record) == PROGPU_NATIVE_STATUS_SUCCESS &&
+        suite_record.used_keys != 0U && suite_record.key_mismatches == 0U,
+        "a pipeline key of the suite named two different pipelines");
+    std::fprintf(stderr, "Pipeline keys of the suite engine: used=%llu reused=%llu\n",
+        static_cast<unsigned long long>(suite_record.used_keys),
+        static_cast<unsigned long long>(suite_record.reused_pipelines));
     const char* adapter_name = gpu.properties.name == nullptr
         ? "unknown"
         : gpu.properties.name;

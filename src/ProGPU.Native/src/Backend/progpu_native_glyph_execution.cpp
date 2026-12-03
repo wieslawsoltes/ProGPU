@@ -1307,6 +1307,8 @@ progpu_native_status render_glyphs(
                 if (atlas_full) {
                     // Nothing was written yet: forget the tiles before any of
                     // them is overwritten.
+                    progpu::native::count(
+                        &progpu::native::frame_counter_values::glyph_atlas_evictions);
                     engine->glyph_atlas_cache.clear();
                     continue;
                 }
@@ -1632,6 +1634,8 @@ progpu_native_status render_glyphs(
         while (engine->glyph_atlas_size < required_atlas_size) {
             engine->glyph_atlas_size *= 2U;
             ++engine->glyph_atlas_growth_count;
+            progpu::native::count(
+                &progpu::native::frame_counter_values::glyph_atlas_growths);
         }
     }
     if (!create_glyph_resources(*engine, has_vector_glyphs) ||
@@ -2253,6 +2257,9 @@ progpu_native_status render_glyphs(
             engine->glyph_atlas_cache.clear();
         }
     }
+    progpu::native::count(
+        &progpu::native::frame_counter_values::glyphs_rasterized,
+        rasterized_glyph_count);
     engine->glyph_raster_generation = engine->glyph_atlas_generation;
     engine->compiled->glyph_atlas_epoch = engine->glyph_atlas_cache.epoch();
     engine->compiled->glyph_atlas_bind_group = engine->text_atlas_bind_group;

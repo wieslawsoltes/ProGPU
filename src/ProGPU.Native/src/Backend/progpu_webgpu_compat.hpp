@@ -1,6 +1,8 @@
 #pragma once
 
 #include "progpu_native_webgpu_synchronization.hpp"
+#include "progpu_native_frame_counters.hpp"
+#include "progpu_native_pipeline_trace.hpp"
 
 #include <webgpu.h>
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
@@ -26,7 +28,25 @@
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <string_view>
 #include <thread>
+
+namespace progpu::native {
+
+// The store of pipelines and shader modules of one device, shared by the
+// engines on it (progpu_native_device_pipelines.hpp).
+class device_pipeline_store;
+inline thread_local device_pipeline_store* active_pipeline_store = nullptr;
+
+// Shader modules shared by source: a module made from the same WGSL on the
+// same device is given again (with a reference of its own). Host programs
+// are not shared.
+WGPUShaderModule find_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view label) noexcept;
+void keep_shared_shader_module(
+    device_pipeline_store& store, std::uint64_t source, std::string_view label, WGPUShaderModule module) noexcept;
+
+} // namespace progpu::native
 
 namespace progpu::native::webgpu {
 
@@ -98,6 +118,7 @@ using proc_resolver = void* (*)(void* context, const char* name);
     X(ComputePassEncoderRelease) \
     X(ComputePassEncoderSetBindGroup) \
     X(ComputePassEncoderSetPipeline) \
+    X(ComputePipelineAddRef) \
     X(ComputePipelineRelease) \
     X(DeviceAddRef) \
     X(DeviceGetLimits) \
@@ -148,6 +169,7 @@ using proc_resolver = void* (*)(void* context, const char* name);
     X(RenderPipelineAddRef) \
     X(RenderPipelineRelease) \
     X(SamplerRelease) \
+    X(ShaderModuleAddRef) \
     X(ShaderModuleRelease) \
     X(TextureCreateView) \
     X(TextureDestroy) \
@@ -167,6 +189,10 @@ struct dispatch final {
     WGPUProc##Name wgpu##Name = nullptr;
     PROGPU_NATIVE_DAWN_PROC_LIST(PROGPU_NATIVE_DECLARE_DAWN_PROC)
 #undef PROGPU_NATIVE_DECLARE_DAWN_PROC
+    // The counters of the engine that owns this table; a scope of it counts there.
+    frame_counters* counters = nullptr;
+    // The pipeline store of the device, which shares shader modules by source.
+    device_pipeline_store* store = nullptr;
 
     bool load(void* context, proc_resolver resolver) noexcept {
 #if defined(PROGPU_NATIVE_BROWSER)
@@ -198,12 +224,22 @@ inline thread_local const dispatch* current_dispatch = nullptr;
 class dispatch_scope final {
 public:
     explicit dispatch_scope(const dispatch* value) noexcept
-        : previous_(current_dispatch) {
+        : previous_(current_dispatch),
+          previous_counters_(active_frame_counters),
+          previous_store_(active_pipeline_store) {
         current_dispatch = value;
+        if (value != nullptr && value->counters != nullptr) {
+            active_frame_counters = value->counters;
+        }
+        if (value != nullptr && value->store != nullptr) {
+            active_pipeline_store = value->store;
+        }
     }
 
     ~dispatch_scope() {
         current_dispatch = previous_;
+        active_frame_counters = previous_counters_;
+        active_pipeline_store = previous_store_;
     }
 
     dispatch_scope(const dispatch_scope&) = delete;
@@ -211,6 +247,8 @@ public:
 
 private:
     const dispatch* previous_;
+    frame_counters* previous_counters_;
+    device_pipeline_store* previous_store_;
 };
 
 inline const dispatch& active_dispatch() noexcept {
@@ -237,6 +275,25 @@ inline WGPUStringView string_view(
         reinterpret_cast<const char*>(value),
         size
     };
+}
+
+inline std::string_view label_text(WGPUStringView label) noexcept {
+    if (label.data == nullptr) {
+        return {};
+    }
+    return label.length == WGPU_STRLEN
+        ? std::string_view(label.data)
+        : std::string_view(label.data, label.length);
+}
+
+inline std::string_view wgsl_code(const WGPUShaderModuleDescriptor* descriptor) noexcept {
+    for (const WGPUChainedStruct* chain = descriptor != nullptr ? descriptor->nextInChain : nullptr;
+         chain != nullptr; chain = chain->next) {
+        if (chain->sType == WGPUSType_ShaderSourceWGSL) {
+            return label_text(reinterpret_cast<const WGPUShaderSourceWGSL*>(chain)->code);
+        }
+    }
+    return {};
 }
 
 struct wgsl_source final {
@@ -293,9 +350,11 @@ inline std::uint64_t submit(
     WGPUCommandBuffer const* commands) noexcept {
 #if defined(PROGPU_NATIVE_BROWSER)
     static thread_local std::uint64_t submission_count = 0U;
+    note_submit();
     active_dispatch().wgpuQueueSubmit(queue, command_count, commands);
     return ++submission_count;
 #else
+    note_submit();
     active_dispatch().wgpuQueueSubmit(queue, command_count, commands);
     WGPUQueueWorkDoneCallbackInfo callback{};
     callback.mode = WGPUCallbackMode_WaitAnyOnly;
@@ -397,11 +456,28 @@ inline void buffer_unmap(WGPUBuffer buffer) noexcept {
 #else
 
 struct dispatch final {
+    // The counters of the engine that owns this table; a scope of it counts there.
+    frame_counters* counters = nullptr;
+    // The pipeline store of the device, which shares shader modules by source.
+    device_pipeline_store* store = nullptr;
 };
 
 class dispatch_scope final {
 public:
-    explicit dispatch_scope(const dispatch*) noexcept {
+    explicit dispatch_scope(const dispatch* value) noexcept
+        : previous_counters_(active_frame_counters),
+          previous_store_(active_pipeline_store) {
+        if (value != nullptr && value->counters != nullptr) {
+            active_frame_counters = value->counters;
+        }
+        if (value != nullptr && value->store != nullptr) {
+            active_pipeline_store = value->store;
+        }
+    }
+
+    ~dispatch_scope() {
+        active_frame_counters = previous_counters_;
+        active_pipeline_store = previous_store_;
     }
 
     dispatch_scope(const dispatch_scope&) = delete;
@@ -409,6 +485,8 @@ public:
 
 private:
     process_render_scope synchronization_scope_;
+    frame_counters* previous_counters_;
+    device_pipeline_store* previous_store_;
 };
 
 template<std::size_t Size>
@@ -425,6 +503,20 @@ inline const char* string_view(
     const std::uint8_t* value,
     std::size_t) noexcept {
     return reinterpret_cast<const char*>(value);
+}
+
+inline std::string_view label_text(const char* label) noexcept {
+    return label != nullptr ? std::string_view(label) : std::string_view{};
+}
+
+inline std::string_view wgsl_code(const WGPUShaderModuleDescriptor* descriptor) noexcept {
+    for (const WGPUChainedStruct* chain = descriptor != nullptr ? descriptor->nextInChain : nullptr;
+         chain != nullptr; chain = chain->next) {
+        if (chain->sType == WGPUSType_ShaderModuleWGSLDescriptor) {
+            return label_text(reinterpret_cast<const WGPUShaderModuleWGSLDescriptor*>(chain)->code);
+        }
+    }
+    return {};
 }
 
 struct wgsl_source final {
@@ -472,6 +564,7 @@ inline std::uint64_t submit(
     WGPUQueue queue,
     std::size_t command_count,
     WGPUCommandBuffer const* commands) noexcept {
+    note_submit();
     return wgpuQueueSubmitForIndex(queue, command_count, commands);
 }
 
@@ -761,6 +854,10 @@ inline WGPUVertexAttribute vertex_attribute(
     (::progpu::native::webgpu::active_dispatch().wgpuSamplerRelease)
 #define wgpuShaderModuleRelease \
     (::progpu::native::webgpu::active_dispatch().wgpuShaderModuleRelease)
+#define wgpuShaderModuleAddRef \
+    (::progpu::native::webgpu::active_dispatch().wgpuShaderModuleAddRef)
+#define wgpuComputePipelineAddRef \
+    (::progpu::native::webgpu::active_dispatch().wgpuComputePipelineAddRef)
 #define wgpuTextureCreateView \
     (::progpu::native::webgpu::active_dispatch().wgpuTextureCreateView)
 #define wgpuTextureDestroy \
@@ -789,4 +886,242 @@ inline WGPUVertexAttribute vertex_attribute(
 #define wgpuBufferAddRef wgpuBufferReference
 #define wgpuRenderBundleAddRef wgpuRenderBundleReference
 #define wgpuRenderPipelineAddRef wgpuRenderPipelineReference
+#define wgpuComputePipelineAddRef wgpuComputePipelineReference
+#define wgpuShaderModuleAddRef wgpuShaderModuleReference
 #endif
+
+// The calls that create, upload, encode and submit count themselves into the
+// frame counters of the engine whose dispatch scope is open on this thread
+// (progpu_native_frame_counters.hpp). Each wrapper calls the call as it was
+// named above: the export of wgpu-native, or the Dawn table entry. Outside a
+// scope of an engine nothing is counted.
+namespace progpu::native::webgpu::counted {
+
+template<class Device, class Descriptor>
+inline auto device_create_render_pipeline(Device device, Descriptor descriptor) noexcept {
+    auto* counters = active_frame_counters;
+    auto* trace = pipeline_trace::active();
+    const bool timed = counters != nullptr || trace != nullptr;
+    const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto pipeline = wgpuDeviceCreateRenderPipeline(device, descriptor);
+    const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
+    if (counters != nullptr) {
+        ++counters->current.render_pipelines_created;
+        ++counters->render_pipelines_total;
+        counters->current.pipeline_create_nanoseconds += nanoseconds;
+    }
+    if (trace != nullptr && descriptor != nullptr) {
+        pipeline_trace::pipeline("render", label_text(descriptor->label), descriptor->vertex.module,
+            descriptor->fragment != nullptr ? descriptor->fragment->module : nullptr, nanoseconds);
+    }
+    return pipeline;
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_compute_pipeline(Device device, Descriptor descriptor) noexcept {
+    auto* counters = active_frame_counters;
+    auto* trace = pipeline_trace::active();
+    const bool timed = counters != nullptr || trace != nullptr;
+    const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto pipeline = wgpuDeviceCreateComputePipeline(device, descriptor);
+    const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
+    if (counters != nullptr) {
+        ++counters->current.compute_pipelines_created;
+        ++counters->compute_pipelines_total;
+        counters->current.pipeline_create_nanoseconds += nanoseconds;
+    }
+    if (trace != nullptr && descriptor != nullptr) {
+        pipeline_trace::pipeline("compute", label_text(descriptor->label), descriptor->compute.module,
+            nullptr, nanoseconds);
+    }
+    return pipeline;
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_shader_module(Device device, Descriptor descriptor) noexcept {
+    auto* counters = active_frame_counters;
+    auto* trace = pipeline_trace::active();
+    const bool timed = counters != nullptr || trace != nullptr;
+    const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    // Modules of the engine's own sources are shared by the engines of the
+    // device; the label of a host program says "program".
+    auto* store = active_pipeline_store;
+    const std::string_view label = descriptor != nullptr ? label_text(descriptor->label) : std::string_view{};
+    const std::string_view wgsl = wgsl_code(descriptor);
+    const bool shared = store != nullptr && !wgsl.empty() && label.find("program") == std::string_view::npos;
+    std::uint64_t source = 0U;
+    if (shared) {
+        source = 0xCBF29CE484222325ULL;
+        for (const char character : wgsl) {
+            source = (source ^ static_cast<unsigned char>(character)) * 0x100000001B3ULL;
+        }
+        if (auto found = find_shared_shader_module(*store, source, label); found != nullptr) {
+            return found;
+        }
+    }
+    auto module = wgpuDeviceCreateShaderModule(device, descriptor);
+    if (shared && module != nullptr) {
+        keep_shared_shader_module(*store, source, label, module);
+    }
+    const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
+    if (counters != nullptr) {
+        ++counters->current.shader_modules_created;
+        ++counters->shader_modules_total;
+        counters->current.shader_module_create_nanoseconds += nanoseconds;
+    }
+    if (trace != nullptr && descriptor != nullptr) {
+        pipeline_trace::shader_module(module, label_text(descriptor->label), wgsl_code(descriptor), nanoseconds);
+    }
+    return module;
+}
+
+template<class Queue, class Buffer>
+inline void queue_write_buffer(
+    Queue queue, Buffer buffer, std::uint64_t offset, const void* data, std::size_t size) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        counters->current.buffer_upload_bytes += size;
+        ++counters->current.buffer_write_count;
+    }
+    wgpuQueueWriteBuffer(queue, buffer, offset, data, size);
+}
+
+template<class Queue, class Destination, class Layout, class Extent>
+inline void queue_write_texture(
+    Queue queue, Destination destination, const void* data, std::size_t size,
+    Layout layout, Extent extent) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        counters->current.texture_upload_bytes += size;
+        ++counters->current.texture_write_count;
+    }
+    wgpuQueueWriteTexture(queue, destination, data, size, layout, extent);
+}
+
+template<class Device, class Descriptor>
+inline auto device_create_command_encoder(Device device, Descriptor descriptor) noexcept {
+    note_command_encoder();
+    return wgpuDeviceCreateCommandEncoder(device, descriptor);
+}
+
+template<class Encoder, class Descriptor>
+inline auto command_encoder_begin_render_pass(Encoder encoder, Descriptor descriptor) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.render_pass_count;
+    }
+    return wgpuCommandEncoderBeginRenderPass(encoder, descriptor);
+}
+
+template<class Encoder, class Descriptor>
+inline auto command_encoder_begin_compute_pass(Encoder encoder, Descriptor descriptor) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.compute_pass_count;
+    }
+    return wgpuCommandEncoderBeginComputePass(encoder, descriptor);
+}
+
+inline void note_draw() noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.draw_call_count;
+    }
+}
+
+inline void note_dispatch() noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.dispatch_count;
+    }
+}
+
+template<class Pass>
+inline void render_pass_draw(
+    Pass pass, std::uint32_t vertices, std::uint32_t instances,
+    std::uint32_t first_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderPassEncoderDraw(pass, vertices, instances, first_vertex, first_instance);
+}
+
+template<class Pass>
+inline void render_pass_draw_indexed(
+    Pass pass, std::uint32_t indices, std::uint32_t instances, std::uint32_t first_index,
+    std::int32_t base_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderPassEncoderDrawIndexed(pass, indices, instances, first_index, base_vertex, first_instance);
+}
+
+template<class Encoder>
+inline void render_bundle_draw(
+    Encoder encoder, std::uint32_t vertices, std::uint32_t instances,
+    std::uint32_t first_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderBundleEncoderDraw(encoder, vertices, instances, first_vertex, first_instance);
+}
+
+template<class Encoder>
+inline void render_bundle_draw_indexed(
+    Encoder encoder, std::uint32_t indices, std::uint32_t instances, std::uint32_t first_index,
+    std::int32_t base_vertex, std::uint32_t first_instance) noexcept {
+    note_draw();
+    wgpuRenderBundleEncoderDrawIndexed(encoder, indices, instances, first_index, base_vertex, first_instance);
+}
+
+template<class Pass, class Bundles>
+inline void render_pass_execute_bundles(Pass pass, std::size_t count, Bundles bundles) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        counters->current.render_bundles_replayed += count;
+    }
+    wgpuRenderPassEncoderExecuteBundles(pass, count, bundles);
+}
+
+template<class Encoder, class Descriptor>
+inline auto render_bundle_encoder_finish(Encoder encoder, Descriptor descriptor) noexcept {
+    if (auto* counters = active_frame_counters; counters != nullptr) {
+        ++counters->current.render_bundles_encoded;
+    }
+    return wgpuRenderBundleEncoderFinish(encoder, descriptor);
+}
+
+template<class Pass>
+inline void compute_pass_dispatch(
+    Pass pass, std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
+    note_dispatch();
+    wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z);
+}
+
+template<class Pass, class Buffer>
+inline void compute_pass_dispatch_indirect(Pass pass, Buffer buffer, std::uint64_t offset) noexcept {
+    note_dispatch();
+    wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, buffer, offset);
+}
+
+} // namespace progpu::native::webgpu::counted
+
+#undef wgpuDeviceCreateRenderPipeline
+#define wgpuDeviceCreateRenderPipeline ::progpu::native::webgpu::counted::device_create_render_pipeline
+#undef wgpuDeviceCreateComputePipeline
+#define wgpuDeviceCreateComputePipeline ::progpu::native::webgpu::counted::device_create_compute_pipeline
+#undef wgpuDeviceCreateShaderModule
+#define wgpuDeviceCreateShaderModule ::progpu::native::webgpu::counted::device_create_shader_module
+#undef wgpuQueueWriteBuffer
+#define wgpuQueueWriteBuffer ::progpu::native::webgpu::counted::queue_write_buffer
+#undef wgpuQueueWriteTexture
+#define wgpuQueueWriteTexture ::progpu::native::webgpu::counted::queue_write_texture
+#undef wgpuDeviceCreateCommandEncoder
+#define wgpuDeviceCreateCommandEncoder ::progpu::native::webgpu::counted::device_create_command_encoder
+#undef wgpuCommandEncoderBeginRenderPass
+#define wgpuCommandEncoderBeginRenderPass ::progpu::native::webgpu::counted::command_encoder_begin_render_pass
+#undef wgpuCommandEncoderBeginComputePass
+#define wgpuCommandEncoderBeginComputePass ::progpu::native::webgpu::counted::command_encoder_begin_compute_pass
+#undef wgpuRenderPassEncoderDraw
+#define wgpuRenderPassEncoderDraw ::progpu::native::webgpu::counted::render_pass_draw
+#undef wgpuRenderPassEncoderDrawIndexed
+#define wgpuRenderPassEncoderDrawIndexed ::progpu::native::webgpu::counted::render_pass_draw_indexed
+#undef wgpuRenderBundleEncoderDraw
+#define wgpuRenderBundleEncoderDraw ::progpu::native::webgpu::counted::render_bundle_draw
+#undef wgpuRenderBundleEncoderDrawIndexed
+#define wgpuRenderBundleEncoderDrawIndexed ::progpu::native::webgpu::counted::render_bundle_draw_indexed
+#undef wgpuRenderPassEncoderExecuteBundles
+#define wgpuRenderPassEncoderExecuteBundles ::progpu::native::webgpu::counted::render_pass_execute_bundles
+#undef wgpuRenderBundleEncoderFinish
+#define wgpuRenderBundleEncoderFinish ::progpu::native::webgpu::counted::render_bundle_encoder_finish
+#undef wgpuComputePassEncoderDispatchWorkgroups
+#define wgpuComputePassEncoderDispatchWorkgroups ::progpu::native::webgpu::counted::compute_pass_dispatch
+#undef wgpuComputePassEncoderDispatchWorkgroupsIndirect
+#define wgpuComputePassEncoderDispatchWorkgroupsIndirect ::progpu::native::webgpu::counted::compute_pass_dispatch_indirect
