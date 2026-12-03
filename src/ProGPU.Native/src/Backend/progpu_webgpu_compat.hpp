@@ -3,12 +3,28 @@
 #include "progpu_native_webgpu_synchronization.hpp"
 
 #include <webgpu.h>
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+#include <wgpu.h>
+#ifndef wgpuRenderPipelineAddRef
+#define wgpuRenderPipelineAddRef wgpuRenderPipelineReference
+#endif
+#ifndef wgpuBindGroupAddRef
+#define wgpuBindGroupAddRef wgpuBindGroupReference
+#endif
+#ifndef wgpuBufferAddRef
+#define wgpuBufferAddRef wgpuBufferReference
+#endif
+#ifndef wgpuRenderBundleAddRef
+#define wgpuRenderBundleAddRef wgpuRenderBundleReference
+#endif
+#endif
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <new>
 #include <thread>
 
@@ -69,6 +85,7 @@ using proc_resolver = void* (*)(void* context, const char* name);
     X(CommandBufferRelease) \
     X(CommandEncoderBeginComputePass) \
     X(CommandEncoderBeginRenderPass) \
+    X(CommandEncoderClearBuffer) \
     X(CommandEncoderCopyBufferToBuffer) \
     X(CommandEncoderCopyBufferToTexture) \
     X(CommandEncoderCopyTextureToBuffer) \
@@ -312,6 +329,23 @@ inline bool poll_submission(
 #endif
 }
 
+// Whether the work of one earlier submission has completed, without waiting
+// and without the work submitted after it. Each submission has a future of its
+// own here: the token `submit` returned.
+struct submission_watch final {
+    bool watch(WGPUQueue, std::uint64_t) noexcept {
+        return true;
+    }
+    bool done(
+        WGPUInstance instance,
+        WGPUDevice device,
+        WGPUQueue queue,
+        std::uint64_t submission_index,
+        std::uint64_t) const noexcept {
+        return poll_submission(instance, device, queue, submission_index, false);
+    }
+};
+
 inline WGPUBufferMapState poll_buffer_map(
     WGPUDevice,
     WGPUBuffer buffer,
@@ -461,6 +495,90 @@ inline bool poll_submission(
         });
 }
 
+// Whether the work of one earlier submission has completed, without waiting
+// and without the work submitted after it. A poll here says only whether the
+// queue is empty, so a submission that is watched has a work-done callback,
+// which records its count when the device is polled after the work; the
+// counter outlives the engine for a callback that comes after it.
+// Uses an intrusive ref-counted counter (no std::shared_ptr) so libc++ never
+// emits exported __shared_ptr_emplace RTTI symbols into the shared library.
+struct submission_watch final {
+    struct counter final {
+        std::atomic<std::uint64_t> value{0U};
+        std::atomic<std::uint32_t> refs{1U};
+
+        void retain() noexcept {
+            refs.fetch_add(1U, std::memory_order_relaxed);
+        }
+        void release() noexcept {
+            if (refs.fetch_sub(1U, std::memory_order_acq_rel) == 1U) {
+                delete this;
+            }
+        }
+    };
+
+    counter* completed = nullptr;
+
+    submission_watch() = default;
+    submission_watch(const submission_watch&) = delete;
+    submission_watch& operator=(const submission_watch&) = delete;
+    ~submission_watch() noexcept {
+        if (completed != nullptr) {
+            completed->release();
+        }
+    }
+
+    bool watch(WGPUQueue queue, std::uint64_t count) noexcept {
+        struct token final {
+            counter* completed = nullptr;
+            std::uint64_t count = 0U;
+        };
+        try {
+            if (completed == nullptr) {
+                completed = new counter{};
+            }
+            completed->retain();
+            auto* value = new token{completed, count};
+            wgpuQueueOnSubmittedWorkDone(queue,
+                [](WGPUQueueWorkDoneStatus status, void* user) {
+                    auto* done = static_cast<token*>(user);
+                    if (status == WGPUQueueWorkDoneStatus_Success) {
+                        auto seen = done->completed->value.load(std::memory_order_relaxed);
+                        while (seen < done->count &&
+                            !done->completed->value.compare_exchange_weak(seen, done->count,
+                                std::memory_order_release, std::memory_order_relaxed)) {
+                        }
+                    }
+                    done->completed->release();
+                    delete done;
+                },
+                value);
+            return true;
+        } catch (const std::bad_alloc&) {
+            if (completed != nullptr) {
+                completed->release();
+            }
+            return false;
+        }
+    }
+
+    bool done(
+        WGPUInstance,
+        WGPUDevice device,
+        WGPUQueue,
+        std::uint64_t,
+        std::uint64_t count) const noexcept {
+        if (completed == nullptr) {
+            return false;
+        }
+        if (completed->value.load(std::memory_order_acquire) >= count) {
+            return true;
+        }
+        (void)wgpuDevicePoll(device, false, nullptr);
+        return completed->value.load(std::memory_order_acquire) >= count;
+    }
+};
+
 inline WGPUBufferMapState poll_buffer_map(
     WGPUDevice device,
     WGPUBuffer,
@@ -529,6 +647,8 @@ inline WGPUVertexAttribute vertex_attribute(
     (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderBeginComputePass)
 #define wgpuCommandEncoderBeginRenderPass \
     (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderBeginRenderPass)
+#define wgpuCommandEncoderClearBuffer \
+    (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderClearBuffer)
 #define wgpuCommandEncoderCopyBufferToBuffer \
     (::progpu::native::webgpu::active_dispatch().wgpuCommandEncoderCopyBufferToBuffer)
 #define wgpuCommandEncoderCopyBufferToTexture \

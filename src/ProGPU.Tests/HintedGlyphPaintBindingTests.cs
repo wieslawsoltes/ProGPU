@@ -108,7 +108,7 @@ public sealed class HintedGlyphPaintBindingTests
         Assert.Contains("\"fs_main_mask_chain_premultiplied\"", pipeline);
         Assert.Contains("\"fs_mask_chain\" : masked ? \"fs_mask\" : \"fs_mask_unmasked\"", pipeline);
         string draw = Read("ProGPU.Native/src/Scene/progpu_native_semantic_draw_execution.cpp");
-        Assert.Contains("semantic::glyph_paint_premultiplied_output(\n            engine.semantic_glyph_cache.paints[draw.paint_index]", draw);
+        Assert.Contains("semantic::glyph_paint_premultiplied_output(\n            engine.compiled->glyph_cache.paints[draw.paint_index]", draw);
         Assert.Contains("engine, masked, chained, premultiplied_output", draw);
         Assert.Contains("Commands::draw(encoder, vertex_count, draw.instance_count, 0U, draw.first_instance);", draw);
     }
@@ -129,7 +129,7 @@ public sealed class HintedGlyphPaintBindingTests
             Assert.Contains($"engine.{field}", pipeline);
         }
         Assert.Contains("if (pipeline != nullptr) return true;", pipeline);
-        Assert.Contains("for (const auto& paint : engine.semantic_glyph_cache.paints)", pipeline);
+        Assert.Contains("for (const auto& paint : engine.compiled->glyph_cache.paints)", pipeline);
     }
 
     private static string Read(string relative)

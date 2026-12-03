@@ -485,7 +485,7 @@ bool ensure_hit_test_index(progpu_native_engine& engine) noexcept {
         return false;
     }
     if (engine.semantic_hit_test_bind_group != nullptr &&
-        engine.semantic_hit_test_gpu_hash == engine.semantic_hashes.hit_test) {
+        engine.semantic_hit_test_gpu_hash == engine.compiled->hashes.hit_test) {
         return true;
     }
 
@@ -622,7 +622,7 @@ bool ensure_hit_test_index(progpu_native_engine& engine) noexcept {
     engine.semantic_hit_test_dispatch_arguments = next_arguments;
     engine.semantic_hit_test_family_mask = families;
     engine.semantic_hit_test_bind_group = next_bind_group;
-    engine.semantic_hit_test_gpu_hash = engine.semantic_hashes.hit_test;
+    engine.semantic_hit_test_gpu_hash = engine.compiled->hashes.hit_test;
     engine.semantic_hit_test_primitive_count = page.primitive_count;
     engine.semantic_hit_test_node_count = page.node_count;
     engine.semantic_hit_test_primitive_index_count =
@@ -668,7 +668,7 @@ progpu_native_status get_hit_test_index(
         *index = page;
         *has_index = 1U;
         *uploaded = engine->semantic_hit_test_bind_group != nullptr &&
-            engine->semantic_hit_test_gpu_hash == engine->semantic_hashes.hit_test ? 1U : 0U;
+            engine->semantic_hit_test_gpu_hash == engine->compiled->hashes.hit_test ? 1U : 0U;
     }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;

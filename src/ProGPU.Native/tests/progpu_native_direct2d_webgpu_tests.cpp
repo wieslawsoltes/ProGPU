@@ -7,10 +7,12 @@
 #include "progpu_native_direct2d_layer_clear_fixture.hpp"
 #include "progpu_native_direct2d_aa_clear_fixture.hpp"
 #include "progpu_native_scene_builder.hpp"
+#include "progpu_native_group_tree.hpp"
 #include "progpu_native_mil_visual_clip_fixture.hpp"
 #include "progpu_native_mil_image_brush_fixture.hpp"
 #include "progpu_native_mil_path_join_fixture.hpp"
 #include "progpu_native_semantic_glyph_sharing_fixture.hpp"
+#include "progpu_native_path_fill_fixture.hpp"
 #include "progpu_native_path_pixel_mapping_fixture.hpp"
 #include "progpu_native_picture_axis_fixture.hpp"
 #include "progpu_native_shader_effect_pixel_fixture.hpp"
@@ -1049,6 +1051,1450 @@ std::vector<std::uint8_t> render_hinted_glyphs(const gpu_context& gpu,
     return pixels;
 }
 #endif
+
+// One call per frame: a stream submitted renders what the same stream updated
+// and rendered renders; a stream the engine refuses renders nothing.
+std::vector<std::uint8_t> read_target(const gpu_context& gpu, WGPUTexture texture, std::uint32_t extent)
+{
+    const std::uint32_t row_stride = (extent * 4U + 255U) & ~255U;
+    WGPUBufferDescriptor buffer_descriptor{};
+    buffer_descriptor.label = "ProGPU submit readback";
+    buffer_descriptor.size = static_cast<std::uint64_t>(row_stride) * extent;
+    buffer_descriptor.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(gpu.device, &buffer_descriptor);
+    require(buffer != nullptr, "submit readback buffer");
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(gpu.device, nullptr);
+    WGPUImageCopyTexture source{};
+    source.texture = texture;
+    source.aspect = WGPUTextureAspect_All;
+    WGPUImageCopyBuffer destination{};
+    destination.buffer = buffer;
+    destination.layout.bytesPerRow = row_stride;
+    destination.layout.rowsPerImage = extent;
+    const WGPUExtent3D size{extent, extent, 1U};
+    wgpuCommandEncoderCopyTextureToBuffer(encoder, &source, &destination, &size);
+    WGPUCommandBuffer command = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuQueueSubmit(gpu.queue, 1U, &command);
+    map_request mapped{};
+    wgpuBufferMapAsync(buffer, WGPUMapMode_Read, 0U, buffer_descriptor.size, on_buffer_mapped, &mapped);
+    wait_for_gpu_callback(gpu.device, mapped, "submit readback mapping timed out");
+    require(mapped.status == WGPUBufferMapAsyncStatus_Success, "submit readback mapping failed");
+    const auto* bytes = static_cast<const std::uint8_t*>(
+        wgpuBufferGetConstMappedRange(buffer, 0U, buffer_descriptor.size));
+    std::vector<std::uint8_t> result(static_cast<std::size_t>(extent) * extent * 4U);
+    for (std::uint32_t row = 0U; row < extent; ++row)
+        std::copy_n(bytes + static_cast<std::size_t>(row) * row_stride, extent * 4U,
+            result.data() + static_cast<std::size_t>(row) * extent * 4U);
+    wgpuBufferUnmap(buffer);
+    wgpuCommandBufferRelease(command);
+    wgpuCommandEncoderRelease(encoder);
+    wgpuBufferDestroy(buffer);
+    wgpuBufferRelease(buffer);
+    return result;
+}
+
+void verify_scene_stream_submit(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    constexpr std::uint32_t extent = 64U;
+    const auto make_stream = [](std::uint64_t scene_id, std::uint64_t generation) {
+        semantic_scene_builder builder(scene_id, generation);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({0.9F, 0.3F, 0.1F, 1.0F}, 1.0F, brush), "submit brush");
+        for (std::uint32_t index = 0U; index < 6U; ++index) {
+            progpu_native_analytic_primitive shape{};
+            shape.kind = (index % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+            shape.x = static_cast<float>(index * 10U + 1U);
+            shape.y = static_cast<float>(index * 7U + 2U);
+            shape.width = shape.height = 9.0F;
+            shape.corner_radius = 2.0F;
+            shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            shape.transform = semantic_scene_builder::identity_transform();
+            require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {shape.x, shape.y, 9.0F, 9.0F}),
+                "submit shape");
+        }
+        std::vector<std::byte> stream;
+        require(builder.build(stream), "submit stream");
+        return stream;
+    };
+    const auto make_target = [&](WGPUTexture& texture, WGPUTextureView& view) {
+        WGPUTextureDescriptor descriptor{};
+        descriptor.label = "ProGPU submit target";
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {extent, extent, 1U};
+        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        descriptor.mipLevelCount = 1U;
+        descriptor.sampleCount = 1U;
+        texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+        view = wgpuTextureCreateView(texture, nullptr);
+        require(texture != nullptr && view != nullptr, "submit target");
+    };
+    const auto frame_for = [&](WGPUTextureView view) {
+        progpu_native_scene_frame frame{};
+        frame.struct_size = sizeof(frame);
+        frame.width = frame.height = extent;
+        frame.dpi_scale = 1.0F;
+        frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+        frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+        // Ignored by the submit: the stream names its scene and generation.
+        frame.scene_id = 77U;
+        frame.generation = 99U;
+        return frame;
+    };
+    const auto stream = make_stream(0x9468U, 1U);
+
+    progpu_native_engine* reference_engine = create_engine(gpu);
+    WGPUTexture reference_texture = nullptr;
+    WGPUTextureView reference_view = nullptr;
+    make_target(reference_texture, reference_view);
+    progpu_native_scene_metrics scene_metrics{};
+    scene_metrics.struct_size = sizeof(scene_metrics);
+    require(progpu_native_engine_update_scene(reference_engine, stream.data(), stream.size(), &scene_metrics) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "submit reference update");
+    auto reference_frame = frame_for(reference_view);
+    reference_frame.scene_id = 0x9468U;
+    reference_frame.generation = 1U;
+    progpu_native_scene_frame_metrics frame_metrics{};
+    frame_metrics.struct_size = sizeof(frame_metrics);
+    require(progpu_native_engine_render_scene(reference_engine, &reference_frame, &frame_metrics) ==
+            PROGPU_NATIVE_STATUS_SUCCESS, "submit reference render");
+    const auto expected = read_target(gpu, reference_texture, extent);
+
+    progpu_native_engine* engine = create_engine(gpu);
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+    make_target(texture, view);
+    const auto frame = frame_for(view);
+    progpu_native_scene_frame_metrics submitted{};
+    submitted.struct_size = sizeof(submitted);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), stream.size(), nullptr,
+                &submitted) == PROGPU_NATIVE_STATUS_SUCCESS && submitted.draw_call_count != 0U,
+        "the submitted stream did not render");
+    require(read_target(gpu, texture, extent) == expected,
+        "the submitted stream rendered other pixels than its update and render");
+    // The same stream again: no validation, the same pixels.
+    progpu_native_scene_metrics again{};
+    again.struct_size = sizeof(again);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), stream.size(), &again,
+                &submitted) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            (again.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U &&
+            read_target(gpu, texture, extent) == expected,
+        "the same stream submitted again was validated or rendered otherwise");
+    // A stream the engine refuses renders nothing and keeps the installed scene.
+    auto broken = make_stream(0x9468U, 2U);
+    broken[8] = std::byte{0xFF};
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, broken.data(), broken.size(), nullptr,
+                &submitted) != PROGPU_NATIVE_STATUS_SUCCESS,
+        "a broken stream was accepted");
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), 8U, nullptr, &submitted) ==
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT &&
+        progpu_native_engine_submit_scene_stream(engine, nullptr, stream.data(), stream.size(), nullptr,
+            &submitted) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+        "a submit without its frame or header was accepted");
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    wgpuTextureViewRelease(reference_view);
+    wgpuTextureDestroy(reference_texture);
+    wgpuTextureRelease(reference_texture);
+    progpu_native_engine_destroy(engine);
+    progpu_native_engine_destroy(reference_engine);
+}
+
+// Retained groups, flattened (#470 stage 1): a tree of groups draws the pixels
+// of the same scene written whole, and a frame with no delta reuses the scene.
+void verify_group_pixels(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    namespace groups = progpu::native::groups;
+    constexpr std::uint32_t extent = 64U;
+    const auto shape = [](std::uint32_t kind, float x, float y, float size) {
+        progpu_native_analytic_primitive value{};
+        value.kind = kind;
+        value.x = x;
+        value.y = y;
+        value.width = value.height = size;
+        value.corner_radius = 3.0F;
+        value.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        value.transform = semantic_scene_builder::identity_transform();
+        return value;
+    };
+    // The content of a group, in its own coordinates.
+    const auto content = [&](semantic_scene_builder& builder, std::uint32_t kind, progpu_native_color color,
+                             float size, std::uint32_t state) {
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush(color, 1.0F, brush), "group brush");
+        const auto first = shape(kind, 0.0F, 0.0F, size);
+        const auto second = shape(kind, size + 2.0F, 2.0F, size * 0.5F);
+        require(builder.draw_analytic({&first, 1U}, {&brush, 1U}, {0.0F, 0.0F, size, size}, state) &&
+                builder.draw_analytic({&second, 1U}, {&brush, 1U}, {size + 2.0F, 2.0F, size * 0.5F, size * 0.5F},
+                    state),
+            "group content");
+    };
+    const progpu_native_color red{0.9F, 0.2F, 0.1F, 1.0F};
+    const progpu_native_color green{0.1F, 0.8F, 0.3F, 1.0F};
+    const progpu_native_color blue{0.2F, 0.3F, 0.9F, 1.0F};
+    const auto translation = [](float x, float y) { return progpu_native_affine_2d{1.0F, 0.0F, 0.0F, 1.0F, x, y}; };
+
+    // The scene written whole.
+    const auto state_of = [&](semantic_scene_builder& builder, const progpu_native_affine_2d& transform) {
+        auto state = semantic_scene_builder::identity_state();
+        state.transform = transform;
+        std::uint32_t index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_state(state, index), "group reference state");
+        return index;
+    };
+    progpu_native_scene_layer faded{};
+    faded.struct_size = sizeof(faded);
+    faded.opacity = 0.5F;
+    faded.blend_mode = PROGPU_NATIVE_BLEND_SRC_OVER;
+    faded.mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    faded.effect_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    auto clipped = faded;
+    clipped.opacity = 1.0F;
+    clipped.flags = PROGPU_NATIVE_SCENE_LAYER_BOUNDS;
+    clipped.bounds = {30.0F, 30.0F, 20.0F, 20.0F};
+    const auto whole_scene = [&](float x1, float y1, progpu_native_color third, std::uint64_t generation) {
+        semantic_scene_builder whole(0x9471U, generation);
+        require(whole.save(state_of(whole, translation(x1, y1))), "reference save 1");
+        content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        require(whole.push_layer(faded), "reference layer 2");
+        require(whole.save(state_of(whole, translation(x1 + 4.0F, y1 + 20.0F))), "reference save 2");
+        content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        require(whole.restore() && whole.pop_layer() && whole.restore(), "reference end 1");
+        require(whole.push_layer(clipped), "reference layer 3");
+        require(whole.save(state_of(whole, translation(30.0F, 30.0F))), "reference save 3");
+        content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, third, 24.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+        require(whole.restore() && whole.pop_layer(), "reference end 3");
+        std::vector<std::byte> bytes;
+        require(whole.build(bytes), "reference scene");
+        return bytes;
+    };
+    const auto whole_stream = whole_scene(10.0F, 5.0F, blue, 1U);
+
+    // The same as groups.
+    const auto fragment = [&](std::uint32_t kind, progpu_native_color color, float size) {
+        semantic_scene_builder builder(0x9472U, 1U);
+        content(builder, kind, color, size, PROGPU_NATIVE_SCENE_NO_INDEX);
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "group fragment");
+        return bytes;
+    };
+    auto properties = groups::default_properties();
+    groups::delta_writer delta;
+    properties.transform = translation(10.0F, 5.0F);
+    delta.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+    properties.transform = translation(4.0F, 20.0F);
+    properties.opacity = 0.5F;
+    delta.add(2U, 1U, PROGPU_NATIVE_GROUP_APPEND, properties);
+    properties = groups::default_properties();
+    properties.transform = translation(30.0F, 30.0F);
+    properties.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
+    properties.clip_rect = {0.0F, 0.0F, 20.0F, 20.0F};
+    delta.add(3U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+    delta.content(1U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F));
+    delta.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
+    delta.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, blue, 24.0F));
+    const auto first_delta = delta.build(0x9473U, 1U);
+
+    WGPUTextureDescriptor descriptor{};
+    descriptor.label = "ProGPU group target";
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {extent, extent, 1U};
+    descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    descriptor.mipLevelCount = 1U;
+    descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    require(texture != nullptr && view != nullptr, "group target");
+    progpu_native_scene_frame frame{};
+    frame.struct_size = sizeof(frame);
+    frame.width = frame.height = extent;
+    frame.dpi_scale = 1.0F;
+    frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+    frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+    progpu_native_scene_frame_metrics metrics{};
+    metrics.struct_size = sizeof(metrics);
+
+    progpu_native_engine* reference_engine = create_engine(gpu);
+    require(progpu_native_engine_submit_scene_stream(reference_engine, &frame, whole_stream.data(),
+                whole_stream.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "the whole scene did not render");
+    const auto expected = read_target(gpu, texture, extent);
+    progpu_native_engine_destroy(reference_engine);
+
+    progpu_native_engine* engine = create_engine(gpu);
+    progpu_native_scene_metrics scene_metrics{};
+    scene_metrics.struct_size = sizeof(scene_metrics);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, first_delta.data(), first_delta.size(),
+                &scene_metrics, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "the groups did not render");
+    require(read_target(gpu, texture, extent) == expected, "the groups drew other pixels than the whole scene");
+    progpu_native_group_info info{};
+    info.struct_size = sizeof(info);
+    require(progpu_native_engine_get_group(engine, 0x9473U, 2U, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            info.parent_id == 1U && info.properties.opacity == 0.5F && info.content_size != 0U,
+        "the group tree was not kept");
+
+    // A frame with no delta: the same scene, taken as a snapshot.
+    const auto empty_delta = groups::delta_writer{}.build(0x9473U, 2U);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, empty_delta.data(), empty_delta.size(),
+                &scene_metrics, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS &&
+            (scene_metrics.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U &&
+            read_target(gpu, texture, extent) == expected,
+        "a frame with no delta was not a snapshot of the scene");
+
+    // A second frame that moves one group and replaces the content of another:
+    // the pixels of the whole scene written with the same changes.
+    {
+        reference_engine = create_engine(gpu);
+        const auto changed_stream = whole_scene(12.0F, 6.0F, red, 1U);
+        require(progpu_native_engine_submit_scene_stream(reference_engine, &frame, changed_stream.data(),
+                    changed_stream.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "the changed whole scene did not render");
+        const auto changed_expected = read_target(gpu, texture, extent);
+        progpu_native_engine_destroy(reference_engine);
+        groups::delta_writer change;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(12.0F, 6.0F);
+        change.properties(1U, moved);
+        change.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 24.0F));
+        const auto change_delta = change.build(0x9473U, 3U);
+        require(progpu_native_engine_submit_scene_stream(engine, &frame, change_delta.data(), change_delta.size(),
+                    nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "the changed groups did not render");
+        require(read_target(gpu, texture, extent) == changed_expected,
+            "the changed groups drew other pixels than the changed whole scene");
+    }
+
+    // A refused delta leaves the tree and the picture as they were.
+    groups::delta_writer refused;
+    refused.remove(42U);
+    const auto refused_delta = refused.build(0x9473U, 4U);
+    require(progpu_native_engine_submit_scene_stream(engine, &frame, refused_delta.data(), refused_delta.size(),
+                nullptr, &metrics) != PROGPU_NATIVE_STATUS_SUCCESS &&
+            progpu_native_engine_get_group(engine, 0x9473U, 3U, &info) == PROGPU_NATIVE_STATUS_SUCCESS,
+        "a refused delta changed the tree");
+
+    // Groups compiled on their own (#470 stage 2): a tree of groups with no clip
+    // and no opacity is drawn from a compiled scene per group in one root pass,
+    // with the pixels of the same scene written whole, through changed contents,
+    // transforms, added and removed groups, and a change to the flattened path
+    // and back.
+    {
+        const auto plain_scene = [&](float x1, float y1, progpu_native_color third, bool fourth,
+                                     std::uint64_t generation) {
+            semantic_scene_builder whole(0x9475U, generation);
+            require(whole.save(state_of(whole, translation(x1, y1))), "plain save 1");
+            content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+            require(whole.save(state_of(whole, translation(x1 + 4.0F, y1 + 20.0F))), "plain save 2");
+            content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+            require(whole.restore() && whole.restore(), "plain end 1");
+            require(whole.save(state_of(whole, translation(30.0F, 30.0F))), "plain save 3");
+            content(whole, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, third, 24.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+            require(whole.restore(), "plain end 3");
+            if (fourth) {
+                require(whole.save(state_of(whole, translation(2.0F, 40.0F))), "plain save 4");
+                content(whole, PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 8.0F, PROGPU_NATIVE_SCENE_NO_INDEX);
+                require(whole.restore(), "plain end 4");
+            }
+            std::vector<std::byte> bytes;
+            require(whole.build(bytes), "plain scene");
+            return bytes;
+        };
+        const auto expected_of = [&](const std::vector<std::byte>& stream) {
+            progpu_native_engine* reference = create_engine(gpu);
+            require(progpu_native_engine_submit_scene_stream(reference, &frame, stream.data(), stream.size(), nullptr,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the plain whole scene did not render");
+            const auto pixels = read_target(gpu, texture, extent);
+            progpu_native_engine_destroy(reference);
+            return pixels;
+        };
+        const auto submit = [&](const std::vector<std::byte>& stream, progpu_native_scene_metrics* reused) {
+            require(progpu_native_engine_submit_scene_stream(engine, &frame, stream.data(), stream.size(), reused,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the compiled groups did not render");
+            return read_target(gpu, texture, extent);
+        };
+        constexpr std::uint64_t scene = 0x9476U;
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(10.0F, 5.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(4.0F, 20.0F);
+        build.add(2U, 1U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(30.0F, 30.0F);
+        build.add(3U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F));
+        build.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, blue, 24.0F));
+        const auto first_expected = expected_of(plain_scene(10.0F, 5.0F, blue, false, 1U));
+        require(submit(build.build(scene, 1U), nullptr) == first_expected,
+            "the compiled groups drew other pixels than the whole scene");
+        require(metrics.draw_call_count != 0U, "the compiled groups drew nothing");
+
+        // No delta: nothing is compiled, the same pixels.
+        progpu_native_scene_metrics reused{};
+        reused.struct_size = sizeof(reused);
+        require(submit(groups::delta_writer{}.build(scene, 2U), &reused) == first_expected &&
+                (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U && metrics.command_count == 0U &&
+                metrics.draw_call_count != 0U,
+            "a frame of compiled groups with no delta compiled or drew otherwise");
+        // The groups share pages (#471): the tree is one draw, and a frame with no
+        // delta writes none of their bytes.
+        require(metrics.draw_call_count == 1U && metrics.vertex_upload_bytes == 0U &&
+                metrics.index_upload_bytes == 0U && metrics.brush_upload_bytes == 0U,
+            "the compiled groups did not draw from their shared page in one call, or wrote it again");
+
+        // A moved group with a child: their translations are written to their
+        // transform slots and nothing is compiled.
+        groups::delta_writer move;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(12.0F, 6.0F);
+        move.properties(1U, moved);
+        const auto moved_expected = expected_of(plain_scene(12.0F, 6.0F, blue, false, 1U));
+        require(submit(move.build(scene, 3U), nullptr) == moved_expected && metrics.command_count == 0U &&
+                metrics.uniform_upload_bytes != 0U,
+            "a moved compiled group drew other pixels or was compiled again");
+        // In the shared page a move writes the vertices of the moved groups only.
+        require(metrics.vertex_upload_bytes != 0U && metrics.index_upload_bytes == 0U &&
+                metrics.brush_upload_bytes == 0U && metrics.draw_call_count == 1U,
+            "a moved compiled group wrote more than its vertices to the shared page");
+
+        // A replaced content and an added group.
+        groups::delta_writer change;
+        change.properties(1U, moved);
+        change.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 24.0F));
+        plain = groups::default_properties();
+        plain.transform = translation(2.0F, 40.0F);
+        change.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        change.content(4U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 8.0F));
+        require(submit(change.build(scene, 4U), nullptr) == expected_of(plain_scene(12.0F, 6.0F, red, true, 1U)),
+            "the changed compiled groups drew other pixels than the changed whole scene");
+
+        // A removed group.
+        groups::delta_writer removal;
+        removal.remove(4U);
+        const auto removed_expected = expected_of(plain_scene(12.0F, 6.0F, red, false, 1U));
+        require(submit(removal.build(scene, 5U), nullptr) == removed_expected,
+            "a removed compiled group was still drawn");
+
+        // Frames that keep the compiles of the groups after a removal: a frame with
+        // no delta, and moves that write the moved group's vertices in the shared
+        // page (without a page, the root pass would keep its bundles and write the
+        // slot).
+        require(submit(groups::delta_writer{}.build(scene, 6U), nullptr) == removed_expected,
+            "a frame with no delta after a removal drew other pixels");
+        groups::delta_writer move_back;
+        auto placed = groups::default_properties();
+        placed.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        placed.transform = translation(10.0F, 5.0F);
+        move_back.properties(1U, placed);
+        // The expected pixels first: their engine writes the metrics too.
+        const auto placed_expected = expected_of(plain_scene(10.0F, 5.0F, red, false, 1U));
+        const auto placed_pixels = submit(move_back.build(scene, 7U), nullptr);
+        require(placed_pixels == placed_expected && metrics.command_count == 0U,
+            "a group moved after a removal drew other pixels or was compiled again");
+        groups::delta_writer move_again;
+        move_again.properties(1U, moved);
+        require(submit(move_again.build(scene, 8U), nullptr) == removed_expected,
+            "a group moved back after a removal drew other pixels");
+
+        // A clip sends the tree to the flattened path, and taking it away brings it
+        // back; the clip holds the whole content, so the pixels stay.
+        groups::delta_writer clip;
+        auto clipped_group = groups::default_properties();
+        clipped_group.mask = PROGPU_NATIVE_GROUP_PROPERTY_CLIP;
+        clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
+        clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
+        clip.properties(3U, clipped_group);
+        require(submit(clip.build(scene, 9U), nullptr) == removed_expected,
+            "a clipped tree drew other pixels on the flattened path");
+        groups::delta_writer unclip;
+        clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_NONE;
+        clipped_group.clip_rect = {};
+        unclip.properties(3U, clipped_group);
+        unclip.content(2U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, green, 10.0F));
+        require(submit(unclip.build(scene, 10U), nullptr) == removed_expected,
+            "a tree back from the flattened path drew other pixels");
+        // And to the flattened path again, after compiled frames that changed the tree.
+        groups::delta_writer clip_again;
+        clipped_group.clip_kind = PROGPU_NATIVE_GROUP_CLIP_RECTANGLE;
+        clipped_group.clip_rect = {0.0F, 0.0F, 30.0F, 30.0F};
+        clip_again.properties(3U, clipped_group);
+        clip_again.properties(1U, moved);
+        require(submit(clip_again.build(scene, 11U), nullptr) == removed_expected &&
+                submit(groups::delta_writer{}.build(scene, 12U), nullptr) == removed_expected,
+            "the flattened path drew a stream of the tree from before the compiled frames");
+    }
+
+    // The shared page of a tree (#471) with a group whose content has a clip in its
+    // states: that group keeps its translation in its vertices and draws under its
+    // own scissor, between groups that take theirs late. Each frame is compared
+    // with the same tree drawn on the flattened path (a frame that captures CPU
+    // stages takes it).
+    {
+        constexpr std::uint64_t scene = 0x9477U;
+        const auto clipped_fragment = [&](progpu_native_color color, float size) {
+            semantic_scene_builder builder(0x9478U, 1U);
+            auto state = semantic_scene_builder::identity_state();
+            state.flags = PROGPU_NATIVE_SCENE_STATE_CLIP_RECT;
+            state.clip_rect = {1.0F, 1.0F, size * 0.75F, size * 0.75F};
+            std::uint32_t index = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_state(state, index), "clipped group state");
+            content(builder, PROGPU_NATIVE_PRIMITIVE_RECTANGLE, color, size, index);
+            std::vector<std::byte> bytes;
+            require(builder.build(bytes), "clipped group fragment");
+            return bytes;
+        };
+        progpu_native_engine* flattened = create_engine(gpu);
+        const auto compare = [&](const std::vector<std::byte>& delta, const char* what) {
+            auto captured = frame;
+            captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+            require(progpu_native_engine_submit_scene_stream(flattened, &captured, delta.data(), delta.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the flattened tree did not render");
+            const auto expected = read_target(gpu, texture, extent);
+            require(progpu_native_engine_submit_scene_stream(engine, &frame, delta.data(), delta.size(), nullptr,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the paged tree did not render");
+            // One draw per run of groups under one scissor: here three.
+            require(read_target(gpu, texture, extent) == expected && metrics.draw_call_count == 3U, what);
+        };
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(6.0F, 4.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(20.0F, 10.0F);
+        build.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(3.0F, 12.0F);
+        build.add(3U, 2U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(40.0F, 30.0F);
+        build.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 12.0F));
+        build.content(2U, clipped_fragment(green, 16.0F));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+        build.content(4U, fragment(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, red, 8.0F));
+        compare(build.build(scene, 1U), "a paged tree with a clipped group drew other pixels than the flattened tree");
+        compare(groups::delta_writer{}.build(scene, 2U), "a paged tree with no delta drew other pixels");
+        // The clipped group moves with its child: it is compiled again, the child
+        // writes its vertices with the new translation.
+        groups::delta_writer move;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(24.0F, 7.0F);
+        move.properties(2U, moved);
+        compare(move.build(scene, 3U), "a moved clipped group drew other pixels in the paged tree");
+        // A changed content of another size relays the page out.
+        groups::delta_writer change;
+        change.content(1U, clipped_fragment(blue, 14.0F));
+        change.remove(4U);
+        compare(change.build(scene, 4U), "a relaid paged tree drew other pixels than the flattened tree");
+        progpu_native_engine_destroy(flattened);
+    }
+
+    // Groups that draw glyph runs (#470): compiled on their own and drawn from the
+    // shared page of the tree, with the pixels of the same tree on the flattened
+    // path, through a move (written to the page), a changed run and a frame with
+    // no delta. Then glyphs large enough that a few fill the atlas at
+    // its largest size: a group whose new glyphs find it full starts a new epoch
+    // of the atlas, and the groups compiled before it are compiled again with
+    // their glyphs placed anew. The atlas also grows on the way, while the
+    // raster work of the groups compiled before in the frame is not submitted.
+    {
+        constexpr std::uint64_t scene = 0x947AU;
+        // A notched glyph outline of eight units, rasterized at `scale` and drawn
+        // eight pixels wide, after a background rectangle.
+        const auto glyph_fragment = [&](progpu_native_color color, float scale, std::uint32_t count, bool styled) {
+            semantic_scene_builder builder(0x947BU, 1U);
+            std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_solid_brush({0.3F, 0.3F, 0.3F, 1.0F}, 1.0F, brush), "glyph group brush");
+            const auto back = shape(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, 0.0F, 0.0F, 10.0F);
+            require(builder.draw_analytic({&back, 1U}, {&brush, 1U}, {0.0F, 0.0F, 10.0F, 10.0F}),
+                "glyph group background");
+            const std::array segments{
+                progpu_native_path_segment{{0.0F, 0.0F}, {8.0F, 0.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{8.0F, 0.0F}, {8.0F, 8.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{8.0F, 8.0F}, {3.0F, 5.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{3.0F, 5.0F}, {0.0F, 8.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U},
+                progpu_native_path_segment{{0.0F, 8.0F}, {0.0F, 0.0F}, {}, {}, PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U}};
+            const progpu_native_scene_glyph_outline outline{0U, static_cast<std::uint32_t>(segments.size()), 0.0F, 0.0F,
+                8.0F, 8.0F, scale, 0.0F};
+            std::uint32_t glyph_resource = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_glyph_outlines({&outline, 1U}, segments, glyph_resource), "glyph group outlines");
+            std::uint32_t style = PROGPU_NATIVE_SCENE_NO_INDEX;
+            if (styled) {
+                progpu_native_scene_text_style value{};
+                value.color = color;
+                require(builder.add_text_style(value, style), "glyph group style");
+            }
+            std::vector<progpu_native_positioned_glyph> glyphs;
+            for (std::uint32_t index = 0U; index < count; ++index) {
+                glyphs.push_back({0U, 0U, {1.0F + static_cast<float>(index) * 9.0F, 9.0F}, {1.0F, 0.0F},
+                    {0.0F, 1.0F}, color, 1.0F / scale, 0.0F, 0.0F, 0.0F});
+            }
+            require(builder.draw_glyph_run(glyph_resource, glyphs,
+                        {1.0F, 1.0F, static_cast<float>(count) * 9.0F, 8.0F}, PROGPU_NATIVE_SCENE_NO_INDEX, style),
+                "glyph group run");
+            std::vector<std::byte> bytes;
+            require(builder.build(bytes), "glyph group fragment");
+            return bytes;
+        };
+        progpu_native_engine* flattened = create_engine(gpu);
+        progpu_native_engine* glyph_engine = create_engine(gpu);
+        progpu_native_scene_metrics reused{};
+        reused.struct_size = sizeof(reused);
+        const auto compare = [&](const std::vector<std::byte>& delta, const char* what,
+                                 bool allow_atlas_repack_tie = false) {
+            auto captured = frame;
+            captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+            require(progpu_native_engine_submit_scene_stream(flattened, &captured, delta.data(), delta.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the flattened glyph tree did not render");
+            const auto expected = read_target(gpu, texture, extent);
+            require(progpu_native_engine_submit_scene_stream(glyph_engine, &frame, delta.data(), delta.size(),
+                        &reused, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the compiled glyph groups did not render");
+            const auto actual = read_target(gpu, texture, extent);
+            if (actual == expected) {
+                return;
+            }
+            if (allow_atlas_repack_tie && actual.size() == expected.size()) {
+                std::size_t diff_pixels = 0U;
+                int max_diff = 0;
+                for (std::size_t p = 0U; p + 3U < actual.size(); p += 4U) {
+                    int pd = 0;
+                    for (std::size_t c = 0U; c < 4U; ++c) {
+                        pd = std::max(pd, std::abs(static_cast<int>(actual[p + c]) - static_cast<int>(expected[p + c])));
+                    }
+                    if (pd > 0) {
+                        ++diff_pixels;
+                        max_diff = std::max(max_diff, pd);
+                    }
+                }
+                if (max_diff <= 1 && diff_pixels <= 4U) {
+                    return;
+                }
+            }
+            require(false, what);
+        };
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(2.0F, 3.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(5.0F, 22.0F);
+        build.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(3.0F, 14.0F);
+        build.add(3U, 2U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(30.5F, 44.0F);
+        build.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, glyph_fragment(red, 1.0F, 4U, false));
+        build.content(2U, glyph_fragment(green, 1.0F, 3U, true));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+        build.content(4U, glyph_fragment(blue, 2.0F, 2U, true));
+        compare(build.build(scene, 1U), "compiled glyph groups drew other pixels than the flattened tree");
+        // A frame with no delta compiles nothing: the groups are drawn from their
+        // compiles (the flattened path would replay its scene, a command list each).
+        compare(groups::delta_writer{}.build(scene, 2U), "compiled glyph groups with no delta drew other pixels");
+        require(metrics.command_count == 0U && metrics.draw_call_count != 0U &&
+                (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
+            "a frame of glyph groups with no delta compiled them again");
+        groups::delta_writer move;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(7.0F, 25.0F);
+        move.properties(2U, moved);
+        compare(move.build(scene, 3U), "a moved glyph group drew other pixels than the flattened tree");
+        // Its translation goes into its glyph instances in the shared page.
+        require(metrics.command_count == 0U && metrics.vertex_upload_bytes != 0U,
+            "a moved glyph group was compiled again");
+        groups::delta_writer change;
+        change.content(1U, glyph_fragment(green, 1.0F, 5U, true));
+        compare(change.build(scene, 4U), "a changed glyph group drew other pixels than the flattened tree");
+
+        // Large glyphs: each tile is about 1,290 texels wide, nine fill the atlas.
+        groups::delta_writer large;
+        large.content(1U, glyph_fragment(red, 160.0F, 1U, false));
+        large.content(4U, glyph_fragment(blue, 150.0F, 1U, true));
+        compare(large.build(scene, 5U), "large glyph groups drew other pixels than the flattened tree");
+        for (std::uint32_t turn = 0U; turn < 12U; ++turn) {
+            groups::delta_writer next;
+            next.content(4U, glyph_fragment(blue, 140.0F - static_cast<float>(turn), 1U, (turn % 2U) == 0U));
+            if ((turn % 3U) == 0U) {
+                auto placed = moved;
+                placed.transform = (turn % 2U) == 0U ? translation(5.0F, 22.0F) : translation(7.0F, 25.0F);
+                next.properties(2U, placed);
+            }
+            compare(next.build(scene, 6U + turn),
+                "glyph groups drew other pixels than the flattened tree after the atlas filled", true);
+        }
+        compare(groups::delta_writer{}.build(scene, 20U),
+            "glyph groups with no delta drew other pixels after the atlas filled", true);
+        require(metrics.command_count == 0U && (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
+            "glyph groups were compiled again on a frame with no delta");
+
+        // A glyph group replaced by another for 2,000 frames: the shared page, the
+        // compiled scenes of the groups and their glyph buffers stay flat. A group's
+        // own buffers are sized to its content (step 20), so the bytes may differ by
+        // what one group holds: a group left behind would add its buffers each frame.
+        const auto snapshot = [&]() {
+            progpu_native_gpu_memory_snapshot value{};
+            value.struct_size = sizeof(value);
+            require(progpu_native_engine_get_gpu_memory_snapshot(glyph_engine, &value) ==
+                    PROGPU_NATIVE_STATUS_SUCCESS,
+                "the memory of the glyph engine could not be read");
+            return value;
+        };
+        progpu_native_gpu_memory_snapshot settled{};
+        for (std::uint64_t index = 0U; index < 2000U; ++index) {
+            groups::delta_writer turn;
+            const std::uint64_t id = 100U + index;
+            if (index != 0U) {
+                turn.remove(id - 1U);
+            }
+            auto value = groups::default_properties();
+            value.transform = translation(static_cast<float>(index % 7U) * 5.0F, 50.0F);
+            turn.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
+            turn.content(id, glyph_fragment((index % 2U) == 0U ? red : green, 1.0F,
+                1U + static_cast<std::uint32_t>(index % 4U), (index % 3U) == 0U));
+            const auto bytes = turn.build(scene, 21U + index);
+            require(progpu_native_engine_submit_scene_stream(glyph_engine, &frame, bytes.data(), bytes.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "a frame of replaced glyph groups did not render");
+            if (index == 100U) {
+                settled = snapshot();
+            }
+        }
+        const auto last = snapshot();
+        require(last.owned_buffer_count == settled.owned_buffer_count &&
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U,
+            "the memory of replaced glyph groups grew");
+
+        // Draws batched across groups (#470): glyph groups in a grid that do not
+        // overlap draw their backgrounds in one draw and their glyphs in another,
+        // with the pixels of the flattened tree. Groups moved over others, glyph
+        // runs that reach into the next group and groups without glyphs among them
+        // keep drawing order where they overlap; the batches follow the moves.
+        {
+            constexpr std::uint64_t grid_scene = 0x947CU;
+            progpu_native_engine* grid_flattened = create_engine(gpu);
+            progpu_native_engine* grid_engine = create_engine(gpu);
+            const auto grid_compare = [&](const std::vector<std::byte>& delta, const char* what) {
+                auto captured = frame;
+                captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+                require(progpu_native_engine_submit_scene_stream(grid_flattened, &captured, delta.data(),
+                            delta.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                    "the flattened grid of glyph groups did not render");
+                const auto expected = read_target(gpu, texture, extent);
+                require(progpu_native_engine_submit_scene_stream(grid_engine, &frame, delta.data(), delta.size(),
+                            &reused, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                    "the batched grid of glyph groups did not render");
+                require(read_target(gpu, texture, extent) == expected, what);
+            };
+            const auto cell = [&](std::uint32_t index) {
+                return translation(2.0F + static_cast<float>(index % 4U) * 16.0F,
+                    2.0F + static_cast<float>(index / 4U) * 16.0F);
+            };
+            groups::delta_writer grid_build;
+            for (std::uint32_t index = 0U; index < 16U; ++index) {
+                auto value = groups::default_properties();
+                value.transform = cell(index);
+                grid_build.add(index + 1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
+                grid_build.content(index + 1U,
+                    glyph_fragment((index % 2U) == 0U ? red : green, 1.0F, 1U, (index % 3U) == 0U));
+            }
+            std::uint64_t generation = 1U;
+            grid_compare(grid_build.build(grid_scene, generation++),
+                "glyph groups in a grid drew other pixels than the flattened tree");
+            grid_compare(groups::delta_writer{}.build(grid_scene, generation++),
+                "glyph groups in a grid with no delta drew other pixels");
+            require(metrics.draw_call_count == 2U, "glyph groups that do not overlap were not drawn in two draws");
+
+            auto moved_to = groups::default_properties();
+            moved_to.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+            // A later group over an earlier one, then an earlier one over a later one.
+            {
+                groups::delta_writer over;
+                moved_to.transform = translation(8.0F, 5.0F);
+                over.properties(2U, moved_to);
+                grid_compare(over.build(grid_scene, generation++),
+                    "a glyph group moved over an earlier one drew other pixels");
+                require(metrics.draw_call_count > 2U, "overlapping glyph groups were drawn out of order");
+            }
+            {
+                groups::delta_writer over;
+                moved_to.transform = translation(22.0F, 20.0F);
+                over.properties(1U, moved_to);
+                moved_to.transform = cell(1U);
+                over.properties(2U, moved_to);
+                grid_compare(over.build(grid_scene, generation++),
+                    "a glyph group moved over a later one drew other pixels");
+            }
+            {
+                groups::delta_writer back;
+                moved_to.transform = cell(0U);
+                back.properties(1U, moved_to);
+                grid_compare(back.build(grid_scene, generation++),
+                    "glyph groups moved back drew other pixels");
+                grid_compare(groups::delta_writer{}.build(grid_scene, generation++),
+                    "glyph groups moved back drew other pixels with no delta");
+                require(metrics.draw_call_count == 2U, "glyph groups moved apart were not drawn in two draws");
+            }
+            // Runs that reach into the next group, a group without glyphs, a group
+            // removed and a child added.
+            {
+                groups::delta_writer grid_change;
+                grid_change.content(5U, glyph_fragment(blue, 1.0F, 3U, true));
+                grid_change.content(10U, glyph_fragment(red, 1.0F, 2U, false));
+                grid_change.content(7U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+                grid_change.remove(3U);
+                auto child = groups::default_properties();
+                child.transform = translation(6.0F, 6.0F);
+                grid_change.add(17U, 12U, PROGPU_NATIVE_GROUP_APPEND, child);
+                grid_change.content(17U, glyph_fragment(green, 1.0F, 2U, true));
+                grid_compare(grid_change.build(grid_scene, generation++),
+                    "overlapping glyph runs and a group without glyphs drew other pixels");
+            }
+            // Many frames of moves and changes over each other: the pixels stay those
+            // of the flattened tree and the memory stays flat.
+            const auto grid_snapshot = [&]() {
+                progpu_native_gpu_memory_snapshot value{};
+                value.struct_size = sizeof(value);
+                require(progpu_native_engine_get_gpu_memory_snapshot(grid_engine, &value) ==
+                        PROGPU_NATIVE_STATUS_SUCCESS,
+                    "the memory of the batched grid could not be read");
+                return value;
+            };
+            progpu_native_gpu_memory_snapshot grid_settled{};
+            for (std::uint32_t turn = 0U; turn < 600U; ++turn) {
+                groups::delta_writer next;
+                const std::uint32_t id = 1U + (turn * 7U) % 16U;
+                if (id != 3U) {
+                    moved_to.transform = (turn % 3U) == 0U ? cell(id - 1U)
+                                                           : translation(static_cast<float>((turn * 5U) % 48U),
+                                                                 static_cast<float>((turn * 11U) % 48U));
+                    next.properties(id, moved_to);
+                }
+                if ((turn % 4U) == 1U) {
+                    next.content(1U + (turn * 3U) % 16U == 3U ? 4U : 1U + (turn * 3U) % 16U,
+                        glyph_fragment((turn % 2U) == 0U ? red : blue, 1.0F, 1U + turn % 3U, (turn % 5U) == 0U));
+                }
+                const auto bytes = next.build(grid_scene, generation++);
+                if ((turn % 50U) == 0U || turn + 1U == 600U) {
+                    grid_compare(bytes, "glyph groups moved and changed over each other drew other pixels");
+                } else {
+                    require(progpu_native_engine_submit_scene_stream(grid_engine, &frame, bytes.data(), bytes.size(),
+                                nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS &&
+                            progpu_native_engine_submit_scene_stream(grid_flattened, &frame, bytes.data(),
+                                bytes.size(), nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                        "a frame of glyph groups moved over each other did not render");
+                }
+                if (turn == 100U) {
+                    grid_settled = grid_snapshot();
+                }
+            }
+            const auto grid_last = grid_snapshot();
+            require(grid_last.owned_buffer_count == grid_settled.owned_buffer_count &&
+                    grid_last.owned_buffer_bytes == grid_settled.owned_buffer_bytes,
+                "the memory of batched glyph groups grew");
+            progpu_native_engine_destroy(grid_engine);
+            progpu_native_engine_destroy(grid_flattened);
+        }
+        progpu_native_engine_destroy(glyph_engine);
+        progpu_native_engine_destroy(flattened);
+    }
+
+    // Groups that draw paths (#470): compiled on their own, with their tiles kept
+    // in the path atlas across compiles, with the pixels of the same tree on the
+    // flattened path through a move by whole pixels (which compiles the group and
+    // rasterizes nothing), a changed path and a frame with no delta. Then paths
+    // large enough that a few fill the atlas: it grows while the raster work of
+    // the groups compiled before in the frame is not submitted, and later starts
+    // new epochs, after which the groups compiled before are compiled again with
+    // their paths placed anew. Then a path group replaced for 2,000 frames by
+    // paths never drawn before: the atlas keeps its size and the memory is flat.
+    {
+        constexpr std::uint64_t scene = 0x947DU;
+        // `count` stars of `points` points and radius `radius` side by side, after a
+        // background rectangle; a difference of two triangles when `boolean`.
+        const auto path_fragment = [&](progpu_native_color color, float radius, std::uint32_t points,
+                                       std::uint32_t count, bool boolean) {
+            semantic_scene_builder builder(0x947EU, 1U);
+            std::uint32_t back_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+            std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+            require(builder.add_solid_brush({0.3F, 0.3F, 0.3F, 1.0F}, 1.0F, back_brush) &&
+                        builder.add_solid_brush(color, 1.0F, brush),
+                "path group brushes");
+            const auto back = shape(PROGPU_NATIVE_PRIMITIVE_RECTANGLE, 0.0F, 0.0F, 10.0F);
+            require(builder.draw_analytic({&back, 1U}, {&back_brush, 1U}, {0.0F, 0.0F, 10.0F, 10.0F}),
+                "path group background");
+            std::vector<progpu_native_path_segment> segments;
+            std::vector<progpu_native_scene_path_fill> paths;
+            std::vector<std::uint32_t> brushes;
+            const auto identity = semantic_scene_builder::identity_transform();
+            for (std::uint32_t index = 0U; index < count; ++index) {
+                const float cx = radius + 1.0F + static_cast<float>(index) * (2.0F * radius + 2.0F);
+                const float cy = radius + 1.0F;
+                const auto first = static_cast<std::uint64_t>(segments.size());
+                std::vector<progpu_native_point> corners;
+                for (std::uint32_t corner = 0U; corner < points * 2U; ++corner) {
+                    const float angle = 3.14159265F * static_cast<float>(corner) / static_cast<float>(points);
+                    const float r = (corner % 2U) == 0U ? radius : radius * 0.45F;
+                    corners.push_back({cx + r * std::sin(angle), cy - r * std::cos(angle)});
+                }
+                for (std::size_t corner = 0U; corner < corners.size(); ++corner) {
+                    segments.push_back({corners[corner], corners[(corner + 1U) % corners.size()], {}, {},
+                        PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+                }
+                paths.push_back({first, segments.size() - first, 0U, 0U, cx - radius, cy - radius, cx + radius,
+                    cy + radius, color, identity, PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U});
+                brushes.push_back(brush);
+            }
+            std::vector<progpu_native_scene_path_boolean_node> nodes;
+            if (boolean) {
+                const auto first = static_cast<std::uint64_t>(segments.size());
+                const std::array<progpu_native_point, 6U> triangles{{{0.0F, 0.0F}, {9.0F, 0.0F}, {0.0F, 9.0F},
+                    {2.0F, 2.0F}, {6.0F, 2.0F}, {2.0F, 6.0F}}};
+                for (std::size_t corner = 0U; corner < triangles.size(); ++corner) {
+                    const std::size_t base = (corner / 3U) * 3U;
+                    segments.push_back({triangles[corner], triangles[base + (corner + 1U) % 3U], {}, {},
+                        PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+                }
+                nodes = {{0U, 3U, 0.0F, 0.0F, 9.0F, 9.0F, PROGPU_NATIVE_FILL_RULE_NON_ZERO,
+                             PROGPU_NATIVE_PATH_BOOLEAN_LEAF, 0U, 0U},
+                    {3U, 3U, 2.0F, 2.0F, 6.0F, 6.0F, PROGPU_NATIVE_FILL_RULE_NON_ZERO,
+                        PROGPU_NATIVE_PATH_BOOLEAN_LEAF, 0U, 0U},
+                    {0U, 0U, 0.0F, 0.0F, 0.0F, 0.0F, PROGPU_NATIVE_FILL_RULE_NON_ZERO,
+                        PROGPU_NATIVE_PATH_BOOLEAN_DIFFERENCE, 0U, 0U}};
+                // The boolean program reads its own segments: they come first.
+                std::vector<progpu_native_path_segment> ordered(segments.begin() + static_cast<std::ptrdiff_t>(first),
+                    segments.end());
+                ordered.insert(ordered.end(), segments.begin(), segments.begin() + static_cast<std::ptrdiff_t>(first));
+                segments = std::move(ordered);
+                for (auto& path : paths) {
+                    path.segment_offset += 6U;
+                }
+                paths.insert(paths.begin(), {0U, 6U, 0U, nodes.size(), 0.0F, 0.0F, 9.0F, 9.0F, color, identity,
+                    PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U});
+                brushes.push_back(brush);
+            }
+            require(builder.draw_paths(paths, segments, brushes,
+                        {0.0F, 0.0F, static_cast<float>(count) * (2.0F * radius + 2.0F) + 10.0F, 2.0F * radius + 10.0F},
+                        PROGPU_NATIVE_SCENE_NO_INDEX, nodes),
+                "path group paths");
+            std::vector<std::byte> bytes;
+            require(builder.build(bytes), "path group fragment");
+            return bytes;
+        };
+        progpu_native_engine* flattened = create_engine(gpu);
+        progpu_native_engine* path_engine = create_engine(gpu);
+        progpu_native_scene_metrics reused{};
+        reused.struct_size = sizeof(reused);
+        const auto compare = [&](const std::vector<std::byte>& delta, const char* what) {
+            auto captured = frame;
+            captured.flags = PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+            require(progpu_native_engine_submit_scene_stream(flattened, &captured, delta.data(), delta.size(),
+                        nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the flattened path tree did not render");
+            const auto expected = read_target(gpu, texture, extent);
+            require(progpu_native_engine_submit_scene_stream(path_engine, &frame, delta.data(), delta.size(),
+                        &reused, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the compiled path groups did not render");
+            require(read_target(gpu, texture, extent) == expected, what);
+        };
+        const auto snapshot = [&]() {
+            progpu_native_gpu_memory_snapshot value{};
+            value.struct_size = sizeof(value);
+            require(progpu_native_engine_get_gpu_memory_snapshot(path_engine, &value) ==
+                    PROGPU_NATIVE_STATUS_SUCCESS,
+                "the memory of the path engine could not be read");
+            return value;
+        };
+        auto plain = groups::default_properties();
+        groups::delta_writer build;
+        plain.transform = translation(2.0F, 3.0F);
+        build.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(5.0F, 22.0F);
+        build.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(3.0F, 14.0F);
+        build.add(3U, 2U, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(30.5F, 44.0F);
+        build.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        build.content(1U, path_fragment(red, 4.0F, 5U, 3U, false));
+        build.content(2U, path_fragment(green, 3.0F, 4U, 2U, true));
+        build.content(3U, fragment(PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE, blue, 10.0F));
+        build.content(4U, path_fragment(blue, 5.5F, 6U, 1U, false));
+        compare(build.build(scene, 1U), "compiled path groups drew other pixels than the flattened tree");
+        compare(groups::delta_writer{}.build(scene, 2U), "compiled path groups with no delta drew other pixels");
+        require(metrics.command_count == 0U && metrics.draw_call_count != 0U &&
+                (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
+            "a frame of path groups with no delta compiled them again");
+        // The path vertices are in the shared page: all three path draws batch into
+        // one draw, and the backgrounds split only by analytic family (opaque vs
+        // solid-box) and overlap with group 2's path quad (4 draws instead of 7).
+        require(metrics.draw_call_count <= 4U, "the path draws of the groups were not batched");
+        // A move by whole pixels compiles the group, and its paths keep their tiles.
+        groups::delta_writer move;
+        auto moved = groups::default_properties();
+        moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        moved.transform = translation(7.0F, 25.0F);
+        move.properties(2U, moved);
+        compare(move.build(scene, 3U), "a moved path group drew other pixels than the flattened tree");
+        require(metrics.command_count != 0U && metrics.coverage_staging_bytes == 0U,
+            "a path group moved by whole pixels rasterized its paths again");
+        // A changed group rasterizes only its new path.
+        groups::delta_writer change;
+        change.content(1U, path_fragment(green, 4.0F, 5U, 4U, false));
+        compare(change.build(scene, 4U), "a changed path group drew other pixels than the flattened tree");
+        // A move by a fraction of a pixel takes other subpixel phases.
+        groups::delta_writer fraction;
+        moved.transform = translation(7.25F, 24.5F);
+        fraction.properties(2U, moved);
+        compare(fraction.build(scene, 5U), "a path group moved by a fraction drew other pixels");
+
+        // Large paths: tiles of about 1,300 to 1,800 texels, a few fill the atlas
+        // at its largest size (8,192 texels).
+        const auto texture_bytes_before = snapshot().owned_texture_bytes;
+        groups::delta_writer large;
+        large.content(1U, path_fragment(red, 900.0F, 5U, 1U, false));
+        large.content(4U, path_fragment(blue, 850.0F, 7U, 1U, true));
+        compare(large.build(scene, 6U), "large path groups drew other pixels than the flattened tree");
+        require(snapshot().owned_texture_bytes > texture_bytes_before, "the path atlas did not grow");
+        for (std::uint32_t turn = 0U; turn < 24U; ++turn) {
+            groups::delta_writer next;
+            next.content(4U, path_fragment(blue, 800.0F - static_cast<float>(turn) * 7.0F, 5U + turn % 3U, 1U,
+                (turn % 2U) == 0U));
+            if ((turn % 4U) == 0U) {
+                next.content(1U, path_fragment(red, 700.0F + static_cast<float>(turn) * 3.0F, 6U, 1U, false));
+            }
+            if ((turn % 3U) == 0U) {
+                auto placed = moved;
+                placed.transform = (turn % 2U) == 0U ? translation(5.0F, 22.0F) : translation(7.0F, 25.0F);
+                next.properties(2U, placed);
+            }
+            compare(next.build(scene, 7U + turn),
+                "path groups drew other pixels than the flattened tree after the atlas filled");
+        }
+        compare(groups::delta_writer{}.build(scene, 40U),
+            "path groups with no delta drew other pixels after the atlas filled");
+        require(metrics.command_count == 0U && (reused.flags & PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED) != 0U,
+            "path groups were compiled again on a frame with no delta");
+
+        // A path group replaced for 2,000 frames by paths never drawn before, on new
+        // engines whose atlas has its first size: the tiles no group uses go with a
+        // new epoch, so the atlas keeps its size, and the buffers of the groups and
+        // their page stay flat.
+        progpu_native_engine_destroy(path_engine);
+        progpu_native_engine_destroy(flattened);
+        flattened = create_engine(gpu);
+        path_engine = create_engine(gpu);
+        groups::delta_writer small_writer;
+        plain.transform = translation(2.0F, 3.0F);
+        small_writer.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        plain.transform = translation(30.5F, 44.0F);
+        small_writer.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, plain);
+        small_writer.content(1U, path_fragment(red, 4.0F, 5U, 2U, false));
+        small_writer.content(4U, path_fragment(blue, 3.0F, 5U, 1U, false));
+        compare(small_writer.build(scene + 1U, 1U), "small path groups drew other pixels than the flattened tree");
+        progpu_native_gpu_memory_snapshot settled{};
+        for (std::uint64_t index = 0U; index < 2000U; ++index) {
+            groups::delta_writer turn;
+            const std::uint64_t id = 100U + index;
+            if (index != 0U) {
+                turn.remove(id - 1U);
+            }
+            auto value = groups::default_properties();
+            value.transform = translation(static_cast<float>(index % 7U) * 5.0F, 50.0F);
+            turn.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, value);
+            turn.content(id, path_fragment((index % 2U) == 0U ? red : green,
+                6.0F + static_cast<float>(index % 400U) * 0.0625F, 5U + static_cast<std::uint32_t>(index / 400U), 2U,
+                (index % 5U) == 0U));
+            const auto bytes = turn.build(scene + 1U, 2U + index);
+            if ((index % 250U) == 0U || index + 1U == 2000U) {
+                compare(bytes, "replaced path groups drew other pixels than the flattened tree");
+            } else {
+                require(progpu_native_engine_submit_scene_stream(path_engine, &frame, bytes.data(), bytes.size(),
+                            nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS &&
+                        progpu_native_engine_submit_scene_stream(flattened, &frame, bytes.data(), bytes.size(),
+                            nullptr, &metrics) == PROGPU_NATIVE_STATUS_SUCCESS,
+                    "a frame of replaced path groups did not render");
+            }
+            if (index == 100U) {
+                settled = snapshot();
+            }
+        }
+        const auto last = snapshot();
+        // The staging buffers of a raster live until its submission is done: how
+        // many are left at a snapshot depends on the GPU, never above the settled.
+        // A group's own buffers are sized to its content, which grows here by a
+        // few vertices (step 20): the bytes may differ by what one group holds.
+        std::fprintf(stderr, "Replaced path groups: buffers %llu / %llu, bytes %llu / %llu (settled / last)\n",
+            static_cast<unsigned long long>(settled.owned_buffer_count),
+            static_cast<unsigned long long>(last.owned_buffer_count),
+            static_cast<unsigned long long>(settled.owned_buffer_bytes),
+            static_cast<unsigned long long>(last.owned_buffer_bytes));
+        require(last.owned_buffer_count <= settled.owned_buffer_count + 8U &&
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 256U * 1024U &&
+                last.owned_texture_count == settled.owned_texture_count &&
+                last.owned_texture_bytes == settled.owned_texture_bytes,
+            "the memory of replaced path groups grew");
+        progpu_native_engine_destroy(path_engine);
+        progpu_native_engine_destroy(flattened);
+    }
+
+    // Groups added and removed for 10,000 frames (#471): the shared page is laid
+    // out again every frame, and its memory, with that of the groups compiled on
+    // their own, stays flat.
+    {
+        constexpr std::uint64_t scene = 0x9479U;
+        constexpr std::uint64_t live = 16U;
+        constexpr std::uint64_t frames = 10000U;
+        const auto place = [&](std::uint64_t id) {
+            auto value = groups::default_properties();
+            value.transform = translation(static_cast<float>(id % 8U) * 8.0F, static_cast<float>(id % 5U) * 9.0F);
+            return value;
+        };
+        const auto content_of = [&](std::uint64_t id) {
+            return fragment((id % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE
+                                            : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE,
+                (id % 3U) == 0U ? red : blue, 4.0F + static_cast<float>(id % 3U));
+        };
+        groups::delta_writer first;
+        for (std::uint64_t id = 1U; id <= live; ++id) {
+            first.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id));
+            first.content(id, content_of(id));
+        }
+        const auto submit_delta = [&](const std::vector<std::byte>& delta) {
+            require(progpu_native_engine_submit_scene_stream(engine, &frame, delta.data(), delta.size(), nullptr,
+                        &metrics) == PROGPU_NATIVE_STATUS_SUCCESS && metrics.draw_call_count == 1U,
+                "a frame of added and removed groups did not draw from the shared page");
+        };
+        submit_delta(first.build(scene, 1U));
+        const auto snapshot = [&]() {
+            progpu_native_gpu_memory_snapshot value{};
+            value.struct_size = sizeof(value);
+            require(progpu_native_engine_get_gpu_memory_snapshot(engine, &value) == PROGPU_NATIVE_STATUS_SUCCESS,
+                "the memory of the engine could not be read");
+            return value;
+        };
+        progpu_native_gpu_memory_snapshot settled{};
+        for (std::uint64_t index = 1U; index <= frames; ++index) {
+            groups::delta_writer turn;
+            turn.remove(index);
+            turn.add(index + live, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(index + live));
+            turn.content(index + live, content_of(index + live));
+            submit_delta(turn.build(scene, index + 1U));
+            if (index == 100U) {
+                settled = snapshot();
+            }
+        }
+        const auto last = snapshot();
+        // As above: a group's own buffers are sized to its content (step 20).
+        require(last.owned_buffer_count == settled.owned_buffer_count &&
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 64U * 1024U,
+            "the memory of added and removed groups grew");
+    }
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+    progpu_native_engine_destroy(engine);
+}
+
+// The streams of a frame's changed groups and the checks of a delta's fragments
+// are made on worker threads when there are enough of them (step 18 of stage 2
+// in docs/native/retained-groups.md). An engine with one thread and one with four
+// draw the same deltas: their pixels and what they report must be the same.
+void verify_group_compile_threads(const gpu_context& gpu)
+{
+    using progpu::native::semantic_scene_builder;
+    namespace groups = progpu::native::groups;
+    constexpr std::uint32_t extent = 160U;
+    constexpr std::uint32_t count = 192U;
+    const auto identity = semantic_scene_builder::identity_transform();
+    // Analytic shapes, a glyph run of carried outlines and path fills: the families
+    // a group compiled on its own draws.
+    const auto analytic = [&](float tint) {
+        semantic_scene_builder builder(0x9481U, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({tint, 0.4F, 0.7F, 1.0F}, 1.0F, brush), "thread test brush");
+        for (std::uint32_t index = 0U; index < 6U; ++index) {
+            progpu_native_analytic_primitive shape{};
+            shape.kind = (index % 2U) == 0U ? PROGPU_NATIVE_PRIMITIVE_RECTANGLE
+                                            : PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+            shape.x = static_cast<float>(index) * 1.5F;
+            shape.width = shape.height = 2.5F + tint;
+            shape.corner_radius = 1.0F;
+            shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+            shape.transform = identity;
+            require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {shape.x, 0.0F, shape.width, shape.height}),
+                "thread test shape");
+        }
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "thread test analytic fragment");
+        return bytes;
+    };
+    const auto glyphs = [&](float tint) {
+        semantic_scene_builder builder(0x9482U, 1U);
+        std::vector<progpu_native_path_segment> segments;
+        std::vector<progpu_native_scene_glyph_outline> outlines;
+        for (std::uint32_t outline = 0U; outline < 3U; ++outline) {
+            const float notch = 1.0F + static_cast<float>(outline) + tint;
+            const std::array<progpu_native_point, 5U> points{
+                {{0.0F, 0.0F}, {6.0F, 0.0F}, {6.0F, 6.0F}, {notch, 3.0F}, {0.0F, 6.0F}}};
+            outlines.push_back({static_cast<std::uint32_t>(segments.size()), 5U, 0.0F, 0.0F, 6.0F, 6.0F, 0.25F, 0.0F});
+            for (std::size_t point = 0U; point < points.size(); ++point) {
+                segments.push_back({points[point], points[(point + 1U) % points.size()], {}, {},
+                    PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+            }
+        }
+        std::uint32_t outline_resource = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_glyph_outlines(outlines, segments, outline_resource), "thread test outlines");
+        progpu_native_scene_text_style style{};
+        style.color = {tint, 0.9F, 0.9F, 1.0F};
+        std::uint32_t style_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_text_style(style, style_index), "thread test style");
+        std::vector<progpu_native_positioned_glyph> run;
+        for (std::uint32_t glyph = 0U; glyph < 3U; ++glyph) {
+            run.push_back({glyph, 0U, {static_cast<float>(glyph) * 3.0F, 6.0F}, {1.0F, 0.0F}, {0.0F, 1.0F},
+                {1.0F, 1.0F, 1.0F, 1.0F}, 1.0F, 0.0F, 0.0F, 0.0F});
+        }
+        require(builder.draw_glyph_run(outline_resource, run, {0.0F, 0.0F, 10.0F, 6.0F}, PROGPU_NATIVE_SCENE_NO_INDEX,
+                    style_index),
+            "thread test glyph run");
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "thread test glyph fragment");
+        return bytes;
+    };
+    const auto paths = [&](float tint) {
+        semantic_scene_builder builder(0x9483U, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({tint, 0.8F, 0.4F, 1.0F}, 1.0F, brush), "thread test path brush");
+        std::vector<progpu_native_path_segment> segments;
+        std::vector<progpu_native_scene_path_fill> fills;
+        for (std::uint32_t star = 0U; star < 2U; ++star) {
+            const float cx = 2.5F + static_cast<float>(star) * 4.5F;
+            const auto first = static_cast<std::uint64_t>(segments.size());
+            std::array<progpu_native_point, 10U> corners{};
+            for (std::uint32_t corner = 0U; corner < corners.size(); ++corner) {
+                const float angle = 3.14159265F * static_cast<float>(corner) / 5.0F;
+                const float radius = (corner % 2U) == 0U ? 2.2F + tint * 0.3F : 1.0F;
+                corners[corner] = {cx + radius * std::sin(angle), 3.0F - radius * std::cos(angle)};
+            }
+            for (std::size_t corner = 0U; corner < corners.size(); ++corner) {
+                segments.push_back({corners[corner], corners[(corner + 1U) % corners.size()], {}, {},
+                    PROGPU_NATIVE_PATH_SEGMENT_LINE, 0U, 0U, 0U});
+            }
+            fills.push_back({first, segments.size() - first, 0U, 0U, cx - 2.5F, 0.5F, cx + 2.5F, 5.5F,
+                {1.0F, 1.0F, 1.0F, 1.0F}, identity, PROGPU_NATIVE_FILL_RULE_NON_ZERO, 4U});
+        }
+        const std::array<std::uint32_t, 2U> brushes{brush, brush};
+        require(builder.draw_paths(fills, segments, brushes, {0.0F, 0.0F, 10.0F, 6.0F}), "thread test paths");
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes), "thread test path fragment");
+        return bytes;
+    };
+    const std::array<std::array<std::vector<std::byte>, 2U>, 3U> contents{{
+        {analytic(0.3F), analytic(0.8F)},
+        {glyphs(0.3F), glyphs(0.8F)},
+        {paths(0.3F), paths(0.8F)},
+    }};
+    const auto place = [](std::uint64_t id, float shift) {
+        auto properties = groups::default_properties();
+        properties.transform = {1.0F, 0.0F, 0.0F, 1.0F, static_cast<float>(((id - 1U) % 16U) * 10U) + shift,
+            static_cast<float>(((id - 1U) / 16U) * 13U)};
+        return properties;
+    };
+    // Without glyph runs (the root pass from the groups' own buffers below: a tree
+    // whose glyph runs take a late translation is otherwise flattened), the glyph
+    // groups draw analytic contents.
+    bool with_glyphs = true;
+    const auto family = [&](std::uint64_t id) {
+        const auto value = static_cast<std::size_t>(id % 3U);
+        return value == 1U && !with_glyphs ? std::size_t{0U} : value;
+    };
+    // The deltas: the tree; half and then all of the contents replaced; every group
+    // moved by a fraction of a pixel (the path groups are compiled again); groups
+    // removed and added with contents replaced (a change of the structure); a frame
+    // with no delta; and a delta refused for a fragment in its middle.
+    constexpr std::uint64_t scene = 0x9484U;
+    std::size_t refused_index = 0U;
+    const auto build_deltas = [&]() {
+        std::vector<std::vector<std::byte>> deltas;
+        {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= count; ++id) {
+                delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id, 0.0F));
+                delta.content(id, contents[family(id)][0]);
+            }
+            deltas.push_back(delta.build(scene, 1U));
+        }
+        for (std::uint64_t stride = 2U; stride >= 1U; --stride) {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= count; id += stride) {
+                delta.content(id, contents[family(id)][stride == 2U ? 1U : (id % 2U)]);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
+        }
+        {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= count; ++id) {
+                auto moved = place(id, 0.375F);
+                moved.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+                delta.properties(id, moved);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
+        }
+        {
+            groups::delta_writer delta;
+            for (std::uint64_t id = 1U; id <= 8U; ++id) {
+                delta.remove(id);
+            }
+            for (std::uint64_t id = count + 1U; id <= count + 8U; ++id) {
+                delta.add(id, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, place(id - count, 0.0F));
+                delta.content(id, contents[family(id)][1]);
+            }
+            for (std::uint64_t id = 9U; id <= count; ++id) {
+                delta.content(id, contents[family(id)][(id + 1U) % 2U]);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
+        }
+        deltas.push_back(groups::delta_writer{}.build(scene, deltas.size()));
+        refused_index = deltas.size();
+        {
+            groups::delta_writer delta;
+            auto broken = contents[0][0];
+            broken[8] = std::byte{0xFFU};
+            for (std::uint64_t id = 9U; id <= count; ++id) {
+                delta.content(id, id == count / 2U || id == count - 3U ? broken : contents[family(id)][id % 2U]);
+            }
+            deltas.push_back(delta.build(scene, deltas.size() + 1U));
+        }
+        return deltas;
+    };
+    const auto deltas = build_deltas();
+
+    WGPUTextureDescriptor descriptor{};
+    descriptor.label = "ProGPU group thread target";
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {extent, extent, 1U};
+    descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+    descriptor.mipLevelCount = 1U;
+    descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(gpu.device, &descriptor);
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    require(texture != nullptr && view != nullptr, "group thread target");
+    progpu_native_scene_frame frame{};
+    frame.struct_size = sizeof(frame);
+    frame.width = frame.height = extent;
+    frame.dpi_scale = 1.0F;
+    frame.target_view = reinterpret_cast<std::uintptr_t>(view);
+    frame.clear_color = {0.0F, 0.0F, 0.0F, 1.0F};
+    // The engine reads its number of threads when it is made.
+    // With `page` false the trees are drawn from the groups' own buffers, which
+    // their compiles leave to that root pass to write (step 20).
+    const auto engine_with_threads = [&](const char* threads, bool page) {
+#if defined(_WIN32)
+        _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", threads);
+        _putenv_s("PROGPU_NATIVE_GROUP_SHARED_PAGE", page ? "" : "0");
+#else
+        setenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS", threads, 1);
+        if (!page) setenv("PROGPU_NATIVE_GROUP_SHARED_PAGE", "0", 1);
+#endif
+        progpu_native_engine* value = create_engine(gpu);
+#if defined(_WIN32)
+        _putenv_s("PROGPU_NATIVE_GROUP_COMPILE_THREADS", "");
+        _putenv_s("PROGPU_NATIVE_GROUP_SHARED_PAGE", "");
+#else
+        unsetenv("PROGPU_NATIVE_GROUP_COMPILE_THREADS");
+        unsetenv("PROGPU_NATIVE_GROUP_SHARED_PAGE");
+#endif
+        return value;
+    };
+    struct frame_result final {
+        progpu_native_status status = PROGPU_NATIVE_STATUS_SUCCESS;
+        std::vector<std::uint8_t> pixels;
+        progpu_native_scene_frame_metrics metrics{};
+        progpu_native_group_delta_metrics delta{};
+    };
+    const auto draw_all = [&](const char* threads, bool page, const std::vector<std::vector<std::byte>>& frames) {
+        progpu_native_engine* engine = engine_with_threads(threads, page);
+        std::vector<frame_result> results;
+        for (std::size_t index = 0U; index < frames.size(); ++index) {
+            frame_result result{};
+            result.metrics.struct_size = sizeof(result.metrics);
+            result.status = progpu_native_engine_submit_scene_stream(engine, &frame, frames[index].data(),
+                frames[index].size(), nullptr, &result.metrics);
+            if (index == refused_index) {
+                // The same delta, applied alone, names the record it refused.
+                result.delta.struct_size = sizeof(result.delta);
+                (void)progpu_native_engine_apply_group_delta(engine, frames[index].data(), frames[index].size(),
+                    &result.delta);
+            } else {
+                result.pixels = read_target(gpu, texture, extent);
+            }
+            results.push_back(std::move(result));
+        }
+        // The memory census names every resource the snapshot counts, each once,
+        // and finds the tree, its shared pages (when drawn from them) and the
+        // glyph tiles (when it draws glyph runs).
+        progpu_native_memory_census census{};
+        census.struct_size = sizeof(census);
+        progpu_native_gpu_memory_snapshot snapshot{};
+        snapshot.struct_size = sizeof(snapshot);
+        require(progpu_native_engine_get_memory_census(engine, &census) == PROGPU_NATIVE_STATUS_SUCCESS &&
+                progpu_native_engine_get_gpu_memory_snapshot(engine, &snapshot) == PROGPU_NATIVE_STATUS_SUCCESS,
+            "group thread memory census");
+        std::uint64_t gpu_objects = 0U;
+        for (std::uint32_t owner = 0U; owner <= PROGPU_NATIVE_MEMORY_GPU_OTHER; ++owner) {
+            gpu_objects += census.objects[owner];
+        }
+        require(census.owner_count == PROGPU_NATIVE_MEMORY_OWNER_COUNT &&
+                gpu_objects == snapshot.owned_buffer_count + snapshot.owned_texture_count &&
+                (census.bytes[PROGPU_NATIVE_MEMORY_GPU_GROUP_PAGES] != 0U) == page &&
+                census.objects[PROGPU_NATIVE_MEMORY_CPU_GROUP_TREES] == count &&
+                (census.glyph_atlas_tiles != 0U && census.glyph_atlas_tile_texels != 0U) == with_glyphs,
+            "group thread memory census owners");
+        progpu_native_engine_destroy(engine);
+        return results;
+    };
+    const auto one = draw_all("1", true, deltas);
+    const auto four = draw_all("4", true, deltas);
+    with_glyphs = false;
+    const auto plain = build_deltas();
+    const auto plain_page = draw_all("4", true, plain);
+    const auto own = draw_all("4", false, plain);
+    for (std::size_t index = 0U; index < deltas.size(); ++index) {
+        const bool refused = index == refused_index;
+        require(one[index].status == (refused ? PROGPU_NATIVE_STATUS_INVALID_ARGUMENT : PROGPU_NATIVE_STATUS_SUCCESS) &&
+                four[index].status == one[index].status,
+            "a delta drawn with one and with four threads did not succeed or fail alike");
+        require(one[index].pixels == four[index].pixels,
+            "the groups drawn with four threads drew other pixels than with one");
+        require(own[index].status == plain_page[index].status && own[index].pixels == plain_page[index].pixels,
+            "the groups drawn from their own buffers drew other pixels than from the shared page");
+        require(one[index].metrics.draw_call_count == four[index].metrics.draw_call_count &&
+                one[index].metrics.command_count == four[index].metrics.command_count &&
+                one[index].metrics.vertex_upload_bytes == four[index].metrics.vertex_upload_bytes &&
+                one[index].metrics.index_upload_bytes == four[index].metrics.index_upload_bytes,
+            "the groups drawn with four threads drew or wrote otherwise than with one");
+    }
+    // The first fragment refused in the delta's order: the record of group
+    // `count / 2`, the 88th of the records (groups 9 on).
+    require(one[refused_index].delta.error_record == count / 2U - 9U &&
+            one[refused_index].delta.validation_error == PROGPU_NATIVE_SCENE_VALIDATION_RANGE &&
+            four[refused_index].delta.error_record == one[refused_index].delta.error_record &&
+            four[refused_index].delta.validation_error == one[refused_index].delta.validation_error,
+        "a delta with refused fragments did not name its first refused record with four threads");
+    wgpuTextureViewRelease(view);
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+}
 
 void verify_incremental_picture_backing(const gpu_context& gpu, progpu_native_engine* engine)
 {
@@ -2325,6 +3771,9 @@ int main(int argc, char** argv)
     // A host owns one engine across scene updates. Keep its device-local
     // pipelines alive across fixtures too: recreating them per image repeats
     // expensive cold D3D12 shader compilation, not rendering validation.
+    verify_scene_stream_submit(gpu);
+    verify_group_pixels(gpu);
+    verify_group_compile_threads(gpu);
     progpu_native_engine* engine = create_engine(gpu);
     if (clear_software || (argc == 2 && std::strcmp(argv[1], "--target-clear-only") == 0)) {
         // Diagnostic entry only. The default corpus still executes every
@@ -2380,6 +3829,13 @@ int main(int argc, char** argv)
             return render_scene(gpu, engine, nullptr, 1U, header.command_count, 1U,
                 stream, header.scene_id, header.generation, &metrics);
         }, require);
+    progpu::native::tests::verify_path_fills(
+        [&](const auto& stream, const progpu_native_scene_header& header, std::uint32_t draws,
+            progpu_native_scene_frame_metrics& metrics) {
+            return render_scene(gpu, engine, nullptr, draws, header.command_count, 1U,
+                stream, header.scene_id, header.generation, &metrics);
+        }, require);
+    phase("path fills after a covering path passed");
 
     auto* picture_reference_engine = create_engine(gpu);
     const auto render_picture =

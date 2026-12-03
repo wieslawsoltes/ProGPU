@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <memory>
 #include <new>
 #include <thread>
@@ -43,7 +44,10 @@ constexpr bool valid_engine_flags(std::uint64_t flags) noexcept {
     constexpr std::uint64_t supported_flags = glyph_flags |
         PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
         PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
-        PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES;
+        PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
+        PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
+        PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
+        PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER;
     return (flags & ~supported_flags) == 0U &&
         std::popcount(flags & glyph_flags) <= 1 &&
         std::popcount(flags & (PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
@@ -68,6 +72,11 @@ progpu_native_status create_engine(
         result->queue = queue;
         result->target_format = target_format;
         result->engine_flags = engine_flags;
+        if ((engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U) {
+            result->path_atlas_size = 512U;
+            result->glyph_atlas_size = 512U;
+            result->clip_atlas_size = 512U;
+        }
         const progpu::native::webgpu::dispatch_scope dispatch_scope(
             &result->webgpu_dispatch);
         if (result->instance != nullptr) {
@@ -75,12 +84,13 @@ progpu_native_status create_engine(
         }
         progpu::native::webgpu::device_add_ref(result->device);
         progpu::native::webgpu::queue_add_ref(result->queue);
+        progpu::native::shared_device_pipeline_cache::instance().register_engine(result->device);
+        result->registered_shared_pipeline_cache = true;
         if (shared_vector_pipeline != nullptr) {
             if (shared_vector_pipeline->device != device ||
                 shared_vector_pipeline->target_format != target_format ||
                 shared_vector_pipeline->owner_thread != result->owner_thread ||
                 shared_vector_pipeline->device_lost ||
-                shared_vector_pipeline->shader == nullptr ||
                 shared_vector_pipeline->pipeline == nullptr ||
                 shared_vector_pipeline->uniform_layout == nullptr) {
                 return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
@@ -91,6 +101,7 @@ progpu_native_status create_engine(
             // bind group and all scene-specific buffers/textures. No second
             // shader compilation.
             result->shader = shared_vector_pipeline->shader;
+            result->borrows_shared_vector_shader = (shared_vector_pipeline->shader != nullptr);
             result->pipeline = shared_vector_pipeline->pipeline;
             result->uniform_layout = shared_vector_pipeline->uniform_layout;
             result->borrows_shared_vector_pipeline = true;
@@ -432,7 +443,10 @@ progpu_native_status progpu_native_browser_engine_create(
         (options->flags & ~static_cast<std::uint64_t>(
             PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
             PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
-            PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES)) != 0U ||
+            PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
+            PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
+            PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
+            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER)) != 0U ||
         !valid_engine_flags(options->flags) ||
         options->device == 0U ||
         options->queue == 0U ||
@@ -501,6 +515,59 @@ progpu_native_status progpu_native_engine_update_scene(
     progpu_native_scene_metrics* metrics) {
     return progpu::native::execution::update_scene(
         engine, stream, stream_size, metrics);
+}
+
+progpu_native_status progpu_native_engine_update_scene_delta(
+    progpu_native_engine* engine,
+    const progpu_native_scene_delta* delta,
+    progpu_native_scene_metrics* metrics) {
+    return progpu::native::execution::update_scene_delta(engine, delta, metrics);
+}
+
+progpu_native_status progpu_native_engine_set_scene_budget(
+    progpu_native_engine* engine,
+    uint64_t bytes) {
+    return progpu::native::execution::set_scene_budget(engine, bytes);
+}
+
+progpu_native_status progpu_native_engine_release_scene(
+    progpu_native_engine* engine,
+    uint64_t scene_id) {
+    return progpu::native::execution::release_scene(engine, scene_id);
+}
+
+progpu_native_status progpu_native_engine_get_scene_store_metrics(
+    const progpu_native_engine* engine,
+    progpu_native_scene_store_metrics* metrics) {
+    return progpu::native::execution::get_scene_store(engine, metrics);
+}
+
+progpu_native_status progpu_native_engine_take_upload_counters(
+    progpu_native_engine* engine,
+    progpu_native_upload_counters* counters) {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Upload counters are owner-thread affine.");
+    }
+    if (counters == nullptr || counters->struct_size < sizeof(progpu_native_upload_counters)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            "Upload counters need a complete structure.");
+    }
+    counters->reserved = 0U;
+    counters->uploaded_bytes = engine->upload_counters.uploaded_bytes;
+    counters->shifted_bytes = engine->upload_counters.shifted_bytes;
+    counters->upload_nanoseconds = engine->upload_counters.upload_nanoseconds;
+    counters->shifted_nanoseconds = engine->upload_counters.shifted_nanoseconds;
+    counters->counting_nanoseconds = engine->upload_counters.counting_nanoseconds;
+    counters->counting_in_encode_nanoseconds =
+        engine->upload_counters.counting_in_encode_nanoseconds;
+    engine->upload_counters = {};
+    return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 progpu_native_status progpu_native_engine_register_glyph_outlines(
@@ -648,15 +715,367 @@ progpu_native_status progpu_native_engine_render_image(
         : status;
 }
 
+progpu_native_status progpu_native_engine_set_present_copy(
+    progpu_native_engine* engine,
+    uintptr_t source_texture,
+    uintptr_t destination_texture) {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Present copy scheduling is owner-thread affine.");
+    }
+    engine->pending_present_copy_source =
+        reinterpret_cast<WGPUTexture>(source_texture);
+    engine->pending_present_copy_destination =
+        reinterpret_cast<WGPUTexture>(destination_texture);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
 progpu_native_status progpu_native_engine_render_scene(
     progpu_native_engine* engine,
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics) {
     const progpu_native_status status = require_gpu_engine(engine);
-    return status == PROGPU_NATIVE_STATUS_SUCCESS
-        ? progpu::native::execution::render_scene(
-            engine, frame, metrics)
-        : status;
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    engine->begin_semantic_image_frame();
+    return progpu::native::execution::render_scene(engine, frame, metrics);
+}
+
+progpu_native_status progpu_native_engine_render_scene_borrowed(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics) {
+    const progpu_native_status status = require_gpu_engine(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (frame == nullptr || stream == nullptr ||
+        stream_size < sizeof(progpu_native_scene_header) ||
+        frame->struct_size < offsetof(progpu_native_scene_frame, generation) + sizeof(frame->generation)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            "The borrowed semantic scene frame or stream pointer is invalid.");
+    }
+    progpu_native_scene_header header{};
+    std::memcpy(&header, stream, sizeof(header));
+    if ((header.flags & PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA) != 0U) {
+        return progpu_native_engine_submit_scene_stream(
+            engine, frame, stream, stream_size, scene_metrics, frame_metrics);
+    }
+    const bool trusted_stream =
+        (engine->engine_flags & PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM) != 0U;
+    progpu::native::scene::validation_result validation{};
+    if (trusted_stream) {
+        const bool header_ok =
+            header.struct_size >= sizeof(progpu_native_scene_header) &&
+            header.struct_size <= stream_size &&
+            header.magic == PROGPU_NATIVE_SCENE_STREAM_MAGIC &&
+            header.stream_version == PROGPU_NATIVE_SCENE_STREAM_VERSION &&
+            header.endian_marker == PROGPU_NATIVE_SCENE_STREAM_ENDIAN_MARKER &&
+            header.flags == 0U && header.scene_id != 0U && header.generation != 0U &&
+            header.total_size == stream_size &&
+            header.total_size <= PROGPU_NATIVE_SCENE_MAX_STREAM_BYTES &&
+            header.reserved0 == 0U && header.reserved1 == 0U &&
+            header.command_count <= PROGPU_NATIVE_SCENE_MAX_COMMANDS &&
+            header.resource_count <= PROGPU_NATIVE_SCENE_MAX_RESOURCES &&
+            header.command_stride >= sizeof(progpu_native_scene_command) &&
+            header.resource_stride >= sizeof(progpu_native_scene_resource) &&
+            (header.command_stride & 7U) == 0U && (header.resource_stride & 7U) == 0U &&
+            (header.command_offset & 7U) == 0U && (header.resource_offset & 7U) == 0U &&
+            (header.arena_offset & 7U) == 0U &&
+            header.command_offset >= header.struct_size &&
+            header.resource_offset >= header.struct_size &&
+            header.arena_offset >= header.struct_size &&
+            static_cast<std::uint64_t>(header.command_offset) +
+                static_cast<std::uint64_t>(header.command_count) * header.command_stride <= header.total_size &&
+            static_cast<std::uint64_t>(header.resource_offset) +
+                static_cast<std::uint64_t>(header.resource_count) * header.resource_stride <= header.total_size &&
+            static_cast<std::uint64_t>(header.arena_offset) + header.arena_size <= header.total_size;
+        if (!header_ok) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+                "The borrowed trusted semantic scene header failed validation.");
+        }
+        validation.status = PROGPU_NATIVE_STATUS_SUCCESS;
+        validation.error = PROGPU_NATIVE_SCENE_VALIDATION_NONE;
+        validation.draw_count = header.command_count;
+        validation.payload_bytes = header.arena_size;
+        validation.header = header;
+    } else {
+        validation = progpu::native::scene::validate(stream, stream_size);
+        progpu::native::scene::write_metrics(validation, scene_metrics);
+        if (validation.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return engine->fail(
+                validation.status,
+                "The borrowed semantic scene stream failed validation.");
+        }
+    }
+
+    if (!engine->semantic_scene_snapshot.empty() ||
+        engine->semantic_scene_snapshot.capacity() != 0U) {
+        std::vector<std::byte>().swap(engine->semantic_scene_snapshot);
+    }
+
+    const bool same_generation =
+        header.scene_id == engine->semantic_scene_id &&
+        header.generation == engine->semantic_scene_generation &&
+        engine->semantic_scene_header.total_size == header.total_size &&
+        engine->semantic_scene_header.command_count == header.command_count;
+    if (!same_generation) {
+        const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+        if (!engine->device_lost) {
+            engine->release_semantic_render_bundle();
+        }
+        auto mix64 = [](std::uint64_t x) noexcept {
+            x ^= x >> 33U;
+            x *= 0xFF51AFD7ED558CCDULL;
+            x ^= x >> 33U;
+            x *= 0xC4CEB9FE1A85EC53ULL;
+            x ^= x >> 33U;
+            return x;
+        };
+        const std::uint64_t base = mix64(
+            header.scene_id ^ mix64(header.generation) ^
+            mix64(engine->semantic_resource_scope + 1U));
+        if (trusted_stream) {
+            progpu::native::semantic::semantic_content_hashes fast_hashes{};
+            fast_hashes.brush = mix64(base ^ 0x1111111111111111ULL);
+            fast_hashes.text_style = mix64(base ^ 0x2222222222222222ULL);
+            fast_hashes.analytic = mix64(base ^ 0x3333333333333333ULL);
+            fast_hashes.path = mix64(base ^ 0x4444444444444444ULL);
+            fast_hashes.glyph = mix64(base ^ 0x5555555555555555ULL);
+            fast_hashes.image = mix64(base ^ 0x6666666666666666ULL);
+            fast_hashes.three_d = mix64(base ^ 0x7777777777777777ULL);
+            fast_hashes.hit_test = mix64(base ^ 0x8888888888888888ULL);
+            engine->semantic_scene_hash = base;
+            engine->compiled->hashes = fast_hashes;
+        } else {
+            engine->semantic_scene_hash = base;
+            engine->compiled->hashes = progpu::native::semantic::compute_content_hashes(
+                static_cast<const std::byte*>(stream),
+                header,
+                engine->semantic_resource_scope);
+        }
+        engine->semantic_scene_id = header.scene_id;
+        engine->semantic_scene_generation = header.generation;
+        engine->compiled->group_plan_applied = 0U;
+        engine->semantic_scene_header = header;
+        engine->semantic_scene_metrics = {};
+        engine->semantic_scene_metrics.struct_size = sizeof(progpu_native_scene_metrics);
+        progpu::native::scene::write_metrics(validation, &engine->semantic_scene_metrics);
+    }
+    if (scene_metrics != nullptr &&
+        scene_metrics->struct_size >= sizeof(progpu_native_scene_metrics)) {
+        const std::uint32_t struct_size = scene_metrics->struct_size;
+        *scene_metrics = engine->semantic_scene_metrics;
+        scene_metrics->struct_size = struct_size;
+        if (same_generation) {
+            scene_metrics->flags |= PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED;
+        }
+    }
+
+    struct borrowed_scene_guard final {
+        progpu_native_engine* eng;
+        ~borrowed_scene_guard() noexcept {
+            eng->borrowed_scene_bytes = nullptr;
+            eng->borrowed_scene_size = 0U;
+        }
+    } guard{engine};
+    engine->borrowed_scene_bytes = static_cast<const std::byte*>(stream);
+    engine->borrowed_scene_size = stream_size;
+
+    progpu_native_scene_frame target{};
+    std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+    target.scene_id = header.scene_id;
+    target.generation = header.generation;
+    engine->begin_semantic_image_frame();
+    return progpu::native::execution::render_scene(engine, &target, frame_metrics);
+}
+
+progpu_native_status progpu_native_engine_trim_memory(
+    progpu_native_engine* engine) {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Engine memory trimming is owner-thread affine.");
+    }
+    if (engine->device_lost) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_DEVICE_LOST,
+            "Memory trimming is not valid on a lost device.");
+    }
+    engine->trim_memory();
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_apply_group_delta(
+    progpu_native_engine* engine,
+    const void* delta,
+    size_t delta_size,
+    progpu_native_group_delta_metrics* metrics) {
+    if (engine == nullptr || (delta == nullptr && delta_size != 0U) ||
+        (metrics != nullptr && metrics->struct_size < sizeof(progpu_native_group_delta_metrics))) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(PROGPU_NATIVE_STATUS_WRONG_THREAD, "Group deltas are owner-thread affine.");
+    }
+    const std::span bytes(static_cast<const std::byte*>(delta), delta_size);
+    progpu_native_scene_header header{};
+    if (delta_size >= sizeof(header)) {
+        std::memcpy(&header, delta, sizeof(header));
+    }
+    try {
+        auto& tree = engine->group_trees[header.scene_id];
+        // The fragments of a delta with many contents are checked and hashed on the
+        // engine's worker threads (step 18 of stage 2).
+        auto* pool = engine->group_worker_pool();
+        const auto result = pool == nullptr
+            ? tree.apply(bytes)
+            : tree.apply(
+                  bytes,
+                  [pool](std::size_t count, auto&& cost, auto&& job) { pool->run(count, cost, job); },
+                  progpu_native_engine::group_parallel_bytes);
+        if (metrics != nullptr) {
+            const std::uint32_t struct_size = metrics->struct_size;
+            *metrics = {};
+            metrics->struct_size = struct_size;
+            metrics->validation_error = result.validation_error;
+            metrics->error_record = result.error_record;
+            metrics->record_count = result.record_count;
+            metrics->group_count = tree.size();
+            metrics->content_bytes = tree.content_bytes();
+            metrics->contents_replaced = result.contents_replaced;
+            metrics->contents_unchanged = result.contents_unchanged;
+        }
+        if (tree.size() == 0U && result.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            engine->group_trees.erase(header.scene_id);
+            engine->release_group_compiled(header.scene_id);
+        }
+        if (result.status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return engine->fail(result.status, "The group delta was refused; the tree is as it was.");
+        }
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The group delta could not be applied.");
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_group(
+    progpu_native_engine* engine,
+    uint64_t scene_id,
+    uint64_t group_id,
+    progpu_native_group_info* info) {
+    if (engine == nullptr || info == nullptr || info->struct_size < sizeof(progpu_native_group_info)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(PROGPU_NATIVE_STATUS_WRONG_THREAD, "Groups are owner-thread affine.");
+    }
+    const auto tree = engine->group_trees.find(scene_id);
+    const auto* value = tree == engine->group_trees.end() ? nullptr : tree->second.find(group_id);
+    if (value == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const std::uint32_t struct_size = info->struct_size;
+    *info = {};
+    info->struct_size = struct_size;
+    info->index = tree->second.index_of(group_id);
+    info->parent_id = value->parent;
+    info->child_count = value->children.size();
+    info->content_size = value->content.size();
+    info->content_hash = value->content_hash;
+    info->properties = value->properties;
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_submit_scene_stream(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics) {
+    const progpu_native_status status = require_gpu_engine(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (frame == nullptr || frame->struct_size < offsetof(progpu_native_scene_frame, scene_id) ||
+        stream == nullptr || stream_size < sizeof(progpu_native_scene_header)) {
+        return engine->fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            "A submitted scene needs a frame and a stream with its header.");
+    }
+    progpu_native_scene_header header{};
+    std::memcpy(&header, stream, sizeof(header));
+    engine->begin_semantic_image_frame();
+    if (header.flags == PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA) {
+        // A frame of groups: the delta changes the tree, and the tree is drawn
+        // as the scene it flattens to. An unchanged tree keeps its stream, which
+        // the update takes as a snapshot hit.
+        progpu_native_group_delta_metrics delta_metrics{};
+        delta_metrics.struct_size = sizeof(delta_metrics);
+        const auto applied = progpu_native_engine_apply_group_delta(engine, stream, stream_size, &delta_metrics);
+        if (applied != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return applied;
+        }
+        // A tree whose groups can each be compiled on their own is drawn from them
+        // in one root pass (stage 2 of #470); any other is drawn flattened.
+        progpu_native_scene_frame target{};
+        std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+        bool drawn = false;
+        // The groups are compiled and drawn here, not through an entry point: the
+        // WebGPU procedures of the engine are those of its dispatch (a provider
+        // resolves them at run time).
+        const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+        const progpu_native_status rendered = progpu::native::execution::render_group_tree(engine, target,
+            header.scene_id, header.generation, delta_metrics.record_count != 0U, scene_metrics, frame_metrics,
+            drawn);
+        if (rendered != PROGPU_NATIVE_STATUS_SUCCESS || drawn) {
+            // The flattened stream no longer follows the tree.
+            engine->group_streams.erase(header.scene_id);
+            return rendered;
+        }
+        try {
+            auto& flattened = engine->group_streams[header.scene_id];
+            if (flattened.empty() || delta_metrics.record_count > delta_metrics.contents_unchanged) {
+                flattened = progpu::native::groups::flatten(engine->group_trees.at(header.scene_id),
+                    header.scene_id, header.generation, engine->group_identities[header.scene_id]);
+            }
+            std::memcpy(&header, flattened.data(), sizeof(header));
+            const progpu_native_status updated = progpu::native::execution::update_scene(
+                engine, flattened.data(), flattened.size(), scene_metrics);
+            if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
+                return updated;
+            }
+        } catch (const std::bad_alloc&) {
+            return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The groups could not be flattened.");
+        }
+    } else {
+        const progpu_native_status updated =
+            progpu::native::execution::update_scene(engine, stream, stream_size, scene_metrics);
+        if (updated != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return updated;
+        }
+    }
+    progpu_native_scene_frame target{};
+    std::memcpy(&target, frame, std::min<std::size_t>(frame->struct_size, sizeof(target)));
+    target.scene_id = header.scene_id;
+    target.generation = header.generation;
+    return progpu::native::execution::render_scene(engine, &target, frame_metrics);
 }
 
 progpu_native_status progpu_native_engine_get_last_submission(
@@ -733,6 +1152,30 @@ progpu_native_status progpu_native_engine_get_gpu_memory_snapshot(
     }
 }
 
+progpu_native_status progpu_native_engine_get_memory_census(
+    progpu_native_engine* engine,
+    progpu_native_memory_census* census) {
+    if (engine == nullptr || census == nullptr || census->struct_size != sizeof(*census))
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    if (!engine->is_owner_thread())
+        return engine->fail(PROGPU_NATIVE_STATUS_WRONG_THREAD, "The native memory census must be taken on the owner thread.");
+    if (engine->device_lost)
+        return engine->fail(PROGPU_NATIVE_STATUS_DEVICE_LOST, "The native memory census belongs to a lost device.");
+    const progpu::native::webgpu::dispatch_scope dispatch_scope(&engine->webgpu_dispatch);
+    // Raster work whose submissions have completed is released first: the
+    // census counts what the GPU may still read.
+    engine->poll_raster_retirement();
+    try {
+        *census = progpu::native::collect_census(*engine);
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The native memory census could not allocate.");
+    } catch (...) {
+        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "The native memory census failed.");
+    }
+}
+
 progpu_native_status progpu_native_engine_get_layer_metrics(
     progpu_native_engine* engine,
     progpu_native_layer_metrics* metrics) {
@@ -797,7 +1240,8 @@ progpu_native_status progpu_native_engine_poll_submission(
     if (completed && submission_index == engine->last_submission_index) {
         engine->submission_retirement.observe_latest_completion(
             engine->submission_count);
-        engine->retained_raster_resources.retire(engine->submission_count);
+        engine->raster_submissions.clear();
+        engine->retire_raster_resources(engine->submission_count);
     }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;

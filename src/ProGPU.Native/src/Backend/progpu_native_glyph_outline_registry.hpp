@@ -1,5 +1,6 @@
 #pragma once
 
+#include "progpu_native_container_bytes.hpp"
 #include "progpu_native.h"
 #include "../Text/Font/progpu_native_binary_glyph_contract.hpp"
 
@@ -169,6 +170,17 @@ public:
             count += glyphs.size();
         }
         return count;
+    }
+
+    // The heap bytes of the registry: its outlines, their segments and its maps.
+    std::uint64_t memory_bytes() const noexcept {
+        std::uint64_t total = vector_bytes(entries_) + hash_bytes(faces_) +
+            hash_bytes(released_faces_);
+        for (const auto& value : entries_) {
+            if (value != nullptr) total += sizeof(entry) + vector_bytes(value->segments);
+        }
+        for (const auto& [face, glyphs] : faces_) total += hash_bytes(glyphs);
+        return total;
     }
 
 private:

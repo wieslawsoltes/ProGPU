@@ -3,6 +3,7 @@
 #include "progpu_native_semantic_state.hpp"
 #include "progpu_native_semantic_validation.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -262,14 +263,16 @@ bool compile_text_style_page(
     semantic_text_style_page& page) noexcept {
     try {
         semantic_text_style_page compiled{};
-        compiled.styles.reserve(32U);
+        // As the brush page: no more than its commands.
+        const std::size_t expected = std::min<std::size_t>(32U, header.command_count + 1U);
+        compiled.styles.reserve(expected);
         compiled.command_style_indices.assign(
             header.command_count,
             PROGPU_NATIVE_SCENE_NO_INDEX);
         compiled.styles.push_back({});
         std::unordered_map<text_style_key, std::uint32_t, text_style_hash>
             variants;
-        variants.reserve(32U);
+        variants.reserve(expected);
         semantic_state_cursor state_cursor(bytes, header);
         for (std::uint32_t command_index = 0U;
              command_index < header.command_count;
