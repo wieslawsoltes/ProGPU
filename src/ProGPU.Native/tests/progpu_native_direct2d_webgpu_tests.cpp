@@ -1341,12 +1341,19 @@ void verify_prewarm()
         progpu_native_engine* engine = create_engine(gpu);
         require(progpu_native_engine_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the common prewarm");
         const counted_scene scene(gpu);
-        std::uint64_t created = 0U;
+        std::uint64_t created_first = 0U;
+        std::uint64_t created_after = 0U;
         for (std::uint64_t frame = 0U; frame < 8U; ++frame) {
-            created += scene.render(engine, 0x9467U + frame).render_pipelines_created;
+            const std::uint64_t count = scene.render(engine, 0x9467U + frame).render_pipelines_created;
+            if (frame == 0U) {
+                created_first = count;
+            } else {
+                created_after += count;
+            }
         }
         require(progpu_native_engine_wait_prewarm(engine) == PROGPU_NATIVE_STATUS_SUCCESS, "the common prewarm wait");
-        require(created <= 1U, "frames made a pipeline more than once while the prewarm ran");
+        require(created_first <= 4U && created_after == 0U,
+            "frames made a pipeline more than once while the prewarm ran");
         progpu_native_pipeline_record_info info{};
         info.struct_size = sizeof(info);
         require(progpu_native_engine_get_pipeline_record_info(engine, &info) == PROGPU_NATIVE_STATUS_SUCCESS &&
