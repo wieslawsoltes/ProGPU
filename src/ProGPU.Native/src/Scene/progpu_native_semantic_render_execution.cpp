@@ -4739,6 +4739,10 @@ progpu_native_status render_scene(
     if (can_use_fast_instanced &&
         semantic_glyph_draw_count != 0U &&
         engine->text_atlas_layout != nullptr &&
+        std::any_of(
+            semantic_glyph_page.draws.begin(),
+            semantic_glyph_page.draws.end(),
+            [](const semantic_glyph_draw& draw) noexcept { return draw.uses_inline_clip; }) &&
         !ensure_native_text_clip_pipeline(*engine)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,

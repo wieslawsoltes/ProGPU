@@ -1646,6 +1646,7 @@ struct progpu_native_engine {
             if (completed) {
                 submission_retirement.observe_latest_completion(
                     submission_count);
+                raster_submissions.clear();
                 retire_raster_resources(submission_count);
             }
         }

@@ -20,7 +20,6 @@
 #include "progpu_native_engine.hpp"
 #include "progpu_native_engine_memory.hpp"
 #include "progpu_native_pipeline.hpp"
-#include "progpu_native_fast_pipelines.hpp"
 #include "progpu_native_child_engine.hpp"
 
 #include <algorithm>
@@ -132,11 +131,6 @@ progpu_native_status create_engine(
             result->last_error =
                 "The shared vector shader or native WebGPU pipeline could not be created.";
             return PROGPU_NATIVE_STATUS_INTERNAL_ERROR;
-        }
-        // Prewarm the lean native instanced pipelines (solid box + stroke) at engine startup so
-        // the first frame never pays WGSL/Metal pipeline compilation latency (#1586).
-        if (shared_vector_pipeline == nullptr) {
-            (void)progpu::native::execution::ensure_native_fast_pipelines(*result);
         }
         *engine = result.release();
         return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -1246,6 +1240,7 @@ progpu_native_status progpu_native_engine_poll_submission(
     if (completed && submission_index == engine->last_submission_index) {
         engine->submission_retirement.observe_latest_completion(
             engine->submission_count);
+        engine->raster_submissions.clear();
         engine->retire_raster_resources(engine->submission_count);
     }
     engine->last_error.clear();
