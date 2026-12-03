@@ -4722,8 +4722,9 @@ progpu_native_status render_scene(
         !compiled.solid_box_instances.empty() ||
         !compiled.stroke_instances.empty() ||
         any_glyph_uses_inline_clip;
-    if (can_use_fast_instanced && inline_clips_rebuilt &&
+    if (can_use_fast_instanced &&
         uses_inline_clip_table &&
+        (inline_clips_rebuilt || compiled.inline_analytic_clip_buffer == nullptr) &&
         !compiled.inline_analytic_clips.empty()) {
         const std::uint64_t clip_bytes =
             compiled.inline_analytic_clips.size() * sizeof(gpu_mask_sampling_uniforms);
@@ -6186,7 +6187,8 @@ progpu_native_status render_scene(
                 }
             }
             if (upright_glyph_count != 0U &&
-                engine->native_text_upright_pipeline != nullptr) {
+                (compiled.upright_glyphs_direct ||
+                    engine->native_text_upright_pipeline != nullptr)) {
                 if (ensure_batched_buffer(compiled.batched_upright_glyph_buffer, compiled.batched_upright_glyph_capacity,
                         upright_glyph_count * sizeof(progpu::native::gpu_upright_glyph_instance),
                         WGPUBufferUsage_Vertex, "ProGPU semantic batched upright glyph instances")) {
@@ -6971,7 +6973,8 @@ progpu_native_status render_scene(
                 return PROGPU_NATIVE_STATUS_SUCCESS;
             }
             const bool reorder = batches_reorder && recording_span &&
-                compiled.batched_analytic_index_buffer != nullptr && compiled.batched_path_index_buffer != nullptr;
+                (compiled.indices.empty() || compiled.batched_analytic_index_buffer != nullptr) &&
+                (compiled.path_indices.empty() || compiled.batched_path_index_buffer != nullptr);
             if (reorder && span_draws.size() > 1U) {
                 // Compute pixel bounds up-front so we can cull off-scissor draws,
                 // clamp clipped draw bounds to their scissor, and elide no-op
