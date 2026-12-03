@@ -408,7 +408,9 @@ private:
                 lock.unlock();
                 return create();
             }
-            if (std::find(in_flight_.begin(), in_flight_.end(), key) == in_flight_.end()) {
+            if (std::find_if(in_flight_.begin(), in_flight_.end(), [&](const pipeline_key& existing) noexcept {
+                    return existing == key;
+                }) == in_flight_.end()) {
                 break;
             }
             // Another thread (the prewarm) is making it: wait for that one.
@@ -426,7 +428,9 @@ private:
         lock.unlock();
         Pipeline pipeline = create();
         lock.lock();
-        in_flight_.erase(std::find(in_flight_.begin(), in_flight_.end(), key));
+        in_flight_.erase(std::find_if(in_flight_.begin(), in_flight_.end(), [&](const pipeline_key& existing) noexcept {
+            return existing == key;
+        }));
         if (pipeline != nullptr) {
             try {
                 entries.push_back({key, fingerprint, pipeline});

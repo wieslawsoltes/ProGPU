@@ -74,7 +74,7 @@ struct pipeline_key final {
             left.reserved0 == right.reserved0 &&
             left.variant == right.variant &&
             left.color_format == right.color_format &&
-            left.reserved1 == right.reserved1 &&
+            left.recipe == right.recipe &&
             left.program == right.program;
     }
 };
