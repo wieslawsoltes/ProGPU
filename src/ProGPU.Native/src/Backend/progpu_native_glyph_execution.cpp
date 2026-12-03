@@ -1644,6 +1644,30 @@ progpu_native_status render_glyphs(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native glyph atlas WebGPU resources could not be created.");
     }
+#if defined(PROGPU_NATIVE_DAWN_ABI) && defined(__APPLE__)
+    // Direct uncached glyph frames overwrite the atlas and instance buffer in
+    // place after a previous submission. On paravirtualized macOS Metal + Dawn,
+    // reusing the previous frame's glyph atlas texture and instance buffer
+    // across consecutive unretained RenderGlyphs submissions can drop the
+    // overwritten frame contents. Reallocating the unretained atlas/instance
+    // buffer and re-uploading frame uniforms makes repeated uncached direct
+    // glyph frames self-contained without affecting retained scenes or
+    // persistent glyph atlases.
+    const bool refresh_unretained_dawn_glyph_resources =
+        !retain_compiled_payload &&
+        !persistent_atlas &&
+        !engine->semantic_compile_only &&
+        !engine->semantic_prepare_only &&
+        engine->submission_count != 0U;
+    if (refresh_unretained_dawn_glyph_resources &&
+        engine->glyph_atlas_texture != nullptr &&
+        engine->glyph_atlas_generation == atlas_generation_before &&
+        !recreate_glyph_atlas(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native glyph atlas WebGPU resources could not be refreshed.");
+    }
+#endif
     if (rebuild_rasters && frame->outline_count != 0U &&
         engine->glyph_atlas_generation == atlas_generation_before) {
         ++engine->glyph_atlas_generation;
@@ -1653,6 +1677,18 @@ progpu_native_status render_glyphs(
     const bool upload_instances =
         !compiled_payload_hit || !engine->compiled->glyph_gpu_cache_valid ||
         opacity_changed;
+#if defined(PROGPU_NATIVE_DAWN_ABI) && defined(__APPLE__)
+    if (refresh_unretained_dawn_glyph_resources && instance_bytes != 0U) {
+        if (engine->compiled->text_vertex_buffer != nullptr) {
+            wgpuBufferRelease(engine->compiled->text_vertex_buffer);
+            engine->compiled->text_vertex_buffer = nullptr;
+            engine->compiled->text_vertex_buffer_size = 0U;
+            engine->compiled->text_vertex_mirror.invalidate();
+            engine->compiled->glyph_gpu_cache_valid = false;
+        }
+        engine->analytic_uniform_cache_valid = false;
+    }
+#endif
     if (instance_bytes != 0U &&
         !engine->ensure_text_vertex_buffer(instance_bytes)) {
         return engine->fail(

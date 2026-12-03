@@ -98,6 +98,8 @@ bool resize_glyph_atlas(
     std::uint32_t requested_size,
     bool preserve_content);
 
+bool recreate_glyph_atlas(progpu_native_engine& engine);
+
 bool refresh_text_atlas_bind_group(progpu_native_engine& engine);
 // The text uniform bind group of the frame uniforms with a style buffer of the
 // caller's (the shared page of a tree of retained groups).

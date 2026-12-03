@@ -1032,6 +1032,58 @@ bool resize_glyph_atlas(
     return preserved || !preserve_content;
 }
 
+bool recreate_glyph_atlas(progpu_native_engine& engine) {
+    if (engine.glyph_atlas_texture == nullptr ||
+        engine.glyph_atlas_sampler == nullptr ||
+        engine.glyph_atlas_size == 0U) {
+        return false;
+    }
+    WGPUTextureDescriptor descriptor{};
+    descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained glyph atlas");
+    descriptor.usage = glyph_atlas_usage(
+        (engine.engine_flags &
+            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U);
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {engine.glyph_atlas_size, engine.glyph_atlas_size, 1U};
+    descriptor.format = WGPUTextureFormat_R8Unorm;
+    descriptor.mipLevelCount = 1U;
+    descriptor.sampleCount = 1U;
+    WGPUTexture texture = wgpuDeviceCreateTexture(engine.device, &descriptor);
+    if (texture == nullptr) {
+        return false;
+    }
+    WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+    if (view == nullptr) {
+        wgpuTextureDestroy(texture);
+        wgpuTextureRelease(texture);
+        return false;
+    }
+    WGPUTexture old_texture = engine.glyph_atlas_texture;
+    WGPUTextureView old_view = engine.glyph_atlas_texture_view;
+    engine.glyph_atlas_texture = texture;
+    engine.glyph_atlas_texture_view = view;
+    WGPUBindGroup group = create_text_atlas_bind_group(
+        engine,
+        "ProGPU native text atlas bind group");
+    if (group == nullptr) {
+        engine.glyph_atlas_texture = old_texture;
+        engine.glyph_atlas_texture_view = old_view;
+        wgpuTextureViewRelease(view);
+        wgpuTextureDestroy(texture);
+        wgpuTextureRelease(texture);
+        return false;
+    }
+    if (engine.text_atlas_bind_group != nullptr) {
+        wgpuBindGroupRelease(engine.text_atlas_bind_group);
+    }
+    engine.text_atlas_bind_group = group;
+    if (old_view != nullptr) {
+        wgpuTextureViewRelease(old_view);
+    }
+    wgpuTextureRelease(old_texture);
+    return true;
+}
+
 WGPUBindGroup create_text_uniform_bind_group_for_buffer(
     progpu_native_engine& engine,
     WGPUBuffer style_buffer,
