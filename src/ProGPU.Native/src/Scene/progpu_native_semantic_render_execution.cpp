@@ -4713,7 +4713,17 @@ progpu_native_status render_scene(
         compiled.glyph_gpu_scene_hash = 0U;
     }
 
+    const bool any_glyph_uses_inline_clip = semantic_glyph_draw_count != 0U &&
+        std::any_of(
+            semantic_glyph_page.draws.begin(),
+            semantic_glyph_page.draws.end(),
+            [](const semantic_glyph_draw& draw) noexcept { return draw.uses_inline_clip; });
+    const bool uses_inline_clip_table =
+        !compiled.solid_box_instances.empty() ||
+        !compiled.stroke_instances.empty() ||
+        any_glyph_uses_inline_clip;
     if (can_use_fast_instanced && inline_clips_rebuilt &&
+        uses_inline_clip_table &&
         !compiled.inline_analytic_clips.empty()) {
         const std::uint64_t clip_bytes =
             compiled.inline_analytic_clips.size() * sizeof(gpu_mask_sampling_uniforms);
@@ -4737,12 +4747,8 @@ progpu_native_status render_scene(
             "The native fast instanced pipelines could not be created.");
     }
     if (can_use_fast_instanced &&
-        semantic_glyph_draw_count != 0U &&
+        any_glyph_uses_inline_clip &&
         engine->text_atlas_layout != nullptr &&
-        std::any_of(
-            semantic_glyph_page.draws.begin(),
-            semantic_glyph_page.draws.end(),
-            [](const semantic_glyph_draw& draw) noexcept { return draw.uses_inline_clip; }) &&
         !ensure_native_text_clip_pipeline(*engine)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
@@ -6151,24 +6157,36 @@ progpu_native_status render_scene(
             return true;
         };
         if (batches_reorder && semantic_draw_count > 0U) {
-            if (ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
-                    compiled.indices.size() * sizeof(std::uint32_t),
-                    WGPUBufferUsage_Index, "ProGPU semantic batched analytic indices")) {
-                compiled.batched_analytic_index_mirror.invalidate();
+            if (!compiled.indices.empty()) {
+                if (ensure_batched_buffer(compiled.batched_analytic_index_buffer, compiled.batched_analytic_index_capacity,
+                        compiled.indices.size() * sizeof(std::uint32_t),
+                        WGPUBufferUsage_Index, "ProGPU semantic batched analytic indices")) {
+                    compiled.batched_analytic_index_mirror.invalidate();
+                }
             }
-            if (ensure_batched_buffer(compiled.batched_path_index_buffer, compiled.batched_path_index_capacity,
-                    compiled.path_indices.size() * sizeof(std::uint32_t),
-                    WGPUBufferUsage_Index, "ProGPU semantic batched path indices")) {
-                compiled.batched_path_index_mirror.invalidate();
+            if (!compiled.path_indices.empty()) {
+                if (ensure_batched_buffer(compiled.batched_path_index_buffer, compiled.batched_path_index_capacity,
+                        compiled.path_indices.size() * sizeof(std::uint32_t),
+                        WGPUBufferUsage_Index, "ProGPU semantic batched path indices")) {
+                    compiled.batched_path_index_mirror.invalidate();
+                }
             }
-            if (!compiled.glyph_instances.empty()) {
+            const bool has_unpainted_glyph_draw = !compiled.glyph_instances.empty() &&
+                std::any_of(
+                    semantic_glyph_page.draws.begin(),
+                    semantic_glyph_page.draws.end(),
+                    [](const semantic_glyph_draw& draw) noexcept {
+                        return draw.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX;
+                    });
+            if (has_unpainted_glyph_draw) {
                 if (ensure_batched_buffer(compiled.batched_glyph_buffer, compiled.batched_glyph_capacity,
                         compiled.glyph_instances.size() * sizeof(gpu_glyph_instance),
                         WGPUBufferUsage_Vertex, "ProGPU semantic batched glyph instances")) {
                     compiled.batched_glyph_mirror.invalidate();
                 }
             }
-            if (upright_glyph_count != 0U) {
+            if (upright_glyph_count != 0U &&
+                engine->native_text_upright_pipeline != nullptr) {
                 if (ensure_batched_buffer(compiled.batched_upright_glyph_buffer, compiled.batched_upright_glyph_capacity,
                         upright_glyph_count * sizeof(progpu::native::gpu_upright_glyph_instance),
                         WGPUBufferUsage_Vertex, "ProGPU semantic batched upright glyph instances")) {
