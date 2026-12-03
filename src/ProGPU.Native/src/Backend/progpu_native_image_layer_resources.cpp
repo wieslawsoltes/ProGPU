@@ -193,13 +193,6 @@ bool create_image_resources(progpu_native_engine& engine) {
     if (engine.image_pipeline != nullptr) return true;
     if (!create_image_binding_resources(engine)) return false;
 
-    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
-    if (WGPURenderPipeline cached = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::image_retained_unmasked)) {
-        engine.image_pipeline = cached;
-        return true;
-    }
     if (engine.image_unmasked_shader == nullptr) {
         progpu::native::webgpu::wgsl_source wgsl(
             progpu::native::generated::native_texture_retained_unmasked_wgsl,
@@ -290,10 +283,6 @@ bool create_image_resources(progpu_native_engine& engine) {
     if (engine.image_pipeline == nullptr) {
         return false;
     }
-    cache.put(
-        engine.device, engine.target_format,
-        progpu::native::shared_pipeline_kind::image_retained_unmasked,
-        engine.image_pipeline);
 
     return true;
 }

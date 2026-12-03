@@ -76,7 +76,7 @@ fn an_unchanged_frame_creates_no_pipeline_and_writes_no_texture() {
         let before = frame_counters(gpu.engine).expect("the counters of a new engine");
         assert_eq!(0, before.frame_index, "no frame is published before the first render");
         assert_eq!(0, before.render_pipelines_total, "creating the engine waits for no pipeline: {before:?}");
-        assert!(before.shader_modules_total > 0, "creating the engine makes its shader module: {before:?}");
+        assert_eq!(0, before.shader_modules_total, "creating the engine compiles no shader module eagerly: {before:?}");
 
         let (_texture, view) = gpu.target(SIZE, SIZE);
         render(&gpu, view, 1, true);

@@ -97,27 +97,6 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
     if (!ensure_native_fast_uniform_layout(engine)) {
         return false;
     }
-    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
-    if (engine.native_solid_box_pipeline == nullptr) {
-        engine.native_solid_box_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_solid_box);
-    }
-    if (engine.native_solid_box_opaque_pipeline == nullptr) {
-        engine.native_solid_box_opaque_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_solid_box_opaque);
-    }
-    if (engine.native_stroke_pipeline == nullptr) {
-        engine.native_stroke_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_stroke);
-    }
-    if (engine.native_solid_box_pipeline != nullptr &&
-        engine.native_solid_box_opaque_pipeline != nullptr &&
-        engine.native_stroke_pipeline != nullptr) {
-        return true;
-    }
     WGPUPipelineLayoutDescriptor layout_desc{};
     layout_desc.label = progpu::native::webgpu::string_view(
         "ProGPU native fast instanced pipeline layout");
@@ -189,11 +168,8 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
             desc.multisample.count = 1U;
             desc.multisample.mask = 0xFFFFFFFFU;
             desc.fragment = &frag;
-            engine.native_solid_box_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &desc);
-            cache.put(
-                engine.device, engine.target_format,
-                progpu::native::shared_pipeline_kind::native_solid_box,
-                engine.native_solid_box_pipeline);
+            engine.native_solid_box_pipeline = engine.pipelines.render(
+                engine.device, ::progpu::native::pipeline_family::native_fast_ui, desc, 0U);
         }
         if (engine.native_solid_box_opaque_pipeline == nullptr) {
             WGPUColorTargetState target{};
@@ -215,11 +191,8 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
             desc.multisample.count = 1U;
             desc.multisample.mask = 0xFFFFFFFFU;
             desc.fragment = &frag;
-            engine.native_solid_box_opaque_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &desc);
-            cache.put(
-                engine.device, engine.target_format,
-                progpu::native::shared_pipeline_kind::native_solid_box_opaque,
-                engine.native_solid_box_opaque_pipeline);
+            engine.native_solid_box_opaque_pipeline = engine.pipelines.render(
+                engine.device, ::progpu::native::pipeline_family::native_fast_ui, desc, 0U);
         }
     }
 
@@ -274,11 +247,8 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
         desc.multisample.count = 1U;
         desc.multisample.mask = 0xFFFFFFFFU;
         desc.fragment = &frag;
-        engine.native_stroke_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &desc);
-        cache.put(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_stroke,
-            engine.native_stroke_pipeline);
+        engine.native_stroke_pipeline = engine.pipelines.render(
+            engine.device, ::progpu::native::pipeline_family::native_fast_ui, desc, 0U);
     }
 
     wgpuPipelineLayoutRelease(pipeline_layout);
@@ -319,21 +289,6 @@ bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
         if (engine.native_text_clip_uniform_layout == nullptr) {
             return false;
         }
-    }
-    auto& cache = progpu::native::shared_device_pipeline_cache::instance();
-    if (engine.native_text_clip_pipeline == nullptr) {
-        engine.native_text_clip_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_text_clip);
-    }
-    if (engine.native_text_upright_pipeline == nullptr) {
-        engine.native_text_upright_pipeline = cache.get(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_text_upright);
-    }
-    if (engine.native_text_clip_pipeline != nullptr &&
-        engine.native_text_upright_pipeline != nullptr) {
-        return true;
     }
     if (engine.native_text_clip_pipeline == nullptr &&
         engine.native_text_clip_shader == nullptr) {
@@ -414,11 +369,8 @@ bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
     desc.multisample.mask = 0xFFFFFFFFU;
     desc.fragment = &fragment_state;
     if (engine.native_text_clip_pipeline == nullptr) {
-        engine.native_text_clip_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &desc);
-        cache.put(
-            engine.device, engine.target_format,
-            progpu::native::shared_pipeline_kind::native_text_clip,
-            engine.native_text_clip_pipeline);
+        engine.native_text_clip_pipeline = engine.pipelines.render(
+            engine.device, ::progpu::native::pipeline_family::native_fast_ui, desc, 1U);
     }
     if (engine.native_text_upright_pipeline == nullptr) {
         if (engine.native_text_upright_shader == nullptr) {
@@ -466,11 +418,8 @@ bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
             upright_desc.multisample.count = 1U;
             upright_desc.multisample.mask = 0xFFFFFFFFU;
             upright_desc.fragment = &upright_fs;
-            engine.native_text_upright_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &upright_desc);
-            cache.put(
-                engine.device, engine.target_format,
-                progpu::native::shared_pipeline_kind::native_text_upright,
-                engine.native_text_upright_pipeline);
+            engine.native_text_upright_pipeline = engine.pipelines.render(
+                engine.device, ::progpu::native::pipeline_family::native_fast_ui, upright_desc, 1U);
         }
     }
     wgpuPipelineLayoutRelease(pipeline_layout);

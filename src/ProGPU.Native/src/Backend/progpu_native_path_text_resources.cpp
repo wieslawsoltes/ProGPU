@@ -823,7 +823,11 @@ bool ensure_path_scatter_pipeline(progpu_native_engine& engine) {
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    engine.path_scatter_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    engine.path_scatter_pipeline = engine.pipelines.render(
+        engine.device,
+        ::progpu::native::pipeline_family::path_raster,
+        descriptor,
+        9U);
     return engine.path_scatter_pipeline != nullptr;
 }
 

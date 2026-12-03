@@ -10,6 +10,7 @@
 
 #include "progpu_webgpu_compat.hpp"
 #include "progpu_native_engine.hpp"
+#include "progpu_native_fast_pipelines.hpp"
 #include "progpu_native_pipeline.hpp"
 #include "progpu_native_replay_execution.hpp"
 
@@ -28,7 +29,14 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
         case pipeline_family::solid_rectangle:
             return ensure_solid_pipeline(engine);
         case pipeline_family::analytic_primitive:
-            return create_analytic_pipeline(engine);
+            return create_analytic_pipeline(engine) &&
+                create_analytic_family_pipelines(engine);
+        case pipeline_family::native_fast_ui:
+            if (recipe == 1U) {
+                return create_glyph_resources(engine, false) &&
+                    ensure_native_text_clip_pipeline(engine);
+            }
+            return ensure_native_fast_pipelines(engine);
         case pipeline_family::retained_image:
             return create_image_resources(engine);
         case pipeline_family::group_composite:
@@ -48,6 +56,9 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
         case pipeline_family::advanced_group_blend:
             return create_advanced_group_blend_resources(engine);
         case pipeline_family::path_raster: {
+            if (recipe == 9U) {
+                return ensure_path_scatter_pipeline(engine);
+            }
             path_raster_pipeline_requirements required{};
             bool* const flags[] = {&required.linear_path, &required.cubic_path, &required.single_path,
                 &required.ordinary, &required.inline_signed, &required.linear_winding, &required.split_leaf,
@@ -105,6 +116,8 @@ std::vector<pipeline_key> common_prewarm_keys() {
     const std::uint32_t source_over = PROGPU_NATIVE_BLEND_SRC_OVER;
     return {
         key(pipeline_family::analytic_primitive),
+        key(pipeline_family::native_fast_ui, 0U),
+        key(pipeline_family::native_fast_ui, 1U),
         key(pipeline_family::retained_image),
         key(pipeline_family::group_composite),
         key(pipeline_family::masked_group_composite),

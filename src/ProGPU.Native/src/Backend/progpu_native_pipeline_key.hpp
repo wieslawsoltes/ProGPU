@@ -50,6 +50,7 @@ enum class pipeline_family : std::uint16_t {
     rgb_glyph_raster = 29,
     hit_test = 30,
     layer_effect_program = 31,
+    native_fast_ui = 32,
     count
 };
 

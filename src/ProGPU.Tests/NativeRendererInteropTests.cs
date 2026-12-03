@@ -4553,13 +4553,23 @@ public class NativeRendererInteropTests
         Assert.Equal(default, stored.Mask2);
         Assert.Equal(default, stored.Mask3);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        bool success = true;
-        for (int iteration = 0; iteration < 10_000; ++iteration)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (bool Success, long Allocated) Measure(
+            Span<byte> bytes,
+            in NativeSceneLayerMaskChain value)
         {
-            success &= Build(destination, in chain, out _);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            bool success = true;
+            for (int iteration = 0; iteration < 10_000; ++iteration)
+            {
+                success &= Build(bytes, in value, out _);
+            }
+            return (success, GC.GetAllocatedBytesForCurrentThread() - before);
         }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Measure in a non-inlined method of its own, as the other builder tests
+        // do, so that a tier change of this test body is not counted.
+        (bool success, long allocated) = Measure(destination, in chain);
         Assert.True(success);
         Assert.Equal(0L, allocated);
 
