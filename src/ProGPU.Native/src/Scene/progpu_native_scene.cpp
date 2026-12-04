@@ -93,7 +93,7 @@ bool span_lives_in_arena(
 
 bool is_known_resource(std::uint32_t kind) noexcept {
     return kind >= PROGPU_NATIVE_SCENE_RESOURCE_ANALYTIC_BATCH &&
-        kind <= PROGPU_NATIVE_SCENE_RESOURCE_WPF_SHADER_EFFECT;
+        kind <= PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE;
 }
 
 bool is_known_command(std::uint32_t kind) noexcept {
@@ -618,6 +618,14 @@ validation_result validate(
                 resource.auxiliary_size != 0U ||
                 !semantic::is_valid_semantic_tile_composite(
                     read_record<progpu_native_scene_tile_composite>(bytes, resource.payload_offset))) {
+                return fail(header, PROGPU_NATIVE_SCENE_VALIDATION_VALUE, offset);
+            }
+        }
+        if (resource.kind == PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE) {
+            if (resource.payload_size != sizeof(progpu_native_scene_perspective_composite) ||
+                resource.auxiliary_size != 0U ||
+                !semantic::is_valid_semantic_perspective_composite(
+                    read_record<progpu_native_scene_perspective_composite>(bytes, resource.payload_offset))) {
                 return fail(header, PROGPU_NATIVE_SCENE_VALIDATION_VALUE, offset);
             }
         }
@@ -1562,8 +1570,13 @@ validation_result validate(
             const bool local_cache = (layer.flags &
                 PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE) != 0U;
             const bool tile_cache = (layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) != 0U;
+            const bool perspective = (layer.flags & PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE) != 0U;
             if (tile_cache && (layer.reserved1 == PROGPU_NATIVE_SCENE_NO_INDEX ||
                 !valid_layer_resource(layer.reserved1, PROGPU_NATIVE_SCENE_RESOURCE_TILE_COMPOSITE))) {
+                return fail(header, PROGPU_NATIVE_SCENE_VALIDATION_RECORD, offset);
+            }
+            if (perspective && (layer.reserved1 == PROGPU_NATIVE_SCENE_NO_INDEX ||
+                !valid_layer_resource(layer.reserved1, PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE))) {
                 return fail(header, PROGPU_NATIVE_SCENE_VALIDATION_RECORD, offset);
             }
             const bool has_composite_state = local_cache ||

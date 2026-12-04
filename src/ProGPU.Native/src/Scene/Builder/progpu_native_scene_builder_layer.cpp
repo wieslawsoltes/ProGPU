@@ -852,6 +852,33 @@ bool semantic_scene_builder::add_tile_composite(
     }
 }
 
+bool semantic_scene_builder::add_perspective_composite(
+    const progpu_native_scene_perspective_composite& perspective,
+    std::uint32_t& resource_index) noexcept {
+    resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    if (!semantic::is_valid_semantic_perspective_composite(perspective) ||
+        implementation_->resources.size() >= PROGPU_NATIVE_SCENE_MAX_RESOURCES) {
+        return implementation_->fail(scene_build_error::invalid_argument);
+    }
+    try {
+        implementation::resource_entry resource{};
+        resource.record.struct_size = sizeof(resource.record);
+        resource.record.kind = PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE;
+        resource.record.flags = PROGPU_NATIVE_SCENE_RECORD_REQUIRED;
+        resource.record.resource_id = implementation_->resources.size() + 1U;
+        resource.record.generation = implementation_->generation;
+        resource.payload = copy_bytes(std::span(&perspective, 1U));
+        implementation_->resources.push_back(std::move(resource));
+        resource_index = static_cast<std::uint32_t>(implementation_->resources.size() - 1U);
+        implementation_->error = scene_build_error::none;
+        return true;
+    } catch (const std::bad_alloc&) {
+        return implementation_->fail(scene_build_error::out_of_memory);
+    } catch (...) {
+        return implementation_->fail(scene_build_error::invalid_state);
+    }
+}
+
 bool semantic_scene_builder::push_layer(
     const progpu_native_scene_layer& source,
     scene_layer_hit_test_mode hit_test_mode,
@@ -910,7 +937,8 @@ bool semantic_scene_builder::push_layer(
         layer.reserved0 = 0U;
     }
     const bool tile_cache = (layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) != 0U;
-    if (!tile_cache) layer.reserved1 = 0U;
+    const bool perspective = (layer.flags & PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE) != 0U;
+    if (!tile_cache && !perspective) layer.reserved1 = 0U;
     const auto valid_resource = [&](std::uint32_t index,
                                     std::uint32_t kind) noexcept {
         return index == PROGPU_NATIVE_SCENE_NO_INDEX ||
@@ -970,6 +998,8 @@ bool semantic_scene_builder::push_layer(
     if (!semantic::is_valid_semantic_layer(layer) ||
         (tile_cache && (layer.reserved1 == PROGPU_NATIVE_SCENE_NO_INDEX ||
             !valid_resource(layer.reserved1, PROGPU_NATIVE_SCENE_RESOURCE_TILE_COMPOSITE))) ||
+        (perspective && (layer.reserved1 == PROGPU_NATIVE_SCENE_NO_INDEX ||
+            !valid_resource(layer.reserved1, PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE))) ||
         !valid_resource(
             layer.mask_resource_index,
             PROGPU_NATIVE_SCENE_RESOURCE_LAYER_MASK) ||

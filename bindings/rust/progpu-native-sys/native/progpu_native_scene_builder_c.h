@@ -73,6 +73,8 @@ int progpu_native_scene_builder_add_vector_clip_mask(progpu_native_scene_builder
     size_t segment_count, float opacity, uint32_t* resource_index);
 int progpu_native_scene_builder_add_effect_chain(progpu_native_scene_builder* builder,
     const progpu_native_group_effect* effects, size_t effect_count, uint32_t revision, uint32_t* resource_index);
+int progpu_native_scene_builder_add_perspective_composite(progpu_native_scene_builder* builder,
+    const progpu_native_scene_perspective_composite* perspective, uint32_t* resource_index);
 
 int progpu_native_scene_builder_save(progpu_native_scene_builder* builder, uint32_t state_resource_index);
 int progpu_native_scene_builder_restore(progpu_native_scene_builder* builder);

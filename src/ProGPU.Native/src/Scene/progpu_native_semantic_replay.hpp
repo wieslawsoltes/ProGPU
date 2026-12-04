@@ -385,6 +385,9 @@ struct semantic_render_bundle_span {
     std::uint32_t source_layer = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::uint32_t parent_layer = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::uint32_t first_composite_vertex = 0U;
+    // Zero means the default 4-vertex indexed quad; nonzero (3, 6, or 9) is a
+    // non-indexed triangle list for a clipped perspective polygon composite.
+    std::uint32_t composite_vertex_count = 0U;
     std::uint32_t first_resolve_vertex = 0U;
     std::uint32_t first_copy_vertex = 0U;
     std::uint32_t first_backdrop_resolve_vertex = 0U;

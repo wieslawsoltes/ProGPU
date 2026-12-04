@@ -143,6 +143,12 @@ int progpu_native_scene_builder_add_effect_chain(progpu_native_scene_builder* bu
     return result(builder->builder.add_effect_chain(span_of(effects, effect_count), revision, *resource_index));
 }
 
+int progpu_native_scene_builder_add_perspective_composite(progpu_native_scene_builder* builder,
+    const progpu_native_scene_perspective_composite* perspective, uint32_t* resource_index) {
+    return result(perspective != nullptr && resource_index != nullptr &&
+        builder->builder.add_perspective_composite(*perspective, *resource_index));
+}
+
 int progpu_native_scene_builder_save(progpu_native_scene_builder* builder, uint32_t state_resource_index) {
     return result(builder->builder.save(state_resource_index));
 }

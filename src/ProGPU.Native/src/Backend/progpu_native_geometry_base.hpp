@@ -228,6 +228,168 @@ inline bool try_encode_captured_page_quad(
     return true;
 }
 
+// Clip a zero-origin local layer quad [0..local_width] x [0..local_height]
+// through a 3x3 projective homography against the front half-plane (w > 0),
+// perspective-divide, encode Texture.wgsl projectiveQ (shape_type = w_max / w),
+// and fan-triangulate into 0, 3, 6, or 9 non-indexed triangle vertices.
+// O(1) time and stack space; no heap allocation.
+inline bool try_write_perspective_layer_triangles(
+    std::span<vector_vertex, 9U> destination,
+    std::uint32_t& vertex_count,
+    float local_width,
+    float local_height,
+    float source_dpi_x,
+    float source_dpi_y,
+    std::uint32_t page_width,
+    std::uint32_t page_height,
+    std::uint32_t texture_width,
+    std::uint32_t texture_height,
+    const progpu_native_scene_perspective_composite& perspective,
+    float opacity,
+    bool explicit_shader_sampling,
+    float fant_sampling_coefficient) noexcept {
+    vertex_count = 0U;
+    if (!std::isfinite(local_width) || !std::isfinite(local_height) ||
+        local_width <= 0.0F || local_height <= 0.0F ||
+        !std::isfinite(source_dpi_x) || !std::isfinite(source_dpi_y) ||
+        source_dpi_x <= 0.0F || source_dpi_y <= 0.0F ||
+        page_width == 0U || page_height == 0U ||
+        texture_width == 0U || texture_height == 0U ||
+        page_width > texture_width || page_height > texture_height ||
+        !std::isfinite(opacity) || opacity < 0.0F || opacity > 1.0F) {
+        return false;
+    }
+    const double lx1 = static_cast<double>(local_width);
+    const double ly1 = static_cast<double>(local_height);
+    const double w_scale = std::max({
+        std::abs(static_cast<double>(perspective.m33)),
+        std::abs(static_cast<double>(perspective.m13)) * lx1,
+        std::abs(static_cast<double>(perspective.m23)) * ly1
+    });
+    if (!std::isfinite(w_scale) || w_scale <= 0.0) {
+        return true;
+    }
+    const double w_min = 1e-4 * w_scale;
+    const double uv_denom_w = static_cast<double>(
+        explicit_shader_sampling ? page_width : texture_width);
+    const double uv_denom_h = static_cast<double>(
+        explicit_shader_sampling ? page_height : texture_height);
+    const double u1 = (lx1 * static_cast<double>(source_dpi_x)) / uv_denom_w;
+    const double v1 = (ly1 * static_cast<double>(source_dpi_y)) / uv_denom_h;
+
+    struct homogeneous_vertex {
+        double tx;
+        double ty;
+        double tw;
+        double u;
+        double v;
+    };
+    const auto make_corner = [&](double x, double y, double u, double v) noexcept {
+        return homogeneous_vertex{
+            x * perspective.m11 + y * perspective.m21 + perspective.m31,
+            x * perspective.m12 + y * perspective.m22 + perspective.m32,
+            x * perspective.m13 + y * perspective.m23 + perspective.m33,
+            u,
+            v
+        };
+    };
+    const std::array<homogeneous_vertex, 4U> input{{
+        make_corner(0.0, 0.0, 0.0, 0.0),
+        make_corner(lx1, 0.0, u1, 0.0),
+        make_corner(lx1, ly1, u1, v1),
+        make_corner(0.0, ly1, 0.0, v1)
+    }};
+
+    std::array<homogeneous_vertex, 5U> clipped{};
+    std::size_t clipped_count = 0U;
+    for (std::size_t index = 0U; index < input.size(); ++index) {
+        const auto& a = input[index];
+        const auto& b = input[(index + 1U) % input.size()];
+        const bool a_in = a.tw >= w_min;
+        const bool b_in = b.tw >= w_min;
+        if (a_in && clipped_count < clipped.size()) {
+            clipped[clipped_count++] = a;
+        }
+        if (a_in != b_in && clipped_count < clipped.size()) {
+            const double denom = b.tw - a.tw;
+            const double t = denom != 0.0
+                ? std::clamp((w_min - a.tw) / denom, 0.0, 1.0)
+                : 0.0;
+            clipped[clipped_count++] = {
+                a.tx + (b.tx - a.tx) * t,
+                a.ty + (b.ty - a.ty) * t,
+                w_min,
+                a.u + (b.u - a.u) * t,
+                a.v + (b.v - a.v) * t
+            };
+        }
+    }
+    if (clipped_count < 3U) {
+        return true;
+    }
+
+    double w_max = 0.0;
+    for (std::size_t index = 0U; index < clipped_count; ++index) {
+        w_max = std::max(w_max, clipped[index].tw);
+    }
+    if (!std::isfinite(w_max) || w_max <= 0.0) {
+        return true;
+    }
+
+    std::array<vector_vertex, 5U> projected{};
+    for (std::size_t index = 0U; index < clipped_count; ++index) {
+        const auto& src = clipped[index];
+        const float px = static_cast<float>(src.tx / src.tw);
+        const float py = static_cast<float>(src.ty / src.tw);
+        const float q = static_cast<float>(w_max / src.tw);
+        const float u = static_cast<float>(src.u);
+        const float v = static_cast<float>(src.v);
+        if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(q) ||
+            !std::isfinite(u) || !std::isfinite(v) || q <= 0.0F) {
+            return true;
+        }
+        auto& dst = projected[index];
+        dst.position[0] = px;
+        dst.position[1] = py;
+        dst.texture_coordinate[0] = u;
+        dst.texture_coordinate[1] = v;
+        dst.shape_type = q;
+        if (explicit_shader_sampling) {
+            dst.color[0] = static_cast<float>(page_width);
+            dst.color[1] = static_cast<float>(page_height);
+            dst.color[2] = 0.0F;
+            dst.color[3] = opacity;
+            dst.brush_index = -2.0F;
+            dst.shape_size[0] = perspective.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST
+                ? -128.0F : -64.0F;
+            dst.corner_radius = static_cast<float>(PROGPU_NATIVE_IMAGE_ADDRESS_CLAMP);
+            dst.stroke_thickness = static_cast<float>(PROGPU_NATIVE_IMAGE_ADDRESS_CLAMP);
+        } else {
+            dst.color[0] = opacity;
+            dst.color[1] = 1.0F;
+            dst.color[2] = 0.0F;
+            dst.color[3] = opacity;
+            if (perspective.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_FANT) {
+                dst.brush_index = -1.0F;
+                dst.shape_size[0] = fant_sampling_coefficient;
+                dst.corner_radius = 0.0F;
+                dst.stroke_thickness = 0.0F;
+            } else {
+                dst.stroke_thickness = 1.0F;
+            }
+        }
+    }
+
+    std::uint32_t out_index = 0U;
+    for (std::size_t index = 1U; index + 1U < clipped_count; ++index) {
+        destination[out_index++] = projected[0U];
+        destination[out_index++] = projected[index];
+        destination[out_index++] = projected[index + 1U];
+    }
+    vertex_count = out_index;
+    return true;
+}
+
 inline void transform_vector(
     const progpu_native_affine_2d& transform,
     float x,

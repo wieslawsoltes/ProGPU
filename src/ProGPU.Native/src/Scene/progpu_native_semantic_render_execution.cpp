@@ -445,6 +445,7 @@ progpu_native_status render_scene(
     bool semantic_has_builtin_effects = false;
     bool semantic_has_drop_shadows = false;
     std::uint32_t semantic_materialized_layer_count = 0U;
+    std::uint32_t semantic_perspective_layer_count = 0U;
     std::uint32_t semantic_backdrop_layer_count = 0U;
     std::uint32_t semantic_effected_backdrop_layer_count = 0U;
     std::uint32_t semantic_advanced_layer_count = 0U;
@@ -774,6 +775,9 @@ progpu_native_status render_scene(
                     "The semantic isolated-layer pass count exceeds its bounded compilation budget.");
             }
             semantic_materialized_layer_count += materialized ? 1U : 0U;
+            if ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE) != 0U) {
+                ++semantic_perspective_layer_count;
+            }
             semantic_needs_layer_coverage |=
                 replaces_axis_clip_background(layer) ||
                 is_byte_axis_clip(layer);
@@ -5890,6 +5894,7 @@ progpu_native_status render_scene(
     if (semantic_has_materialized_layers) {
         const std::uint32_t semantic_layer_quad_count =
             semantic_materialized_layer_count +
+            semantic_perspective_layer_count * 2U +
             semantic_advanced_layer_count * 2U +
             (semantic_destination_sampling_active ? 1U : 0U) +
             semantic_effected_backdrop_layer_count;
@@ -5979,17 +5984,20 @@ progpu_native_status render_scene(
         std::vector<std::byte> semantic_effect_uniform_data;
         std::vector<progpu::native::vector_vertex>
             semantic_layer_vertices;
+        std::size_t expected_semantic_layer_vertices =
+            static_cast<std::size_t>(
+                semantic_materialized_layer_count +
+                semantic_advanced_layer_count * 2U +
+                (semantic_destination_sampling_active ? 1U : 0U) +
+                semantic_effected_backdrop_layer_count) * 4U;
         try {
             compiled_spans.reserve(std::min<std::size_t>(header.command_count, 512U));
             compiled_effect_dispatches.reserve(semantic_effect_node_count);
             semantic_effect_uniform_data.resize(
                 static_cast<std::size_t>(semantic_effect_uniform_bytes));
             semantic_layer_vertices.reserve(
-                static_cast<std::size_t>(
-                    semantic_materialized_layer_count +
-                    semantic_advanced_layer_count * 2U +
-                    (semantic_destination_sampling_active ? 1U : 0U) +
-                    semantic_effected_backdrop_layer_count) * 4U);
+                expected_semantic_layer_vertices +
+                static_cast<std::size_t>(semantic_perspective_layer_count) * 5U);
         } catch (const std::bad_alloc&) {
             discard_encoder();
             return engine->fail(
@@ -7951,7 +7959,71 @@ progpu_native_status render_scene(
                                 target_extent, target_cursor.current_presentation()));
                         composite_drawable = composite_scissor.drawable;
                     }
-                    if ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) != 0U) {
+                    const bool perspective =
+                        (layer.flags & PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE) != 0U;
+                    std::uint32_t composite_vertex_count = 0U;
+                    std::uint32_t perspective_sampling = PROGPU_NATIVE_IMAGE_SAMPLING_LINEAR;
+                    if (perspective) {
+                        const auto resource = read_resource(layer.reserved1);
+                        progpu_native_scene_perspective_composite perspective_composite{};
+                        std::memcpy(
+                            &perspective_composite,
+                            bytes + resource.payload_offset,
+                            sizeof(perspective_composite));
+                        perspective_sampling = perspective_composite.sampling;
+                        const bool explicit_sampling =
+                            (engine->engine_flags & PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING) != 0U;
+                        if (explicit_sampling &&
+                            perspective_composite.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_FANT) {
+                            return fail_bundle(PROGPU_NATIVE_STATUS_UNSUPPORTED);
+                        }
+                        std::array<::progpu::native::vector_vertex, 9U> triangles{};
+                        std::uint32_t triangle_vertex_count = 0U;
+                        const float source_dpi_x = presentation.dpi_scale_x > 0.0F
+                            ? presentation.dpi_scale_x : frame->dpi_scale;
+                        const float source_dpi_y = presentation.dpi_scale_y > 0.0F
+                            ? presentation.dpi_scale_y : frame->dpi_scale;
+                        if (!::progpu::native::try_write_perspective_layer_triangles(
+                                triangles,
+                                triangle_vertex_count,
+                                layer.bounds.width,
+                                layer.bounds.height,
+                                source_dpi_x,
+                                source_dpi_y,
+                                source_extent.width,
+                                source_extent.height,
+                                engine->semantic_layer_slots[source_layer].width,
+                                engine->semantic_layer_slots[source_layer].height,
+                                perspective_composite,
+                                layer.opacity,
+                                explicit_sampling,
+                                base_image_sampling_coefficient(
+                                    engine->engine_flags,
+                                    PROGPU_NATIVE_IMAGE_SAMPLING_FANT))) {
+                            return fail_bundle(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+                        }
+                        const auto target_presentation = target_cursor.current_presentation();
+                        for (std::uint32_t vertex_index = 0U;
+                             vertex_index < triangle_vertex_count;
+                             ++vertex_index) {
+                            semantic::localize_semantic_point(
+                                triangles[vertex_index].position[0],
+                                triangles[vertex_index].position[1],
+                                target_extent,
+                                target_presentation,
+                                frame->dpi_scale);
+                        }
+                        semantic_layer_vertices.insert(
+                            semantic_layer_vertices.end(),
+                            triangles.begin(),
+                            triangles.begin() + triangle_vertex_count);
+                        expected_semantic_layer_vertices =
+                            expected_semantic_layer_vertices - 4U + triangle_vertex_count;
+                        composite_vertex_count = triangle_vertex_count;
+                        if (triangle_vertex_count == 0U) {
+                            composite_drawable = false;
+                        }
+                    } else if ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) != 0U) {
                         const auto resource = read_resource(layer.reserved1);
                         progpu_native_scene_tile_composite tile{};
                         std::memcpy(&tile, bytes + resource.payload_offset, sizeof(tile));
@@ -8049,7 +8121,8 @@ progpu_native_status render_scene(
                             }
                         }
                     }
-                    if ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) == 0U &&
+                    if (!perspective &&
+                        (layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) == 0U &&
                         (engine->engine_flags & PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING) != 0U &&
                         source_extent.width != 0U && source_extent.height != 0U) {
                         const auto sampling = (layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_NEAREST) != 0U
@@ -8063,7 +8136,8 @@ progpu_native_status render_scene(
                                 engine->semantic_layer_slots[source_layer].height,
                                 sampling, layer.opacity))
                             return fail_bundle(PROGPU_NATIVE_STATUS_UNSUPPORTED);
-                    } else if ((layer.flags & (PROGPU_NATIVE_SCENE_LAYER_CACHE_FANT |
+                    } else if (!perspective &&
+                        (layer.flags & (PROGPU_NATIVE_SCENE_LAYER_CACHE_FANT |
                             PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE)) == PROGPU_NATIVE_SCENE_LAYER_CACHE_FANT) {
                         for (std::size_t vertex_index = first_vertex;
                              vertex_index < semantic_layer_vertices.size();
@@ -8089,6 +8163,7 @@ progpu_native_status render_scene(
                         (materialized_layers[materialized_depth - 1U].flags & PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA) != 0U;
                     operation.source_layer = source_layer;
                     operation.first_composite_vertex = first_vertex;
+                    operation.composite_vertex_count = composite_vertex_count;
                     operation.blend_mode = layer.blend_mode;
                     operation.backdrop =
                         (layer.flags &
@@ -8127,7 +8202,9 @@ progpu_native_status render_scene(
                     operation.composite_drawable = composite_drawable;
                     operation.composite_nearest =
                         (layer.flags &
-                            PROGPU_NATIVE_SCENE_LAYER_CACHE_NEAREST) != 0U;
+                            PROGPU_NATIVE_SCENE_LAYER_CACHE_NEAREST) != 0U ||
+                        (perspective &&
+                            perspective_sampling == PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST);
                     if (has_composite_scissor && composite_drawable) {
                         operation.clip_x = composite_scissor.x;
                         operation.clip_y = composite_scissor.y;
@@ -8810,11 +8887,7 @@ progpu_native_status render_scene(
         }
         if (layer_scope_depth != 0U || materialized_depth != 0U ||
             semantic_layer_vertices.size() !=
-                static_cast<std::size_t>(
-                    semantic_materialized_layer_count +
-                    semantic_advanced_layer_count * 2U +
-                    (semantic_destination_sampling_active ? 1U : 0U) +
-                    semantic_effected_backdrop_layer_count) * 4U ||
+                expected_semantic_layer_vertices ||
             advanced_operation_index != semantic_advanced_layer_count ||
             compiled_effect_dispatches.size() !=
                 semantic_effect_node_count - semantic_shader_effect_count ||

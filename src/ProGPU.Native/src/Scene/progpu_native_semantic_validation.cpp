@@ -502,6 +502,22 @@ bool is_valid_semantic_tile_composite(
         std::isfinite(tile.output_y + tile.output_height);
 }
 
+bool is_valid_semantic_perspective_composite(
+    const progpu_native_scene_perspective_composite& perspective) noexcept {
+    return perspective.struct_size == sizeof(perspective) &&
+        perspective.flags == 0U &&
+        perspective.reserved == 0U &&
+        perspective.reserved0 == 0U &&
+        (perspective.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST ||
+            perspective.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_LINEAR ||
+            perspective.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_FANT) &&
+        std::isfinite(perspective.m11) && std::isfinite(perspective.m12) &&
+        std::isfinite(perspective.m13) && std::isfinite(perspective.m21) &&
+        std::isfinite(perspective.m22) && std::isfinite(perspective.m23) &&
+        std::isfinite(perspective.m31) && std::isfinite(perspective.m32) &&
+        std::isfinite(perspective.m33);
+}
+
 bool is_valid_semantic_layer(
     const progpu_native_scene_layer& layer) noexcept {
     constexpr std::uint32_t known_flags =
@@ -518,7 +534,8 @@ bool is_valid_semantic_layer(
         PROGPU_NATIVE_SCENE_LAYER_ALIASED_COMPOSITE_BOUNDS |
         PROGPU_NATIVE_SCENE_LAYER_INITIALIZE_FROM_BACKGROUND |
         PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA |
-        PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY;
+        PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY |
+        PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE;
     const bool source_layer_policy =
         (layer.flags & (PROGPU_NATIVE_SCENE_LAYER_INITIALIZE_FROM_BACKGROUND |
             PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA |
@@ -527,6 +544,8 @@ bool is_valid_semantic_layer(
         (layer.flags & PROGPU_NATIVE_SCENE_LAYER_ALIASED_COMPOSITE_BOUNDS) != 0U;
     const bool local_cache =
         (layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE) != 0U;
+    const bool perspective =
+        (layer.flags & PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE) != 0U;
     const bool explicit_composite_state =
         (layer.flags & PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE) != 0U;
     const bool has_composite_state = local_cache || explicit_composite_state;
@@ -535,7 +554,8 @@ bool is_valid_semantic_layer(
                 PROGPU_NATIVE_SCENE_LAYER_FORCE_ISOLATION |
                 PROGPU_NATIVE_SCENE_LAYER_CACHE_CONTENT |
                 PROGPU_NATIVE_SCENE_LAYER_INITIALIZE_FROM_BACKGROUND |
-                PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA)) != 0U ||
+                PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA |
+                PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE)) != 0U ||
         layer.opacity != 1.0F ||
         layer.blend_mode != PROGPU_NATIVE_BLEND_SRC_OVER ||
         layer.mask_resource_index != PROGPU_NATIVE_SCENE_NO_INDEX ||
@@ -570,6 +590,17 @@ bool is_valid_semantic_layer(
                 layer.blend_mode == PROGPU_NATIVE_BLEND_SRC_OVER &&
                 layer.effect_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
                 layer.content_revision == 0U && layer.composite_revision == 0U)) &&
+        (!perspective ||
+            ((layer.flags & ~(PROGPU_NATIVE_SCENE_LAYER_BOUNDS |
+                    PROGPU_NATIVE_SCENE_LAYER_FORCE_ISOLATION |
+                    PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE |
+                    PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE)) == 0U &&
+                (layer.flags & PROGPU_NATIVE_SCENE_LAYER_BOUNDS) != 0U &&
+                layer.bounds.x == 0.0F && layer.bounds.y == 0.0F &&
+                layer.bounds.width > 0.0F && layer.bounds.height > 0.0F &&
+                layer.blend_mode == PROGPU_NATIVE_BLEND_SRC_OVER &&
+                layer.effect_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                layer.content_revision == 0U && layer.composite_revision == 0U)) &&
         (!explicit_composite_state || (!local_cache && materialized)) &&
         ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_SHARED) == 0U || local_cache) &&
         ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_CONTENT) == 0U ||
@@ -597,7 +628,9 @@ bool is_valid_semantic_layer(
         (((layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE) != 0U)
             ? local_cache &&
                 layer.reserved1 != PROGPU_NATIVE_SCENE_NO_INDEX
-            : layer.reserved1 == 0U);
+            : (perspective
+                ? layer.reserved1 != PROGPU_NATIVE_SCENE_NO_INDEX
+                : layer.reserved1 == 0U));
 }
 
 bool is_valid_semantic_effect(

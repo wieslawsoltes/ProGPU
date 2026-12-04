@@ -151,7 +151,7 @@ inline bool fragment_supported(std::span<const std::byte> fragment) noexcept {
                 const auto layer = read_at<progpu_native_scene_layer>(fragment, command.payload_offset);
                 constexpr std::uint32_t indexed = PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE |
                     PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE | PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE |
-                    PROGPU_NATIVE_SCENE_LAYER_BACKDROP;
+                    PROGPU_NATIVE_SCENE_LAYER_BACKDROP | PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE;
                 if ((layer.flags & indexed) != 0U) return false;
                 break;
             }
