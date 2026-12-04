@@ -290,34 +290,44 @@ bool compile_brush_page(
 
         thread_local compile_positions<brush_variant_key, brush_variant_hash> variants;
         thread_local compile_positions<brush_stop_key, brush_stop_hash> stop_ranges;
+        thread_local std::vector<std::uint32_t> unit_opacity_remap;
         variants.reset(static_cast<std::size_t>(header.command_count) + 1U);
         stop_ranges.reset(std::min<std::size_t>(32U, static_cast<std::size_t>(header.command_count) + 1U));
+        std::uint32_t unit_remap_resource = PROGPU_NATIVE_SCENE_NO_INDEX;
+        unit_opacity_remap.clear();
         semantic_state_cursor state_cursor(bytes, header);
         for (std::uint32_t command_index = 0U;
              command_index < header.command_count;
              ++command_index) {
             const auto command = read_command(bytes, header, command_index);
+            const std::uint32_t kind = command.kind;
+            const bool is_stack_cmd = kind == PROGPU_NATIVE_SCENE_COMMAND_SAVE ||
+                kind == PROGPU_NATIVE_SCENE_COMMAND_RESTORE ||
+                kind == PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER ||
+                kind == PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER;
+            if (is_stack_cmd) {
+                (void)state_cursor.advance(command);
+                continue;
+            }
+            const bool painted = kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PAINTED_GLYPH_RUN;
+            if ((!painted && kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_GEOMETRY &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_POINT_BATCH &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_VERTEX_MESH &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_COVERAGE &&
+                    kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_STROKE_BATCH) ||
+                command.payload_size == 0U) {
+                continue;
+            }
             const auto state = state_cursor.advance(command);
-            const bool painted = command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PAINTED_GLYPH_RUN;
             progpu_native_scene_painted_glyph_draw painted_draw{};
             if (painted) {
                 painted_draw = read_record<progpu_native_scene_painted_glyph_draw>(bytes, command.payload_offset);
                 const auto paint = read_record<progpu_native_scene_glyph_paint>(bytes,
                     command.payload_offset + sizeof(painted_draw));
                 if (paint.kind != PROGPU_NATIVE_SCENE_GLYPH_PAINT_MATERIAL) continue;
-            }
-            if ((!painted && command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_ANALYTIC &&
-                    command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH &&
-                    command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH &&
-                    command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_GEOMETRY &&
-                    command.kind !=
-                        PROGPU_NATIVE_SCENE_COMMAND_DRAW_POINT_BATCH &&
-                    command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_VERTEX_MESH &&
-                    command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_COVERAGE &&
-                    command.kind !=
-                        PROGPU_NATIVE_SCENE_COMMAND_DRAW_STROKE_BATCH) ||
-                command.payload_size == 0U) {
-                continue;
             }
             const auto draw = painted
                 ? progpu_native_scene_draw_brushes{sizeof(progpu_native_scene_draw_brushes),
@@ -327,6 +337,16 @@ bool compile_brush_page(
                 bytes,
                 header,
                 draw.brush_resource_index);
+            const float opacity = (kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_VERTEX_MESH ||
+                kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_COVERAGE)
+                ? 1.0F
+                : state.opacity;
+            const bool use_unit_remap = opacity == 1.0F;
+            if (use_unit_remap && unit_remap_resource != draw.brush_resource_index) {
+                unit_remap_resource = draw.brush_resource_index;
+                const std::size_t table_count = resource.payload_size / sizeof(progpu_native_scene_brush);
+                unit_opacity_remap.assign(std::min<std::size_t>(table_count, 4096U), 0U);
+            }
             auto& draw_record = compiled.command_draws[command_index];
             draw_record.first_index = static_cast<std::uint32_t>(
                 compiled.remapped_indices.size());
@@ -340,19 +360,22 @@ bool compile_brush_page(
                     bytes,
                     command.payload_offset + sizeof(draw) +
                         static_cast<std::size_t>(index) * sizeof(std::uint32_t));
-                // Vertex-color blending must receive the retained brush at
-                // its source opacity. The mesh carries semantic state opacity
-                // separately and applies it after the selected blend mode.
-                const float opacity = (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_VERTEX_MESH ||
-                    command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_COVERAGE)
-                    ? 1.0F
-                    : state.opacity;
+                if (use_unit_remap && local_index < unit_opacity_remap.size()) {
+                    const std::uint32_t fast = unit_opacity_remap[local_index];
+                    if (fast != 0U) {
+                        compiled.remapped_indices.push_back(fast);
+                        continue;
+                    }
+                }
                 const brush_variant_key key{
                     draw.brush_resource_index,
                     local_index,
                     std::bit_cast<std::uint32_t>(opacity)};
                 const auto found = variants.find(key);
                 if (found != variants.none) {
+                    if (use_unit_remap && local_index < unit_opacity_remap.size()) {
+                        unit_opacity_remap[local_index] = found;
+                    }
                     compiled.remapped_indices.push_back(found);
                     continue;
                 }
@@ -412,6 +435,9 @@ bool compile_brush_page(
                     compiled.brushes.size());
                 compiled.brushes.push_back(brush);
                 variants.add(key, packed_index);
+                if (use_unit_remap && local_index < unit_opacity_remap.size()) {
+                    unit_opacity_remap[local_index] = packed_index;
+                }
                 compiled.remapped_indices.push_back(packed_index);
             }
         }

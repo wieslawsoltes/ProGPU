@@ -127,14 +127,40 @@ public:
         const progpu_native_scene_header& header,
         float dpi_scale_x, float dpi_scale_y) noexcept;
 
-    progpu_native_scene_state advance(
-        const progpu_native_scene_command& command) noexcept;
+    inline progpu_native_scene_state advance(
+        const progpu_native_scene_command& command) noexcept {
+        if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_SAVE ||
+            command.kind == PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER) {
+            stack_[depth_++] = current_;
+            if (command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                current_ = resolve_state(command.state_index);
+            }
+            return current_;
+        }
+        if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_RESTORE ||
+            command.kind == PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER) {
+            current_ = stack_[--depth_];
+            return current_;
+        }
+        if (command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+            return resolve_state(command.state_index);
+        }
+        return current_;
+    }
 
-    progpu_native_scene_state resolve_state(
-        std::uint32_t index) const noexcept;
+    inline progpu_native_scene_state resolve_state(
+        std::uint32_t index) const noexcept {
+        progpu_native_scene_state state = read_state(index);
+        if ((state.flags & PROGPU_NATIVE_SCENE_STATE_GUIDELINE_SET) != 0U) {
+            return resolve_guidelines(state);
+        }
+        return state;
+    }
 
-    progpu_native_scene_state read_composite_state(
-        std::uint32_t index) const noexcept;
+    inline progpu_native_scene_state read_composite_state(
+        std::uint32_t index) const noexcept {
+        return read_state(index);
+    }
 
     void snap_composite_point(
         const progpu_native_scene_state& state,
@@ -147,13 +173,27 @@ public:
         progpu_native_affine_2d& inverse,
         bool& visible) const noexcept;
 
-    bool has_per_point_guidelines(
-        const progpu_native_scene_state& state) const noexcept;
+    inline bool has_per_point_guidelines(
+        const progpu_native_scene_state& state) const noexcept {
+        if ((state.flags & PROGPU_NATIVE_SCENE_STATE_GUIDELINE_SET) == 0U) {
+            return false;
+        }
+        return (read_guideline_flags(state) &
+            PROGPU_NATIVE_SCENE_GUIDELINE_PER_POINT) != 0U;
+    }
 
-    void snap_draw_point(
+    inline void snap_draw_point(
         const progpu_native_scene_state& state,
         float& target_x,
-        float& target_y) const noexcept;
+        float& target_y) const noexcept {
+        if ((state.flags & PROGPU_NATIVE_SCENE_STATE_GUIDELINE_SET) == 0U) {
+            return;
+        }
+        if ((read_guideline_flags(state) &
+                PROGPU_NATIVE_SCENE_GUIDELINE_PER_POINT) != 0U) {
+            snap_point(state, target_x, target_y);
+        }
+    }
 
 private:
     std::uint32_t read_guideline_flags(
@@ -162,7 +202,17 @@ private:
         const progpu_native_scene_state& state,
         float& target_x,
         float& target_y) const noexcept;
-    progpu_native_scene_state read_state(std::uint32_t index) const noexcept;
+    inline progpu_native_scene_state read_state(std::uint32_t index) const noexcept {
+        progpu_native_scene_resource resource{};
+        std::memcpy(
+            &resource,
+            bytes_ + header_.resource_offset +
+                static_cast<std::size_t>(index) * header_.resource_stride,
+            sizeof(resource));
+        progpu_native_scene_state state{};
+        std::memcpy(&state, bytes_ + resource.payload_offset, sizeof(state));
+        return state;
+    }
     progpu_native_scene_state resolve_guidelines(
         progpu_native_scene_state state) const noexcept;
 

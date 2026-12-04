@@ -4861,6 +4861,13 @@ progpu_native_status render_scene(
             vertices.reserve(static_cast<std::size_t>(
                 semantic_image_vertex_count));
             compiled_draws.reserve(semantic_image_draw_count);
+            struct cached_image_bind_group {
+                WGPUSampler sampler;
+                WGPUTextureView view;
+                WGPUBindGroup bind_group;
+            };
+            std::vector<cached_image_bind_group> page_image_bind_groups;
+            page_image_bind_groups.reserve(16U);
             semantic_state_cursor state_cursor(
                 bytes, header, presentation.dpi_scale_x, presentation.dpi_scale_y);
             semantic_layer_target_cursor target_cursor(
@@ -5198,11 +5205,26 @@ progpu_native_status render_scene(
                         image.max_anisotropy,
                         image.flags);
                 if (draw.view != nullptr && image_sampler != nullptr) {
-                    draw.texture_bind_group = create_image_texture_bind_group(
-                        *engine,
-                        image_sampler,
-                        draw.view,
-                        "ProGPU semantic retained image bind group");
+                    WGPUBindGroup cached_bg = nullptr;
+                    for (const auto& entry : page_image_bind_groups) {
+                        if (entry.sampler == image_sampler && entry.view == draw.view) {
+                            cached_bg = entry.bind_group;
+                            break;
+                        }
+                    }
+                    if (cached_bg != nullptr) {
+                        wgpuBindGroupAddRef(cached_bg);
+                        draw.texture_bind_group = cached_bg;
+                    } else {
+                        draw.texture_bind_group = create_image_texture_bind_group(
+                            *engine,
+                            image_sampler,
+                            draw.view,
+                            "ProGPU semantic retained image bind group");
+                        if (draw.texture_bind_group != nullptr && page_image_bind_groups.size() < 64U) {
+                            page_image_bind_groups.push_back({image_sampler, draw.view, draw.texture_bind_group});
+                        }
+                    }
                     if (draw.has_color_matrix &&
                         !create_semantic_image_color_matrix_resources(
                             *engine,
@@ -7124,7 +7146,18 @@ progpu_native_status render_scene(
                     run_sort.resize(span_draws.size());
                     for (std::size_t index = 0U; index < span_draws.size(); ++index) {
                         const auto& draw = span_draws[index];
-                        run_sort[index] = {span_levels[index], draw.state, draw.key, static_cast<std::uint32_t>(index)};
+                        const std::uint32_t level = span_levels[index];
+                        const std::uint32_t family = draw.key < 0x40000000U
+                            ? (draw.key % 6U)
+                            : (draw.key < 0x80000000U ? 6U : 7U);
+                        // Non-overlapping draws on the same level may execute in any order:
+                        // sort by (level, family) FIRST so sibling states sharing a shader
+                        // family run back-to-back without redundant GPU pipeline switches,
+                        // then by (state, key, drawing index) so same-state batches still merge.
+                        const std::uint32_t level_family = level < (1U << 29U)
+                            ? ((level << 3U) | family)
+                            : 0xFFFFFFFFU;
+                        run_sort[index] = {level_family, draw.state, draw.key, static_cast<std::uint32_t>(index)};
                     }
                     std::sort(run_sort.begin(), run_sort.end());
                     span_order.resize(span_draws.size());
