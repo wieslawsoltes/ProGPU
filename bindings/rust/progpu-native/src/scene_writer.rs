@@ -86,6 +86,7 @@ records!(
     progpu_native_scene_text_style,
     progpu_native_scene_draw_brushes,
     progpu_native_scene_layer,
+    progpu_native_scene_perspective_composite,
     progpu_native_scene_layer_mask,
     progpu_native_scene_layer_mask_chain,
     progpu_native_scene_layer_brush_mask,
@@ -457,6 +458,45 @@ impl SceneWriter {
         self.push_resource(PROGPU_NATIVE_SCENE_RESOURCE_STATE as u32, 0, Content::Other, &[one(&state)], &[])
     }
 
+    /// Adds a 3x3 projective homography composite resource for `PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE`.
+    pub fn add_perspective_composite(
+        &mut self,
+        source: &progpu_native_scene_perspective_composite,
+    ) -> Result<u32, SceneWriteError> {
+        let valid_sampling = source.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST as u32
+            || source.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_LINEAR as u32
+            || source.sampling == PROGPU_NATIVE_IMAGE_SAMPLING_FANT as u32;
+        if source.flags != 0
+            || source.reserved != 0
+            || source.reserved0 != 0
+            || !valid_sampling
+            || ![
+                source.m11,
+                source.m12,
+                source.m13,
+                source.m21,
+                source.m22,
+                source.m23,
+                source.m31,
+                source.m32,
+                source.m33,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+        {
+            return Err(SceneWriteError::InvalidArgument);
+        }
+        let mut perspective = *source;
+        perspective.struct_size = size_of::<progpu_native_scene_perspective_composite>() as u32;
+        self.push_resource(
+            PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE as u32,
+            PROGPU_NATIVE_SCENE_RECORD_REQUIRED as u32,
+            Content::Other,
+            &[one(&perspective)],
+            &[],
+        )
+    }
+
     /// Opens a scope with `state`.
     pub fn save(&mut self, state: u32) -> Result<(), SceneWriteError> {
         if !self.valid_state(state) {
@@ -516,8 +556,17 @@ impl SceneWriter {
         if !keeps_state {
             layer.reserved0 = 0;
         }
-        if layer.flags & PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE as u32 == 0 {
+        let keeps_reserved1 = layer.flags
+            & (PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE | PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE) as u32
+            != 0;
+        if !keeps_reserved1 {
             layer.reserved1 = 0;
+        }
+        if layer.flags & PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE as u32 != 0
+            && (layer.reserved1 == NO_INDEX
+                || !valid(layer.reserved1, &[PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE as u32]))
+        {
+            return Err(SceneWriteError::InvalidArgument);
         }
         let record = self.command_record(PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER as u32, 0, NO_INDEX, NO_INDEX);
         self.push_command(record, &[one(&layer)])?;

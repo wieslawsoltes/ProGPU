@@ -64,6 +64,8 @@ pub const PROGPU_NATIVE_SCENE_RESOURCE_HIT_TEST_INDEX: progpu_native_scene_resou
 pub const PROGPU_NATIVE_SCENE_RESOURCE_GUIDELINE_SET: progpu_native_scene_resource_kind = 17;
 pub const PROGPU_NATIVE_SCENE_RESOURCE_TILE_COMPOSITE: progpu_native_scene_resource_kind = 18;
 pub const PROGPU_NATIVE_SCENE_RESOURCE_WPF_SHADER_EFFECT: progpu_native_scene_resource_kind = 19;
+pub const PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE: progpu_native_scene_resource_kind =
+    20;
 pub type progpu_native_scene_resource_kind = ::core::ffi::c_uint;
 pub const PROGPU_NATIVE_SCENE_TEXT_GRAYSCALE: progpu_native_scene_text_rendering_mode = 0;
 pub const PROGPU_NATIVE_SCENE_TEXT_ALIASED: progpu_native_scene_text_rendering_mode = 1;
@@ -199,6 +201,7 @@ pub const PROGPU_NATIVE_SCENE_LAYER_ALIASED_COMPOSITE_BOUNDS: _bindgen_ty_14 = 1
 pub const PROGPU_NATIVE_SCENE_LAYER_INITIALIZE_FROM_BACKGROUND: _bindgen_ty_14 = 2048;
 pub const PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA: _bindgen_ty_14 = 4096;
 pub const PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY: _bindgen_ty_14 = 8192;
+pub const PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE: _bindgen_ty_14 = 16384;
 pub type _bindgen_ty_14 = ::core::ffi::c_uint;
 pub const PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST: progpu_native_image_sampling = 0;
 pub const PROGPU_NATIVE_IMAGE_SAMPLING_LINEAR: progpu_native_image_sampling = 1;
@@ -1937,6 +1940,60 @@ const _: () = {
         [::core::mem::offset_of!(progpu_native_scene_tile_composite, reserved0) - 56usize];
     ["Offset of field: progpu_native_scene_tile_composite::reserved1"]
         [::core::mem::offset_of!(progpu_native_scene_tile_composite, reserved1) - 60usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct progpu_native_scene_perspective_composite {
+    pub struct_size: u32,
+    pub sampling: u32,
+    pub flags: u32,
+    pub reserved: u32,
+    pub m11: f32,
+    pub m12: f32,
+    pub m13: f32,
+    pub m21: f32,
+    pub m22: f32,
+    pub m23: f32,
+    pub m31: f32,
+    pub m32: f32,
+    pub m33: f32,
+    pub reserved0: u32,
+}
+#[cfg(target_pointer_width = "64")]
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of progpu_native_scene_perspective_composite"]
+        [::core::mem::size_of::<progpu_native_scene_perspective_composite>() - 56usize];
+    ["Alignment of progpu_native_scene_perspective_composite"]
+        [::core::mem::align_of::<progpu_native_scene_perspective_composite>() - 4usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::struct_size"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, struct_size) - 0usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::sampling"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, sampling) - 4usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::flags"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, flags) - 8usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::reserved"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, reserved) - 12usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m11"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m11) - 16usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m12"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m12) - 20usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m13"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m13) - 24usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m21"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m21) - 28usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m22"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m22) - 32usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m23"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m23) - 36usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m31"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m31) - 40usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m32"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m32) - 44usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::m33"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, m33) - 48usize];
+    ["Offset of field: progpu_native_scene_perspective_composite::reserved0"]
+        [::core::mem::offset_of!(progpu_native_scene_perspective_composite, reserved0) - 52usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

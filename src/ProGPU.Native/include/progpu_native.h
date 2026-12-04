@@ -148,7 +148,9 @@ typedef enum progpu_native_scene_resource_kind {
     PROGPU_NATIVE_SCENE_RESOURCE_GUIDELINE_SET = 17,
     PROGPU_NATIVE_SCENE_RESOURCE_TILE_COMPOSITE = 18,
     /* Versioned validated D3D9 pixel program; older readers reject it as required. */
-    PROGPU_NATIVE_SCENE_RESOURCE_WPF_SHADER_EFFECT = 19
+    PROGPU_NATIVE_SCENE_RESOURCE_WPF_SHADER_EFFECT = 19,
+    /* Pointer-free 3x3 projective homography composite referenced by LAYER_PERSPECTIVE. */
+    PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE = 20
 } progpu_native_scene_resource_kind;
 
 typedef enum progpu_native_scene_text_rendering_mode {
@@ -380,7 +382,14 @@ enum {
      * premultiplied RGBA after group opacity and before geometric coverage.
      * Other formats retain their ordinary arithmetic. Requires transient
      * SRC_OVER with no effects/cache/composite state and zero revisions. */
-    PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY = 1U << 13U
+    PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY = 1U << 13U,
+    /* Rasterizes transient local-space content into a zero-origin bounds page
+     * and composites it through the 3x3 projective homography referenced by
+     * reserved1 (PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE). Requires
+     * BOUNDS with zero origin and positive size, SRC_OVER, no effects/cache/
+     * backdrop, and zero revisions. Optional COMPOSITE_STATE in reserved0
+     * clips the projected output. */
+    PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE = 1U << 14U
 };
 
 typedef enum progpu_native_image_sampling {
@@ -1342,6 +1351,32 @@ typedef struct progpu_native_scene_tile_composite {
     uint32_t reserved0;
     uint32_t reserved1;
 } progpu_native_scene_tile_composite;
+
+/* Zero-origin premultiplied local layer composited through a 3x3 projective
+ * homography from local logical coordinates (x, y, 1) to parent logical target
+ * coordinates (x'/w, y'/w), where:
+ *   x' = x * m11 + y * m21 + m31
+ *   y' = x * m12 + y * m22 + m32
+ *   w  = x * m13 + y * m23 + m33
+ * Clipped against the front half-plane before perspective division; sampling
+ * selects NEAREST, LINEAR, or FANT. No pointers or texture ownership cross
+ * this 56-byte record. */
+typedef struct progpu_native_scene_perspective_composite {
+    uint32_t struct_size;
+    uint32_t sampling;
+    uint32_t flags;
+    uint32_t reserved;
+    float m11;
+    float m12;
+    float m13;
+    float m21;
+    float m22;
+    float m23;
+    float m31;
+    float m32;
+    float m33;
+    uint32_t reserved0;
+} progpu_native_scene_perspective_composite;
 
 /*
  * Pointer-free semantic layer mask. The first additive kind is an analytic

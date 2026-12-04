@@ -1001,9 +1001,9 @@ scissor semantic_layer_target_cursor::advance(
             auto presentation = current_presentation();
             progpu_native_scene_shader_sample_frame sample_frame{};
             const bool sampled = shader_effect::layer_output_frame(bytes_, layer, sample_frame);
-            const bool local_cache =
-                (layer.flags &
-                    PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE) != 0U;
+            const bool local_domain =
+                (layer.flags & (PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE |
+                    PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE)) != 0U;
             if (sampled) {
                 // Only final output is target-clipped; retained input and UVs
                 // still span the independent complete scale-space picture.
@@ -1017,7 +1017,7 @@ scissor semantic_layer_target_cursor::advance(
                 const auto bottom = edge(static_cast<std::int64_t>(sample_frame.output_y) + sample_frame.output_height + presentation.viewport_y);
                 extents_[materialized_depth_] = intersect_semantic_scissors(true_current(),
                     {left, top, right - left, bottom - top, right > left && bottom > top});
-            } else if (local_cache) {
+            } else if (local_domain) {
                 const auto local_extent = [](float value, float dpi_scale) noexcept {
                     const double pixels = std::ceil(
                         static_cast<double>(value) * dpi_scale);

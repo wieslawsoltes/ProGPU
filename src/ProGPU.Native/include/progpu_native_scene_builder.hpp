@@ -396,6 +396,9 @@ public:
     bool clear_target(const progpu_native_color& color) noexcept;
     bool add_tile_composite(const progpu_native_scene_tile_composite& tile,
         std::uint32_t& resource_index) noexcept;
+    bool add_perspective_composite(
+        const progpu_native_scene_perspective_composite& perspective,
+        std::uint32_t& resource_index) noexcept;
     bool push_layer(const progpu_native_scene_layer& layer,
         scene_layer_hit_test_mode hit_test_mode = scene_layer_hit_test_mode::unspecified,
         const progpu_native_affine_2d* source_content_to_parent = nullptr) noexcept;

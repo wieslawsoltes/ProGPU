@@ -1,5 +1,6 @@
 #include "progpu_native_scene_builder_tests.hpp"
 
+#include "progpu_native_geometry_base.hpp"
 #include "progpu_native_scene.hpp"
 #include "progpu_native_scene_builder.hpp"
 #include "progpu_native_scene_builder_capacity.hpp"
@@ -2718,6 +2719,189 @@ bool semantic_linear_byte_opacity_is_explicit_and_atomic() {
             scene::validate(corrupt.data(), corrupt.size()).status == PROGPU_NATIVE_STATUS_SUCCESS) return false;
         std::vector<std::byte> after;
         if (!builder.build(after) || after != before) return false;
+    }
+    return true;
+}
+
+bool semantic_perspective_layer_is_explicit_and_atomic() {
+    static_assert(sizeof(progpu_native_scene_perspective_composite) == 56U);
+    progpu_native_scene_perspective_composite perspective{};
+    perspective.struct_size = sizeof(perspective);
+    perspective.sampling = PROGPU_NATIVE_IMAGE_SAMPLING_LINEAR;
+    perspective.m11 = 0.8F;
+    perspective.m12 = 0.0F;
+    perspective.m13 = 0.002F;
+    perspective.m21 = 0.0F;
+    perspective.m22 = 1.0F;
+    perspective.m23 = 0.0F;
+    perspective.m31 = 10.0F;
+    perspective.m32 = 20.0F;
+    perspective.m33 = 1.0F;
+    if (!semantic::is_valid_semantic_perspective_composite(perspective)) return false;
+
+    semantic_scene_builder builder(0x94FAU, 1U);
+    std::uint32_t persp_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    if (!builder.add_perspective_composite(perspective, persp_index) ||
+        persp_index == PROGPU_NATIVE_SCENE_NO_INDEX) {
+        return false;
+    }
+    auto clip_state = semantic_scene_builder::identity_state();
+    clip_state.flags = PROGPU_NATIVE_SCENE_STATE_CLIP_RECT;
+    clip_state.clip_rect = {0.0F, 0.0F, 128.0F, 128.0F};
+    std::uint32_t state_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    if (!builder.add_state(clip_state, state_index)) return false;
+
+    std::uint32_t brush_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+    if (!builder.add_solid_brush({1.0F, 0.0F, 0.0F, 1.0F}, 1.0F, brush_index)) return false;
+    progpu_native_analytic_primitive prim{};
+    prim.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+    prim.width = 10.0F;
+    prim.height = 10.0F;
+    prim.color = {1.0F, 1.0F, 1.0F, 1.0F};
+    prim.transform = semantic_scene_builder::identity_transform();
+
+    auto layer = semantic::semantic_default_layer();
+    layer.flags = PROGPU_NATIVE_SCENE_LAYER_BOUNDS |
+        PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE |
+        PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE;
+    layer.bounds = {0.0F, 0.0F, 64.0F, 48.0F};
+    layer.reserved0 = state_index;
+    layer.reserved1 = persp_index;
+    std::vector<std::byte> before;
+    if (!semantic::is_valid_semantic_layer(layer) ||
+        !scene::layer_requires_materialization(layer) ||
+        semantic::supports_mapped_semantic_layer(layer) ||
+        !builder.push_layer(layer) ||
+        !builder.draw_analytic({&prim, 1U}, {&brush_index, 1U}, {0.0F, 0.0F, 10.0F, 10.0F}) ||
+        !builder.pop_layer() || !builder.build(before)) {
+        return false;
+    }
+    const auto validated = scene::validate(before.data(), before.size());
+    if (validated.status != PROGPU_NATIVE_STATUS_SUCCESS) return false;
+    const auto hashes_before = semantic::compute_content_hashes(before.data(), validated.header);
+
+    // Local-domain target cursor allocates zero-origin local extent.
+    const progpu_native_scene_presentation presentation{
+        sizeof(presentation), 4U, 6U, 200U, 160U, 2.0F, 2.0F, 0U};
+    semantic::semantic_layer_target_cursor cursor(before.data(), 256U, 256U, presentation);
+    const auto push_cmd = read<progpu_native_scene_command>(before, validated.header.command_offset);
+    const auto local_extent = cursor.advance(push_cmd);
+    if (local_extent.x != 0U || local_extent.y != 0U ||
+        local_extent.width != 128U || local_extent.height != 96U || !local_extent.drawable) {
+        return false;
+    }
+
+    // Mutating perspective matrix changes content hash.
+    auto changed_perspective = perspective;
+    changed_perspective.m13 = 0.004F;
+    semantic_scene_builder changed_builder(0x94FAU, 2U);
+    std::uint32_t changed_persp = PROGPU_NATIVE_SCENE_NO_INDEX;
+    std::uint32_t changed_state = PROGPU_NATIVE_SCENE_NO_INDEX;
+    std::uint32_t changed_brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+    if (!changed_builder.add_perspective_composite(changed_perspective, changed_persp) ||
+        !changed_builder.add_state(clip_state, changed_state) ||
+        !changed_builder.add_solid_brush({1.0F, 0.0F, 0.0F, 1.0F}, 1.0F, changed_brush)) {
+        return false;
+    }
+    auto changed_layer = layer;
+    changed_layer.reserved0 = changed_state;
+    changed_layer.reserved1 = changed_persp;
+    std::vector<std::byte> changed_stream;
+    if (!changed_builder.push_layer(changed_layer) ||
+        !changed_builder.draw_analytic({&prim, 1U}, {&changed_brush, 1U}, {0.0F, 0.0F, 10.0F, 10.0F}) ||
+        !changed_builder.pop_layer() ||
+        !changed_builder.build(changed_stream)) {
+        return false;
+    }
+    const auto changed_val = scene::validate(changed_stream.data(), changed_stream.size());
+    if (changed_val.status != PROGPU_NATIVE_STATUS_SUCCESS ||
+        semantic::compute_content_hashes(changed_stream.data(), changed_val.header).analytic ==
+            hashes_before.analytic) {
+        return false;
+    }
+
+    // Invalid perspective composite resources are rejected atomically.
+    for (unsigned defect = 0U; defect < 5U; ++defect) {
+        auto bad = perspective;
+        if (defect == 0U) bad.sampling = PROGPU_NATIVE_IMAGE_SAMPLING_CUBIC;
+        if (defect == 1U) bad.flags = 1U;
+        if (defect == 2U) bad.reserved = 1U;
+        if (defect == 3U) bad.reserved0 = 1U;
+        if (defect == 4U) bad.m13 = std::numeric_limits<float>::quiet_NaN();
+        std::uint32_t bad_index = 0U;
+        if (semantic::is_valid_semantic_perspective_composite(bad) ||
+            builder.add_perspective_composite(bad, bad_index)) {
+            return false;
+        }
+    }
+
+    // Invalid perspective layer descriptors are rejected atomically.
+    for (unsigned defect = 0U; defect < 9U; ++defect) {
+        auto bad = layer;
+        if (defect == 0U) bad.flags &= ~PROGPU_NATIVE_SCENE_LAYER_BOUNDS;
+        if (defect == 1U) bad.bounds.x = 1.0F;
+        if (defect == 2U) bad.bounds.width = 0.0F;
+        if (defect == 3U) bad.blend_mode = PROGPU_NATIVE_BLEND_MULTIPLY;
+        if (defect == 4U) bad.flags |= PROGPU_NATIVE_SCENE_LAYER_CACHE_CONTENT;
+        if (defect == 5U) bad.flags |= PROGPU_NATIVE_SCENE_LAYER_BACKDROP;
+        if (defect == 6U) bad.content_revision = 1U;
+        if (defect == 7U) bad.reserved1 = state_index; // wrong resource kind
+        if (defect == 8U) bad.reserved1 = PROGPU_NATIVE_SCENE_NO_INDEX;
+        if (builder.push_layer(bad)) return false;
+        std::vector<std::byte> after;
+        if (!builder.build(after) || after != before) return false;
+    }
+
+    // Geometry helper: full quad (6 verts), clipped pentagon (9 verts), clipped triangle (3 verts),
+    // behind-camera (0 verts), and scale invariance.
+    std::array<vector_vertex, 9U> tris{};
+    std::uint32_t count = 0U;
+    if (!try_write_perspective_layer_triangles(tris, count, 100.0F, 100.0F, 1.0F, 1.0F,
+            100U, 100U, 128U, 128U, perspective, 1.0F, false, -32.0F) ||
+        count != 6U) {
+        return false;
+    }
+    auto scaled = perspective;
+    scaled.m11 *= 2.0F; scaled.m12 *= 2.0F; scaled.m13 *= 2.0F;
+    scaled.m21 *= 2.0F; scaled.m22 *= 2.0F; scaled.m23 *= 2.0F;
+    scaled.m31 *= 2.0F; scaled.m32 *= 2.0F; scaled.m33 *= 2.0F;
+    std::array<vector_vertex, 9U> scaled_tris{};
+    std::uint32_t scaled_count = 0U;
+    if (!try_write_perspective_layer_triangles(scaled_tris, scaled_count, 100.0F, 100.0F, 1.0F, 1.0F,
+            100U, 100U, 128U, 128U, scaled, 1.0F, false, -32.0F) ||
+        scaled_count != 6U) {
+        return false;
+    }
+    for (std::uint32_t i = 0U; i < 6U; ++i) {
+        if (std::abs(tris[i].position[0] - scaled_tris[i].position[0]) > 1e-4F ||
+            std::abs(tris[i].position[1] - scaled_tris[i].position[1]) > 1e-4F ||
+            std::abs(tris[i].shape_type - scaled_tris[i].shape_type) > 1e-4F) {
+            return false;
+        }
+    }
+    // 1 corner behind camera: w(0,0)=1, w(100,0)=0.2, w(0,100)=0.2, w(100,100)=-0.6 -> pentagon (9 verts).
+    auto pent = perspective;
+    pent.m13 = -0.008F; pent.m23 = -0.008F; pent.m33 = 1.0F;
+    if (!try_write_perspective_layer_triangles(tris, count, 100.0F, 100.0F, 1.0F, 1.0F,
+            100U, 100U, 128U, 128U, pent, 1.0F, false, -32.0F) ||
+        count != 9U) {
+        return false;
+    }
+    // 3 corners behind camera: w(0,0)=1, others <= -0.5 -> triangle (3 verts).
+    auto tri = perspective;
+    tri.m13 = -0.015F; tri.m23 = -0.015F; tri.m33 = 1.0F;
+    if (!try_write_perspective_layer_triangles(tris, count, 100.0F, 100.0F, 1.0F, 1.0F,
+            100U, 100U, 128U, 128U, tri, 1.0F, false, -32.0F) ||
+        count != 3U) {
+        return false;
+    }
+    // All corners behind camera: w < 0 everywhere -> 0 verts.
+    auto behind = perspective;
+    behind.m13 = 0.0F; behind.m23 = 0.0F; behind.m33 = -1.0F;
+    if (!try_write_perspective_layer_triangles(tris, count, 100.0F, 100.0F, 1.0F, 1.0F,
+            100U, 100U, 128U, 128U, behind, 1.0F, false, -32.0F) ||
+        count != 0U) {
+        return false;
     }
     return true;
 }
