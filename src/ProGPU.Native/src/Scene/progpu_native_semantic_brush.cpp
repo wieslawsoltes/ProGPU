@@ -345,7 +345,7 @@ bool compile_brush_page(
             if (use_unit_remap && unit_remap_resource != draw.brush_resource_index) {
                 unit_remap_resource = draw.brush_resource_index;
                 const std::size_t table_count = resource.payload_size / sizeof(progpu_native_scene_brush);
-                unit_opacity_remap.assign(std::min<std::size_t>(table_count, 4096U), 0U);
+                unit_opacity_remap.assign(std::min<std::size_t>(table_count, 4096U), PROGPU_NATIVE_SCENE_NO_INDEX);
             }
             auto& draw_record = compiled.command_draws[command_index];
             draw_record.first_index = static_cast<std::uint32_t>(
@@ -362,7 +362,7 @@ bool compile_brush_page(
                         static_cast<std::size_t>(index) * sizeof(std::uint32_t));
                 if (use_unit_remap && local_index < unit_opacity_remap.size()) {
                     const std::uint32_t fast = unit_opacity_remap[local_index];
-                    if (fast != 0U) {
+                    if (fast != PROGPU_NATIVE_SCENE_NO_INDEX) {
                         compiled.remapped_indices.push_back(fast);
                         continue;
                     }
