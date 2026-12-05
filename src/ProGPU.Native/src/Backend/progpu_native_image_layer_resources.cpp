@@ -315,12 +315,13 @@ bool create_layer_binding_resources(progpu_native_engine& engine) {
     engine.layer_vertex_buffer = wgpuDeviceCreateBuffer(
         engine.device,
         &vertex_descriptor);
+    constexpr std::uint32_t max_batched_layer_quads = 512U;
     WGPUBufferDescriptor index_descriptor{};
     index_descriptor.label = progpu::native::webgpu::string_view(
         "ProGPU native group composite indices");
     index_descriptor.usage = WGPUBufferUsage_Index |
         WGPUBufferUsage_CopyDst;
-    index_descriptor.size = 6U * sizeof(std::uint32_t);
+    index_descriptor.size = static_cast<std::uint64_t>(max_batched_layer_quads) * 6U * sizeof(std::uint32_t);
     engine.layer_index_buffer = wgpuDeviceCreateBuffer(
         engine.device,
         &index_descriptor);
@@ -346,8 +347,17 @@ bool create_layer_binding_resources(progpu_native_engine& engine) {
     if (engine.layer_uniform_bind_group == nullptr) {
         return false;
     }
-    constexpr std::array<std::uint32_t, 6U> indices{
-        0U, 1U, 2U, 0U, 2U, 3U};
+    std::array<std::uint32_t, max_batched_layer_quads * 6U> indices{};
+    for (std::uint32_t q = 0U; q < max_batched_layer_quads; ++q) {
+        const std::uint32_t v = q * 4U;
+        const std::size_t i = static_cast<std::size_t>(q) * 6U;
+        indices[i + 0U] = v + 0U;
+        indices[i + 1U] = v + 1U;
+        indices[i + 2U] = v + 2U;
+        indices[i + 3U] = v + 0U;
+        indices[i + 4U] = v + 2U;
+        indices[i + 5U] = v + 3U;
+    }
     wgpuQueueWriteBuffer(
         engine.queue,
         engine.layer_index_buffer,

@@ -2062,15 +2062,38 @@ progpu_native_status render_scene(
                     }
                 }
                 if (!trusted_stream) {
+                    const bool compact_glyphs =
+                        command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN &&
+                        (command.flags & PROGPU_NATIVE_SCENE_GLYPH_COMPACT) != 0U;
+                    float compact_scale = 1.0F;
+                    if (compact_glyphs) {
+                        progpu_native_scene_glyph_draw draw_hdr{};
+                        std::memcpy(&draw_hdr, bytes + command.payload_offset, sizeof(draw_hdr));
+                        compact_scale = std::bit_cast<float>(draw_hdr.reserved0);
+                    }
                     for (std::uint64_t glyph_index = 0U;
                          valid && glyph_index < glyph_count;
                          ++glyph_index) {
                         progpu_native_positioned_glyph glyph{};
-                        std::memcpy(
-                            &glyph,
-                            bytes + glyph_payload_offset +
-                                glyph_index * sizeof(glyph),
-                            sizeof(glyph));
+                        if (compact_glyphs) {
+                            progpu_native_compact_glyph cg{};
+                            std::memcpy(
+                                &cg,
+                                bytes + glyph_payload_offset +
+                                    glyph_index * sizeof(cg),
+                                sizeof(cg));
+                            glyph.outline_index = cg.outline_index;
+                            glyph.position = {cg.x, cg.y};
+                            glyph.basis_x = {1.0F, 0.0F};
+                            glyph.basis_y = {0.0F, 1.0F};
+                            glyph.atlas_to_logical_scale = compact_scale;
+                        } else {
+                            std::memcpy(
+                                &glyph,
+                                bytes + glyph_payload_offset +
+                                    glyph_index * sizeof(glyph),
+                                sizeof(glyph));
+                        }
                         if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PAINTED_GLYPH_RUN || (command.flags &
                                 PROGPU_NATIVE_SCENE_GLYPH_STYLED) != 0U) {
                             apply_semantic_transform(glyph, state);
@@ -2682,6 +2705,9 @@ progpu_native_status render_scene(
         compiled.render_bundle_dpi_scale == frame->dpi_scale &&
         compiled.render_bundle_width == frame->width &&
         compiled.render_bundle_height == frame->height &&
+        (!compiled.render_bundle_uses_layer_vertices ||
+            (compiled.render_bundle_layer_vertex_generation == engine->semantic_layer_vertex_generation &&
+             compiled.render_bundle_layer_allocation_count == engine->semantic_layer_allocation_count)) &&
         (semantic_path_draw_count == 0U ||
             compiled.path_gpu_scene_hash ==
                 path_replay_hash) &&
@@ -4610,12 +4636,47 @@ progpu_native_status render_scene(
                         glyph_count,
                         PROGPU_NATIVE_SCENE_NO_INDEX);
                 }
+                const bool compact_glyphs =
+                    command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN &&
+                    (command.flags & PROGPU_NATIVE_SCENE_GLYPH_COMPACT) != 0U;
+                float compact_scale = 1.0F;
+                if (compact_glyphs) {
+                    progpu_native_scene_glyph_draw draw_hdr{};
+                    std::memcpy(&draw_hdr, bytes + command.payload_offset, sizeof(draw_hdr));
+                    compact_scale = std::bit_cast<float>(draw_hdr.reserved0);
+                }
                 const bool bulk_keyed_identity =
                     identity_state_transform && !color_glyphs &&
                     keyed_outline_indices != nullptr &&
                     (text_style_index != PROGPU_NATIVE_SCENE_NO_INDEX ||
                         paint_index != PROGPU_NATIVE_SCENE_NO_INDEX);
-                if (bulk_keyed_identity) {
+                if (compact_glyphs && bulk_keyed_identity) {
+                    const std::size_t dst_start = compiled_glyphs.size();
+                    compiled_glyphs.resize(dst_start + glyph_count);
+                    progpu_native_positioned_glyph* dst =
+                        compiled_glyphs.data() + dst_start;
+                    const std::byte* src_bytes = bytes + glyph_payload_offset;
+                    for (std::size_t glyph_index = 0U;
+                         glyph_index < glyph_count;
+                         ++glyph_index) {
+                        progpu_native_compact_glyph cg{};
+                        std::memcpy(
+                            &cg,
+                            src_bytes + glyph_index * sizeof(cg),
+                            sizeof(cg));
+                        progpu_native_positioned_glyph& g = dst[glyph_index];
+                        g.outline_index = keyed_outline_indices[cg.outline_index];
+                        g.reserved = 0U;
+                        g.position = {cg.x, cg.y};
+                        g.basis_x = {1.0F, 0.0F};
+                        g.basis_y = {0.0F, 1.0F};
+                        g.color = {0.0F, 0.0F, 0.0F, 0.0F};
+                        g.atlas_to_logical_scale = compact_scale;
+                        g.bold_offset = 0.0F;
+                        g.italic_skew = 0.0F;
+                        g.reserved2 = 0.0F;
+                    }
+                } else if (bulk_keyed_identity) {
                     const std::size_t dst_start = compiled_glyphs.size();
                     compiled_glyphs.resize(dst_start + glyph_count);
                     progpu_native_positioned_glyph* dst =
@@ -4635,11 +4696,25 @@ progpu_native_status render_scene(
                          glyph_index < glyph_count;
                          ++glyph_index) {
                         progpu_native_positioned_glyph glyph{};
-                        std::memcpy(
-                            &glyph,
-                            bytes + glyph_payload_offset +
-                                glyph_index * sizeof(glyph),
-                            sizeof(glyph));
+                        if (compact_glyphs) {
+                            progpu_native_compact_glyph cg{};
+                            std::memcpy(
+                                &cg,
+                                bytes + glyph_payload_offset +
+                                    glyph_index * sizeof(cg),
+                                sizeof(cg));
+                            glyph.outline_index = cg.outline_index;
+                            glyph.position = {cg.x, cg.y};
+                            glyph.basis_x = {1.0F, 0.0F};
+                            glyph.basis_y = {0.0F, 1.0F};
+                            glyph.atlas_to_logical_scale = compact_scale;
+                        } else {
+                            std::memcpy(
+                                &glyph,
+                                bytes + glyph_payload_offset +
+                                    glyph_index * sizeof(glyph),
+                                sizeof(glyph));
+                        }
                         if (text_style_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
                             paint_index == PROGPU_NATIVE_SCENE_NO_INDEX) {
                             apply_semantic_state(glyph, state);
@@ -4715,6 +4790,7 @@ progpu_native_status render_scene(
         semantic_glyph_page.target_height = frame->height;
         semantic_glyph_page.cache_valid = true;
         compiled.glyph_gpu_scene_hash = 0U;
+        compiled.glyph_cache_valid = false;
     }
 
     const bool any_glyph_uses_inline_clip = semantic_glyph_draw_count != 0U &&
@@ -6127,14 +6203,15 @@ progpu_native_status render_scene(
         bool used_raw_solid_box = false;
         bool used_raw_stroke = false;
         bool used_raw_glyph = false;
+        bool used_inline_layer_composite = false;
         compiled.batched_analytic_indices.clear();
         compiled.batched_path_indices.clear();
         compiled.batched_glyph_instances.clear();
         compiled.batched_upright_glyph_instances.clear();
         compiled.batched_solid_box_instances.clear();
         compiled.batched_stroke_instances.clear();
-        const std::size_t upright_glyph_count = std::max(
-            compiled.glyph_instances.size(), compiled.upright_glyph_instances.size());
+        const std::size_t upright_glyph_count =
+            compiled.glyph_instances.size() + compiled.upright_glyph_instances.size();
         if (upright_glyph_count > compiled.batched_upright_glyph_instances.capacity()) {
             compiled.batched_upright_glyph_instances.reserve(upright_glyph_count);
         }
@@ -6163,6 +6240,7 @@ progpu_native_status render_scene(
             semantic_render_bundle_span active_mask{};
         };
         std::array<saved_page_span, 4U> deferred_page_spans{};
+        saved_page_span deferred_root_span{};
         // The batched index buffers hold at most the indices of their pages; the
         // command lists name them while they are recorded.
         const auto ensure_batched_buffer = [&](WGPUBuffer& buffer, std::uint64_t& capacity, std::uint64_t count,
@@ -6340,6 +6418,21 @@ progpu_native_status render_scene(
                 saved.run_more.clear();
                 saved.span_draws.clear();
                 saved.active = false;
+            }
+            if (deferred_root_span.active) {
+                release_mask_resources(deferred_root_span.active_mask);
+                for (std::uint32_t si = 0U; si < deferred_root_span.run_state_count; ++si) {
+                    auto& st = si == 0U ? deferred_root_span.run_first : deferred_root_span.run_more[si - 1U];
+                    if (!st.written) {
+                        semantic_render_bundle_span owner{};
+                        take_mask(owner, st.mask);
+                        release_mask_resources(owner);
+                    }
+                }
+                deferred_root_span.run_state_count = 0U;
+                deferred_root_span.run_more.clear();
+                deferred_root_span.span_draws.clear();
+                deferred_root_span.active = false;
             }
             release_compiled_spans();
             compiled_commands.clear();
@@ -6564,31 +6657,57 @@ progpu_native_status render_scene(
                             mask_group,
                             mask_chain_group);
                     break;
-                case pending_draw_kind::glyph:
-                    if (!recording_span || !batch.batched) {
+                case pending_draw_kind::glyph: {
+                    auto draw_to_encode = batch.glyph;
+                    WGPUBuffer glyph_buffer = nullptr;
+                    if (recording_span) {
+                        if (batch.batched) {
+                            glyph_buffer = draw_to_encode.uses_upright_fast
+                                ? compiled.batched_upright_glyph_buffer
+                                : compiled.batched_glyph_buffer;
+                        } else if (draw_to_encode.uses_upright_fast &&
+                            compiled.batched_upright_glyph_buffer != nullptr &&
+                            draw_to_encode.first_instance <= compiled.upright_glyph_instances.size() &&
+                            draw_to_encode.instance_count <=
+                                compiled.upright_glyph_instances.size() - draw_to_encode.first_instance) {
+                            // Unbatched fallback for direct-upright draws: copy into
+                            // batched_upright_glyph_instances so the GPU buffer matches.
+                            auto& upright_target = compiled.batched_upright_glyph_instances;
+                            const auto upright_start = upright_target.size();
+                            upright_target.resize(upright_start + draw_to_encode.instance_count);
+                            if (draw_to_encode.instance_count != 0U) {
+                                std::memcpy(
+                                    upright_target.data() + upright_start,
+                                    compiled.upright_glyph_instances.data() + draw_to_encode.first_instance,
+                                    draw_to_encode.instance_count *
+                                        sizeof(progpu::native::gpu_upright_glyph_instance));
+                            }
+                            draw_to_encode.first_instance = static_cast<std::uint32_t>(upright_start);
+                            glyph_buffer = compiled.batched_upright_glyph_buffer;
+                        } else {
+                            used_raw_glyph = true;
+                        }
+                    } else {
                         used_raw_glyph = true;
                     }
                     status = recording_span
                         ? record_semantic_glyph_draw(
                             *engine,
                             compiled_commands,
-                            batch.glyph,
+                            draw_to_encode,
                             active_target_layer,
                             mask_group,
                             mask_chain_group,
-                            batch.batched
-                                ? (batch.glyph.uses_upright_fast
-                                    ? compiled.batched_upright_glyph_buffer
-                                    : compiled.batched_glyph_buffer)
-                                : nullptr)
+                            glyph_buffer)
                         : encode_semantic_glyph_bundle_draw(
                             *engine,
                             bundle_encoder,
-                            batch.glyph,
+                            draw_to_encode,
                             active_target_layer,
                             mask_group,
                             mask_chain_group);
                     break;
+                }
                 case pending_draw_kind::image:
                     status = record_semantic_image_draw(
                         *engine,
@@ -6597,6 +6716,14 @@ progpu_native_status render_scene(
                         active_target_layer,
                         mask_group,
                         mask_chain_group);
+                    break;
+                case pending_draw_kind::layer_composite:
+                    status = record_semantic_layer_composite_draw(
+                        *engine,
+                        compiled_commands,
+                        batch.layer_composite,
+                        active_target_layer,
+                        mask_group);
                     break;
                 case pending_draw_kind::none:
                     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -6650,7 +6777,7 @@ progpu_native_status render_scene(
                         corners.add(entry.glyph.bounds_min[0], entry.glyph.bounds_min[1]);
                         corners.add(entry.glyph.bounds_max[0], entry.glyph.bounds_max[1]);
                         entry.bounded = corners.pixels(frame->dpi_scale, entry.bounds);
-                    } else if (compiled.upright_glyphs_direct) {
+                    } else if (entry.glyph.uses_upright_fast || compiled.upright_glyphs_direct) {
                         entry.bounded = entry.glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
                             progpu::native::draw_bounds::upright_glyphs(compiled.upright_glyph_instances,
                                 entry.glyph.first_instance, entry.glyph.instance_count, frame->dpi_scale,
@@ -6682,6 +6809,16 @@ progpu_native_status render_scene(
                     }
                     break;
                 }
+                case pending_draw_kind::layer_composite: {
+                    entry.bounded = false;
+                    if (entry.layer_composite.has_bounds) {
+                        progpu::native::draw_bounds::bounds_accumulator corners;
+                        corners.add(entry.layer_composite.bounds_min[0], entry.layer_composite.bounds_min[1]);
+                        corners.add(entry.layer_composite.bounds_max[0], entry.layer_composite.bounds_max[1]);
+                        entry.bounded = corners.pixels(frame->dpi_scale, entry.bounds);
+                    }
+                    break;
+                }
                 case pending_draw_kind::none:
                     entry.bounded = false;
                     break;
@@ -6707,6 +6844,19 @@ progpu_native_status render_scene(
                     break;
                 case pending_draw_kind::glyph:
                     merged = try_merge_semantic_glyph_draw(batch.glyph, next.glyph);
+                    break;
+                case pending_draw_kind::layer_composite:
+                    if (batch.layer_composite.source_layer == next.layer_composite.source_layer &&
+                        batch.layer_composite.blend_mode == next.layer_composite.blend_mode &&
+                        batch.layer_composite.composite_nearest == next.layer_composite.composite_nearest &&
+                        batch.layer_composite.target_ignores_alpha == next.layer_composite.target_ignores_alpha &&
+                        batch.layer_composite.linear_byte_opacity == next.layer_composite.linear_byte_opacity &&
+                        batch.layer_composite.first_vertex + batch.layer_composite.quad_count * 4U ==
+                            next.layer_composite.first_vertex &&
+                        batch.layer_composite.quad_count + next.layer_composite.quad_count <= 512U) {
+                        batch.layer_composite.quad_count += next.layer_composite.quad_count;
+                        merged = true;
+                    }
                     break;
                 default:
                     return false;
@@ -6750,9 +6900,11 @@ progpu_native_status render_scene(
                 (kind == pending_draw_kind::stroke && compiled.batched_stroke_buffer != nullptr) ||
                 (kind == pending_draw_kind::glyph &&
                     span_draws[at(first)].glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
-                    (compiled.batched_glyph_buffer != nullptr ||
-                        (compiled.upright_glyphs_direct &&
-                            compiled.batched_upright_glyph_buffer != nullptr)));
+                    (span_draws[at(first)].glyph.uses_upright_fast
+                        ? compiled.batched_upright_glyph_buffer != nullptr
+                        : (compiled.batched_glyph_buffer != nullptr ||
+                            (compiled.upright_glyphs_direct &&
+                                compiled.batched_upright_glyph_buffer != nullptr))));
             if (!gathers) {
                 return encode_in_sequence(at, first, last);
             }
@@ -6843,7 +6995,7 @@ progpu_native_status render_scene(
                 gathered.stroke.instance_count = static_cast<std::uint32_t>(total);
             } else if (kind == pending_draw_kind::glyph) {
                 bool packed_upright = false;
-                if (compiled.upright_glyphs_direct &&
+                if ((compiled.upright_glyphs_direct || gathered.glyph.uses_upright_fast) &&
                     compiled.batched_upright_glyph_buffer != nullptr &&
                     engine->native_text_upright_pipeline != nullptr) {
                     auto& upright_target = compiled.batched_upright_glyph_instances;
@@ -7089,9 +7241,12 @@ progpu_native_status render_scene(
                 // runs get one key for each state and paint from 0x40000000;
                 // images already have unique keys.
                 bool painted = false;
+                bool has_layer_composites = false;
                 for (auto& draw : span_draws) {
                     if (draw.key < 6U) {
                         draw.key = draw.state * 6U + draw.key;
+                    } else if (draw.kind == pending_draw_kind::layer_composite) {
+                        has_layer_composites = true;
                     } else if (draw.key < 0x80000000U) {
                         painted = true;
                     }
@@ -7099,17 +7254,34 @@ progpu_native_status render_scene(
                 if (painted) {
                     std::vector<std::uint64_t> paints;
                     for (const auto& draw : span_draws) {
-                        if (draw.kind == pending_draw_kind::glyph && draw.glyph.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                        if (draw.kind == pending_draw_kind::glyph && draw.key >= 0x20000000U) {
                             paints.push_back((std::uint64_t{draw.state} << 32U) | draw.key);
                         }
                     }
                     std::sort(paints.begin(), paints.end());
                     paints.erase(std::unique(paints.begin(), paints.end()), paints.end());
                     for (auto& draw : span_draws) {
-                        if (draw.kind == pending_draw_kind::glyph && draw.glyph.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                        if (draw.kind == pending_draw_kind::glyph && draw.key >= 0x20000000U) {
                             const auto at = std::lower_bound(paints.begin(), paints.end(),
                                 (std::uint64_t{draw.state} << 32U) | draw.key);
                             draw.key = 0x40000000U + static_cast<std::uint32_t>(at - paints.begin());
+                        }
+                    }
+                }
+                if (has_layer_composites) {
+                    std::vector<std::uint64_t> comp_keys;
+                    for (const auto& draw : span_draws) {
+                        if (draw.kind == pending_draw_kind::layer_composite) {
+                            comp_keys.push_back((std::uint64_t{draw.state} << 32U) | draw.key);
+                        }
+                    }
+                    std::sort(comp_keys.begin(), comp_keys.end());
+                    comp_keys.erase(std::unique(comp_keys.begin(), comp_keys.end()), comp_keys.end());
+                    for (auto& draw : span_draws) {
+                        if (draw.kind == pending_draw_kind::layer_composite) {
+                            const auto at = std::lower_bound(comp_keys.begin(), comp_keys.end(),
+                                (std::uint64_t{draw.state} << 32U) | draw.key);
+                            draw.key = 0x60000000U + static_cast<std::uint32_t>(at - comp_keys.begin());
                         }
                     }
                 }
@@ -7231,8 +7403,21 @@ progpu_native_status render_scene(
             } else if constexpr (std::is_same_v<draw_type, semantic_glyph_draw>) {
                 entry.glyph = draw;
                 // Painted runs bind their paint: a batch for each paint.
-                entry.key = draw.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX ? 2U
-                    : 0x20000000U + std::min<std::uint32_t>(draw.paint_index, 0x1FFFFFF0U);
+                // In hybrid direct-upright mode, keep non-upright (96-byte) draws
+                // in a separate batch key so direct-upright draws gather via memcpy.
+                entry.key = draw.paint_index != PROGPU_NATIVE_SCENE_NO_INDEX
+                    ? 0x20000000U + std::min<std::uint32_t>(draw.paint_index, 0x1FFFFFF0U)
+                    : ((!compiled.upright_glyph_instances.empty() && !draw.uses_upright_fast)
+                        ? 0x3FFFFFF8U
+                        : 2U);
+            } else if constexpr (std::is_same_v<draw_type, semantic_layer_composite_draw>) {
+                entry.layer_composite = draw;
+                entry.key = 0x60000000U |
+                    ((draw.source_layer & 0xFFU) << 12U) |
+                    ((draw.blend_mode & 0xFFU) << 4U) |
+                    (draw.composite_nearest ? 1U : 0U) |
+                    (draw.target_ignores_alpha ? 2U : 0U) |
+                    (draw.linear_byte_opacity ? 4U : 0U);
             } else {
                 entry.image = draw;
                 // Each image draw binds its own texture: a batch of its own.
@@ -7436,6 +7621,67 @@ progpu_native_status render_scene(
                 return first_status;
             }
             resume_group_page_span(page_idx);
+            return finish_active_bundle();
+        };
+        const auto pause_root_span = [&]() noexcept {
+            auto& saved = deferred_root_span;
+            saved.active = true;
+            saved.run_first = run_first;
+            run_first = run_state{};
+            saved.run_more.swap(run_more);
+            run_more.clear();
+            saved.run_state_count = run_state_count;
+            run_state_count = 0U;
+            saved.active_run_state = active_run_state;
+            active_run_state = 0U;
+            saved.span_draws.swap(span_draws);
+            span_draws.clear();
+            saved.active_scissor = active_scissor;
+            saved.active_target_layer = active_target_layer;
+            saved.active_mask_resource_index = active_mask_resource_index;
+            saved.active_bundle_draw_count = active_bundle_draw_count;
+            saved.active_mask = std::move(active_mask);
+            active_mask = semantic_render_bundle_span{};
+            recording_span = false;
+            has_active_scissor = false;
+            active_bundle_draw_count = 0U;
+            active_mask_resource_index = PROGPU_NATIVE_SCENE_NO_INDEX;
+        };
+        const auto resume_root_span = [&]() noexcept {
+            auto& saved = deferred_root_span;
+            if (!saved.active) {
+                return;
+            }
+            saved.active = false;
+            run_first = saved.run_first;
+            saved.run_first = run_state{};
+            run_more.swap(saved.run_more);
+            saved.run_more.clear();
+            run_state_count = saved.run_state_count;
+            saved.run_state_count = 0U;
+            active_run_state = saved.active_run_state;
+            span_draws.swap(saved.span_draws);
+            saved.span_draws.clear();
+            active_scissor = saved.active_scissor;
+            active_target_layer = saved.active_target_layer;
+            active_mask_resource_index = saved.active_mask_resource_index;
+            active_bundle_draw_count = saved.active_bundle_draw_count;
+            active_mask = std::move(saved.active_mask);
+            saved.active_mask = semantic_render_bundle_span{};
+            recording_span = true;
+            has_active_scissor = true;
+            active_bundle_uses_depth = false;
+            out_open = false;
+        };
+        const auto flush_deferred_root_span = [&]() {
+            if (!deferred_root_span.active) {
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            }
+            const auto first_status = finish_active_bundle();
+            if (first_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                return first_status;
+            }
+            resume_root_span();
             return finish_active_bundle();
         };
         const auto begin_active_bundle = [&](
@@ -7800,10 +8046,6 @@ progpu_native_status render_scene(
                 layer_scope_materialized[layer_scope_depth++] =
                     materialized;
                 if (materialized) {
-                    const auto finish_status = finish_active_bundle();
-                    if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
-                        return fail_bundle(finish_status);
-                    }
                     const std::uint32_t parent_layer =
                         materialized_depth == 0U
                             ? PROGPU_NATIVE_SCENE_NO_INDEX
@@ -7822,6 +8064,23 @@ progpu_native_status render_scene(
                         (layer.flags &
                             PROGPU_NATIVE_SCENE_LAYER_CACHE_CONTENT) != 0U;
                     const std::uint32_t group_page = group_plan.page_of(compiled_layer_ordinal++);
+                    if (group_page != 0U && group_page <= deferred_page_spans.size() && batches_reorder &&
+                        parent_layer == PROGPU_NATIVE_SCENE_NO_INDEX && !deferred_root_span.active &&
+                        recording_span && !active_bundle_uses_depth && !has_single_draw && !out_open &&
+                        active_target_layer == PROGPU_NATIVE_SCENE_NO_INDEX) {
+                        pause_root_span();
+                    } else {
+                        const auto finish_status = finish_active_bundle();
+                        if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                            return fail_bundle(finish_status);
+                        }
+                        if (group_page == 0U && deferred_root_span.active) {
+                            const auto root_status = flush_deferred_root_span();
+                            if (root_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                return fail_bundle(root_status);
+                            }
+                        }
+                    }
                     std::uint32_t slot = group_page != 0U
                         ? semantic::group_page_slot_base + group_page - 1U
                         : transient_materialized_depth;
@@ -8455,6 +8714,136 @@ progpu_native_status render_scene(
                             sizeof(sampling);
                         ++advanced_operation_index;
                     }
+                    const bool can_inline_group_composite =
+                        source_on_page &&
+                        batches_reorder &&
+                        operation.target_layer == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        !operation.final_sample_shader &&
+                        operation.effect_count == 0U &&
+                        !advanced_blend &&
+                        !operation.backdrop &&
+                        !perspective &&
+                        layer.mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        !operation.linear_byte_opacity &&
+                        !operation.target_ignores_alpha &&
+                        (layer.flags &
+                            (PROGPU_NATIVE_SCENE_LAYER_CACHE_TILE |
+                                PROGPU_NATIVE_SCENE_LAYER_CACHE_FANT)) == 0U &&
+                        (engine->engine_flags &
+                            PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING) == 0U &&
+                        composite_vertex_count == 0U &&
+                        engine->semantic_layer_vertex_buffer != nullptr &&
+                        engine->layer_index_buffer != nullptr &&
+                        engine->layer_uniform_bind_group != nullptr;
+                    if (can_inline_group_composite) {
+                        if (deferred_root_span.active) {
+                            resume_root_span();
+                        }
+                        if (composite_drawable) {
+                            const semantic_scissor draw_scissor = has_composite_scissor
+                                ? composite_scissor
+                                : semantic_scissor{0U, 0U, frame->width, frame->height, true};
+                            const semantic_scissor root_extent{0U, 0U, frame->width, frame->height, true};
+                            const auto target_presentation = target_cursor.current_presentation();
+                            if (!recording_span || active_target_layer != PROGPU_NATIVE_SCENE_NO_INDEX ||
+                                active_bundle_uses_depth) {
+                                const auto finish_status = finish_active_bundle();
+                                if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                    return fail_bundle(finish_status);
+                                }
+                                const auto begin_status = begin_active_bundle(
+                                    draw_scissor,
+                                    PROGPU_NATIVE_SCENE_NO_INDEX,
+                                    PROGPU_NATIVE_SCENE_NO_INDEX,
+                                    root_extent,
+                                    target_presentation,
+                                    false);
+                                if (begin_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                    return fail_bundle(begin_status);
+                                }
+                            } else if (!has_active_scissor || active_scissor != draw_scissor ||
+                                active_mask_resource_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
+                                bool switched = false;
+                                const auto switch_status = switch_run_state(
+                                    draw_scissor,
+                                    PROGPU_NATIVE_SCENE_NO_INDEX,
+                                    root_extent,
+                                    target_presentation,
+                                    switched);
+                                if (switch_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                    return fail_bundle(switch_status);
+                                }
+                                if (!switched) {
+                                    const auto finish_status = finish_active_bundle();
+                                    if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                        return fail_bundle(finish_status);
+                                    }
+                                    const auto begin_status = begin_active_bundle(
+                                        draw_scissor,
+                                        PROGPU_NATIVE_SCENE_NO_INDEX,
+                                        PROGPU_NATIVE_SCENE_NO_INDEX,
+                                        root_extent,
+                                        target_presentation,
+                                        false);
+                                    if (begin_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                        return fail_bundle(begin_status);
+                                    }
+                                }
+                            }
+                            semantic_layer_composite_draw comp_draw{};
+                            comp_draw.source_layer = source_layer;
+                            comp_draw.first_vertex = first_vertex;
+                            comp_draw.quad_count = 1U;
+                            comp_draw.blend_mode = operation.blend_mode;
+                            comp_draw.composite_nearest = operation.composite_nearest;
+                            comp_draw.target_ignores_alpha = operation.target_ignores_alpha;
+                            comp_draw.linear_byte_opacity = operation.linear_byte_opacity;
+                            if (first_vertex + 4U <= semantic_layer_vertices.size()) {
+                                bool finite = true;
+                                float min_x = std::numeric_limits<float>::infinity();
+                                float min_y = std::numeric_limits<float>::infinity();
+                                float max_x = -std::numeric_limits<float>::infinity();
+                                float max_y = -std::numeric_limits<float>::infinity();
+                                for (std::uint32_t vi = first_vertex; vi < first_vertex + 4U; ++vi) {
+                                    const float vx = semantic_layer_vertices[vi].position[0];
+                                    const float vy = semantic_layer_vertices[vi].position[1];
+                                    finite = finite && std::isfinite(vx) && std::isfinite(vy);
+                                    min_x = std::min(min_x, vx);
+                                    min_y = std::min(min_y, vy);
+                                    max_x = std::max(max_x, vx);
+                                    max_y = std::max(max_y, vy);
+                                }
+                                if (finite) {
+                                    comp_draw.has_bounds = true;
+                                    comp_draw.bounds_min[0] = min_x;
+                                    comp_draw.bounds_min[1] = min_y;
+                                    comp_draw.bounds_max[0] = max_x;
+                                    comp_draw.bounds_max[1] = max_y;
+                                }
+                            }
+                            active_command_scissor = draw_scissor;
+                            const auto queue_status = queue_pending_draw(
+                                pending_draw_kind::layer_composite, comp_draw);
+                            if (queue_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                                return fail_bundle(queue_status);
+                            }
+                            used_inline_layer_composite = true;
+                        }
+                        operation.inlined_composite = true;
+                        operation.composite_drawable = false;
+                        compiled_spans.push_back(operation);
+                        current_target_layer = operation.target_layer;
+                        if (!recording_span) {
+                            has_active_scissor = false;
+                        }
+                        continue;
+                    }
+                    if (operation.target_layer == PROGPU_NATIVE_SCENE_NO_INDEX && deferred_root_span.active) {
+                        const auto root_status = flush_deferred_root_span();
+                        if (root_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                            return fail_bundle(root_status);
+                        }
+                    }
                     compiled_spans.push_back(operation);
                     current_target_layer = operation.target_layer;
                     has_active_scissor = false;
@@ -8935,6 +9324,10 @@ progpu_native_status render_scene(
         if (finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
             return fail_bundle(finish_status);
         }
+        const auto root_finish_status = flush_deferred_root_span();
+        if (root_finish_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return fail_bundle(root_finish_status);
+        }
         for (std::uint32_t page_idx = 0U;
              page_idx < group_plan.page_count && page_idx < deferred_page_spans.size();
              ++page_idx) {
@@ -9127,6 +9520,9 @@ progpu_native_status render_scene(
         compiled.render_bundle_draw_call_count = draw_calls;
         compiled.render_bundle_family_switch_count =
             family_switches;
+        compiled.render_bundle_uses_layer_vertices = used_inline_layer_composite;
+        compiled.render_bundle_layer_vertex_generation = engine->semantic_layer_vertex_generation;
+        compiled.render_bundle_layer_allocation_count = engine->semantic_layer_allocation_count;
     } else if (semantic_draw_count != 0U ||
         semantic_has_materialized_layers) {
         draw_calls = compiled.render_bundle_draw_call_count;
@@ -9637,11 +10033,14 @@ progpu_native_status render_scene(
             const bool previous_was_direct = last_was_direct;
             last_was_direct = false;
             // What is drawn on a page is done: only the composite of a group into a
-            // target that is not a page is left.
+            // target that is not a page is left (and inlined group composites were
+            // already recorded directly inside the parent target's unified span).
             if ((operation.kind == semantic_replay_kind::push_layer && operation.group_page) ||
+                (operation.kind == semantic_replay_kind::pop_layer && operation.inlined_composite) ||
                 (operation.target_layer != PROGPU_NATIVE_SCENE_NO_INDEX &&
                     operation.target_layer >= semantic::group_page_slot_base &&
                     operation.kind != semantic_replay_kind::push_layer)) {
+                last_was_direct = previous_was_direct;
                 continue;
             }
             if (skipped_cached_depth != 0U) {

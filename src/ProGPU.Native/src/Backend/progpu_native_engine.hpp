@@ -128,10 +128,24 @@ enum class semantic_pending_draw_kind : std::uint8_t {
     path,
     glyph,
     image,
+    layer_composite,
 };
 
 struct semantic_pending_image {
     std::uint32_t index = 0U;
+};
+
+struct semantic_layer_composite_draw {
+    std::uint32_t source_layer = PROGPU_NATIVE_SCENE_NO_INDEX;
+    std::uint32_t first_vertex = 0U;
+    std::uint32_t quad_count = 1U;
+    std::uint32_t blend_mode = PROGPU_NATIVE_BLEND_SRC_OVER;
+    bool composite_nearest = false;
+    bool target_ignores_alpha = false;
+    bool linear_byte_opacity = false;
+    bool has_bounds = false;
+    float bounds_min[2]{};
+    float bounds_max[2]{};
 };
 
 struct semantic_pending_batch {
@@ -149,6 +163,7 @@ struct semantic_pending_batch {
         semantic_path_draw path;
         semantic_glyph_draw glyph;
         semantic_pending_image image;
+        semantic_layer_composite_draw layer_composite;
     };
 
     semantic_pending_batch() noexcept : analytic{} {}
@@ -207,6 +222,9 @@ struct semantic_compiled_scene {
     std::uint32_t render_bundle_height = 0U;
     std::uint32_t render_bundle_draw_call_count = 0U;
     std::uint32_t render_bundle_family_switch_count = 0U;
+    bool render_bundle_uses_layer_vertices = false;
+    std::uint64_t render_bundle_layer_vertex_generation = 0U;
+    std::uint32_t render_bundle_layer_allocation_count = 0U;
     // The ranges of the path and glyph pages that the spans draw.
     bool path_draw_active = false;
     std::uint32_t path_first_index = 0U;
@@ -1356,6 +1374,7 @@ struct progpu_native_engine {
     std::uint64_t semantic_layer_vertex_buffer_size = 0U;
     std::uint64_t semantic_layer_vertex_content_hash = 0U;
     std::uint64_t semantic_layer_vertex_content_bytes = 0U;
+    std::uint64_t semantic_layer_vertex_generation = 0U;
     WGPUBuffer semantic_effect_uniform_buffer = nullptr;
     std::uint64_t semantic_effect_uniform_buffer_size = 0U;
     std::uint32_t semantic_layer_allocation_count = 0U;
@@ -2293,6 +2312,9 @@ struct progpu_native_engine {
         compiled->render_bundle_height = 0U;
         compiled->render_bundle_draw_call_count = 0U;
         compiled->render_bundle_family_switch_count = 0U;
+        compiled->render_bundle_uses_layer_vertices = false;
+        compiled->render_bundle_layer_vertex_generation = 0U;
+        compiled->render_bundle_layer_allocation_count = 0U;
         semantic_destination_sampling_active = false;
         semantic_root_copy_vertex = 0U;
     }

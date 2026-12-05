@@ -209,3 +209,304 @@ fn perspective_layer_projects_trapezoid_and_clips_behind_camera() {
         "behind-camera perspective layer must draw nothing"
     );
 }
+
+fn square_glyph_outline(size: f32) -> (progpu_native_scene_glyph_outline, [progpu_native_path_segment; 4]) {
+    let pt = |x: f32, y: f32| progpu_native_point { x, y };
+    let line = |a: progpu_native_point, b: progpu_native_point| progpu_native_path_segment {
+        p0: a,
+        p1: b,
+        p2: pt(0.0, 0.0),
+        p3: pt(0.0, 0.0),
+        kind: PROGPU_NATIVE_PATH_SEGMENT_LINE as u32,
+        pad0: 0,
+        pad1: 0,
+        pad2: 0,
+    };
+    let p00 = pt(0.0, 0.0);
+    let p10 = pt(size, 0.0);
+    let p11 = pt(size, size);
+    let p01 = pt(0.0, size);
+    let outline = progpu_native_scene_glyph_outline {
+        segment_offset: 0,
+        segment_count: 4,
+        min_x: 0.0,
+        min_y: 0.0,
+        max_x: size,
+        max_y: size,
+        raster_scale: 1.0,
+        subpixel_x: 0.0,
+    };
+    (outline, [line(p00, p10), line(p10, p11), line(p11, p01), line(p01, p00)])
+}
+
+#[test]
+fn compact_glyph_run_renders_identically_to_full_styled_glyph_run() {
+    let Some(gpu) = common::Gpu::new() else { return };
+    let (outline, segments) = square_glyph_outline(10.0);
+    let style = progpu_native_scene_text_style {
+        color: progpu_native_color { r: 0.2, g: 0.85, b: 0.4, a: 1.0 },
+        text_rendering_mode: PROGPU_NATIVE_SCENE_TEXT_GRAYSCALE as u32,
+        coverage_transfer: 0,
+        reserved1: 0,
+        reserved2: 0,
+    };
+    let bounds = progpu_native_image_rect { x: 4.0, y: 8.0, width: 40.0, height: 14.0 };
+    // Glyph outlines are Y-up (TrueType convention), so a [0..10]x[0..10] outline at y=20 paints y in [10..20].
+    let positions = [(4.0f32, 20.0f32), (18.0, 20.0), (32.0, 20.0)];
+
+    // Full 64-byte positioned glyph stream.
+    let mut full_writer = SceneWriter::new(SCENE + 10, 1).unwrap();
+    let full_res = full_writer.add_glyph_outlines(&[outline], &segments).unwrap();
+    let full_style = full_writer.add_text_style(&style).unwrap();
+    let full_glyphs: Vec<progpu_native_positioned_glyph> = positions
+        .iter()
+        .map(|&(x, y)| progpu_native_positioned_glyph {
+            outline_index: 0,
+            reserved: 0,
+            position: progpu_native_point { x, y },
+            basis_x: progpu_native_point { x: 1.0, y: 0.0 },
+            basis_y: progpu_native_point { x: 0.0, y: 1.0 },
+            color: style.color,
+            atlas_to_logical_scale: 1.0,
+            bold_offset: 0.0,
+            italic_skew: 0.0,
+            reserved2: 0.0,
+        })
+        .collect();
+    full_writer.draw_glyph_run(full_res, &full_glyphs, bounds, NO_INDEX, full_style).unwrap();
+    let full_bytes = full_writer.build().unwrap().to_vec();
+
+    // Compact 12-byte glyph stream.
+    let mut compact_writer = SceneWriter::new(SCENE + 11, 1).unwrap();
+    let compact_res = compact_writer.add_glyph_outlines(&[outline], &segments).unwrap();
+    let compact_style = compact_writer.add_text_style(&style).unwrap();
+    let compact_glyphs: Vec<progpu_native_compact_glyph> =
+        positions.iter().map(|&(x, y)| progpu_native_compact_glyph { outline_index: 0, x, y }).collect();
+    // Invalid scale / unstyled rejected by SceneWriter.
+    assert!(compact_writer.draw_compact_glyph_run(compact_res, &compact_glyphs, 0.0, bounds, NO_INDEX, compact_style).is_err());
+    assert!(compact_writer.draw_compact_glyph_run(compact_res, &compact_glyphs, 1.0, bounds, NO_INDEX, NO_INDEX).is_err());
+    compact_writer.draw_compact_glyph_run(compact_res, &compact_glyphs, 1.0, bounds, NO_INDEX, compact_style).unwrap();
+    let compact_bytes = compact_writer.build().unwrap().to_vec();
+    assert!(compact_bytes.len() < full_bytes.len(), "compact stream must be smaller than full stream");
+
+    let (t_full, v_full) = gpu.target(SIZE, SIZE);
+    let (t_compact, v_compact) = gpu.target(SIZE, SIZE);
+    let (px_full, px_compact) = unsafe {
+        submit_scene_stream(gpu.engine, &frame(v_full as usize), &full_bytes).unwrap();
+        let a = gpu.read_rgba8(t_full, SIZE, SIZE);
+        submit_scene_stream(gpu.engine, &frame(v_compact as usize), &compact_bytes).unwrap();
+        let b = gpu.read_rgba8(t_compact, SIZE, SIZE);
+        (a, b)
+    };
+    assert_eq!(px_full, px_compact, "compact glyph run must render identically to full styled glyph run");
+    // Verify the glyph actually painted green pixels inside the first square [4..14, 10..20] at (9, 15).
+    let i = ((15 * SIZE + 9) * 4) as usize;
+    assert!(px_compact[i + 1] > 180, "expected green glyph pixel at (9,15), got {:?}", &px_compact[i..i + 4]);
+}
+
+#[test]
+fn hybrid_upright_and_rotated_glyph_runs_render_together() {
+    let Some(gpu) = common::Gpu::new() else { return };
+    let (outline, segments) = square_glyph_outline(10.0);
+    let green = progpu_native_scene_text_style {
+        color: progpu_native_color { r: 0.1, g: 0.9, b: 0.2, a: 1.0 },
+        text_rendering_mode: PROGPU_NATIVE_SCENE_TEXT_GRAYSCALE as u32,
+        coverage_transfer: 0,
+        reserved1: 0,
+        reserved2: 0,
+    };
+    let red = progpu_native_scene_text_style {
+        color: progpu_native_color { r: 0.95, g: 0.15, b: 0.1, a: 1.0 },
+        text_rendering_mode: PROGPU_NATIVE_SCENE_TEXT_GRAYSCALE as u32,
+        coverage_transfer: 0,
+        reserved1: 0,
+        reserved2: 0,
+    };
+
+    let build_scene = |generation: u64| -> Vec<u8> {
+        let mut writer = SceneWriter::new(SCENE + 12, generation).unwrap();
+        let res = writer.add_glyph_outlines(&[outline], &segments).unwrap();
+        let s_green = writer.add_text_style(&green).unwrap();
+        let s_red = writer.add_text_style(&red).unwrap();
+
+        // Upright compact glyph run (>= 64 glyphs so steady-state hybrid 32B+96B split engages).
+        // First glyph at (6, 20) -> covers x in [6..16], y in [10..20].
+        let mut upright_glyphs = Vec::with_capacity(64);
+        for idx in 0..64u32 {
+            upright_glyphs.push(progpu_native_compact_glyph {
+                outline_index: 0,
+                x: 6.0 + (idx % 4) as f32 * 0.25,
+                y: 20.0,
+            });
+        }
+        writer
+            .draw_compact_glyph_run(
+                res,
+                &upright_glyphs,
+                1.0,
+                progpu_native_image_rect { x: 6.0, y: 10.0, width: 12.0, height: 10.0 },
+                NO_INDEX,
+                s_green,
+            )
+            .unwrap();
+
+        // Rotated 90-degree glyph at (40, 36): local x in [0..10], y in [-10..0],
+        // basis_x=(0,1), basis_y=(-1,0) -> screen x in [40..50], y in [36..46].
+        let rotated = progpu_native_positioned_glyph {
+            outline_index: 0,
+            reserved: 0,
+            position: progpu_native_point { x: 40.0, y: 36.0 },
+            basis_x: progpu_native_point { x: 0.0, y: 1.0 },
+            basis_y: progpu_native_point { x: -1.0, y: 0.0 },
+            color: red.color,
+            atlas_to_logical_scale: 1.0,
+            bold_offset: 0.0,
+            italic_skew: 0.0,
+            reserved2: 0.0,
+        };
+        writer
+            .draw_glyph_run(
+                res,
+                &[rotated],
+                progpu_native_image_rect { x: 38.0, y: 34.0, width: 14.0, height: 14.0 },
+                NO_INDEX,
+                s_red,
+            )
+            .unwrap();
+
+        writer.build().unwrap().to_vec()
+    };
+
+    let (texture, view) = gpu.target(SIZE, SIZE);
+    // Submit two generations so generation 2 exercises the steady-state hybrid
+    // direct-upright (32B) + rotated (96B) path once native_text_upright_pipeline is warm.
+    let bytes2 = build_scene(2);
+    let pixels = unsafe {
+        let bytes1 = build_scene(1);
+        submit_scene_stream(gpu.engine, &frame(view as usize), &bytes1).unwrap();
+        submit_scene_stream(gpu.engine, &frame(view as usize), &bytes2).unwrap();
+        gpu.read_rgba8(texture, SIZE, SIZE)
+    };
+    let px = |x: u32, y: u32| {
+        let i = ((y * SIZE + x) * 4) as usize;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    let g = px(11, 15);
+    let r = px(45, 41);
+    assert!(g[1] > 180 && g[0] < 60, "expected upright green glyph at (11,15), got {g:?}");
+    assert!(r[0] > 180 && r[1] < 60, "expected rotated red glyph at (45,41), got {r:?}");
+
+    // Re-rendering the same stream into a resized target rebuilds semantic_glyph_page
+    // and must keep uses_upright_fast / first_instance consistent.
+    let resized = SIZE + 16;
+    let (texture_r, view_r) = gpu.target(resized, resized);
+    let mut frame_r = frame(view_r as usize);
+    frame_r.width = resized;
+    frame_r.height = resized;
+    let pixels_r = unsafe {
+        submit_scene_stream(gpu.engine, &frame_r, &bytes2).unwrap();
+        gpu.read_rgba8(texture_r, resized, resized)
+    };
+    let px_r = |x: u32, y: u32| {
+        let i = ((y * resized + x) * 4) as usize;
+        [pixels_r[i], pixels_r[i + 1], pixels_r[i + 2], pixels_r[i + 3]]
+    };
+    let gr = px_r(11, 15);
+    let rr = px_r(45, 41);
+    assert!(gr[1] > 180 && gr[0] < 60, "expected resized upright green glyph at (11,15), got {gr:?}");
+    assert!(rr[0] > 180 && rr[1] < 60, "expected resized rotated red glyph at (45,41), got {rr:?}");
+}
+
+#[test]
+fn inlined_group_page_layer_composites_preserve_blend_and_z_order() {
+    let Some(gpu) = common::Gpu::new() else { return };
+    let identity = unsafe { progpu_native_scene_builder_identity_transform() };
+
+    let mut writer = SceneWriter::new(SCENE + 13, 1).unwrap();
+    let bg_blue = writer.add_solid_brush(progpu_native_color { r: 0.0, g: 0.0, b: 1.0, a: 1.0 }, 1.0).unwrap();
+    let layer_red = writer.add_solid_brush(progpu_native_color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }, 1.0).unwrap();
+    let top_green = writer.add_solid_brush(progpu_native_color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 }, 1.0).unwrap();
+
+    let rect = |x: f32, y: f32, w: f32, h: f32| progpu_native_analytic_primitive {
+        kind: PROGPU_NATIVE_PRIMITIVE_RECTANGLE as u32,
+        flags: 0,
+        x,
+        y,
+        width: w,
+        height: h,
+        corner_radius: 0.0,
+        stroke_thickness: 0.0,
+        color: progpu_native_color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
+        transform: identity,
+    };
+
+    // Root background blue across [0..64, 0..64].
+    writer
+        .draw_analytic(
+            &[rect(0.0, 0.0, 64.0, 64.0)],
+            &[bg_blue],
+            progpu_native_image_rect { x: 0.0, y: 0.0, width: 64.0, height: 64.0 },
+            NO_INDEX,
+        )
+        .unwrap();
+
+    // Two translucent bounded layers (eligible for group_page & root-span composite inlining).
+    for offset in [4.0f32, 34.0f32] {
+        let bounds = progpu_native_image_rect { x: offset, y: 8.0, width: 22.0, height: 22.0 };
+        let layer = progpu_native_scene_layer {
+            struct_size: std::mem::size_of::<progpu_native_scene_layer>() as u32,
+            flags: PROGPU_NATIVE_SCENE_LAYER_BOUNDS as u32,
+            bounds,
+            opacity: 0.5,
+            blend_mode: PROGPU_NATIVE_BLEND_SRC_OVER as u32,
+            mask_resource_index: NO_INDEX,
+            effect_resource_index: NO_INDEX,
+            content_revision: 0,
+            composite_revision: 0,
+            reserved0: 0,
+            reserved1: NO_INDEX,
+        };
+        writer.push_layer(&layer).unwrap();
+        writer.draw_analytic(&[rect(offset, 8.0, 22.0, 22.0)], &[layer_red], bounds, NO_INDEX).unwrap();
+        writer.pop_layer().unwrap();
+    }
+
+    // Root foreground green overlapping part of the first layer at [14..26, 14..26].
+    writer
+        .draw_analytic(
+            &[rect(14.0, 14.0, 12.0, 12.0)],
+            &[top_green],
+            progpu_native_image_rect { x: 14.0, y: 14.0, width: 12.0, height: 12.0 },
+            NO_INDEX,
+        )
+        .unwrap();
+
+    let bytes = writer.build().unwrap().to_vec();
+    let (texture, view) = gpu.target(SIZE, SIZE);
+    let pixels = unsafe {
+        submit_scene_stream(gpu.engine, &frame(view as usize), &bytes).unwrap();
+        gpu.read_rgba8(texture, SIZE, SIZE)
+    };
+    let px = |x: u32, y: u32| {
+        let i = ((y * SIZE + x) * 4) as usize;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    // Outside layers: pure blue.
+    let bg = px(2, 2);
+    assert!(bg[2] > 240 && bg[0] < 10 && bg[1] < 10, "expected blue bg at (2,2), got {bg:?}");
+    // Inside first layer (not covered by green): 50% red over blue -> purple (r~128, b~128).
+    let blended1 = px(8, 12);
+    assert!(
+        blended1[0] > 95 && blended1[0] < 165 && blended1[2] > 95 && blended1[2] < 165 && blended1[1] < 15,
+        "expected 50% red over blue at (8,12), got {blended1:?}"
+    );
+    // Inside second layer: also 50% red over blue.
+    let blended2 = px(44, 16);
+    assert!(
+        blended2[0] > 95 && blended2[0] < 165 && blended2[2] > 95 && blended2[2] < 165 && blended2[1] < 15,
+        "expected 50% red over blue at (44,16), got {blended2:?}"
+    );
+    // Where top green overlaps first layer: MUST be green on top (proves z-order preserved!).
+    let fg = px(18, 18);
+    assert!(fg[1] > 240 && fg[0] < 10 && fg[2] < 10, "expected top green over layer at (18,18), got {fg:?}");
+}

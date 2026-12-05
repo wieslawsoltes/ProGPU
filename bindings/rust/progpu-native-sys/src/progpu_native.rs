@@ -41,6 +41,7 @@ pub const PROGPU_NATIVE_SCENE_IMAGE_BGRA8: _bindgen_ty_2 = 16;
 pub const PROGPU_NATIVE_SCENE_IMAGE_R8: _bindgen_ty_2 = 32;
 pub const PROGPU_NATIVE_SCENE_IMAGE_PICTURE: _bindgen_ty_2 = 64;
 pub const PROGPU_NATIVE_SCENE_GLYPH_OUTLINE_KEYS: _bindgen_ty_2 = 128;
+pub const PROGPU_NATIVE_SCENE_GLYPH_COMPACT: _bindgen_ty_2 = 256;
 pub const PROGPU_NATIVE_SCENE_PICTURE_IMAGE_PRESENTATION: _bindgen_ty_2 = 1;
 pub const PROGPU_NATIVE_SCENE_PICTURE_MASK_SOURCE_EXTENT: _bindgen_ty_2 = 1;
 pub const PROGPU_NATIVE_SCENE_METRICS_SNAPSHOT_REUSED: _bindgen_ty_2 = 1;
@@ -4935,6 +4936,13 @@ pub struct progpu_native_positioned_glyph {
     pub bold_offset: f32,
     pub italic_skew: f32,
     pub reserved2: f32,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct progpu_native_compact_glyph {
+    pub outline_index: u32,
+    pub x: f32,
+    pub y: f32,
 }
 #[cfg(target_pointer_width = "64")]
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
