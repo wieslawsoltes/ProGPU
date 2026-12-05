@@ -408,6 +408,17 @@ fn capture_scene(source: &Scene, level: u32) -> Result<Arc<ArchivePicture>> {
     let mut out = Builder::new();
     for command in source.archive_commands()? {
         match command {
+            #[cfg(feature = "gpu")]
+            C::ShaderToy(draw) => out.scoped(
+                ArchiveCommand {
+                    kind: ArchiveCommandKind::DrawExtension,
+                    extension_id: 11,
+                    shader_toy: Some(Arc::new(draw.as_ref().clone())),
+                    ..Default::default()
+                },
+                1.0,
+                LayerBlend::SrcOver,
+            )?,
             C::CustomGrid(command) => {
                 if command.point_buffer_count != 0
                     || command.double_buffer_count != 0

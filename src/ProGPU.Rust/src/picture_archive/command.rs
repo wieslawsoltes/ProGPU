@@ -329,9 +329,15 @@ pub struct ArchiveCommand {
     pub vertex_color_blend_mode: VertexColorBlend,
     /// Original extension ID selecting the typed extension contract.
     pub extension_id: i32,
+    /// Actual typed Line3D DataParam pen, selected before the portable pen field.
+    /// Archive serialization rejects this source-only owner.
+    pub line3d_pen: Option<Arc<crate::vector::Pen>>,
     /// Actual original source-only DataParam owner. The source archive wire rejects it.
     #[cfg(feature = "gpu")]
     pub backdrop_material: Option<Arc<crate::backdrop::BackdropMaterialParameters>>,
+    /// Original source-only ShaderToy parameters for extension 11.
+    #[cfg(feature = "gpu")]
+    pub shader_toy: Option<Arc<crate::shader_toy::ShaderToyDraw>>,
     /// Original integer parameter interpreted by the selected command or extension.
     pub int_param: i32,
     /// Original floating parameter interpreted by the selected command or extension.
@@ -411,8 +417,11 @@ impl Default for ArchiveCommand {
             vertex_mesh: Default::default(),
             vertex_color_blend_mode: VertexColorBlend::Clear,
             extension_id: Default::default(),
+            line3d_pen: None,
             #[cfg(feature = "gpu")]
             backdrop_material: None,
+            #[cfg(feature = "gpu")]
+            shader_toy: None,
             int_param: Default::default(),
             float_param: Default::default(),
             prefer_glyph_atlas: Default::default(),
@@ -525,8 +534,11 @@ impl ArchiveCommand {
             vertex_mesh: read_vertex_mesh(reader)?.map(Arc::new),
             vertex_color_blend_mode: color_blend(reader)?,
             extension_id: reader.read()?,
+            line3d_pen: None,
             #[cfg(feature = "gpu")]
             backdrop_material: None,
+            #[cfg(feature = "gpu")]
+            shader_toy: None,
             int_param: reader.read()?,
             float_param: reader.read()?,
             prefer_glyph_atlas: if reader.version >= 9 {
@@ -550,8 +562,11 @@ impl ArchiveCommand {
     }
     pub(super) fn write(&self, writer: &mut Writer, level: u32) -> Result<()> {
         self.validate_version(writer.version)?;
+        if self.line3d_pen.is_some() {
+            return Err(ArchiveError::Unsupported);
+        }
         #[cfg(feature = "gpu")]
-        if self.backdrop_material.is_some() {
+        if self.backdrop_material.is_some() || self.shader_toy.is_some() {
             return Err(ArchiveError::Unsupported);
         }
         writer.write(self.kind as i32)?;

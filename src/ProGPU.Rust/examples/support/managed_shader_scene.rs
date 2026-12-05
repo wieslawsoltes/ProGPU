@@ -10,6 +10,7 @@ use progpu::{
         ManagedShaderDescriptor, ManagedShaderMask, ManagedShaderParameters, ManagedShaderProgram,
         ManagedShaderQuad, ManagedShaderSampler, SampleLattice,
     },
+    shader_toy::{ShaderToyDraw, ShaderToyProgram, ShaderToyUniforms},
 };
 use std::sync::Arc;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -266,5 +267,45 @@ pub async fn managed_shader_scene(
         })?;
         scene.pop_scope()?;
     }
+    shader_toy_controls(&mut scene, [12.0, 568.0], 2.0)?;
     Ok(scene)
+}
+
+/// Authored paired ShaderToy draws for the gallery and WebGPU pixel control.
+pub fn shader_toy_controls(scene: &mut Scene, origin: [f32; 2], scale: f32) -> Result<()> {
+    let wgsl = ShaderToyProgram::new(
+        "fn mainImage(coord: vec2<f32>) -> vec4<f32> {\n\
+             let top = coord.y > inputs.iResolution.y * 0.5 && inputs.iFrame == -7;\n\
+             return select(vec4<f32>(0.0, 1.0, 0.0, 1.0), vec4<f32>(1.0, 0.0, 0.0, 1.0), top);\n\
+         }",
+        "Authored ShaderToy identity",
+    )?;
+    let glsl = ShaderToyProgram::new(
+        "uniform float iTime;\n\
+         #define MODE 2\n\
+         void mainImage(out vec4 color, in vec2 coord) {\n\
+             vec3 left = pow(vec3(0.0, 0.0, iTime), 2.0);\n\
+             #if MODE == 2\n\
+             if (coord.x < 12.0) { color = vec4(left, 0.5); return; }\n\
+             #endif\n\
+             color = vec4(1.0, 1.0, 0.0, 0.5);\n\
+         }",
+        "Authored ShaderToy identity",
+    )?;
+    let [x, y] = origin;
+    let transform = Affine([scale, 0.0, 0.0, scale, x, y]);
+    let mut uniforms = ShaderToyUniforms::default();
+    uniforms.resolution = [24.0, 24.0, 1.0];
+    uniforms.time = 1.0;
+    uniforms.frame = -7;
+    let mut quad = ManagedShaderQuad::new([4.0, 4.0, 24.0, 24.0]);
+    quad.transform = transform;
+    scene.push_clip_rect([x + 8.0 * scale, y + 8.0 * scale, 16.0 * scale, 16.0 * scale])?;
+    scene.draw_shader_toy(ShaderToyDraw { program: wgsl, quad, uniforms })?;
+    scene.pop_scope()?;
+    quad.bounds[0] = 36.0;
+    scene.push_blend(LayerBlend::Screen)?;
+    scene.draw_shader_toy(ShaderToyDraw { program: glsl, quad, uniforms })?;
+    scene.pop_blend()?;
+    Ok(())
 }

@@ -308,6 +308,17 @@ fn place_scene(
                 Command::ImageFilteredImage(Box::new(placed))
             }
             Command::CustomGrid(command) => Command::CustomGrid(command.clone()),
+            #[cfg(feature = "gpu")]
+            Command::ShaderToy(draw) => {
+                let mut placed = draw.as_ref().clone();
+                placed.quad.transform = compose(placed.quad.transform, transform)?;
+                if let Some(clip) = placed.quad.clip {
+                    let [l, t, r, b] = place_edges(bounds_edges(clip)?, transform)?;
+                    placed.quad.clip = Some([l, t, r - l, b - t]);
+                }
+                placed.quad.validate()?;
+                Command::ShaderToy(Box::new(placed))
+            }
             Command::StaticDxf(draw) => Command::StaticDxf(Arc::new(
                 draw.placed(transform, frame.suppress_cached_cleartype())?,
             )),
@@ -711,6 +722,7 @@ fn preflight_devices(
                 }
             }
             Command::CustomGrid(command) => super::custom_grid::validate(command)?,
+            Command::ShaderToy(draw) => draw.quad.validate()?,
             Command::StaticDxf(draw) => {
                 draw.validate()?;
                 if let Some(buffer) = &draw.buffer {
@@ -894,6 +906,8 @@ fn apply_opacity(scene: &mut Scene, opacity: f32) -> Result<(), Error> {
             Command::ColorFilteredImage(v) => v.draw.opacity *= opacity,
             Command::ImageFilteredImage(v) => v.draw.opacity *= opacity,
             Command::CustomGrid(_) | Command::StaticDxf(_) => {}
+            #[cfg(feature = "gpu")]
+            Command::ShaderToy(draw) => draw.quad.opacity *= opacity,
             Command::Series(v) => *v = Arc::new(v.with_opacity(opacity)?),
             #[cfg(feature = "gpu")]
             Command::Mesh3D(v) => *v = Arc::new(v.with_opacity(opacity)?),

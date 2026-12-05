@@ -40,6 +40,12 @@ pub(super) fn finish(
             DrawRange::Vector(range) => (StaticDxfBatchKind::Vector, range),
             DrawRange::Hatch(range) => (StaticDxfBatchKind::Hatch, range),
             DrawRange::ThreeDAcis(range) => (StaticDxfBatchKind::Acis, range),
+            DrawRange::ThreeDLine(range) => (StaticDxfBatchKind::Line3D, range),
+            #[cfg(feature = "gpu")]
+            DrawRange::ShaderToy(index) => (
+                StaticDxfBatchKind::ShaderToy(*index),
+                &compiled.shader_toys[*index].indices,
+            ),
             #[cfg(feature = "gpu")]
             DrawRange::Text(range) => (StaticDxfBatchKind::Text, range),
             _ => return Err(Error::UnsupportedExecution),
@@ -165,6 +171,10 @@ pub(super) fn finish(
             indices.push(mapped);
         }
         let end = u32::try_from(indices.len()).map_err(|_| Error::Capacity)?;
+        #[cfg(feature = "gpu")]
+        if let StaticDxfBatchKind::ShaderToy(index) = kind {
+            compiled.shader_toys[index].indices = start..end;
+        }
         if kind == StaticDxfBatchKind::Vector
             && last_group == Some(group)
             && let Some(last) = batches
@@ -196,6 +206,9 @@ pub(super) fn finish(
                 StaticDxfBatchKind::Vector => DrawRange::Vector(b.indices.clone()),
                 StaticDxfBatchKind::Hatch => DrawRange::Hatch(b.indices.clone()),
                 StaticDxfBatchKind::Acis => DrawRange::ThreeDAcis(b.indices.clone()),
+                StaticDxfBatchKind::Line3D => DrawRange::ThreeDLine(b.indices.clone()),
+                #[cfg(feature = "gpu")]
+                StaticDxfBatchKind::ShaderToy(index) => DrawRange::ShaderToy(index),
                 StaticDxfBatchKind::Text => {
                     #[cfg(feature = "gpu")]
                     {

@@ -18,6 +18,8 @@ pub use text::{StaticRetainedGlyphGeometry, StaticRetainedGlyphInstance};
 #[cfg(feature = "gpu")]
 mod gpu;
 #[cfg(feature = "gpu")]
+pub(crate) use gpu::LiveVectorFrame;
+#[cfg(feature = "gpu")]
 pub use gpu::{
     PreparedStaticDxf, StaticDxfEngine, StaticDxfMetrics, StaticDxfTarget, UploadedStaticDxf,
 };
@@ -60,6 +62,11 @@ pub enum StaticDxfBatchKind {
     Hatch,
     /// Dedicated ACIS edge draw with immutable record and edge bindings.
     Acis,
+    /// Dedicated Line3D batch addressing the receiving compositor's vector stream.
+    Line3D,
+    /// Dedicated ShaderToy batch and its retained source occurrence index.
+    #[cfg(feature = "gpu")]
+    ShaderToy(usize),
     /// Batch of glyph atlas text instances.
     Text,
 }
@@ -159,9 +166,9 @@ impl StaticDxfBuffer {
             if command.kind == K::DrawVertexMesh && command.brush.is_none() {
                 continue;
             }
-            let acis = command.kind == K::DrawAcisSolid
-                || command.kind == K::DrawExtension && command.extension_id == 1;
-            let extension = acis
+            let three_d = matches!(command.kind, K::DrawAcisSolid | K::DrawLine3D)
+                || command.kind == K::DrawExtension && matches!(command.extension_id, 1 | 2);
+            let extension = three_d
                 || matches!(
                     command.kind,
                     K::DrawHatch | K::DrawSpline | K::DrawExtension
@@ -185,7 +192,7 @@ impl StaticDxfBuffer {
             }
             let chunk = if matches!(command.kind, K::DrawText | K::DrawGlyphRun) {
                 text.chunks.remove(&command_index).unwrap_or_default()
-            } else if acis {
+            } else if three_d {
                 // DrawAcisSolid passes the raw model. Extension1 applies the
                 // original default-to-identity rule before retaining its model.
                 let model = if command.kind == K::DrawAcisSolid {
@@ -200,7 +207,7 @@ impl StaticDxfBuffer {
                         .into_owned();
                 }
                 let mut chunk = crate::scene::Scene::default();
-                chunk.draw_archive_three_d(super::ArchiveThreeDDraw::from_static_acis(
+                chunk.draw_archive_three_d(super::ArchiveThreeDDraw::from_static(
                     Arc::new(command),
                     provider.then_some(source.as_ref()),
                     model,
@@ -302,6 +309,27 @@ impl StaticDxfBuffer {
     pub fn batches(&self) -> &[StaticDxfBatch] {
         &self.0.batches
     }
+    #[cfg(feature = "gpu")]
+    pub(crate) fn live_vector_index_end(&self) -> usize {
+        self.batches()
+            .iter()
+            .filter(|batch| match batch.kind {
+                StaticDxfBatchKind::Line3D => true,
+                StaticDxfBatchKind::ShaderToy(index) => !self.shader_toys()[index].draw.program.key().is_empty(),
+                _ => false,
+            })
+            .map(|batch| batch.indices.end as usize)
+            .max()
+            .unwrap_or(0)
+    }
+    #[cfg(feature = "gpu")]
+    pub(crate) fn shader_toys(&self) -> &[crate::scene::shader_toy::CompiledShaderToy] {
+        &self.0.compiled.shader_toys
+    }
+    #[cfg(feature = "gpu")]
+    pub(crate) fn selected_shader_toys(&self) -> usize {
+        self.shader_toys().iter().filter(|toy| !toy.draw.program.key().is_empty()).count()
+    }
     /// Return the number of retained path raster requests.
     pub fn path_raster_count(&self) -> usize {
         self.0.compiled.path_raster_count()
@@ -355,7 +383,11 @@ impl StaticDxfBuffer {
     }
     /// Exact live frame-uniform allocation for this source at one target.
     pub fn target_uniform_bytes(&self, masked: bool) -> u64 {
-        224 + if masked
+        #[cfg(feature = "gpu")]
+        let parameters = 64 * self.selected_shader_toys() as u64;
+        #[cfg(not(feature = "gpu"))]
+        let parameters = 0;
+        224 + parameters + if masked
             && self
                 .batches()
                 .iter()
@@ -427,6 +459,7 @@ fn admit_source(source: &ArchivePicture, options: &StaticDxfCompileOptions) -> R
             | K::DrawVertexMesh
             | K::DrawHatch
             | K::DrawAcisSolid
+            | K::DrawLine3D
             | K::DrawLine
             | K::DrawBezier
             | K::DrawCubicBezier
@@ -444,7 +477,7 @@ fn admit_source(source: &ArchivePicture, options: &StaticDxfCompileOptions) -> R
             | K::PushBlendMode
             | K::PopBlendMode => {}
             K::DrawText | K::DrawGlyphRun => {}
-            K::DrawExtension if matches!(c.extension_id, 1 | 3 | 4) => {}
+            K::DrawExtension if matches!(c.extension_id, 1..=4 | 11) => {}
             _ => return Err(Error::UnsupportedExecution),
         }
     }
@@ -456,7 +489,7 @@ mod tests {
     use super::*;
     use crate::{
         picture_archive::{ArchiveBrush, ArchivePen},
-        vector::{Brush, BrushKind, PenOptions},
+        vector::{Brush, BrushKind, Pen, PenOptions},
     };
 
     #[test]
@@ -555,5 +588,75 @@ mod tests {
             assert_eq!(buffer.0.compiled.three_d.edges[0].p0, [0.0; 4]);
             assert_eq!(buffer.0.compiled.three_d.edges[0].p1, [24.0, 0.0, 0.0, 0.0]);
         }
+    }
+
+    #[test]
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "gpu"),
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the fixture exercises the public retained picture provider"
+        )
+    )]
+    fn static_line_3d_keeps_original_endpoints_and_typed_pen() {
+        let mut typed_pen = Pen::new(Arc::new(Brush::new(BrushKind::Solid([0.0, 1.0, 0.0, 1.0]))));
+        typed_pen.options.thickness = 2.0;
+        let typed_pen = Arc::new(typed_pen);
+        let mut transform = Matrix4::IDENTITY;
+        transform.0[3] = [20.0, 30.0, 0.0, 1.0];
+        let command = ArchiveCommand {
+            kind: K::DrawExtension,
+            extension_id: 2,
+            transform,
+            line3d_pen: Some(typed_pen.clone()),
+            pen: Some(Arc::new(ArchivePen {
+                brush: Arc::new(ArchiveBrush::from(Brush::new(BrushKind::Solid([1.0; 4])))),
+                options: PenOptions {
+                    thickness: 8.0,
+                    ..Default::default()
+                },
+                dashes: None,
+            })),
+            float_buffer_offset: 1,
+            float_buffer_count: 7,
+            position3d1: [1.0, 2.0, 3.0],
+            position3d2: [4.0, 5.0, 6.0],
+            ..Default::default()
+        };
+        let picture = Arc::new(ArchivePicture {
+            commands: Arc::from([command.clone()]),
+            floats: Arc::from([99.0, 0.0, 0.0, 0.25, 10.0, 0.0, 0.5]),
+            ..Default::default()
+        });
+        let provider = StaticDxfBuffer::compile(picture.clone(), Default::default()).unwrap();
+        assert!(Arc::ptr_eq(
+            provider.source().commands[0].line3d_pen.as_ref().unwrap(),
+            &typed_pen
+        ));
+        let raw = ArchiveCommand {
+            kind: K::DrawLine3D,
+            ..command
+        };
+        let inline =
+            StaticDxfBuffer::compile_commands(Arc::from([raw]), Default::default()).unwrap();
+        for (buffer, positions, z) in [
+            (provider, [[20.0, 30.0], [30.0, 30.0]], [0.25, 0.5]),
+            (inline, [[21.0, 32.0], [24.0, 35.0]], [3.0, 6.0]),
+        ] {
+            assert_eq!(buffer.batches()[0].kind, StaticDxfBatchKind::Line3D);
+            assert_eq!(buffer.batches()[0].indices, 0..6);
+            assert_eq!(buffer.mesh().indices(), [0, 1, 2, 1, 3, 2]);
+            for (index, vertex) in buffer.mesh().vertices().iter().enumerate() {
+                assert_eq!(vertex.position, positions[index / 2]);
+                assert_eq!(vertex.texture_coordinate, [z[index / 2], 0.0]);
+                assert_eq!(vertex.color, [0.0, 1.0, 0.0, 1.0]);
+                assert_eq!(vertex.stroke_thickness, 2.0);
+                assert_eq!(vertex.shape_type, 208.0);
+            }
+        }
+        assert!(matches!(
+            super::super::PictureArchive::new(picture.as_ref().clone(), [0.0; 4]).serialize(),
+            Err(super::super::ArchiveError::Unsupported)
+        ));
     }
 }

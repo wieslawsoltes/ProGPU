@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     image::ImageSampling,
     path::{CoverageAtlas, ExecutionPath, ExecutionPreference, PathRasterizer},
+    renderer::shader_toy::{PreparedShaderToys, ShaderToyState},
     scene::LayerBlend,
     shader_effect::ManagedShaderMask,
     vector::{GpuBrush, GpuGradientStop},
@@ -80,6 +81,10 @@ pub struct StaticDxfMetrics {
     pub hatch_draws: u32,
     /// Count of encoded dedicated ACIS draw ranges.
     pub acis_draws: u32,
+    /// Count of dedicated Line3D ranges replayed from the live vector stream.
+    pub line_3d_draws: u32,
+    /// Dedicated ShaderToy draws using the receiving compositor's vector stream.
+    pub shader_toy_draws: u32,
     /// Count of encoded glyph-atlas text ranges.
     pub text_draws: u32,
     /// Count of encoded retained analytic glyph draw ranges.
@@ -115,6 +120,8 @@ impl StaticDxfMetrics {
         u64::from(self.vector_draws)
             + u64::from(self.hatch_draws)
             + u64::from(self.acis_draws)
+            + u64::from(self.line_3d_draws)
+            + u64::from(self.shader_toy_draws)
             + u64::from(self.text_draws)
             + u64::from(self.retained_glyph_draws)
     }
@@ -136,6 +143,12 @@ impl StaticDxfMetrics {
                 .iter()
                 .filter(|b| b.kind == StaticDxfBatchKind::Acis && !b.indices.is_empty())
                 .count() as u32,
+            line_3d_draws: source
+                .batches()
+                .iter()
+                .filter(|b| b.kind == StaticDxfBatchKind::Line3D && !b.indices.is_empty())
+                .count() as u32,
+            shader_toy_draws: source.selected_shader_toys() as u32,
             path_rasters: source.path_raster_count() as u32,
             text_draws: source
                 .batches()
@@ -187,6 +200,29 @@ struct VectorBindings {
     coverage: wgpu::BindGroup,
     mask: Option<wgpu::BindGroup>,
 }
+
+/// Actual receiving vector stream selected by live-buffer source extensions.
+#[derive(Clone, Copy)]
+pub(crate) struct LiveVectorFrame<'a> {
+    pub(crate) vertices: &'a wgpu::Buffer,
+    pub(crate) indices: &'a wgpu::Buffer,
+    pub(crate) uniform: &'a wgpu::Buffer,
+    pub(crate) index_count: usize,
+}
+
+struct PreparedLine3D {
+    pipeline: Arc<Pipeline>,
+    binding: wgpu::BindGroup,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+}
+
+struct PreparedStaticShaderToys {
+    draws: PreparedShaderToys,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+}
+
 struct Prepared {
     device: wgpu::Device,
     uploaded: Arc<Uploaded>,
@@ -196,6 +232,8 @@ struct Prepared {
     vector: Option<(Arc<Pipeline>, VectorBindings)>,
     hatch: Option<(Arc<Pipeline>, wgpu::BindGroup)>,
     acis: Option<(Arc<Pipeline>, wgpu::BindGroup)>,
+    line_3d: Option<PreparedLine3D>,
+    shader_toys: Option<PreparedStaticShaderToys>,
     metrics: StaticDxfMetrics,
     text: Option<text::PreparedText>,
 }
@@ -244,6 +282,15 @@ impl PreparedStaticDxf {
             if batch.indices.is_empty() {
                 continue;
             }
+            if let StaticDxfBatchKind::ShaderToy(index) = batch.kind {
+                if let Some(toys) = &self.0.shader_toys
+                    && toys.draws.draw(pass, &toys.vertices, &toys.indices, index)?
+                {
+                    family = Some(batch.kind);
+                    draws += 1;
+                }
+                continue;
+            }
             if batch.kind == StaticDxfBatchKind::Text {
                 self.0
                     .text
@@ -259,8 +306,14 @@ impl PreparedStaticDxf {
                 continue;
             }
             if family != Some(batch.kind) {
-                pass.set_vertex_buffer(0, resources.vertices.slice(..));
-                pass.set_index_buffer(resources.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let (vertices, indices) = if batch.kind == StaticDxfBatchKind::Line3D {
+                    let line = self.0.line_3d.as_ref().ok_or(Error::ResourceDomain)?;
+                    (&line.vertices, &line.indices)
+                } else {
+                    (&resources.vertices, &resources.indices)
+                };
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 match batch.kind {
                     StaticDxfBatchKind::Vector => {
                         let (pipeline, bindings) =
@@ -284,7 +337,12 @@ impl PreparedStaticDxf {
                         pass.set_pipeline(&pipeline.pipeline);
                         pass.set_bind_group(0, binding, &[]);
                     }
-                    StaticDxfBatchKind::Text => return Err(Error::ResourceDomain),
+                    StaticDxfBatchKind::Line3D => {
+                        let line = self.0.line_3d.as_ref().ok_or(Error::ResourceDomain)?;
+                        pass.set_pipeline(&line.pipeline.pipeline);
+                        pass.set_bind_group(0, &line.binding, &[]);
+                    }
+                    StaticDxfBatchKind::Text | StaticDxfBatchKind::ShaderToy(_) => return Err(Error::ResourceDomain),
                 }
                 family = Some(batch.kind);
             }
@@ -316,6 +374,7 @@ enum PipelineKind {
     Vector,
     Hatch,
     Acis,
+    Line3D,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -337,6 +396,7 @@ pub struct StaticDxfEngine {
     white: wgpu::Texture,
     sampler: wgpu::Sampler,
     text: text::TextEngine,
+    shader_toys: Option<ShaderToyState>,
 }
 impl StaticDxfEngine {
     /// Create a lazily prepared static DXF engine for the supplied device and queue.
@@ -394,6 +454,7 @@ impl StaticDxfEngine {
             white,
             sampler,
             text: text::TextEngine::default(),
+            shader_toys: None,
         })
     }
     /// Borrow the device owning this static renderer.
@@ -616,16 +677,51 @@ impl StaticDxfEngine {
         self.pipelines.insert(key, value.clone());
         Ok(value)
     }
-    /// Prepare the uploaded original ranges for the actual target and independent mask.
+    /// Prepare the uploaded original ranges for the actual target and independent
+    /// mask. Live-buffer extensions require preparation through the compositor.
     pub async fn prepare(
         &mut self,
         uploaded: &UploadedStaticDxf,
         target: StaticDxfTarget,
     ) -> Result<PreparedStaticDxf, Error> {
+        self.prepare_live(uploaded, target, None).await
+    }
+
+    pub(crate) async fn prepare_live(
+        &mut self,
+        uploaded: &UploadedStaticDxf,
+        target: StaticDxfTarget,
+        live: Option<LiveVectorFrame<'_>>,
+    ) -> Result<PreparedStaticDxf, Error> {
         if uploaded.device() != &self.device {
             return Err(Error::ResourceDomain);
         }
         target.validate(&self.device)?;
+        let required = uploaded.source().live_vector_index_end();
+        if required != 0 && live.is_none_or(|frame| required > frame.index_count) {
+            return Err(Error::UnsupportedExecution);
+        }
+        let toy_count = uploaded.source().selected_shader_toys();
+        if toy_count > 16384 || (toy_count != 0 && self.device.limits().max_bind_groups < 3) {
+            return Err(Error::Capacity);
+        }
+        let shader_toys = if toy_count == 0 {
+            None
+        } else {
+            let live = live.ok_or(Error::ResourceDomain)?;
+            if self.shader_toys.is_none() {
+                self.shader_toys = Some(ShaderToyState::for_static(&self.device, &self.queue)?);
+            }
+            let draws = self.shader_toys.as_mut().ok_or(Error::ResourceDomain)?.prepare_static(
+                &self.device, target.frame.format, target.frame.sample_count, live.uniform,
+                uploaded.source().shader_toys(),
+            ).await?;
+            Some(PreparedStaticShaderToys {
+                draws,
+                vertices: live.vertices.clone(),
+                indices: live.indices.clone(),
+            })
+        };
         let has_vector = uploaded
             .source()
             .batches()
@@ -636,6 +732,11 @@ impl StaticDxfEngine {
             .batches()
             .iter()
             .any(|b| b.kind == StaticDxfBatchKind::Hatch && !b.indices.is_empty());
+        let has_line_3d = uploaded
+            .source()
+            .batches()
+            .iter()
+            .any(|b| b.kind == StaticDxfBatchKind::Line3D && !b.indices.is_empty());
         let resources = &uploaded.resources;
         let vector = if has_vector {
             Some(self.pipeline(&target, PipelineKind::Vector).await?)
@@ -649,6 +750,11 @@ impl StaticDxfEngine {
         };
         let acis = if resources.acis.is_some() {
             Some(self.pipeline(&target, PipelineKind::Acis).await?)
+        } else {
+            None
+        };
+        let line_3d = if has_line_3d {
+            Some(self.pipeline(&target, PipelineKind::Line3D).await?)
         } else {
             None
         };
@@ -783,6 +889,21 @@ impl StaticDxfEngine {
         } else {
             None
         };
+        let line_3d = if let Some(pipeline) = line_3d {
+            let live = live.ok_or(Error::ResourceDomain)?;
+            Some(PreparedLine3D {
+                binding: self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU original live Line3D frame"),
+                    layout: &pipeline.frame,
+                    entries: &[extension_frame(live.uniform)],
+                }),
+                pipeline,
+                vertices: live.vertices.clone(),
+                indices: live.indices.clone(),
+            })
+        } else {
+            None
+        };
         let text = if let Some(text) = &resources.text {
             Some(
                 self.text
@@ -804,7 +925,7 @@ impl StaticDxfEngine {
             return Err(error.into());
         }
         let metrics = StaticDxfMetrics {
-            uniform_upload_bytes: uniform.size(),
+            uniform_upload_bytes: uniform.size() + 64 * toy_count as u64,
             mask_uniform_upload_bytes: mask_uniform.as_ref().map_or(0, |v| v.size())
                 + text.as_ref().map_or(0, |v| v.mask_uniform_bytes()),
             static_resident_bytes: resources.resident,
@@ -824,6 +945,8 @@ impl StaticDxfEngine {
             vector,
             hatch,
             acis,
+            line_3d,
+            shader_toys,
             metrics,
             text,
         });

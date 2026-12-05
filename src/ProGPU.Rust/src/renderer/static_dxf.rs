@@ -2,7 +2,8 @@
 use super::*;
 use crate::{
     picture_archive::{
-        PreparedStaticDxf, StaticDxfEngine, StaticDxfMetrics, StaticDxfTarget, StaticHatchTarget,
+        LiveVectorFrame, PreparedStaticDxf, StaticDxfEngine, StaticDxfMetrics, StaticDxfTarget,
+        StaticHatchTarget,
     },
     scene::StaticDxfDraw,
     shader_effect::{ManagedShaderMask, SampleLattice},
@@ -193,15 +194,20 @@ impl Renderer {
         for command in &compiled.draws {
             match command {
                 DrawRange::State(index) => current = *index,
-                DrawRange::StaticDxf(index) => cost.add(
-                    self,
-                    compiled
+                DrawRange::StaticDxf(index) => {
+                    let draw = compiled
                         .static_dxf
                         .get(*index)
-                        .ok_or(Error::ResourceDomain)?,
-                    frame,
-                    compiled.states.get(current).ok_or(Error::ResourceDomain)?,
-                )?,
+                        .ok_or(Error::ResourceDomain)?;
+                    let state = compiled.states.get(current).ok_or(Error::ResourceDomain)?;
+                    if let Some(buffer) = &draw.buffer
+                        && frame.clip_intersects(state.clip)
+                        && buffer.live_vector_index_end() > compiled.mesh.indices().len()
+                    {
+                        return Err(Error::UnsupportedExecution);
+                    }
+                    cost.add(self, draw, frame, state)?;
+                }
                 _ => {}
             }
         }
@@ -328,7 +334,18 @@ impl Renderer {
                 continue;
             };
             let uploaded = engine.upload(buffer).await?;
-            let value = engine.prepare(&uploaded, target).await?;
+            let value = engine
+                .prepare_live(
+                    &uploaded,
+                    target,
+                    Some(LiveVectorFrame {
+                        vertices: &prepared.vertices,
+                        indices: &prepared.indices,
+                        uniform: &prepared.frame_buffer,
+                        index_count: compiled.mesh.indices().len(),
+                    }),
+                )
+                .await?;
             let upload = uploaded.metrics();
             let target = value.metrics();
             let add = |a: &mut u64, b: u64| -> Result<(), Error> {

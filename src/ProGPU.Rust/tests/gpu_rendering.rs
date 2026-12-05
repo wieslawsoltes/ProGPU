@@ -182,6 +182,115 @@ fn static_dxf_acis_retains_independent_target_placements() {
 fn cff_outlines_render_through_retained_gpu_paths() {
     check_mixed_retained_scene(1);
 }
+
+#[test]
+#[ignore = "requires a real GPU adapter; mandatory static Line3D live-stream validation"]
+fn static_dxf_line_3d_selects_the_receiving_vector_stream() {
+    use progpu::{
+        picture_archive::{ArchiveCommand, ArchiveCommandKind, StaticDxfBuffer},
+        scene::{LayerBlend, Scene, StaticDxfDraw},
+        vector::{Brush, BrushKind, Pen, VertexMesh, VertexMeshDraw, VertexMode},
+    };
+    use std::sync::Arc;
+
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("GPU adapter required");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .unwrap();
+        let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)
+            .await
+            .unwrap();
+        let line_pen = Pen::new(Arc::new(Brush::new(BrushKind::Solid([0.0, 0.0, 1.0, 1.0]))));
+        let buffer = StaticDxfBuffer::compile_commands(
+            Arc::from([ArchiveCommand {
+                kind: ArchiveCommandKind::DrawLine3D,
+                position3d1: [40.0, 40.0, 0.0],
+                position3d2: [56.0, 40.0, 0.0],
+                line3d_pen: Some(Arc::new(line_pen)),
+                ..Default::default()
+            }]),
+            Default::default(),
+        )
+        .unwrap();
+        let frame = Frame {
+            width: 64,
+            height: 64,
+            dpi_scale: 1.0,
+        };
+        let mut scene = Scene::default();
+        scene
+            .draw_static_dxf(StaticDxfDraw::new(buffer.clone()))
+            .unwrap();
+        assert!(matches!(
+            renderer.prepare_scene(&scene, frame).await,
+            Err(progpu::Error::UnsupportedExecution)
+        ));
+
+        let live_mesh = VertexMesh::from_owned(
+            VertexMode::Triangles,
+            vec![[8.0, 8.0], [32.0, 8.0], [8.0, 32.0], [32.0, 32.0]],
+            vec![[0.0; 2]; 4],
+            vec![[1.0, 0.0, 0.0, 1.0]; 4],
+            vec![0, 1, 2, 1, 3, 2],
+        )
+        .unwrap();
+        scene.clear();
+        scene.push_blend(LayerBlend::Clear).unwrap();
+        scene
+            .draw_vertex_mesh(VertexMeshDraw::new(
+                live_mesh,
+                Arc::new(Brush::new(BrushKind::Solid([1.0; 4]))),
+            ))
+            .unwrap();
+        scene.pop_blend().unwrap();
+        scene.draw_static_dxf(StaticDxfDraw::new(buffer)).unwrap();
+        let prepared = renderer.prepare_scene(&scene, frame).await.unwrap();
+        assert_eq!(
+            prepared
+                .static_dxf_metrics()
+                .next()
+                .unwrap()
+                .target
+                .line_3d_draws,
+            1
+        );
+        drop(scene);
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("static Line3D live-stream test target"),
+            size: wgpu::Extent3d {
+                width: frame.width,
+                height: frame.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        renderer
+            .render(
+                &prepared,
+                &texture.create_view(&Default::default()),
+                wgpu::Color::TRANSPARENT,
+            )
+            .unwrap();
+        let pixels = read_pixels(&device, &queue, &texture);
+        let live = (16 * 64 + 16) * 4;
+        let recorded = (40 * 64 + 48) * 4;
+        assert_eq!(&pixels[live..live + 4], [255, 0, 0, 255]);
+        assert_eq!(&pixels[recorded..recorded + 4], [0, 0, 0, 0]);
+    });
+}
+
 #[test]
 #[ignore = "requires a real GPU adapter; mandatory variable CFF2-to-GPU validation"]
 fn cff2_variable_outlines_render_through_retained_gpu_paths() {

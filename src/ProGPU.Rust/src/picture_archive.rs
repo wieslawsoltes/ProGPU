@@ -16,6 +16,8 @@ pub(crate) use three_d::ThreeDBatch;
 pub use three_d::{ArchiveThreeDDraw, ThreeDRoute};
 mod hatch;
 mod static_dxf;
+#[cfg(feature = "gpu")]
+pub(crate) use static_dxf::LiveVectorFrame;
 mod static_hatch;
 pub(crate) use hatch::HatchBatch;
 pub use hatch::{ArchiveHatchDraw, GpuHatchRecord, GpuHatchSegment};

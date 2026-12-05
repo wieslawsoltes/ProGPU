@@ -42,7 +42,7 @@ enum DrawPlacement {
         opacity: f32,
         camera: Option<Matrix4>,
     },
-    StaticAcis(Matrix4),
+    Static(Matrix4),
 }
 
 impl ArchiveThreeDDraw {
@@ -109,6 +109,7 @@ impl ArchiveThreeDDraw {
             extension_id: 2,
             position3d1: points[0],
             position3d2: points[1],
+            line3d_pen: Some(pen),
             ..Default::default()
         };
         Self::create(
@@ -121,7 +122,7 @@ impl ArchiveThreeDDraw {
                 opacity,
                 camera,
             },
-            Some(pen),
+            None,
         )
     }
     /// Original typed ACIS edge inventory, owned without a model parser/provider.
@@ -160,17 +161,21 @@ impl ArchiveThreeDDraw {
         )
     }
 
-    pub(super) fn from_static_acis(
+    pub(super) fn from_static(
         command: Arc<ArchiveCommand>,
         provider: Option<&ArchivePicture>,
         transform: Matrix4,
     ) -> Result<Self, Error> {
+        let (floats, edges) = provider.map_or_else(
+            || (Arc::from([]), Arc::from([])),
+            |picture| (picture.floats.clone(), picture.lines_3d.clone()),
+        );
         Self::create(
             command,
-            Arc::from([]),
-            provider.map_or_else(|| Arc::from([]), |picture| picture.lines_3d.clone()),
+            floats,
+            edges,
             provider.is_some(),
-            DrawPlacement::StaticAcis(transform),
+            DrawPlacement::Static(transform),
             None,
         )
     }
@@ -183,10 +188,11 @@ impl ArchiveThreeDDraw {
         placement: DrawPlacement,
         typed_pen: Option<Arc<Pen>>,
     ) -> Result<Self, Error> {
-        let static_acis = matches!(placement, DrawPlacement::StaticAcis(_));
+        let static_draw = matches!(placement, DrawPlacement::Static(_));
         let route = match (command.kind, command.extension_id) {
+            (ArchiveCommandKind::DrawLine3D, _) if static_draw => ThreeDRoute::LineExtension,
             (ArchiveCommandKind::DrawLine3D, _) => ThreeDRoute::Line,
-            (ArchiveCommandKind::DrawAcisSolid, _) if static_acis => ThreeDRoute::AcisExtension,
+            (ArchiveCommandKind::DrawAcisSolid, _) if static_draw => ThreeDRoute::AcisExtension,
             (ArchiveCommandKind::DrawAcisSolid, _) => ThreeDRoute::Acis,
             (ArchiveCommandKind::DrawExtension, 2) => ThreeDRoute::LineExtension,
             (ArchiveCommandKind::DrawExtension, 1) => ThreeDRoute::AcisExtension,
@@ -198,9 +204,15 @@ impl ArchiveThreeDDraw {
                 opacity,
                 camera,
             } => (transform, opacity, camera),
-            DrawPlacement::StaticAcis(transform) => (transform, 1.0, None),
+            DrawPlacement::Static(transform) => (transform, 1.0, None),
         };
-        let data_pen = typed_pen.is_some() && route == ThreeDRoute::LineExtension;
+        let line = matches!(route, ThreeDRoute::Line | ThreeDRoute::LineExtension);
+        let typed_pen = if line {
+            typed_pen.or_else(|| command.line3d_pen.clone())
+        } else {
+            typed_pen
+        };
+        let data_pen = typed_pen.is_some() && line;
         let pen = match typed_pen {
             Some(p) => Some(p),
             None => command
@@ -211,7 +223,7 @@ impl ArchiveThreeDDraw {
                 .map_err(drawing_error)?,
         };
         let material = pen.as_ref().map(|p| {
-            if data_pen || static_acis {
+            if data_pen || static_draw {
                 p.brush.clone()
             } else {
                 placed_brush(&p.brush, transform)

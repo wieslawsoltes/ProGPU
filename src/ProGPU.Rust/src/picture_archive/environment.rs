@@ -345,17 +345,18 @@ impl ArchiveMaterialEnvironment {
             | K::DrawHatch
             | K::DrawGpuLineSeries
             | K::DrawGpuScatterSeries => (true, false),
+            K::DrawLine3D => (false, source.line3d_pen.is_none()),
             K::DrawLine
             | K::DrawBezier
             | K::DrawCubicBezier
             | K::DrawPolyline
             | K::DrawSpline
-            | K::DrawLine3D
             | K::DrawAcisSolid => (false, true),
             K::PushOpacityMask if source.picture.is_some() => (false, false),
             K::PushOpacityMask if source.path.is_some() && source.pen.is_some() => (false, true),
             K::PushOpacityMask => (true, false),
-            K::DrawExtension if matches!(source.extension_id, 1 | 2 | 4) => (false, true),
+            K::DrawExtension if source.extension_id == 2 => (false, source.line3d_pen.is_none()),
+            K::DrawExtension if matches!(source.extension_id, 1 | 4) => (false, true),
             K::DrawExtension if matches!(source.extension_id, 3 | 5 | 6) => (true, false),
             _ => (false, false),
         };

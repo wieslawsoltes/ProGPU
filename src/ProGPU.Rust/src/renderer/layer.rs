@@ -212,6 +212,7 @@ impl Renderer {
         self.preflight_owned_shaders(scene, frame)?;
         self.preflight_shaders(scene, frame)?;
         self.preflight_managed_shaders(scene, frame)?;
+        self.preflight_shader_toys(scene, frame)?;
         let (states, changes) = scene.compile_states(frame.dpi_scale)?;
         self.validate_mask_states(&states)?;
         let (static_bytes, static_passes) = self.preflight_static_dxf(scene, frame)?;

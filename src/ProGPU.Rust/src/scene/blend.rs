@@ -178,6 +178,7 @@ pub(super) fn admit_command(command: &Command, blend: LayerBlend) -> Result<(), 
         #[cfg(feature = "gpu")]
         Command::Glyph(_)
         | Command::HintedGlyphPaint(_)
+        | Command::ShaderToy(_)
         | Command::Mesh3D(_)
         | Command::Mesh3DCamera(_) => Ok(()),
         // Other families own independent blend/filter contracts. Their remaining

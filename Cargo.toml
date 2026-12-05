@@ -8,7 +8,7 @@ name = "progpu"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
-license = "MIT AND Unicode-3.0"
+license = "MIT AND Apache-2.0 AND Unicode-3.0"
 description = "ProGPU's native Rust rendering engine using canonical WebGPU shaders"
 repository = "https://github.com/wieslawsoltes/ProGPU"
 readme = "src/ProGPU.Rust/README.md"
@@ -44,6 +44,9 @@ include = [
     "/src/ProGPU.Scene/Shaders/WpfEffectStraightWrapper.wgsl",
     "/src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl",
     "/src/ProGPU.Scene/Shaders/WpfEffectStraightToPremultipliedWrapper.wgsl",
+    "/src/ProGPU.Scene/Shaders/ShaderToyHeader.wgsl",
+    "/src/ProGPU.Scene/Shaders/ShaderToyStraightWrapper.wgsl",
+    "/src/ProGPU.Scene/Shaders/ShaderToyPremultipliedWrapper.wgsl",
     "/src/ProGPU.Compute/Shaders/ColorTable.wgsl",
     "/src/ProGPU.Compute/Shaders/NonlinearColorFilter.wgsl",
     "/src/ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl",
@@ -70,7 +73,7 @@ path = "src/ProGPU.Rust/src/lib.rs"
 
 [features]
 default = ["gpu"]
-gpu = ["dep:wgpu", "dep:wasm-bindgen-futures"]
+gpu = ["dep:naga", "dep:wgpu", "dep:wasm-bindgen-futures"]
 native-freetype = ["dep:progpu-freetype"]
 window = ["gpu", "dep:winit", "dep:pollster"]
 browser = ["gpu", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
@@ -79,6 +82,7 @@ browser = ["gpu", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 bytemuck = { version = "1.24", features = ["derive"] }
 thiserror = "2"
 wgpu = { version = "30.0.1", optional = true }
+naga = { version = "30.0.1", optional = true, features = ["glsl-in", "wgsl-out"] }
 winit = { version = "0.30.13", optional = true }
 pollster = { version = "0.4", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "hdr", "pnm", "tga"] }

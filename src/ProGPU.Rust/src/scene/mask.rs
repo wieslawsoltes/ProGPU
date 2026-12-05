@@ -309,7 +309,7 @@ impl Scene {
             #[cfg(feature = "gpu")]
             if matches!(
                 command,
-                Command::BackdropMaterial(_) | Command::StaticDxf(_)
+                Command::BackdropMaterial(_) | Command::StaticDxf(_) | Command::ShaderToy(_)
             ) {
                 let state = &states[current];
                 if !state.materialized

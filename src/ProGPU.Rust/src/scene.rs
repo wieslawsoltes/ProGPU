@@ -68,6 +68,8 @@ mod series;
 pub use mesh3d::Mesh3DViewportDraw;
 #[cfg(feature = "gpu")]
 mod shader_effect;
+#[cfg(feature = "gpu")]
+pub(crate) mod shader_toy;
 mod source_capture;
 mod text;
 mod three_d;
@@ -100,6 +102,8 @@ pub(crate) enum DrawRange {
     ShaderEffect(usize),
     #[cfg(feature = "gpu")]
     ManagedShaderEffect(usize),
+    #[cfg(feature = "gpu")]
+    ShaderToy(usize),
     #[cfg(feature = "gpu")]
     Axis(usize),
     Vector(std::ops::Range<u32>),
@@ -257,6 +261,8 @@ pub(crate) enum Command {
     ShaderEffect(Box<ShaderEffectDraw>),
     #[cfg(feature = "gpu")]
     ManagedShaderEffect(Box<ManagedShaderEffectDraw>),
+    #[cfg(feature = "gpu")]
+    ShaderToy(Box<crate::shader_toy::ShaderToyDraw>),
     #[cfg(feature = "gpu")]
     OwnedShaderEffect(Box<OwnedShaderEffectDraw>),
     AxisClip(Box<AxisClipDraw>),
@@ -837,7 +843,8 @@ impl Scene {
                 | Command::HintedGlyphPaint(_)
                 | Command::ResolvedAxis(_)
                 | Command::ShaderEffect(_)
-                | Command::ManagedShaderEffect(_) => placements.push(None),
+                | Command::ManagedShaderEffect(_)
+                | Command::ShaderToy(_) => placements.push(None),
                 #[cfg(feature = "gpu")]
                 Command::OwnedShaderEffect(_) | Command::Mesh3D(_) => {
                     return Err(Error::UnsupportedExecution);
@@ -929,6 +936,8 @@ impl Scene {
         let mut shader_effects = Vec::new();
         #[cfg(feature = "gpu")]
         let mut managed_shader_effects = Vec::new();
+        #[cfg(feature = "gpu")]
+        let mut shader_toys = Vec::new();
         let mut exact_loads = 0;
         let mut active_blend = LayerBlend::SrcOver;
         let mut active_state = 0usize;
@@ -1064,6 +1073,28 @@ impl Scene {
                         .map_err(|_| Error::Capacity)?;
                     draws.push(DrawRange::ManagedShaderEffect(managed_shader_effects.len()));
                     managed_shader_effects.push(draw.as_ref().clone());
+                }
+                #[cfg(feature = "gpu")]
+                Command::ShaderToy(draw) => {
+                    if let Some(vertices) =
+                        shader_toy::vertices(draw, states[active_state].logical_clip)?
+                    {
+                        mesh.push_quad(vertices.map(|vertex| crate::geometry::VectorVertex {
+                            position: vertex.position,
+                            color: vertex.color,
+                            texture_coordinate: vertex.uv,
+                            ..bytemuck::Zeroable::zeroed()
+                        }))?;
+                        let end = first_index.checked_add(6).ok_or(Error::Capacity)?;
+                        shader_toys.try_reserve(1).map_err(|_| Error::Capacity)?;
+                        draws.push(DrawRange::ShaderToy(shader_toys.len()));
+                        shader_toys.push(shader_toy::CompiledShaderToy {
+                            draw: draw.as_ref().clone(),
+                            indices: first_index..end,
+                            state: active_state,
+                        });
+                    }
+                    continue;
                 }
                 #[cfg(feature = "gpu")]
                 Command::ResolvedAxis(index) => draws.push(DrawRange::Axis(*index)),
@@ -1414,6 +1445,8 @@ impl Scene {
             shader_effects,
             #[cfg(feature = "gpu")]
             managed_shader_effects,
+            #[cfg(feature = "gpu")]
+            shader_toys,
             images,
             image_sampling,
             has_tile_images: self
@@ -1459,6 +1492,8 @@ pub struct CompiledScene {
     pub(crate) shader_effects: Vec<ShaderEffectDraw>,
     #[cfg(feature = "gpu")]
     pub(crate) managed_shader_effects: Vec<ManagedShaderEffectDraw>,
+    #[cfg(feature = "gpu")]
+    pub(crate) shader_toys: Vec<shader_toy::CompiledShaderToy>,
     pub(crate) images: Vec<ImageBinding>,
     pub(crate) image_sampling: ImageSamplingPath,
     pub(crate) has_tile_images: bool,

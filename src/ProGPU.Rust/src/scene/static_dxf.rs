@@ -24,6 +24,15 @@ impl Scene {
         }
         let mut resolved = Self::default();
         for command in &self.commands {
+            #[cfg(feature = "gpu")]
+            if let Command::ShaderToy(draw) = command {
+                let mut draw = draw.as_ref().clone();
+                if let Some([x, y, w, h]) = clip {
+                    draw.quad.clip = super::shader_toy::intersect_clip(draw.quad.clip, [x, y, x + w, y + h]);
+                }
+                resolved.draw_shader_toy(draw)?;
+                continue;
+            }
             if let Command::ArchiveGeometry(draw) = command {
                 let (mut child, final_target) = draw.resolve_with_camera(
                     dpi,

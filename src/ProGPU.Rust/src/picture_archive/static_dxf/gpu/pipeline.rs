@@ -53,6 +53,7 @@ impl Pipeline {
                     PipelineKind::Vector => shaders::VECTOR,
                     PipelineKind::Hatch => shaders::HATCH,
                     PipelineKind::Acis => shaders::ACIS_SOLID,
+                    PipelineKind::Line3D => shaders::LINE_3D,
                 }
                 .into(),
             ),
@@ -75,6 +76,7 @@ impl Pipeline {
                 buffer(1, true, 96),
                 buffer(2, true, 32),
             ],
+            PipelineKind::Line3D => vec![buffer(0, false, 192)],
         };
         let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU original static frame/material layout"),

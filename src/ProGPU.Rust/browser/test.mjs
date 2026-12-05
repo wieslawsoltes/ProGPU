@@ -910,6 +910,15 @@ try {
             ++checkedPixels;
           }
         }
+        const [toyCold, toyWarm] = await r.validation_pixels(1, -5);
+        check(toyCold.length === 64*64*4 && sameValues(toyCold,toyWarm), 'warm ShaderToy replay');
+        for(let y=0;y<64;++y) for(let x=0;x<64;++x) {
+          let expected = [0,0,0,0];
+          if (x>=8 && x<24 && y>=8 && y<24) expected = y<16 ? [255,0,0,255] : [0,255,0,255];
+          if (x>=36 && x<60 && y>=4 && y<28) expected = x<48 ? [0,0,128,128] : [128,128,0,128];
+          for(let c=0;c<4;++c) check(Math.abs(toyCold[(y*64+x)*4+c]-expected[c]) <= 1,
+            `ShaderToy pixel (${x},${y})/${c}`);
+        }
         const before = r.metrics();
         window.progpuGpuDiagnosticsMark?.('warm canvas burst: ten original draws');
         for(let i=0;i<10;++i) check(r.draw(), 'warm canvas presentation');

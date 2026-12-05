@@ -235,3 +235,12 @@ pub const MESH_3D_SOLID: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DS
 pub const MESH_3D_WIREFRAME: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DWireframe.wgsl");
 /// Original Mesh3D visible and occluded edge program.
 pub const MESH_3D_EDGES: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DEdges.wgsl");
+/// Original ShaderToy projection, inputs and opacity-mask evaluation.
+pub const SHADER_TOY_HEADER: &str =
+    include_str!("../../ProGPU.Scene/Shaders/ShaderToyHeader.wgsl");
+/// Original straight-alpha ShaderToy fragment wrapper.
+pub const SHADER_TOY_STRAIGHT: &str =
+    include_str!("../../ProGPU.Scene/Shaders/ShaderToyStraightWrapper.wgsl");
+/// Original premultiplied ShaderToy fragment wrapper.
+pub const SHADER_TOY_PREMULTIPLIED: &str =
+    include_str!("../../ProGPU.Scene/Shaders/ShaderToyPremultipliedWrapper.wgsl");

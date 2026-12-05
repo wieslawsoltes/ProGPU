@@ -428,6 +428,7 @@ impl Renderer {
                     | DrawRange::BackdropMaterial(_)
                     | DrawRange::ShaderEffect(_)
                     | DrawRange::ManagedShaderEffect(_)
+                    | DrawRange::ShaderToy(_)
                     | DrawRange::ImageColor(..)
                     | DrawRange::ColorFilteredImage(_)
                     | DrawRange::ImageFilteredImage(_)

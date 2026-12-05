@@ -72,6 +72,7 @@ mod materialized_mask;
 pub use materialized_mask::{CapturedMask, MaskBrushFrame};
 mod managed_shader;
 mod shader_effect;
+pub(crate) mod shader_toy;
 mod text;
 pub use capture::CapturedScene;
 
@@ -220,6 +221,7 @@ pub struct PreparedScene {
     image_filters: Option<image_filter::PreparedImageFilteredImages>,
     shaders: Option<shader_effect::PreparedShaders>,
     managed_shaders: Option<managed_shader::PreparedManagedShaders>,
+    shader_toys: Option<shader_toy::PreparedShaderToys>,
     owned_shaders: owned_shader::PreparedOwnedShaders,
     cached_pictures: cached_picture::PreparedCachedPictures,
     owned_shader_frame: u64,
@@ -274,6 +276,11 @@ impl PreparedScene {
                     }
                 } else if let DrawRange::ManagedShaderEffect(index) = draw {
                     self.managed_shaders
+                        .as_ref()
+                        .ok_or(Error::ResourceDomain)?
+                        .draw_count(*index)?
+                } else if let DrawRange::ShaderToy(index) = draw {
+                    self.shader_toys
                         .as_ref()
                         .ok_or(Error::ResourceDomain)?
                         .draw_count(*index)?
@@ -353,6 +360,7 @@ pub struct Renderer {
     image_filters: Option<image_filter::ImageFilterState>,
     shader_engine: Option<crate::shader_effect::ShaderEffectEngine>,
     managed_shader_engine: Option<crate::shader_effect::ManagedShaderEngine>,
+    shader_toys: Option<shader_toy::ShaderToyState>,
     owned_shaders: owned_shader::OwnedShaderState,
     cached_pictures: cached_picture::CachedPictureState,
     visuals: visual::VisualState,
@@ -511,6 +519,7 @@ impl Renderer {
             image_filters: None,
             shader_engine: None,
             managed_shader_engine: None,
+            shader_toys: None,
             owned_shaders: Default::default(),
             cached_pictures: Default::default(),
             visuals: Default::default(),
@@ -691,6 +700,7 @@ impl Renderer {
         target.uniforms(self.device.limits().max_texture_dimension_2d)?;
         self.preflight_shaders(scene, target)?;
         self.preflight_managed_shaders(scene, target)?;
+        self.preflight_shader_toys(scene, target)?;
         if scene.layer_depth() != 0 {
             self.preflight_layers(scene, target)?;
         } else {
@@ -795,6 +805,7 @@ impl Renderer {
         self.validate_three_d(compiled)?;
         self.validate_shaders(compiled, frame)?;
         self.validate_managed_shaders(compiled, frame)?;
+        self.validate_shader_toys(compiled, frame)?;
         self.validate_backdrops(compiled, frame)?;
         let (static_bytes, static_passes) = self.validate_static_dxf(compiled, frame)?;
         let (mask_bytes, mask_passes) = self.compiled_mask_cost(compiled, frame)?;
@@ -886,6 +897,8 @@ impl Renderer {
             .await?;
         self.prepare_shaders(compiled, frame, &mut prepared).await?;
         self.prepare_managed_shaders(compiled, frame, &mut prepared)
+            .await?;
+        self.prepare_shader_toys(compiled, frame, &mut prepared)
             .await?;
         self.prepare_color_filters(compiled, frame, &mut prepared)
             .await?;
@@ -1103,6 +1116,7 @@ impl Renderer {
             image_filters: None,
             shaders: None,
             managed_shaders: None,
+            shader_toys: None,
             owned_shaders: Default::default(),
             cached_pictures: Default::default(),
             owned_shader_frame: self.owned_shaders.frame_number(),
@@ -1473,6 +1487,13 @@ impl Renderer {
                         .draw(&mut pass, *index, draw_state.map(|s| s.scissor))?;
                     continue;
                 }
+                if let DrawRange::ShaderToy(index) = draw {
+                    scene.shader_toys
+                        .as_ref()
+                        .ok_or(Error::ResourceDomain)?
+                        .draw(&mut pass, &scene.vertices, &scene.indices, *index)?;
+                    continue;
+                }
                 if let DrawRange::CustomGrid(range) = draw {
                     scene
                         .custom_grid
@@ -1606,6 +1627,7 @@ impl Renderer {
                     | DrawRange::ImageEffect(_)
                     | DrawRange::ShaderEffect(_)
                     | DrawRange::ManagedShaderEffect(_)
+                    | DrawRange::ShaderToy(_)
                     | DrawRange::ImageColor(..)
                     | DrawRange::ColorFilteredImage(_)
                     | DrawRange::ImageFilteredImage(_) => unreachable!(),

@@ -3567,6 +3567,12 @@ mod web {
     }
 
     fn validation_scene(contrast: i32) -> Result<Scene, JsValue> {
+        if contrast == -5 {
+            let mut scene = Scene::default();
+            super::managed_shader_sample::shader_toy_controls(&mut scene, [0.0; 2], 1.0)
+                .map_err(error)?;
+            return Ok(scene);
+        }
         let points = [[4.25, 4.5], [20.75, 4.5], [20.75, 20.5], [4.25, 20.5]];
         let path = if contrast == -4 {
             super::font_scene::varied_true_type_rectangle().map_err(error)?

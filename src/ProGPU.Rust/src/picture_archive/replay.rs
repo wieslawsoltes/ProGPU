@@ -349,6 +349,12 @@ impl Replay {
                 K::DrawExtension if command.extension_id == 7 => {
                     self.scene.draw_custom_grid(Arc::new(command.clone()))?;
                 }
+                K::DrawExtension if command.extension_id == 11 => {
+                    #[cfg(feature = "gpu")]
+                    if let Some(draw) = &command.shader_toy {
+                        self.scene.draw_shader_toy(draw.placed(transform, self.opacity))?;
+                    }
+                }
                 K::DrawExtension if command.extension_id == 13 => {
                     #[cfg(feature = "gpu")]
                     if let Some(parameters) = &command.backdrop_material {
