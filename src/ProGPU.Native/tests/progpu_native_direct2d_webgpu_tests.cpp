@@ -4298,6 +4298,14 @@ int main(int argc, char** argv)
                 "original shader layer metrics unavailable");
             return pixels;
         }, require);
+    {
+        progpu_native_pipeline_record_info shader_ref_info{};
+        shader_ref_info.struct_size = sizeof(shader_ref_info);
+        require(progpu_native_engine_get_pipeline_record_info(shader_reference_engine, &shader_ref_info) ==
+                PROGPU_NATIVE_STATUS_SUCCESS &&
+            shader_ref_info.reused_pipelines > 0U && shader_ref_info.key_mismatches == 0U,
+            "sibling engine on the same device did not reuse shared WPF shader-effect pipelines");
+    }
     progpu_native_engine_destroy(shader_reference_engine);
     phase("original bytecode shader effects passed");
     {

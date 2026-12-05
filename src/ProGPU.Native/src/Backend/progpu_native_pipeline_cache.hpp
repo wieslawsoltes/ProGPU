@@ -223,6 +223,10 @@ public:
         for (auto& entry : modules_) {
             wgpuShaderModuleRelease(entry.module);
         }
+        for (auto& entry : shader_effects_) {
+            wgpuRenderPipelineRelease(entry.pipeline);
+            wgpuShaderModuleRelease(entry.module);
+        }
         wgpuDeviceRelease(device_);
     }
 
@@ -300,6 +304,93 @@ public:
             modules_.push_back({source, module});
             wgpuShaderModuleAddRef(module);
         } catch (...) {
+        }
+    }
+
+    bool find_shader_effect(
+        std::span<const std::byte> bytecode,
+        std::uint32_t source_sampler,
+        WGPUTextureFormat target_format,
+        std::uint8_t flags,
+        WGPUShaderModule& module,
+        WGPURenderPipeline& pipeline,
+        statistics& stats) noexcept {
+        module = nullptr;
+        pipeline = nullptr;
+        const std::lock_guard lock(mutex_);
+        WGPUShaderModule shared_module = nullptr;
+        for (const auto& entry : shader_effects_) {
+            if (entry.source_sampler == source_sampler &&
+                (entry.flags & 3U) == (flags & 3U) &&
+                entry.bytecode.size() == bytecode.size() &&
+                std::equal(entry.bytecode.begin(), entry.bytecode.end(), bytecode.begin())) {
+                if (shared_module == nullptr) {
+                    shared_module = entry.module;
+                }
+                if (entry.target_format == target_format && entry.flags == flags) {
+                    wgpuShaderModuleAddRef(entry.module);
+                    wgpuRenderPipelineAddRef(entry.pipeline);
+                    module = entry.module;
+                    pipeline = entry.pipeline;
+                    ++stats.reused;
+                    return true;
+                }
+            }
+        }
+        if (shared_module != nullptr) {
+            wgpuShaderModuleAddRef(shared_module);
+            module = shared_module;
+        }
+        return false;
+    }
+
+    void keep_shader_effect(
+        std::span<const std::byte> bytecode,
+        std::uint32_t source_sampler,
+        WGPUTextureFormat target_format,
+        std::uint8_t flags,
+        WGPUShaderModule module,
+        WGPURenderPipeline pipeline) noexcept {
+        if (module == nullptr || pipeline == nullptr) {
+            return;
+        }
+        WGPUShaderModule evicted_module = nullptr;
+        WGPURenderPipeline evicted_pipeline = nullptr;
+        {
+            const std::lock_guard lock(mutex_);
+            for (const auto& entry : shader_effects_) {
+                if (entry.source_sampler == source_sampler &&
+                    entry.target_format == target_format &&
+                    entry.flags == flags &&
+                    entry.bytecode.size() == bytecode.size() &&
+                    std::equal(entry.bytecode.begin(), entry.bytecode.end(), bytecode.begin())) {
+                    return;
+                }
+            }
+            try {
+                shader_effect_entry added{};
+                added.bytecode.assign(bytecode.begin(), bytecode.end());
+                added.source_sampler = source_sampler;
+                added.target_format = target_format;
+                added.flags = flags;
+                added.module = module;
+                added.pipeline = pipeline;
+                if (shader_effects_.size() >= max_shader_effect_entries) {
+                    evicted_module = shader_effects_.front().module;
+                    evicted_pipeline = shader_effects_.front().pipeline;
+                    shader_effects_.erase(shader_effects_.begin());
+                }
+                shader_effects_.push_back(std::move(added));
+                wgpuShaderModuleAddRef(module);
+                wgpuRenderPipelineAddRef(pipeline);
+            } catch (...) {
+            }
+        }
+        if (evicted_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(evicted_pipeline);
+        }
+        if (evicted_module != nullptr) {
+            wgpuShaderModuleRelease(evicted_module);
         }
     }
 
@@ -384,6 +475,17 @@ private:
         WGPUShaderModule module = nullptr;
     };
 
+    struct shader_effect_entry final {
+        std::vector<std::byte> bytecode;
+        std::uint32_t source_sampler = 0U;
+        WGPUTextureFormat target_format = WGPUTextureFormat_Undefined;
+        std::uint8_t flags = 0U;
+        WGPUShaderModule module = nullptr;
+        WGPURenderPipeline pipeline = nullptr;
+    };
+
+    static constexpr std::size_t max_shader_effect_entries = 256U;
+
     template<class Pipeline, class Create, class AddRef>
     Pipeline make(
         std::vector<entry<Pipeline>>& entries,
@@ -457,6 +559,7 @@ private:
     std::vector<entry<WGPURenderPipeline>> render_;
     std::vector<entry<WGPUComputePipeline>> compute_;
     std::vector<module_entry> modules_;
+    std::vector<shader_effect_entry> shader_effects_;
     std::vector<pipeline_key> in_flight_;
     std::unique_ptr<prewarm_job> job_;
     large_stack_thread worker_;
@@ -551,6 +654,35 @@ public:
 
     std::uint64_t reused() const noexcept { return statistics_.reused; }
     std::uint64_t mismatches() const noexcept { return statistics_.mismatches; }
+
+    bool find_shader_effect(
+        std::span<const std::byte> bytecode,
+        std::uint32_t source_sampler,
+        WGPUTextureFormat target_format,
+        std::uint8_t flags,
+        WGPUShaderModule& module,
+        WGPURenderPipeline& pipeline) noexcept {
+        if (store_ == nullptr) {
+            module = nullptr;
+            pipeline = nullptr;
+            return false;
+        }
+        return store_->find_shader_effect(
+            bytecode, source_sampler, target_format, flags, module, pipeline, statistics_);
+    }
+
+    void keep_shader_effect(
+        std::span<const std::byte> bytecode,
+        std::uint32_t source_sampler,
+        WGPUTextureFormat target_format,
+        std::uint8_t flags,
+        WGPUShaderModule module,
+        WGPURenderPipeline pipeline) noexcept {
+        if (store_ != nullptr) {
+            store_->keep_shader_effect(
+                bytecode, source_sampler, target_format, flags, module, pipeline);
+        }
+    }
 
 private:
     void note(const pipeline_key& key) noexcept {
