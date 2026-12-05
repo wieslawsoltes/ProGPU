@@ -74,6 +74,17 @@ uint32_t progpu_native_browser_bridge_preferred_format(void);
 /* Synchronizes browser WebGPU device limits from JS into the cached bridge limits. */
 void progpu_native_browser_bridge_sync_limits(void);
 
+/* Copies a browser-side external VideoFrame identified by `frame_id` into an
+ * already-created bridge texture (`dst_texture`) via `GPUQueue.copyExternalImageToTexture`
+ * (PGPU opcode 74) and flushes the packet immediately. Returns non-zero on success. */
+int progpu_native_browser_bridge_copy_external_video_frame(
+    uint32_t target_id,
+    uintptr_t dst_texture,
+    uint32_t frame_id,
+    uint32_t width,
+    uint32_t height,
+    uint32_t flip_y);
+
 #ifdef __cplusplus
 }
 #endif
