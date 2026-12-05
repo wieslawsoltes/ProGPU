@@ -731,6 +731,8 @@ impl NativeShaper {
                     direction,
                     font: Some(&self.font),
                     normalized_coordinates: self.normalized_coordinates(),
+                    mark_unsafe_to_concat: flags
+                        .contains(NativeBufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
                     ..Default::default()
                 },
             )?;

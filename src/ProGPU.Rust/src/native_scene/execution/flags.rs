@@ -12,7 +12,14 @@ pub fn validate_engine_flags(flags: u64) -> Result<(), Error> {
     );
     let sampling =
         u64::from(ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING | ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING);
-    let supported = glyph | sampling | u64::from(ENGINE_ORDERED_HIT_QUERIES);
+    let supported = glyph
+        | sampling
+        | u64::from(
+            ENGINE_ORDERED_HIT_QUERIES
+                | ENGINE_GROUPS_BEFORE_ROOT_PASS
+                | ENGINE_TRUSTED_SCENE_STREAM
+                | ENGINE_MEMORY_PROFILE_BROWSER,
+        );
     if flags & !supported != 0
         || (flags & glyph).count_ones() > 1
         || (flags & sampling).count_ones() > 1

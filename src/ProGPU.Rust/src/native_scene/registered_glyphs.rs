@@ -53,7 +53,7 @@ use NativeGlyphRegistrationError as RegistrationError;
 #[derive(Debug)]
 pub(crate) struct RegisteredOutline {
     pub serial: u64,
-    bounds: [f32; 4],
+    pub(crate) bounds: [f32; 4],
     pub segments: Vec<wire::PathSegment>,
     released: AtomicBool,
 }
@@ -98,6 +98,15 @@ impl NativeGlyphOutlineRegistry {
             state: self.state.clone(),
             epoch: self.epoch.clone(),
         }
+    }
+    pub(crate) fn lookup(&self, key: wire::GlyphOutlineKey) -> Option<Arc<RegisteredOutline>> {
+        let state = self.state.lock().ok()?;
+        let composite = (u64::from(key.variant) << 32) | u64::from(key.glyph);
+        state
+            .faces
+            .get(&key.face)
+            .and_then(|entries| entries.get(&composite))
+            .cloned()
     }
     /// Atomically register the selected complete original outline and path inventory.
     pub fn register(

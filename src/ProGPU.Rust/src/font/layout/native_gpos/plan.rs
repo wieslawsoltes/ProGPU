@@ -76,6 +76,7 @@ impl NativePositioningPlan {
             gdef: self.gdef(),
             font: self.font(),
             normalized_coordinates: self.selection.request().coordinates,
+            mark_unsafe_to_concat: frame.mark_unsafe_to_concat,
             ..Default::default()
         };
         if let Some(device) = device {

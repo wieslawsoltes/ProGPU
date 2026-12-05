@@ -93,6 +93,8 @@ pub struct GposOptions<'a> {
     pub lookup_context_subtables: &'a [ContextSubtable],
     /// Original coverage owners selected by the context descriptors.
     pub lookup_context_coverages: &'a [ContextCoverage<'a>],
+    /// Mark `unsafe_to_concat` on contexts or pairs examined without matching (commit 318c2f8e7).
+    pub mark_unsafe_to_concat: bool,
 }
 /// Original independent four-lane metric addition policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -384,6 +386,58 @@ impl Executor<'_, '_, '_, '_> {
                 glyph.flags |= 3;
             }
         }
+    }
+    fn concat_dependency(&mut self, first: usize, last: usize) {
+        if first >= last || last >= self.glyphs.len() {
+            return;
+        }
+        let minimum = self.glyphs[first..=last]
+            .iter()
+            .map(|g| g.cluster)
+            .min()
+            .unwrap();
+        for glyph in &mut self.glyphs[first..=last] {
+            if glyph.cluster != minimum {
+                glyph.flags |= 2;
+            }
+        }
+    }
+    fn failed_forward_match(&mut self, position: usize, failed: usize) {
+        if !self.options.mark_unsafe_to_concat || self.glyphs.is_empty() {
+            return;
+        }
+        let last = if failed < self.glyphs.len() {
+            failed
+        } else {
+            self.glyphs.len() - 1
+        };
+        self.concat_dependency(position, last);
+    }
+    fn failed_backtrack_match(
+        &mut self,
+        frame: Frame,
+        position: usize,
+        failed: usize,
+        forward_glyphs: usize,
+    ) {
+        if !self.options.mark_unsafe_to_concat || position >= self.glyphs.len() {
+            return;
+        }
+        let first = if failed < self.glyphs.len() && failed != 0 {
+            failed - 1
+        } else {
+            0
+        };
+        let mut last = position;
+        for _ in 0..forward_glyphs {
+            let next = self.next(last + 1, frame);
+            if next >= self.glyphs.len() {
+                last = self.glyphs.len() - 1;
+                break;
+            }
+            last = next;
+        }
+        self.concat_dependency(first, last);
     }
     fn attachment_admission(&self, kind: u16) -> Result<(), FontError> {
         if (3..=6).contains(&kind) && self.attachments.len() != self.glyphs.len() {

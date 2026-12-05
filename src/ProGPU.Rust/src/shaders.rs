@@ -7,6 +7,12 @@ macro_rules! shader {
     };
 }
 
+macro_rules! native_shader {
+    ($file:literal) => {
+        include_str!(concat!("../../ProGPU.Native/Shaders/", $file, ".wgsl"))
+    };
+}
+
 /// Vector primitives and materials, including specialized solid entry points.
 pub const VECTOR: &str = concat!(
     shader!("PathAtlasSampling"),
@@ -173,9 +179,106 @@ pub const NATIVE_3D: &str = include_str!("../../ProGPU.Scene/Shaders/Native3D.wg
 /// Original ACIS solid and edge shader.
 pub const ACIS_SOLID: &str = include_str!("../../ProGPU.Scene/Shaders/AcisSolid.wgsl");
 
+/// Compact 64-byte instanced solid rectangle and rounded-box shader with inline analytic clips.
+pub const NATIVE_SOLID_BOX: &str = concat!(
+    native_shader!("NativeAnalyticClipCommon"),
+    "\n",
+    native_shader!("NativeSolidBox")
+);
+/// Compact 32-byte instanced GPU-expanded analytic stroke shader with inline analytic clips.
+pub const NATIVE_STROKE: &str = concat!(
+    native_shader!("NativeAnalyticClipCommon"),
+    "\n",
+    native_shader!("NativeStroke")
+);
+/// Positioned glyph shader with inline storage-buffer analytic clipping.
+pub const NATIVE_TEXT_CLIP: &str = concat!(
+    shader!("TextGlyphGeometryCommon"),
+    "\n",
+    shader!("GlyphCoverageTransfer"),
+    "\n",
+    native_shader!("NativeAnalyticClipCommon"),
+    "\n",
+    shader!("TextGlyphCoverageCommon"),
+    "\n",
+    native_shader!("NativeTextClip")
+);
+/// Compact 32-byte upright instanced glyph shader with inline analytic clipping.
+pub const NATIVE_TEXT_UPRIGHT: &str = concat!(
+    shader!("GlyphCoverageTransfer"),
+    "\n",
+    native_shader!("NativeAnalyticClipCommon"),
+    "\n",
+    shader!("TextGlyphCoverageCommon"),
+    "\n",
+    native_shader!("TextUpright")
+);
+/// Lean split native solid-rectangle vector shader.
+pub const NATIVE_VECTOR_SOLID_RECT: &str = native_shader!("NativeVectorSolidRect");
+/// Lean split native solid-box family vector shader (unmasked solid box & opaque fill).
+pub const NATIVE_VECTOR_SOLID_BOX_FAMILY: &str = native_shader!("NativeVectorSolidBoxFamily");
+/// Lean split native unmasked retained texture shader.
+pub const NATIVE_TEXTURE_RETAINED_UNMASKED: &str = concat!(
+    shader!("TextureImageSamplingCommon"),
+    "\n",
+    native_shader!("NativeTextureRetainedUnmasked")
+);
+/// Single-draw instanced path raster scatter into the R8 path atlas.
+pub const NATIVE_PATH_SCATTER: &str = native_shader!("NativePathScatter");
+/// Split native layer effect: color matrix.
+pub const NATIVE_LAYER_EFFECT_COLOR_MATRIX: &str = concat!(
+    native_shader!("NativeLayerEffectCommon"),
+    "\n",
+    native_shader!("NativeLayerEffectColorMatrix")
+);
+/// Split native layer effect: separable/2D convolution.
+pub const NATIVE_LAYER_EFFECT_CONVOLUTION: &str = concat!(
+    native_shader!("NativeLayerEffectCommon"),
+    "\n",
+    native_shader!("NativeLayerEffectConvolution")
+);
+/// Split native layer effect: blend / arithmetic / mask-invert composite.
+pub const NATIVE_LAYER_EFFECT_COMPOSITE: &str = concat!(
+    native_shader!("NativeLayerEffectCommon"),
+    "\n",
+    native_shader!("NativeLayerEffectComposite")
+);
+/// Split native layer effect: point and spot lighting (up to 8 lights).
+pub const NATIVE_LAYER_EFFECT_LIGHTING: &str = concat!(
+    native_shader!("NativeLayerEffectCommon"),
+    "\n",
+    native_shader!("NativeLayerEffectLighting")
+);
+/// Split native layer effect: factor multiply.
+pub const NATIVE_LAYER_EFFECT_FACTOR_MULTIPLY: &str = concat!(
+    native_shader!("NativeLayerEffectCommon"),
+    "\n",
+    native_shader!("NativeLayerEffectFactorMultiply")
+);
+/// Split native layer effect: procedural material noise tile.
+pub const NATIVE_LAYER_EFFECT_MATERIAL_NOISE: &str = concat!(
+    native_shader!("NativeLayerEffectCommon"),
+    "\n",
+    native_shader!("NativeLayerEffectMaterialNoise")
+);
+
 /// Named modules available for validation. Inclusion does not qualify host replay.
 pub const MODULES: &[(&str, &str)] = &[
     ("native_3d", NATIVE_3D),
+    ("native_solid_box", NATIVE_SOLID_BOX),
+    ("native_stroke", NATIVE_STROKE),
+    ("native_text_clip", NATIVE_TEXT_CLIP),
+    ("native_text_upright", NATIVE_TEXT_UPRIGHT),
+    ("native_vector_solid_rect", NATIVE_VECTOR_SOLID_RECT),
+    ("native_vector_solid_box_family", NATIVE_VECTOR_SOLID_BOX_FAMILY),
+    ("native_texture_retained_unmasked", NATIVE_TEXTURE_RETAINED_UNMASKED),
+    ("native_path_scatter", NATIVE_PATH_SCATTER),
+    ("native_layer_effect_color_matrix", NATIVE_LAYER_EFFECT_COLOR_MATRIX),
+    ("native_layer_effect_convolution", NATIVE_LAYER_EFFECT_CONVOLUTION),
+    ("native_layer_effect_composite", NATIVE_LAYER_EFFECT_COMPOSITE),
+    ("native_layer_effect_lighting", NATIVE_LAYER_EFFECT_LIGHTING),
+    ("native_layer_effect_factor_multiply", NATIVE_LAYER_EFFECT_FACTOR_MULTIPLY),
+    ("native_layer_effect_material_noise", NATIVE_LAYER_EFFECT_MATERIAL_NOISE),
     ("mesh3d_solid", MESH_3D_SOLID),
     ("mesh3d_wireframe", MESH_3D_WIREFRAME),
     ("mesh3d_edges", MESH_3D_EDGES),

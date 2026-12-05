@@ -52,6 +52,8 @@ pub struct GsubOptions<'a> {
     pub restricted_syllable: u8,
     /// Set advance_x to i32::MIN on substituted glyphs, independently of flags.
     pub track_substitution_provenance: bool,
+    /// Mark `unsafe_to_concat` on contexts examined without matching (commit 318c2f8e7).
+    pub mark_unsafe_to_concat: bool,
 }
 impl Default for GsubOptions<'_> {
     fn default() -> Self {
@@ -70,6 +72,7 @@ impl Default for GsubOptions<'_> {
             restrict_to_syllable: false,
             restricted_syllable: 0,
             track_substitution_provenance: false,
+            mark_unsafe_to_concat: false,
         }
     }
 }
@@ -371,6 +374,58 @@ impl Executor<'_, '_, '_> {
             }
         }
     }
+    fn concat_dependency(&mut self, first: usize, last: usize) {
+        if first >= last || last >= self.count() {
+            return;
+        }
+        let min = self.storage[first..=last]
+            .iter()
+            .map(|g| g.cluster)
+            .min()
+            .unwrap();
+        for glyph in &mut self.storage[first..=last] {
+            if glyph.cluster != min {
+                glyph.flags |= 2;
+            }
+        }
+    }
+    fn failed_forward_match(&mut self, position: usize, failed: usize) {
+        if !self.options.mark_unsafe_to_concat || self.count() == 0 {
+            return;
+        }
+        let last = if failed < self.count() {
+            failed
+        } else {
+            self.count() - 1
+        };
+        self.concat_dependency(position, last);
+    }
+    fn failed_backtrack_match(
+        &mut self,
+        frame: Frame,
+        position: usize,
+        failed: usize,
+        forward_glyphs: usize,
+    ) {
+        if !self.options.mark_unsafe_to_concat || position >= self.count() {
+            return;
+        }
+        let first = if failed < self.count() && failed != 0 {
+            failed - 1
+        } else {
+            0
+        };
+        let mut last = position;
+        for _ in 0..forward_glyphs {
+            let next = self.next(last + 1, frame);
+            if next >= self.count() {
+                last = self.count() - 1;
+                break;
+            }
+            last = next;
+        }
+        self.concat_dependency(first, last);
+    }
     fn record_end(&mut self, end: usize) {
         if self.record_context {
             self.context_end = self.context_end.max(end);
@@ -455,6 +510,7 @@ impl Executor<'_, '_, '_> {
                 || self.storage[candidate].glyph_id
                     != u32::from(self.word(offset + 4 + (component - 1) * 2))
             {
+                self.failed_forward_match(p, candidate);
                 return Ok(Outcome::NoMatch);
             }
         }

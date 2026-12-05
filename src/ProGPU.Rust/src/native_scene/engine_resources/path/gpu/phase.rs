@@ -18,9 +18,9 @@ impl Kernel {
     pub(super) fn shader(self) -> (&'static str, &'static str) {
         use crate::shaders::*;
         match self {
-            Self::Single => (PATH, "cs_main_single_path"),
-            Self::Linear => (PATH, "cs_main_linear_path"),
-            Self::Cubic => (PATH, "cs_main_cubic_path"),
+            Self::Single => (PATH, "cs_tiled_single_path"),
+            Self::Linear => (PATH, "cs_tiled_linear_path"),
+            Self::Cubic => (PATH, "cs_tiled_cubic_path"),
             Self::Ordinary => (PATH, "cs_main_ordinary"),
             Self::Signed => (PATH, "cs_main"),
             Self::LinearSigned => (PATH, "cs_main_linear_winding"),

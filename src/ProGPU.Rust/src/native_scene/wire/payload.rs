@@ -72,6 +72,41 @@ record!(TileComposite, 64, {
     reserved0: u32,
     reserved1: u32,
 });
+record!(PerspectiveComposite, 56, {
+    struct_size: u32,
+    sampling: u32,
+    flags: u32,
+    reserved: u32,
+    m11: f32,
+    m12: f32,
+    m13: f32,
+    m21: f32,
+    m22: f32,
+    m23: f32,
+    m31: f32,
+    m32: f32,
+    m33: f32,
+    reserved0: u32,
+});
+record!(GroupProperties, 64, {
+    mask: u32,
+    clip_kind: u32,
+    transform: Affine2d,
+    clip_rect: ImageRect,
+    clip_radius_x: f32,
+    clip_radius_y: f32,
+    opacity: f32,
+    reserved: u32,
+});
+record!(GroupRecord, 96, {
+    struct_size: u32,
+    index: u32,
+    group_id: u64,
+    parent_id: u64,
+    fragment_offset: u32,
+    fragment_size: u32,
+    properties: GroupProperties,
+});
 record!(LayerMask, 104, {
     struct_size: u32,
     kind: u32,

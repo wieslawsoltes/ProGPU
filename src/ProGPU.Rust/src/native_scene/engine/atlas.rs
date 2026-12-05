@@ -1,0 +1,1347 @@
+//! Persistent shelf-packed GPU atlases (glyph coverage, color glyph, content-keyed path atlas
+//! with tiled compute + NativePathScatter) and content-keyed inline image texture cache.
+
+use super::{
+    pipelines::{NativeFrameCounters, PipelineKey, SharedPipelineCache},
+    range_upload::{GrowBuffer, align_up_u64},
+    records::*,
+};
+use crate::native_scene::wire;
+use std::{
+    collections::HashMap,
+    num::NonZeroU64,
+};
+
+const MAX_ATLAS_SIZE: u32 = 4096;
+const ATLAS_GUTTER: u32 = 2;
+const COPY_ROW_ALIGN: u32 = 256;
+const COPY_OFFSET_ALIGN: u32 = 512;
+const SCATTER_THRESHOLD: usize = 8;
+
+/// Placed tile in an R8 coverage atlas.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AtlasTile {
+    pub atlas_x: u32,
+    pub atlas_y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub x_start: f32,
+    pub y_start: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct GlyphAtlasKey {
+    pub face_id: u64,
+    pub glyph_id: u32,
+    pub scale_bits: u32,
+    pub phase_x_bits: u32,
+    pub binary: bool,
+    pub content_hash: u64,
+}
+
+struct PendingGlyphRaster {
+    tile: AtlasTile,
+    record_index: u32,
+    scale: f32,
+    subpixel_x: f32,
+    output_offset: u32,
+    output_row_bytes: u32,
+    binary: bool,
+}
+
+/// Persistent GPU glyph coverage atlas + color bitmap atlas.
+pub(crate) struct GlyphAtlas {
+    size: u32,
+    shelf_x: u32,
+    shelf_y: u32,
+    row_height: u32,
+    epoch: u64,
+    evictions: u64,
+    growths: u64,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    _color_texture: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    bind_group: wgpu::BindGroup,
+    tiles: HashMap<GlyphAtlasKey, AtlasTile>,
+    // Pending raster staging (reused every frame)
+    records: Vec<GpuGlyphRecord>,
+    segments: Vec<GpuSegment>,
+    pending: Vec<PendingGlyphRaster>,
+    scatter_rasters: Vec<GpuScatterRaster>,
+    staging_bytes: u32,
+    record_buf: GrowBuffer,
+    segment_buf: GrowBuffer,
+    uniform_buf: GrowBuffer,
+    coverage_buf: GrowBuffer,
+    scatter_buf: GrowBuffer,
+}
+
+impl GlyphAtlas {
+    pub fn new(device: &wgpu::Device, pipelines: &SharedPipelineCache, initial_size: u32) -> Self {
+        let size = initial_size.clamp(512, MAX_ATLAS_SIZE);
+        let (texture, view) = create_r8_atlas(device, size, "ProGPU glyph coverage atlas");
+        let (color_texture, color_view) = create_rgba8_atlas(device, 64, "ProGPU color glyph atlas");
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ProGPU glyph atlas sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let bind_group = build_text_atlas_bind_group(
+            device,
+            &pipelines.layouts.text_atlas,
+            &sampler,
+            &view,
+            &color_view,
+        );
+        Self {
+            size,
+            shelf_x: ATLAS_GUTTER,
+            shelf_y: ATLAS_GUTTER,
+            row_height: 0,
+            epoch: 1,
+            evictions: 0,
+            growths: 0,
+            texture,
+            view,
+            _color_texture: color_texture,
+            color_view,
+            sampler,
+            bind_group,
+            tiles: HashMap::with_capacity(1024),
+            records: Vec::new(),
+            segments: Vec::new(),
+            pending: Vec::new(),
+            scatter_rasters: Vec::new(),
+            staging_bytes: 0,
+            record_buf: GrowBuffer::new(
+                "ProGPU glyph records",
+                wgpu::BufferUsages::STORAGE,
+                16 * 1024,
+            ),
+            segment_buf: GrowBuffer::new(
+                "ProGPU glyph segments",
+                wgpu::BufferUsages::STORAGE,
+                64 * 1024,
+            ),
+            uniform_buf: GrowBuffer::new(
+                "ProGPU glyph uniforms",
+                wgpu::BufferUsages::UNIFORM,
+                16 * 1024,
+            ),
+            coverage_buf: GrowBuffer::new(
+                "ProGPU glyph coverage staging",
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                64 * 1024,
+            ),
+            scatter_buf: GrowBuffer::new(
+                "ProGPU glyph scatter rasters",
+                wgpu::BufferUsages::STORAGE,
+                8 * 1024,
+            ),
+        }
+    }
+
+    #[inline]
+    pub fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    #[inline]
+    pub fn stats(&self) -> (u64, u64, u64) {
+        (1, self.evictions, self.growths)
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.records.clear();
+        self.segments.clear();
+        self.pending.clear();
+        self.scatter_rasters.clear();
+        self.staging_bytes = 0;
+    }
+
+    /// Looks up or queues a glyph outline for rasterization into the persistent R8 atlas.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_or_queue(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        key: GlyphAtlasKey,
+        bounds: [f32; 4], // [min_x, min_y, max_x, max_y]
+        segments: &[wire::PathSegment],
+        scale: f32,
+        subpixel_x: f32,
+        binary: bool,
+    ) -> AtlasTile {
+        if let Some(&tile) = self.tiles.get(&key) {
+            return tile;
+        }
+        if segments.is_empty() || !scale.is_finite() || scale <= 0.0 {
+            let empty = AtlasTile::default();
+            self.tiles.insert(key, empty);
+            return empty;
+        }
+        let pad = 4.0f32;
+        let x0 = (bounds[0] * scale + subpixel_x).floor() - pad;
+        let y0 = (-bounds[3] * scale).floor() - pad;
+        let x1 = (bounds[2] * scale + subpixel_x).ceil() + pad;
+        let y1 = (-bounds[1] * scale).ceil() + pad;
+        let w = ((x1 - x0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
+        let h = ((y1 - y0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
+
+        let (ax, ay) = self.allocate_slot(device, encoder, pipelines, w, h);
+        let tile = AtlasTile {
+            atlas_x: ax,
+            atlas_y: ay,
+            width: w,
+            height: h,
+            x_start: x0,
+            y_start: y0,
+        };
+        let start_seg = self.segments.len() as u32;
+        for seg in segments {
+            self.segments.push(GpuSegment {
+                p0: [seg.p0.x, seg.p0.y],
+                p1: [seg.p1.x, seg.p1.y],
+                p2: [seg.p2.x, seg.p2.y],
+                p3: [seg.p3.x, seg.p3.y],
+                segment_type: seg.kind,
+                pad0: seg.pad0,
+                pad1: seg.pad1,
+                pad2: seg.pad2,
+            });
+        }
+        let record_index = self.records.len() as u32;
+        self.records.push(GpuGlyphRecord {
+            start_segment: start_seg,
+            segment_count: segments.len() as u32,
+            min_x: bounds[0],
+            min_y: bounds[1],
+            max_x: bounds[2],
+            max_y: bounds[3],
+            pad0: 0,
+            pad1: 0,
+        });
+        let row_bytes = w.div_ceil(COPY_ROW_ALIGN) * COPY_ROW_ALIGN;
+        let offset = self.staging_bytes.div_ceil(COPY_OFFSET_ALIGN) * COPY_OFFSET_ALIGN;
+        let byte_size = row_bytes.saturating_mul(h);
+        self.staging_bytes = offset.saturating_add(byte_size);
+        self.pending.push(PendingGlyphRaster {
+            tile,
+            record_index,
+            scale,
+            subpixel_x,
+            output_offset: offset,
+            output_row_bytes: row_bytes,
+            binary,
+        });
+        self.tiles.insert(key, tile);
+        tile
+    }
+
+    fn allocate_slot(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        w: u32,
+        h: u32,
+    ) -> (u32, u32) {
+        let need_w = w + ATLAS_GUTTER;
+        let need_h = h + ATLAS_GUTTER;
+        if self.shelf_x + need_w > self.size {
+            self.shelf_x = ATLAS_GUTTER;
+            self.shelf_y += self.row_height + ATLAS_GUTTER;
+            self.row_height = 0;
+        }
+        if self.shelf_y + need_h > self.size {
+            if self.size < MAX_ATLAS_SIZE {
+                let new_size = (self.size * 2).min(MAX_ATLAS_SIZE);
+                let (new_tex, new_view) =
+                    create_r8_atlas(device, new_size, "ProGPU glyph coverage atlas");
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &new_tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: self.size,
+                        height: self.size,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.texture = new_tex;
+                self.view = new_view;
+                self.size = new_size;
+                self.growths += 1;
+                self.bind_group = build_text_atlas_bind_group(
+                    device,
+                    &pipelines.layouts.text_atlas,
+                    &self.sampler,
+                    &self.view,
+                    &self.color_view,
+                );
+            } else {
+                // Full at 4096x4096: reset shelf & start new epoch.
+                self.tiles.clear();
+                self.shelf_x = ATLAS_GUTTER;
+                self.shelf_y = ATLAS_GUTTER;
+                self.row_height = 0;
+                self.epoch += 1;
+                self.evictions += 1;
+            }
+        }
+        let x = self.shelf_x;
+        let y = self.shelf_y;
+        self.shelf_x += need_w;
+        self.row_height = self.row_height.max(h);
+        (x, y)
+    }
+
+    /// Encodes compute rasterization + atlas upload for any newly missed glyphs this frame.
+    pub fn flush(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        counters: &mut NativeFrameCounters,
+    ) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let (_, rec_b) =
+            self.record_buf
+                .write_all(device, queue, bytemuck::cast_slice(&self.records));
+        let (_, seg_b) =
+            self.segment_buf
+                .write_all(device, queue, bytemuck::cast_slice(&self.segments));
+        counters.buffer_upload_bytes += rec_b + seg_b;
+        counters.buffer_write_count += 2;
+        self.coverage_buf
+            .ensure(device, u64::from(self.staging_bytes.max(256)));
+
+        let min_align = device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
+        let stride = size_of::<GpuGlyphUniforms>().div_ceil(min_align) * min_align;
+        let mut uniform_bytes = vec![0u8; stride * self.pending.len()];
+        for (i, p) in self.pending.iter().enumerate() {
+            let u = GpuGlyphUniforms {
+                x_start: p.tile.x_start,
+                y_start: p.tile.y_start,
+                scale: p.scale,
+                glyph_index: p.record_index,
+                output_offset_words: p.output_offset / 4,
+                output_row_words: p.output_row_bytes / 4,
+                width: p.tile.width,
+                height: p.tile.height,
+                subpixel_x: p.subpixel_x,
+                atlas_x: p.tile.atlas_x as f32,
+                atlas_y: p.tile.atlas_y as f32,
+                pad2: 0.0,
+            };
+            let off = i * stride;
+            uniform_bytes[off..off + size_of::<GpuGlyphUniforms>()]
+                .copy_from_slice(bytemuck::bytes_of(&u));
+        }
+        let (_, uni_b) = self.uniform_buf.write_all(device, queue, &uniform_bytes);
+        counters.buffer_upload_bytes += uni_b;
+        counters.buffer_write_count += 1;
+
+        let rec_buf = self.record_buf.buffer().expect("record_buf");
+        let seg_buf = self.segment_buf.buffer().expect("segment_buf");
+        let uni_buf = self.uniform_buf.buffer().expect("uniform_buf");
+        let cov_buf = self.coverage_buf.buffer().expect("coverage_buf");
+
+        let mut gray_pipe = None;
+        let mut bin_pipe = None;
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ProGPU glyph atlas compute"),
+                timestamp_writes: None,
+            });
+            counters.compute_pass_count += 1;
+            for (i, p) in self.pending.iter().enumerate() {
+                let pipe = if p.binary {
+                    bin_pipe.get_or_insert_with(|| {
+                        pipelines.get_compute(PipelineKey::BinaryGlyphRaster, counters)
+                    })
+                } else {
+                    gray_pipe.get_or_insert_with(|| {
+                        pipelines.get_compute(PipelineKey::GlyphRaster, counters)
+                    })
+                };
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU glyph raster bg"),
+                    layout: &pipelines.layouts.glyph_compute,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: uni_buf,
+                                offset: (i * stride) as u64,
+                                size: NonZeroU64::new(size_of::<GpuGlyphUniforms>() as u64),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: rec_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: seg_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: cov_buf.as_entire_binding(),
+                        },
+                    ],
+                });
+                cpass.set_pipeline(pipe);
+                cpass.set_bind_group(0, &bg, &[]);
+                let wg_x = p.tile.width.div_ceil(64).max(1);
+                let wg_y = p.tile.height.div_ceil(16).max(1);
+                cpass.dispatch_workgroups(wg_x, wg_y, 1);
+                counters.dispatch_count += 1;
+            }
+        }
+
+        // Copy rasterized glyphs into the R8 atlas (use single-draw NativePathScatter when >= 8!).
+        if self.pending.len() >= SCATTER_THRESHOLD {
+            self.scatter_rasters.clear();
+            for p in &self.pending {
+                self.scatter_rasters.push(GpuScatterRaster {
+                    atlas_x: p.tile.atlas_x,
+                    atlas_y: p.tile.atlas_y,
+                    width: p.tile.width,
+                    height: p.tile.height,
+                    offset: p.output_offset,
+                    row_bytes: p.output_row_bytes,
+                    atlas_size: self.size,
+                    reserved: 0,
+                });
+            }
+            let (_, sc_b) = self.scatter_buf.write_all(
+                device,
+                queue,
+                bytemuck::cast_slice(&self.scatter_rasters),
+            );
+            counters.buffer_upload_bytes += sc_b;
+            counters.buffer_write_count += 1;
+            let sc_buf = self.scatter_buf.buffer().expect("scatter_buf");
+            let pipe = pipelines.get_render(PipelineKey::PathScatter, counters);
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU glyph scatter bg"),
+                layout: &pipelines.layouts.path_scatter,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: cov_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: sc_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ProGPU glyph scatter pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            rpass.set_pipeline(&pipe);
+            rpass.set_bind_group(0, &bg, &[]);
+            rpass.draw(0..6, 0..self.scatter_rasters.len() as u32);
+            counters.render_pass_count += 1;
+            counters.draw_call_count += 1;
+        } else {
+            for p in &self.pending {
+                encoder.copy_buffer_to_texture(
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: cov_buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: u64::from(p.output_offset),
+                            bytes_per_row: Some(p.output_row_bytes),
+                            rows_per_image: Some(p.tile.height),
+                        },
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: p.tile.atlas_x,
+                            y: p.tile.atlas_y,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: p.tile.width,
+                        height: p.tile.height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        counters.glyphs_rasterized += self.pending.len() as u64;
+        self.pending.clear();
+    }
+
+    pub fn trim_staging(&mut self) {
+        self.record_buf.trim();
+        self.segment_buf.trim();
+        self.uniform_buf.trim();
+        self.coverage_buf.trim();
+        self.scatter_buf.trim();
+    }
+}
+
+/// Content-keyed persistent path coverage atlas using tiled compute + `NativePathScatter.wgsl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PathAtlasKey {
+    pub content_hash: u64,
+    pub seg_count: u32,
+    pub fill_rule: u32,
+    pub sample_grid: u32,
+    pub scale_x_bits: u32,
+    pub scale_y_bits: u32,
+    pub subpixel_x_bits: u32,
+    pub subpixel_y_bits: u32,
+    pub min_x_bits: u32,
+    pub min_y_bits: u32,
+    pub max_x_bits: u32,
+    pub max_y_bits: u32,
+}
+
+struct PendingPathRaster {
+    tile: AtlasTile,
+    record_index: u32,
+    scale_x: f32,
+    scale_y: f32,
+    sample_grid: u32,
+    output_offset: u32,
+    output_row_bytes: u32,
+    only_lines: bool,
+    only_lines_or_cubics: bool,
+}
+
+pub(crate) struct PathAtlas {
+    size: u32,
+    shelf_x: u32,
+    shelf_y: u32,
+    row_height: u32,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    bind_group: wgpu::BindGroup,
+    tiles: HashMap<PathAtlasKey, AtlasTile>,
+    records: Vec<GpuPathRecord>,
+    segments: Vec<GpuSegment>,
+    pending: Vec<PendingPathRaster>,
+    scatter_rasters: Vec<GpuScatterRaster>,
+    staging_bytes: u32,
+    record_buf: GrowBuffer,
+    segment_buf: GrowBuffer,
+    uniform_buf: GrowBuffer,
+    dummy_combine_buf: wgpu::Buffer,
+    coverage_buf: GrowBuffer,
+    scatter_buf: GrowBuffer,
+}
+
+impl PathAtlas {
+    pub fn new(device: &wgpu::Device, pipelines: &SharedPipelineCache, initial_size: u32) -> Self {
+        let size = initial_size.clamp(512, MAX_ATLAS_SIZE);
+        let (texture, view) = create_r8_atlas(device, size, "ProGPU path coverage atlas");
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ProGPU path atlas sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let bind_group = build_texture_bind_group(
+            device,
+            &pipelines.layouts.texture_binding,
+            &sampler,
+            &view,
+            "ProGPU path atlas bg",
+        );
+        let dummy_combine_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU dummy combine"),
+            size: 64,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        Self {
+            size,
+            shelf_x: ATLAS_GUTTER,
+            shelf_y: ATLAS_GUTTER,
+            row_height: 0,
+            texture,
+            view,
+            sampler,
+            bind_group,
+            tiles: HashMap::with_capacity(512),
+            records: Vec::new(),
+            segments: Vec::new(),
+            pending: Vec::new(),
+            scatter_rasters: Vec::new(),
+            staging_bytes: 0,
+            record_buf: GrowBuffer::new("ProGPU path records", wgpu::BufferUsages::STORAGE, 16 * 1024),
+            segment_buf: GrowBuffer::new("ProGPU path segments", wgpu::BufferUsages::STORAGE, 64 * 1024),
+            uniform_buf: GrowBuffer::new("ProGPU path uniforms", wgpu::BufferUsages::STORAGE, 16 * 1024),
+            dummy_combine_buf,
+            coverage_buf: GrowBuffer::new(
+                "ProGPU path coverage staging",
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                128 * 1024,
+            ),
+            scatter_buf: GrowBuffer::new("ProGPU path scatter", wgpu::BufferUsages::STORAGE, 8 * 1024),
+        }
+    }
+
+    #[inline]
+    pub fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.records.clear();
+        self.segments.clear();
+        self.pending.clear();
+        self.scatter_rasters.clear();
+        self.staging_bytes = 0;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_or_queue(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        segments: &[wire::PathSegment],
+        bounds: [f32; 4],
+        fill_rule: u32,
+        scale_x: f32,
+        scale_y: f32,
+        subpixel_x: f32,
+        subpixel_y: f32,
+        sample_grid: u32,
+    ) -> AtlasTile {
+        if segments.is_empty()
+            || !scale_x.is_finite()
+            || scale_x <= 0.0
+            || !scale_y.is_finite()
+            || scale_y <= 0.0
+        {
+            return AtlasTile::default();
+        }
+        let content_hash = hash_segments(segments);
+        let key = PathAtlasKey {
+            content_hash,
+            seg_count: segments.len() as u32,
+            fill_rule,
+            sample_grid,
+            scale_x_bits: scale_x.to_bits(),
+            scale_y_bits: scale_y.to_bits(),
+            subpixel_x_bits: subpixel_x.to_bits(),
+            subpixel_y_bits: subpixel_y.to_bits(),
+            min_x_bits: bounds[0].to_bits(),
+            min_y_bits: bounds[1].to_bits(),
+            max_x_bits: bounds[2].to_bits(),
+            max_y_bits: bounds[3].to_bits(),
+        };
+        if let Some(&tile) = self.tiles.get(&key) {
+            return tile;
+        }
+        let pad = 4.0f32;
+        let x0 = (bounds[0] * scale_x + subpixel_x - pad).floor();
+        let y0 = (bounds[1] * scale_y + subpixel_y - pad).floor();
+        let x1 = (bounds[2] * scale_x + subpixel_x + pad).ceil();
+        let y1 = (bounds[3] * scale_y + subpixel_y + pad).ceil();
+        let w = ((x1 - x0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
+        let h = ((y1 - y0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
+
+        let (ax, ay) = self.allocate_slot(device, encoder, pipelines, w, h);
+        let tile = AtlasTile {
+            atlas_x: ax,
+            atlas_y: ay,
+            width: w,
+            height: h,
+            x_start: (x0 - subpixel_x) / scale_x,
+            y_start: (y0 - subpixel_y) / scale_y,
+        };
+        let start_seg = self.segments.len() as u32;
+        let mut only_lines = true;
+        let mut only_lines_or_cubics = true;
+        for seg in segments {
+            if seg.kind != 0 {
+                only_lines = false;
+                if seg.kind != 2 {
+                    only_lines_or_cubics = false;
+                }
+            }
+            self.segments.push(GpuSegment {
+                p0: [seg.p0.x, seg.p0.y],
+                p1: [seg.p1.x, seg.p1.y],
+                p2: [seg.p2.x, seg.p2.y],
+                p3: [seg.p3.x, seg.p3.y],
+                segment_type: seg.kind,
+                pad0: seg.pad0,
+                pad1: seg.pad1,
+                pad2: seg.pad2,
+            });
+        }
+        let record_index = self.records.len() as u32;
+        self.records.push(GpuPathRecord {
+            start_segment: start_seg,
+            segment_count: segments.len() as u32,
+            min_x: bounds[0],
+            min_y: bounds[1],
+            max_x: bounds[2],
+            max_y: bounds[3],
+            fill_rule,
+            pad1: 0,
+        });
+        let row_bytes = w.div_ceil(COPY_ROW_ALIGN) * COPY_ROW_ALIGN;
+        let offset = self.staging_bytes.div_ceil(COPY_OFFSET_ALIGN) * COPY_OFFSET_ALIGN;
+        self.staging_bytes = offset.saturating_add(row_bytes.saturating_mul(h));
+        self.pending.push(PendingPathRaster {
+            tile,
+            record_index,
+            scale_x,
+            scale_y,
+            sample_grid: sample_grid.clamp(1, 8),
+            output_offset: offset,
+            output_row_bytes: row_bytes,
+            only_lines,
+            only_lines_or_cubics,
+        });
+        self.tiles.insert(key, tile);
+        tile
+    }
+
+    fn allocate_slot(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        w: u32,
+        h: u32,
+    ) -> (u32, u32) {
+        let need_w = w + ATLAS_GUTTER;
+        let need_h = h + ATLAS_GUTTER;
+        if self.shelf_x + need_w > self.size {
+            self.shelf_x = ATLAS_GUTTER;
+            self.shelf_y += self.row_height + ATLAS_GUTTER;
+            self.row_height = 0;
+        }
+        if self.shelf_y + need_h > self.size {
+            if self.size < MAX_ATLAS_SIZE {
+                let new_size = (self.size * 2).min(MAX_ATLAS_SIZE);
+                let (new_tex, new_view) =
+                    create_r8_atlas(device, new_size, "ProGPU path coverage atlas");
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &new_tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: self.size,
+                        height: self.size,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.texture = new_tex;
+                self.view = new_view;
+                self.size = new_size;
+                self.bind_group = build_texture_bind_group(
+                    device,
+                    &pipelines.layouts.texture_binding,
+                    &self.sampler,
+                    &self.view,
+                    "ProGPU path atlas bg",
+                );
+            } else {
+                self.tiles.clear();
+                self.shelf_x = ATLAS_GUTTER;
+                self.shelf_y = ATLAS_GUTTER;
+                self.row_height = 0;
+            }
+        }
+        let x = self.shelf_x;
+        let y = self.shelf_y;
+        self.shelf_x += need_w;
+        self.row_height = self.row_height.max(h);
+        (x, y)
+    }
+
+    pub fn flush(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        counters: &mut NativeFrameCounters,
+    ) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let (_, rec_b) =
+            self.record_buf
+                .write_all(device, queue, bytemuck::cast_slice(&self.records));
+        let (_, seg_b) =
+            self.segment_buf
+                .write_all(device, queue, bytemuck::cast_slice(&self.segments));
+        counters.buffer_upload_bytes += rec_b + seg_b;
+        counters.buffer_write_count += 2;
+        self.coverage_buf
+            .ensure(device, u64::from(self.staging_bytes.max(256)));
+
+        let all_lines = self.pending.iter().all(|p| p.only_lines);
+        let all_cubics = self.pending.iter().all(|p| p.only_lines_or_cubics);
+        let kernel = if all_lines {
+            PipelineKey::PathTiledLinear
+        } else if all_cubics {
+            PipelineKey::PathTiledCubic
+        } else {
+            PipelineKey::PathTiledSingle
+        };
+
+        // Group paths by workgroup grid dimensions (width.div_ceil(64), height.div_ceil(16))
+        // matching C++ grouped dispatch so one compute dispatch rasterizes all same-bucket paths!
+        let mut order: Vec<usize> = (0..self.pending.len()).collect();
+        order.sort_unstable_by_key(|&i| {
+            let p = &self.pending[i];
+            (p.tile.width.div_ceil(64), p.tile.height.div_ceil(16), i)
+        });
+
+        let align = device.limits().min_storage_buffer_offset_alignment.max(256) as usize;
+        let mut uniform_bytes: Vec<u8> = Vec::with_capacity(self.pending.len() * 64);
+        let mut dispatches: Vec<(u64, u64, [u32; 3])> = Vec::new();
+        let mut start = 0usize;
+        while start < order.len() {
+            let p0 = &self.pending[order[start]];
+            let gx = p0.tile.width.div_ceil(64).max(1);
+            let gy = p0.tile.height.div_ceil(16).max(1);
+            let mut end = start + 1;
+            while end < order.len() && end - start < 65535 {
+                let pe = &self.pending[order[end]];
+                if pe.tile.width.div_ceil(64).max(1) != gx
+                    || pe.tile.height.div_ceil(16).max(1) != gy
+                {
+                    break;
+                }
+                end += 1;
+            }
+            let aligned_off = uniform_bytes.len().div_ceil(align) * align;
+            uniform_bytes.resize(aligned_off, 0);
+            let count = (end - start) as u32;
+            for &idx in &order[start..end] {
+                let p = &self.pending[idx];
+                let u = GpuPathUniforms {
+                    x_start: p.tile.x_start,
+                    y_start: p.tile.y_start,
+                    scale_x: p.scale_x,
+                    scale_y: p.scale_y,
+                    path_index: p.record_index,
+                    output_offset_words: p.output_offset / 4,
+                    output_row_words: p.output_row_bytes / 4,
+                    width: p.tile.width,
+                    height: p.tile.height,
+                    sample_grid: p.sample_grid,
+                    path_index_b: 0,
+                    path_op_kind: 0,
+                };
+                uniform_bytes.extend_from_slice(bytemuck::bytes_of(&u));
+            }
+            let len = u64::from(count) * (size_of::<GpuPathUniforms>() as u64);
+            dispatches.push((aligned_off as u64, len, [gx, gy, count]));
+            start = end;
+        }
+        let (_, uni_b) = self.uniform_buf.write_all(device, queue, &uniform_bytes);
+        counters.buffer_upload_bytes += uni_b;
+        counters.buffer_write_count += 1;
+
+        let rec_buf = self.record_buf.buffer().expect("record_buf");
+        let seg_buf = self.segment_buf.buffer().expect("segment_buf");
+        let uni_buf = self.uniform_buf.buffer().expect("uniform_buf");
+        let cov_buf = self.coverage_buf.buffer().expect("coverage_buf");
+        let pipe = pipelines.get_compute(kernel, counters);
+
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ProGPU tiled path compute"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&pipe);
+            counters.compute_pass_count += 1;
+            for &(offset, len, [gx, gy, gz]) in &dispatches {
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU path compute bg"),
+                    layout: &pipelines.layouts.path_compute,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: uni_buf,
+                                offset,
+                                size: NonZeroU64::new(len),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: rec_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: seg_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: cov_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: self.dummy_combine_buf.as_entire_binding(),
+                        },
+                    ],
+                });
+                cpass.set_bind_group(0, &bg, &[]);
+                cpass.dispatch_workgroups(gx, gy, gz);
+                counters.dispatch_count += 1;
+            }
+        }
+
+        // Single-draw NativePathScatter for >= 8 rasters; copy_buffer_to_texture otherwise.
+        if self.pending.len() >= SCATTER_THRESHOLD {
+            self.scatter_rasters.clear();
+            for p in &self.pending {
+                self.scatter_rasters.push(GpuScatterRaster {
+                    atlas_x: p.tile.atlas_x,
+                    atlas_y: p.tile.atlas_y,
+                    width: p.tile.width,
+                    height: p.tile.height,
+                    offset: p.output_offset,
+                    row_bytes: p.output_row_bytes,
+                    atlas_size: self.size,
+                    reserved: 0,
+                });
+            }
+            let (_, sc_b) = self.scatter_buf.write_all(
+                device,
+                queue,
+                bytemuck::cast_slice(&self.scatter_rasters),
+            );
+            counters.buffer_upload_bytes += sc_b;
+            counters.buffer_write_count += 1;
+            let sc_buf = self.scatter_buf.buffer().expect("scatter_buf");
+            let spipe = pipelines.get_render(PipelineKey::PathScatter, counters);
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU path scatter bg"),
+                layout: &pipelines.layouts.path_scatter,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: cov_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: sc_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ProGPU path scatter pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            rpass.set_pipeline(&spipe);
+            rpass.set_bind_group(0, &bg, &[]);
+            rpass.draw(0..6, 0..self.scatter_rasters.len() as u32);
+            counters.render_pass_count += 1;
+            counters.draw_call_count += 1;
+        } else {
+            for p in &self.pending {
+                encoder.copy_buffer_to_texture(
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: cov_buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: u64::from(p.output_offset),
+                            bytes_per_row: Some(p.output_row_bytes),
+                            rows_per_image: Some(p.tile.height),
+                        },
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: p.tile.atlas_x,
+                            y: p.tile.atlas_y,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: p.tile.width,
+                        height: p.tile.height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        self.pending.clear();
+    }
+
+    pub fn trim_staging(&mut self) {
+        self.record_buf.trim();
+        self.segment_buf.trim();
+        self.uniform_buf.trim();
+        self.coverage_buf.trim();
+        self.scatter_buf.trim();
+    }
+}
+
+/// Content-keyed inline image texture cache with 2-frame TTL and cached bind groups (PR #513).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct CachedImageKey {
+    hash: u64,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+}
+
+struct CachedImageEntry {
+    _texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+    linear_bg: wgpu::BindGroup,
+    nearest_bg: wgpu::BindGroup,
+    last_frame: u64,
+}
+
+pub(crate) struct ImageTextureCache {
+    entries: HashMap<CachedImageKey, CachedImageEntry>,
+    linear_sampler: wgpu::Sampler,
+    nearest_sampler: wgpu::Sampler,
+}
+
+impl ImageTextureCache {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ProGPU image linear sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ProGPU image nearest sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        Self {
+            entries: HashMap::new(),
+            linear_sampler,
+            nearest_sampler,
+        }
+    }
+
+    #[inline]
+    pub fn linear_sampler(&self) -> &wgpu::Sampler {
+        &self.linear_sampler
+    }
+
+    #[inline]
+    pub fn nearest_sampler(&self) -> &wgpu::Sampler {
+        &self.nearest_sampler
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_or_upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: &SharedPipelineCache,
+        frame_index: u64,
+        width: u32,
+        height: u32,
+        row_bytes: u32,
+        format: wgpu::TextureFormat,
+        pixels: &[u8],
+        nearest: bool,
+        counters: &mut NativeFrameCounters,
+    ) -> wgpu::BindGroup {
+        let key = CachedImageKey {
+            hash: hash_image_bytes(pixels),
+            width,
+            height,
+            format,
+        };
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_frame = frame_index;
+            return if nearest {
+                entry.nearest_bg.clone()
+            } else {
+                entry.linear_bg.clone()
+            };
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ProGPU cached inline image"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row_bytes),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        counters.texture_upload_bytes += pixels.len() as u64;
+        counters.texture_write_count += 1;
+        let view = texture.create_view(&Default::default());
+        let linear_bg = build_texture_bind_group(
+            device,
+            &pipelines.layouts.texture_binding,
+            &self.linear_sampler,
+            &view,
+            "ProGPU cached image linear bg",
+        );
+        let nearest_bg = build_texture_bind_group(
+            device,
+            &pipelines.layouts.texture_binding,
+            &self.nearest_sampler,
+            &view,
+            "ProGPU cached image nearest bg",
+        );
+        let out = if nearest {
+            nearest_bg.clone()
+        } else {
+            linear_bg.clone()
+        };
+        self.entries.insert(
+            key,
+            CachedImageEntry {
+                _texture: texture,
+                _view: view,
+                linear_bg,
+                nearest_bg,
+                last_frame: frame_index,
+            },
+        );
+        out
+    }
+
+    pub fn evict_stale(&mut self, current_frame: u64) {
+        self.entries
+            .retain(|_, e| current_frame.saturating_sub(e.last_frame) <= 2);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+fn create_r8_atlas(device: &wgpu::Device, size: u32, label: &str) -> (wgpu::Texture, wgpu::TextureView) {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    (tex, view)
+}
+
+fn create_rgba8_atlas(device: &wgpu::Device, size: u32, label: &str) -> (wgpu::Texture, wgpu::TextureView) {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&Default::default());
+    (tex, view)
+}
+
+pub(crate) fn build_texture_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    view: &wgpu::TextureView,
+    label: &str,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+        ],
+    })
+}
+
+fn build_text_atlas_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    coverage_view: &wgpu::TextureView,
+    color_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ProGPU text atlas bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(coverage_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(color_view),
+            },
+        ],
+    })
+}
+
+fn hash_segments(segments: &[wire::PathSegment]) -> u64 {
+    let mut h = 0x9E37_79B9_7F4A_7C15u64;
+    for s in segments {
+        let w0 = u64::from(s.p0.x.to_bits()) | (u64::from(s.p0.y.to_bits()) << 32);
+        let w1 = u64::from(s.p1.x.to_bits()) | (u64::from(s.p1.y.to_bits()) << 32);
+        let w2 = u64::from(s.p2.x.to_bits()) | (u64::from(s.p2.y.to_bits()) << 32);
+        let w3 = u64::from(s.p3.x.to_bits()) | (u64::from(s.p3.y.to_bits()) << 32);
+        let w4 = u64::from(s.kind) | (u64::from(s.pad0) << 32);
+        for w in [w0, w1, w2, w3, w4] {
+            h = (h ^ w).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+            h ^= h >> 31;
+        }
+    }
+    h ^ (segments.len() as u64)
+}
+
+fn hash_image_bytes(bytes: &[u8]) -> u64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    for chunk in bytes.chunks_exact(8) {
+        let w = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        h = (h ^ w).wrapping_mul(0x100_0000_01B3u64);
+    }
+    for &b in bytes.chunks_exact(8).remainder() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3u64);
+    }
+    h ^ (bytes.len() as u64)
+}
+
+#[allow(dead_code)]
+fn _keep_align_import() -> u64 {
+    align_up_u64(4, 4)
+}

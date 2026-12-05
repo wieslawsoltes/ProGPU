@@ -273,6 +273,8 @@ impl<'a> DeviceOwner<'a> {
                     direction,
                     font: Some(&shaper.font),
                     normalized_coordinates: shaper.normalized_coordinates(),
+                    mark_unsafe_to_concat: flags
+                        .contains(NativeBufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
                     ..Default::default()
                 },
                 Some(frame.gpos()),

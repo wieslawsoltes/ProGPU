@@ -323,6 +323,10 @@ impl<'t> Executor<'t, '_, '_, '_> {
         };
         let second = self.next(p + 1, frame);
         if second == self.glyphs.len() {
+            if self.options.mark_unsafe_to_concat && !self.glyphs.is_empty() {
+                let last = self.glyphs.len() - 1;
+                self.concat_dependency(p, last);
+            }
             return Ok(false);
         }
         let n1 = value_size(f1);
@@ -353,6 +357,9 @@ impl<'t> Executor<'t, '_, '_, '_> {
                     }
                 }
                 if value_at == 0 {
+                    if self.options.mark_unsafe_to_concat {
+                        self.concat_dependency(p, second);
+                    }
                     return Ok(false);
                 }
             }
@@ -369,6 +376,9 @@ impl<'t> Executor<'t, '_, '_, '_> {
                 let count1 = usize::from(self.word(s + 12));
                 let count2 = usize::from(self.word(s + 14));
                 if c1 >= count1 || c2 >= count2 {
+                    if self.options.mark_unsafe_to_concat {
+                        self.concat_dependency(p, second);
+                    }
                     return Ok(false);
                 }
                 value_at = c1

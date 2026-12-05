@@ -19,6 +19,8 @@ pub mod direct;
 pub mod direct2d;
 pub mod draw;
 #[cfg(feature = "gpu")]
+pub mod engine;
+#[cfg(feature = "gpu")]
 pub mod engine_gpu;
 pub mod engine_materials;
 pub mod engine_resources;
@@ -48,11 +50,11 @@ pub const STREAM_VERSION: u32 = 1;
 /// Marker identifying the original little-endian wire representation.
 pub const ENDIAN_MARKER: u32 = 0x01020304;
 /// Maximum complete scene stream size in bytes.
-pub const MAX_STREAM_BYTES: u32 = 256 * 1024 * 1024;
+pub const MAX_STREAM_BYTES: u32 = 512 * 1024 * 1024;
 /// Maximum commands admitted in one scene.
 pub const MAX_COMMANDS: u32 = 1024 * 1024;
 /// Maximum resource records admitted in one scene.
-pub const MAX_RESOURCES: u32 = 256 * 1024;
+pub const MAX_RESOURCES: u32 = 1024 * 1024;
 /// Maximum native save and layer scope depth.
 pub const MAX_STACK_DEPTH: u32 = 64;
 /// Maximum simultaneous materialized layer depth.
@@ -118,6 +120,8 @@ pub enum NativeSceneResourceKind {
     TileComposite = 18,
     /// Original WPF ShaderEffect bytecode and source metadata.
     WpfShaderEffect = 19,
+    /// Pointer-free 3x3 projective homography composite for `SCENE_LAYER_PERSPECTIVE`.
+    PerspectiveComposite = 20,
 }
 impl TryFrom<u32> for NativeSceneResourceKind {
     type Error = ();

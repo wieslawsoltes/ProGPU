@@ -52,6 +52,9 @@ impl Context<'_> {
             track_fallback_mark_metadata: self.fallback_marks(),
             track_substitution_provenance: true,
             random_alternate: true,
+            mark_unsafe_to_concat: self
+                .flags
+                .contains(NativeBufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
             ..Default::default()
         }
     }

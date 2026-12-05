@@ -38,7 +38,7 @@ impl Executor<'_, '_, '_, '_> {
         values: Range<usize>,
         matcher: Matcher<'_>,
         walk: Walk,
-    ) -> Result<Option<usize>, FontError> {
+    ) -> Result<Result<usize, usize>, FontError> {
         for (i, at) in values.step_by(2).enumerate() {
             p = match walk {
                 Walk::Back => self.previous(p, frame, false),
@@ -46,7 +46,7 @@ impl Executor<'_, '_, '_, '_> {
                 _ => self.next(p + 1, frame),
             };
             if p >= self.glyphs.len() {
-                return Ok(None);
+                return Ok(Err(p));
             }
             let expected = self.word(at);
             let glyph = self.glyphs[p].glyph_id;
@@ -63,10 +63,10 @@ impl Executor<'_, '_, '_, '_> {
                 }
             };
             if !matches {
-                return Ok(None);
+                return Ok(Err(p));
             }
         }
-        Ok(Some(p))
+        Ok(Ok(p))
     }
     fn position_records(
         &mut self,
@@ -128,15 +128,28 @@ impl Executor<'_, '_, '_, '_> {
         };
         let matcher = Matcher::Coverage(s);
         let p = frame.position;
-        let Some(start) = self.context_match(frame, p, back, matcher, Walk::Back)? else {
-            return Ok(false);
-        };
         let input_count = input.len() / 2;
-        let Some(end) = self.context_match(frame, p, input, matcher, Walk::IncludeFirst)? else {
-            return Ok(false);
+        let look_count = look.len() / 2;
+        let start = match self.context_match(frame, p, back, matcher, Walk::Back)? {
+            Ok(start) => start,
+            Err(failed) => {
+                self.failed_backtrack_match(frame, p, failed, input_count.saturating_sub(1) + look_count);
+                return Ok(false);
+            }
         };
-        let Some(last) = self.context_match(frame, end, look, matcher, Walk::Forward)? else {
-            return Ok(false);
+        let end = match self.context_match(frame, p, input, matcher, Walk::IncludeFirst)? {
+            Ok(end) => end,
+            Err(failed) => {
+                self.failed_forward_match(p, failed);
+                return Ok(false);
+            }
+        };
+        let last = match self.context_match(frame, end, look, matcher, Walk::Forward)? {
+            Ok(last) => last,
+            Err(failed) => {
+                self.failed_forward_match(p, failed);
+                return Ok(false);
+            }
         };
         self.dependency(start, last);
         self.position_records(records, count, input_count, frame)
@@ -227,16 +240,33 @@ impl Executor<'_, '_, '_, '_> {
                 )
             };
             let p = frame.position;
-            let Some(first) = self.context_match(frame, p, back, back_match, Walk::Back)? else {
-                continue;
-            };
             let input_count = input.len() / 2 + 1;
-            let Some(end) = self.context_match(frame, p, input, input_match, Walk::Forward)? else {
-                continue;
+            let look_count = look.len() / 2;
+            let first = match self.context_match(frame, p, back, back_match, Walk::Back)? {
+                Ok(first) => first,
+                Err(failed) => {
+                    self.failed_backtrack_match(
+                        frame,
+                        p,
+                        failed,
+                        input_count.saturating_sub(1) + look_count,
+                    );
+                    continue;
+                }
             };
-            let Some(last) = self.context_match(frame, end, look, look_match, Walk::Forward)?
-            else {
-                continue;
+            let end = match self.context_match(frame, p, input, input_match, Walk::Forward)? {
+                Ok(end) => end,
+                Err(failed) => {
+                    self.failed_forward_match(p, failed);
+                    continue;
+                }
+            };
+            let last = match self.context_match(frame, end, look, look_match, Walk::Forward)? {
+                Ok(last) => last,
+                Err(failed) => {
+                    self.failed_forward_match(p, failed);
+                    continue;
+                }
             };
             self.dependency(first, last);
             return self.position_records(records, record_count, input_count, frame);

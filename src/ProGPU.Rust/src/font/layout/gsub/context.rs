@@ -72,7 +72,7 @@ impl Executor<'_, '_, '_> {
         values: Range<usize>,
         matcher: Matcher<'_>,
         direction: Direction,
-    ) -> Result<Option<usize>, FontError> {
+    ) -> Result<Result<usize, usize>, FontError> {
         for (i, offset) in values.step_by(2).enumerate() {
             position = match direction {
                 Direction::Back => self.previous(position, frame),
@@ -81,7 +81,7 @@ impl Executor<'_, '_, '_> {
             };
             if position >= self.count() && !(matches!(direction, Direction::IncludeFirst) && i == 0)
             {
-                return Ok(None);
+                return Ok(Err(position));
             }
             let glyph = self.storage[position].glyph_id;
             let expected = self.word(offset);
@@ -91,10 +91,10 @@ impl Executor<'_, '_, '_> {
                 Matcher::Coverage(parent) => self.raw_coverage(parent, expected, glyph)?,
             };
             if !matches {
-                return Ok(None);
+                return Ok(Err(position));
             }
         }
-        Ok(Some(position))
+        Ok(Ok(position))
     }
     fn records(&mut self, records: usize, count: u16, input_count: usize, frame: Frame) -> Applied {
         self.check(records, usize::from(count) * 4)?;
@@ -150,17 +150,28 @@ impl Executor<'_, '_, '_> {
             )
         };
         let input_count = input.len() / 2;
-        let Some(start) = self.match_sequence(frame, p, back, matcher, Direction::Back)? else {
-            return Ok(Outcome::NoMatch);
+        let look_count = look.len() / 2;
+        let start = match self.match_sequence(frame, p, back, matcher, Direction::Back)? {
+            Ok(start) => start,
+            Err(failed) => {
+                self.failed_backtrack_match(frame, p, failed, input_count.saturating_sub(1) + look_count);
+                return Ok(Outcome::NoMatch);
+            }
         };
-        let Some(input_end) =
-            self.match_sequence(frame, p, input, matcher, Direction::IncludeFirst)?
-        else {
-            return Ok(Outcome::NoMatch);
-        };
-        let Some(end) = self.match_sequence(frame, input_end, look, matcher, Direction::Forward)?
-        else {
-            return Ok(Outcome::NoMatch);
+        let input_end =
+            match self.match_sequence(frame, p, input, matcher, Direction::IncludeFirst)? {
+                Ok(end) => end,
+                Err(failed) => {
+                    self.failed_forward_match(p, failed);
+                    return Ok(Outcome::NoMatch);
+                }
+            };
+        let end = match self.match_sequence(frame, input_end, look, matcher, Direction::Forward)? {
+            Ok(end) => end,
+            Err(failed) => {
+                self.failed_forward_match(p, failed);
+                return Ok(Outcome::NoMatch);
+            }
         };
         self.dependency(start, end);
         self.record_end(input_end + 1);
@@ -253,25 +264,50 @@ impl Executor<'_, '_, '_> {
                 )
             };
             let input_count = input.len() / 2 + 1;
-            let Some(start) =
-                self.match_sequence(frame, frame.position, back, back_matcher, Direction::Back)?
-            else {
-                continue;
+            let look_count = look.len() / 2;
+            let start = match self.match_sequence(
+                frame,
+                frame.position,
+                back,
+                back_matcher,
+                Direction::Back,
+            )? {
+                Ok(start) => start,
+                Err(failed) => {
+                    self.failed_backtrack_match(
+                        frame,
+                        frame.position,
+                        failed,
+                        input_count.saturating_sub(1) + look_count,
+                    );
+                    continue;
+                }
             };
-            let Some(input_end) = self.match_sequence(
+            let input_end = match self.match_sequence(
                 frame,
                 frame.position,
                 input,
                 input_matcher,
                 Direction::Forward,
-            )?
-            else {
-                continue;
+            )? {
+                Ok(end) => end,
+                Err(failed) => {
+                    self.failed_forward_match(frame.position, failed);
+                    continue;
+                }
             };
-            let Some(end) =
-                self.match_sequence(frame, input_end, look, look_matcher, Direction::Forward)?
-            else {
-                continue;
+            let end = match self.match_sequence(
+                frame,
+                input_end,
+                look,
+                look_matcher,
+                Direction::Forward,
+            )? {
+                Ok(end) => end,
+                Err(failed) => {
+                    self.failed_forward_match(frame.position, failed);
+                    continue;
+                }
             };
             self.dependency(start, end);
             self.record_end(input_end + 1);
@@ -297,16 +333,23 @@ impl Executor<'_, '_, '_> {
         require(index < count)?;
         self.check(cursor, usize::from(count) * 2)?;
         let matcher = Matcher::Coverage(s);
-        let Some(start) =
-            self.match_sequence(frame, frame.position, back, matcher, Direction::Back)?
-        else {
-            return Ok(Outcome::NoMatch);
-        };
-        let Some(end) =
-            self.match_sequence(frame, frame.position, look, matcher, Direction::Forward)?
-        else {
-            return Ok(Outcome::NoMatch);
-        };
+        let look_count = look.len() / 2;
+        let start =
+            match self.match_sequence(frame, frame.position, back, matcher, Direction::Back)? {
+                Ok(start) => start,
+                Err(failed) => {
+                    self.failed_backtrack_match(frame, frame.position, failed, look_count);
+                    return Ok(Outcome::NoMatch);
+                }
+            };
+        let end =
+            match self.match_sequence(frame, frame.position, look, matcher, Direction::Forward)? {
+                Ok(end) => end,
+                Err(failed) => {
+                    self.failed_forward_match(frame.position, failed);
+                    return Ok(Outcome::NoMatch);
+                }
+            };
         self.replace(frame.position, self.word(cursor + usize::from(index) * 2));
         self.dependency(start, end);
         Ok(Outcome::Applied)

@@ -112,6 +112,9 @@ impl Context<'_> {
             random_state: Some(self.random.get()),
             ..Default::default()
         };
+        let mark_unsafe_to_concat = self
+            .flags
+            .contains(NativeBufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
         let result = (|| {
             if let Some(feature) = feature {
                 let reverse = table.lookup(lookup)?.lookup_type() == 8;
@@ -147,6 +150,7 @@ impl Context<'_> {
                             random_alternate: options.random_alternate
                                 && feature == RAND
                                 && value == u32::from(u16::MAX),
+                            mark_unsafe_to_concat,
                             ..options
                         },
                         &mut state,
@@ -163,6 +167,7 @@ impl Context<'_> {
                     b.storage,
                     GsubOptions {
                         random_alternate: false,
+                        mark_unsafe_to_concat,
                         ..options
                     },
                     &mut state,
@@ -294,6 +299,9 @@ impl Context<'_> {
                     alternate_value: self.plan.value(tag, cluster),
                     track_fallback_mark_metadata: self.fallback_marks(),
                     track_substitution_provenance: true,
+                    mark_unsafe_to_concat: self
+                        .flags
+                        .contains(NativeBufferFlags::PRODUCE_UNSAFE_TO_CONCAT),
                     ..Default::default()
                 },
                 &mut state,

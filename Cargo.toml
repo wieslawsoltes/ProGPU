@@ -19,7 +19,7 @@ include = [
     "/src/ProGPU.Scene/Shaders/Mesh3DEdges.wgsl",
     "/src/ProGPU.Scene/Shaders/CustomGrid.wgsl",
     "/src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl",
-    "/src/ProGPU.Native/Shaders/HitTestReadback.wgsl",
+    "/src/ProGPU.Native/Shaders/*.wgsl",
     "/src/ProGPU.Scene/Shaders/Hatch.wgsl",
     "/src/ProGPU.Scene/Shaders/Line3D.wgsl",
     "/src/ProGPU.Scene/Shaders/Native3D.wgsl",
@@ -152,6 +152,10 @@ path = "src/ProGPU.Rust/tests/managed_context.rs"
 [[test]]
 name = "shader_validation"
 path = "src/ProGPU.Rust/tests/shader_validation.rs"
+
+[[test]]
+name = "native_engine"
+path = "src/ProGPU.Rust/tests/native_engine.rs"
 
 [[test]]
 name = "font"

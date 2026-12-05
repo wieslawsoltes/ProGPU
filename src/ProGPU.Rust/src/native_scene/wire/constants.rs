@@ -16,11 +16,11 @@ pub const SCENE_STREAM_ENDIAN_MARKER: u32 = 16909060;
 /// Wire admission limit for stack depth.
 pub const SCENE_MAX_STACK_DEPTH: u32 = 64;
 /// Wire admission limit for stream bytes.
-pub const SCENE_MAX_STREAM_BYTES: u32 = 268435456;
+pub const SCENE_MAX_STREAM_BYTES: u32 = 536870912;
 /// Wire admission limit for commands.
 pub const SCENE_MAX_COMMANDS: u32 = 1048576;
 /// Wire admission limit for resources.
-pub const SCENE_MAX_RESOURCES: u32 = 262144;
+pub const SCENE_MAX_RESOURCES: u32 = 1048576;
 /// Wire admission limit for materialized layers.
 pub const SCENE_MAX_MATERIALIZED_LAYERS: u32 = 16;
 /// Wire admission limit for picture mask depth.
@@ -101,6 +101,8 @@ pub const SCENE_RESOURCE_GUIDELINE_SET: u32 = 17;
 pub const SCENE_RESOURCE_TILE_COMPOSITE: u32 = 18;
 /// Resource kind for WPF shader effect payloads.
 pub const SCENE_RESOURCE_WPF_SHADER_EFFECT: u32 = 19;
+/// Resource kind for 3x3 projective homography composite payloads.
+pub const SCENE_RESOURCE_PERSPECTIVE_COMPOSITE: u32 = 20;
 /// Native text coverage mode for grayscale output.
 pub const SCENE_TEXT_GRAYSCALE: u32 = 0;
 /// Native text coverage mode for aliased output.
@@ -325,6 +327,8 @@ pub const SCENE_LAYER_INITIALIZE_FROM_BACKGROUND: u32 = 2048;
 pub const SCENE_LAYER_IGNORE_ALPHA: u32 = 4096;
 /// Retained layer flag for linear byte opacity.
 pub const SCENE_LAYER_LINEAR_BYTE_OPACITY: u32 = 8192;
+/// Retained layer flag for 3x3 projective homography composite.
+pub const SCENE_LAYER_PERSPECTIVE: u32 = 16384;
 /// Image sampling policy using nearest filtering.
 pub const IMAGE_SAMPLING_NEAREST: u32 = 0;
 /// Image sampling policy using linear filtering.
@@ -587,6 +591,38 @@ pub const ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING: u32 = 8;
 pub const ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING: u32 = 16;
 /// Explicit engine policy flag for ordered hit queries.
 pub const ENGINE_ORDERED_HIT_QUERIES: u32 = 32;
+/// Explicit engine policy flag to render plain groups on pages before the root pass.
+pub const ENGINE_GROUPS_BEFORE_ROOT_PASS: u32 = 64;
+/// Explicit engine policy flag to skip redundant O(N) stream validation and full-stream hashing.
+pub const ENGINE_TRUSTED_SCENE_STREAM: u32 = 128;
+/// Explicit engine policy flag for compact browser memory budgets (512px initial atlases).
+pub const ENGINE_MEMORY_PROFILE_BROWSER: u32 = 256;
+/// Scene header flag marking a retained group-tree delta stream.
+pub const SCENE_FLAG_GROUP_DELTA: u32 = 1;
+/// Group delta command adding a new child group.
+pub const SCENE_COMMAND_GROUP_ADD: u32 = 64;
+/// Group delta command removing a group subtree.
+pub const SCENE_COMMAND_GROUP_REMOVE: u32 = 65;
+/// Group delta command replacing a group's scene fragment content.
+pub const SCENE_COMMAND_GROUP_CONTENT: u32 = 66;
+/// Group delta command updating a group's transform/clip/opacity properties.
+pub const SCENE_COMMAND_GROUP_PROPERTIES: u32 = 67;
+/// Group delta command moving a group to a new parent/index.
+pub const SCENE_COMMAND_GROUP_MOVE: u32 = 68;
+/// Group property mask bit for transform.
+pub const GROUP_PROPERTY_TRANSFORM: u32 = 1;
+/// Group property mask bit for clip.
+pub const GROUP_PROPERTY_CLIP: u32 = 2;
+/// Group property mask bit for opacity.
+pub const GROUP_PROPERTY_OPACITY: u32 = 4;
+/// Group clip kind: no clip.
+pub const GROUP_CLIP_NONE: u32 = 0;
+/// Group clip kind: axis-aligned rectangle.
+pub const GROUP_CLIP_RECTANGLE: u32 = 1;
+/// Group clip kind: rounded rectangle.
+pub const GROUP_CLIP_ROUNDED_RECTANGLE: u32 = 2;
+/// Group child index sentinel meaning append to end.
+pub const GROUP_APPEND: u32 = 0xFFFF_FFFF;
 /// External image plane or role for primary.
 pub const SCENE_EXTERNAL_IMAGE_PRIMARY: u32 = 0;
 /// External image plane or role for chroma.
