@@ -76,6 +76,7 @@ records!(
     progpu_native_analytic_primitive,
     progpu_native_path_segment,
     progpu_native_positioned_glyph,
+    progpu_native_compact_glyph,
     progpu_native_group_effect,
     progpu_native_scene_header,
     progpu_native_scene_command,
@@ -1107,6 +1108,44 @@ impl SceneWriter {
         } else {
             self.push_command(record, &[bytes_of(glyphs)])
         }
+    }
+
+    /// Draws styled upright/unit-basis glyphs using the compact 12-byte wire format.
+    pub fn draw_compact_glyph_run(
+        &mut self,
+        glyph_resource: u32,
+        glyphs: &[progpu_native_compact_glyph],
+        atlas_to_logical_scale: f32,
+        bounds: progpu_native_image_rect,
+        state: u32,
+        text_style: u32,
+    ) -> Result<(), SceneWriteError> {
+        let outlines = match self.resources.get(glyph_resource as usize).map(|resource| resource.content) {
+            Some(Content::GlyphOutlines(count) | Content::GlyphKeys(count)) => count,
+            _ => return Err(SceneWriteError::InvalidArgument),
+        };
+        if glyphs.is_empty()
+            || !(atlas_to_logical_scale.is_finite() && atlas_to_logical_scale > 0.0)
+            || !self.valid_state(state)
+            || text_style == NO_INDEX
+            || (text_style as usize) >= self.text_styles.len()
+            || glyphs.iter().any(|glyph| glyph.outline_index >= outlines)
+        {
+            return Err(SceneWriteError::InvalidArgument);
+        }
+        let flags = PROGPU_NATIVE_SCENE_GLYPH_STYLED as u32 | PROGPU_NATIVE_SCENE_GLYPH_COMPACT as u32;
+        let mut record =
+            self.command_record(PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN as u32, flags, state, glyph_resource);
+        Self::set_bounds(&mut record, bounds);
+        let draw = progpu_native_scene_glyph_draw {
+            struct_size: size_of::<progpu_native_scene_glyph_draw>() as u32,
+            style_resource_index: self.text_style_table,
+            style_index: text_style,
+            glyph_count: glyphs.len() as u32,
+            reserved0: atlas_to_logical_scale.to_bits(),
+            reserved1: 0,
+        };
+        self.push_command(record, &[one(&draw), bytes_of(glyphs)])
     }
 
     /// Draws glyphs with a coverage per colour channel, from a resource of whole outlines.

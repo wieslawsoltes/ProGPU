@@ -61,6 +61,9 @@ struct semantic_path_page {
     std::vector<progpu_native_scene_path_boolean_node> boolean_nodes;
     std::vector<std::uint32_t> brush_indices;
     std::vector<semantic_path_draw> draws;
+    std::vector<std::uint8_t> draw_fast_kind;
+    std::vector<std::uint32_t> draw_fast_index;
+    std::vector<semantic_monotone_area_draw> monotone_area_draws;
 };
 
 struct semantic_color_glyph_raster {
@@ -206,6 +209,7 @@ struct semantic_image_draw {
     bool has_effect_mask = false;
     bool has_live_blur = false;
     bool blur_unfilterable_source = false;
+    bool uses_inline_clip = false;
 };
 
 struct semantic_image_page {
@@ -437,6 +441,10 @@ struct semantic_render_bundle_span {
     bool has_composite_scissor = false;
     bool composite_drawable = true;
     bool composite_nearest = false;
+    // True when a group-page pop_layer composite was inlined into the parent
+    // target's unified span_draws; kept as a lightweight marker only so
+    // open_groups in the page replay pass stays balanced.
+    bool inlined_composite = false;
 };
 
 struct semantic_layer_slot {

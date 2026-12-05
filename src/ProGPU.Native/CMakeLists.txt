@@ -781,6 +781,23 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native GPU-expanded instanced stroke shader"
     VERBATIM)
+set(generated_native_monotone_area_shader
+    "${generated_directory}/NativeMonotoneAreaWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_monotone_area_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeMonotoneArea.wgsl"
+        "-DOUTPUT=${generated_native_monotone_area_shader}"
+        "-DSYMBOL=native_monotone_area_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeMonotoneArea.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native instanced analytical monotone-area shader"
+    VERBATIM)
 set(generated_native_text_clip_shader
     "${generated_directory}/NativeTextClipWgsl.generated.hpp")
 add_custom_command(
@@ -871,6 +888,25 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextureRetainedUnmasked.wgsl"
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the split native unmasked retained-image shader"
+    VERBATIM)
+set(generated_native_texture_retained_clip_shader
+    "${generated_directory}/NativeTextureRetainedClipWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_texture_retained_clip_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl"
+        "-DSECOND_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextureRetainedClip.wgsl"
+        "-DOUTPUT=${generated_native_texture_retained_clip_shader}"
+        "-DSYMBOL=native_texture_retained_clip_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeTextureRetainedClip.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native inline-clipped retained-image shader"
     VERBATIM)
 set(generated_native_layer_effect_color_matrix_shader
     "${generated_directory}/NativeLayerEffectColorMatrixWgsl.generated.hpp")
@@ -1026,12 +1062,14 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_hit_test_readback_shader}"
         "${generated_native_solid_box_shader}"
         "${generated_native_stroke_shader}"
+        "${generated_native_monotone_area_shader}"
         "${generated_native_text_clip_shader}"
         "${generated_native_text_upright_shader}"
         "${generated_native_path_scatter_shader}"
         "${generated_native_vector_solid_rect_shader}"
         "${generated_native_vector_solid_box_family_shader}"
         "${generated_native_texture_retained_unmasked_shader}"
+        "${generated_native_texture_retained_clip_shader}"
         "${generated_native_layer_effect_color_matrix_shader}"
         "${generated_native_layer_effect_convolution_shader}"
         "${generated_native_layer_effect_composite_shader}"

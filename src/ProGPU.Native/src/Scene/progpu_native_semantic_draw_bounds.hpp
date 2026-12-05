@@ -341,7 +341,7 @@ public:
     }
 
 private:
-    static constexpr std::int32_t cell_shift = 4;
+    static constexpr std::int32_t cell_shift = 5;
     static constexpr std::int32_t cell_size = 1 << cell_shift;
     static constexpr std::uint32_t mixed_key = 0xFFFFFFFFU;
 

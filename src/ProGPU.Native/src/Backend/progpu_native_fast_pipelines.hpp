@@ -5,6 +5,8 @@
 namespace progpu::native::execution {
 
 bool ensure_native_fast_pipelines(progpu_native_engine& engine);
+bool ensure_native_monotone_area_pipeline(progpu_native_engine& engine);
+bool ensure_native_image_clip_pipeline(progpu_native_engine& engine);
 bool ensure_native_text_clip_pipeline(progpu_native_engine& engine);
 bool ensure_inline_analytic_clip_buffer(
     progpu_native_engine& engine,
@@ -18,6 +20,9 @@ bool ensure_solid_box_buffer(
     progpu_native_engine& engine,
     std::uint64_t required_bytes);
 bool ensure_stroke_buffer(
+    progpu_native_engine& engine,
+    std::uint64_t required_bytes);
+bool ensure_monotone_area_buffer(
     progpu_native_engine& engine,
     std::uint64_t required_bytes);
 bool create_inline_analytic_mask_uniforms(

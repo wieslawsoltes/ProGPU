@@ -120,6 +120,10 @@ enum {
     /* Glyph resource whose payload is a table of progpu_native_scene_glyph_key
      * records naming outlines registered with the engine; no auxiliary bytes. */
     PROGPU_NATIVE_SCENE_GLYPH_OUTLINE_KEYS = 1U << 7U,
+    /* Styled glyph run whose payload after progpu_native_scene_glyph_draw is
+     * glyph_count 12-byte progpu_native_compact_glyph records (upright unit
+     * basis, zero bold/italic, atlas_to_logical_scale bits in reserved0). */
+    PROGPU_NATIVE_SCENE_GLYPH_COMPACT = 1U << 8U,
     /* Exact full-viewport per-axis presentation suffix on a picture payload. */
     PROGPU_NATIVE_SCENE_PICTURE_IMAGE_PRESENTATION = 1U << 0U,
     /* Picture-mask stream renders at the source extent carried in reserved0/1. */
@@ -3006,6 +3010,19 @@ typedef struct progpu_native_positioned_glyph {
     float italic_skew;
     float reserved2;
 } progpu_native_positioned_glyph;
+
+/*
+ * Compact 12-byte positioned glyph used when PROGPU_NATIVE_SCENE_GLYPH_COMPACT
+ * is set on PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN (together with
+ * PROGPU_NATIVE_SCENE_GLYPH_STYLED). Implicitly uses unit upright basis
+ * ((1,0), (0,1)), zero bold_offset/italic_skew, and the run-wide
+ * atlas_to_logical_scale bit-packed in progpu_native_scene_glyph_draw.reserved0.
+ */
+typedef struct progpu_native_compact_glyph {
+    uint32_t outline_index;
+    float x;
+    float y;
+} progpu_native_compact_glyph;
 
 /*
  * Optional mask applied once to the pooled frame-family result. Texture masks

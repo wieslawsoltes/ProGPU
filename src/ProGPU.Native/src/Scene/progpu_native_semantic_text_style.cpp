@@ -186,11 +186,20 @@ bool validate_styled_glyph_draw(
     const auto draw = read_record<progpu_native_scene_glyph_draw>(
         bytes,
         command.payload_offset);
+    const bool compact =
+        (command.flags & PROGPU_NATIVE_SCENE_GLYPH_COMPACT) != 0U;
+    const std::uint64_t glyph_stride = compact
+        ? sizeof(progpu_native_compact_glyph)
+        : sizeof(progpu_native_positioned_glyph);
     const std::uint64_t expected_size = sizeof(draw) +
-        static_cast<std::uint64_t>(draw.glyph_count) *
-            sizeof(progpu_native_positioned_glyph);
+        static_cast<std::uint64_t>(draw.glyph_count) * glyph_stride;
+    bool valid_reserved0 = draw.reserved0 == 0U;
+    if (compact) {
+        const float scale = std::bit_cast<float>(draw.reserved0);
+        valid_reserved0 = std::isfinite(scale) && scale > 0.0F;
+    }
     if (draw.struct_size != sizeof(draw) || draw.glyph_count == 0U ||
-        draw.glyph_count > (1U << 24U) || draw.reserved0 != 0U ||
+        draw.glyph_count > (1U << 24U) || !valid_reserved0 ||
         draw.reserved1 != 0U || expected_size != command.payload_size ||
         draw.style_resource_index >= header.resource_count) {
         return false;
@@ -244,9 +253,12 @@ bool try_get_glyph_payload(
     const auto draw = read_record<progpu_native_scene_glyph_draw>(
         bytes,
         command.payload_offset);
+    const std::uint64_t glyph_stride =
+        (command.flags & PROGPU_NATIVE_SCENE_GLYPH_COMPACT) != 0U
+        ? sizeof(progpu_native_compact_glyph)
+        : sizeof(progpu_native_positioned_glyph);
     const std::uint64_t expected_size = sizeof(draw) +
-        static_cast<std::uint64_t>(draw.glyph_count) *
-            sizeof(progpu_native_positioned_glyph);
+        static_cast<std::uint64_t>(draw.glyph_count) * glyph_stride;
     if (draw.struct_size != sizeof(draw) || draw.glyph_count == 0U ||
         expected_size != command.payload_size) {
         return false;
