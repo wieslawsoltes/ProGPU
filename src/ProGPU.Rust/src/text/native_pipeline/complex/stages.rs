@@ -61,6 +61,7 @@ const USE_TOPO: &[Tag] = &[
 pub(super) struct Context<'a> {
     pub font: &'a SfntFace,
     pub table: Option<LayoutTable<'a>>,
+    pub stage: Option<&'a super::super::Stage>,
     pub selection: SelectionRequest<'a>,
     pub plan: &'a NativeFeaturePlan,
     pub route: NativeShapingRoute,

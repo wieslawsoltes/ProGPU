@@ -47,6 +47,12 @@ macro_rules! digest {
             pub fn may_intersect(&self, other: &Self) -> bool {
                 self.masks.iter().zip(other.masks).all(|(&a, b)| a & b != 0)
             }
+            /// Union another digest into this digest without allocation.
+            pub fn merge(&mut self, other: &Self) {
+                for (a, b) in self.masks.iter_mut().zip(other.masks) {
+                    *a |= b;
+                }
+            }
             /// Original mask order, retained for immutable preparation/cache identity.
             pub fn masks(&self) -> &[u64; $n] {
                 &self.masks

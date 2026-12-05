@@ -140,6 +140,50 @@ impl NativeShapeScratch {
             attachment_states: filled(capacity, 0)?,
         })
     }
+    /// Ensure all reusable scratch buffers hold at least `r`, growing in place without
+    /// reallocating when existing capacities already satisfy the request.
+    pub fn ensure(&mut self, r: NativeShapeRequirements) -> Result<(), FontError> {
+        let cap = r.glyph_capacity;
+        if cap >= u32::MAX as usize {
+            return Err(FontError::Capacity);
+        }
+        fn ensure_len<T: Clone>(vec: &mut Vec<T>, need: usize, value: T) -> Result<(), FontError> {
+            if vec.len() < need {
+                vec.try_reserve(need - vec.len())
+                    .map_err(|_| FontError::Capacity)?;
+                vec.resize(need, value);
+            }
+            Ok(())
+        }
+        ensure_len(&mut self.glyphs, cap, ShapingGlyph::default())?;
+        self.glyph_count = 0;
+        ensure_len(
+            &mut self.verification_glyphs,
+            r.verification_glyph_capacity,
+            ShapingGlyph::default(),
+        )?;
+        ensure_len(&mut self.actions, r.script_action_capacity, 7)?;
+        ensure_len(&mut self.joining_flags, r.script_action_capacity, 0)?;
+        ensure_len(&mut self.stretch_runs, cap, stretch::Run::default())?;
+        ensure_len(
+            &mut self.bounds,
+            r.bounds_capacity,
+            fallback_marks::Cached::default(),
+        )?;
+        ensure_len(&mut self.categories, cap, 0)?;
+        ensure_len(&mut self.syllables, cap, 0)?;
+        ensure_len(&mut self.indices, cap + 1, 0)?;
+        ensure_len(&mut self.lookups, r.lookup_capacity, 0)?;
+        ensure_len(&mut self.graphemes, r.grapheme_capacity, GraphemeCluster::default())?;
+        ensure_len(
+            &mut self.normalized,
+            r.normalization_capacity,
+            UnicodeScalar::default(),
+        )?;
+        ensure_len(&mut self.attachments, cap, GposAttachment::default())?;
+        ensure_len(&mut self.attachment_states, cap, 0)?;
+        Ok(())
+    }
     /// Actual live native prefix, including original partial output on failure.
     pub fn glyphs(&self) -> &[ShapingGlyph] {
         &self.glyphs[..self.glyph_count]
@@ -582,6 +626,7 @@ impl NativeShaper {
             let context = stages::Context {
                 font: &self.font,
                 table: self.gsub.as_ref().map(|s| s.selection.table().view()),
+                stage: self.gsub.as_ref(),
                 selection: SelectionRequest {
                     script: self.route.layout_script,
                     language: self.language,

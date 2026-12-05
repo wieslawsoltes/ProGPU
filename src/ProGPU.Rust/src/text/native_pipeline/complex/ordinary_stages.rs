@@ -294,15 +294,75 @@ impl Context<'_> {
                     self.arabic_stage(ArabicStage::Preprocessing, scratch, b)?;
                     self.fractions(input, b)?;
                 } else {
-                    let mut excluded = [Tag(0); 3];
-                    let mut count = 0;
-                    for tag in self.plan.excluded_fractions() {
-                        excluded[count] = tag;
-                        count += 1;
-                    }
-                    let n = self.selected(scratch, &excluded[..count])?;
-                    for &lookup in &scratch[..n] {
-                        self.resolved(lookup, b)?;
+                    if let Some(stage) = self.stage {
+                        let table = stage.selection.table().view();
+                        let base_opts = self.options();
+                        let mut run_digest =
+                            super::super::super::run_glyph_digest(&b.storage[..b.count]);
+                        let mut cov_scratch: Vec<crate::font::layout::ContextCoverage<'_>> =
+                            Vec::new();
+                        for ((&lookup, resolution), accel) in stage
+                            .selection
+                            .lookups()
+                            .iter()
+                            .zip(&stage.resolutions)
+                            .zip(&stage.accels)
+                        {
+                            if accel.digest.is_some_and(|d| !d.may_intersect(&run_digest)) {
+                                continue;
+                            }
+                            let single_cov = if accel.has_single_coverage {
+                                table.single_subtable_coverage(lookup, stage.extension)?.1
+                            } else {
+                                None
+                            };
+                            let (ctx_subtables, ctx_coverages): (&[_], &[_]) =
+                                if let Some(ctx) = &accel.context {
+                                    cov_scratch.clear();
+                                    for ci in 0..ctx.coverage_count() {
+                                        if let Some(c) = ctx.coverage(ci) {
+                                            cov_scratch.push(c);
+                                        }
+                                    }
+                                    (ctx.subtables(), cov_scratch.as_slice())
+                                } else {
+                                    (&[], &[])
+                                };
+                            let opts = GsubOptions {
+                                lookup_digest: accel.digest,
+                                lookup_coverage: single_cov,
+                                lookup_context_subtables: ctx_subtables,
+                                lookup_context_coverages: ctx_coverages,
+                                ..base_opts
+                            };
+                            let before_count = b.count;
+                            self.apply_lookup(
+                                lookup,
+                                if resolution.required {
+                                    None
+                                } else {
+                                    resolution.feature
+                                },
+                                opts,
+                                b,
+                            )?;
+                            // Recompute run digest after a lookup runs (conservative if glyphs changed).
+                            if b.count != before_count || accel.digest.is_some() {
+                                run_digest =
+                                    super::super::super::run_glyph_digest(&b.storage[..b.count]);
+                            }
+                        }
+                    } else {
+                        let mut excluded = [Tag(0); 3];
+                        let mut count = 0;
+                        for tag in self.plan.excluded_fractions() {
+                            excluded[count] = tag;
+                            count += 1;
+                        }
+                        let n = self.selected(scratch, &excluded[..count])?;
+                        for &lookup in &scratch[..n] {
+                            self.resolved(lookup, b)?;
+                        }
                     }
                     self.fractions(input, b)?;
                 }

@@ -97,10 +97,10 @@ progpu-freetype = { version = "0.1.0", path = "src/ProGPU.Rust/freetype", option
 progpu-windows-path = { version = "0.1.0", path = "src/ProGPU.Rust/windows-path" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { version = "=0.2.130", optional = true }
-wasm-bindgen-futures = { version = "0.4.80", optional = true }
-js-sys = { version = "0.3.107", optional = true }
-web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "console"], optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"], optional = true }
 
 [dev-dependencies]
 naga = { version = "30.0.0", features = ["wgsl-in"] }

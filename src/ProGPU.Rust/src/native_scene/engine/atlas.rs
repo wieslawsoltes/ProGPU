@@ -9,8 +9,43 @@ use super::{
 use crate::native_scene::wire;
 use std::{
     collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
     num::NonZeroU64,
 };
+
+/// Fast non-cryptographic FxHash for per-frame internal scene/atlas hash maps (zero SipHash).
+#[derive(Default)]
+pub(crate) struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        let mut chunks = bytes.chunks_exact(8);
+        for c in &mut chunks {
+            let word = u64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517C_C1B7_2722_0A95);
+        }
+        for &b in chunks.remainder() {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517C_C1B7_2722_0A95);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+}
+
+pub(crate) type FastHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 
 const MAX_ATLAS_SIZE: u32 = 4096;
 const ATLAS_GUTTER: u32 = 2;
@@ -64,7 +99,7 @@ pub(crate) struct GlyphAtlas {
     color_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     bind_group: wgpu::BindGroup,
-    tiles: HashMap<GlyphAtlasKey, AtlasTile>,
+    tiles: FastHashMap<GlyphAtlasKey, AtlasTile>,
     // Pending raster staging (reused every frame)
     records: Vec<GpuGlyphRecord>,
     segments: Vec<GpuSegment>,
@@ -113,7 +148,7 @@ impl GlyphAtlas {
             color_view,
             sampler,
             bind_group,
-            tiles: HashMap::with_capacity(1024),
+            tiles: FastHashMap::with_capacity_and_hasher(1024, Default::default()),
             records: Vec::new(),
             segments: Vec::new(),
             pending: Vec::new(),
@@ -169,6 +204,11 @@ impl GlyphAtlas {
         self.pending.clear();
         self.scatter_rasters.clear();
         self.staging_bytes = 0;
+    }
+
+    #[inline]
+    pub fn get(&self, key: &GlyphAtlasKey) -> Option<AtlasTile> {
+        self.tiles.get(key).copied()
     }
 
     /// Looks up or queues a glyph outline for rasterization into the persistent R8 atlas.

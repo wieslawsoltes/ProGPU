@@ -1069,7 +1069,7 @@ impl SharedPipelineCache {
                 ShaderKey::Texture,
                 &self.layouts.texture_unmasked_pipeline,
                 "vs_main",
-                "fs_main_premultiplied_unmasked",
+                "fs_retained_image_unmasked",
                 &[vector_buf_layout],
                 fmt,
                 Some(premul_blend),
@@ -1079,7 +1079,7 @@ impl SharedPipelineCache {
                 ShaderKey::Texture,
                 &self.layouts.texture_masked_pipeline,
                 "vs_main",
-                "fs_main_premultiplied",
+                "fs_retained_image",
                 &[vector_buf_layout],
                 fmt,
                 Some(premul_blend),
@@ -1109,7 +1109,7 @@ impl SharedPipelineCache {
                 ShaderKey::Texture,
                 &self.layouts.texture_unmasked_pipeline,
                 "vs_main",
-                "fs_main_premultiplied_unmasked",
+                "fs_retained_image_unmasked",
                 &[vector_buf_layout],
                 fmt,
                 Some(premul_blend),
@@ -1119,7 +1119,7 @@ impl SharedPipelineCache {
                 ShaderKey::Texture,
                 &self.layouts.texture_masked_pipeline,
                 "vs_main",
-                "fs_main_premultiplied",
+                "fs_retained_image",
                 &[vector_buf_layout],
                 fmt,
                 Some(premul_blend),
@@ -1141,9 +1141,9 @@ impl SharedPipelineCache {
             } => {
                 let blend = porter_duff_blend_state(blend_mode);
                 let (layout, fs) = if masked {
-                    (&self.layouts.texture_masked_pipeline, "fs_main_premultiplied")
+                    (&self.layouts.texture_masked_pipeline, "fs_retained_image")
                 } else {
-                    (&self.layouts.texture_unmasked_pipeline, "fs_main_premultiplied_unmasked")
+                    (&self.layouts.texture_unmasked_pipeline, "fs_retained_image_unmasked")
                 };
                 make(
                     "ProGPU group blend",

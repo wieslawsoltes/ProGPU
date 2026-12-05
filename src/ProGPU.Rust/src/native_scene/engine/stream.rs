@@ -99,8 +99,15 @@ impl<'a> BorrowedStream<'a> {
 
     #[inline]
     pub fn resource_payload(&self, res: wire::Resource) -> Option<&'a [u8]> {
-        let start = self.arena_offset.checked_add(res.payload_offset as usize)?;
+        if res.payload_size == 0 {
+            return Some(&[]);
+        }
+        let start = res.payload_offset as usize;
         let end = start.checked_add(res.payload_size as usize)?;
+        let arena_end = self.arena_offset.checked_add(self.header.arena_size as usize)?;
+        if start < self.arena_offset || end > arena_end {
+            return None;
+        }
         self.bytes.get(start..end)
     }
 
@@ -109,8 +116,12 @@ impl<'a> BorrowedStream<'a> {
         if res.auxiliary_size == 0 {
             return Some(&[]);
         }
-        let start = self.arena_offset.checked_add(res.auxiliary_offset as usize)?;
+        let start = res.auxiliary_offset as usize;
         let end = start.checked_add(res.auxiliary_size as usize)?;
+        let arena_end = self.arena_offset.checked_add(self.header.arena_size as usize)?;
+        if start < self.arena_offset || end > arena_end {
+            return None;
+        }
         self.bytes.get(start..end)
     }
 
@@ -125,8 +136,15 @@ impl<'a> BorrowedStream<'a> {
 
     #[inline]
     pub fn command_payload(&self, cmd: wire::Command) -> Option<&'a [u8]> {
-        let start = self.arena_offset.checked_add(cmd.payload_offset as usize)?;
+        if cmd.payload_size == 0 {
+            return Some(&[]);
+        }
+        let start = cmd.payload_offset as usize;
         let end = start.checked_add(cmd.payload_size as usize)?;
+        let arena_end = self.arena_offset.checked_add(self.header.arena_size as usize)?;
+        if start < self.arena_offset || end > arena_end {
+            return None;
+        }
         self.bytes.get(start..end)
     }
 

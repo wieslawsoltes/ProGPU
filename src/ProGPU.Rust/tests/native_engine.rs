@@ -224,11 +224,23 @@ impl TestStreamBuilder {
             ..Default::default()
         };
         let _ = header.write_into(&mut out[0..]);
+        let base = arena_off as u32;
         for (i, r) in self.resources.iter().enumerate() {
-            let _ = r.write_into(&mut out[res_off + i * wire::Resource::WIRE_SIZE..]);
+            let mut rec = *r;
+            if rec.payload_size != 0 {
+                rec.payload_offset += base;
+            }
+            if rec.auxiliary_size != 0 {
+                rec.auxiliary_offset += base;
+            }
+            let _ = rec.write_into(&mut out[res_off + i * wire::Resource::WIRE_SIZE..]);
         }
         for (i, c) in self.commands.iter().enumerate() {
-            let _ = c.write_into(&mut out[cmd_off + i * wire::Command::WIRE_SIZE..]);
+            let mut rec = *c;
+            if rec.payload_size != 0 {
+                rec.payload_offset += base;
+            }
+            let _ = rec.write_into(&mut out[cmd_off + i * wire::Command::WIRE_SIZE..]);
         }
         out[arena_off..].copy_from_slice(&self.arena);
         out
