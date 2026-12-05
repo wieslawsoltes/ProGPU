@@ -13,6 +13,12 @@ include = ["Cargo.toml", "build.rs", "src/**", "headers/**", "native/**", "READM
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Omit Emscripten EM_JS definitions in progpu_native_browser_bridge.cpp and expect the host
+# (e.g., wasm-bindgen inline_js or --js-library) to provide the 7 `progpu_browser_*` extern "C"
+# symbols. Required for threaded wasm32-unknown-emscripten builds without a WASM start function.
+external-browser-js = []
+
 # In the browser the WebGPU implementation is the one of the page (the Emscripten port).
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 # The WebGPU implementation of the engine, linked statically: wgpu-native (the C ABI of webgpu.h
