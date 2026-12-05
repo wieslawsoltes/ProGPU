@@ -178,13 +178,22 @@ public partial class SKPicture : SKObject
 
     protected override void DisposeManaged()
     {
-        _picture?.Dispose();
-        _picture = null;
+        Interlocked.Exchange(ref _picture, null)?.Dispose();
         base.DisposeManaged();
     }
 
     protected override void Dispose(bool disposing)
     {
+        if (!disposing)
+        {
+            var picture = Interlocked.Exchange(ref _picture, null);
+            if (picture is not null)
+            {
+                try { picture.Dispose(); }
+                catch { /* Finalization cannot surface a retained-resource teardown fault. */ }
+            }
+        }
+
         base.Dispose(disposing);
     }
 }

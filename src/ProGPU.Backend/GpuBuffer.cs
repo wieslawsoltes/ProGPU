@@ -392,6 +392,12 @@ public unsafe class GpuBuffer : IDisposable
 
     public void Dispose()
     {
+        if (WgpuFinalizerScope.IsActive)
+        {
+            DisposeFromFinalizer();
+            return;
+        }
+
         if (System.Threading.Interlocked.Exchange(ref _disposeState, 1) != 0) return;
         _isDisposed = true;
 

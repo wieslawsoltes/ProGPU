@@ -32,6 +32,7 @@ public abstract class SKNativeObject : IDisposable
     {
         bool previous = s_isFinalizing;
         s_isFinalizing = true;
+        using var finalizerScope = ProGPU.Backend.WgpuFinalizerScope.Enter();
         try
         {
             if (Interlocked.CompareExchange(ref _disposed, 1, 0) == 0)

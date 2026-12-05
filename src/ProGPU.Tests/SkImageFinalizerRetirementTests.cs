@@ -9,7 +9,7 @@ using Xunit;
 
 namespace ProGPU.Tests;
 
-public sealed unsafe class SkImageFinalizerRetirementTests
+public sealed unsafe partial class SkImageFinalizerRetirementTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 

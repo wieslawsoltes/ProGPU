@@ -2068,7 +2068,15 @@ public partial class SKShader : SKObject
     {
         if (this is not GradientShaderData)
         {
-            ReleaseReference();
+            if (!disposing)
+            {
+                try { ReleaseReference(); }
+                catch { /* Finalization cannot surface a retained-resource teardown fault. */ }
+            }
+            else
+            {
+                ReleaseReference();
+            }
         }
         base.Dispose(disposing);
     }
