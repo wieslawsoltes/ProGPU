@@ -818,6 +818,76 @@ progpu_native_status record_semantic_image_draw(
         mask_chain_bind_group);
 }
 
+progpu_native_status record_semantic_layer_composite_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    const semantic_layer_composite_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBindGroup mask_bind_group) {
+    if (draw.quad_count == 0U) {
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    const bool masked = mask_bind_group != nullptr;
+    bool blend_pipeline_cache_hit = false;
+    WGPURenderPipeline pipeline = get_or_create_fixed_group_blend_pipeline(
+        engine,
+        draw.blend_mode,
+        masked,
+        blend_pipeline_cache_hit,
+        false,
+        draw.target_ignores_alpha ? layer_write_channels::rgb : layer_write_channels::all,
+        draw.linear_byte_opacity);
+    WGPUBindGroup target_uniform_group =
+        target_layer == PROGPU_NATIVE_SCENE_NO_INDEX
+        ? engine.layer_uniform_bind_group
+        : target_layer < engine.semantic_layer_slots.size()
+            ? engine.semantic_layer_slots[target_layer].image_uniform_bind_group
+            : nullptr;
+    if (draw.source_layer >= engine.semantic_layer_slots.size() ||
+        pipeline == nullptr ||
+        target_uniform_group == nullptr ||
+        engine.layer_index_buffer == nullptr ||
+        engine.semantic_layer_vertex_buffer == nullptr) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "An inlined semantic layer composite draw binding is incomplete.");
+    }
+    const auto& slot = engine.semantic_layer_slots[draw.source_layer];
+    WGPUBindGroup source_bind_group = draw.composite_nearest
+        ? slot.nearest_bind_group
+        : slot.bind_group;
+    if (source_bind_group == nullptr) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "An inlined semantic layer composite source bind group is absent.");
+    }
+    const std::uint64_t vertex_end =
+        (static_cast<std::uint64_t>(draw.first_vertex) +
+            static_cast<std::uint64_t>(draw.quad_count) * 4U) *
+        sizeof(::progpu::native::vector_vertex);
+    if (vertex_end > engine.semantic_layer_vertex_buffer_size) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "An inlined semantic layer composite draw reads outside the layer vertex buffer.");
+    }
+    semantic_span_record_commands::set_pipeline(&store, pipeline);
+    semantic_span_record_commands::set_bind_group(&store, 0U, target_uniform_group);
+    semantic_span_record_commands::set_bind_group(&store, 1U, source_bind_group);
+    if (masked) {
+        semantic_span_record_commands::set_bind_group(&store, 2U, mask_bind_group);
+    }
+    semantic_span_record_commands::set_vertex_buffer(
+        &store, engine.semantic_layer_vertex_buffer, engine.semantic_layer_vertex_buffer_size);
+    semantic_span_record_commands::set_index_buffer(
+        &store, engine.layer_index_buffer, 0U);
+    semantic_span_record_commands::draw_indexed(
+        &store,
+        draw.quad_count * 6U,
+        0U,
+        static_cast<std::int32_t>(draw.first_vertex));
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
 template<typename Commands>
 progpu_native_status encode_semantic_solid_box_draw(
     progpu_native_engine& engine,

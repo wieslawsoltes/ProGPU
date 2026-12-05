@@ -33,7 +33,8 @@ constexpr std::uint32_t known_resource_flags =
     PROGPU_NATIVE_SCENE_GLYPH_OUTLINE_KEYS;
 constexpr std::uint32_t known_command_flags =
     PROGPU_NATIVE_SCENE_RECORD_REQUIRED |
-    PROGPU_NATIVE_SCENE_GLYPH_STYLED;
+    PROGPU_NATIVE_SCENE_GLYPH_STYLED |
+    PROGPU_NATIVE_SCENE_GLYPH_COMPACT;
 
 template<typename T>
 T read_record(const std::byte* bytes, std::size_t offset) noexcept {
@@ -1193,8 +1194,11 @@ validation_result validate(
             }
             continue;
         }
-        if ((command.flags & PROGPU_NATIVE_SCENE_GLYPH_STYLED) != 0U &&
-            command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN) {
+        if (((command.flags & PROGPU_NATIVE_SCENE_GLYPH_STYLED) != 0U &&
+                command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN) ||
+            ((command.flags & PROGPU_NATIVE_SCENE_GLYPH_COMPACT) != 0U &&
+                (command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN ||
+                    (command.flags & PROGPU_NATIVE_SCENE_GLYPH_STYLED) == 0U))) {
             return fail(
                 header,
                 PROGPU_NATIVE_SCENE_VALIDATION_RECORD,

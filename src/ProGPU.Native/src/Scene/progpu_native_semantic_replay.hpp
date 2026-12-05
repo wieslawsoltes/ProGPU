@@ -437,6 +437,10 @@ struct semantic_render_bundle_span {
     bool has_composite_scissor = false;
     bool composite_drawable = true;
     bool composite_nearest = false;
+    // True when a group-page pop_layer composite was inlined into the parent
+    // target's unified span_draws; kept as a lightweight marker only so
+    // open_groups in the page replay pass stays balanced.
+    bool inlined_composite = false;
 };
 
 struct semantic_layer_slot {

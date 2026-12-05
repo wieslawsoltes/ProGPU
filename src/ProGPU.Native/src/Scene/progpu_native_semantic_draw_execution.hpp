@@ -76,6 +76,13 @@ progpu_native_status record_semantic_image_draw(
     WGPUBindGroup mask_bind_group,
     WGPUBindGroup mask_chain_bind_group);
 
+progpu_native_status record_semantic_layer_composite_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    const semantic_layer_composite_draw& draw,
+    std::uint32_t target_layer,
+    WGPUBindGroup mask_bind_group);
+
 progpu_native_status record_semantic_solid_box_draw(
     progpu_native_engine& engine,
     semantic_span_command_store& store,

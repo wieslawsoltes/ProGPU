@@ -1366,98 +1366,7 @@ progpu_native_status render_glyphs(
                 }
             }
 
-            bool direct_upright_ok =
-                engine->semantic_prepare_only &&
-                !engine->semantic_compile_only &&
-                !engine->compiled->late_translation &&
-                engine->compiled->glyph_draw_active &&
-                !use_group_layer &&
-                engine->native_text_upright_pipeline != nullptr &&
-                frame->dpi_scale > 0.0F &&
-                frame->glyph_count != 0U &&
-                engine->compiled->glyph_cache.paints.empty() &&
-                engine->compiled->glyph_cache.style_indices.size() == frame->glyph_count &&
-                engine->compiled->glyph_cache.inline_clips.size() == frame->glyph_count &&
-                engine->compiled->glyph_cache.paint_indices.size() == frame->glyph_count &&
-                engine->compiled->glyph_cache.color_bitmap_indices.size() == frame->glyph_count;
-            if (direct_upright_ok) {
-                for (const auto& draw : engine->compiled->glyph_cache.draws) {
-                    if (!draw.uses_inline_clip) {
-                        direct_upright_ok = false;
-                        break;
-                    }
-                }
-            }
-            if (direct_upright_ok) {
-                const bool trusted =
-                    (engine->engine_flags & PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM) != 0U;
-                const float inv_dpi = 1.0F / frame->dpi_scale;
-                const auto* const style_indices = engine->compiled->glyph_cache.style_indices.data();
-                const auto* const inline_clips = engine->compiled->glyph_cache.inline_clips.data();
-                const auto* const paint_indices = engine->compiled->glyph_cache.paint_indices.data();
-                const auto* const color_bitmaps = engine->compiled->glyph_cache.color_bitmap_indices.data();
-                const auto* const styles = engine->compiled->text_style_cache.styles.data();
-                const std::size_t style_count = engine->compiled->text_style_cache.styles.size();
-                const auto* const rasters = engine->glyph_rasters.data();
-                const std::size_t raster_count = engine->glyph_rasters.size();
-                auto& out_upright = engine->compiled->upright_glyph_instances;
-                out_upright.resize(frame->glyph_count);
-                auto* const dst = out_upright.data();
-                for (std::size_t index = 0U; index < frame->glyph_count; ++index) {
-                    const auto& glyph = frame->glyphs[index];
-                    const std::uint32_t style_idx = style_indices[index];
-                    if (color_bitmaps[index] != PROGPU_NATIVE_SCENE_NO_INDEX ||
-                        paint_indices[index] != PROGPU_NATIVE_SCENE_NO_INDEX ||
-                        style_idx == PROGPU_NATIVE_SCENE_NO_INDEX ||
-                        style_idx >= style_count || style_idx > 0xFFFFFU ||
-                        glyph.basis_x.x != 1.0F || glyph.basis_x.y != 0.0F ||
-                        glyph.basis_y.x != 0.0F || glyph.basis_y.y != 1.0F ||
-                        glyph.atlas_to_logical_scale != 1.0F ||
-                        glyph.bold_offset != 0.0F || glyph.italic_skew != 0.0F ||
-                        glyph.outline_index >= raster_count ||
-                        (!trusted && (glyph.reserved != 0U || glyph.reserved2 != 0.0F ||
-                            !progpu::native::is_finite(glyph.position) ||
-                            !progpu::native::is_finite(glyph.color)))) {
-                        direct_upright_ok = false;
-                        break;
-                    }
-                    const auto& st = styles[style_idx];
-                    if (st.text_rendering_mode == PROGPU_NATIVE_SCENE_TEXT_CLEARTYPE ||
-                        st.coverage_transfer > 255U) {
-                        direct_upright_ok = false;
-                        break;
-                    }
-                    const auto& raster = rasters[glyph.outline_index];
-                    if (raster.width == 0U || raster.height == 0U ||
-                        raster.atlas_x > 65535U || raster.atlas_y > 65535U ||
-                        raster.width > 65535U || raster.height > 65535U) {
-                        direct_upright_ok = false;
-                        break;
-                    }
-                    progpu::native::gpu_upright_glyph_instance u{};
-                    u.pos_xy[0] = glyph.position.x + raster.x_start * inv_dpi;
-                    u.pos_xy[1] = glyph.position.y + raster.y_start * inv_dpi;
-                    u.atlas_xy = raster.atlas_x | (raster.atlas_y << 16U);
-                    u.atlas_wh = raster.width | (raster.height << 16U);
-                    u.style_packed = style_idx | (st.coverage_transfer << 20U);
-                    u.color_rgba8 = 0U;
-                    u.clip_packed = inline_clips[index];
-                    u.flags = 0U;
-                    dst[index] = u;
-                }
-                if (direct_upright_ok) {
-                    engine->compiled->upright_glyphs_direct = true;
-                } else {
-                    out_upright.clear();
-                }
-            }
-
-            if (!direct_upright_ok) {
-            engine->compiled->glyph_instances.reserve(frame->glyph_count);
-            engine->compiled->glyph_source_alphas.reserve(frame->glyph_count);
-            for (std::size_t index = 0U;
-                 index < frame->glyph_count;
-                 ++index) {
+            const auto append_glyph96 = [&](std::size_t index) -> progpu_native_status {
                 const auto& glyph = frame->glyphs[index];
                 const bool has_color_bitmap =
                     engine->compiled->glyph_draw_active &&
@@ -1592,7 +1501,130 @@ progpu_native_status render_glyphs(
                 }
                 engine->compiled->glyph_instances.push_back(instance);
                 engine->compiled->glyph_source_alphas.push_back(glyph.color.a);
+                return PROGPU_NATIVE_STATUS_SUCCESS;
+            };
+
+            bool hybrid_upright_eligible =
+                engine->semantic_prepare_only &&
+                !engine->semantic_compile_only &&
+                !engine->compiled->late_translation &&
+                engine->compiled->glyph_draw_active &&
+                !use_group_layer &&
+                engine->native_text_upright_pipeline != nullptr &&
+                frame->dpi_scale > 0.0F &&
+                frame->glyph_count != 0U &&
+                engine->compiled->glyph_cache.paints.empty() &&
+                engine->compiled->glyph_cache.style_indices.size() == frame->glyph_count &&
+                engine->compiled->glyph_cache.inline_clips.size() == frame->glyph_count &&
+                engine->compiled->glyph_cache.paint_indices.size() == frame->glyph_count &&
+                engine->compiled->glyph_cache.color_bitmap_indices.size() == frame->glyph_count;
+            if (hybrid_upright_eligible) {
+                std::size_t draw_total = 0U;
+                for (const auto& draw : engine->compiled->glyph_cache.draws) {
+                    draw_total += draw.instance_count;
+                }
+                hybrid_upright_eligible = draw_total == frame->glyph_count;
             }
+            if (hybrid_upright_eligible) {
+                const bool trusted =
+                    (engine->engine_flags & PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM) != 0U;
+                const float inv_dpi = 1.0F / frame->dpi_scale;
+                const auto* const style_indices = engine->compiled->glyph_cache.style_indices.data();
+                const auto* const inline_clips = engine->compiled->glyph_cache.inline_clips.data();
+                const auto* const paint_indices = engine->compiled->glyph_cache.paint_indices.data();
+                const auto* const color_bitmaps = engine->compiled->glyph_cache.color_bitmap_indices.data();
+                const auto* const styles = engine->compiled->text_style_cache.styles.data();
+                const std::size_t style_count = engine->compiled->text_style_cache.styles.size();
+                const auto* const rasters = engine->glyph_rasters.data();
+                const std::size_t raster_count = engine->glyph_rasters.size();
+                auto& out_upright = engine->compiled->upright_glyph_instances;
+                if (frame->glyph_count > out_upright.capacity()) {
+                    out_upright.reserve(frame->glyph_count);
+                }
+                std::size_t src_cursor = 0U;
+                for (auto& draw : engine->compiled->glyph_cache.draws) {
+                    const std::size_t src_first = src_cursor;
+                    const std::size_t src_count = draw.instance_count;
+                    src_cursor += src_count;
+                    bool draw_upright_ok = draw.uses_inline_clip &&
+                        draw.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        src_count != 0U;
+                    if (draw_upright_ok) {
+                        const std::size_t upright_start = out_upright.size();
+                        out_upright.resize(upright_start + src_count);
+                        auto* const dst = out_upright.data() + upright_start;
+                        for (std::size_t offset = 0U; offset < src_count; ++offset) {
+                            const std::size_t index = src_first + offset;
+                            const auto& glyph = frame->glyphs[index];
+                            const std::uint32_t style_idx = style_indices[index];
+                            if (color_bitmaps[index] != PROGPU_NATIVE_SCENE_NO_INDEX ||
+                                paint_indices[index] != PROGPU_NATIVE_SCENE_NO_INDEX ||
+                                style_idx == PROGPU_NATIVE_SCENE_NO_INDEX ||
+                                style_idx >= style_count || style_idx > 0xFFFFFU ||
+                                glyph.basis_x.x != 1.0F || glyph.basis_x.y != 0.0F ||
+                                glyph.basis_y.x != 0.0F || glyph.basis_y.y != 1.0F ||
+                                glyph.atlas_to_logical_scale != 1.0F ||
+                                glyph.bold_offset != 0.0F || glyph.italic_skew != 0.0F ||
+                                glyph.outline_index >= raster_count ||
+                                (!trusted && (glyph.reserved != 0U || glyph.reserved2 != 0.0F ||
+                                    !progpu::native::is_finite(glyph.position) ||
+                                    !progpu::native::is_finite(glyph.color)))) {
+                                draw_upright_ok = false;
+                                break;
+                            }
+                            const auto& st = styles[style_idx];
+                            if (st.text_rendering_mode == PROGPU_NATIVE_SCENE_TEXT_CLEARTYPE ||
+                                st.coverage_transfer > 255U) {
+                                draw_upright_ok = false;
+                                break;
+                            }
+                            const auto& raster = rasters[glyph.outline_index];
+                            if (raster.width == 0U || raster.height == 0U ||
+                                raster.atlas_x > 65535U || raster.atlas_y > 65535U ||
+                                raster.width > 65535U || raster.height > 65535U) {
+                                draw_upright_ok = false;
+                                break;
+                            }
+                            progpu::native::gpu_upright_glyph_instance u{};
+                            u.pos_xy[0] = glyph.position.x + raster.x_start * inv_dpi;
+                            u.pos_xy[1] = glyph.position.y + raster.y_start * inv_dpi;
+                            u.atlas_xy = raster.atlas_x | (raster.atlas_y << 16U);
+                            u.atlas_wh = raster.width | (raster.height << 16U);
+                            u.style_packed = style_idx | (st.coverage_transfer << 20U);
+                            u.color_rgba8 = 0U;
+                            u.clip_packed = inline_clips[index];
+                            u.flags = 0U;
+                            dst[offset] = u;
+                        }
+                        if (draw_upright_ok) {
+                            draw.first_instance = static_cast<std::uint32_t>(upright_start);
+                            draw.uses_upright_fast = true;
+                            continue;
+                        }
+                        out_upright.resize(upright_start);
+                    }
+                    const std::size_t g96_start = engine->compiled->glyph_instances.size();
+                    for (std::size_t offset = 0U; offset < src_count; ++offset) {
+                        const auto status = append_glyph96(src_first + offset);
+                        if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                            return status;
+                        }
+                    }
+                    draw.first_instance = static_cast<std::uint32_t>(g96_start);
+                    draw.uses_upright_fast = false;
+                }
+                if (engine->compiled->glyph_instances.empty() && !out_upright.empty()) {
+                    engine->compiled->upright_glyphs_direct = true;
+                }
+            } else {
+                engine->compiled->glyph_instances.reserve(frame->glyph_count);
+                engine->compiled->glyph_source_alphas.reserve(frame->glyph_count);
+                for (std::size_t index = 0U; index < frame->glyph_count; ++index) {
+                    const auto status = append_glyph96(index);
+                    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                        return status;
+                    }
+                }
             }
 
             if (retain_compiled_payload) {
@@ -1749,6 +1781,17 @@ progpu_native_status render_glyphs(
             engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
         }
     } else if (engine->compiled->upright_glyphs_direct) {
+        if (!engine->semantic_compile_only) {
+            const gpu_uniforms frame_uniforms = create_uniforms(
+                frame->width,
+                frame->height,
+                frame->dpi_scale);
+            uploaded_uniforms = engine->upload_uniform_if_changed(
+                engine->analytic_uniform_buffer,
+                frame_uniforms,
+                engine->cached_analytic_uniforms,
+                engine->analytic_uniform_cache_valid);
+        }
         engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
     }
     // A rebuild whose outlines are all in the atlas has no raster work.
