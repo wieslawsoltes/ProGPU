@@ -861,6 +861,12 @@ progpu_native_status record_semantic_layer_composite_draw(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "An inlined semantic layer composite source bind group is absent.");
     }
+    constexpr std::uint32_t max_batched_layer_quads = 512U;
+    if (draw.quad_count > max_batched_layer_quads) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "An inlined semantic layer composite draw exceeds the layer index buffer.");
+    }
     const std::uint64_t vertex_end =
         (static_cast<std::uint64_t>(draw.first_vertex) +
             static_cast<std::uint64_t>(draw.quad_count) * 4U) *
@@ -879,7 +885,9 @@ progpu_native_status record_semantic_layer_composite_draw(
     semantic_span_record_commands::set_vertex_buffer(
         &store, engine.semantic_layer_vertex_buffer, engine.semantic_layer_vertex_buffer_size);
     semantic_span_record_commands::set_index_buffer(
-        &store, engine.layer_index_buffer, 0U);
+        &store,
+        engine.layer_index_buffer,
+        static_cast<std::uint64_t>(max_batched_layer_quads) * 6U * sizeof(std::uint32_t));
     semantic_span_record_commands::draw_indexed(
         &store,
         draw.quad_count * 6U,

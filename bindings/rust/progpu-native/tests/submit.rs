@@ -380,10 +380,10 @@ fn hybrid_upright_and_rotated_glyph_runs_render_together() {
     let (texture, view) = gpu.target(SIZE, SIZE);
     // Submit two generations so generation 2 exercises the steady-state hybrid
     // direct-upright (32B) + rotated (96B) path once native_text_upright_pipeline is warm.
+    let bytes2 = build_scene(2);
     let pixels = unsafe {
         let bytes1 = build_scene(1);
         submit_scene_stream(gpu.engine, &frame(view as usize), &bytes1).unwrap();
-        let bytes2 = build_scene(2);
         submit_scene_stream(gpu.engine, &frame(view as usize), &bytes2).unwrap();
         gpu.read_rgba8(texture, SIZE, SIZE)
     };
@@ -395,6 +395,26 @@ fn hybrid_upright_and_rotated_glyph_runs_render_together() {
     let r = px(45, 41);
     assert!(g[1] > 180 && g[0] < 60, "expected upright green glyph at (11,15), got {g:?}");
     assert!(r[0] > 180 && r[1] < 60, "expected rotated red glyph at (45,41), got {r:?}");
+
+    // Re-rendering the same stream into a resized target rebuilds semantic_glyph_page
+    // and must keep uses_upright_fast / first_instance consistent.
+    let resized = SIZE + 16;
+    let (texture_r, view_r) = gpu.target(resized, resized);
+    let mut frame_r = frame(view_r as usize);
+    frame_r.width = resized;
+    frame_r.height = resized;
+    let pixels_r = unsafe {
+        submit_scene_stream(gpu.engine, &frame_r, &bytes2).unwrap();
+        gpu.read_rgba8(texture_r, resized, resized)
+    };
+    let px_r = |x: u32, y: u32| {
+        let i = ((y * resized + x) * 4) as usize;
+        [pixels_r[i], pixels_r[i + 1], pixels_r[i + 2], pixels_r[i + 3]]
+    };
+    let gr = px_r(11, 15);
+    let rr = px_r(45, 41);
+    assert!(gr[1] > 180 && gr[0] < 60, "expected resized upright green glyph at (11,15), got {gr:?}");
+    assert!(rr[0] > 180 && rr[1] < 60, "expected resized rotated red glyph at (45,41), got {rr:?}");
 }
 
 #[test]

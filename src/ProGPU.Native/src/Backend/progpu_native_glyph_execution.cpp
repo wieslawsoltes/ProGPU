@@ -1640,6 +1640,14 @@ progpu_native_status render_glyphs(
                     }
                 }
             } else {
+                if (engine->compiled->glyph_draw_active) {
+                    std::size_t reset_cursor = 0U;
+                    for (auto& draw : engine->compiled->glyph_cache.draws) {
+                        draw.first_instance = static_cast<std::uint32_t>(reset_cursor);
+                        draw.uses_upright_fast = false;
+                        reset_cursor += draw.instance_count;
+                    }
+                }
                 engine->compiled->glyph_instances.reserve(frame->glyph_count);
                 engine->compiled->glyph_source_alphas.reserve(frame->glyph_count);
                 for (std::size_t index = 0U; index < frame->glyph_count; ++index) {
@@ -1804,7 +1812,8 @@ progpu_native_status render_glyphs(
             engine->compiled->glyph_gpu_cache_valid = retain_compiled_payload;
         }
     } else if (engine->compiled->upright_glyphs_direct) {
-        if (!engine->semantic_compile_only) {
+        if (!engine->semantic_compile_only &&
+            engine->analytic_uniform_buffer != nullptr) {
             const gpu_uniforms frame_uniforms = create_uniforms(
                 frame->width,
                 frame->height,

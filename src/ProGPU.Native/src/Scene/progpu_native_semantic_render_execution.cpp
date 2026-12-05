@@ -4790,6 +4790,7 @@ progpu_native_status render_scene(
         semantic_glyph_page.target_height = frame->height;
         semantic_glyph_page.cache_valid = true;
         compiled.glyph_gpu_scene_hash = 0U;
+        compiled.glyph_cache_valid = false;
     }
 
     const bool any_glyph_uses_inline_clip = semantic_glyph_draw_count != 0U &&
