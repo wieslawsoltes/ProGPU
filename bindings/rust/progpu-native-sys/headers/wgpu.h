@@ -1545,13 +1545,52 @@ extern "C"
     WGPUShaderModule wgpuDeviceCreateShaderModuleTrusted(WGPUDevice device, WGPUShaderModuleDescriptor const * descriptor, WGPUShaderRuntimeChecks runtimeChecks);
 
 /**
- * Native-object interop (macOS and iOS; FerroUI/wgpu-native, branch progpu/wgpu-30).
- * A device for the host's id<MTLDevice> with the host's id<MTLCommandQueue> of it as its queue,
- * and a texture of a host id<MTLTexture> of that device: a platform that presents its own frames
- * hands its renderer the texture of each frame. Null on failure.
+ * Native-object interop (FerroUI/wgpu-native, branch progpu/wgpu-30).
+ *
+ * macOS and iOS (Metal): a device for the host's id<MTLDevice> with the host's id<MTLCommandQueue>,
+ * and a texture wrapping a host id<MTLTexture> of that device. Null on failure.
  */
 WGPU_EXPORT WGPUDevice wgpuInstanceCreateDeviceFromMetal(WGPUInstance instance, void * mtlDevice, void * mtlCommandQueue, WGPUDeviceDescriptor const * descriptor);
 WGPU_EXPORT WGPUTexture wgpuDeviceCreateTextureFromMetal(WGPUDevice device, void * mtlTexture, WGPUTextureDescriptor const * descriptor);
+
+/**
+ * Windows Direct3D 12 native-object interop: query the 8-byte little-endian adapter LUID and open
+ * an NT shared handle (D3D11TextureNtHandle) as a texture on the device. Null / 0 on failure.
+ */
+WGPU_EXPORT WGPUBool wgpuDeviceGetDx12AdapterLuid(WGPUDevice device, uint8_t * outLuid);
+WGPU_EXPORT WGPUTexture wgpuDeviceCreateTextureFromDx12SharedHandle(WGPUDevice device, void * ntHandle, WGPUTextureDescriptor const * descriptor);
+
+/**
+ * Linux and Android Vulkan DMA-BUF interop: create a Vulkan device with the DMA-BUF extensions
+ * enabled, query the 16-byte VkPhysicalDeviceIDProperties::deviceUUID, enumerate sampled
+ * DRM format/modifier pairs (XR24, XB24, NV12), and import one explicit-modifier DMA-BUF plane
+ * as a sampled texture (acquiring it from VK_QUEUE_FAMILY_FOREIGN_EXT).
+ */
+typedef struct WGPUDmaBufFormat {
+    uint32_t drmFormat;
+    uint32_t _padding;
+    uint64_t drmModifier;
+} WGPUDmaBufFormat;
+
+typedef struct WGPUDmaBufPlaneDescriptor {
+    int32_t fd;
+    uint32_t stride;
+    uint32_t offset;
+    uint32_t _padding;
+    uint64_t modifier;
+    uint64_t memorySize;
+} WGPUDmaBufPlaneDescriptor;
+
+WGPU_EXPORT WGPUDevice wgpuAdapterCreateDeviceWithVulkanDmaBuf(WGPUAdapter adapter, WGPUDeviceDescriptor const * descriptor);
+WGPU_EXPORT WGPUBool wgpuDeviceGetVulkanDeviceUuid(WGPUDevice device, uint8_t * outUuid);
+WGPU_EXPORT size_t wgpuDeviceEnumerateVulkanDmaBufFormats(WGPUDevice device, WGPUDmaBufFormat * outFormats, size_t capacity);
+WGPU_EXPORT WGPUTexture wgpuDeviceCreateTextureFromVulkanDmaBuf(WGPUDevice device, WGPUDmaBufPlaneDescriptor const * plane, WGPUTextureDescriptor const * descriptor);
+
+/**
+ * OpenGL / GLES native-object interop (Linux, Android, Windows): wrap a borrowed 2D GL texture
+ * name belonging to the device's GL context. The owner retains deletion responsibility.
+ */
+WGPU_EXPORT WGPUTexture wgpuDeviceCreateTextureFromGlesTexture(WGPUDevice device, uint32_t glTextureName, WGPUTextureDescriptor const * descriptor);
 
 #ifdef __cplusplus
 } // extern "C"

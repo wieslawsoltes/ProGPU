@@ -463,6 +463,29 @@ void progpu_native_browser_bridge_sync_limits(void) {
     progpu_native_browser_bridge_set_limits(max_dim, max_buf, max_storage, max_bg);
 }
 
+int progpu_native_browser_bridge_copy_external_video_frame(
+    uint32_t target_id,
+    uintptr_t dst_texture,
+    uint32_t frame_id,
+    uint32_t width,
+    uint32_t height,
+    uint32_t flip_y) {
+    if (dst_texture == 0U || frame_id == 0U || width == 0U || height == 0U) {
+        return 0;
+    }
+    auto& st = bridge();
+    st.active_target_id = target_id;
+    {
+        CommandWriter cmd(74U); // CopyExternalVideoFrame
+        append_u32(cmd.buf(), static_cast<uint32_t>(dst_texture));
+        append_u32(cmd.buf(), frame_id);
+        append_u32(cmd.buf(), width);
+        append_u32(cmd.buf(), height);
+        append_u32(cmd.buf(), flip_y != 0U ? 1U : 0U);
+    }
+    return flush_packet(target_id);
+}
+
 /* --- WebGPU C ABI implementations backed by the PGPU packet stream --- */
 
 WGPUInstance wgpuCreateInstance(WGPUInstanceDescriptor const* /*descriptor*/) {

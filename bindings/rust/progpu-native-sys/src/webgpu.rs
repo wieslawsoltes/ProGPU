@@ -5775,3 +5775,60 @@ unsafe extern "C" {
         descriptor: *const WGPUTextureDescriptor,
     ) -> WGPUTexture;
 }
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct WGPUDmaBufFormat {
+    pub drmFormat: u32,
+    pub _padding: u32,
+    pub drmModifier: u64,
+}
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct WGPUDmaBufPlaneDescriptor {
+    pub fd: i32,
+    pub stride: u32,
+    pub offset: u32,
+    pub _padding: u32,
+    pub modifier: u64,
+    pub memorySize: u64,
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceGetDx12AdapterLuid(device: WGPUDevice, outLuid: *mut u8) -> WGPUBool;
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceCreateTextureFromDx12SharedHandle(
+        device: WGPUDevice,
+        ntHandle: *mut ::core::ffi::c_void,
+        descriptor: *const WGPUTextureDescriptor,
+    ) -> WGPUTexture;
+}
+unsafe extern "C" {
+    pub fn wgpuAdapterCreateDeviceWithVulkanDmaBuf(
+        adapter: WGPUAdapter,
+        descriptor: *const WGPUDeviceDescriptor,
+    ) -> WGPUDevice;
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceGetVulkanDeviceUuid(device: WGPUDevice, outUuid: *mut u8) -> WGPUBool;
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceEnumerateVulkanDmaBufFormats(
+        device: WGPUDevice,
+        outFormats: *mut WGPUDmaBufFormat,
+        capacity: usize,
+    ) -> usize;
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceCreateTextureFromVulkanDmaBuf(
+        device: WGPUDevice,
+        plane: *const WGPUDmaBufPlaneDescriptor,
+        descriptor: *const WGPUTextureDescriptor,
+    ) -> WGPUTexture;
+}
+unsafe extern "C" {
+    pub fn wgpuDeviceCreateTextureFromGlesTexture(
+        device: WGPUDevice,
+        glTextureName: u32,
+        descriptor: *const WGPUTextureDescriptor,
+    ) -> WGPUTexture;
+}
