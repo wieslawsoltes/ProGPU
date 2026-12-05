@@ -2782,17 +2782,26 @@ progpu_native_status render_scene(
         const bool need_path = semantic_path_draw_count != 0U && !semantic_path_page_hit;
         const bool need_glyph = semantic_glyph_draw_count != 0U && !semantic_glyph_page_hit;
         const bool need_image = semantic_image_draw_count != 0U && !semantic_image_page_hit;
-        if (need_analytic || need_path || need_glyph || need_image || compiled.inline_analytic_clips.empty()) {
-            if (compiled.inline_analytic_clips.size() > 1U &&
-                (semantic_analytic_page_hit || semantic_path_page_hit ||
-                    semantic_glyph_page_hit || semantic_image_page_hit)) {
-                semantic_analytic_page_hit = false;
-                semantic_path_page_hit = false;
-                semantic_glyph_page_hit = false;
-                semantic_image_page_hit = false;
-            }
+        const bool any_page_hit =
+            semantic_analytic_page_hit || semantic_path_page_hit ||
+            semantic_glyph_page_hit || semantic_image_page_hit;
+        if (compiled.inline_analytic_clips.empty()) {
             compiled.inline_analytic_clips.assign(1U, gpu_mask_sampling_uniforms{});
             inline_clips_rebuilt = true;
+        } else if (need_analytic || need_path || need_glyph || need_image) {
+            // Preserve existing clip indices during incremental single-page updates so unrelated
+            // cached pages (e.g. color glyphs on an image update) are never invalidated; only
+            // reset the table on a full rebuild or when the incremental clip table exceeds 512.
+            if (!any_page_hit || compiled.inline_analytic_clips.size() > 512U) {
+                if (compiled.inline_analytic_clips.size() > 1U && any_page_hit) {
+                    semantic_analytic_page_hit = false;
+                    semantic_path_page_hit = false;
+                    semantic_glyph_page_hit = false;
+                    semantic_image_page_hit = false;
+                }
+                compiled.inline_analytic_clips.assign(1U, gpu_mask_sampling_uniforms{});
+                inline_clips_rebuilt = true;
+            }
         }
     }
     const auto try_get_command_pixel_bounds = [&](
@@ -3049,6 +3058,25 @@ progpu_native_status render_scene(
                 return true;
             }
         }
+        // On incremental updates where existing clips were preserved, scan for an identical
+        // clip sequence before appending so repeated partial updates do not grow the table.
+        if (!inline_clips_rebuilt &&
+            compiled.inline_analytic_clips.size() >= 1U + static_cast<std::size_t>(clip_count)) {
+            const std::size_t limit =
+                compiled.inline_analytic_clips.size() - static_cast<std::size_t>(clip_count);
+            for (std::size_t existing_base = 1U; existing_base <= limit; ++existing_base) {
+                if (std::memcmp(
+                        compiled.inline_analytic_clips.data() + existing_base,
+                        clip_uniforms.data(),
+                        static_cast<std::size_t>(clip_count) * sizeof(gpu_mask_sampling_uniforms)) == 0) {
+                    const std::uint32_t existing =
+                        (clip_count << 24U) | static_cast<std::uint32_t>(existing_base);
+                    inline_clip_content_cache[content_hash] = existing;
+                    out_clip_packed = existing;
+                    return true;
+                }
+            }
+        }
         if (compiled.inline_analytic_clips.size() + clip_count >= 0x00FFFFFFU) {
             return false;
         }
@@ -3057,6 +3085,7 @@ progpu_native_status render_scene(
         for (std::uint32_t ci = 0U; ci < clip_count; ++ci) {
             compiled.inline_analytic_clips.push_back(clip_uniforms[ci]);
         }
+        inline_clips_rebuilt = true;
         const std::uint32_t packed = (clip_count << 24U) | base;
         inline_clip_content_cache[content_hash] = packed;
         out_clip_packed = packed;
@@ -4082,7 +4111,7 @@ progpu_native_status render_scene(
             std::size_t seg_count,
             const progpu_native_scene_brush* brush,
             semantic_monotone_area_draw& out_draw) -> bool {
-            if (!can_use_fast_instanced || seg_count < 3U || seg_count > 4096U ||
+            if (!can_use_fast_instanced || seg_count < 5U || seg_count > 4096U ||
                 raw_path.boolean_node_count != 0U) {
                 return false;
             }
