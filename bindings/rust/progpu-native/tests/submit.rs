@@ -329,13 +329,22 @@ fn hybrid_upright_and_rotated_glyph_runs_render_together() {
         let s_green = writer.add_text_style(&green).unwrap();
         let s_red = writer.add_text_style(&red).unwrap();
 
-        // Upright compact glyph at baseline y=20 -> covers x in [6..16], y in [10..20].
+        // Upright compact glyph run (>= 64 glyphs so steady-state hybrid 32B+96B split engages).
+        // First glyph at (6, 20) -> covers x in [6..16], y in [10..20].
+        let mut upright_glyphs = Vec::with_capacity(64);
+        for idx in 0..64u32 {
+            upright_glyphs.push(progpu_native_compact_glyph {
+                outline_index: 0,
+                x: 6.0 + (idx % 4) as f32 * 0.25,
+                y: 20.0,
+            });
+        }
         writer
             .draw_compact_glyph_run(
                 res,
-                &[progpu_native_compact_glyph { outline_index: 0, x: 6.0, y: 20.0 }],
+                &upright_glyphs,
                 1.0,
-                progpu_native_image_rect { x: 6.0, y: 10.0, width: 10.0, height: 10.0 },
+                progpu_native_image_rect { x: 6.0, y: 10.0, width: 12.0, height: 10.0 },
                 NO_INDEX,
                 s_green,
             )

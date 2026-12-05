@@ -1615,6 +1615,29 @@ progpu_native_status render_glyphs(
                 }
                 if (engine->compiled->glyph_instances.empty() && !out_upright.empty()) {
                     engine->compiled->upright_glyphs_direct = true;
+                } else if (!engine->compiled->glyph_instances.empty() &&
+                    !out_upright.empty() && out_upright.size() < 64U) {
+                    // For tiny mixed frames (< 64 upright glyphs alongside rotated,
+                    // color-bitmap, or ClearType glyphs), keep all glyphs in the
+                    // unified 96-byte vertex stream so a single draw call handles
+                    // the span without an extra pipeline switch.
+                    out_upright.clear();
+                    engine->compiled->glyph_instances.clear();
+                    engine->compiled->glyph_source_alphas.clear();
+                    engine->compiled->glyph_instances.reserve(frame->glyph_count);
+                    engine->compiled->glyph_source_alphas.reserve(frame->glyph_count);
+                    std::size_t reset_cursor = 0U;
+                    for (auto& draw : engine->compiled->glyph_cache.draws) {
+                        draw.first_instance = static_cast<std::uint32_t>(reset_cursor);
+                        draw.uses_upright_fast = false;
+                        reset_cursor += draw.instance_count;
+                    }
+                    for (std::size_t index = 0U; index < frame->glyph_count; ++index) {
+                        const auto status = append_glyph96(index);
+                        if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+                            return status;
+                        }
+                    }
                 }
             } else {
                 engine->compiled->glyph_instances.reserve(frame->glyph_count);
