@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && !defined(PROGPU_NATIVE_BROWSER_BRIDGE_EXTERNAL_JS)
 #include <emscripten/em_js.h>
 EM_JS(int, progpu_browser_submit_packet, (uint32_t target_id, const uint8_t* data, size_t length), {
     var bridge = globalThis.__ferrouiProGpuBridge;
@@ -52,6 +52,16 @@ EM_JS(uint32_t, progpu_browser_js_max_bind_groups, (), {
     return (bridge && typeof bridge.maxBindGroups === 'function')
         ? (bridge.maxBindGroups() >>> 0) : 4;
 });
+#elif defined(__EMSCRIPTEN__)
+extern "C" {
+int progpu_browser_submit_packet(uint32_t target_id, const uint8_t* data, size_t length);
+int progpu_browser_js_is_ready(void);
+uint32_t progpu_browser_js_preferred_format(void);
+uint32_t progpu_browser_js_max_texture_dim_2d(void);
+uint32_t progpu_browser_js_max_buffer_mb(void);
+uint32_t progpu_browser_js_max_storage_mb(void);
+uint32_t progpu_browser_js_max_bind_groups(void);
+}
 #else
 static int progpu_browser_submit_packet(
     uint32_t /*target_id*/,
@@ -130,7 +140,11 @@ struct BridgeState {
 };
 
 BridgeState& bridge() {
+#if defined(__EMSCRIPTEN_PTHREADS__)
+    thread_local BridgeState state;
+#else
     static BridgeState state;
+#endif
     return state;
 }
 

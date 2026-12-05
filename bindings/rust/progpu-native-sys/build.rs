@@ -125,10 +125,11 @@ fn build_browser(source: &Path) -> Result<(), String> {
     let threads = target_features.split(',').any(|feature| feature == "atomics")
         || emcc_cflags.split_whitespace().any(|flag| flag == "-pthread")
         || cxx_flags.split_whitespace().any(|flag| flag == "-pthread");
-    let build_dir_name = if threads {
-        "progpu-native-browser-bridge-threads"
-    } else {
-        "progpu-native-browser-bridge"
+    let external_js = threads || env::var_os("CARGO_FEATURE_EXTERNAL_BROWSER_JS").is_some();
+    let build_dir_name = match (threads, external_js) {
+        (true, _) => "progpu-native-browser-bridge-threads",
+        (false, true) => "progpu-native-browser-bridge-extjs",
+        (false, false) => "progpu-native-browser-bridge",
     };
     let build = PathBuf::from(env::var("OUT_DIR").unwrap()).join(build_dir_name);
     fs::create_dir_all(&build).map_err(|error| error.to_string())?;
@@ -146,8 +147,20 @@ fn build_browser(source: &Path) -> Result<(), String> {
             "-DPROGPU_NATIVE_MINIFY_SHADERS=ON",
         ])
         .arg(format!("-DPROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR={}", headers_dir.display()));
+    let mut c_flags = Vec::new();
+    let mut cxx_extra_flags = Vec::new();
     if threads {
-        configure.args(["-DCMAKE_C_FLAGS=-pthread", "-DCMAKE_CXX_FLAGS=-pthread"]);
+        c_flags.push("-pthread");
+        cxx_extra_flags.push("-pthread");
+    }
+    if external_js {
+        cxx_extra_flags.push("-DPROGPU_NATIVE_BROWSER_BRIDGE_EXTERNAL_JS=1");
+    }
+    if !c_flags.is_empty() {
+        configure.arg(format!("-DCMAKE_C_FLAGS={}", c_flags.join(" ")));
+    }
+    if !cxx_extra_flags.is_empty() {
+        configure.arg(format!("-DCMAKE_CXX_FLAGS={}", cxx_extra_flags.join(" ")));
     }
     run(&mut configure)?;
     let mut compile = Command::new("cmake");
