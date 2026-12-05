@@ -153,3 +153,26 @@ inline bool try_merge_semantic_stroke_draw(
     retained.instance_count += next.instance_count;
     return true;
 }
+
+struct semantic_monotone_area_draw {
+    std::uint32_t first_instance = 0U;
+    std::uint32_t instance_count = 0U;
+    float bounds_min[2]{};
+    float bounds_max[2]{};
+
+    bool operator==(const semantic_monotone_area_draw&) const = default;
+};
+
+inline bool try_merge_semantic_monotone_area_draw(
+    semantic_monotone_area_draw& retained,
+    const semantic_monotone_area_draw& next) noexcept {
+    if (retained.instance_count == 0U || next.instance_count == 0U ||
+        retained.instance_count >
+            std::numeric_limits<std::uint32_t>::max() - next.instance_count ||
+        retained.first_instance + retained.instance_count !=
+            next.first_instance) {
+        return false;
+    }
+    retained.instance_count += next.instance_count;
+    return true;
+}

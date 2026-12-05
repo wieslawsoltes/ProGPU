@@ -3,6 +3,8 @@
 
 #include "NativeSolidBoxWgsl.generated.hpp"
 #include "NativeStrokeWgsl.generated.hpp"
+#include "NativeMonotoneAreaWgsl.generated.hpp"
+#include "NativeTextureRetainedClipWgsl.generated.hpp"
 #include "NativeTextClipWgsl.generated.hpp"
 #include "TextUprightWgsl.generated.hpp"
 
@@ -255,6 +257,176 @@ bool ensure_native_fast_pipelines(progpu_native_engine& engine) {
     return engine.native_solid_box_pipeline != nullptr &&
         engine.native_solid_box_opaque_pipeline != nullptr &&
         engine.native_stroke_pipeline != nullptr;
+}
+
+bool ensure_native_monotone_area_pipeline(progpu_native_engine& engine) {
+    if (engine.native_monotone_area_pipeline != nullptr) {
+        return true;
+    }
+    if (!ensure_native_fast_uniform_layout(engine)) {
+        return false;
+    }
+    if (engine.native_monotone_area_shader == nullptr) {
+        engine.native_monotone_area_shader = create_wgsl_module(
+            engine.device,
+            progpu::native::generated::native_monotone_area_wgsl,
+            progpu::native::generated::native_monotone_area_wgsl_size,
+            "ProGPU NativeMonotoneArea.wgsl");
+        if (engine.native_monotone_area_shader == nullptr) {
+            return false;
+        }
+    }
+    WGPUPipelineLayoutDescriptor layout_desc{};
+    layout_desc.label = progpu::native::webgpu::string_view(
+        "ProGPU native monotone-area pipeline layout");
+    layout_desc.bindGroupLayoutCount = 1U;
+    layout_desc.bindGroupLayouts = &engine.native_fast_uniform_layout;
+    WGPUPipelineLayout pipeline_layout =
+        wgpuDeviceCreatePipelineLayout(engine.device, &layout_desc);
+    if (pipeline_layout == nullptr) {
+        return false;
+    }
+    const std::array<WGPUVertexAttribute, 6U> attrs{{
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 0U, 0U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 16U, 1U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 32U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 36U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 40U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 44U, 5U),
+    }};
+    WGPUVertexBufferLayout vbuf_layout{};
+    vbuf_layout.arrayStride = sizeof(progpu::native::gpu_monotone_area_instance);
+    vbuf_layout.stepMode = WGPUVertexStepMode_Instance;
+    vbuf_layout.attributeCount = attrs.size();
+    vbuf_layout.attributes = attrs.data();
+
+    WGPUVertexState vertex_state{};
+    vertex_state.module = engine.native_monotone_area_shader;
+    vertex_state.entryPoint = progpu::native::webgpu::string_view("vs_main");
+    vertex_state.bufferCount = 1U;
+    vertex_state.buffers = &vbuf_layout;
+
+    WGPUBlendState blend{};
+    blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+    blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.color.operation = WGPUBlendOperation_Add;
+    blend.alpha.srcFactor = WGPUBlendFactor_One;
+    blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.alpha.operation = WGPUBlendOperation_Add;
+
+    WGPUColorTargetState target{};
+    target.format = engine.target_format;
+    target.blend = &blend;
+    target.writeMask = WGPUColorWriteMask_All;
+
+    WGPUFragmentState frag{};
+    frag.module = engine.native_monotone_area_shader;
+    frag.entryPoint = progpu::native::webgpu::string_view("fs_main");
+    frag.targetCount = 1U;
+    frag.targets = &target;
+
+    WGPURenderPipelineDescriptor desc{};
+    desc.label = progpu::native::webgpu::string_view("ProGPU native instanced monotone-area pipeline");
+    desc.layout = pipeline_layout;
+    desc.vertex = vertex_state;
+    desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    desc.primitive.frontFace = WGPUFrontFace_CCW;
+    desc.primitive.cullMode = WGPUCullMode_None;
+    desc.multisample.count = 1U;
+    desc.multisample.mask = 0xFFFFFFFFU;
+    desc.fragment = &frag;
+    engine.native_monotone_area_pipeline = engine.pipelines.render(
+        engine.device, ::progpu::native::pipeline_family::native_fast_ui, desc, 0U);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    return engine.native_monotone_area_pipeline != nullptr;
+}
+
+bool ensure_native_image_clip_pipeline(progpu_native_engine& engine) {
+    if (engine.native_image_clip_pipeline != nullptr) {
+        return true;
+    }
+    if (engine.image_texture_layout == nullptr || !ensure_native_fast_uniform_layout(engine)) {
+        return false;
+    }
+    if (engine.native_image_clip_shader == nullptr) {
+        engine.native_image_clip_shader = create_wgsl_module(
+            engine.device,
+            progpu::native::generated::native_texture_retained_clip_wgsl,
+            progpu::native::generated::native_texture_retained_clip_wgsl_size,
+            "ProGPU NativeTextureRetainedClip.wgsl");
+        if (engine.native_image_clip_shader == nullptr) {
+            return false;
+        }
+    }
+    const std::array<WGPUBindGroupLayout, 2U> layouts{{
+        engine.native_fast_uniform_layout,
+        engine.image_texture_layout,
+    }};
+    WGPUPipelineLayoutDescriptor layout_desc{};
+    layout_desc.label = progpu::native::webgpu::string_view(
+        "ProGPU native inline-clipped retained image layout");
+    layout_desc.bindGroupLayoutCount = layouts.size();
+    layout_desc.bindGroupLayouts = layouts.data();
+    WGPUPipelineLayout pipeline_layout =
+        wgpuDeviceCreatePipelineLayout(engine.device, &layout_desc);
+    if (pipeline_layout == nullptr) {
+        return false;
+    }
+    const std::array<WGPUVertexAttribute, 8U> attributes{{
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 0U, 0U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 8U, 1U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 24U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 32U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x2, 36U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 44U, 5U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32, 48U, 6U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 52U, 7U),
+    }};
+    WGPUVertexBufferLayout vertex_layout{};
+    vertex_layout.arrayStride = sizeof(progpu::native::vector_vertex);
+    vertex_layout.stepMode = WGPUVertexStepMode_Vertex;
+    vertex_layout.attributeCount = attributes.size();
+    vertex_layout.attributes = attributes.data();
+
+    WGPUVertexState vertex_state{};
+    vertex_state.module = engine.native_image_clip_shader;
+    vertex_state.entryPoint = progpu::native::webgpu::string_view("vs_main");
+    vertex_state.bufferCount = 1U;
+    vertex_state.buffers = &vertex_layout;
+
+    WGPUBlendState blend{};
+    blend.color.srcFactor = WGPUBlendFactor_One;
+    blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.color.operation = WGPUBlendOperation_Add;
+    blend.alpha.srcFactor = WGPUBlendFactor_One;
+    blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.alpha.operation = WGPUBlendOperation_Add;
+
+    WGPUColorTargetState target{};
+    target.format = engine.target_format;
+    target.blend = &blend;
+    target.writeMask = WGPUColorWriteMask_All;
+
+    WGPUFragmentState frag{};
+    frag.module = engine.native_image_clip_shader;
+    frag.entryPoint = progpu::native::webgpu::string_view("fs_retained_image_inline_clipped");
+    frag.targetCount = 1U;
+    frag.targets = &target;
+
+    WGPURenderPipelineDescriptor desc{};
+    desc.label = progpu::native::webgpu::string_view("ProGPU native inline-clipped retained image pipeline");
+    desc.layout = pipeline_layout;
+    desc.vertex = vertex_state;
+    desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    desc.primitive.frontFace = WGPUFrontFace_CCW;
+    desc.primitive.cullMode = WGPUCullMode_None;
+    desc.multisample.count = 1U;
+    desc.multisample.mask = 0xFFFFFFFFU;
+    desc.fragment = &frag;
+    engine.native_image_clip_pipeline = engine.pipelines.render(
+        engine.device, ::progpu::native::pipeline_family::retained_image, desc, 1U);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    return engine.native_image_clip_pipeline != nullptr;
 }
 
 bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
@@ -652,6 +824,40 @@ bool ensure_stroke_buffer(
     }
     scene.stroke_buffer = replacement;
     scene.stroke_buffer_size = new_size;
+    return true;
+}
+
+bool ensure_monotone_area_buffer(
+    progpu_native_engine& engine,
+    std::uint64_t required_bytes) {
+    auto& scene = *engine.compiled;
+    required_bytes = std::max<std::uint64_t>(required_bytes, 256U);
+    if (scene.monotone_area_buffer != nullptr && required_bytes <= scene.monotone_area_buffer_size) {
+        return true;
+    }
+    std::uint64_t new_size = 0U;
+    if (!progpu::native::try_calculate_buffer_capacity(
+            scene.monotone_area_buffer_size,
+            required_bytes,
+            engine.first_buffer_size(64U * 1024U),
+            engine.max_buffer_size,
+            new_size)) {
+        return false;
+    }
+    WGPUBufferDescriptor desc{};
+    desc.label = progpu::native::webgpu::string_view("ProGPU native monotone-area instance buffer");
+    desc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+    desc.size = new_size;
+    WGPUBuffer replacement = wgpuDeviceCreateBuffer(engine.device, &desc);
+    if (replacement == nullptr) {
+        return false;
+    }
+    if (scene.monotone_area_buffer != nullptr) {
+        wgpuBufferDestroy(scene.monotone_area_buffer);
+        wgpuBufferRelease(scene.monotone_area_buffer);
+    }
+    scene.monotone_area_buffer = replacement;
+    scene.monotone_area_buffer_size = new_size;
     return true;
 }
 

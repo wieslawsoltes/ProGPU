@@ -1,6 +1,7 @@
 #include "progpu_native.h"
 #include "progpu_native_text_flow.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -1158,11 +1159,115 @@ void unsafe_to_concat_covers_contexts_that_did_not_match() {
     }
 }
 
+void plain_ascii_fast_path_matches_full_shaper_bit_for_bit() {
+    const auto font = read_font();
+    progpu_native_text_context* context = nullptr;
+    require(progpu_native_text_context_create(
+                PROGPU_NATIVE_ABI_VERSION,
+                font.data(),
+                font.size(),
+                0U,
+                nullptr,
+                0U,
+                &context) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(context != nullptr);
+
+    const std::array<std::u32string_view, 8U> samples{{
+        U"Hello World!",
+        U"AVATAR WAVE To Yo LT Va Te",
+        U"123,456.78 ms (94.2%)",
+        U"Card #42 - Ada Lovelace",
+        U"office fjord efficient flow",
+        U"1/2 + 3/4 = 5/4",
+        U"by Ada Lovelace",
+        U"0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz",
+    }};
+
+    for (const auto sample : samples) {
+        const auto input = utf32_scalars(sample);
+        progpu_native_text_shape_request full_req{};
+        full_req.struct_size = sizeof(full_req);
+        full_req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+        full_req.font_data = font.data();
+        full_req.font_size = font.size();
+        full_req.input = input.data();
+        full_req.input_count = static_cast<std::uint32_t>(input.size());
+        full_req.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+
+        progpu_native_text_shape_requirements full_reqs{};
+        full_reqs.struct_size = sizeof(full_reqs);
+        require(progpu_native_text_get_shape_requirements(&full_req, &full_reqs) ==
+            PROGPU_NATIVE_STATUS_SUCCESS);
+        std::vector<progpu_native_text_shaping_glyph> expected(full_reqs.glyph_capacity);
+        std::vector<std::uint8_t> full_scratch(static_cast<std::size_t>(full_reqs.scratch_bytes));
+        progpu_native_text_shape_result full_res{};
+        full_res.struct_size = sizeof(full_res);
+        require(progpu_native_text_shape(
+                    &full_req,
+                    expected.data(),
+                    static_cast<std::uint32_t>(expected.size()),
+                    full_scratch.empty() ? nullptr : full_scratch.data(),
+                    full_scratch.size(),
+                    &full_res) == PROGPU_NATIVE_STATUS_SUCCESS);
+        expected.resize(full_res.glyph_count);
+
+        progpu_native_text_shape_request ctx_req = full_req;
+        ctx_req.font_data = nullptr;
+        ctx_req.font_size = 0U;
+        progpu_native_text_shape_requirements ctx_reqs{};
+        ctx_reqs.struct_size = sizeof(ctx_reqs);
+        require(progpu_native_text_context_get_shape_requirements(context, &ctx_req, &ctx_reqs) ==
+            PROGPU_NATIVE_STATUS_SUCCESS);
+        std::vector<progpu_native_text_shaping_glyph> actual(ctx_reqs.glyph_capacity);
+        std::vector<std::uint8_t> ctx_scratch(static_cast<std::size_t>(ctx_reqs.scratch_bytes));
+        progpu_native_text_shape_result ctx_res{};
+        ctx_res.struct_size = sizeof(ctx_res);
+        require(progpu_native_text_context_shape(
+                    context,
+                    &ctx_req,
+                    actual.data(),
+                    static_cast<std::uint32_t>(actual.size()),
+                    ctx_scratch.empty() ? nullptr : ctx_scratch.data(),
+                    ctx_scratch.size(),
+                    &ctx_res) == PROGPU_NATIVE_STATUS_SUCCESS);
+        actual.resize(ctx_res.glyph_count);
+
+        require(actual.size() == expected.size());
+        for (std::size_t i = 0U; i < actual.size(); ++i) {
+            require(actual[i].glyph_id == expected[i].glyph_id &&
+                actual[i].code_point == expected[i].code_point &&
+                actual[i].cluster == expected[i].cluster &&
+                actual[i].flags == expected[i].flags &&
+                actual[i].advance_x == expected[i].advance_x &&
+                actual[i].advance_y == expected[i].advance_y &&
+                actual[i].offset_x == expected[i].offset_x &&
+                actual[i].offset_y == expected[i].offset_y);
+        }
+    }
+
+    // Verify zero-scratch fast path engages for plain non-ligature ASCII.
+    const auto fast_input = utf32_scalars(U"AVATAR WAVE 123.45");
+    progpu_native_text_shape_request fast_req{};
+    fast_req.struct_size = sizeof(fast_req);
+    fast_req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+    fast_req.input = fast_input.data();
+    fast_req.input_count = static_cast<std::uint32_t>(fast_input.size());
+    fast_req.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+    progpu_native_text_shape_requirements fast_reqs{};
+    fast_reqs.struct_size = sizeof(fast_reqs);
+    require(progpu_native_text_context_get_shape_requirements(context, &fast_req, &fast_reqs) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(fast_reqs.scratch_bytes == 0U && fast_reqs.glyph_capacity == fast_input.size());
+
+    progpu_native_text_context_destroy(context);
+}
+
 } // namespace
 
 int main() {
     language_tags_use_the_native_open_type_resolver();
     bulk_shape_is_deterministic_and_caller_owned();
     unsafe_to_concat_covers_contexts_that_did_not_match();
+    plain_ascii_fast_path_matches_full_shaper_bit_for_bit();
     return 0;
 }

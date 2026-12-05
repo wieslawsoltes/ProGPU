@@ -132,8 +132,36 @@ struct progpu_native_text_plan_entry final {
     bool valid = false;
 };
 
+struct progpu_native_text_plain_ascii_glyph final {
+    std::uint32_t glyph_id = 0U;
+    std::uint32_t flags = 0U;
+    std::int32_t advance_x = 0;
+    std::int32_t offset_x = 0;
+    std::int32_t offset_y = 0;
+    bool complex = false;
+};
+
+struct progpu_native_text_plain_ascii_table final {
+    static constexpr std::uint32_t first_cp = 0x20U;
+    static constexpr std::uint32_t last_cp = 0x7EU;
+    static constexpr std::size_t count = last_cp - first_cp + 1U;
+    static constexpr std::int32_t pair_unprobed = std::numeric_limits<std::int32_t>::min();
+    static constexpr std::int32_t pair_complex = std::numeric_limits<std::int32_t>::max();
+
+    std::uint32_t script_tag = 0U;
+    std::uint32_t language_tag = 0U;
+    std::uint32_t request_flags = 0U;
+    std::uint32_t cluster_level = 0U;
+    bool valid = false;
+    bool eligible = false;
+    std::array<progpu_native_text_plain_ascii_glyph, count> singles{};
+    std::vector<std::int32_t> pair_kern{};
+    std::vector<std::uint8_t> pair_right_flags{};
+};
+
 struct progpu_native_text_context final {
     static constexpr std::size_t plan_capacity = 16U;
+    static constexpr std::size_t plain_ascii_capacity = 4U;
 
     struct device_width_entry final {
         progpu::native::text::sfnt_horizontal_device_metrics metrics{};
@@ -150,6 +178,9 @@ struct progpu_native_text_context final {
     std::vector<progpu_native_text_plan_entry> plans{};
     std::uint64_t plan_clock = 0U;
     std::uint32_t plan_build_count = 0U;
+    std::array<progpu_native_text_plain_ascii_table, plain_ascii_capacity> plain_ascii_tables{};
+    std::size_t plain_ascii_cursor = 0U;
+    std::vector<std::byte> plain_ascii_probe_scratch{};
     // Borrow only this context's immutable font storage, including fallback
     // vector moves. Zero ppem marks unused slots; absence is also cached.
     std::array<device_width_entry, 16U> device_widths{};
@@ -1629,6 +1660,822 @@ progpu_native_status shape_core(
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+namespace plain_ascii_fast {
+
+inline bool read_u16_be(std::span<const std::byte> data, std::size_t off, std::uint16_t& out) noexcept {
+    if (off > data.size() || data.size() - off < 2U) return false;
+    out = static_cast<std::uint16_t>(
+        (static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[off])) << 8U) |
+        static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(data[off + 1U])));
+    return true;
+}
+
+inline bool read_u32_be(std::span<const std::byte> data, std::size_t off, std::uint32_t& out) noexcept {
+    if (off > data.size() || data.size() - off < 4U) return false;
+    out = (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[off])) << 24U) |
+          (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[off + 1U])) << 16U) |
+          (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[off + 2U])) << 8U) |
+          static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(data[off + 3U]));
+    return true;
+}
+
+inline bool mark_ot_coverage(
+    std::span<const std::byte> table,
+    std::size_t cov_off,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs,
+    std::array<bool, progpu_native_text_plain_ascii_table::count>& complex) noexcept {
+    std::uint16_t format = 0U;
+    if (!read_u16_be(table, cov_off, format)) return false;
+    if (format == 1U) {
+        std::uint16_t glyph_count = 0U;
+        if (!read_u16_be(table, cov_off + 2U, glyph_count)) return false;
+        const std::size_t start = cov_off + 4U;
+        if (start > table.size() || table.size() - start < std::size_t{glyph_count} * 2U) return false;
+        for (std::uint16_t i = 0U; i < glyph_count; ++i) {
+            std::uint16_t gid = 0U;
+            if (!read_u16_be(table, start + std::size_t{i} * 2U, gid)) return false;
+            for (std::size_t slot = 0U; slot < ascii_glyphs.size(); ++slot) {
+                if (ascii_glyphs[slot] == gid) complex[slot] = true;
+            }
+        }
+        return true;
+    }
+    if (format == 2U) {
+        std::uint16_t range_count = 0U;
+        if (!read_u16_be(table, cov_off + 2U, range_count)) return false;
+        const std::size_t start = cov_off + 4U;
+        if (start > table.size() || table.size() - start < std::size_t{range_count} * 6U) return false;
+        for (std::uint16_t i = 0U; i < range_count; ++i) {
+            std::uint16_t lo = 0U;
+            std::uint16_t hi = 0U;
+            const std::size_t rec = start + std::size_t{i} * 6U;
+            if (!read_u16_be(table, rec, lo) || !read_u16_be(table, rec + 2U, hi)) return false;
+            for (std::size_t slot = 0U; slot < ascii_glyphs.size(); ++slot) {
+                if (ascii_glyphs[slot] >= lo && ascii_glyphs[slot] <= hi) complex[slot] = true;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+inline bool collect_active_ot_lookups(
+    std::span<const std::byte> table,
+    std::span<const std::uint32_t> default_tags,
+    std::uint32_t language_tag,
+    std::size_t lookup_count,
+    std::vector<bool>& active_lookups) {
+    std::uint16_t script_list_off16 = 0U;
+    std::uint16_t feature_list_off16 = 0U;
+    if (!read_u16_be(table, 4U, script_list_off16) || !read_u16_be(table, 6U, feature_list_off16)) {
+        return false;
+    }
+    const std::size_t script_list_off = script_list_off16;
+    const std::size_t feature_list_off = feature_list_off16;
+    std::uint16_t feature_count = 0U;
+    std::uint16_t script_count = 0U;
+    if (!read_u16_be(table, feature_list_off, feature_count) ||
+        !read_u16_be(table, script_list_off, script_count)) {
+        return false;
+    }
+    std::vector<bool> active_features(feature_count, false);
+    const auto is_default_tag = [&](std::uint32_t tag) noexcept {
+        for (const std::uint32_t candidate : default_tags) {
+            if (candidate == tag) return true;
+        }
+        return false;
+    };
+    const auto mark_lang_sys = [&](std::size_t ls_off) noexcept -> bool {
+        std::uint16_t req = 0U;
+        std::uint16_t feat_idx_count = 0U;
+        if (!read_u16_be(table, ls_off + 2U, req) || !read_u16_be(table, ls_off + 4U, feat_idx_count)) {
+            return false;
+        }
+        if (req != 0xFFFFU && req < feature_count) active_features[req] = true;
+        for (std::uint16_t i = 0U; i < feat_idx_count; ++i) {
+            std::uint16_t fi = 0U;
+            if (!read_u16_be(table, ls_off + 6U + std::size_t{i} * 2U, fi)) return false;
+            if (fi < feature_count) {
+                std::uint32_t ftag = 0U;
+                if (!read_u32_be(table, feature_list_off + 2U + std::size_t{fi} * 6U, ftag)) return false;
+                if (is_default_tag(ftag)) active_features[fi] = true;
+            }
+        }
+        return true;
+    };
+    const std::uint32_t dflt_tag = open_type_tag::from_chars('D', 'F', 'L', 'T').value;
+    const std::uint32_t latn_tag = open_type_tag::from_chars('l', 'a', 't', 'n').value;
+    for (std::uint16_t s = 0U; s < script_count; ++s) {
+        std::uint32_t stag = 0U;
+        std::uint16_t s_rel = 0U;
+        if (!read_u32_be(table, script_list_off + 2U + std::size_t{s} * 6U, stag) ||
+            !read_u16_be(table, script_list_off + 2U + std::size_t{s} * 6U + 4U, s_rel)) {
+            return false;
+        }
+        if (stag != dflt_tag && stag != latn_tag) continue;
+        const std::size_t s_off = script_list_off + s_rel;
+        std::uint16_t def_ls_rel = 0U;
+        std::uint16_t ls_count = 0U;
+        if (!read_u16_be(table, s_off, def_ls_rel) || !read_u16_be(table, s_off + 2U, ls_count)) {
+            return false;
+        }
+        bool matched_lang = false;
+        if (language_tag != 0U) {
+            for (std::uint16_t l = 0U; l < ls_count; ++l) {
+                std::uint32_t ltag = 0U;
+                std::uint16_t ls_rel = 0U;
+                const std::size_t lrec = s_off + 4U + std::size_t{l} * 6U;
+                if (!read_u32_be(table, lrec, ltag) || !read_u16_be(table, lrec + 4U, ls_rel)) return false;
+                if (ltag == language_tag) {
+                    if (!mark_lang_sys(s_off + ls_rel)) return false;
+                    matched_lang = true;
+                }
+            }
+        }
+        if (!matched_lang && def_ls_rel != 0U && !mark_lang_sys(s_off + def_ls_rel)) return false;
+    }
+    active_lookups.assign(lookup_count, false);
+    for (std::uint16_t fi = 0U; fi < feature_count; ++fi) {
+        if (!active_features[fi]) continue;
+        std::uint16_t f_rel = 0U;
+        if (!read_u16_be(table, feature_list_off + 2U + std::size_t{fi} * 6U + 4U, f_rel)) return false;
+        const std::size_t f_off = feature_list_off + f_rel;
+        std::uint16_t idx_count = 0U;
+        if (!read_u16_be(table, f_off + 2U, idx_count)) return false;
+        for (std::uint16_t i = 0U; i < idx_count; ++i) {
+            std::uint16_t li = 0U;
+            if (!read_u16_be(table, f_off + 4U + std::size_t{i} * 2U, li)) return false;
+            if (li < lookup_count) active_lookups[li] = true;
+        }
+    }
+    return true;
+}
+
+inline bool is_ascii_glyph(
+    std::uint16_t gid,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs) noexcept {
+    if (gid == 0U) return false;
+    for (const std::uint32_t ag : ascii_glyphs) {
+        if (ag == gid) return true;
+    }
+    return false;
+}
+
+inline bool count_ot_coverage_ascii_hits(
+    std::span<const std::byte> table,
+    std::size_t cov_off,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs,
+    std::size_t& out_hits) noexcept {
+    out_hits = 0U;
+    std::uint16_t format = 0U;
+    if (!read_u16_be(table, cov_off, format)) return false;
+    if (format == 1U) {
+        std::uint16_t glyph_count = 0U;
+        if (!read_u16_be(table, cov_off + 2U, glyph_count)) return false;
+        const std::size_t start = cov_off + 4U;
+        if (start > table.size() || table.size() - start < std::size_t{glyph_count} * 2U) return false;
+        for (std::uint16_t i = 0U; i < glyph_count; ++i) {
+            std::uint16_t gid = 0U;
+            if (!read_u16_be(table, start + std::size_t{i} * 2U, gid)) return false;
+            if (is_ascii_glyph(gid, ascii_glyphs)) ++out_hits;
+        }
+        return true;
+    }
+    if (format == 2U) {
+        std::uint16_t range_count = 0U;
+        if (!read_u16_be(table, cov_off + 2U, range_count)) return false;
+        const std::size_t start = cov_off + 4U;
+        if (start > table.size() || table.size() - start < std::size_t{range_count} * 6U) return false;
+        for (std::uint16_t i = 0U; i < range_count; ++i) {
+            std::uint16_t lo = 0U;
+            std::uint16_t hi = 0U;
+            const std::size_t rec = start + std::size_t{i} * 6U;
+            if (!read_u16_be(table, rec, lo) || !read_u16_be(table, rec + 2U, hi)) return false;
+            for (const std::uint32_t ag : ascii_glyphs) {
+                if (ag != 0U && ag >= lo && ag <= hi) ++out_hits;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+inline bool mark_gsub_ligature_ascii_only(
+    std::span<const std::byte> table,
+    std::size_t st_off,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs,
+    std::array<bool, progpu_native_text_plain_ascii_table::count>& complex) noexcept {
+    std::uint16_t fmt = 0U;
+    std::uint16_t cov_rel = 0U;
+    std::uint16_t set_count = 0U;
+    if (!read_u16_be(table, st_off, fmt) || fmt != 1U ||
+        !read_u16_be(table, st_off + 2U, cov_rel) ||
+        !read_u16_be(table, st_off + 4U, set_count)) {
+        return false;
+    }
+    const std::size_t cov_off = st_off + cov_rel;
+    std::uint16_t cov_fmt = 0U;
+    std::uint16_t cov_cnt = 0U;
+    if (!read_u16_be(table, cov_off, cov_fmt) || !read_u16_be(table, cov_off + 2U, cov_cnt)) {
+        return false;
+    }
+    const auto check_set = [&](std::uint16_t first_gid, std::uint16_t cov_idx) noexcept -> bool {
+        if (!is_ascii_glyph(first_gid, ascii_glyphs)) return true;
+        if (cov_idx >= set_count) return false;
+        std::uint16_t set_rel = 0U;
+        if (!read_u16_be(table, st_off + 6U + std::size_t{cov_idx} * 2U, set_rel)) return false;
+        const std::size_t set_off = st_off + set_rel;
+        std::uint16_t lig_count = 0U;
+        if (!read_u16_be(table, set_off, lig_count)) return false;
+        for (std::uint16_t k = 0U; k < lig_count; ++k) {
+            std::uint16_t lig_rel = 0U;
+            if (!read_u16_be(table, set_off + 2U + std::size_t{k} * 2U, lig_rel)) return false;
+            const std::size_t lig_off = set_off + lig_rel;
+            std::uint16_t comp_count = 0U;
+            if (!read_u16_be(table, lig_off + 2U, comp_count)) return false;
+            bool all_ascii = comp_count >= 2U;
+            for (std::uint16_t c = 0U; all_ascii && c + 1U < comp_count; ++c) {
+                std::uint16_t cgid = 0U;
+                if (!read_u16_be(table, lig_off + 4U + std::size_t{c} * 2U, cgid)) return false;
+                if (!is_ascii_glyph(cgid, ascii_glyphs)) all_ascii = false;
+            }
+            if (all_ascii) {
+                for (std::size_t slot = 0U; slot < ascii_glyphs.size(); ++slot) {
+                    if (ascii_glyphs[slot] == first_gid) complex[slot] = true;
+                }
+                break;
+            }
+        }
+        return true;
+    };
+    if (cov_fmt == 1U) {
+        for (std::uint16_t i = 0U; i < cov_cnt; ++i) {
+            std::uint16_t gid = 0U;
+            if (!read_u16_be(table, cov_off + 4U + std::size_t{i} * 2U, gid)) return false;
+            if (!check_set(gid, i)) return false;
+        }
+        return true;
+    }
+    if (cov_fmt == 2U) {
+        for (std::uint16_t i = 0U; i < cov_cnt; ++i) {
+            std::uint16_t lo = 0U, hi = 0U, start_cov = 0U;
+            const std::size_t rec = cov_off + 4U + std::size_t{i} * 6U;
+            if (!read_u16_be(table, rec, lo) || !read_u16_be(table, rec + 2U, hi) ||
+                !read_u16_be(table, rec + 4U, start_cov)) {
+                return false;
+            }
+            for (std::uint32_t g = lo; g <= hi; ++g) {
+                const std::uint16_t cidx = static_cast<std::uint16_t>(start_cov + (g - lo));
+                if (!check_set(static_cast<std::uint16_t>(g), cidx)) return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+inline bool mark_context_format3(
+    std::span<const std::byte> table,
+    std::size_t st_off,
+    bool is_chaining,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs,
+    std::array<bool, progpu_native_text_plain_ascii_table::count>& complex) noexcept {
+    // Every coverage in backtrack/input/lookahead must match for the rule to fire;
+    // marking the coverage with the fewest ASCII hits is 100% sound.
+    std::size_t best_off = 0U;
+    std::size_t best_tier = 99U;
+    std::size_t best_hits = std::numeric_limits<std::size_t>::max();
+    const auto consider = [&](std::uint16_t rel, bool is_input) noexcept -> bool {
+        std::size_t hits = 0U;
+        if (!count_ot_coverage_ascii_hits(table, st_off + rel, ascii_glyphs, hits)) return false;
+        const std::size_t tier = (hits == 0U) ? 0U : (is_input ? 1U : 2U);
+        if (tier < best_tier || (tier == best_tier && hits < best_hits)) {
+            best_tier = tier;
+            best_hits = hits;
+            best_off = st_off + rel;
+        }
+        return true;
+    };
+    if (is_chaining) {
+        std::uint16_t bc = 0U;
+        if (!read_u16_be(table, st_off + 2U, bc)) return false;
+        const std::size_t ic_off = st_off + 4U + std::size_t{bc} * 2U;
+        std::uint16_t ic = 0U;
+        if (!read_u16_be(table, ic_off, ic) || ic == 0U) return false;
+        for (std::uint16_t i = 0U; i < ic; ++i) {
+            std::uint16_t rel = 0U;
+            if (!read_u16_be(table, ic_off + 2U + std::size_t{i} * 2U, rel) || !consider(rel, true)) return false;
+        }
+        for (std::uint16_t i = 0U; i < bc; ++i) {
+            std::uint16_t rel = 0U;
+            if (!read_u16_be(table, st_off + 4U + std::size_t{i} * 2U, rel) || !consider(rel, false)) return false;
+        }
+        const std::size_t lc_off = ic_off + 2U + std::size_t{ic} * 2U;
+        std::uint16_t lc = 0U;
+        if (!read_u16_be(table, lc_off, lc)) return false;
+        for (std::uint16_t i = 0U; i < lc; ++i) {
+            std::uint16_t rel = 0U;
+            if (!read_u16_be(table, lc_off + 2U + std::size_t{i} * 2U, rel) || !consider(rel, false)) return false;
+        }
+    } else {
+        std::uint16_t gc = 0U;
+        if (!read_u16_be(table, st_off + 2U, gc) || gc == 0U) return false;
+        for (std::uint16_t i = 0U; i < gc; ++i) {
+            std::uint16_t rel = 0U;
+            if (!read_u16_be(table, st_off + 6U + std::size_t{i} * 2U, rel) || !consider(rel, true)) return false;
+        }
+    }
+    if (best_hits == 0U) return true;
+    return mark_ot_coverage(table, best_off, ascii_glyphs, complex);
+}
+
+inline bool mark_chaining_context_format2(
+    std::span<const std::byte> table,
+    std::size_t st_off,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs,
+    std::array<bool, progpu_native_text_plain_ascii_table::count>& complex) noexcept {
+    // If every rule requires a non-zero lookahead class, mark only lookahead glyphs in those classes.
+    std::uint16_t lcd_rel = 0U;
+    std::uint16_t set_count = 0U;
+    if (read_u16_be(table, st_off + 8U, lcd_rel) && read_u16_be(table, st_off + 10U, set_count) && lcd_rel != 0U) {
+        std::array<std::uint16_t, 64U> la_classes{};
+        std::size_t la_count = 0U;
+        bool ok = true;
+        bool any_rule = false;
+        for (std::uint16_t i = 0U; ok && i < set_count; ++i) {
+            std::uint16_t set_rel = 0U;
+            if (!read_u16_be(table, st_off + 12U + std::size_t{i} * 2U, set_rel)) { ok = false; break; }
+            if (set_rel == 0U) continue;
+            const std::size_t cset_off = st_off + set_rel;
+            std::uint16_t rcnt = 0U;
+            if (!read_u16_be(table, cset_off, rcnt)) { ok = false; break; }
+            for (std::uint16_t r = 0U; ok && r < rcnt; ++r) {
+                std::uint16_t rrel = 0U;
+                if (!read_u16_be(table, cset_off + 2U + std::size_t{r} * 2U, rrel)) { ok = false; break; }
+                const std::size_t ro = cset_off + rrel;
+                std::uint16_t bc = 0U, ic = 0U, lc = 0U, first_la = 0U;
+                if (!read_u16_be(table, ro, bc) ||
+                    !read_u16_be(table, ro + 2U + std::size_t{bc} * 2U, ic) || ic == 0U ||
+                    !read_u16_be(table, ro + 4U + std::size_t{bc + ic - 1U} * 2U, lc)) {
+                    ok = false; break;
+                }
+                any_rule = true;
+                if (lc == 0U || !read_u16_be(table, ro + 6U + std::size_t{bc + ic - 1U} * 2U, first_la) || first_la == 0U) {
+                    ok = false; break;
+                }
+                bool seen = false;
+                for (std::size_t k = 0U; k < la_count; ++k) {
+                    if (la_classes[k] == first_la) { seen = true; break; }
+                }
+                if (!seen) {
+                    if (la_count >= la_classes.size()) { ok = false; break; }
+                    la_classes[la_count++] = first_la;
+                }
+            }
+        }
+        if (ok && any_rule && la_count != 0U) {
+            const std::size_t lco = st_off + lcd_rel;
+            std::uint16_t lfmt = 0U;
+            if (read_u16_be(table, lco, lfmt)) {
+                const auto class_used = [&](std::uint16_t c) noexcept {
+                    for (std::size_t k = 0U; k < la_count; ++k) if (la_classes[k] == c) return true;
+                    return false;
+                };
+                if (lfmt == 1U) {
+                    std::uint16_t start_gid = 0U, gcnt = 0U;
+                    if (read_u16_be(table, lco + 2U, start_gid) && read_u16_be(table, lco + 4U, gcnt)) {
+                        for (std::uint16_t idx = 0U; idx < gcnt; ++idx) {
+                            std::uint16_t cls = 0U;
+                            if (!read_u16_be(table, lco + 6U + std::size_t{idx} * 2U, cls)) return false;
+                            if (class_used(cls)) {
+                                const std::uint32_t gid = static_cast<std::uint32_t>(start_gid) + idx;
+                                for (std::size_t slot = 0U; slot < ascii_glyphs.size(); ++slot) {
+                                    if (ascii_glyphs[slot] == gid) complex[slot] = true;
+                                }
+                            }
+                        }
+                        return true;
+                    }
+                } else if (lfmt == 2U) {
+                    std::uint16_t rcnt = 0U;
+                    if (read_u16_be(table, lco + 2U, rcnt)) {
+                        for (std::uint16_t idx = 0U; idx < rcnt; ++idx) {
+                            std::uint16_t lo = 0U, hi = 0U, cls = 0U;
+                            const std::size_t rec = lco + 4U + std::size_t{idx} * 6U;
+                            if (!read_u16_be(table, rec, lo) || !read_u16_be(table, rec + 2U, hi) || !read_u16_be(table, rec + 4U, cls)) {
+                                return false;
+                            }
+                            if (class_used(cls)) {
+                                for (std::size_t slot = 0U; slot < ascii_glyphs.size(); ++slot) {
+                                    if (ascii_glyphs[slot] >= lo && ascii_glyphs[slot] <= hi) complex[slot] = true;
+                                }
+                            }
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    std::uint16_t cov_rel = 0U;
+    if (!read_u16_be(table, st_off + 2U, cov_rel)) return false;
+    return mark_ot_coverage(table, st_off + cov_rel, ascii_glyphs, complex);
+}
+
+inline bool analyze_ot_table(
+    std::span<const std::byte> table,
+    bool is_gpos,
+    std::uint32_t language_tag,
+    const std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count>& ascii_glyphs,
+    std::array<bool, progpu_native_text_plain_ascii_table::count>& complex) {
+    static constexpr std::array<std::uint32_t, 17U> default_tags{{
+        open_type_tag::from_chars('c', 'c', 'm', 'p').value,
+        open_type_tag::from_chars('l', 'o', 'c', 'l').value,
+        open_type_tag::from_chars('l', 'i', 'g', 'a').value,
+        open_type_tag::from_chars('c', 'l', 'i', 'g').value,
+        open_type_tag::from_chars('r', 'l', 'i', 'g').value,
+        open_type_tag::from_chars('c', 'a', 'l', 't').value,
+        open_type_tag::from_chars('r', 'c', 'l', 't').value,
+        open_type_tag::from_chars('d', 'i', 's', 't').value,
+        open_type_tag::from_chars('k', 'e', 'r', 'n').value,
+        open_type_tag::from_chars('m', 'a', 'r', 'k').value,
+        open_type_tag::from_chars('m', 'k', 'm', 'k').value,
+        open_type_tag::from_chars('a', 'b', 'v', 'm').value,
+        open_type_tag::from_chars('b', 'l', 'w', 'm').value,
+        open_type_tag::from_chars('c', 'u', 'r', 's').value,
+        open_type_tag::from_chars('r', 'v', 'r', 'n').value,
+        open_type_tag::from_chars('l', 't', 'r', 'a').value,
+        open_type_tag::from_chars('l', 't', 'r', 'm').value,
+    }};
+    std::uint16_t lookup_list_off16 = 0U;
+    if (!read_u16_be(table, 8U, lookup_list_off16)) return false;
+    const std::size_t lookup_list_off = lookup_list_off16;
+    std::uint16_t lookup_count = 0U;
+    if (!read_u16_be(table, lookup_list_off, lookup_count)) return false;
+    std::vector<bool> active_lookups;
+    if (!collect_active_ot_lookups(table, default_tags, language_tag, lookup_count, active_lookups)) return false;
+    const std::uint16_t ext_type = is_gpos ? 9U : 7U;
+    for (std::uint16_t li = 0U; li < lookup_count; ++li) {
+        if (!active_lookups[li]) continue;
+        std::uint16_t l_rel = 0U;
+        if (!read_u16_be(table, lookup_list_off + 2U + std::size_t{li} * 2U, l_rel)) return false;
+        const std::size_t l_off = lookup_list_off + l_rel;
+        std::uint16_t l_type = 0U;
+        std::uint16_t sub_count = 0U;
+        if (!read_u16_be(table, l_off, l_type) || !read_u16_be(table, l_off + 4U, sub_count)) {
+            return false;
+        }
+        for (std::uint16_t si = 0U; si < sub_count; ++si) {
+            std::uint16_t st_rel = 0U;
+            if (!read_u16_be(table, l_off + 6U + std::size_t{si} * 2U, st_rel)) return false;
+            std::size_t st_off = l_off + st_rel;
+            std::uint16_t eff_type = l_type;
+            if (eff_type == ext_type) {
+                std::uint16_t fmt = 0U;
+                std::uint16_t ext_t = 0U;
+                std::uint32_t ext_off = 0U;
+                if (!read_u16_be(table, st_off, fmt) || fmt != 1U ||
+                    !read_u16_be(table, st_off + 2U, ext_t) ||
+                    !read_u32_be(table, st_off + 4U, ext_off)) {
+                    return false;
+                }
+                eff_type = ext_t;
+                st_off += ext_off;
+            }
+            if (is_gpos && (eff_type == 1U || eff_type == 2U)) {
+                continue; // SinglePos / PairPos handled via verified probe cache.
+            }
+            if (!is_gpos && eff_type == 4U) {
+                if (!mark_gsub_ligature_ascii_only(table, st_off, ascii_glyphs, complex)) return false;
+                continue;
+            }
+            std::uint16_t fmt = 0U;
+            if (!read_u16_be(table, st_off, fmt)) return false;
+            if ((!is_gpos && eff_type == 6U && fmt == 2U) ||
+                (is_gpos && eff_type == 8U && fmt == 2U)) {
+                if (!mark_chaining_context_format2(table, st_off, ascii_glyphs, complex)) return false;
+                continue;
+            }
+            if ((!is_gpos && (eff_type == 5U || eff_type == 6U) && fmt == 3U) ||
+                (is_gpos && (eff_type == 7U || eff_type == 8U) && fmt == 3U)) {
+                const bool is_chaining = (!is_gpos && eff_type == 6U) || (is_gpos && eff_type == 8U);
+                if (!mark_context_format3(table, st_off, is_chaining, ascii_glyphs, complex)) return false;
+                continue;
+            }
+            std::uint16_t cov_rel = 0U;
+            if (!read_u16_be(table, st_off + 2U, cov_rel)) return false;
+            if (!mark_ot_coverage(table, st_off + cov_rel, ascii_glyphs, complex)) return false;
+        }
+    }
+    return true;
+}
+
+inline bool probe_shape(
+    progpu_native_text_context& context,
+    std::uint32_t script_tag,
+    std::uint32_t language_tag,
+    std::uint32_t request_flags,
+    std::uint32_t cluster_level,
+    std::span<const progpu_native_text_scalar> scalars,
+    std::span<progpu_native_text_shaping_glyph> out_glyphs,
+    std::uint32_t& out_count) {
+    progpu_native_text_shape_request req{};
+    req.struct_size = sizeof(req);
+    req.abi_version = PROGPU_NATIVE_ABI_VERSION;
+    req.flags = request_flags;
+    req.input = scalars.data();
+    req.input_count = static_cast<std::uint32_t>(scalars.size());
+    req.unicode_script = script_tag;
+    req.language = language_tag;
+    req.direction = PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT;
+    req.cluster_level = cluster_level;
+    font_error error = font_error::none;
+    shape_capacities capacities{};
+    if (!try_build_capacities(
+            req,
+            context.font,
+            context.has_normalization ? &context.normalization : nullptr,
+            capacities,
+            error) ||
+        capacities.glyphs > out_glyphs.size()) {
+        return false;
+    }
+    if (context.plain_ascii_probe_scratch.size() < capacities.scratch_bytes) {
+        context.plain_ascii_probe_scratch.resize(static_cast<std::size_t>(capacities.scratch_bytes));
+    }
+    progpu_native_text_shape_result res{};
+    res.struct_size = sizeof(res);
+    const auto status = shape_core(
+        req,
+        context.font,
+        context.has_normalization ? &context.normalization : nullptr,
+        capacities,
+        out_glyphs.data(),
+        static_cast<std::uint32_t>(out_glyphs.size()),
+        context.plain_ascii_probe_scratch.empty() ? nullptr : context.plain_ascii_probe_scratch.data(),
+        context.plain_ascii_probe_scratch.size(),
+        res,
+        &context);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) return false;
+    out_count = res.glyph_count;
+    return true;
+}
+
+inline bool is_eligible_request(
+    const progpu_native_text_shape_request& request,
+    std::uint32_t& out_effective_script) noexcept {
+    if (request.input_count == 0U || request.input == nullptr ||
+        request.pre_context_count != 0U || request.post_context_count != 0U ||
+        request.feature_count != 0U || request.normalized_coordinate_count != 0U ||
+        request.direction != PROGPU_NATIVE_TEXT_DIRECTION_LEFT_TO_RIGHT ||
+        request.buffer_flags != 0U || request.alternate_value != 0U) {
+        return false;
+    }
+    bool has_latin = false;
+    for (std::uint32_t i = 0U; i < request.input_count; ++i) {
+        const std::uint32_t cp = request.input[i].code_point;
+        if (cp < progpu_native_text_plain_ascii_table::first_cp ||
+            cp > progpu_native_text_plain_ascii_table::last_cp) {
+            return false;
+        }
+        if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')) {
+            has_latin = true;
+        }
+    }
+    if (request.unicode_script != 0U) {
+        out_effective_script = request.unicode_script;
+    } else {
+        out_effective_script = has_latin
+            ? open_type_tag::from_chars('L', 'a', 't', 'n').value
+            : open_type_tag::from_chars('Z', 'y', 'y', 'y').value;
+    }
+    return true;
+}
+
+inline progpu_native_text_plain_ascii_table* get_or_build_table(
+    progpu_native_text_context& context,
+    std::uint32_t script_tag,
+    std::uint32_t language_tag,
+    std::uint32_t request_flags,
+    std::uint32_t cluster_level) {
+    for (auto& entry : context.plain_ascii_tables) {
+        if (entry.valid &&
+            entry.script_tag == script_tag &&
+            entry.language_tag == language_tag &&
+            entry.request_flags == request_flags &&
+            entry.cluster_level == cluster_level) {
+            return &entry;
+        }
+    }
+    auto& entry = context.plain_ascii_tables[context.plain_ascii_cursor];
+    context.plain_ascii_cursor = (context.plain_ascii_cursor + 1U) % context.plain_ascii_tables.size();
+    entry = {};
+    entry.script_tag = script_tag;
+    entry.language_tag = language_tag;
+    entry.request_flags = request_flags;
+    entry.cluster_level = cluster_level;
+    entry.valid = true;
+    entry.eligible = false;
+
+    sfnt_table_view table{};
+    if (context.font.try_get_table(open_type_tag::from_chars('m', 'o', 'r', 'x'), table) ||
+        context.font.try_get_table(open_type_tag::from_chars('m', 'o', 'r', 't'), table) ||
+        context.font.try_get_table(open_type_tag::from_chars('t', 'r', 'a', 'k'), table) ||
+        context.font.try_get_table(open_type_tag::from_chars('f', 'v', 'a', 'r'), table)) {
+        return &entry;
+    }
+
+    std::array<std::uint32_t, progpu_native_text_plain_ascii_table::count> ascii_glyphs{};
+    std::array<bool, progpu_native_text_plain_ascii_table::count> complex{};
+    std::array<progpu_native_text_shaping_glyph, 8U> probe_out{};
+    for (std::size_t idx = 0U; idx < progpu_native_text_plain_ascii_table::count; ++idx) {
+        const std::uint32_t cp = progpu_native_text_plain_ascii_table::first_cp + static_cast<std::uint32_t>(idx);
+        const progpu_native_text_scalar s{cp, 0U, 1U, 0U, 0U, 0U};
+        std::uint32_t written = 0U;
+        if (!probe_shape(
+                context, script_tag, language_tag, request_flags, cluster_level,
+                std::span<const progpu_native_text_scalar>(&s, 1U), probe_out, written) ||
+            written != 1U ||
+            probe_out[0].code_point != cp ||
+            probe_out[0].advance_y != 0) {
+            complex[idx] = true;
+            entry.singles[idx].complex = true;
+        } else {
+            ascii_glyphs[idx] = probe_out[0].glyph_id;
+            entry.singles[idx] = {
+                probe_out[0].glyph_id,
+                probe_out[0].flags,
+                probe_out[0].advance_x,
+                probe_out[0].offset_x,
+                probe_out[0].offset_y,
+                false};
+        }
+    }
+
+    if (context.font.try_get_table(open_type_tag::from_chars('G', 'S', 'U', 'B'), table) &&
+        !analyze_ot_table(table.bytes, false, language_tag, ascii_glyphs, complex)) {
+        return &entry;
+    }
+    if (context.font.try_get_table(open_type_tag::from_chars('G', 'P', 'O', 'S'), table) &&
+        !analyze_ot_table(table.bytes, true, language_tag, ascii_glyphs, complex)) {
+        return &entry;
+    }
+    for (std::size_t idx = 0U; idx < progpu_native_text_plain_ascii_table::count; ++idx) {
+        if (complex[idx]) entry.singles[idx].complex = true;
+    }
+    entry.pair_kern.assign(
+        progpu_native_text_plain_ascii_table::count * progpu_native_text_plain_ascii_table::count,
+        progpu_native_text_plain_ascii_table::pair_unprobed);
+    entry.pair_right_flags.assign(
+        progpu_native_text_plain_ascii_table::count * progpu_native_text_plain_ascii_table::count,
+        0U);
+    entry.eligible = true;
+    return &entry;
+}
+
+inline std::int32_t pair_kern_delta(
+    progpu_native_text_context& context,
+    progpu_native_text_plain_ascii_table& table,
+    std::size_t a_idx,
+    std::size_t b_idx) {
+    const std::size_t slot = a_idx * progpu_native_text_plain_ascii_table::count + b_idx;
+    std::int32_t cached = table.pair_kern[slot];
+    if (cached != progpu_native_text_plain_ascii_table::pair_unprobed) {
+        return cached;
+    }
+    const std::uint32_t cp_a = progpu_native_text_plain_ascii_table::first_cp + static_cast<std::uint32_t>(a_idx);
+    const std::uint32_t cp_b = progpu_native_text_plain_ascii_table::first_cp + static_cast<std::uint32_t>(b_idx);
+    const std::array<progpu_native_text_scalar, 2U> scalars{
+        {{cp_a, 0U, 1U, 0U, 0U, 0U}, {cp_b, 1U, 1U, 0U, 0U, 0U}}};
+    std::array<progpu_native_text_shaping_glyph, 8U> probe_out{};
+    std::uint32_t written = 0U;
+    const auto& sa = table.singles[a_idx];
+    const auto& sb = table.singles[b_idx];
+    constexpr std::uint32_t gpos_dep_flags =
+        static_cast<std::uint32_t>(shaping_glyph_flags::unsafe_to_break) |
+        static_cast<std::uint32_t>(shaping_glyph_flags::unsafe_to_concat);
+    if (!probe_shape(
+            context, table.script_tag, table.language_tag, table.request_flags, table.cluster_level,
+            scalars, probe_out, written) ||
+        written != 2U ||
+        probe_out[0].glyph_id != sa.glyph_id ||
+        probe_out[1].glyph_id != sb.glyph_id ||
+        probe_out[0].code_point != cp_a ||
+        probe_out[1].code_point != cp_b ||
+        probe_out[0].cluster != 0 ||
+        probe_out[1].cluster != 1 ||
+        probe_out[0].flags != sa.flags ||
+        ((probe_out[1].flags ^ sb.flags) & ~gpos_dep_flags) != 0U ||
+        (probe_out[1].flags & sb.flags) != sb.flags ||
+        probe_out[0].offset_x != sa.offset_x ||
+        probe_out[0].offset_y != sa.offset_y ||
+        probe_out[1].offset_x != sb.offset_x ||
+        probe_out[1].offset_y != sb.offset_y ||
+        probe_out[1].advance_x != sb.advance_x ||
+        probe_out[0].advance_y != 0 ||
+        probe_out[1].advance_y != 0) {
+        table.pair_kern[slot] = progpu_native_text_plain_ascii_table::pair_complex;
+        return progpu_native_text_plain_ascii_table::pair_complex;
+    }
+    const std::int32_t delta = probe_out[0].advance_x - sa.advance_x;
+    table.pair_right_flags[slot] = static_cast<std::uint8_t>(probe_out[1].flags & gpos_dep_flags);
+    table.pair_kern[slot] = delta;
+    return delta;
+}
+
+inline bool try_validate_run(
+    progpu_native_text_context& context,
+    const progpu_native_text_shape_request& request) {
+    std::uint32_t script_tag = 0U;
+    if (!is_eligible_request(request, script_tag)) return false;
+    auto* table = get_or_build_table(
+        context, script_tag, request.language, request.flags, request.cluster_level);
+    if (table == nullptr || !table->eligible) return false;
+    std::size_t prev_idx = 0U;
+    for (std::uint32_t i = 0U; i < request.input_count; ++i) {
+        const std::size_t idx =
+            static_cast<std::size_t>(request.input[i].code_point - progpu_native_text_plain_ascii_table::first_cp);
+        if (table->singles[idx].complex) return false;
+        if (i != 0U) {
+            if (pair_kern_delta(context, *table, prev_idx, idx) ==
+                progpu_native_text_plain_ascii_table::pair_complex) {
+                return false;
+            }
+        }
+        prev_idx = idx;
+    }
+    return true;
+}
+
+inline bool try_shape_run(
+    progpu_native_text_context& context,
+    const progpu_native_text_shape_request& request,
+    progpu_native_text_shaping_glyph* glyphs,
+    std::uint32_t glyph_capacity,
+    progpu_native_text_shape_result& result,
+    progpu_native_status& out_status) {
+    std::uint32_t script_tag = 0U;
+    if (!is_eligible_request(request, script_tag)) return false;
+    auto* table = get_or_build_table(
+        context, script_tag, request.language, request.flags, request.cluster_level);
+    if (table == nullptr || !table->eligible) return false;
+    // Verify all characters and pairs before writing output so fallback leaves output untouched.
+    std::size_t prev_idx = 0U;
+    for (std::uint32_t i = 0U; i < request.input_count; ++i) {
+        const std::size_t idx =
+            static_cast<std::size_t>(request.input[i].code_point - progpu_native_text_plain_ascii_table::first_cp);
+        if (table->singles[idx].complex) return false;
+        if (i != 0U) {
+            if (pair_kern_delta(context, *table, prev_idx, idx) ==
+                progpu_native_text_plain_ascii_table::pair_complex) {
+                return false;
+            }
+        }
+        prev_idx = idx;
+    }
+    if (glyphs == nullptr || glyph_capacity < request.input_count) {
+        result.error_code = static_cast<std::uint32_t>(font_error::insufficient_buffer);
+        out_status = PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+        return true;
+    }
+    const auto* singles = table->singles.data();
+    const auto* pair_kern = table->pair_kern.data();
+    const auto* pair_right_flags = table->pair_right_flags.data();
+    const std::uint32_t n = request.input_count;
+    std::size_t curr_idx =
+        static_cast<std::size_t>(request.input[0].code_point - progpu_native_text_plain_ascii_table::first_cp);
+    std::uint32_t incoming_flags = 0U;
+    for (std::uint32_t i = 0U; i < n; ++i) {
+        const auto& s = singles[curr_idx];
+        std::int32_t adv_x = s.advance_x;
+        const std::uint32_t gflags = s.flags | incoming_flags;
+        if (i + 1U < n) {
+            const std::size_t next_idx = static_cast<std::size_t>(
+                request.input[i + 1U].code_point - progpu_native_text_plain_ascii_table::first_cp);
+            const std::size_t pslot = curr_idx * progpu_native_text_plain_ascii_table::count + next_idx;
+            adv_x += pair_kern[pslot];
+            incoming_flags = pair_right_flags[pslot];
+            curr_idx = next_idx;
+        }
+        glyphs[i] = progpu_native_text_shaping_glyph{
+            s.glyph_id,
+            request.input[i].code_point,
+            static_cast<std::int32_t>(request.input[i].input_index),
+            gflags,
+            adv_x,
+            0,
+            s.offset_x,
+            s.offset_y};
+    }
+    result.glyph_count = n;
+    result.error_code = static_cast<std::uint32_t>(font_error::none);
+    result.scratch_bytes_used = 0U;
+    out_status = PROGPU_NATIVE_STATUS_SUCCESS;
+    return true;
+}
+
+} // namespace plain_ascii_fast
+
 // Canonical explicit hinted request planning, shared by the additive C owner
 // and the original paragraph producer's private opt-in. No second planner.
 progpu_native_status shape_hinted_request_generation(
@@ -2017,6 +2864,16 @@ progpu_native_status progpu_native_text_context_get_shape_requirements(
             static_cast<std::uint32_t>(font_error::invalid_argument);
         return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
     }
+    try {
+        if (plain_ascii_fast::try_validate_run(*context, *request)) {
+            requirements->glyph_capacity = request->input_count;
+            requirements->scratch_alignment = 1U;
+            requirements->scratch_bytes = 0U;
+            return PROGPU_NATIVE_STATUS_SUCCESS;
+        }
+    } catch (const std::bad_alloc&) {
+        // Fall back to standard capacity estimation on OOM.
+    }
     font_error error = font_error::none;
     shape_capacities capacities{};
     if (!try_build_capacities(
@@ -2052,6 +2909,15 @@ progpu_native_status progpu_native_text_context_shape(
         result->error_code =
             static_cast<std::uint32_t>(font_error::invalid_argument);
         return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        progpu_native_status fast_status = PROGPU_NATIVE_STATUS_SUCCESS;
+        if (plain_ascii_fast::try_shape_run(
+                *context, *request, glyphs, glyph_capacity, *result, fast_status)) {
+            return fast_status;
+        }
+    } catch (const std::bad_alloc&) {
+        // Fall back to standard OpenType shaping path on OOM.
     }
     font_error error = font_error::none;
     shape_capacities capacities{};

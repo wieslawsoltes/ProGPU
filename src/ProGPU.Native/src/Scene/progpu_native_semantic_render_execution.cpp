@@ -2721,7 +2721,9 @@ progpu_native_status render_scene(
     std::uint64_t semantic_analytic_vertex_upload_bytes = 0U;
     std::uint64_t semantic_analytic_index_upload_bytes = 0U;
     auto& semantic_analytic_page = compiled.analytic_cache;
+    auto& semantic_path_page = compiled.path_cache;
     auto& semantic_glyph_page = compiled.glyph_cache;
+    auto& semantic_image_page = compiled.image_cache;
     bool semantic_analytic_page_hit =
         semantic_analytic_draw_count != 0U &&
         semantic_analytic_page.cache_valid &&
@@ -2732,6 +2734,16 @@ progpu_native_status render_scene(
         semantic_analytic_page.target_height == frame->height &&
         semantic_analytic_page.draws.size() ==
             semantic_analytic_draw_count;
+    bool semantic_path_page_hit =
+        semantic_path_draw_count != 0U &&
+        semantic_path_page.cache_valid &&
+        semantic_path_page.scene_hash == path_replay_hash &&
+        semantic_path_page.dpi_scale == frame->dpi_scale &&
+        semantic_path_page.target_width == frame->width &&
+        semantic_path_page.target_height == frame->height &&
+        semantic_path_page.boolean_nodes.size() ==
+            semantic_path_boolean_node_count &&
+        semantic_path_page.draws.size() == semantic_path_draw_count;
     bool semantic_glyph_page_hit =
         semantic_glyph_draw_count != 0U &&
         semantic_glyph_page.cache_valid &&
@@ -2749,6 +2761,14 @@ progpu_native_status render_scene(
         semantic_glyph_page.color_bitmaps.size() ==
             semantic_color_glyph_bitmap_count &&
         semantic_glyph_page.draws.size() == semantic_glyph_draw_count;
+    bool semantic_image_page_hit =
+        semantic_image_draw_count != 0U &&
+        semantic_image_page.cache_valid &&
+        semantic_image_page.scene_hash == image_replay_hash &&
+        semantic_image_page.dpi_scale == frame->dpi_scale &&
+        semantic_image_page.target_width == frame->width &&
+        semantic_image_page.target_height == frame->height &&
+        semantic_image_page.draws.size() == semantic_image_draw_count;
     bool inline_clips_rebuilt = false;
     struct inline_mask_cache_entry {
         bool valid = false;
@@ -2759,12 +2779,17 @@ progpu_native_status render_scene(
     std::unordered_map<std::uint64_t, std::uint32_t> inline_clip_content_cache;
     if (can_use_fast_instanced) {
         const bool need_analytic = semantic_analytic_draw_count != 0U && !semantic_analytic_page_hit;
+        const bool need_path = semantic_path_draw_count != 0U && !semantic_path_page_hit;
         const bool need_glyph = semantic_glyph_draw_count != 0U && !semantic_glyph_page_hit;
-        if (need_analytic || need_glyph || compiled.inline_analytic_clips.empty()) {
+        const bool need_image = semantic_image_draw_count != 0U && !semantic_image_page_hit;
+        if (need_analytic || need_path || need_glyph || need_image || compiled.inline_analytic_clips.empty()) {
             if (compiled.inline_analytic_clips.size() > 1U &&
-                (semantic_analytic_page_hit || semantic_glyph_page_hit)) {
+                (semantic_analytic_page_hit || semantic_path_page_hit ||
+                    semantic_glyph_page_hit || semantic_image_page_hit)) {
                 semantic_analytic_page_hit = false;
+                semantic_path_page_hit = false;
                 semantic_glyph_page_hit = false;
+                semantic_image_page_hit = false;
             }
             compiled.inline_analytic_clips.assign(1U, gpu_mask_sampling_uniforms{});
             inline_clips_rebuilt = true;
@@ -3229,7 +3254,7 @@ progpu_native_status render_scene(
                             draw_scissor,
                             target_extent,
                             target_cursor.current_presentation(),
-                            2.0);
+                            0.0);
                     const semantic_scissor* inline_scissor_ptr =
                         needs_inline_scissor ? &draw_scissor : nullptr;
                     const bool has_source_mask =
@@ -4032,17 +4057,6 @@ progpu_native_status render_scene(
         semantic_analytic_page.cache_valid = true;
     }
 
-    auto& semantic_path_page = compiled.path_cache;
-    const bool semantic_path_page_hit =
-        semantic_path_draw_count != 0U &&
-        semantic_path_page.cache_valid &&
-        semantic_path_page.scene_hash == path_replay_hash &&
-        semantic_path_page.dpi_scale == frame->dpi_scale &&
-        semantic_path_page.target_width == frame->width &&
-        semantic_path_page.target_height == frame->height &&
-        semantic_path_page.boolean_nodes.size() ==
-            semantic_path_boolean_node_count &&
-        semantic_path_page.draws.size() == semantic_path_draw_count;
     if (semantic_path_draw_count != 0U && !semantic_path_page_hit) {
         std::vector<progpu_native_scene_path_fill> compiled_paths;
         std::vector<semantic_source_path> compiled_source_frames;
@@ -4051,6 +4065,287 @@ progpu_native_status render_scene(
             compiled_boolean_nodes;
         std::vector<std::uint32_t> compiled_brush_indices;
         std::vector<semantic_path_draw> compiled_draws;
+        std::vector<std::uint8_t> compiled_draw_fast_kind;
+        std::vector<std::uint32_t> compiled_draw_fast_index;
+        std::vector<semantic_monotone_area_draw> compiled_monotone_area_draws;
+        compiled.monotone_area_instances.clear();
+        std::vector<progpu_native_point> monotone_poly_scratch;
+        std::vector<progpu_native_point> monotone_chain_scratch;
+        const auto try_compile_monotone_area_path = [&](
+            const progpu_native_scene_command& command,
+            const progpu_native_scene_state& target_state,
+            const progpu_native_scene_state& state,
+            const semantic_scissor& target_extent,
+            const progpu_native_scene_presentation& target_presentation,
+            const progpu_native_scene_path_fill& raw_path,
+            const progpu_native_path_segment* segs,
+            std::size_t seg_count,
+            const progpu_native_scene_brush* brush,
+            semantic_monotone_area_draw& out_draw) -> bool {
+            if (!can_use_fast_instanced || seg_count < 3U || seg_count > 4096U ||
+                raw_path.boolean_node_count != 0U) {
+                return false;
+            }
+            // Check axis-aligned positive-scale transform (no rotation/shear/flip).
+            progpu_native_scene_path_fill xform_path = raw_path;
+            apply_semantic_transform(xform_path, state);
+            const auto& t = xform_path.transform;
+            if (t.m12 != 0.0F || t.m21 != 0.0F || t.m11 <= 0.0F || t.m22 <= 0.0F ||
+                !std::isfinite(t.m11) || !std::isfinite(t.m22) ||
+                !std::isfinite(t.m31) || !std::isfinite(t.m32)) {
+                return false;
+            }
+            // Check brush: solid OR 2-stop Pad sRGB linear gradient.
+            const auto pack_u8 = [](float v) noexcept -> std::uint32_t {
+                return static_cast<std::uint32_t>(std::clamp(v, 0.0F, 1.0F) * 255.0F + 0.5F);
+            };
+            const auto pack_rgba = [&](float r, float g, float b, float a) noexcept -> std::uint32_t {
+                return pack_u8(r) | (pack_u8(g) << 8U) | (pack_u8(b) << 16U) | (pack_u8(a) << 24U);
+            };
+            std::uint32_t color0_rgba8 = 0U;
+            std::uint32_t color1_rgba8 = 0U;
+            float grad_kx = 0.0F;
+            float grad_ky = 0.0F;
+            float grad_kc = 0.0F;
+            if (brush == nullptr) {
+                const float a = raw_path.color.a * state.opacity;
+                color0_rgba8 = pack_rgba(raw_path.color.r, raw_path.color.g, raw_path.color.b, a);
+                color1_rgba8 = color0_rgba8;
+            } else if (brush->type == PROGPU_NATIVE_SCENE_BRUSH_SOLID) {
+                const float a = brush->colors[0].a * brush->opacity * state.opacity;
+                color0_rgba8 = pack_rgba(brush->colors[0].r, brush->colors[0].g, brush->colors[0].b, a);
+                color1_rgba8 = color0_rgba8;
+            } else if (brush->type == PROGPU_NATIVE_SCENE_BRUSH_LINEAR_GRADIENT &&
+                brush->stop_count == 2U &&
+                (brush->spread_method & 0x3FFFFFFFU) == 0U &&
+                brush->color_interpolation_mode == 0U &&
+                static_cast<std::size_t>(brush->stop_offset) + 2U <=
+                    semantic_brush_page.gradient_stops.size()) {
+                const auto& s0 = semantic_brush_page.gradient_stops[brush->stop_offset];
+                const auto& s1 = semantic_brush_page.gradient_stops[brush->stop_offset + 1U];
+                const float gv_x = brush->end_point.x - brush->start_point.x;
+                const float gv_y = brush->end_point.y - brush->start_point.y;
+                const float len_sq = gv_x * gv_x + gv_y * gv_y;
+                const float d_off = s1.offset - s0.offset;
+                if (len_sq <= 0.0001F || d_off <= 0.0001F) {
+                    return false;
+                }
+                const float scale = 1.0F / (len_sq * d_off);
+                const float inv_m11 = 1.0F / t.m11;
+                const float inv_m22 = 1.0F / t.m22;
+                const float c0x = brush->coordinate_transform0[0];
+                const float c0y = brush->coordinate_transform0[1];
+                const float c0z = brush->coordinate_transform0[2];
+                const float c1x = brush->coordinate_transform1[0];
+                const float c1y = brush->coordinate_transform1[1];
+                const float c1z = brush->coordinate_transform1[2];
+                // Local point l = ((wx - m31) / m11, (wy - m32) / m22);
+                // brushCoord = (c0x*lx + c0y*ly + c0z, c1x*lx + c1y*ly + c1z).
+                const float b_xx = c0x * inv_m11;
+                const float b_xy = c0y * inv_m22;
+                const float b_xc = c0z - b_xx * t.m31 - b_xy * t.m32;
+                const float b_yx = c1x * inv_m11;
+                const float b_yy = c1y * inv_m22;
+                const float b_yc = c1z - b_yx * t.m31 - b_yy * t.m32;
+                grad_kx = (b_xx * gv_x + b_yx * gv_y) * scale;
+                grad_ky = (b_xy * gv_x + b_yy * gv_y) * scale;
+                grad_kc = (((b_xc - brush->start_point.x) * gv_x +
+                            (b_yc - brush->start_point.y) * gv_y) / len_sq - s0.offset) / d_off;
+                const float op = brush->opacity * state.opacity;
+                color0_rgba8 = pack_rgba(s0.color.r, s0.color.g, s0.color.b, s0.color.a * op);
+                color1_rgba8 = pack_rgba(s1.color.r, s1.color.g, s1.color.b, s1.color.a * op);
+            } else {
+                return false;
+            }
+            // Extract single closed linear polygon loop in world DIP coordinates.
+            monotone_poly_scratch.clear();
+            monotone_poly_scratch.reserve(seg_count);
+            constexpr float eps = 1e-3F;
+            progpu_native_point expected_start{};
+            bool has_loop = false;
+            for (std::size_t si = 0U; si < seg_count; ++si) {
+                const auto& seg = segs[si];
+                if (seg.kind != PROGPU_NATIVE_PATH_SEGMENT_LINE) {
+                    return false;
+                }
+                const float p0x = t.m11 * seg.p0.x + t.m31;
+                const float p0y = t.m22 * seg.p0.y + t.m32;
+                const float p1x = t.m11 * seg.p1.x + t.m31;
+                const float p1y = t.m22 * seg.p1.y + t.m32;
+                if (!std::isfinite(p0x) || !std::isfinite(p0y) ||
+                    !std::isfinite(p1x) || !std::isfinite(p1y)) {
+                    return false;
+                }
+                if (std::fabs(p1x - p0x) <= 1e-5F && std::fabs(p1y - p0y) <= 1e-5F) {
+                    continue;
+                }
+                if (!has_loop) {
+                    expected_start = {p1x, p1y};
+                    monotone_poly_scratch.push_back({p0x, p0y});
+                    has_loop = true;
+                } else {
+                    if (std::fabs(p0x - expected_start.x) > eps ||
+                        std::fabs(p0y - expected_start.y) > eps) {
+                        return false; // Disconnected subpath / multiple contours.
+                    }
+                    monotone_poly_scratch.push_back({p0x, p0y});
+                    expected_start = {p1x, p1y};
+                }
+            }
+            const std::size_t n = monotone_poly_scratch.size();
+            if (!has_loop || n < 3U ||
+                std::fabs(expected_start.x - monotone_poly_scratch[0].x) > eps ||
+                std::fabs(expected_start.y - monotone_poly_scratch[0].y) > eps) {
+                return false;
+            }
+            // Find the widest horizontal baseline edge.
+            float min_x = monotone_poly_scratch[0].x;
+            float max_x = monotone_poly_scratch[0].x;
+            float min_y = monotone_poly_scratch[0].y;
+            float max_y = monotone_poly_scratch[0].y;
+            for (const auto& pt : monotone_poly_scratch) {
+                min_x = std::min(min_x, pt.x);
+                max_x = std::max(max_x, pt.x);
+                min_y = std::min(min_y, pt.y);
+                max_y = std::max(max_y, pt.y);
+            }
+            const float span_x = max_x - min_x;
+            if (span_x <= eps) {
+                return false;
+            }
+            std::size_t base_edge = n;
+            for (std::size_t i = 0U; i < n; ++i) {
+                const auto& a = monotone_poly_scratch[i];
+                const auto& b = monotone_poly_scratch[(i + 1U) % n];
+                if (std::fabs(a.y - b.y) <= eps &&
+                    std::fabs(std::fabs(b.x - a.x) - span_x) <= eps) {
+                    base_edge = i;
+                    break;
+                }
+            }
+            if (base_edge == n) {
+                return false;
+            }
+            const auto& base_a = monotone_poly_scratch[base_edge];
+            const auto& base_b = monotone_poly_scratch[(base_edge + 1U) % n];
+            const float base_y = 0.5F * (base_a.y + base_b.y);
+            // Walk the non-baseline chain from base_b -> ... -> base_a.
+            monotone_chain_scratch.clear();
+            monotone_chain_scratch.reserve(n);
+            for (std::size_t k = 0U; k < n; ++k) {
+                monotone_chain_scratch.push_back(
+                    monotone_poly_scratch[(base_edge + 1U + k) % n]);
+            }
+            if (monotone_chain_scratch.front().x > monotone_chain_scratch.back().x) {
+                std::reverse(monotone_chain_scratch.begin(), monotone_chain_scratch.end());
+            }
+            // Trim optional vertical drop edges at left/right boundaries.
+            std::size_t c_begin = 0U;
+            std::size_t c_end = monotone_chain_scratch.size();
+            while (c_begin + 1U < c_end &&
+                std::fabs(monotone_chain_scratch[c_begin].x - min_x) <= eps &&
+                std::fabs(monotone_chain_scratch[c_begin + 1U].x - min_x) <= eps) {
+                ++c_begin;
+            }
+            while (c_end > c_begin + 1U &&
+                std::fabs(monotone_chain_scratch[c_end - 1U].x - max_x) <= eps &&
+                std::fabs(monotone_chain_scratch[c_end - 2U].x - max_x) <= eps) {
+                --c_end;
+            }
+            if (c_end - c_begin < 2U ||
+                std::fabs(monotone_chain_scratch[c_begin].x - min_x) > eps ||
+                std::fabs(monotone_chain_scratch[c_end - 1U].x - max_x) > eps) {
+                return false;
+            }
+            // Validate strictly non-decreasing X and single-sided Y relative to base_y.
+            bool has_above = false;
+            bool has_below = false;
+            for (std::size_t i = c_begin; i < c_end; ++i) {
+                if (i > c_begin &&
+                    monotone_chain_scratch[i].x < monotone_chain_scratch[i - 1U].x - eps) {
+                    return false;
+                }
+                const float dy = monotone_chain_scratch[i].y - base_y;
+                if (dy < -eps) {
+                    has_above = true;
+                } else if (dy > eps) {
+                    has_below = true;
+                }
+            }
+            if (has_above && has_below) {
+                return false;
+            }
+            const bool top_below_base = has_below;
+            // Resolve inline clip & scissor.
+            const auto draw_scissor = resolve_semantic_target_scissor(
+                target_state, target_extent, frame->width, frame->height, target_presentation);
+            const auto pass_scissor = resolve_pass_scissor(target_extent, target_presentation);
+            const bool needs_inline_scissor =
+                draw_scissor.drawable &&
+                !(draw_scissor == pass_scissor) &&
+                !command_contained_in_scissor(
+                    command,
+                    target_state,
+                    draw_scissor,
+                    target_extent,
+                    target_presentation,
+                    0.0);
+            std::uint32_t inline_clip_packed = 0U;
+            if (!resolve_inline_clip(
+                    target_state,
+                    target_extent,
+                    target_presentation,
+                    needs_inline_scissor ? &draw_scissor : nullptr,
+                    inline_clip_packed,
+                    &command)) {
+                return false;
+            }
+            const std::uint32_t first_inst =
+                static_cast<std::uint32_t>(compiled.monotone_area_instances.size());
+            const std::uint32_t base_flags =
+                (top_below_base ? 4U : 0U) |
+                ((raw_path.sample_grid == 1U) ? 8U : 0U) |
+                (compiled.late_translation ? 32U : 0U);
+            if (draw_scissor.drawable) {
+                for (std::size_t i = c_begin; i + 1U < c_end; ++i) {
+                    const float x0 = monotone_chain_scratch[i].x;
+                    const float y0 = monotone_chain_scratch[i].y;
+                    const float x1 = monotone_chain_scratch[i + 1U].x;
+                    const float y1 = monotone_chain_scratch[i + 1U].y;
+                    if (x1 - x0 <= 1e-5F) {
+                        continue;
+                    }
+                    gpu_monotone_area_instance inst{};
+                    inst.top_segment[0] = x0;
+                    inst.top_segment[1] = y0;
+                    inst.top_segment[2] = x1;
+                    inst.top_segment[3] = y1;
+                    inst.grad_plane[0] = grad_kx;
+                    inst.grad_plane[1] = grad_ky;
+                    inst.grad_plane[2] = grad_kc;
+                    inst.grad_plane[3] = base_y;
+                    inst.color0_rgba8 = color0_rgba8;
+                    inst.color1_rgba8 = color1_rgba8;
+                    inst.flags = base_flags;
+                    inst.clip_packed = inline_clip_packed;
+                    compiled.monotone_area_instances.push_back(inst);
+                }
+            }
+            const std::uint32_t inst_count =
+                static_cast<std::uint32_t>(compiled.monotone_area_instances.size()) - first_inst;
+            if (inst_count != 0U) {
+                compiled.monotone_area_instances[first_inst].flags |= 1U;
+                compiled.monotone_area_instances[first_inst + inst_count - 1U].flags |= 2U;
+            }
+            const float pad = 1.0F / std::max(frame->dpi_scale, 1.0F);
+            out_draw = {
+                first_inst,
+                inst_count,
+                {min_x - pad, min_y - pad},
+                {max_x + pad, max_y + pad},
+            };
+            return true;
+        };
         try {
             compiled_paths.reserve(
                 static_cast<std::size_t>(semantic_path_count));
@@ -4063,6 +4358,8 @@ progpu_native_status render_scene(
             compiled_brush_indices.reserve(
                 static_cast<std::size_t>(semantic_path_count));
             compiled_draws.reserve(semantic_path_draw_count);
+            compiled_draw_fast_kind.reserve(semantic_path_draw_count);
+            compiled_draw_fast_index.reserve(semantic_path_draw_count);
             semantic_state_cursor state_cursor(
                 bytes, header, presentation.dpi_scale_x, presentation.dpi_scale_y);
             semantic_layer_target_cursor target_cursor(
@@ -4093,10 +4390,6 @@ progpu_native_status render_scene(
                     source_frame.physical = true; source_frame.dpi_x = captured.dpi_scale_x; source_frame.dpi_y = captured.dpi_scale_y;
                 }
                 const auto resource = read_resource(command.resource_index);
-                const std::size_t path_start = compiled_paths.size();
-                const std::size_t segment_start = compiled_segments.size();
-                const std::size_t boolean_node_start =
-                    compiled_boolean_nodes.size();
                 std::uint64_t path_count64 = 0U;
                 std::uint64_t segment_count64 = 0U;
                 std::uint64_t boolean_node_count64 = 0U;
@@ -4118,6 +4411,49 @@ progpu_native_status render_scene(
                 const auto* source_segments = reinterpret_cast<
                     const progpu_native_path_segment*>(
                         bytes + resource.auxiliary_offset);
+                // Analytical GPU monotone-area fast path: bypass compute path rasterization
+                // and atlas staging for simple monotone-X linear area polygons.
+                if (can_use_fast_instanced &&
+                    command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH &&
+                    path_count == 1U && boolean_node_count == 0U &&
+                    !source_frame.physical &&
+                    !state_cursor.has_per_point_guidelines(target_state)) {
+                    progpu_native_scene_path_fill single_path{};
+                    std::memcpy(
+                        &single_path,
+                        bytes + resource.payload_offset,
+                        sizeof(single_path));
+                    std::uint32_t single_brush_index = 0U;
+                    const progpu_native_scene_brush* single_brush = nullptr;
+                    if (resolve_brush(index, command, 0U, single_brush_index, single_brush) &&
+                        single_path.segment_offset <= segment_count &&
+                        single_path.segment_count <= segment_count - single_path.segment_offset) {
+                        semantic_monotone_area_draw area_draw{};
+                        if (try_compile_monotone_area_path(
+                                command,
+                                target_state,
+                                state,
+                                target_extent,
+                                target_cursor.current_presentation(),
+                                single_path,
+                                source_segments + single_path.segment_offset,
+                                static_cast<std::size_t>(single_path.segment_count),
+                                single_brush,
+                                area_draw)) {
+                            const std::uint32_t fast_idx =
+                                static_cast<std::uint32_t>(compiled_monotone_area_draws.size());
+                            compiled_monotone_area_draws.push_back(area_draw);
+                            compiled_draws.push_back({0U, 0U});
+                            compiled_draw_fast_kind.push_back(1U);
+                            compiled_draw_fast_index.push_back(fast_idx);
+                            continue;
+                        }
+                    }
+                }
+                const std::size_t path_start = compiled_paths.size();
+                const std::size_t segment_start = compiled_segments.size();
+                const std::size_t boolean_node_start =
+                    compiled_boolean_nodes.size();
                 compiled_segments.insert(
                     compiled_segments.end(),
                     source_segments,
@@ -4260,18 +4596,23 @@ progpu_native_status render_scene(
                 compiled_draws.push_back({
                     static_cast<std::uint32_t>(path_start * 6U),
                     static_cast<std::uint32_t>(path_count * 6U)});
+                compiled_draw_fast_kind.push_back(0U);
+                compiled_draw_fast_index.push_back(0U);
             }
         } catch (const std::bad_alloc&) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The semantic path packed page could not be compiled.");
         }
-        if (compiled_source_frames.size() != semantic_path_count || compiled_paths.size() != semantic_path_count ||
-            compiled_segments.size() != semantic_path_segment_count ||
+        if (compiled_source_frames.size() != compiled_paths.size() ||
+            compiled_paths.size() > semantic_path_count ||
+            compiled_segments.size() > semantic_path_segment_count ||
             compiled_boolean_nodes.size() !=
                 semantic_path_boolean_node_count ||
-            compiled_brush_indices.size() != semantic_path_count ||
-            compiled_draws.size() != semantic_path_draw_count) {
+            compiled_brush_indices.size() != compiled_paths.size() ||
+            compiled_draws.size() != semantic_path_draw_count ||
+            compiled_draw_fast_kind.size() != semantic_path_draw_count ||
+            compiled_draw_fast_index.size() != semantic_path_draw_count) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The semantic path packed-page budget did not match compilation.");
@@ -4284,6 +4625,10 @@ progpu_native_status render_scene(
         semantic_path_page.brush_indices =
             std::move(compiled_brush_indices);
         semantic_path_page.draws = std::move(compiled_draws);
+        semantic_path_page.draw_fast_kind = std::move(compiled_draw_fast_kind);
+        semantic_path_page.draw_fast_index = std::move(compiled_draw_fast_index);
+        semantic_path_page.monotone_area_draws = std::move(compiled_monotone_area_draws);
+        compiled.own_monotone_area_pending = !compiled.monotone_area_instances.empty();
         semantic_path_page.scene_hash = path_replay_hash;
         semantic_path_page.dpi_scale = frame->dpi_scale;
         semantic_path_page.target_width = frame->width;
@@ -4295,8 +4640,14 @@ progpu_native_status render_scene(
     if (semantic_path_draw_count != 0U &&
         compiled.path_gpu_scene_hash !=
             path_replay_hash) {
-        compiled.path_cache_valid = false;
-        compiled.path_gpu_cache_valid = false;
+        if (semantic_path_page.paths.empty()) {
+            compiled.path_cache_valid = true;
+            compiled.path_gpu_cache_valid = true;
+            compiled.path_gpu_scene_hash = path_replay_hash;
+        } else {
+            compiled.path_cache_valid = false;
+            compiled.path_gpu_cache_valid = false;
+        }
     }
 
     if (semantic_glyph_draw_count != 0U && !semantic_glyph_page_hit) {
@@ -4793,49 +5144,6 @@ progpu_native_status render_scene(
         compiled.glyph_cache_valid = false;
     }
 
-    const bool any_glyph_uses_inline_clip = semantic_glyph_draw_count != 0U &&
-        std::any_of(
-            semantic_glyph_page.draws.begin(),
-            semantic_glyph_page.draws.end(),
-            [](const semantic_glyph_draw& draw) noexcept { return draw.uses_inline_clip; });
-    const bool uses_inline_clip_table =
-        !compiled.solid_box_instances.empty() ||
-        !compiled.stroke_instances.empty() ||
-        any_glyph_uses_inline_clip;
-    if (can_use_fast_instanced &&
-        uses_inline_clip_table &&
-        (inline_clips_rebuilt || compiled.inline_analytic_clip_buffer == nullptr) &&
-        !compiled.inline_analytic_clips.empty()) {
-        const std::uint64_t clip_bytes =
-            compiled.inline_analytic_clips.size() * sizeof(gpu_mask_sampling_uniforms);
-        if (!ensure_inline_analytic_clip_buffer(*engine, clip_bytes)) {
-            return engine->fail(
-                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                "The inline analytic clip storage buffer could not be allocated.");
-        }
-        wgpuQueueWriteBuffer(
-            engine->queue,
-            compiled.inline_analytic_clip_buffer,
-            0U,
-            compiled.inline_analytic_clips.data(),
-            static_cast<std::size_t>(clip_bytes));
-    }
-    if (can_use_fast_instanced &&
-        (!compiled.solid_box_instances.empty() || !compiled.stroke_instances.empty()) &&
-        !ensure_native_fast_pipelines(*engine)) {
-        return engine->fail(
-            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The native fast instanced pipelines could not be created.");
-    }
-    if (can_use_fast_instanced &&
-        any_glyph_uses_inline_clip &&
-        engine->text_atlas_layout != nullptr &&
-        !ensure_native_text_clip_pipeline(*engine)) {
-        return engine->fail(
-            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The native inline-clipped text pipeline could not be created.");
-    }
-
     if (semantic_glyph_draw_count != 0U &&
         compiled.glyph_gpu_scene_hash !=
             glyph_replay_hash) {
@@ -4860,15 +5168,6 @@ progpu_native_status render_scene(
     std::uint64_t semantic_image_index_upload_bytes = 0U;
     std::uint64_t semantic_image_texture_upload_bytes = 0U;
     std::uint64_t semantic_image_color_uniform_upload_bytes = 0U;
-    auto& semantic_image_page = compiled.image_cache;
-    const bool semantic_image_page_hit =
-        semantic_image_draw_count != 0U &&
-        semantic_image_page.cache_valid &&
-        semantic_image_page.scene_hash == image_replay_hash &&
-        semantic_image_page.dpi_scale == frame->dpi_scale &&
-        semantic_image_page.target_width == frame->width &&
-        semantic_image_page.target_height == frame->height &&
-        semantic_image_page.draws.size() == semantic_image_draw_count;
     if (semantic_image_draw_count != 0U && !semantic_image_page_hit) {
         const bool created_resources = engine->image_pipeline == nullptr;
         if (!create_image_resources(*engine)) {
@@ -5175,6 +5474,42 @@ progpu_native_status render_scene(
                 draw.sampling = image.sampling;
                 draw.has_color_matrix = image_options.has_color_matrix;
                 draw.has_effect = image_options.has_effect;
+                if (can_use_fast_instanced &&
+                    image_options.patch_count == 0U &&
+                    !draw.has_effect &&
+                    !draw.has_color_matrix) {
+                    const auto img_draw_scissor = resolve_semantic_target_scissor(
+                        source_state, target_extent, frame->width, frame->height, target_cursor.current_presentation());
+                    const auto img_pass_scissor = resolve_pass_scissor(
+                        target_extent, target_cursor.current_presentation());
+                    const bool img_needs_scissor =
+                        img_draw_scissor.drawable &&
+                        !(img_draw_scissor == img_pass_scissor) &&
+                        !command_contained_in_scissor(
+                            command,
+                            source_state,
+                            img_draw_scissor,
+                            target_extent,
+                            target_cursor.current_presentation(),
+                            0.0);
+                    const bool img_has_mask =
+                        (source_state.flags & PROGPU_NATIVE_SCENE_STATE_MASK) != 0U &&
+                        source_state.mask_resource_index != PROGPU_NATIVE_SCENE_NO_INDEX;
+                    std::uint32_t img_clip_packed = 0U;
+                    if ((img_has_mask || img_needs_scissor) &&
+                        resolve_inline_clip(
+                            source_state,
+                            target_extent,
+                            target_cursor.current_presentation(),
+                            img_needs_scissor ? &img_draw_scissor : nullptr,
+                            img_clip_packed,
+                            &command)) {
+                        for (std::uint32_t vi = first_vertex; vi < first_vertex + draw.vertex_count; ++vi) {
+                            std::memcpy(&vertices[vi].shape_type, &img_clip_packed, sizeof(std::uint32_t));
+                        }
+                        draw.uses_inline_clip = true;
+                    }
+                }
                 const bool requires_chroma = draw.has_effect &&
                     image_options.effect.flags0[0] > 0.5F;
                 if (requires_chroma && chroma_binding == nullptr) {
@@ -5472,6 +5807,71 @@ progpu_native_status render_scene(
             : 0U;
     }
 
+    const bool any_glyph_uses_inline_clip = semantic_glyph_draw_count != 0U &&
+        std::any_of(
+            semantic_glyph_page.draws.begin(),
+            semantic_glyph_page.draws.end(),
+            [](const semantic_glyph_draw& draw) noexcept { return draw.uses_inline_clip; });
+    const bool any_image_uses_inline_clip = semantic_image_draw_count != 0U &&
+        std::any_of(
+            semantic_image_page.draws.begin(),
+            semantic_image_page.draws.end(),
+            [](const semantic_image_draw& draw) noexcept { return draw.uses_inline_clip; });
+    const bool uses_inline_clip_table =
+        !compiled.solid_box_instances.empty() ||
+        !compiled.stroke_instances.empty() ||
+        !compiled.monotone_area_instances.empty() ||
+        any_glyph_uses_inline_clip ||
+        any_image_uses_inline_clip;
+    if (can_use_fast_instanced &&
+        uses_inline_clip_table &&
+        (inline_clips_rebuilt || compiled.inline_analytic_clip_buffer == nullptr) &&
+        !compiled.inline_analytic_clips.empty()) {
+        const std::uint64_t clip_bytes =
+            compiled.inline_analytic_clips.size() * sizeof(gpu_mask_sampling_uniforms);
+        if (!ensure_inline_analytic_clip_buffer(*engine, clip_bytes)) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                "The inline analytic clip storage buffer could not be allocated.");
+        }
+        wgpuQueueWriteBuffer(
+            engine->queue,
+            compiled.inline_analytic_clip_buffer,
+            0U,
+            compiled.inline_analytic_clips.data(),
+            static_cast<std::size_t>(clip_bytes));
+    }
+    if (can_use_fast_instanced &&
+        (!compiled.solid_box_instances.empty() || !compiled.stroke_instances.empty()) &&
+        !ensure_native_fast_pipelines(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native fast instanced pipelines could not be created.");
+    }
+    if (can_use_fast_instanced &&
+        !compiled.monotone_area_instances.empty() &&
+        !ensure_native_monotone_area_pipeline(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native instanced monotone-area pipeline could not be created.");
+    }
+    if (can_use_fast_instanced &&
+        any_image_uses_inline_clip &&
+        engine->image_texture_layout != nullptr &&
+        !ensure_native_image_clip_pipeline(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native inline-clipped image pipeline could not be created.");
+    }
+    if (can_use_fast_instanced &&
+        any_glyph_uses_inline_clip &&
+        engine->text_atlas_layout != nullptr &&
+        !ensure_native_text_clip_pipeline(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native inline-clipped text pipeline could not be created.");
+    }
+
     if (capture_cpu_stages) {
         cpu_resource_end = cpu_clock::now();
         counting_before_encode = engine->upload_counters.counting_nanoseconds;
@@ -5650,6 +6050,7 @@ progpu_native_status render_scene(
     }
 
     if (semantic_path_draw_count != 0U &&
+        !semantic_path_page.paths.empty() &&
         (!semantic_path_atlas_current ||
             compiled.path_gpu_scene_hash !=
                 path_replay_hash ||
@@ -5930,8 +6331,11 @@ progpu_native_status render_scene(
     }
     if (semantic_analytic_draw_count != 0U ||
         semantic_path_draw_count != 0U ||
-        semantic_glyph_draw_count != 0U) {
-        const bool has_vector_work = semantic_analytic_draw_count != 0U || semantic_path_draw_count != 0U;
+        semantic_glyph_draw_count != 0U ||
+        uses_inline_clip_table) {
+        const bool has_vector_work =
+            semantic_analytic_draw_count != 0U ||
+            (semantic_path_draw_count != 0U && !semantic_path_page.paths.empty());
         if (has_vector_work ? engine->analytic_pipeline == nullptr && !create_analytic_pipeline(*engine)
             : !create_analytic_resources(*engine)) {
             discard_encoder();
@@ -6202,6 +6606,7 @@ progpu_native_status render_scene(
         bool used_raw_analytic_indices = false;
         bool used_raw_solid_box = false;
         bool used_raw_stroke = false;
+        bool used_raw_monotone_area = false;
         bool used_raw_glyph = false;
         bool used_inline_layer_composite = false;
         compiled.batched_analytic_indices.clear();
@@ -6210,6 +6615,7 @@ progpu_native_status render_scene(
         compiled.batched_upright_glyph_instances.clear();
         compiled.batched_solid_box_instances.clear();
         compiled.batched_stroke_instances.clear();
+        compiled.batched_monotone_area_instances.clear();
         const std::size_t upright_glyph_count =
             compiled.glyph_instances.size() + compiled.upright_glyph_instances.size();
         if (upright_glyph_count > compiled.batched_upright_glyph_instances.capacity()) {
@@ -6220,6 +6626,9 @@ progpu_native_status render_scene(
         }
         if (compiled.stroke_instances.size() > compiled.batched_stroke_instances.capacity()) {
             compiled.batched_stroke_instances.reserve(compiled.stroke_instances.size());
+        }
+        if (compiled.monotone_area_instances.size() > compiled.batched_monotone_area_instances.capacity()) {
+            compiled.batched_monotone_area_instances.reserve(compiled.monotone_area_instances.size());
         }
         const std::size_t initial_span_draws_reserve =
             std::min<std::size_t>(semantic_draw_count, 2048U);
@@ -6315,6 +6724,13 @@ progpu_native_status render_scene(
                         compiled.stroke_instances.size() * sizeof(gpu_stroke_instance),
                         WGPUBufferUsage_Vertex, "ProGPU semantic batched stroke instances")) {
                     compiled.batched_stroke_mirror.invalidate();
+                }
+            }
+            if (!compiled.monotone_area_instances.empty()) {
+                if (ensure_batched_buffer(compiled.batched_monotone_area_buffer, compiled.batched_monotone_area_capacity,
+                        compiled.monotone_area_instances.size() * sizeof(gpu_monotone_area_instance),
+                        WGPUBufferUsage_Vertex, "ProGPU semantic batched monotone-area instances")) {
+                    compiled.batched_monotone_area_mirror.invalidate();
                 }
             }
         }
@@ -6639,6 +7055,30 @@ progpu_native_status render_scene(
                             batch.stroke,
                             active_target_layer);
                     break;
+                case pending_draw_kind::monotone_area:
+                    if (!recording_span || !batch.batched) {
+                        used_raw_monotone_area = true;
+                        if (!compiled.monotone_area_instances.empty() &&
+                            !ensure_monotone_area_buffer(
+                                *engine,
+                                compiled.monotone_area_instances.size() * sizeof(gpu_monotone_area_instance))) {
+                            status = PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+                            break;
+                        }
+                    }
+                    status = recording_span
+                        ? record_semantic_monotone_area_draw(
+                            *engine,
+                            compiled_commands,
+                            batch.monotone_area,
+                            active_target_layer,
+                            batch.batched ? compiled.batched_monotone_area_buffer : nullptr)
+                        : encode_semantic_monotone_area_bundle_draw(
+                            *engine,
+                            bundle_encoder,
+                            batch.monotone_area,
+                            active_target_layer);
+                    break;
                 case pending_draw_kind::path:
                     status = recording_span
                         ? record_semantic_path_draw(
@@ -6766,6 +7206,13 @@ progpu_native_status render_scene(
                     entry.bounded = corners.pixels(frame->dpi_scale, entry.bounds);
                     break;
                 }
+                case pending_draw_kind::monotone_area: {
+                    progpu::native::draw_bounds::bounds_accumulator corners;
+                    corners.add(entry.monotone_area.bounds_min[0], entry.monotone_area.bounds_min[1]);
+                    corners.add(entry.monotone_area.bounds_max[0], entry.monotone_area.bounds_max[1]);
+                    entry.bounded = corners.pixels(frame->dpi_scale, entry.bounds);
+                    break;
+                }
                 case pending_draw_kind::path:
                     entry.bounded = progpu::native::draw_bounds::analytic(compiled.path_vertices,
                         compiled.path_indices, entry.path.first_index, entry.path.index_count, 0,
@@ -6839,6 +7286,9 @@ progpu_native_status render_scene(
                 case pending_draw_kind::stroke:
                     merged = try_merge_semantic_stroke_draw(batch.stroke, next.stroke);
                     break;
+                case pending_draw_kind::monotone_area:
+                    merged = try_merge_semantic_monotone_area_draw(batch.monotone_area, next.monotone_area);
+                    break;
                 case pending_draw_kind::path:
                     merged = try_merge_semantic_path_draw(batch.path, next.path);
                     break;
@@ -6898,6 +7348,7 @@ progpu_native_status render_scene(
                 (kind == pending_draw_kind::path && compiled.batched_path_index_buffer != nullptr) ||
                 (kind == pending_draw_kind::solid_box && compiled.batched_solid_box_buffer != nullptr) ||
                 (kind == pending_draw_kind::stroke && compiled.batched_stroke_buffer != nullptr) ||
+                (kind == pending_draw_kind::monotone_area && compiled.batched_monotone_area_buffer != nullptr) ||
                 (kind == pending_draw_kind::glyph &&
                     span_draws[at(first)].glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
                     (span_draws[at(first)].glyph.uses_upright_fast
@@ -6993,6 +7444,34 @@ progpu_native_status render_scene(
                 }
                 gathered.stroke.first_instance = static_cast<std::uint32_t>(start);
                 gathered.stroke.instance_count = static_cast<std::uint32_t>(total);
+            } else if (kind == pending_draw_kind::monotone_area) {
+                auto& target = compiled.batched_monotone_area_instances;
+                const auto start = target.size();
+                std::size_t total = 0U;
+                for (std::size_t position = first; position < last; ++position) {
+                    const auto& draw = span_draws[at(position)].monotone_area;
+                    if (draw.first_instance > compiled.monotone_area_instances.size() ||
+                        draw.instance_count > compiled.monotone_area_instances.size() - draw.first_instance) {
+                        return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                            "A batched semantic monotone-area draw reads outside its page.");
+                    }
+                    total += draw.instance_count;
+                }
+                if (total != 0U) {
+                    target.resize(start + total);
+                    auto* dst = target.data() + start;
+                    const auto* src_base = compiled.monotone_area_instances.data();
+                    for (std::size_t position = first; position < last; ++position) {
+                        const auto& draw = span_draws[at(position)].monotone_area;
+                        if (draw.instance_count != 0U) {
+                            std::memcpy(dst, src_base + draw.first_instance,
+                                draw.instance_count * sizeof(progpu::native::gpu_monotone_area_instance));
+                            dst += draw.instance_count;
+                        }
+                    }
+                }
+                gathered.monotone_area.first_instance = static_cast<std::uint32_t>(start);
+                gathered.monotone_area.instance_count = static_cast<std::uint32_t>(total);
             } else if (kind == pending_draw_kind::glyph) {
                 bool packed_upright = false;
                 if ((compiled.upright_glyphs_direct || gathered.glyph.uses_upright_fast) &&
@@ -7236,15 +7715,15 @@ progpu_native_status render_scene(
             }
             if (reorder && !one_state) {
                 // The batch key of a draw of a run with more than one state names
-                // the state: the 6 primary families (0=general, 1=path, 2=glyph,
-                // 3=solid_box, 4=opaque, 5=stroke) get state * 6 + family; painted
-                // runs get one key for each state and paint from 0x40000000;
+                // the state: the 7 primary families (0=general, 1=path, 2=glyph,
+                // 3=solid_box, 4=opaque, 5=stroke, 6=monotone_area) get state * 7 + family;
+                // painted runs get one key for each state and paint from 0x40000000;
                 // images already have unique keys.
                 bool painted = false;
                 bool has_layer_composites = false;
                 for (auto& draw : span_draws) {
-                    if (draw.key < 6U) {
-                        draw.key = draw.state * 6U + draw.key;
+                    if (draw.key < 7U) {
+                        draw.key = draw.state * 7U + draw.key;
                     } else if (draw.kind == pending_draw_kind::layer_composite) {
                         has_layer_composites = true;
                     } else if (draw.key < 0x80000000U) {
@@ -7312,7 +7791,7 @@ progpu_native_status render_scene(
                     reusable_level_grid.add(bounds, span_levels[index], draw.key);
                 }
                 // Batches of one level touch no common pixel, so they may go in any
-                // order: by level, then the 6 primary families, then draws that bind
+                // order: by level, then the 7 primary families, then draws that bind
                 // their own resources (images, painted runs), each in drawing order.
                 if (!one_state) {
                     run_sort.resize(span_draws.size());
@@ -7320,14 +7799,14 @@ progpu_native_status render_scene(
                         const auto& draw = span_draws[index];
                         const std::uint32_t level = span_levels[index];
                         const std::uint32_t family = draw.key < 0x40000000U
-                            ? (draw.key % 6U)
-                            : (draw.key < 0x80000000U ? 6U : 7U);
+                            ? (draw.key % 7U)
+                            : (draw.key < 0x80000000U ? 7U : 8U);
                         // Non-overlapping draws on the same level may execute in any order:
                         // sort by (level, family) FIRST so sibling states sharing a shader
                         // family run back-to-back without redundant GPU pipeline switches,
                         // then by (state, key, drawing index) so same-state batches still merge.
-                        const std::uint32_t level_family = level < (1U << 29U)
-                            ? ((level << 3U) | family)
+                        const std::uint32_t level_family = level < (1U << 28U)
+                            ? ((level << 4U) | family)
                             : 0xFFFFFFFFU;
                         run_sort[index] = {level_family, draw.state, draw.key, static_cast<std::uint32_t>(index)};
                     }
@@ -7340,7 +7819,7 @@ progpu_native_status render_scene(
                 }
                 const auto group_of = [&](std::size_t index) noexcept {
                     const auto key = span_draws[index].key;
-                    return span_levels[index] * 7U + (key < 6U ? key : 6U);
+                    return span_levels[index] * 8U + (key < 7U ? key : 7U);
                 };
                 std::uint32_t groups = 0U;
                 for (std::size_t index = 0U; one_state && index < span_draws.size(); ++index) {
@@ -7397,6 +7876,9 @@ progpu_native_status render_scene(
             } else if constexpr (std::is_same_v<draw_type, semantic_stroke_draw>) {
                 entry.stroke = draw;
                 entry.key = 5U;
+            } else if constexpr (std::is_same_v<draw_type, semantic_monotone_area_draw>) {
+                entry.monotone_area = draw;
+                entry.key = 6U;
             } else if constexpr (std::is_same_v<draw_type, semantic_path_draw>) {
                 entry.path = draw;
                 entry.key = 1U;
@@ -8990,10 +9472,18 @@ progpu_native_status render_scene(
                 command_uses_inline_clip =
                     semantic_analytic_draw_index < semantic_analytic_page.draw_fast_kind.size() &&
                     semantic_analytic_page.draw_fast_kind[semantic_analytic_draw_index] != 0U;
+            } else if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_PATH) {
+                command_uses_inline_clip =
+                    semantic_path_draw_index < semantic_path_page.draw_fast_kind.size() &&
+                    semantic_path_page.draw_fast_kind[semantic_path_draw_index] != 0U;
             } else if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_GLYPH_RUN) {
                 command_uses_inline_clip =
                     semantic_glyph_draw_index < semantic_glyph_page.draws.size() &&
                     semantic_glyph_page.draws[semantic_glyph_draw_index].uses_inline_clip;
+            } else if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_DRAW_IMAGE) {
+                command_uses_inline_clip =
+                    semantic_image_draw_index < semantic_image_page.draws.size() &&
+                    semantic_image_page.draws[semantic_image_draw_index].uses_inline_clip;
             }
             const std::uint32_t mask_resource_index =
                 (!command_uses_inline_clip &&
@@ -9183,8 +9673,17 @@ progpu_native_status render_scene(
                     const auto draw_index = semantic_path_draw_index;
                     ++semantic_path_draw_index;
                     if (scissor.drawable) {
-                        const auto& draw = semantic_path_page.draws[draw_index];
-                        status = queue_pending_draw(pending_draw_kind::path, draw);
+                        if (draw_index < semantic_path_page.draw_fast_kind.size() &&
+                            semantic_path_page.draw_fast_kind[draw_index] == 1U) {
+                            const auto& area_draw = semantic_path_page.monotone_area_draws[
+                                semantic_path_page.draw_fast_index[draw_index]];
+                            if (area_draw.instance_count != 0U) {
+                                status = queue_pending_draw(pending_draw_kind::monotone_area, area_draw);
+                            }
+                        } else {
+                            const auto& draw = semantic_path_page.draws[draw_index];
+                            status = queue_pending_draw(pending_draw_kind::path, draw);
+                        }
                     }
                     break;
                 }
@@ -9400,15 +9899,25 @@ progpu_native_status render_scene(
                     },
                     engine->counted_uploads);
             }
-            vertex_upload_bytes += bg_bytes + bug_bytes + bsb_bytes + bst_bytes;
+            std::uint64_t bma_bytes = 0U;
+            if (!compiled.batched_monotone_area_instances.empty() && compiled.batched_monotone_area_buffer != nullptr) {
+                bma_bytes = compiled.batched_monotone_area_mirror.upload(
+                    std::as_bytes(std::span(compiled.batched_monotone_area_instances)),
+                    [engine, buf = compiled.batched_monotone_area_buffer](std::size_t offset, const std::byte* data, std::size_t size) noexcept {
+                        wgpuQueueWriteBuffer(engine->queue, buf, offset, data, size);
+                    },
+                    engine->counted_uploads);
+            }
+            vertex_upload_bytes += bg_bytes + bug_bytes + bsb_bytes + bst_bytes + bma_bytes;
             if (trace_encode_checkpoints) {
                 std::fprintf(
                     stderr,
                     "ProGPU native geometry breakdown: analyticVtx=%zu(%zu kB) solidBox=%zu(%zu kB) stroke=%zu(%zu kB) "
-                    "glyph96=%zu(%zu kB) upright32=%zu(%zu kB) pathVtx=%zu(%zu kB) inlineClips=%zu(%zu kB) rawFlags=%u%u%u%u\n",
+                    "monoArea=%zu(%zu kB) glyph96=%zu(%zu kB) upright32=%zu(%zu kB) pathVtx=%zu(%zu kB) inlineClips=%zu(%zu kB) rawFlags=%u%u%u%u\n",
                     compiled.vertices.size(), compiled.vertices.size() * sizeof(progpu::native::vector_vertex) / 1024U,
                     compiled.batched_solid_box_instances.size(), static_cast<std::size_t>(bsb_bytes / 1024U),
                     compiled.batched_stroke_instances.size(), static_cast<std::size_t>(bst_bytes / 1024U),
+                    compiled.batched_monotone_area_instances.size(), static_cast<std::size_t>(bma_bytes / 1024U),
                     compiled.batched_glyph_instances.size(), static_cast<std::size_t>(bg_bytes / 1024U),
                     compiled.batched_upright_glyph_instances.size(), static_cast<std::size_t>(bug_bytes / 1024U),
                     compiled.path_vertices.size(), compiled.path_vertices.size() * sizeof(progpu::native::vector_vertex) / 1024U,
@@ -9450,6 +9959,12 @@ progpu_native_status render_scene(
                     semantic_analytic_vertex_upload_bytes += uploaded;
                     vertex_upload_bytes += uploaded;
                     compiled.own_stroke_pending = false;
+                }
+                if (used_raw_monotone_area && compiled.own_monotone_area_pending &&
+                    compiled.monotone_area_buffer != nullptr) {
+                    const std::uint64_t uploaded = write(compiled.monotone_area_buffer, compiled.monotone_area_instances);
+                    vertex_upload_bytes += uploaded;
+                    compiled.own_monotone_area_pending = false;
                 }
                 if (used_raw_glyph && compiled.own_glyphs_pending &&
                     compiled.text_vertex_buffer != nullptr &&
