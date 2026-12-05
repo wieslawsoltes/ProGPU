@@ -125,6 +125,7 @@ enum class semantic_pending_draw_kind : std::uint8_t {
     analytic,
     solid_box,
     stroke,
+    monotone_area,
     path,
     glyph,
     image,
@@ -160,6 +161,7 @@ struct semantic_pending_batch {
         semantic_analytic_draw analytic;
         semantic_solid_box_draw solid_box;
         semantic_stroke_draw stroke;
+        semantic_monotone_area_draw monotone_area;
         semantic_path_draw path;
         semantic_glyph_draw glyph;
         semantic_pending_image image;
@@ -323,6 +325,14 @@ struct semantic_compiled_scene {
     WGPUBuffer batched_stroke_buffer = nullptr;
     std::uint64_t batched_stroke_capacity = 0U;
     progpu::native::range_upload_mirror batched_stroke_mirror;
+    std::vector<progpu::native::gpu_monotone_area_instance, no_init_allocator<progpu::native::gpu_monotone_area_instance>> monotone_area_instances;
+    WGPUBuffer monotone_area_buffer = nullptr;
+    std::uint64_t monotone_area_buffer_size = 0U;
+    std::vector<progpu::native::gpu_monotone_area_instance, no_init_allocator<progpu::native::gpu_monotone_area_instance>> batched_monotone_area_instances;
+    WGPUBuffer batched_monotone_area_buffer = nullptr;
+    std::uint64_t batched_monotone_area_capacity = 0U;
+    progpu::native::range_upload_mirror batched_monotone_area_mirror;
+    bool own_monotone_area_pending = false;
     std::vector<std::byte> path_brush_bytes;
     std::uint32_t path_content_revision = 0U;
     float path_dpi_scale = 0.0F;
@@ -748,6 +758,8 @@ struct progpu_native_engine {
     // Native lean instanced pipelines with inline storage-buffer analytic clipping.
     WGPUShaderModule native_solid_box_shader = nullptr;
     WGPUShaderModule native_stroke_shader = nullptr;
+    WGPUShaderModule native_monotone_area_shader = nullptr;
+    WGPUShaderModule native_image_clip_shader = nullptr;
     WGPUShaderModule native_text_clip_shader = nullptr;
     WGPUShaderModule native_text_upright_shader = nullptr;
     WGPUShaderModule solid_rect_shader = nullptr;
@@ -758,6 +770,8 @@ struct progpu_native_engine {
     WGPURenderPipeline native_solid_box_pipeline = nullptr;
     WGPURenderPipeline native_solid_box_opaque_pipeline = nullptr;
     WGPURenderPipeline native_stroke_pipeline = nullptr;
+    WGPURenderPipeline native_monotone_area_pipeline = nullptr;
+    WGPURenderPipeline native_image_clip_pipeline = nullptr;
     WGPURenderPipeline native_text_clip_pipeline = nullptr;
     WGPURenderPipeline native_text_upright_pipeline = nullptr;
     WGPUBindGroupLayout uniform_layout = nullptr;
@@ -1218,6 +1232,9 @@ struct progpu_native_engine {
         free_vec(scene.path_cache.boolean_nodes);
         free_vec(scene.path_cache.brush_indices);
         free_vec(scene.path_cache.draws);
+        free_vec(scene.path_cache.draw_fast_kind);
+        free_vec(scene.path_cache.draw_fast_index);
+        free_vec(scene.path_cache.monotone_area_draws);
         scene.path_cache.cache_valid = false;
         free_vec(scene.glyph_cache.outlines);
         free_vec(scene.glyph_cache.outline_entries);
@@ -2356,12 +2373,18 @@ struct progpu_native_engine {
         scene.batched_solid_box_capacity = 0U;
         scene.batched_solid_box_mirror.invalidate();
         scene.batched_stroke_mirror.invalidate();
+        scene.batched_monotone_area_mirror.invalidate();
         scene.batched_upright_glyph_mirror.invalidate();
         scene.inline_analytic_clip_mirror.invalidate();
         release_buffer(scene.stroke_buffer);
         scene.stroke_buffer_size = 0U;
         release_buffer(scene.batched_stroke_buffer);
         scene.batched_stroke_capacity = 0U;
+        release_buffer(scene.monotone_area_buffer);
+        scene.monotone_area_buffer_size = 0U;
+        release_buffer(scene.batched_monotone_area_buffer);
+        scene.batched_monotone_area_capacity = 0U;
+        scene.own_monotone_area_pending = false;
         release_buffer(scene.analytic_brush_buffer);
         release_buffer(scene.analytic_gradient_buffer);
         release_buffer(scene.text_style_buffer);
@@ -3430,6 +3453,12 @@ struct progpu_native_engine {
         if (native_stroke_pipeline != nullptr) {
             wgpuRenderPipelineRelease(native_stroke_pipeline);
         }
+        if (native_monotone_area_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_monotone_area_pipeline);
+        }
+        if (native_image_clip_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_image_clip_pipeline);
+        }
         if (native_text_clip_pipeline != nullptr) {
             wgpuRenderPipelineRelease(native_text_clip_pipeline);
         }
@@ -3447,6 +3476,12 @@ struct progpu_native_engine {
         }
         if (native_stroke_shader != nullptr) {
             wgpuShaderModuleRelease(native_stroke_shader);
+        }
+        if (native_monotone_area_shader != nullptr) {
+            wgpuShaderModuleRelease(native_monotone_area_shader);
+        }
+        if (native_image_clip_shader != nullptr) {
+            wgpuShaderModuleRelease(native_image_clip_shader);
         }
         if (native_text_clip_shader != nullptr) {
             wgpuShaderModuleRelease(native_text_clip_shader);

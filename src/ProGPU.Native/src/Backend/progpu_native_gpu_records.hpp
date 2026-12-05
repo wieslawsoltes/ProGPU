@@ -258,6 +258,15 @@ struct gpu_stroke_instance {
     std::uint32_t clip_packed;
 };
 
+struct gpu_monotone_area_instance {
+    float top_segment[4];
+    float grad_plane[4];
+    std::uint32_t color0_rgba8;
+    std::uint32_t color1_rgba8;
+    std::uint32_t flags;
+    std::uint32_t clip_packed;
+};
+
 struct gpu_glyph_instance {
     float snapped_logical_position[2];
     float basis_x[2];
