@@ -92,7 +92,7 @@ def main():
     inventories = [('INDIC', ranges(values, 0, 0xe00)), ('USE', ranges(values, 1, 0))]
     lines = ['//! Independently observed original ProGPU API results; no engine tables read.',
              '//! Regenerate/check: eng/progpu-capture-rust-script-properties.py.',
-             '//! Provenance, public research and remaining gates: DESIGN.md.',
+             '//! Generated Unicode script property tables for ProGPU.Rust.',
              f'// Original response SHA-256: {hashlib.sha256(actual).hexdigest()}']
     samples = {0, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0x10ffff, 0x110000}
     for name, inventory in inventories:

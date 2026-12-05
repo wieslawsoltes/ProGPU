@@ -1,6 +1,6 @@
 //! Independent ordered parser from public Khmer grammar and original API results.
 //! No foreign transition tables, states or generated lexer structure are used.
-//! See DESIGN.md for the observed source-specific extensions and corpus.
+//! Original managed Khmer syllable matcher ported from ProGPU.Text.
 
 /// One immutable-category pass. Cache only the end of the last joiner run so a
 /// failed optional suffix cannot rescan that run for every non-cluster character.

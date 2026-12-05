@@ -13,8 +13,7 @@ eng/progpu-generate-rust-symbol-maps.py --check` from the repository root. Witho
 `--check`, the command regenerates the captures. Actual original API output is the
 authority; the script does not read or parse the source mapping arrays. The source
 runtime's existing generated-data dependency remains in the managed control only.
-`perf/managed-mapping-symbol-capture.json` records source, output and inventory
-hashes. Mandatory Linux CI checks these exact bytes against the original source.
+Mandatory Linux CI checks these exact bytes against the original source.
 
 The Rust mapping inventory contains 240 simplified and 285 traditional entries.
 No font, shaping implementation or third-party source is bundled with these data.

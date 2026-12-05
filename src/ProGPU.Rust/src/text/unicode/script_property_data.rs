@@ -1,6 +1,6 @@
 //! Independently observed original ProGPU API results; no engine tables read.
 //! Regenerate/check: eng/progpu-capture-rust-script-properties.py.
-//! Provenance, public research and remaining gates: DESIGN.md.
+//! Generated Unicode script property tables for ProGPU.Rust.
 // Original response SHA-256: 44b423f788869550a4a4f197d8822d2c08750db330431b05bdcdb84c8b7dac31
 pub(super) const INDIC: [u64; 340] = [
     0x0010280005a0002d,
