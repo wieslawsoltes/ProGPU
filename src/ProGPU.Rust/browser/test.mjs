@@ -873,7 +873,7 @@ try {
         check(rejected,'WASM inactive malformed payload rejection');
         const gvarChecks=12;
         const shaders = await r.validate_shaders();
-        check(shaders === 33, `canonical shader inventory contains ${shaders} modules`);
+        check(shaders === 49, `canonical shader inventory contains ${shaders} modules`);
         let checkedPixels = 0;
         for (const [dpi, contrast] of [[1,-1],[1.25,-1],[2,-1],[1,-2],[1.25,-2],[2,-2],[1,-3],[1.25,-3],[2,-3],[1,-4],[1.25,-4],[2,-4], ...Array.from({length:13},(_,i)=>[1,i])]) {
           console.info(`validating GPU pixels: dpi=${dpi} contrast=${contrast}`);
