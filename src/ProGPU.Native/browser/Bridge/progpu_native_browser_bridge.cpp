@@ -504,9 +504,23 @@ WGPUWaitStatus wgpuInstanceWaitAny(
     return WGPUWaitStatus_TimedOut;
 }
 
+void wgpuAdapterAddRef(WGPUAdapter /*adapter*/) {}
 void wgpuAdapterRelease(WGPUAdapter /*adapter*/) {}
 void wgpuDeviceAddRef(WGPUDevice /*device*/) {}
 void wgpuDeviceRelease(WGPUDevice /*device*/) {}
+void wgpuDevicePushErrorScope(WGPUDevice /*device*/, WGPUErrorFilter /*filter*/) {}
+WGPUFuture wgpuDevicePopErrorScope(WGPUDevice /*device*/, WGPUPopErrorScopeCallbackInfo callbackInfo) {
+    if (callbackInfo.callback != nullptr) {
+        const WGPUStringView empty{nullptr, 0U};
+        callbackInfo.callback(
+            WGPUPopErrorScopeStatus_Success,
+            WGPUErrorType_NoError,
+            empty,
+            callbackInfo.userdata1,
+            callbackInfo.userdata2);
+    }
+    return WGPUFuture{0U};
+}
 
 WGPUQueue wgpuDeviceGetQueue(WGPUDevice /*device*/) {
     return to_handle_ptr<WGPUQueue>(kQueueHandle);
@@ -730,6 +744,7 @@ WGPUTexture wgpuDeviceCreateTexture(
     return to_handle_ptr<WGPUTexture>(h);
 }
 
+void wgpuTextureAddRef(WGPUTexture texture) { add_ref_handle(from_handle_ptr(texture)); }
 void wgpuTextureRelease(WGPUTexture texture) { release_handle(from_handle_ptr(texture)); }
 
 void wgpuTextureDestroy(WGPUTexture texture) {
@@ -848,6 +863,7 @@ WGPUSampler wgpuDeviceCreateSampler(
     return to_handle_ptr<WGPUSampler>(h);
 }
 
+void wgpuSamplerAddRef(WGPUSampler sampler) { add_ref_handle(from_handle_ptr(sampler)); }
 void wgpuSamplerRelease(WGPUSampler sampler) { release_handle(from_handle_ptr(sampler)); }
 
 WGPUShaderModule wgpuDeviceCreateShaderModule(
@@ -876,6 +892,7 @@ WGPUShaderModule wgpuDeviceCreateShaderModule(
     return to_handle_ptr<WGPUShaderModule>(h);
 }
 
+void wgpuShaderModuleAddRef(WGPUShaderModule module) { add_ref_handle(from_handle_ptr(module)); }
 void wgpuShaderModuleRelease(WGPUShaderModule module) { release_handle(from_handle_ptr(module)); }
 
 WGPUBindGroupLayout wgpuDeviceCreateBindGroupLayout(
@@ -924,6 +941,7 @@ WGPUBindGroupLayout wgpuDeviceCreateBindGroupLayout(
     return to_handle_ptr<WGPUBindGroupLayout>(h);
 }
 
+void wgpuBindGroupLayoutAddRef(WGPUBindGroupLayout layout) { add_ref_handle(from_handle_ptr(layout)); }
 void wgpuBindGroupLayoutRelease(WGPUBindGroupLayout layout) { release_handle(from_handle_ptr(layout)); }
 
 WGPUPipelineLayout wgpuDeviceCreatePipelineLayout(
@@ -942,6 +960,7 @@ WGPUPipelineLayout wgpuDeviceCreatePipelineLayout(
     return to_handle_ptr<WGPUPipelineLayout>(h);
 }
 
+void wgpuPipelineLayoutAddRef(WGPUPipelineLayout layout) { add_ref_handle(from_handle_ptr(layout)); }
 void wgpuPipelineLayoutRelease(WGPUPipelineLayout layout) { release_handle(from_handle_ptr(layout)); }
 
 WGPUBindGroup wgpuDeviceCreateBindGroup(
@@ -1115,6 +1134,7 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(
     return to_handle_ptr<WGPUComputePipeline>(h);
 }
 
+void wgpuComputePipelineAddRef(WGPUComputePipeline pipeline) { add_ref_handle(from_handle_ptr(pipeline)); }
 void wgpuComputePipelineRelease(WGPUComputePipeline pipeline) { release_handle(from_handle_ptr(pipeline)); }
 
 WGPUCommandEncoder wgpuDeviceCreateCommandEncoder(
@@ -1136,7 +1156,9 @@ WGPUCommandBuffer wgpuCommandEncoderFinish(
     return to_handle_ptr<WGPUCommandBuffer>(h);
 }
 
+void wgpuCommandEncoderAddRef(WGPUCommandEncoder encoder) { add_ref_handle(from_handle_ptr(encoder)); }
 void wgpuCommandEncoderRelease(WGPUCommandEncoder encoder) { release_handle(from_handle_ptr(encoder)); }
+void wgpuCommandBufferAddRef(WGPUCommandBuffer commandBuffer) { add_ref_handle(from_handle_ptr(commandBuffer)); }
 void wgpuCommandBufferRelease(WGPUCommandBuffer commandBuffer) { release_handle(from_handle_ptr(commandBuffer)); }
 
 void wgpuCommandEncoderClearBuffer(
