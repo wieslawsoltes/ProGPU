@@ -346,6 +346,321 @@ fn path_sample_x(
     return (pixel_x + sample_offset_x) / scale_x;
 }
 
+// One segment's crossings of one sample row, added to the row's winding.
+// The order of segments does not change the integer winding sums.
+fn add_segment_winding(
+    winding: ptr<function, WindingRow>,
+    seg: Segment,
+    samplePositionsX: SampleRow,
+    sampleY: f32,
+    linearOnly: bool,
+    cubicOnly: bool) {
+    if (linearOnly || seg.segmentType == 0u) {
+        let A = seg.p0;
+        let B = seg.p1;
+        if (A.y == B.y) {
+            return;
+        }
+        let upward = A.y <= sampleY;
+        if (select(B.y <= sampleY, B.y > sampleY, upward)) {
+            add_line_crossing(winding, samplePositionsX, sampleY, A, B,
+                select(-1, 1, upward));
+        }
+    } else if (!cubicOnly && seg.segmentType == 1u) {
+        let A = seg.p0;
+        let B = seg.p1;
+        let C = seg.p2;
+        if (sampleY < min(A.y, min(B.y, C.y)) ||
+            sampleY > max(A.y, max(B.y, C.y))) {
+            return;
+        }
+
+        let a = A.y - 2.0 * B.y + C.y;
+        let b = 2.0 * (B.y - A.y);
+        let c = A.y - sampleY;
+
+        let roots = solve_quadratic(a, b, c);
+
+        // A quadratic contributes at most two roots, so this loop is fixed
+        // and does not depend on path size or zoom.
+        for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
+            let t = quadratic_root_at(roots, r);
+            if (t >= -0.01 && t <= 1.01) {
+                let t_eval = clamp(t, 0.00001, 0.99999);
+                let omt_eval = 1.0 - t_eval;
+                let deriv_y = 2.0 * omt_eval * (B.y - A.y) + 2.0 * t_eval * (C.y - B.y);
+
+                var is_valid = false;
+                if (t < 0.005) {
+                    if (deriv_y > 0.0) {
+                        is_valid = (sampleY >= A.y);
+                    } else if (deriv_y < 0.0) {
+                        is_valid = (sampleY < A.y);
+                    }
+                } else if (t > 0.995) {
+                    if (deriv_y > 0.0) {
+                        is_valid = (sampleY < C.y);
+                    } else if (deriv_y < 0.0) {
+                        is_valid = (sampleY >= C.y);
+                    }
+                } else {
+                    is_valid = true;
+                }
+
+                if (is_valid) {
+                    let tc = clamp(t, 0.0, 1.0);
+                    let omt = 1.0 - tc;
+                    let x_t = omt * omt * A.x + 2.0 * omt * tc * B.x + tc * tc * C.x;
+                    if (deriv_y > 0.0 || deriv_y < 0.0) {
+                        add_crossing(winding, samplePositionsX, x_t,
+                            select(-1, 1, deriv_y > 0.0));
+                    }
+                }
+            }
+        }
+    } else if (!cubicOnly && seg.segmentType == 4u) {
+        let A = seg.p0;
+        let B = seg.p1;
+        let C = seg.p2;
+        let weight = bitcast<f32>(seg._pad0);
+
+        // Solve Ny(t) - sampleY*W(t) in the power basis. Positive
+        // weights keep W(t) positive throughout the segment.
+        let ay = A.y - sampleY;
+        let by = B.y - sampleY;
+        let cy = C.y - sampleY;
+        let a = ay - 2.0 * weight * by + cy;
+        let b = 2.0 * (weight * by - ay);
+        let c = ay;
+        let coefficient_scale = max(max(abs(a), abs(b)), abs(c));
+        let roots = solve_quadratic(
+            a / max(coefficient_scale, 1.0e-30),
+            b / max(coefficient_scale, 1.0e-30),
+            c / max(coefficient_scale, 1.0e-30));
+
+        for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
+            let t = quadratic_root_at(roots, r);
+            if (t >= -0.01 && t <= 1.01) {
+                let t_eval = clamp(t, 0.00001, 0.99999);
+                let omt_eval = 1.0 - t_eval;
+                let numerator_y = omt_eval * omt_eval * A.y
+                    + 2.0 * weight * omt_eval * t_eval * B.y
+                    + t_eval * t_eval * C.y;
+                let denominator = omt_eval * omt_eval
+                    + 2.0 * weight * omt_eval * t_eval
+                    + t_eval * t_eval;
+                let numerator_derivative_y =
+                    2.0 * omt_eval * (weight * B.y - A.y)
+                    + 2.0 * t_eval * (C.y - weight * B.y);
+                let denominator_derivative =
+                    2.0 * omt_eval * (weight - 1.0)
+                    + 2.0 * t_eval * (1.0 - weight);
+                let deriv_y = numerator_derivative_y * denominator
+                    - numerator_y * denominator_derivative;
+
+                // Preserve the direction-aware half-open intervals exactly:
+                // upward [0,1), downward (0,1].
+                var is_valid = false;
+                if (t < 0.005) {
+                    if (deriv_y > 0.0) {
+                        is_valid = (sampleY >= A.y);
+                    } else if (deriv_y < 0.0) {
+                        is_valid = (sampleY < A.y);
+                    }
+                } else if (t > 0.995) {
+                    if (deriv_y > 0.0) {
+                        is_valid = (sampleY < C.y);
+                    } else if (deriv_y < 0.0) {
+                        is_valid = (sampleY >= C.y);
+                    }
+                } else {
+                    is_valid = true;
+                }
+
+                if (is_valid) {
+                    let tc = clamp(t, 0.0, 1.0);
+                    let omt = 1.0 - tc;
+                    let rational_denominator = omt * omt
+                        + 2.0 * weight * omt * tc
+                        + tc * tc;
+                    let x_t = (omt * omt * A.x
+                        + 2.0 * weight * omt * tc * B.x
+                        + tc * tc * C.x) / rational_denominator;
+                    if (deriv_y > 0.0 || deriv_y < 0.0) {
+                        add_crossing(winding, samplePositionsX, x_t,
+                            select(-1, 1, deriv_y > 0.0));
+                    }
+                }
+            }
+        }
+    } else if (seg.segmentType == 2u || (!cubicOnly && seg.segmentType == 5u)) {
+        let A = seg.p0;
+        let B = seg.p1;
+        let C = seg.p2;
+        let D_pt = seg.p3;
+        if (sampleY < min(min(A.y, B.y), min(C.y, D_pt.y)) ||
+            sampleY > max(max(A.y, B.y), max(C.y, D_pt.y))) {
+            return;
+        }
+        let rational = !cubicOnly && seg.segmentType == 5u;
+        let weight1 = select(1.0, bitcast<f32>(seg._pad0), rational);
+        let weight2 = select(1.0, bitcast<f32>(seg._pad1), rational);
+
+        // Polynomial cubics are the unit-weight case of this homogeneous
+        // equation. Sharing the branch keeps D3D12 shader compilation
+        // bounded while preserving the exact positive-weight curve.
+        let ay = A.y - sampleY;
+        let by = weight1 * (B.y - sampleY);
+        let cy = weight2 * (C.y - sampleY);
+        let dy = D_pt.y - sampleY;
+        let a = -ay + 3.0 * by - 3.0 * cy + dy;
+        let b = 3.0 * ay - 6.0 * by + 3.0 * cy;
+        let c = -3.0 * ay + 3.0 * by;
+        let d = ay;
+        let coefficient_scale = max(
+            max(abs(a), abs(b)),
+            max(abs(c), abs(d)));
+        let roots = solve_cubic(
+            a / max(coefficient_scale, 1.0e-30),
+            b / max(coefficient_scale, 1.0e-30),
+            c / max(coefficient_scale, 1.0e-30),
+            d / max(coefficient_scale, 1.0e-30));
+
+        // A rational cubic contributes at most three roots. This bound is
+        // fixed and independent of path size, zoom, and control geometry.
+        for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
+            let t = cubic_root_at(roots, r);
+            if (t >= -0.01 && t <= 1.01) {
+                let t_eval = clamp(t, 0.00001, 0.99999);
+                let omt_eval = 1.0 - t_eval;
+                let omt2_eval = omt_eval * omt_eval;
+                let t2_eval = t_eval * t_eval;
+                let numerator_y = omt2_eval * omt_eval * A.y
+                    + 3.0 * weight1 * omt2_eval * t_eval * B.y
+                    + 3.0 * weight2 * omt_eval * t2_eval * C.y
+                    + t2_eval * t_eval * D_pt.y;
+                let denominator = omt2_eval * omt_eval
+                    + 3.0 * weight1 * omt2_eval * t_eval
+                    + 3.0 * weight2 * omt_eval * t2_eval
+                    + t2_eval * t_eval;
+                let numerator_derivative_y = 3.0 * (
+                    omt2_eval * (weight1 * B.y - A.y)
+                    + 2.0 * omt_eval * t_eval *
+                        (weight2 * C.y - weight1 * B.y)
+                    + t2_eval * (D_pt.y - weight2 * C.y));
+                let denominator_derivative = 3.0 * (
+                    omt2_eval * (weight1 - 1.0)
+                    + 2.0 * omt_eval * t_eval * (weight2 - weight1)
+                    + t2_eval * (1.0 - weight2));
+                let deriv_y = numerator_derivative_y * denominator
+                    - numerator_y * denominator_derivative;
+
+                // Preserve the direction-aware half-open intervals exactly:
+                // upward [0,1), downward (0,1].
+                var is_valid = false;
+                if (t < 0.005) {
+                    if (deriv_y > 0.0) {
+                        is_valid = (sampleY >= A.y);
+                    } else if (deriv_y < 0.0) {
+                        is_valid = (sampleY < A.y);
+                    }
+                } else if (t > 0.995) {
+                    if (deriv_y > 0.0) {
+                        is_valid = (sampleY < D_pt.y);
+                    } else if (deriv_y < 0.0) {
+                        is_valid = (sampleY >= D_pt.y);
+                    }
+                } else {
+                    is_valid = true;
+                }
+
+                if (is_valid) {
+                    let tc = clamp(t, 0.0, 1.0);
+                    let omt = 1.0 - tc;
+                    let omt2 = omt * omt;
+                    let t2 = tc * tc;
+                    let rational_denominator = omt2 * omt
+                        + 3.0 * weight1 * omt2 * tc
+                        + 3.0 * weight2 * omt * t2
+                        + t2 * tc;
+                    let x_t = (omt2 * omt * A.x
+                        + 3.0 * weight1 * omt2 * tc * B.x
+                        + 3.0 * weight2 * omt * t2 * C.x
+                        + t2 * tc * D_pt.x) / rational_denominator;
+                    if (deriv_y > 0.0 || deriv_y < 0.0) {
+                        add_crossing(winding, samplePositionsX, x_t,
+                            select(-1, 1, deriv_y > 0.0));
+                    }
+                }
+            }
+        }
+    } else if (!cubicOnly && seg.segmentType == 3u) {
+        let p0 = seg.p0;
+        let p1 = seg.p1;
+        let center = seg.p2;
+        let r = seg.p3;
+        let rx = r.x;
+        let ry = r.y;
+
+        let delta_theta = bitcast<f32>(seg._pad1);
+        let phi = bitcast<f32>(seg._pad2);
+
+        let cos_phi = cos(phi);
+        let sin_phi = sin(phi);
+        let start_delta = p0 - center;
+        let end_delta = p1 - center;
+        let start_unit = vec2<f32>(
+            (start_delta.x * cos_phi + start_delta.y * sin_phi) / rx,
+            (-start_delta.x * sin_phi + start_delta.y * cos_phi) / ry);
+        let end_unit = vec2<f32>(
+            (end_delta.x * cos_phi + end_delta.y * sin_phi) / rx,
+            (-end_delta.x * sin_phi + end_delta.y * cos_phi) / ry);
+
+        let dy = sampleY - center.y;
+
+        let rx2 = rx * rx;
+        let ry2 = ry * ry;
+
+        let A_val = (cos_phi * cos_phi) / rx2 + (sin_phi * sin_phi) / ry2;
+        let B_val = 2.0 * dy * cos_phi * sin_phi * (1.0 / rx2 - 1.0 / ry2);
+        let C_val = dy * dy * ((sin_phi * sin_phi) / rx2 + (cos_phi * cos_phi) / ry2) - 1.0;
+
+        let discriminant = B_val * B_val - 4.0 * A_val * C_val;
+        if (discriminant >= 0.0) {
+            let sqrt_d = sqrt(discriminant);
+            let dx1 = (-B_val - sqrt_d) / (2.0 * A_val);
+            let dx2 = (-B_val + sqrt_d) / (2.0 * A_val);
+
+            add_arc_crossing(
+                dx1,
+                sampleY,
+                center,
+                rx,
+                ry,
+                delta_theta,
+                cos_phi,
+                sin_phi,
+                start_unit,
+                end_unit,
+                samplePositionsX,
+                winding);
+            add_arc_crossing(
+                dx2,
+                sampleY,
+                center,
+                rx,
+                ry,
+                delta_theta,
+                cos_phi,
+                sin_phi,
+                start_unit,
+                end_unit,
+                samplePositionsX,
+                winding);
+        }
+    }
+}
+
 // linearOnly is true only behind the complete line-kind admission gate.
 // cubicOnly admits only lines and polynomial cubics after complete kind checks.
 // Every entry retains original crossing order, roots, half-open Y endpoints,
@@ -387,311 +702,8 @@ fn row_winding_classified(
 
     let endIdx = record.startSegment + record.segmentCount;
     for (var i: u32 = record.startSegment; i < endIdx; i = i + 1u) {
-        let seg = segments[i];
-        if (linearOnly || seg.segmentType == 0u) {
-            let A = seg.p0;
-            let B = seg.p1;
-            if (A.y == B.y) {
-                continue;
-            }
-            let upward = A.y <= sampleY;
-            if (select(B.y <= sampleY, B.y > sampleY, upward)) {
-                add_line_crossing(&winding, samplePositionsX, sampleY, A, B,
-                    select(-1, 1, upward));
-            }
-        } else if (!cubicOnly && seg.segmentType == 1u) {
-            let A = seg.p0;
-            let B = seg.p1;
-            let C = seg.p2;
-            if (sampleY < min(A.y, min(B.y, C.y)) ||
-                sampleY > max(A.y, max(B.y, C.y))) {
-                continue;
-            }
-
-            let a = A.y - 2.0 * B.y + C.y;
-            let b = 2.0 * (B.y - A.y);
-            let c = A.y - sampleY;
-
-            let roots = solve_quadratic(a, b, c);
-
-            // A quadratic contributes at most two roots, so this loop is fixed
-            // and does not depend on path size or zoom.
-            for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-                let t = quadratic_root_at(roots, r);
-                if (t >= -0.01 && t <= 1.01) {
-                    let t_eval = clamp(t, 0.00001, 0.99999);
-                    let omt_eval = 1.0 - t_eval;
-                    let deriv_y = 2.0 * omt_eval * (B.y - A.y) + 2.0 * t_eval * (C.y - B.y);
-
-                    var is_valid = false;
-                    if (t < 0.005) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sampleY >= A.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sampleY < A.y);
-                        }
-                    } else if (t > 0.995) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sampleY < C.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sampleY >= C.y);
-                        }
-                    } else {
-                        is_valid = true;
-                    }
-
-                    if (is_valid) {
-                        let tc = clamp(t, 0.0, 1.0);
-                        let omt = 1.0 - tc;
-                        let x_t = omt * omt * A.x + 2.0 * omt * tc * B.x + tc * tc * C.x;
-                        if (deriv_y > 0.0 || deriv_y < 0.0) {
-                            add_crossing(&winding, samplePositionsX, x_t,
-                                select(-1, 1, deriv_y > 0.0));
-                        }
-                    }
-                }
-            }
-        } else if (!cubicOnly && seg.segmentType == 4u) {
-            let A = seg.p0;
-            let B = seg.p1;
-            let C = seg.p2;
-            let weight = bitcast<f32>(seg._pad0);
-
-            // Solve Ny(t) - sampleY*W(t) in the power basis. Positive
-            // weights keep W(t) positive throughout the segment.
-            let ay = A.y - sampleY;
-            let by = B.y - sampleY;
-            let cy = C.y - sampleY;
-            let a = ay - 2.0 * weight * by + cy;
-            let b = 2.0 * (weight * by - ay);
-            let c = ay;
-            let coefficient_scale = max(max(abs(a), abs(b)), abs(c));
-            let roots = solve_quadratic(
-                a / max(coefficient_scale, 1.0e-30),
-                b / max(coefficient_scale, 1.0e-30),
-                c / max(coefficient_scale, 1.0e-30));
-
-            for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-                let t = quadratic_root_at(roots, r);
-                if (t >= -0.01 && t <= 1.01) {
-                    let t_eval = clamp(t, 0.00001, 0.99999);
-                    let omt_eval = 1.0 - t_eval;
-                    let numerator_y = omt_eval * omt_eval * A.y
-                        + 2.0 * weight * omt_eval * t_eval * B.y
-                        + t_eval * t_eval * C.y;
-                    let denominator = omt_eval * omt_eval
-                        + 2.0 * weight * omt_eval * t_eval
-                        + t_eval * t_eval;
-                    let numerator_derivative_y =
-                        2.0 * omt_eval * (weight * B.y - A.y)
-                        + 2.0 * t_eval * (C.y - weight * B.y);
-                    let denominator_derivative =
-                        2.0 * omt_eval * (weight - 1.0)
-                        + 2.0 * t_eval * (1.0 - weight);
-                    let deriv_y = numerator_derivative_y * denominator
-                        - numerator_y * denominator_derivative;
-
-                    // Preserve the direction-aware half-open intervals exactly:
-                    // upward [0,1), downward (0,1].
-                    var is_valid = false;
-                    if (t < 0.005) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sampleY >= A.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sampleY < A.y);
-                        }
-                    } else if (t > 0.995) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sampleY < C.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sampleY >= C.y);
-                        }
-                    } else {
-                        is_valid = true;
-                    }
-
-                    if (is_valid) {
-                        let tc = clamp(t, 0.0, 1.0);
-                        let omt = 1.0 - tc;
-                        let rational_denominator = omt * omt
-                            + 2.0 * weight * omt * tc
-                            + tc * tc;
-                        let x_t = (omt * omt * A.x
-                            + 2.0 * weight * omt * tc * B.x
-                            + tc * tc * C.x) / rational_denominator;
-                        if (deriv_y > 0.0 || deriv_y < 0.0) {
-                            add_crossing(&winding, samplePositionsX, x_t,
-                                select(-1, 1, deriv_y > 0.0));
-                        }
-                    }
-                }
-            }
-        } else if (seg.segmentType == 2u || (!cubicOnly && seg.segmentType == 5u)) {
-            let A = seg.p0;
-            let B = seg.p1;
-            let C = seg.p2;
-            let D_pt = seg.p3;
-            if (sampleY < min(min(A.y, B.y), min(C.y, D_pt.y)) ||
-                sampleY > max(max(A.y, B.y), max(C.y, D_pt.y))) {
-                continue;
-            }
-            let rational = !cubicOnly && seg.segmentType == 5u;
-            let weight1 = select(1.0, bitcast<f32>(seg._pad0), rational);
-            let weight2 = select(1.0, bitcast<f32>(seg._pad1), rational);
-
-            // Polynomial cubics are the unit-weight case of this homogeneous
-            // equation. Sharing the branch keeps D3D12 shader compilation
-            // bounded while preserving the exact positive-weight curve.
-            let ay = A.y - sampleY;
-            let by = weight1 * (B.y - sampleY);
-            let cy = weight2 * (C.y - sampleY);
-            let dy = D_pt.y - sampleY;
-            let a = -ay + 3.0 * by - 3.0 * cy + dy;
-            let b = 3.0 * ay - 6.0 * by + 3.0 * cy;
-            let c = -3.0 * ay + 3.0 * by;
-            let d = ay;
-            let coefficient_scale = max(
-                max(abs(a), abs(b)),
-                max(abs(c), abs(d)));
-            let roots = solve_cubic(
-                a / max(coefficient_scale, 1.0e-30),
-                b / max(coefficient_scale, 1.0e-30),
-                c / max(coefficient_scale, 1.0e-30),
-                d / max(coefficient_scale, 1.0e-30));
-
-            // A rational cubic contributes at most three roots. This bound is
-            // fixed and independent of path size, zoom, and control geometry.
-            for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-                let t = cubic_root_at(roots, r);
-                if (t >= -0.01 && t <= 1.01) {
-                    let t_eval = clamp(t, 0.00001, 0.99999);
-                    let omt_eval = 1.0 - t_eval;
-                    let omt2_eval = omt_eval * omt_eval;
-                    let t2_eval = t_eval * t_eval;
-                    let numerator_y = omt2_eval * omt_eval * A.y
-                        + 3.0 * weight1 * omt2_eval * t_eval * B.y
-                        + 3.0 * weight2 * omt_eval * t2_eval * C.y
-                        + t2_eval * t_eval * D_pt.y;
-                    let denominator = omt2_eval * omt_eval
-                        + 3.0 * weight1 * omt2_eval * t_eval
-                        + 3.0 * weight2 * omt_eval * t2_eval
-                        + t2_eval * t_eval;
-                    let numerator_derivative_y = 3.0 * (
-                        omt2_eval * (weight1 * B.y - A.y)
-                        + 2.0 * omt_eval * t_eval *
-                            (weight2 * C.y - weight1 * B.y)
-                        + t2_eval * (D_pt.y - weight2 * C.y));
-                    let denominator_derivative = 3.0 * (
-                        omt2_eval * (weight1 - 1.0)
-                        + 2.0 * omt_eval * t_eval * (weight2 - weight1)
-                        + t2_eval * (1.0 - weight2));
-                    let deriv_y = numerator_derivative_y * denominator
-                        - numerator_y * denominator_derivative;
-
-                    // Preserve the direction-aware half-open intervals exactly:
-                    // upward [0,1), downward (0,1].
-                    var is_valid = false;
-                    if (t < 0.005) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sampleY >= A.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sampleY < A.y);
-                        }
-                    } else if (t > 0.995) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sampleY < D_pt.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sampleY >= D_pt.y);
-                        }
-                    } else {
-                        is_valid = true;
-                    }
-
-                    if (is_valid) {
-                        let tc = clamp(t, 0.0, 1.0);
-                        let omt = 1.0 - tc;
-                        let omt2 = omt * omt;
-                        let t2 = tc * tc;
-                        let rational_denominator = omt2 * omt
-                            + 3.0 * weight1 * omt2 * tc
-                            + 3.0 * weight2 * omt * t2
-                            + t2 * tc;
-                        let x_t = (omt2 * omt * A.x
-                            + 3.0 * weight1 * omt2 * tc * B.x
-                            + 3.0 * weight2 * omt * t2 * C.x
-                            + t2 * tc * D_pt.x) / rational_denominator;
-                        if (deriv_y > 0.0 || deriv_y < 0.0) {
-                            add_crossing(&winding, samplePositionsX, x_t,
-                                select(-1, 1, deriv_y > 0.0));
-                        }
-                    }
-                }
-            }
-        } else if (!cubicOnly && seg.segmentType == 3u) {
-            let p0 = seg.p0;
-            let p1 = seg.p1;
-            let center = seg.p2;
-            let r = seg.p3;
-            let rx = r.x;
-            let ry = r.y;
-
-            let delta_theta = bitcast<f32>(seg._pad1);
-            let phi = bitcast<f32>(seg._pad2);
-
-            let cos_phi = cos(phi);
-            let sin_phi = sin(phi);
-            let start_delta = p0 - center;
-            let end_delta = p1 - center;
-            let start_unit = vec2<f32>(
-                (start_delta.x * cos_phi + start_delta.y * sin_phi) / rx,
-                (-start_delta.x * sin_phi + start_delta.y * cos_phi) / ry);
-            let end_unit = vec2<f32>(
-                (end_delta.x * cos_phi + end_delta.y * sin_phi) / rx,
-                (-end_delta.x * sin_phi + end_delta.y * cos_phi) / ry);
-
-            let dy = sampleY - center.y;
-
-            let rx2 = rx * rx;
-            let ry2 = ry * ry;
-
-            let A_val = (cos_phi * cos_phi) / rx2 + (sin_phi * sin_phi) / ry2;
-            let B_val = 2.0 * dy * cos_phi * sin_phi * (1.0 / rx2 - 1.0 / ry2);
-            let C_val = dy * dy * ((sin_phi * sin_phi) / rx2 + (cos_phi * cos_phi) / ry2) - 1.0;
-
-            let discriminant = B_val * B_val - 4.0 * A_val * C_val;
-            if (discriminant >= 0.0) {
-                let sqrt_d = sqrt(discriminant);
-                let dx1 = (-B_val - sqrt_d) / (2.0 * A_val);
-                let dx2 = (-B_val + sqrt_d) / (2.0 * A_val);
-
-                add_arc_crossing(
-                    dx1,
-                    sampleY,
-                    center,
-                    rx,
-                    ry,
-                    delta_theta,
-                    cos_phi,
-                    sin_phi,
-                    start_unit,
-                    end_unit,
-                    samplePositionsX,
-                    &winding);
-                add_arc_crossing(
-                    dx2,
-                    sampleY,
-                    center,
-                    rx,
-                    ry,
-                    delta_theta,
-                    cos_phi,
-                    sin_phi,
-                    start_unit,
-                    end_unit,
-                    samplePositionsX,
-                    &winding);
-            }
-        }
+        add_segment_winding(&winding, segments[i], samplePositionsX, sampleY,
+            linearOnly, cubicOnly);
     }
 
     return winding;

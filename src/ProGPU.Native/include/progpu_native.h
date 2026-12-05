@@ -94,9 +94,9 @@ enum {
     PROGPU_NATIVE_SCENE_STREAM_VERSION = 1U,
     PROGPU_NATIVE_SCENE_STREAM_ENDIAN_MARKER = 0x01020304U,
     PROGPU_NATIVE_SCENE_MAX_STACK_DEPTH = 64U,
-    PROGPU_NATIVE_SCENE_MAX_STREAM_BYTES = 256U * 1024U * 1024U,
+    PROGPU_NATIVE_SCENE_MAX_STREAM_BYTES = 512U * 1024U * 1024U,
     PROGPU_NATIVE_SCENE_MAX_COMMANDS = 1024U * 1024U,
-    PROGPU_NATIVE_SCENE_MAX_RESOURCES = 256U * 1024U,
+    PROGPU_NATIVE_SCENE_MAX_RESOURCES = 1024U * 1024U,
     PROGPU_NATIVE_SCENE_MAX_MATERIALIZED_LAYERS = 16U,
     PROGPU_NATIVE_SCENE_MAX_PICTURE_MASK_DEPTH = 16U,
     PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES = 256U * 1024U * 1024U,
@@ -148,7 +148,9 @@ typedef enum progpu_native_scene_resource_kind {
     PROGPU_NATIVE_SCENE_RESOURCE_GUIDELINE_SET = 17,
     PROGPU_NATIVE_SCENE_RESOURCE_TILE_COMPOSITE = 18,
     /* Versioned validated D3D9 pixel program; older readers reject it as required. */
-    PROGPU_NATIVE_SCENE_RESOURCE_WPF_SHADER_EFFECT = 19
+    PROGPU_NATIVE_SCENE_RESOURCE_WPF_SHADER_EFFECT = 19,
+    /* Pointer-free 3x3 projective homography composite referenced by LAYER_PERSPECTIVE. */
+    PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE = 20
 } progpu_native_scene_resource_kind;
 
 typedef enum progpu_native_scene_text_rendering_mode {
@@ -380,7 +382,14 @@ enum {
      * premultiplied RGBA after group opacity and before geometric coverage.
      * Other formats retain their ordinary arithmetic. Requires transient
      * SRC_OVER with no effects/cache/composite state and zero revisions. */
-    PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY = 1U << 13U
+    PROGPU_NATIVE_SCENE_LAYER_LINEAR_BYTE_OPACITY = 1U << 13U,
+    /* Rasterizes transient local-space content into a zero-origin bounds page
+     * and composites it through the 3x3 projective homography referenced by
+     * reserved1 (PROGPU_NATIVE_SCENE_RESOURCE_PERSPECTIVE_COMPOSITE). Requires
+     * BOUNDS with zero origin and positive size, SRC_OVER, no effects/cache/
+     * backdrop, and zero revisions. Optional COMPOSITE_STATE in reserved0
+     * clips the projected output. */
+    PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE = 1U << 14U
 };
 
 typedef enum progpu_native_image_sampling {
@@ -1052,7 +1061,18 @@ typedef enum progpu_native_engine_flag {
      * rejects the query before publishing any result. Zero keeps single-pass
      * queries until full platform/application qualification. No CPU fallback. */
     /* PROGPU_CSHARP_ULONG: EngineOrderedHitQueries */
-    PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES = 32ULL
+    PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES = 32ULL,
+    /* Renders groups that read nothing of their surroundings before the root pass, one page
+     * of the size of the frame for each nesting depth, so that their number does not add
+     * render passes. The pixels are those without the flag. */
+    PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS = 64ULL,
+    /* Skips per-record O(N) stream validation and full-stream content hashing when the host
+     * guarantees structurally valid, monotonically advancing streams (e.g., in-process Rust
+     * SceneBuilder). Header and table bounds remain checked on every update. */
+    PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM = 128ULL,
+    /* Compact browser memory profile: starts glyph/path/clip atlases at 512x512
+     * instead of 1024x1024 and keeps resident allocations tight for WASM/WebGPU. */
+    PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL
 } progpu_native_engine_flag;
 
 /*
@@ -1331,6 +1351,32 @@ typedef struct progpu_native_scene_tile_composite {
     uint32_t reserved0;
     uint32_t reserved1;
 } progpu_native_scene_tile_composite;
+
+/* Zero-origin premultiplied local layer composited through a 3x3 projective
+ * homography from local logical coordinates (x, y, 1) to parent logical target
+ * coordinates (x'/w, y'/w), where:
+ *   x' = x * m11 + y * m21 + m31
+ *   y' = x * m12 + y * m22 + m32
+ *   w  = x * m13 + y * m23 + m33
+ * Clipped against the front half-plane before perspective division; sampling
+ * selects NEAREST, LINEAR, or FANT. No pointers or texture ownership cross
+ * this 56-byte record. */
+typedef struct progpu_native_scene_perspective_composite {
+    uint32_t struct_size;
+    uint32_t sampling;
+    uint32_t flags;
+    uint32_t reserved;
+    float m11;
+    float m12;
+    float m13;
+    float m21;
+    float m22;
+    float m23;
+    float m31;
+    float m32;
+    float m33;
+    uint32_t reserved0;
+} progpu_native_scene_perspective_composite;
 
 /*
  * Pointer-free semantic layer mask. The first additive kind is an analytic
@@ -3619,6 +3665,85 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_update_scene(
     size_t stream_size,
     progpu_native_scene_metrics* metrics);
 /*
+ * The next generation of the retained scene as the bytes that differ from it.
+ * ranges are ascending and do not overlap; bytes holds their new content in
+ * that order. Every byte past the end of the retained stream is in a range.
+ * The patched stream goes through the validation of update_scene: a delta
+ * that does not follow the retained scene, or a patched stream that does not
+ * validate, leaves the retained scene as it was.
+ */
+typedef struct progpu_native_scene_delta_range {
+    uint64_t offset;
+    uint64_t size;
+} progpu_native_scene_delta_range;
+
+typedef struct progpu_native_scene_delta {
+    uint32_t struct_size;
+    uint32_t range_count;
+    uint64_t scene_id;
+    uint64_t base_generation;
+    uint64_t stream_size;
+    const progpu_native_scene_delta_range* ranges;
+    const void* bytes;
+    uint64_t byte_count;
+} progpu_native_scene_delta;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_update_scene_delta(
+    progpu_native_engine* engine,
+    const progpu_native_scene_delta* delta,
+    progpu_native_scene_metrics* metrics);
+
+/*
+ * Scenes kept per target. With a budget above zero an engine keeps the streams of the scenes
+ * it is not rendering, up to that many bytes (the scene used longest ago goes first): a frame
+ * or an update names a scene by its id and finds it, with its generation rules, as its target
+ * left it. An unchanged stream of a kept scene is a snapshot hit. The family buffers, the
+ * pipelines, the glyph atlas and the coverage cache stay shared by the scenes. Zero (the
+ * default) keeps only the scene last updated. A kept scene does not survive device recovery.
+ */
+typedef struct progpu_native_scene_store_metrics {
+    uint32_t struct_size;
+    uint32_t kept_scene_count;
+    uint64_t kept_scene_bytes;
+    uint64_t budget_bytes;
+} progpu_native_scene_store_metrics;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_scene_budget(
+    progpu_native_engine* engine,
+    uint64_t bytes);
+/* Forgets a kept scene; the active scene and an unknown id are left alone. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_release_scene(
+    progpu_native_engine* engine,
+    uint64_t scene_id);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_scene_store_metrics(
+    const progpu_native_engine* engine,
+    progpu_native_scene_store_metrics* metrics);
+
+/*
+ * What the page uploads of the frames rendered with
+ * PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES cost since the last call, for
+ * measurements. shifted_bytes are the uploaded bytes whose content was found at
+ * another offset of the same page, in windows of 256 bytes: what an insertion or
+ * removal earlier in the page moved. shifted_nanoseconds is the time of the writes
+ * shared out by bytes, so it is an estimate. counting_nanoseconds is the time spent
+ * finding the shifted bytes, which the stage it ran in includes;
+ * counting_in_encode_nanoseconds is the part of it inside the encode stage.
+ */
+typedef struct progpu_native_upload_counters {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t uploaded_bytes;
+    uint64_t shifted_bytes;
+    uint64_t upload_nanoseconds;
+    uint64_t shifted_nanoseconds;
+    uint64_t counting_nanoseconds;
+    uint64_t counting_in_encode_nanoseconds;
+} progpu_native_upload_counters;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_take_upload_counters(
+    progpu_native_engine* engine,
+    progpu_native_upload_counters* counters);
+/*
  * Registers glyph outlines by key, for glyph resources that name outlines
  * instead of carrying them. The engine copies the segments. A key registered
  * before with the same bounds and segments is left as it is; with other
@@ -3652,6 +3777,212 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene(
     progpu_native_engine* engine,
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
+/* Renders a scene stream directly from caller-owned memory for the duration of the call
+ * without copying or retaining the stream bytes inside the engine. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene_borrowed(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics);
+/* Releases retained scene snapshots, compiled staging vectors, upload mirrors, and
+ * per-scene GPU buffers while keeping the device, pipelines, and atlases ready for reuse. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_trim_memory(
+    progpu_native_engine* engine);
+/* Schedules a full-frame texture-to-texture copy on the same command encoder as the next
+ * progpu_native_engine_render_scene call (consumed once), eliminating a second queue submit
+ * when presenting from a retained backing texture to a swapchain drawable. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_present_copy(
+    progpu_native_engine* engine,
+    uintptr_t source_texture,
+    uintptr_t destination_texture);
+/*
+ * Retained groups (docs/native/retained-groups.md). A group is a node of a
+ * tree the host owns and names by a nonzero id, with its own content: a
+ * complete scene stream in the group's coordinates. A frame of such a host is
+ * a delta: a scene stream whose header flags hold
+ * PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA, no resources, and one command per
+ * record. Each command's payload is a progpu_native_scene_group_record in the
+ * arena; a GROUP_CONTENT record names its fragment, a scene stream, by an
+ * absolute offset and size inside the delta. The records apply in order; the
+ * whole delta is checked first, and a delta that fails leaves the tree as it
+ * was. Group 0 is the root: it has no content and cannot be removed.
+ */
+#if defined(__cplusplus)
+enum : uint32_t {
+#else
+enum {
+#endif
+    PROGPU_NATIVE_SCENE_FLAG_GROUP_DELTA = 1U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_ADD = 64U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_REMOVE = 65U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_CONTENT = 66U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_PROPERTIES = 67U,
+    PROGPU_NATIVE_SCENE_COMMAND_GROUP_MOVE = 68U,
+    PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM = 1U,
+    PROGPU_NATIVE_GROUP_PROPERTY_CLIP = 2U,
+    PROGPU_NATIVE_GROUP_PROPERTY_OPACITY = 4U,
+    PROGPU_NATIVE_GROUP_CLIP_NONE = 0U,
+    PROGPU_NATIVE_GROUP_CLIP_RECTANGLE = 1U,
+    PROGPU_NATIVE_GROUP_CLIP_ROUNDED_RECTANGLE = 2U,
+    PROGPU_NATIVE_GROUP_APPEND = 0xFFFFFFFFU
+};
+
+/* What GROUP_ADD sets and GROUP_PROPERTIES changes (the fields mask names).
+ * The transform maps the group's coordinates to its parent's; the clip is in
+ * the group's coordinates; the opacity applies to the group as a whole. */
+typedef struct progpu_native_scene_group_properties {
+    uint32_t mask;
+    uint32_t clip_kind;
+    progpu_native_affine_2d transform;
+    progpu_native_image_rect clip_rect;
+    float clip_radius_x;
+    float clip_radius_y;
+    float opacity;
+    uint32_t reserved;
+} progpu_native_scene_group_properties;
+
+/* index: the place among the parent's children for GROUP_ADD and GROUP_MOVE,
+ * or PROGPU_NATIVE_GROUP_APPEND for the end. */
+typedef struct progpu_native_scene_group_record {
+    uint32_t struct_size;
+    uint32_t index;
+    uint64_t group_id;
+    uint64_t parent_id;
+    uint32_t fragment_offset;
+    uint32_t fragment_size;
+    progpu_native_scene_group_properties properties;
+} progpu_native_scene_group_record;
+
+typedef struct progpu_native_group_delta_metrics {
+    uint32_t struct_size;
+    /* PROGPU_CSHARP_TYPE: NativeSceneValidationError */
+    uint32_t validation_error;
+    uint32_t error_record;
+    uint32_t record_count;
+    uint64_t group_count;
+    uint64_t content_bytes;
+    uint64_t contents_replaced;
+    uint64_t contents_unchanged;
+} progpu_native_group_delta_metrics;
+
+typedef struct progpu_native_group_info {
+    uint32_t struct_size;
+    uint32_t index;
+    uint64_t parent_id;
+    uint64_t child_count;
+    uint64_t content_size;
+    uint64_t content_hash;
+    progpu_native_scene_group_properties properties;
+} progpu_native_group_info;
+
+/*
+ * apply_group_delta: checks a delta and applies it to the tree of its scene
+ * (the header's scene_id). Owner-thread affine. metrics may be null; on a
+ * refused delta it names the record and the error.
+ * get_group: the place, properties and content of one group of a scene;
+ * INVALID_ARGUMENT when the scene or the group does not exist.
+ */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_apply_group_delta(
+    progpu_native_engine* engine,
+    const void* delta,
+    size_t delta_size,
+    progpu_native_group_delta_metrics* metrics);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_group(
+    progpu_native_engine* engine,
+    uint64_t scene_id,
+    uint64_t group_id,
+    progpu_native_group_info* info);
+
+/*
+ * The memory of an engine by owner, for measurement and diagnostics
+ * (docs/native/retained-groups.md, Memory). GPU owners count the bytes of the
+ * buffers and textures the engine holds (as get_gpu_memory_snapshot, each
+ * resource under the first owner that names it); CPU owners count the heap
+ * bytes the capacity of the engine's containers reserves. objects counts the
+ * buffers and textures of a GPU owner, and the containers or entries of a CPU
+ * owner. Owner-thread affine; it walks every group, so it is not for frames.
+ */
+typedef enum progpu_native_memory_owner {
+    PROGPU_NATIVE_MEMORY_GPU_GLYPH_ATLAS = 0,
+    PROGPU_NATIVE_MEMORY_GPU_COLOR_GLYPH_ATLAS = 1,
+    PROGPU_NATIVE_MEMORY_GPU_PATH_ATLAS = 2,
+    PROGPU_NATIVE_MEMORY_GPU_CLIP = 3,
+    PROGPU_NATIVE_MEMORY_GPU_GROUP_PAGES = 4,
+    PROGPU_NATIVE_MEMORY_GPU_GROUP_OWN = 5,
+    PROGPU_NATIVE_MEMORY_GPU_GROUP_SLOTS = 6,
+    PROGPU_NATIVE_MEMORY_GPU_SCENE = 7,
+    PROGPU_NATIVE_MEMORY_GPU_LAYERS = 8,
+    PROGPU_NATIVE_MEMORY_GPU_RASTER_STAGING = 9,
+    PROGPU_NATIVE_MEMORY_GPU_OTHER = 10,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_TREES = 11,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_STREAMS = 12,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_COMPILED = 13,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_MIRRORS = 14,
+    PROGPU_NATIVE_MEMORY_CPU_GROUP_PAGES = 15,
+    PROGPU_NATIVE_MEMORY_CPU_SCENE = 16,
+    PROGPU_NATIVE_MEMORY_CPU_GLYPH_CACHE = 17,
+    PROGPU_NATIVE_MEMORY_CPU_PATH_CACHE = 18,
+    PROGPU_NATIVE_MEMORY_CPU_PARKED_SCENES = 19,
+    PROGPU_NATIVE_MEMORY_OWNER_COUNT = 20
+} progpu_native_memory_owner;
+
+typedef struct progpu_native_memory_census {
+    uint32_t struct_size;
+    uint32_t owner_count;
+    uint64_t bytes[PROGPU_NATIVE_MEMORY_OWNER_COUNT];
+    uint64_t objects[PROGPU_NATIVE_MEMORY_OWNER_COUNT];
+    /* Bind groups and render bundles the compiled scenes and group pages own. */
+    uint64_t bind_groups;
+    uint64_t render_bundles;
+    /* The coverage atlas of glyphs: its edge in texels, the tiles it keeps, the
+     * texels those tiles cover with their gutters of two texels, and the texels
+     * of the rows its shelf packing has opened (its height in use times its
+     * edge). */
+    uint64_t glyph_atlas_edge;
+    uint64_t glyph_atlas_tiles;
+    uint64_t glyph_atlas_tile_texels;
+    uint64_t glyph_atlas_row_texels;
+    uint64_t glyph_atlas_epoch;
+    uint64_t glyph_atlas_growths;
+    /* Since the engine was made: tiles rasterized into the atlas, the bytes
+     * uploaded for that work (uniforms, records and outline segments), the
+     * calls that had raster work, the outlines found in the atlas, and the
+     * times the atlas was cleared. */
+    uint64_t glyph_tiles_rasterized;
+    uint64_t glyph_raster_upload_bytes;
+    uint64_t glyph_raster_batches;
+    uint64_t glyph_tiles_reused;
+    uint64_t glyph_atlas_clears;
+    /* The path atlas: its edge and the tiles its cache keeps. */
+    uint64_t path_atlas_edge;
+    uint64_t path_atlas_tiles;
+} progpu_native_memory_census;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_memory_census(
+    progpu_native_engine* engine,
+    progpu_native_memory_census* census);
+
+/*
+ * One call per frame: the scene stream a host wrote on its side (with the
+ * builder, or the Rust writer of progpu-native), installed and rendered. The
+ * stream is validated once, as progpu_native_engine_update_scene does: a stream
+ * equal to the one installed is not validated again, and a stream of a scene
+ * another target keeps only becomes active. The frame's scene_id and
+ * generation are taken from the stream's header; its other fields are those
+ * of progpu_native_engine_render_scene. Resources the stream names by identity
+ * (external images, registered glyph outlines) are registered before, with
+ * their own calls. scene_metrics may be null. On a failed update nothing is
+ * rendered and the scene installed before stays.
+ */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_submit_scene_stream(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const void* stream,
+    size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics);
 /*
  * Begins one retained-scene GPU hit test and returns a monotonically
  * increasing request token. The query point, region_max, root_node_index,
@@ -3742,6 +4073,192 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_last_submission(
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_layer_metrics(
     progpu_native_engine* engine,
     progpu_native_layer_metrics* metrics);
+
+/*
+ * What the engine did in its last frame and what it cost, for a host's own
+ * measurements. A frame is one outermost render call of the engine
+ * (progpu_native_engine_render_scene, or another progpu_native_engine_render
+ * call), together with the calls the host made since the frame before it:
+ * updates of the scene, registrations, image uploads. What
+ * progpu_native_engine_create made is in the totals only, not in the first
+ * frame. The engine counts into a
+ * frame as it works and publishes the frame when that render call returns; the
+ * counters of the next frame start at zero then. Work inside a frame, such as
+ * the glyph runs and nested pictures of a scene, is part of that frame. No
+ * flag is needed and nothing is logged; counting is an increment where the
+ * work happens, and each pipeline or shader module creation is timed.
+ *
+ * struct_size comes first: a caller passes the size of the structure it knows,
+ * at least through glyph_atlas_growths, and the engine fills that much and
+ * writes the size it filled. Fields added later go at the end.
+ *
+ * Pipelines
+ *   render_pipelines_created, compute_pipelines_created: pipelines the frame
+ *     created, wherever the engine made them (eager resources made on first
+ *     use, caches of blend, effect and 3D pipelines).
+ *   pipeline_create_nanoseconds: CPU time inside those creations.
+ *   shader_modules_created, shader_module_create_nanoseconds: the same for
+ *     shader modules, counted apart from the pipelines.
+ *   render_pipelines_total, compute_pipelines_total, shader_modules_total:
+ *     created since the engine was created, including those of
+ *     progpu_native_engine_create. Never reset.
+ * Uploads
+ *   buffer_upload_bytes, buffer_write_count: bytes and calls of the buffer
+ *     writes of the frame (vertices, instances, uniforms, brushes, pages).
+ *   texture_upload_bytes, texture_write_count: the same for texture writes.
+ *   page_shift_bytes: uploaded bytes that only moved within a retained page;
+ *     zero until the retained pages count them.
+ * Encoding
+ *   render_pass_count, compute_pass_count: passes begun.
+ *   draw_call_count: draws recorded on the CPU, into passes and into render
+ *     bundles that were encoded.
+ *   dispatch_count: compute dispatches.
+ *   render_bundles_replayed: bundles executed in passes.
+ *   render_bundles_encoded: bundles encoded again (finished) in the frame.
+ *   submit_count: queue submissions.
+ *   encode_nanoseconds: CPU time from the first command encoder of each
+ *     submission to that submission, summed over the frame.
+ * Glyphs
+ *   glyphs_rasterized: glyph rasters the frame computed into the atlas.
+ *   glyph_atlas_pages: glyph atlas textures the engine holds after the frame.
+ *   glyph_atlas_evictions: times the atlas was full and its tiles were
+ *     forgotten to make room.
+ *   glyph_atlas_growths: times the atlas doubled its size.
+ * Groups
+ *   groups_reencoded, groups_reused, groups_removed: reserved for retained
+ *     groups, zero until they exist.
+ * Prewarm (progpu_native_engine_prewarm)
+ *   prewarm_waits, prewarm_wait_nanoseconds: draws that needed a pipeline the
+ *     prewarm was making at that moment, and the time they waited for it. A
+ *     pipeline the prewarm already made is counted by neither: it is not
+ *     created (render_pipelines_created stays zero for it).
+ *
+ * frame_index counts the frames published, starting at 1; zero means no frame
+ * has been published. Owner-thread affine. Reading does not reset anything.
+ */
+typedef struct progpu_native_frame_counters {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t frame_index;
+    uint64_t render_pipelines_created;
+    uint64_t compute_pipelines_created;
+    uint64_t pipeline_create_nanoseconds;
+    uint64_t shader_modules_created;
+    uint64_t shader_module_create_nanoseconds;
+    uint64_t render_pipelines_total;
+    uint64_t compute_pipelines_total;
+    uint64_t shader_modules_total;
+    uint64_t buffer_upload_bytes;
+    uint64_t buffer_write_count;
+    uint64_t texture_upload_bytes;
+    uint64_t texture_write_count;
+    uint64_t page_shift_bytes;
+    uint64_t render_pass_count;
+    uint64_t compute_pass_count;
+    uint64_t draw_call_count;
+    uint64_t dispatch_count;
+    uint64_t render_bundles_replayed;
+    uint64_t render_bundles_encoded;
+    uint64_t submit_count;
+    uint64_t encode_nanoseconds;
+    uint64_t glyphs_rasterized;
+    uint64_t glyph_atlas_pages;
+    uint64_t glyph_atlas_evictions;
+    uint64_t glyph_atlas_growths;
+    uint64_t groups_reencoded;
+    uint64_t groups_reused;
+    uint64_t groups_removed;
+    uint64_t prewarm_waits;
+    uint64_t prewarm_wait_nanoseconds;
+} progpu_native_frame_counters;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_frame_counters(
+    progpu_native_engine* engine,
+    progpu_native_frame_counters* counters);
+
+/*
+ * The record of the pipelines a host used (docs/native/pipelines.md). Every
+ * pipeline the engine creates is named by a key: its family, which pipeline of
+ * the family, the colour format it writes and, for pipelines of a program the
+ * host supplies, the program's hash. The engine notes each key the first time
+ * it is used. The record is those keys in that order, after a header that
+ * names the engine's build (a hash of its shader sources and ABI version), the
+ * adapter (a hash of the device's limits) and the target format. The engine
+ * does no file I/O: the host stores the bytes and gives them back on its next
+ * start.
+ *
+ * write_pipeline_record: *written receives the size of the record. With a
+ * null buffer or a capacity smaller than that, nothing is written and the
+ * call returns INVALID_ARGUMENT; ask with a null buffer first.
+ *
+ * read_pipeline_record: stores the keys of a record for the prewarm of the
+ * pipelines before their first draw. A record of another build, adapter or
+ * target format, or a truncated one, is ignored, which is not an error: it
+ * stores no keys and returns SUCCESS. Keys of families this build does not
+ * have are skipped. A later call replaces the keys stored before.
+ *
+ * get_pipeline_record_info: how many keys were noted and stored, how many
+ * requests of a key reused a kept pipeline, and key_mismatches, the requests
+ * whose key named a pipeline that differs from the one asked for (zero unless
+ * the engine has a defect; the pipeline is then made and not reused).
+ * All three are owner-thread affine.
+ */
+typedef struct progpu_native_pipeline_record_info {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t used_keys;
+    uint64_t stored_keys;
+    uint64_t reused_pipelines;
+    uint64_t key_mismatches;
+} progpu_native_pipeline_record_info;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_write_pipeline_record(
+    progpu_native_engine* engine,
+    void* buffer,
+    size_t capacity,
+    size_t* written);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_read_pipeline_record(
+    progpu_native_engine* engine,
+    const void* bytes,
+    size_t length);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_pipeline_record_info(
+    progpu_native_engine* engine,
+    progpu_native_pipeline_record_info* info);
+
+/*
+ * Pipelines made before their first draw (docs/native/pipelines.md). The
+ * engines of one device share a store of pipelines and shader modules: a
+ * pipeline or module one engine made is given to the others, and a draw that
+ * needs a pipeline another thread is making waits for that one.
+ *
+ * prewarm: starts making, on a worker thread with an engine of its own on the
+ * same device, the pipelines of the record given to read_pipeline_record, or
+ * without a record the common set (the families of ordinary content). It
+ * returns at once. Keys whose family the prewarm cannot make from a key (host
+ * programs and a few parametric families) are skipped; their first draw makes
+ * them. One prewarm runs per device at a time; a call while one runs returns
+ * SUCCESS and starts nothing. The engine can render while it runs.
+ *
+ * get_prewarm_status: running, and the keys queued, made and skipped by the
+ * last prewarm of the device, with its duration. wait_prewarm returns when no
+ * prewarm runs. Owner-thread affine.
+ */
+typedef struct progpu_native_prewarm_status {
+    uint32_t struct_size;
+    uint32_t running;
+    uint64_t queued;
+    uint64_t made;
+    uint64_t skipped;
+    uint64_t nanoseconds;
+} progpu_native_prewarm_status;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_prewarm(
+    progpu_native_engine* engine);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_prewarm_status(
+    progpu_native_engine* engine,
+    progpu_native_prewarm_status* status);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_wait_prewarm(
+    progpu_native_engine* engine);
 
 /* Owner-thread, quiescent API-boundary snapshot. Does not submit, wait, purge,
  * map, or read GPU contents. O(R log R) work and retained O(R) scratch for R

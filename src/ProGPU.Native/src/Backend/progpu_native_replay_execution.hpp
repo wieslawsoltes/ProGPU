@@ -46,7 +46,8 @@ bool prepare_semantic_layer_resources(
     std::uint32_t frame_height,
     float dpi_scale,
     std::uint32_t composite_count,
-    std::uint64_t& uploaded_uniform_bytes);
+    std::uint64_t& uploaded_uniform_bytes,
+    std::uint32_t group_page_count = 0U);
 
 bool prepare_semantic_depth_resources(
     progpu_native_engine& engine,
@@ -93,6 +94,12 @@ bool encode_semantic_advanced_blend(
     WGPUTextureView parent_view,
     WGPUBindGroup parent_uniform_group,
     const semantic_render_bundle_span& operation);
+
+bool encode_semantic_root_preserve_seed(
+    progpu_native_engine& engine,
+    WGPUCommandEncoder encoder,
+    WGPUTextureView source_view,
+    std::uint32_t first_vertex);
 
 bool encode_semantic_root_copy(
     progpu_native_engine& engine,

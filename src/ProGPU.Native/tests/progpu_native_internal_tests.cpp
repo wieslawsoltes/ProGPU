@@ -23,10 +23,14 @@
 #include "progpu_native_semantic_glyph_keys.hpp"
 #include "progpu_native_semantic_image_tests.hpp"
 #include "progpu_native_mask_uniform_slots.hpp"
+#include "progpu_native_pipeline_trace.hpp"
+#include "progpu_native_pipeline_key.hpp"
 #include "progpu_native_semantic_layer_mask_tests.hpp"
 #include "progpu_native_semantic_draw_merge.hpp"
 #include "progpu_native_semantic_span_commands.hpp"
 #include "progpu_native_scene.hpp"
+#include "progpu_native_group_tree.hpp"
+#include "progpu_native_scene_builder.hpp"
 #include "progpu_native_scene_builder_tests.hpp"
 #include "progpu_native_semantic_state.hpp"
 #include "progpu_native_semantic_identity.hpp"
@@ -2293,8 +2297,8 @@ void semantic_original_glyph_paint_wire_is_exact_and_independent() {
     const std::uint32_t index = 0xfedcba98U;
     progpu::native::gpu_glyph_instance instance{};
     instance.brush_index = -1.0F;
-    instance.padding = std::bit_cast<float>(index);
-    require(std::bit_cast<std::uint32_t>(instance.padding) == index && instance.brush_index == -1.0F);
+    instance.clip_packed = index;
+    require(instance.clip_packed == index && instance.brush_index == -1.0F);
 }
 
 void semantic_color_glyph_resource_is_strictly_validated() {
@@ -3105,7 +3109,204 @@ bool run_shader_effect_translation_tests();
 bool run_shader_effect_arithmetic_tests();
 bool run_shader_effect_uniform_tests();
 
+// The frame counters publish at the outermost frame, and the pipeline census
+// writes one line per creation, telling the phase and texture use.
+void frame_counters_publish_and_pipeline_census_lines() {
+    using namespace progpu::native;
+    frame_counters counters;
+    active_frame_counters = &counters;
+    {
+        const frame_counter_frame outer(counters);
+        count(&frame_counter_values::draw_call_count, 3U);
+        {
+            const frame_counter_frame nested(counters);
+            count(&frame_counter_values::draw_call_count);
+        }
+        require(counters.frames == 0U && counters.current.draw_call_count == 4U);
+    }
+    require(counters.frames == 1U && counters.last.draw_call_count == 4U &&
+        counters.current.draw_call_count == 0U);
+
+    pipeline_trace::state trace;
+#if defined(_WIN32)
+    require(tmpfile_s(&trace.file) == 0);
+#else
+    trace.file = std::tmpfile();
+#endif
+    require(trace.file != nullptr);
+    const int sampling_module = 0;
+    const int plain_module = 0;
+    counters.creating_engine = true;
+    pipeline_trace::record_module(trace, &sampling_module, "sampling",
+        "let c = textureSample(t, s, uv);", 1500U);
+    counters.creating_engine = false;
+    pipeline_trace::record_module(trace, &plain_module, "plain", "let c = textureLoad(t, p, 0);", 20U);
+    {
+        const frame_counter_frame frame(counters);
+        pipeline_trace::record_pipeline(trace, "render", "drawn", &sampling_module, &plain_module, 700U);
+    }
+    pipeline_trace::record_pipeline(trace, "compute", "unknown", nullptr, nullptr, 9U);
+    std::rewind(trace.file);
+    std::string text;
+    for (int character = std::fgetc(trace.file); character != EOF; character = std::fgetc(trace.file)) {
+        text.push_back(static_cast<char>(character));
+    }
+    std::fclose(trace.file);
+    std::vector<std::string> fields;
+    std::vector<std::vector<std::string>> lines;
+    std::string field;
+    for (const char character : text) {
+        if (character == ',' || character == '\n') {
+            fields.push_back(field);
+            field.clear();
+            if (character == '\n') {
+                lines.push_back(fields);
+                fields.clear();
+            }
+        } else {
+            field.push_back(character);
+        }
+    }
+    require(lines.size() == 4U);
+    for (const auto& line : lines) require(line.size() == 8U);
+    require(lines[0][0] == "module" && lines[0][1] == "sampling" && lines[0][3] == "1" &&
+        lines[0][4] == "engine_create" && lines[0][5] == "1500" && lines[0][6] == "1" && lines[0][7] == "0");
+    require(lines[1][1] == "plain" && lines[1][4] == "between" && lines[1][6] == "0" && lines[1][7] == "1");
+    require(lines[2][0] == "render" && lines[2][4] == "frame" && lines[2][5] == "700" &&
+        lines[2][6] == "1" && lines[2][7] == "1");
+    require(lines[3][0] == "compute" && lines[3][3] == "2" && lines[3][6] == "0" && lines[3][7] == "0");
+    active_frame_counters = nullptr;
+}
+
+// Retained groups: deltas build a tree, a refused delta leaves it as it was,
+// and an unchanged content is told apart from a replaced one.
+void group_deltas_build_the_tree_and_refuse_as_a_whole() {
+    using namespace progpu::native;
+    const auto fragment = [](float x) {
+        semantic_scene_builder builder(0x9470U, 1U);
+        std::uint32_t brush = PROGPU_NATIVE_SCENE_NO_INDEX;
+        require(builder.add_solid_brush({1.0F, 0.0F, 0.0F, 1.0F}, 1.0F, brush));
+        progpu_native_analytic_primitive shape{};
+        shape.kind = PROGPU_NATIVE_PRIMITIVE_RECTANGLE;
+        shape.x = x;
+        shape.width = shape.height = 4.0F;
+        shape.color = {1.0F, 1.0F, 1.0F, 1.0F};
+        shape.transform = semantic_scene_builder::identity_transform();
+        require(builder.draw_analytic({&shape, 1U}, {&brush, 1U}, {x, 0.0F, 4.0F, 4.0F}));
+        std::vector<std::byte> bytes;
+        require(builder.build(bytes));
+        return bytes;
+    };
+    auto properties = groups::default_properties();
+    groups::tree tree;
+    {
+        groups::delta_writer delta;
+        delta.add(1U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, properties);
+        delta.add(2U, 1U, PROGPU_NATIVE_GROUP_APPEND, properties);
+        delta.add(3U, 1U, 0U, properties);
+        delta.content(2U, fragment(0.0F));
+        const auto result = tree.apply(delta.build(7U, 1U));
+        require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && result.record_count == 4U &&
+            result.contents_replaced == 1U && tree.size() == 3U);
+        const auto* parent = tree.find(1U);
+        require(parent != nullptr && parent->children == std::vector<std::uint64_t>{3U, 2U});
+        require(tree.find(2U)->content.size() == fragment(0.0F).size());
+    }
+    {
+        // The same content again is unchanged; a property change keeps the content.
+        groups::delta_writer delta;
+        delta.content(2U, fragment(0.0F));
+        properties.transform.m31 = 12.0F;
+        properties.mask = PROGPU_NATIVE_GROUP_PROPERTY_TRANSFORM;
+        delta.properties(2U, properties);
+        const auto result = tree.apply(delta.build(7U, 2U));
+        require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && result.contents_unchanged == 1U &&
+            result.contents_replaced == 0U && tree.find(2U)->properties.transform.m31 == 12.0F &&
+            tree.find(2U)->properties.opacity == 1.0F);
+    }
+    {
+        // A delta with one bad record applies none of its records.
+        groups::delta_writer delta;
+        delta.add(4U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, groups::default_properties());
+        delta.move(1U, 2U, PROGPU_NATIVE_GROUP_APPEND); // into its own subtree
+        const auto result = tree.apply(delta.build(7U, 3U));
+        require(result.status != PROGPU_NATIVE_STATUS_SUCCESS && result.error_record == 1U &&
+            tree.find(4U) == nullptr && tree.size() == 3U);
+    }
+    for (int defect = 0; defect < 5; ++defect) {
+        groups::delta_writer delta;
+        auto bad = groups::default_properties();
+        if (defect == 0) delta.remove(9U);
+        if (defect == 1) delta.add(1U, groups::root_id, 0U, bad);
+        if (defect == 2) { bad.opacity = 2.0F; delta.add(5U, groups::root_id, 0U, bad); }
+        if (defect == 3) { bad.transform.m11 = std::numeric_limits<float>::infinity(); delta.add(5U, groups::root_id, 0U, bad); }
+        if (defect == 4) { std::vector<std::byte> broken = fragment(1.0F); broken[4] = std::byte{0}; delta.content(2U, broken); }
+        require(tree.apply(delta.build(7U, 4U)).status != PROGPU_NATIVE_STATUS_SUCCESS && tree.size() == 3U);
+    }
+    {
+        // Moving and removing: the subtree goes with its group.
+        groups::delta_writer delta;
+        delta.move(3U, 2U, PROGPU_NATIVE_GROUP_APPEND);
+        delta.add(6U, 3U, PROGPU_NATIVE_GROUP_APPEND, groups::default_properties());
+        delta.remove(2U);
+        delta.add(2U, groups::root_id, PROGPU_NATIVE_GROUP_APPEND, groups::default_properties());
+        const auto result = tree.apply(delta.build(7U, 5U));
+        require(result.status == PROGPU_NATIVE_STATUS_SUCCESS && tree.size() == 2U &&
+            tree.find(3U) == nullptr && tree.find(6U) == nullptr && tree.find(2U)->content.empty() &&
+            tree.find(1U)->children.empty() && tree.find(groups::root_id)->children ==
+                std::vector<std::uint64_t>{1U, 2U});
+    }
+    std::vector<std::byte> header_only(sizeof(progpu_native_scene_header));
+    require(tree.apply(header_only).status != PROGPU_NATIVE_STATUS_SUCCESS && tree.size() == 2U);
+}
+
+// The record of pipeline keys: a round trip, and records that are ignored.
+void pipeline_record_round_trip_and_ignored_records() {
+    using namespace progpu::native;
+    pipeline_record::header identity{};
+    identity.build = 0x1234U;
+    identity.adapter = 0x5678U;
+    identity.target_format = 18U;
+    std::vector<pipeline_key> keys(3U);
+    keys[0].family = static_cast<std::uint16_t>(pipeline_family::solid_rectangle);
+    keys[0].variant = 7U;
+    keys[1].family = static_cast<std::uint16_t>(pipeline_family::fixed_group_blend);
+    keys[1].variant = 9U;
+    keys[1].color_format = 18U;
+    keys[2].family = static_cast<std::uint16_t>(pipeline_family::shader_effect);
+    keys[2].program = 0xABCDEFU;
+    const std::size_t size = pipeline_record::write({}, identity, keys);
+    require(size == sizeof(pipeline_record::header) + 3U * sizeof(pipeline_key));
+    std::vector<std::byte> bytes(size);
+    require(pipeline_record::write(bytes, identity, keys) == size);
+    require(pipeline_record::read(bytes, identity) == keys);
+    for (int change = 0; change < 3; ++change) {
+        auto other = identity;
+        if (change == 0) other.build ^= 1U;
+        if (change == 1) other.adapter ^= 1U;
+        if (change == 2) other.target_format = 23U;
+        require(pipeline_record::read(bytes, other).empty());
+    }
+    auto truncated = bytes;
+    truncated.pop_back();
+    require(pipeline_record::read(truncated, identity).empty());
+    require(pipeline_record::read(std::span(bytes.data(), 8U), identity).empty());
+    auto wrong_layout = bytes;
+    wrong_layout[6] = std::byte{0xFF};
+    require(pipeline_record::read(wrong_layout, identity).empty());
+    auto unknown = keys;
+    unknown[1].family = 0x7FFFU;
+    std::vector<std::byte> unknown_bytes(size);
+    (void)pipeline_record::write(unknown_bytes, identity, unknown);
+    const auto skipped = pipeline_record::read(unknown_bytes, identity);
+    require(skipped.size() == 2U && skipped[0] == keys[0] && skipped[1] == keys[2]);
+    require(pipeline_record::read({}, identity).empty());
+}
+
 int main() {
+    pipeline_record_round_trip_and_ignored_records();
+    frame_counters_publish_and_pipeline_census_lines();
+    group_deltas_build_the_tree_and_refuse_as_a_whole();
     require(progpu::native::tests::miter_or_bevel_join_triangles_and_masks());
     require(progpu::native::tests::miter_or_bevel_semantic_resources());
     require(progpu::native::tests::clipped_miter_triangles_and_flags());
@@ -3211,6 +3412,8 @@ int main() {
         semantic_aliased_composite_bounds_preserve_pixel_centers());
     require(progpu::native::tests::
         semantic_linear_byte_opacity_is_explicit_and_atomic());
+    require(progpu::native::tests::
+        semantic_perspective_layer_is_explicit_and_atomic());
     require(progpu::native::tests::
         semantic_scene_builder_shares_glyph_segments_across_raster_sizes());
     require(progpu::native::tests::

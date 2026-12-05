@@ -143,6 +143,12 @@ int progpu_native_scene_builder_add_effect_chain(progpu_native_scene_builder* bu
     return result(builder->builder.add_effect_chain(span_of(effects, effect_count), revision, *resource_index));
 }
 
+int progpu_native_scene_builder_add_perspective_composite(progpu_native_scene_builder* builder,
+    const progpu_native_scene_perspective_composite* perspective, uint32_t* resource_index) {
+    return result(perspective != nullptr && resource_index != nullptr &&
+        builder->builder.add_perspective_composite(*perspective, *resource_index));
+}
+
 int progpu_native_scene_builder_save(progpu_native_scene_builder* builder, uint32_t state_resource_index) {
     return result(builder->builder.save(state_resource_index));
 }
@@ -192,6 +198,18 @@ int progpu_native_scene_builder_draw_paths(progpu_native_scene_builder* builder,
     uint32_t state_resource_index) {
     return result(builder->builder.draw_paths(span_of(paths, path_count), span_of(segments, segment_count),
         span_of(brush_indices, brush_index_count), bounds, state_resource_index));
+}
+
+int progpu_native_scene_builder_last_path_resource(const progpu_native_scene_builder* builder,
+    uint32_t* resource_index) {
+    return result(resource_index != nullptr && builder->builder.last_path_resource(*resource_index));
+}
+
+int progpu_native_scene_builder_draw_path_resource(progpu_native_scene_builder* builder, uint32_t resource_index,
+    const uint32_t* brush_indices, size_t brush_index_count, progpu_native_image_rect bounds,
+    uint32_t state_resource_index) {
+    return result(builder->builder.draw_path_resource(resource_index, span_of(brush_indices, brush_index_count), bounds,
+        state_resource_index));
 }
 
 int progpu_native_scene_builder_draw_image(progpu_native_scene_builder* builder, uint32_t image_resource_index,

@@ -5,6 +5,7 @@
 #include "progpu_native.h"
 #include "progpu_native_glyph_raster_identity.hpp"
 #include "progpu_native_gpu_records.hpp"
+#include "progpu_native_range_upload.hpp"
 #include "progpu_native_semantic_brush.hpp"
 #include "progpu_native_semantic_draw_merge.hpp"
 #include "progpu_native_semantic_effect_cache.hpp"
@@ -30,6 +31,14 @@ struct semantic_analytic_page {
     std::uint32_t target_height = 0U;
     bool cache_valid = false;
     std::vector<semantic_analytic_draw> draws;
+    // Per-draw routing: 0 = legacy vector_vertex, 1 = instanced solid_box, 2 = instanced stroke.
+    std::vector<std::uint8_t> draw_fast_kind;
+    std::vector<std::uint32_t> draw_fast_index;
+    std::vector<semantic_solid_box_draw> solid_box_draws;
+    std::vector<semantic_stroke_draw> stroke_draws;
+    // What the two buffers hold, so that a new page writes what changed.
+    progpu::native::range_upload_mirror vertex_mirror;
+    progpu::native::range_upload_mirror index_mirror;
 };
 
 struct semantic_source_path {
@@ -82,6 +91,7 @@ struct semantic_glyph_page {
     std::vector<progpu_native_path_segment> segments;
     std::vector<progpu_native_positioned_glyph> glyphs;
     std::vector<std::uint32_t> style_indices;
+    std::vector<std::uint32_t> inline_clips;
     std::vector<std::uint32_t> paint_indices;
     std::vector<std::uint32_t> rendering_modes;
     std::vector<progpu_native_scene_glyph_paint> paints;
@@ -185,6 +195,11 @@ struct semantic_image_draw {
     WGPUBindGroup blur_vertical_bind_group = nullptr;
     std::uint32_t first_vertex = 0U;
     std::uint32_t vertex_count = 4U;
+    // The extent of its vertices in DIPs, for a draw whose vertex stage draws them
+    // where they are (Texture.wgsl `vs_main`: neither an effect nor a live blur).
+    float bounds_min[2]{};
+    float bounds_max[2]{};
+    bool bounded = false;
     std::uint32_t sampling = PROGPU_NATIVE_IMAGE_SAMPLING_NEAREST;
     bool has_color_matrix = false;
     bool has_effect = false;
@@ -195,6 +210,9 @@ struct semantic_image_draw {
 
 struct semantic_image_page {
     WGPUBuffer vertex_buffer = nullptr;
+    std::uint64_t vertex_buffer_capacity = 0U;
+    // What the buffer holds, so that a new page writes what changed.
+    progpu::native::range_upload_mirror vertex_mirror;
     std::uint64_t vertex_bytes = 0U;
     std::uint64_t scene_hash = 0U;
     float dpi_scale = 0.0F;
@@ -342,6 +360,13 @@ struct semantic_effect_dispatch {
 };
 
 struct semantic_render_bundle_span {
+    // A push or pop of a group drawn on a page before the root pass, and for a push its
+    // rectangle on the page.
+    bool group_page = false;
+    std::uint32_t group_x = 0U;
+    std::uint32_t group_y = 0U;
+    std::uint32_t group_width = 0U;
+    std::uint32_t group_height = 0U;
     std::shared_ptr<semantic_shader_binding> shader_effect;
     std::shared_ptr<const semantic_rgb_glyph_packet> rgb_glyphs;
     semantic_replay_kind kind = semantic_replay_kind::bundle;
@@ -360,6 +385,9 @@ struct semantic_render_bundle_span {
     std::uint32_t source_layer = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::uint32_t parent_layer = PROGPU_NATIVE_SCENE_NO_INDEX;
     std::uint32_t first_composite_vertex = 0U;
+    // Zero means the default 4-vertex indexed quad; nonzero (3, 6, or 9) is a
+    // non-indexed triangle list for a clipped perspective polygon composite.
+    std::uint32_t composite_vertex_count = 0U;
     std::uint32_t first_resolve_vertex = 0U;
     std::uint32_t first_copy_vertex = 0U;
     std::uint32_t first_backdrop_resolve_vertex = 0U;
@@ -424,9 +452,13 @@ struct semantic_layer_slot {
     WGPUBindGroup analytic_uniform_bind_group = nullptr;
     WGPUBindGroup text_uniform_bind_group = nullptr;
     WGPUBindGroup image_uniform_bind_group = nullptr;
+    WGPUBindGroup native_fast_uniform_bind_group = nullptr;
+    WGPUBindGroup native_text_clip_uniform_bind_group = nullptr;
     WGPUBuffer bound_analytic_brush_buffer = nullptr;
     WGPUBuffer bound_analytic_gradient_buffer = nullptr;
     WGPUBuffer bound_text_style_buffer = nullptr;
+    WGPUBuffer bound_inline_clip_buffer = nullptr;
+    WGPUBuffer bound_native_text_style_buffer = nullptr;
     progpu::native::gpu_uniforms cached_uniforms{};
     bool uniform_cache_valid = false;
     std::uint32_t width = 0U;

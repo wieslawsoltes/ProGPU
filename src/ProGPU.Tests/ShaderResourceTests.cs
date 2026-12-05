@@ -520,14 +520,21 @@ public class ShaderResourceTests
         int shapeControlIndex = Shaders.VectorShader.IndexOf(shapeControlStart, StringComparison.Ordinal);
         Assert.True(shapeControlIndex >= 0);
 
-        int fragmentEntryPointIndex = Shaders.VectorShader.IndexOf(
-            "\n@fragment",
+        int vectorMainEndIndex = Shaders.VectorShader.IndexOf(
+            "\nfn analytic_solid_box_fs",
             shapeControlIndex,
             StringComparison.Ordinal);
+        if (vectorMainEndIndex < 0)
+        {
+            vectorMainEndIndex = Shaders.VectorShader.IndexOf(
+                "\n@fragment",
+                shapeControlIndex,
+                StringComparison.Ordinal);
+        }
 
-        Assert.True(fragmentEntryPointIndex > shapeControlIndex);
+        Assert.True(vectorMainEndIndex > shapeControlIndex);
 
-        string shapeControlFlow = Shaders.VectorShader[shapeControlIndex..fragmentEntryPointIndex];
+        string shapeControlFlow = Shaders.VectorShader[shapeControlIndex..vectorMainEndIndex];
         Assert.DoesNotContain("dpdx(", shapeControlFlow, StringComparison.Ordinal);
         Assert.DoesNotContain("dpdy(", shapeControlFlow, StringComparison.Ordinal);
         Assert.DoesNotContain("fwidth(", shapeControlFlow, StringComparison.Ordinal);

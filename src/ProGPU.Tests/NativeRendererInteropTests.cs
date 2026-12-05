@@ -41,8 +41,8 @@ public class NativeRendererInteropTests
         Assert.Contains("has_mask ? engine->image_straight_mask_pipeline : engine->image_pipeline", direct, StringComparison.Ordinal);
         Assert.Contains("engine.image_mask_pipeline", retained, StringComparison.Ordinal);
         Assert.DoesNotContain("image_straight_mask_pipeline", retained, StringComparison.Ordinal);
-        int straight = factory.IndexOf("engine.image_straight_mask_pipeline = wgpuDeviceCreateRenderPipeline", StringComparison.Ordinal);
-        int retainedCreation = factory.IndexOf("engine.image_mask_pipeline = wgpuDeviceCreateRenderPipeline", StringComparison.Ordinal);
+        int straight = factory.IndexOf("engine.image_straight_mask_pipeline = engine.pipelines.render(", StringComparison.Ordinal);
+        int retainedCreation = factory.IndexOf("engine.image_mask_pipeline = engine.pipelines.render(", StringComparison.Ordinal);
         Assert.True(retainedCreation >= 0 && straight > retainedCreation);
         string straightSetup = factory[retainedCreation..straight];
         Assert.Contains("blend.color.srcFactor = WGPUBlendFactor_SrcAlpha", straightSetup, StringComparison.Ordinal);
@@ -4553,13 +4553,23 @@ public class NativeRendererInteropTests
         Assert.Equal(default, stored.Mask2);
         Assert.Equal(default, stored.Mask3);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        bool success = true;
-        for (int iteration = 0; iteration < 10_000; ++iteration)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (bool Success, long Allocated) Measure(
+            Span<byte> bytes,
+            in NativeSceneLayerMaskChain value)
         {
-            success &= Build(destination, in chain, out _);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            bool success = true;
+            for (int iteration = 0; iteration < 10_000; ++iteration)
+            {
+                success &= Build(bytes, in value, out _);
+            }
+            return (success, GC.GetAllocatedBytesForCurrentThread() - before);
         }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Measure in a non-inlined method of its own, as the other builder tests
+        // do, so that a tier change of this test body is not counted.
+        (bool success, long allocated) = Measure(destination, in chain);
         Assert.True(success);
         Assert.Equal(0L, allocated);
 
@@ -7201,7 +7211,8 @@ public class NativeRendererInteropTests
             "target_link_libraries(progpu_native_dawn PRIVATE\n" +
             "        progpu_native_mil\n" +
             "        progpu_native_text\n" +
-            "        progpu_native_geometry)",
+            "        progpu_native_geometry\n" +
+            "        Threads::Threads)",
             cmake,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -7434,7 +7445,7 @@ public class NativeRendererInteropTests
             canvasDevice,
             StringComparison.Ordinal);
         Assert.Contains(
-            "semantic_preserve_target_active\n" +
+            "(semantic_preserve_target_active || band_cull_active)\n" +
             "                    ? WGPULoadOp_Load",
             semanticRenderer,
             StringComparison.Ordinal);

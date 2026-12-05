@@ -114,7 +114,7 @@ WGPURenderPipeline create_effect_pipeline(
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    return wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    return engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::image_effect, descriptor);
 }
 
 } // namespace

@@ -53,7 +53,7 @@ bool create_sampled_mask_composition_resources(progpu_native_engine& engine) {
     descriptor.multisample.count = 1U;
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
-    engine.sampled_mask_compose_pipeline = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+    engine.sampled_mask_compose_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::sampled_mask_composition, descriptor);
     wgpuPipelineLayoutRelease(layout);
     return engine.sampled_mask_compose_pipeline != nullptr;
 }
@@ -163,9 +163,7 @@ bool create_clip_chain_resources(progpu_native_engine& engine) {
     path_descriptor.multisample.count = 1U;
     path_descriptor.multisample.mask = 0xFFFFFFFFU;
     path_descriptor.fragment = &path_fragment;
-    engine.clip_path_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &path_descriptor);
+    engine.clip_path_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::clip_path, path_descriptor);
 
     WGPUFragmentState compose_fragment{};
     compose_fragment.module = engine.clip_compose_shader;
@@ -186,9 +184,7 @@ bool create_clip_chain_resources(progpu_native_engine& engine) {
     compose_descriptor.multisample.count = 1U;
     compose_descriptor.multisample.mask = 0xFFFFFFFFU;
     compose_descriptor.fragment = &compose_fragment;
-    engine.clip_compose_pipeline = wgpuDeviceCreateRenderPipeline(
-        engine.device,
-        &compose_descriptor);
+    engine.clip_compose_pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::clip_compose, compose_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.clip_path_pipeline == nullptr ||
         engine.clip_compose_pipeline == nullptr) {

@@ -1,4 +1,6 @@
 #include "progpu_native_frame_execution_common.hpp"
+#include <array>
+#include <string_view>
 #include "progpu_native_rgb_glyph_execution.hpp"
 #include "GlyphRgbRasterizerWgsl.generated.hpp"
 #include "GlyphRgbCompositeWgsl.generated.hpp"
@@ -62,7 +64,11 @@ bool create_rgb_composite_pipelines(progpu_native_engine& engine, WGPUPipelineLa
         descriptor.multisample.count = 1U;
         descriptor.multisample.mask = 0xFFFFFFFFU;
         descriptor.fragment = &stage;
-        pipelines[channel] = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+        // Recipe: 0 plain, 1 masked, 2 a mask chain.
+        const std::string_view first(names[0]);
+        const std::uint32_t recipe = first.ends_with("_chain") ? 2U : first.ends_with("_masked") ? 1U : 0U;
+        pipelines[channel] = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::rgb_glyph_composite,
+            descriptor, 0U, recipe);
         if (pipelines[channel] == nullptr) return false;
     }
     return true;
@@ -120,7 +126,7 @@ bool ensure_rgb_pipelines(progpu_native_engine& engine, bool fragment)
             descriptor.layout = owned.raster_pipeline_layout;
             descriptor.compute.module = owned.raster_shader;
             descriptor.compute.entryPoint = webgpu::string_view("cs_rgb");
-            owned.compute = wgpuDeviceCreateComputePipeline(engine.device, &descriptor);
+            owned.compute = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::rgb_glyph_raster, descriptor);
             if (owned.compute == nullptr) return false;
         } else {
             WGPUColorTargetState target{};
@@ -142,7 +148,8 @@ bool ensure_rgb_pipelines(progpu_native_engine& engine, bool fragment)
             descriptor.multisample.count = 1U;
             descriptor.multisample.mask = 0xFFFFFFFFU;
             descriptor.fragment = &stage;
-            owned.fragment = wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+            owned.fragment = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::rgb_glyph_raster,
+                descriptor, 0U, 1U);
             if (owned.fragment == nullptr) return false;
         }
         std::array<WGPUBindGroupLayoutEntry, 6U> composite{};
@@ -587,6 +594,17 @@ progpu_native_status encode_linear_rgb_glyphs(
     } catch (const std::bad_alloc&) {
         return engine.fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The bounded RGB glyph batch could not be retained.");
     }
+}
+
+
+// The prewarm of #466: recipe 0 makes the compute raster and the plain
+// composites; 1 the fragment raster; for the composites 1 the masked and 2 the
+// mask chain variants.
+bool prewarm_rgb_glyph(progpu_native_engine& engine, bool composite, std::uint32_t recipe) {
+    if (composite && recipe != 0U) {
+        return ensure_rgb_pipelines(engine, false) && ensure_rgb_mask_pipelines(engine, recipe == 2U);
+    }
+    return ensure_rgb_pipelines(engine, !composite && recipe == 1U);
 }
 
 } // namespace progpu::native::execution

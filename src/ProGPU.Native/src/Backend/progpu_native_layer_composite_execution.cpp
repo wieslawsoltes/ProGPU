@@ -316,11 +316,12 @@ bool encode_semantic_layer_composite(
             ? engine.semantic_layer_slots[operation.target_layer]
                 .image_uniform_bind_group
             : nullptr;
+    const bool custom_triangles = operation.composite_vertex_count != 0U;
     if (operation.kind != semantic_replay_kind::pop_layer ||
         operation.source_layer >= engine.semantic_layer_slots.size() ||
         pipeline == nullptr ||
         target_uniform_group == nullptr ||
-        engine.layer_index_buffer == nullptr ||
+        (!custom_triangles && engine.layer_index_buffer == nullptr) ||
         engine.semantic_layer_vertex_buffer == nullptr) {
         return false;
     }
@@ -346,10 +347,16 @@ bool encode_semantic_layer_composite(
             operation.clip_width,
             operation.clip_height);
     }
+    const std::uint32_t vertex_count = custom_triangles
+        ? operation.composite_vertex_count
+        : 4U;
     const std::uint64_t vertex_offset =
         static_cast<std::uint64_t>(operation.first_composite_vertex) *
         sizeof(::progpu::native::vector_vertex);
-    if (vertex_offset + 4U * sizeof(::progpu::native::vector_vertex) >
+    const std::uint64_t vertex_bytes =
+        static_cast<std::uint64_t>(vertex_count) *
+        sizeof(::progpu::native::vector_vertex);
+    if (vertex_offset + vertex_bytes >
         engine.semantic_layer_vertex_buffer_size) {
         return false;
     }
@@ -381,14 +388,18 @@ bool encode_semantic_layer_composite(
         0U,
         engine.semantic_layer_vertex_buffer,
         vertex_offset,
-        4U * sizeof(::progpu::native::vector_vertex));
-    wgpuRenderPassEncoderSetIndexBuffer(
-        pass,
-        engine.layer_index_buffer,
-        WGPUIndexFormat_Uint32,
-        0U,
-        6U * sizeof(std::uint32_t));
-    wgpuRenderPassEncoderDrawIndexed(pass, 6U, 1U, 0U, 0, 0U);
+        vertex_bytes);
+    if (custom_triangles) {
+        wgpuRenderPassEncoderDraw(pass, vertex_count, 1U, 0U, 0U);
+    } else {
+        wgpuRenderPassEncoderSetIndexBuffer(
+            pass,
+            engine.layer_index_buffer,
+            WGPUIndexFormat_Uint32,
+            0U,
+            6U * sizeof(std::uint32_t));
+        wgpuRenderPassEncoderDrawIndexed(pass, 6U, 1U, 0U, 0, 0U);
+    }
     return true;
 }
 
@@ -407,9 +418,9 @@ bool encode_semantic_effect_chain(
     }
     if (operation.source_layer >= engine.semantic_layer_slots.size() ||
         operation.first_effect_dispatch >
-            engine.semantic_effect_dispatches.size() ||
+            engine.compiled->effect_dispatches.size() ||
         operation.effect_count >
-            engine.semantic_effect_dispatches.size() -
+            engine.compiled->effect_dispatches.size() -
                 operation.first_effect_dispatch) {
         return false;
     }
@@ -451,7 +462,7 @@ bool encode_semantic_effect_chain(
     for (std::uint32_t index = 0U;
          index < operation.effect_count;
          ++index) {
-        const auto& dispatch = engine.semantic_effect_dispatches[
+        const auto& dispatch = engine.compiled->effect_dispatches[
             operation.first_effect_dispatch + index];
         WGPUBindGroup horizontal =
             get_or_create_semantic_effect_blur_binding(

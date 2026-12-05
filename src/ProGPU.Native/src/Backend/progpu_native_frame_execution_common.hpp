@@ -15,6 +15,7 @@
 #include "progpu_native_draw_state.hpp"
 #include "progpu_native_effect_plan.hpp"
 #include "progpu_native_engine.hpp"
+#include "progpu_native_fast_pipelines.hpp"
 #include "progpu_native_frame_execution.hpp"
 #include "progpu_native_geometry.hpp"
 #include "progpu_native_gpu_records.hpp"

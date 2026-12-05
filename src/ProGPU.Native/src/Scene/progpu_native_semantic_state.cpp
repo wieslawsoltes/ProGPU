@@ -136,37 +136,6 @@ semantic_state_cursor::semantic_state_cursor(
       current_(semantic_identity_state()) {
 }
 
-progpu_native_scene_state semantic_state_cursor::advance(
-    const progpu_native_scene_command& command) noexcept {
-    if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_SAVE ||
-        command.kind == PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER) {
-        stack_[depth_++] = current_;
-        if (command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
-            current_ = resolve_state(command.state_index);
-        }
-        return current_;
-    }
-    if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_RESTORE ||
-        command.kind == PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER) {
-        current_ = stack_[--depth_];
-        return current_;
-    }
-    if (command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
-        return resolve_state(command.state_index);
-    }
-    return current_;
-}
-
-progpu_native_scene_state semantic_state_cursor::resolve_state(
-    std::uint32_t index) const noexcept {
-    return resolve_guidelines(read_state(index));
-}
-
-progpu_native_scene_state semantic_state_cursor::read_composite_state(
-    std::uint32_t index) const noexcept {
-    return read_state(index);
-}
-
 void semantic_state_cursor::snap_composite_point(
     const progpu_native_scene_state& state,
     float& target_x,
@@ -176,12 +145,6 @@ void semantic_state_cursor::snap_composite_point(
         return;
     }
     snap_point(state, target_x, target_y);
-}
-
-bool semantic_state_cursor::has_per_point_guidelines(
-    const progpu_native_scene_state& state) const noexcept {
-    return (read_guideline_flags(state) &
-        PROGPU_NATIVE_SCENE_GUIDELINE_PER_POINT) != 0U;
 }
 
 bool semantic_state_cursor::try_composite_rectangle_inverse(
@@ -224,16 +187,6 @@ bool semantic_state_cursor::try_composite_rectangle_inverse(
         static_cast<float>(tx), static_cast<float>(ty)};
     visible = true;
     return true;
-}
-
-void semantic_state_cursor::snap_draw_point(
-    const progpu_native_scene_state& state,
-    float& target_x,
-    float& target_y) const noexcept {
-    if (!has_per_point_guidelines(state)) {
-        return;
-    }
-    snap_point(state, target_x, target_y);
 }
 
 std::uint32_t semantic_state_cursor::read_guideline_flags(
@@ -417,19 +370,6 @@ progpu_native_scene_state semantic_state_cursor::resolve_guidelines(
         }
         state.transform.m32 += snapping_offset / dpi_scale_y_;
     }
-    return state;
-}
-
-progpu_native_scene_state semantic_state_cursor::read_state(
-    std::uint32_t index) const noexcept {
-    progpu_native_scene_resource resource{};
-    std::memcpy(
-        &resource,
-        bytes_ + header_.resource_offset +
-            static_cast<std::size_t>(index) * header_.resource_stride,
-        sizeof(resource));
-    progpu_native_scene_state state{};
-    std::memcpy(&state, bytes_ + resource.payload_offset, sizeof(state));
     return state;
 }
 
@@ -1001,9 +941,9 @@ scissor semantic_layer_target_cursor::advance(
             auto presentation = current_presentation();
             progpu_native_scene_shader_sample_frame sample_frame{};
             const bool sampled = shader_effect::layer_output_frame(bytes_, layer, sample_frame);
-            const bool local_cache =
-                (layer.flags &
-                    PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE) != 0U;
+            const bool local_domain =
+                (layer.flags & (PROGPU_NATIVE_SCENE_LAYER_CACHE_LOCAL_SPACE |
+                    PROGPU_NATIVE_SCENE_LAYER_PERSPECTIVE)) != 0U;
             if (sampled) {
                 // Only final output is target-clipped; retained input and UVs
                 // still span the independent complete scale-space picture.
@@ -1015,9 +955,9 @@ scissor semantic_layer_target_cursor::advance(
                 const auto top = edge(static_cast<std::int64_t>(sample_frame.output_y) + presentation.viewport_y);
                 const auto right = edge(static_cast<std::int64_t>(sample_frame.output_x) + sample_frame.output_width + presentation.viewport_x);
                 const auto bottom = edge(static_cast<std::int64_t>(sample_frame.output_y) + sample_frame.output_height + presentation.viewport_y);
-                extents_[materialized_depth_] = intersect_semantic_scissors(current(),
+                extents_[materialized_depth_] = intersect_semantic_scissors(true_current(),
                     {left, top, right - left, bottom - top, right > left && bottom > top});
-            } else if (local_cache) {
+            } else if (local_domain) {
                 const auto local_extent = [](float value, float dpi_scale) noexcept {
                     const double pixels = std::ceil(
                         static_cast<double>(value) * dpi_scale);
@@ -1039,7 +979,7 @@ scissor semantic_layer_target_cursor::advance(
                 presentation.viewport_width = width;
                 presentation.viewport_height = height;
             } else {
-                const auto parent = current();
+                const auto parent = true_current();
                 const auto declared = resolve_semantic_layer_scissor(
                     layer,
                     target_domain_extent(frame_width_, parent.x, parent.width),
@@ -1048,6 +988,8 @@ scissor semantic_layer_target_cursor::advance(
                 extents_[materialized_depth_] =
                     intersect_semantic_scissors(parent, declared);
             }
+            on_page_[materialized_depth_] = plan_ != nullptr && plan_->page_of(layer_ordinal_) != 0U;
+            ++layer_ordinal_;
             ignores_alpha_[materialized_depth_] =
                 (layer.flags & PROGPU_NATIVE_SCENE_LAYER_IGNORE_ALPHA) != 0U;
             presentations_[materialized_depth_++] = presentation;
@@ -1061,6 +1003,13 @@ scissor semantic_layer_target_cursor::advance(
 }
 
 scissor semantic_layer_target_cursor::current() const noexcept {
+    if (materialized_depth_ != 0U && on_page_[materialized_depth_ - 1U]) {
+        return {0U, 0U, frame_width_, frame_height_, extents_[materialized_depth_ - 1U].drawable};
+    }
+    return true_current();
+}
+
+scissor semantic_layer_target_cursor::true_current() const noexcept {
     return materialized_depth_ == 0U
         ? frame_extent_
         : extents_[materialized_depth_ - 1U];

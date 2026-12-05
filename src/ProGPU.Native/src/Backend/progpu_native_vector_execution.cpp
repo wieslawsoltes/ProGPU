@@ -48,8 +48,8 @@ progpu_native_status render_solid(
     }
     engine->release_semantic_render_bundle();
     reset_layer_metrics(*engine);
-    engine->geometry_cache_valid = false;
-    engine->geometry_gpu_cache_valid = false;
+    engine->compiled->geometry_cache_valid = false;
+    engine->compiled->geometry_gpu_cache_valid = false;
     if (frame->rect_count >
             std::numeric_limits<std::size_t>::max() / 6U ||
         frame->rect_count >
@@ -83,21 +83,21 @@ progpu_native_status render_solid(
     }
 
     try {
-        engine->vertices.clear();
-        engine->vertices.reserve(frame->rect_count * 6U);
+        engine->compiled->vertices.clear();
+        engine->compiled->vertices.reserve(frame->rect_count * 6U);
         const float local_padding =
             antialias_padding_pixels / frame->dpi_scale;
         for (std::size_t index = 0; index < frame->rect_count; ++index) {
             if (!progpu::native::append_solid_rect(
                     frame->rects[index],
                     local_padding,
-                    engine->vertices)) {
+                    engine->compiled->vertices)) {
                 return engine->fail(
                     PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                     "A rectangle contains invalid geometry or color values.");
             }
         }
-        multiply_vertex_alpha(engine->vertices, draw_state.opacity);
+        multiply_vertex_alpha(engine->compiled->vertices, draw_state.opacity);
     } catch (const std::bad_alloc&) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -105,7 +105,12 @@ progpu_native_status render_solid(
     }
 
     const std::uint64_t vertex_bytes =
-        engine->vertices.size() * sizeof(progpu::native::vector_vertex);
+        engine->compiled->vertices.size() * sizeof(progpu::native::vector_vertex);
+    if (!engine->compiled->vertices.empty() && !ensure_solid_pipeline(*engine)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native solid rectangle pipeline could not be created.");
+    }
     if (!engine->ensure_vertex_buffer(vertex_bytes)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -124,9 +129,9 @@ progpu_native_status render_solid(
     if (vertex_bytes != 0U) {
         wgpuQueueWriteBuffer(
             engine->queue,
-            engine->vertex_buffer,
+            engine->compiled->vertex_buffer,
             0U,
-            engine->vertices.data(),
+            engine->compiled->vertices.data(),
             static_cast<std::size_t>(vertex_bytes));
     }
 
@@ -172,7 +177,7 @@ progpu_native_status render_solid(
             "The native render pass could not be created.");
     }
 
-    if (!engine->vertices.empty() && draw_state.opacity != 0.0F &&
+    if (!engine->compiled->vertices.empty() && draw_state.opacity != 0.0F &&
         (use_group_layer || draw_state.has_drawable_clip)) {
         if (!use_group_layer) {
             apply_scissor(pass, draw_state);
@@ -187,12 +192,12 @@ progpu_native_status render_solid(
         wgpuRenderPassEncoderSetVertexBuffer(
             pass,
             0U,
-            engine->vertex_buffer,
+            engine->compiled->vertex_buffer,
             0U,
             vertex_bytes);
         wgpuRenderPassEncoderDraw(
             pass,
-            static_cast<std::uint32_t>(engine->vertices.size()),
+            static_cast<std::uint32_t>(engine->compiled->vertices.size()),
             1U,
             0U,
             0U);
@@ -244,13 +249,13 @@ progpu_native_status render_solid(
 
     if (metrics != nullptr &&
         metrics->struct_size >= sizeof(progpu_native_frame_metrics)) {
-        metrics->draw_call_count = engine->vertices.empty() ||
+        metrics->draw_call_count = engine->compiled->vertices.empty() ||
             draw_state.opacity == 0.0F ||
             (!use_group_layer && !draw_state.has_drawable_clip)
             ? 0U
             : 1U;
         metrics->vertex_count =
-            static_cast<std::uint32_t>(engine->vertices.size());
+            static_cast<std::uint32_t>(engine->compiled->vertices.size());
         metrics->vertex_upload_bytes = vertex_bytes;
         metrics->uniform_upload_bytes = uploaded_uniforms
             ? sizeof(uniforms)
@@ -303,8 +308,8 @@ progpu_native_status render_analytic(
     }
     engine->release_semantic_render_bundle();
     reset_layer_metrics(*engine);
-    engine->geometry_cache_valid = false;
-    engine->geometry_gpu_cache_valid = false;
+    engine->compiled->geometry_cache_valid = false;
+    engine->compiled->geometry_gpu_cache_valid = false;
     if (frame->primitive_count >
             std::numeric_limits<std::uint32_t>::max() / 6U ||
         frame->primitive_count >
@@ -338,10 +343,10 @@ progpu_native_status render_analytic(
     }
 
     try {
-        engine->vertices.clear();
-        engine->indices.clear();
-        engine->vertices.reserve(frame->primitive_count * 4U);
-        engine->indices.reserve(frame->primitive_count * 6U);
+        engine->compiled->vertices.clear();
+        engine->compiled->indices.clear();
+        engine->compiled->vertices.reserve(frame->primitive_count * 4U);
+        engine->compiled->indices.reserve(frame->primitive_count * 6U);
         for (std::size_t index = 0;
              index < frame->primitive_count;
              ++index) {
@@ -358,14 +363,14 @@ progpu_native_status render_analytic(
             if (!progpu::native::append_analytic_primitive(
                     frame->primitives[index],
                     local_padding,
-                    engine->vertices,
-                    engine->indices)) {
+                    engine->compiled->vertices,
+                    engine->compiled->indices)) {
                 return engine->fail(
                     PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                     "An analytic primitive contains invalid geometry, color, or flags.");
             }
         }
-        multiply_vertex_alpha(engine->vertices, draw_state.opacity);
+        multiply_vertex_alpha(engine->compiled->vertices, draw_state.opacity);
     } catch (const std::bad_alloc&) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
@@ -373,9 +378,9 @@ progpu_native_status render_analytic(
     }
 
     const std::uint64_t vertex_bytes =
-        engine->vertices.size() * sizeof(progpu::native::vector_vertex);
+        engine->compiled->vertices.size() * sizeof(progpu::native::vector_vertex);
     const std::uint64_t index_bytes =
-        engine->indices.size() * sizeof(std::uint32_t);
+        engine->compiled->indices.size() * sizeof(std::uint32_t);
     bool uploaded_uniforms = false;
     if (vertex_bytes != 0U) {
         if (engine->analytic_pipeline == nullptr &&
@@ -402,15 +407,15 @@ progpu_native_status render_analytic(
             engine->analytic_uniform_cache_valid);
         wgpuQueueWriteBuffer(
             engine->queue,
-            engine->vertex_buffer,
+            engine->compiled->vertex_buffer,
             0U,
-            engine->vertices.data(),
+            engine->compiled->vertices.data(),
             static_cast<std::size_t>(vertex_bytes));
         wgpuQueueWriteBuffer(
             engine->queue,
-            engine->index_buffer,
+            engine->compiled->index_buffer,
             0U,
-            engine->indices.data(),
+            engine->compiled->indices.data(),
             static_cast<std::size_t>(index_bytes));
     }
 
@@ -462,7 +467,7 @@ progpu_native_status render_analytic(
             "The native analytic render pass could not be created.");
     }
 
-    if (!engine->indices.empty() && draw_state.opacity != 0.0F &&
+    if (!engine->compiled->indices.empty() && draw_state.opacity != 0.0F &&
         (use_group_layer || draw_state.has_drawable_clip)) {
         if (!use_group_layer) {
             apply_scissor(pass, draw_state);
@@ -471,7 +476,7 @@ progpu_native_status render_analytic(
         wgpuRenderPassEncoderSetBindGroup(
             pass,
             0U,
-            engine->analytic_uniform_bind_group,
+            engine->compiled->analytic_uniform_bind_group,
             0U,
             nullptr);
         wgpuRenderPassEncoderSetBindGroup(
@@ -483,18 +488,18 @@ progpu_native_status render_analytic(
         wgpuRenderPassEncoderSetVertexBuffer(
             pass,
             0U,
-            engine->vertex_buffer,
+            engine->compiled->vertex_buffer,
             0U,
             vertex_bytes);
         wgpuRenderPassEncoderSetIndexBuffer(
             pass,
-            engine->index_buffer,
+            engine->compiled->index_buffer,
             WGPUIndexFormat_Uint32,
             0U,
             index_bytes);
         wgpuRenderPassEncoderDrawIndexed(
             pass,
-            static_cast<std::uint32_t>(engine->indices.size()),
+            static_cast<std::uint32_t>(engine->compiled->indices.size()),
             1U,
             0U,
             0,
@@ -551,15 +556,15 @@ progpu_native_status render_analytic(
 
     if (metrics != nullptr && metrics->struct_size >=
             sizeof(progpu_native_analytic_frame_metrics)) {
-        metrics->draw_call_count = engine->indices.empty() ||
+        metrics->draw_call_count = engine->compiled->indices.empty() ||
             draw_state.opacity == 0.0F ||
             (!use_group_layer && !draw_state.has_drawable_clip)
             ? 0U
             : 1U;
         metrics->vertex_count =
-            static_cast<std::uint32_t>(engine->vertices.size());
+            static_cast<std::uint32_t>(engine->compiled->vertices.size());
         metrics->index_count =
-            static_cast<std::uint32_t>(engine->indices.size());
+            static_cast<std::uint32_t>(engine->compiled->indices.size());
         metrics->vertex_upload_bytes = vertex_bytes;
         metrics->index_upload_bytes = index_bytes;
         metrics->uniform_upload_bytes = uploaded_uniforms
@@ -625,7 +630,7 @@ progpu_native_status render_geometry(
     }
     engine->release_semantic_render_bundle();
     reset_layer_metrics(*engine);
-    engine->path_gpu_cache_valid = false;
+    engine->compiled->path_gpu_cache_valid = false;
     if (frame->primitive_count > (1U << 24U) ||
         frame->polyline_count > (1U << 24U) ||
         frame->spline_count > (1U << 24U) ||
@@ -680,18 +685,18 @@ progpu_native_status render_geometry(
         (frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_RETAIN_COMPILED_PAYLOAD) != 0U;
     const bool compiled_payload_hit = retain_compiled_payload &&
-        engine->geometry_cache_valid &&
-        engine->geometry_content_revision == frame->reserved;
+        engine->compiled->geometry_cache_valid &&
+        engine->compiled->geometry_content_revision == frame->reserved;
     if (!compiled_payload_hit) {
-        engine->geometry_cache_valid = false;
-        engine->geometry_gpu_cache_valid = false;
+        engine->compiled->geometry_cache_valid = false;
+        engine->compiled->geometry_gpu_cache_valid = false;
         try {
-        engine->vertices.clear();
-        engine->indices.clear();
-        engine->primitive_brush_indices.clear();
-        engine->polyline_brush_indices.clear();
-        engine->spline_brush_indices.clear();
-        engine->spline_segment_counts.clear();
+        engine->compiled->vertices.clear();
+        engine->compiled->indices.clear();
+        engine->compiled->primitive_brush_indices.clear();
+        engine->compiled->polyline_brush_indices.clear();
+        engine->compiled->spline_brush_indices.clear();
+        engine->compiled->spline_segment_counts.clear();
         for (std::size_t index = 0U;
              index < frame->dash_style_count;
              ++index) {
@@ -785,7 +790,7 @@ progpu_native_status render_geometry(
                 static_cast<std::size_t>(frame->splines[index].degree));
         }
         engine->spline_work.reserve(maximum_spline_degree + 1U);
-        engine->spline_segment_counts.resize(frame->spline_count);
+        engine->compiled->spline_segment_counts.resize(frame->spline_count);
         for (std::size_t index = 0; index < frame->spline_count; ++index) {
             const auto& spline = frame->splines[index];
             const auto& stroke = spline.stroke;
@@ -849,15 +854,15 @@ progpu_native_status render_geometry(
                         "A spline weight is not finite.");
                 }
             }
-            engine->spline_segment_counts[index] = segment_count;
+            engine->compiled->spline_segment_counts[index] = segment_count;
             vertex_capacity += vertices_to_add;
             index_capacity += indices_to_add;
         }
-        engine->vertices.reserve(vertex_capacity);
-        engine->indices.reserve(index_capacity);
-        engine->primitive_brush_indices.resize(frame->primitive_count);
-        engine->polyline_brush_indices.resize(frame->polyline_count);
-        engine->spline_brush_indices.resize(frame->spline_count);
+        engine->compiled->vertices.reserve(vertex_capacity);
+        engine->compiled->indices.reserve(index_capacity);
+        engine->compiled->primitive_brush_indices.resize(frame->primitive_count);
+        engine->compiled->polyline_brush_indices.resize(frame->polyline_count);
+        engine->compiled->spline_brush_indices.resize(frame->spline_count);
         std::uint32_t brush_count = 1U;
         for (std::size_t index = 0; index < frame->primitive_count; ++index) {
             const std::uint32_t brush_index =
@@ -865,12 +870,12 @@ progpu_native_status render_geometry(
                     frame->primitives[index])
                 ? brush_count++
                 : 0U;
-            engine->primitive_brush_indices[index] = brush_index;
+            engine->compiled->primitive_brush_indices[index] = brush_index;
             if (!progpu::native::append_geometry_primitive(
                     frame->primitives[index],
                     static_cast<float>(brush_index),
-                    engine->vertices,
-                    engine->indices)) {
+                    engine->compiled->vertices,
+                    engine->compiled->indices)) {
                 return engine->fail(
                     PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                     "A geometry primitive contains invalid points, stroke state, color, transform, or flags.");
@@ -878,14 +883,14 @@ progpu_native_status render_geometry(
         }
         for (std::size_t index = 0; index < frame->polyline_count; ++index) {
             const std::uint32_t brush_index = brush_count++;
-            engine->polyline_brush_indices[index] = brush_index;
+            engine->compiled->polyline_brush_indices[index] = brush_index;
             const auto& polyline = frame->polylines[index];
             if (!progpu::native::append_polyline(
                     polyline,
                     frame->points + polyline.point_offset,
                     static_cast<float>(brush_index),
-                    engine->vertices,
-                    engine->indices,
+                    engine->compiled->vertices,
+                    engine->compiled->indices,
                     frame->dash_styles,
                     frame->dash_style_count,
                     frame->doubles,
@@ -899,11 +904,11 @@ progpu_native_status render_geometry(
         for (std::size_t index = 0; index < frame->spline_count; ++index) {
             const auto& spline = frame->splines[index];
             const std::size_t segment_count =
-                engine->spline_segment_counts[index];
+                engine->compiled->spline_segment_counts[index];
             const std::uint32_t brush_index = segment_count == 0U
                 ? 0U
                 : brush_count++;
-            engine->spline_brush_indices[index] = brush_index;
+            engine->compiled->spline_brush_indices[index] = brush_index;
             if (!progpu::native::append_spline(
                     spline,
                     frame->points + spline.stroke.point_offset,
@@ -917,8 +922,8 @@ progpu_native_status render_geometry(
                     static_cast<float>(brush_index),
                     engine->spline_sampled_points,
                     engine->spline_work,
-                    engine->vertices,
-                    engine->indices,
+                    engine->compiled->vertices,
+                    engine->compiled->indices,
                     frame->dash_styles,
                     frame->dash_style_count,
                     frame->doubles,
@@ -929,17 +934,17 @@ progpu_native_status render_geometry(
             }
         }
 
-        engine->brush_bytes.clear();
-        engine->brush_bytes.resize(
+        engine->compiled->brush_bytes.clear();
+        engine->compiled->brush_bytes.resize(
             static_cast<std::size_t>(brush_count) * gpu_brush_size);
-        set_brush_opacity(engine->brush_bytes, draw_state.opacity);
+        set_brush_opacity(engine->compiled->brush_bytes, draw_state.opacity);
         for (std::size_t index = 0; index < frame->primitive_count; ++index) {
             const std::uint32_t brush_index =
-                engine->primitive_brush_indices[index];
+                engine->compiled->primitive_brush_indices[index];
             if (brush_index == 0U) {
                 continue;
             }
-            std::byte* brush = engine->brush_bytes.data() +
+            std::byte* brush = engine->compiled->brush_bytes.data() +
                 static_cast<std::size_t>(brush_index) * gpu_brush_size;
             std::memcpy(
                 brush + 64U,
@@ -948,8 +953,8 @@ progpu_native_status render_geometry(
         }
         for (std::size_t index = 0; index < frame->polyline_count; ++index) {
             const std::uint32_t brush_index =
-                engine->polyline_brush_indices[index];
-            std::byte* brush = engine->brush_bytes.data() +
+                engine->compiled->polyline_brush_indices[index];
+            std::byte* brush = engine->compiled->brush_bytes.data() +
                 static_cast<std::size_t>(brush_index) * gpu_brush_size;
             std::memcpy(
                 brush + 64U,
@@ -958,11 +963,11 @@ progpu_native_status render_geometry(
         }
         for (std::size_t index = 0; index < frame->spline_count; ++index) {
             const std::uint32_t brush_index =
-                engine->spline_brush_indices[index];
+                engine->compiled->spline_brush_indices[index];
             if (brush_index == 0U) {
                 continue;
             }
-            std::byte* brush = engine->brush_bytes.data() +
+            std::byte* brush = engine->compiled->brush_bytes.data() +
                 static_cast<std::size_t>(brush_index) * gpu_brush_size;
             std::memcpy(
                 brush + 64U,
@@ -970,23 +975,23 @@ progpu_native_status render_geometry(
                 sizeof(progpu_native_color));
         }
         if (retain_compiled_payload) {
-            engine->geometry_content_revision = frame->reserved;
-            engine->geometry_opacity = draw_state.opacity;
-            engine->geometry_payload_hash = 14695981039346656037ULL;
-            engine->geometry_payload_hash = append_content_hash64(
-                engine->geometry_payload_hash,
-                engine->vertices.data(),
-                engine->vertices.size() *
+            engine->compiled->geometry_content_revision = frame->reserved;
+            engine->compiled->geometry_opacity = draw_state.opacity;
+            engine->compiled->geometry_payload_hash = 14695981039346656037ULL;
+            engine->compiled->geometry_payload_hash = append_content_hash64(
+                engine->compiled->geometry_payload_hash,
+                engine->compiled->vertices.data(),
+                engine->compiled->vertices.size() *
                     sizeof(progpu::native::vector_vertex));
-            engine->geometry_payload_hash = append_content_hash64(
-                engine->geometry_payload_hash,
-                engine->indices.data(),
-                engine->indices.size() * sizeof(std::uint32_t));
-            engine->geometry_payload_hash = append_content_hash64(
-                engine->geometry_payload_hash,
-                engine->brush_bytes.data(),
-                engine->brush_bytes.size());
-            engine->geometry_cache_valid = true;
+            engine->compiled->geometry_payload_hash = append_content_hash64(
+                engine->compiled->geometry_payload_hash,
+                engine->compiled->indices.data(),
+                engine->compiled->indices.size() * sizeof(std::uint32_t));
+            engine->compiled->geometry_payload_hash = append_content_hash64(
+                engine->compiled->geometry_payload_hash,
+                engine->compiled->brush_bytes.data(),
+                engine->compiled->brush_bytes.size());
+            engine->compiled->geometry_cache_valid = true;
         }
         } catch (const std::bad_alloc&) {
             return engine->fail(
@@ -996,57 +1001,57 @@ progpu_native_status render_geometry(
     }
 
     const bool opacity_changed = compiled_payload_hit &&
-        engine->geometry_opacity != draw_state.opacity;
+        engine->compiled->geometry_opacity != draw_state.opacity;
     if (opacity_changed) {
-        set_brush_opacity(engine->brush_bytes, draw_state.opacity);
-        engine->geometry_opacity = draw_state.opacity;
-        engine->geometry_payload_hash = 14695981039346656037ULL;
-        engine->geometry_payload_hash = append_content_hash64(
-            engine->geometry_payload_hash,
-            engine->vertices.data(),
-            engine->vertices.size() *
+        set_brush_opacity(engine->compiled->brush_bytes, draw_state.opacity);
+        engine->compiled->geometry_opacity = draw_state.opacity;
+        engine->compiled->geometry_payload_hash = 14695981039346656037ULL;
+        engine->compiled->geometry_payload_hash = append_content_hash64(
+            engine->compiled->geometry_payload_hash,
+            engine->compiled->vertices.data(),
+            engine->compiled->vertices.size() *
                 sizeof(progpu::native::vector_vertex));
-        engine->geometry_payload_hash = append_content_hash64(
-            engine->geometry_payload_hash,
-            engine->indices.data(),
-            engine->indices.size() * sizeof(std::uint32_t));
-        engine->geometry_payload_hash = append_content_hash64(
-            engine->geometry_payload_hash,
-            engine->brush_bytes.data(),
-            engine->brush_bytes.size());
+        engine->compiled->geometry_payload_hash = append_content_hash64(
+            engine->compiled->geometry_payload_hash,
+            engine->compiled->indices.data(),
+            engine->compiled->indices.size() * sizeof(std::uint32_t));
+        engine->compiled->geometry_payload_hash = append_content_hash64(
+            engine->compiled->geometry_payload_hash,
+            engine->compiled->brush_bytes.data(),
+            engine->compiled->brush_bytes.size());
     }
 
     const std::uint64_t vertex_bytes =
-        engine->vertices.size() * sizeof(progpu::native::vector_vertex);
+        engine->compiled->vertices.size() * sizeof(progpu::native::vector_vertex);
     const std::uint64_t index_bytes =
-        engine->indices.size() * sizeof(std::uint32_t);
-    const std::uint64_t brush_upload_bytes = engine->brush_bytes.size();
+        engine->compiled->indices.size() * sizeof(std::uint32_t);
+    const std::uint64_t brush_upload_bytes = engine->compiled->brush_bytes.size();
     const bool upload_compiled_payload =
-        !compiled_payload_hit || !engine->geometry_gpu_cache_valid;
+        !compiled_payload_hit || !engine->compiled->geometry_gpu_cache_valid;
     const bool upload_brush_payload =
         upload_compiled_payload || opacity_changed ||
-        engine->analytic_material_owner_hash != 0U;
+        engine->compiled->analytic_material_owner_hash != 0U;
     bool uploaded_uniforms = false;
     std::uint64_t payload_hash = 0U;
     if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U &&
-        retain_compiled_payload && engine->geometry_cache_valid) {
-        payload_hash = engine->geometry_payload_hash;
+        retain_compiled_payload && engine->compiled->geometry_cache_valid) {
+        payload_hash = engine->compiled->geometry_payload_hash;
     } else if ((frame->flags &
             PROGPU_NATIVE_GEOMETRY_FRAME_CAPTURE_PAYLOAD_HASH) != 0U) {
         payload_hash = 14695981039346656037ULL;
         payload_hash = append_content_hash64(
             payload_hash,
-            engine->vertices.data(),
+            engine->compiled->vertices.data(),
             static_cast<std::size_t>(vertex_bytes));
         payload_hash = append_content_hash64(
             payload_hash,
-            engine->indices.data(),
+            engine->compiled->indices.data(),
             static_cast<std::size_t>(index_bytes));
         payload_hash = append_content_hash64(
             payload_hash,
-            engine->brush_bytes.data(),
-            engine->brush_bytes.size());
+            engine->compiled->brush_bytes.data(),
+            engine->compiled->brush_bytes.size());
     }
     if (vertex_bytes != 0U) {
         if (engine->analytic_pipeline == nullptr &&
@@ -1075,26 +1080,26 @@ progpu_native_status render_geometry(
         if (upload_compiled_payload) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->vertex_buffer,
+                engine->compiled->vertex_buffer,
                 0U,
-                engine->vertices.data(),
+                engine->compiled->vertices.data(),
                 static_cast<std::size_t>(vertex_bytes));
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->index_buffer,
+                engine->compiled->index_buffer,
                 0U,
-                engine->indices.data(),
+                engine->compiled->indices.data(),
                 static_cast<std::size_t>(index_bytes));
-            engine->geometry_gpu_cache_valid = retain_compiled_payload;
+            engine->compiled->geometry_gpu_cache_valid = retain_compiled_payload;
         }
         if (upload_brush_payload) {
             wgpuQueueWriteBuffer(
                 engine->queue,
-                engine->analytic_brush_buffer,
+                engine->compiled->analytic_brush_buffer,
                 0U,
-                engine->brush_bytes.data(),
-                engine->brush_bytes.size());
-            engine->analytic_material_owner_hash = 0U;
+                engine->compiled->brush_bytes.data(),
+                engine->compiled->brush_bytes.size());
+            engine->compiled->analytic_material_owner_hash = 0U;
         }
     }
 
@@ -1140,7 +1145,7 @@ progpu_native_status render_geometry(
             "The native geometry render pass could not be created.");
     }
 
-    if (!engine->indices.empty() && draw_state.opacity != 0.0F &&
+    if (!engine->compiled->indices.empty() && draw_state.opacity != 0.0F &&
         (use_group_layer || draw_state.has_drawable_clip)) {
         if (!use_group_layer) {
             apply_scissor(pass, draw_state);
@@ -1149,7 +1154,7 @@ progpu_native_status render_geometry(
         wgpuRenderPassEncoderSetBindGroup(
             pass,
             0U,
-            engine->analytic_uniform_bind_group,
+            engine->compiled->analytic_uniform_bind_group,
             0U,
             nullptr);
         wgpuRenderPassEncoderSetBindGroup(
@@ -1161,18 +1166,18 @@ progpu_native_status render_geometry(
         wgpuRenderPassEncoderSetVertexBuffer(
             pass,
             0U,
-            engine->vertex_buffer,
+            engine->compiled->vertex_buffer,
             0U,
             vertex_bytes);
         wgpuRenderPassEncoderSetIndexBuffer(
             pass,
-            engine->index_buffer,
+            engine->compiled->index_buffer,
             WGPUIndexFormat_Uint32,
             0U,
             index_bytes);
         wgpuRenderPassEncoderDrawIndexed(
             pass,
-            static_cast<std::uint32_t>(engine->indices.size()),
+            static_cast<std::uint32_t>(engine->compiled->indices.size()),
             1U,
             0U,
             0,
@@ -1225,15 +1230,15 @@ progpu_native_status render_geometry(
 
     if (metrics != nullptr && metrics->struct_size >=
             sizeof(progpu_native_geometry_frame_metrics)) {
-        metrics->draw_call_count = engine->indices.empty() ||
+        metrics->draw_call_count = engine->compiled->indices.empty() ||
             draw_state.opacity == 0.0F ||
             (!use_group_layer && !draw_state.has_drawable_clip)
             ? 0U
             : 1U;
         metrics->vertex_count =
-            static_cast<std::uint32_t>(engine->vertices.size());
+            static_cast<std::uint32_t>(engine->compiled->vertices.size());
         metrics->index_count =
-            static_cast<std::uint32_t>(engine->indices.size());
+            static_cast<std::uint32_t>(engine->compiled->indices.size());
         metrics->vertex_upload_bytes = upload_compiled_payload
             ? vertex_bytes
             : 0U;
@@ -1241,7 +1246,7 @@ progpu_native_status render_geometry(
             ? index_bytes
             : 0U;
         metrics->brush_upload_bytes =
-            engine->indices.empty() || !upload_brush_payload
+            engine->compiled->indices.empty() || !upload_brush_payload
                 ? 0U
                 : brush_upload_bytes;
         metrics->uniform_upload_bytes = uploaded_uniforms

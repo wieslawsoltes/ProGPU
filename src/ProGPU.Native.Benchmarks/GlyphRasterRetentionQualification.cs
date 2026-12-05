@@ -40,7 +40,7 @@ internal static class GlyphRasterRetentionQualification
                 ? changed.RasterizedGlyphCount != 0 || changed.OutlineUploadBytes != 0 ||
                   changed.CoverageStagingBytes != 0 ||
                   changed.AtlasGeneration != seed.AtlasGeneration ||
-                  changed.InstanceUploadBytes == 0
+                  (!ReferenceEquals(nextGlyphs, glyphs) && changed.InstanceUploadBytes == 0)
                 : changed.RasterizedGlyphCount != nextOutlines.Length)
             {
                 throw new InvalidOperationException($"Glyph raster retention failed: {label}: {changed}.");

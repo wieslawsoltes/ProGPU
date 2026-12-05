@@ -115,7 +115,7 @@ bool create_advanced_blend_pipeline(progpu_native_engine& engine) {
     descriptor.multisample.mask = 0xFFFFFFFFU;
     descriptor.fragment = &fragment;
     engine.semantic_advanced_blend_pipeline =
-        wgpuDeviceCreateRenderPipeline(engine.device, &descriptor);
+        engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::destination_blend, descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     return engine.semantic_advanced_blend_pipeline != nullptr;
 }
@@ -485,6 +485,59 @@ bool encode_semantic_advanced_blend(
     return copied;
 }
 
+bool encode_semantic_root_preserve_seed(
+    progpu_native_engine& engine,
+    WGPUCommandEncoder encoder,
+    WGPUTextureView source_view,
+    std::uint32_t first_vertex) {
+    if (source_view == nullptr || engine.semantic_root_slot.view == nullptr) {
+        return false;
+    }
+    WGPUBindGroup source_bind_group = create_image_texture_bind_group(
+        engine,
+        engine.image_nearest_sampler != nullptr
+            ? engine.image_nearest_sampler
+            : engine.image_linear_sampler,
+        source_view,
+        "ProGPU semantic destination-aware root preserve bind group");
+    if (source_bind_group == nullptr) {
+        return false;
+    }
+    bool ignored_cache_hit = false;
+    WGPURenderPipeline pipeline = get_or_create_fixed_group_blend_pipeline(
+        engine,
+        PROGPU_NATIVE_BLEND_SRC,
+        false,
+        ignored_cache_hit);
+    WGPURenderPassEncoder pass = begin_pass(
+        encoder,
+        engine.semantic_root_slot.view,
+        WGPULoadOp_Clear,
+        "ProGPU semantic destination-aware root preserve seed");
+    if (pass == nullptr) {
+        wgpuBindGroupRelease(source_bind_group);
+        return false;
+    }
+    wgpuRenderPassEncoderSetScissorRect(
+        pass,
+        0U,
+        0U,
+        engine.semantic_root_slot.width,
+        engine.semantic_root_slot.height);
+    const bool copied = draw_texture_quad(
+        engine,
+        pass,
+        pipeline,
+        engine.layer_uniform_bind_group,
+        source_bind_group,
+        nullptr,
+        first_vertex);
+    wgpuRenderPassEncoderEnd(pass);
+    wgpuRenderPassEncoderRelease(pass);
+    wgpuBindGroupRelease(source_bind_group);
+    return copied;
+}
+
 bool encode_semantic_root_copy(
     progpu_native_engine& engine,
     WGPUCommandEncoder encoder,
@@ -521,6 +574,12 @@ bool encode_semantic_root_copy(
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     return copied;
+}
+
+
+// The prewarm of #466 makes this family before its first draw.
+bool prewarm_destination_blend(progpu_native_engine& engine) {
+    return create_advanced_blend_pipeline(engine);
 }
 
 } // namespace progpu::native::execution

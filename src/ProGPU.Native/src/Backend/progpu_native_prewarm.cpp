@@ -1,0 +1,138 @@
+#include "progpu_native_prewarm.hpp"
+
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+#include <webgpu.h>
+#include <wgpu.h>
+#else
+#define WGPU_SKIP_DECLARATIONS
+#include <webgpu.h>
+#endif
+
+#include "progpu_webgpu_compat.hpp"
+#include "progpu_native_engine.hpp"
+#include "progpu_native_fast_pipelines.hpp"
+#include "progpu_native_pipeline.hpp"
+#include "progpu_native_replay_execution.hpp"
+
+bool create_advanced_group_blend_resources(progpu_native_engine& engine);
+
+namespace progpu::native::execution {
+
+bool prewarm_target_clear(progpu_native_engine& engine);
+bool prewarm_destination_blend(progpu_native_engine& engine);
+bool prewarm_rgb_glyph(progpu_native_engine& engine, bool composite, std::uint32_t recipe);
+bool prewarm_retained_3d(progpu_native_engine& engine);
+
+bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
+    const auto recipe = key.recipe;
+    switch (static_cast<pipeline_family>(key.family)) {
+        case pipeline_family::solid_rectangle:
+            return ensure_solid_pipeline(engine);
+        case pipeline_family::analytic_primitive:
+            return create_analytic_pipeline(engine) &&
+                create_analytic_family_pipelines(engine);
+        case pipeline_family::native_fast_ui:
+            if (recipe == 1U) {
+                return create_glyph_resources(engine, false) &&
+                    ensure_native_text_clip_pipeline(engine);
+            }
+            return ensure_native_fast_pipelines(engine);
+        case pipeline_family::retained_image:
+            return create_image_resources(engine);
+        case pipeline_family::group_composite:
+            return create_layer_resources(engine);
+        case pipeline_family::masked_group_composite:
+            return create_layer_mask_resources(engine);
+        case pipeline_family::fixed_group_blend: {
+            bool cache_hit = false;
+            const auto channels = static_cast<layer_write_channels>((recipe >> 10U) & 3U);
+            if (channels != layer_write_channels::all && channels != layer_write_channels::rgb &&
+                channels != layer_write_channels::alpha) {
+                return false;
+            }
+            return get_or_create_fixed_group_blend_pipeline(engine, recipe & 0xFFU, (recipe & (1U << 8U)) != 0U,
+                cache_hit, (recipe & (1U << 9U)) != 0U, channels, (recipe & (1U << 12U)) != 0U) != nullptr;
+        }
+        case pipeline_family::advanced_group_blend:
+            return create_advanced_group_blend_resources(engine);
+        case pipeline_family::path_raster: {
+            if (recipe == 9U) {
+                return ensure_path_scatter_pipeline(engine);
+            }
+            path_raster_pipeline_requirements required{};
+            bool* const flags[] = {&required.linear_path, &required.cubic_path, &required.single_path,
+                &required.ordinary, &required.inline_signed, &required.linear_winding, &required.split_leaf,
+                &required.split_boolean, &required.split_signed};
+            if (recipe >= std::size(flags)) {
+                return false;
+            }
+            *flags[recipe] = true;
+            return ensure_path_raster_pipelines(engine, required);
+        }
+        case pipeline_family::binary_glyph_scan:
+            return create_binary_glyph_resources(engine);
+        case pipeline_family::glyph_raster:
+            return create_glyph_resources(engine, true);
+        case pipeline_family::image_mask:
+            return create_image_mask_resources(engine);
+        case pipeline_family::sampled_mask_composition:
+            return create_sampled_mask_composition_resources(engine);
+        case pipeline_family::clip_path:
+        case pipeline_family::clip_compose:
+            return create_clip_chain_resources(engine);
+        case pipeline_family::destination_blend:
+            return prewarm_destination_blend(engine);
+        case pipeline_family::target_clear:
+            return prewarm_target_clear(engine);
+        case pipeline_family::group_effect:
+            return create_gaussian_effect_resources(engine) && create_drop_shadow_effect_resources(engine);
+        case pipeline_family::brush_mask:
+            return create_analytic_brush_mask_pipeline(engine);
+        case pipeline_family::masked_vector:
+            return create_analytic_masked_pipeline(engine);
+        case pipeline_family::masked_text:
+            return create_text_pipeline(engine) && create_text_masked_pipeline(engine);
+        case pipeline_family::retained_3d:
+            return prewarm_retained_3d(engine);
+        case pipeline_family::rgb_glyph_composite:
+            return prewarm_rgb_glyph(engine, true, recipe);
+        case pipeline_family::rgb_glyph_raster:
+            return prewarm_rgb_glyph(engine, false, recipe);
+        default:
+            // Made from a host program, or from parameters a key does not
+            // carry yet: the first draw makes these.
+            return false;
+    }
+}
+
+std::vector<pipeline_key> common_prewarm_keys() {
+    const auto key = [](pipeline_family family, std::uint32_t recipe = 0U) {
+        pipeline_key value{};
+        value.family = static_cast<std::uint16_t>(family);
+        value.recipe = recipe;
+        return value;
+    };
+    // Source-over group blends, masked or not, in every channel set.
+    const std::uint32_t source_over = PROGPU_NATIVE_BLEND_SRC_OVER;
+    return {
+        key(pipeline_family::analytic_primitive),
+        key(pipeline_family::native_fast_ui, 0U),
+        key(pipeline_family::native_fast_ui, 1U),
+        key(pipeline_family::retained_image),
+        key(pipeline_family::group_composite),
+        key(pipeline_family::masked_group_composite),
+        key(pipeline_family::fixed_group_blend, source_over),
+        key(pipeline_family::fixed_group_blend, source_over | (1U << 8U)),
+        key(pipeline_family::masked_text),
+        key(pipeline_family::glyph_raster),
+        key(pipeline_family::image_mask),
+        key(pipeline_family::path_raster, 0U),
+        key(pipeline_family::path_raster, 3U),
+        key(pipeline_family::clip_path),
+        key(pipeline_family::sampled_mask_composition),
+        key(pipeline_family::brush_mask),
+        key(pipeline_family::masked_vector),
+    };
+}
+
+} // namespace progpu::native::execution

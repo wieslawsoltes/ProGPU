@@ -151,12 +151,12 @@ bool create_gaussian_effect_resources(progpu_native_engine& engine) {
     pipeline_descriptor.compute.module =
         engine.effect_blur_horizontal_shader;
     engine.effect_blur_horizontal_pipeline =
-        wgpuDeviceCreateComputePipeline(engine.device, &pipeline_descriptor);
+        engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::group_effect, pipeline_descriptor);
     pipeline_descriptor.label = ::progpu::native::webgpu::string_view(
         "ProGPU native vertical Gaussian group effect");
     pipeline_descriptor.compute.module = engine.effect_blur_vertical_shader;
     engine.effect_blur_vertical_pipeline =
-        wgpuDeviceCreateComputePipeline(engine.device, &pipeline_descriptor);
+        engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::group_effect, pipeline_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.effect_blur_horizontal_pipeline == nullptr ||
         engine.effect_blur_vertical_pipeline == nullptr) {
@@ -265,9 +265,7 @@ bool create_drop_shadow_effect_resources(progpu_native_engine& engine) {
     pipeline_descriptor.compute.module = engine.effect_drop_shadow_shader;
     pipeline_descriptor.compute.entryPoint =
         ::progpu::native::webgpu::string_view("main");
-    engine.effect_drop_shadow_pipeline = wgpuDeviceCreateComputePipeline(
-        engine.device,
-        &pipeline_descriptor);
+    engine.effect_drop_shadow_pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::group_effect, pipeline_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (engine.effect_drop_shadow_pipeline == nullptr) {
         engine.release_effect_resources();

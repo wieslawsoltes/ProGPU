@@ -63,7 +63,7 @@ bool ensure_ordered_pipelines(progpu_native_engine& engine, std::size_t kind) no
         descriptor.layout = engine.semantic_hit_test_pipeline_layout;
         descriptor.compute.module = engine.semantic_hit_test_shader;
         descriptor.compute.entryPoint = webgpu::string_view(entry);
-        pipeline = wgpuDeviceCreateComputePipeline(engine.device, &descriptor);
+        pipeline = engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::hit_test, descriptor);
         return pipeline != nullptr;
     };
     if (!prepare(0U, "cs_collect") || !prepare(1U, "cs_merge")) return false;
@@ -258,7 +258,7 @@ bool ensure_browser_hit_test_readback(
         engine.semantic_hit_test_readback_shader;
     pipeline_descriptor.compute.entryPoint = webgpu::string_view("cs_main");
     engine.semantic_hit_test_readback_pipeline =
-        wgpuDeviceCreateComputePipeline(engine.device, &pipeline_descriptor);
+        engine.pipelines.compute(engine.device, ::progpu::native::pipeline_family::hit_test, pipeline_descriptor);
     if (engine.semantic_hit_test_readback_pipeline == nullptr) {
         return false;
     }
@@ -485,7 +485,7 @@ bool ensure_hit_test_index(progpu_native_engine& engine) noexcept {
         return false;
     }
     if (engine.semantic_hit_test_bind_group != nullptr &&
-        engine.semantic_hit_test_gpu_hash == engine.semantic_hashes.hit_test) {
+        engine.semantic_hit_test_gpu_hash == engine.compiled->hashes.hit_test) {
         return true;
     }
 
@@ -622,7 +622,7 @@ bool ensure_hit_test_index(progpu_native_engine& engine) noexcept {
     engine.semantic_hit_test_dispatch_arguments = next_arguments;
     engine.semantic_hit_test_family_mask = families;
     engine.semantic_hit_test_bind_group = next_bind_group;
-    engine.semantic_hit_test_gpu_hash = engine.semantic_hashes.hit_test;
+    engine.semantic_hit_test_gpu_hash = engine.compiled->hashes.hit_test;
     engine.semantic_hit_test_primitive_count = page.primitive_count;
     engine.semantic_hit_test_node_count = page.node_count;
     engine.semantic_hit_test_primitive_index_count =
@@ -668,7 +668,7 @@ progpu_native_status get_hit_test_index(
         *index = page;
         *has_index = 1U;
         *uploaded = engine->semantic_hit_test_bind_group != nullptr &&
-            engine->semantic_hit_test_gpu_hash == engine->semantic_hashes.hit_test ? 1U : 0U;
+            engine->semantic_hit_test_gpu_hash == engine->compiled->hashes.hit_test ? 1U : 0U;
     }
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
@@ -728,7 +728,7 @@ progpu_native_status begin_hit_test(
         descriptor.layout = engine->semantic_hit_test_pipeline_layout;
         descriptor.compute.module = engine->semantic_hit_test_shader;
         descriptor.compute.entryPoint = webgpu::string_view(entry_points[query_kind]);
-        query_pipeline = wgpuDeviceCreateComputePipeline(engine->device, &descriptor);
+        query_pipeline = engine->pipelines.compute(engine->device, ::progpu::native::pipeline_family::hit_test, descriptor);
         if (query_pipeline == nullptr) {
             return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The retained GPU hit-test pipeline could not be created.");

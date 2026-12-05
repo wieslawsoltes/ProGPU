@@ -1,8 +1,12 @@
 #pragma once
 
+#include <algorithm>
+
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <mutex>
+#include <thread>
 #include <new>
 
 namespace progpu::native::webgpu {
@@ -57,6 +61,12 @@ public:
         polled_count_ = submitted_count;
     }
 
+    // The completion of an earlier submission and of all before it.
+    void observe_completion(std::uint64_t completed_count) noexcept {
+        retired_count_ = std::max(retired_count_, completed_count);
+        polled_count_ = std::max(polled_count_, completed_count);
+    }
+
     [[nodiscard]] std::uint64_t retired_count() const noexcept {
         return retired_count_;
     }
@@ -88,13 +98,39 @@ inline std::recursive_mutex& process_render_mutex() noexcept {
 }
 #endif
 
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+// The prewarm's worker yields the process lock to the threads of hosts: it
+// takes the lock only while no host thread waits for it, so a frame never
+// waits behind more than the one pipeline the worker is making.
+inline std::atomic<std::uint32_t>& process_render_host_waiters() noexcept {
+    static std::atomic<std::uint32_t> waiters{0U};
+    return waiters;
+}
+inline thread_local bool process_render_prewarm_thread = false;
+#endif
+
 class process_render_scope final {
 public:
     process_render_scope() noexcept
 #if !defined(PROGPU_NATIVE_DAWN_ABI)
-        : lock_(process_render_mutex())
+        : lock_(process_render_mutex(), std::defer_lock)
 #endif
     {
+#if !defined(PROGPU_NATIVE_DAWN_ABI)
+        if (process_render_prewarm_thread) {
+            while (process_render_host_waiters().load(std::memory_order_acquire) != 0U) {
+                std::this_thread::yield();
+            }
+            lock_.lock();
+            return;
+        }
+        if (lock_.try_lock()) {
+            return;
+        }
+        process_render_host_waiters().fetch_add(1U, std::memory_order_acq_rel);
+        lock_.lock();
+        process_render_host_waiters().fetch_sub(1U, std::memory_order_acq_rel);
+#endif
     }
 
     process_render_scope(const process_render_scope&) = delete;

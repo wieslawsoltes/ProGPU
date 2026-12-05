@@ -396,6 +396,9 @@ public:
     bool clear_target(const progpu_native_color& color) noexcept;
     bool add_tile_composite(const progpu_native_scene_tile_composite& tile,
         std::uint32_t& resource_index) noexcept;
+    bool add_perspective_composite(
+        const progpu_native_scene_perspective_composite& perspective,
+        std::uint32_t& resource_index) noexcept;
     bool push_layer(const progpu_native_scene_layer& layer,
         scene_layer_hit_test_mode hit_test_mode = scene_layer_hit_test_mode::unspecified,
         const progpu_native_affine_2d* source_content_to_parent = nullptr) noexcept;
@@ -515,6 +518,18 @@ public:
             PROGPU_NATIVE_SCENE_NO_INDEX,
         std::span<const progpu_native_scene_path_boolean_node>
             boolean_nodes = {}) noexcept;
+
+    // The index of the resource the last successful draw_paths added.
+    bool last_path_resource(std::uint32_t& resource_index) const noexcept;
+
+    // Draws the paths of a resource draw_paths added to this generation again, under
+    // another state and other brushes, without copying the segments into the stream.
+    bool draw_path_resource(
+        std::uint32_t resource_index,
+        std::span<const std::uint32_t> brush_indices,
+        progpu_native_image_rect bounds,
+        std::uint32_t state_resource_index =
+            PROGPU_NATIVE_SCENE_NO_INDEX) noexcept;
 
     bool draw_image(
         std::uint32_t image_resource_index,
