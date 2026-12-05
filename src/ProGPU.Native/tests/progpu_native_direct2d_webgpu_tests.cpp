@@ -2449,17 +2449,20 @@ void verify_group_pixels(const gpu_context& gpu)
             }
         }
         const auto last = snapshot();
-        // The staging buffers of a raster live until its submission is done: how
-        // many are left at a snapshot depends on the GPU, never above the settled.
+        // The staging buffers of a raster live in raster_staging_pool (capped at
+        // free_capacity = 32) until quiet_submissions have passed without reuse:
+        // when faster CPU submission overlaps more frames on WARP, the pool can
+        // hold up to free_capacity buffers by frame 2,000 while still bounded.
         // A group's own buffers are sized to its content, which grows here by a
-        // few vertices (step 20): the bytes may differ by what one group holds.
+        // few vertices (step 20): the bytes may differ by what the pool and one
+        // group hold.
         std::fprintf(stderr, "Replaced path groups: buffers %llu / %llu, bytes %llu / %llu (settled / last)\n",
             static_cast<unsigned long long>(settled.owned_buffer_count),
             static_cast<unsigned long long>(last.owned_buffer_count),
             static_cast<unsigned long long>(settled.owned_buffer_bytes),
             static_cast<unsigned long long>(last.owned_buffer_bytes));
-        require(last.owned_buffer_count <= settled.owned_buffer_count + 8U &&
-                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 256U * 1024U &&
+        require(last.owned_buffer_count <= settled.owned_buffer_count + 32U &&
+                last.owned_buffer_bytes <= settled.owned_buffer_bytes + 512U * 1024U &&
                 last.owned_texture_count == settled.owned_texture_count &&
                 last.owned_texture_bytes == settled.owned_texture_bytes,
             "the memory of replaced path groups grew");

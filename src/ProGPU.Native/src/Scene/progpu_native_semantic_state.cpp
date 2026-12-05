@@ -136,37 +136,6 @@ semantic_state_cursor::semantic_state_cursor(
       current_(semantic_identity_state()) {
 }
 
-progpu_native_scene_state semantic_state_cursor::advance(
-    const progpu_native_scene_command& command) noexcept {
-    if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_SAVE ||
-        command.kind == PROGPU_NATIVE_SCENE_COMMAND_PUSH_LAYER) {
-        stack_[depth_++] = current_;
-        if (command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
-            current_ = resolve_state(command.state_index);
-        }
-        return current_;
-    }
-    if (command.kind == PROGPU_NATIVE_SCENE_COMMAND_RESTORE ||
-        command.kind == PROGPU_NATIVE_SCENE_COMMAND_POP_LAYER) {
-        current_ = stack_[--depth_];
-        return current_;
-    }
-    if (command.state_index != PROGPU_NATIVE_SCENE_NO_INDEX) {
-        return resolve_state(command.state_index);
-    }
-    return current_;
-}
-
-progpu_native_scene_state semantic_state_cursor::resolve_state(
-    std::uint32_t index) const noexcept {
-    return resolve_guidelines(read_state(index));
-}
-
-progpu_native_scene_state semantic_state_cursor::read_composite_state(
-    std::uint32_t index) const noexcept {
-    return read_state(index);
-}
-
 void semantic_state_cursor::snap_composite_point(
     const progpu_native_scene_state& state,
     float& target_x,
@@ -176,12 +145,6 @@ void semantic_state_cursor::snap_composite_point(
         return;
     }
     snap_point(state, target_x, target_y);
-}
-
-bool semantic_state_cursor::has_per_point_guidelines(
-    const progpu_native_scene_state& state) const noexcept {
-    return (read_guideline_flags(state) &
-        PROGPU_NATIVE_SCENE_GUIDELINE_PER_POINT) != 0U;
 }
 
 bool semantic_state_cursor::try_composite_rectangle_inverse(
@@ -224,16 +187,6 @@ bool semantic_state_cursor::try_composite_rectangle_inverse(
         static_cast<float>(tx), static_cast<float>(ty)};
     visible = true;
     return true;
-}
-
-void semantic_state_cursor::snap_draw_point(
-    const progpu_native_scene_state& state,
-    float& target_x,
-    float& target_y) const noexcept {
-    if (!has_per_point_guidelines(state)) {
-        return;
-    }
-    snap_point(state, target_x, target_y);
 }
 
 std::uint32_t semantic_state_cursor::read_guideline_flags(
@@ -417,19 +370,6 @@ progpu_native_scene_state semantic_state_cursor::resolve_guidelines(
         }
         state.transform.m32 += snapping_offset / dpi_scale_y_;
     }
-    return state;
-}
-
-progpu_native_scene_state semantic_state_cursor::read_state(
-    std::uint32_t index) const noexcept {
-    progpu_native_scene_resource resource{};
-    std::memcpy(
-        &resource,
-        bytes_ + header_.resource_offset +
-            static_cast<std::size_t>(index) * header_.resource_stride,
-        sizeof(resource));
-    progpu_native_scene_state state{};
-    std::memcpy(&state, bytes_ + resource.payload_offset, sizeof(state));
     return state;
 }
 
