@@ -1,0 +1,8 @@
+StbImageSharp PSD compatibility
+
+StbImageSharp 2.30.15, the C# port of stb_image 2.30
+https://github.com/StbSharp/StbImageSharp/tree/7fa1ba2a401dd998570390dd8a2d8d5d0d4e1188
+
+The upstream project declares this release public domain. The ProGPU Rust
+managed PSD reader implements the selected-byte and straight RGBA8 behavior
+described by its generated PSD reader and MemoryStream adapter.
