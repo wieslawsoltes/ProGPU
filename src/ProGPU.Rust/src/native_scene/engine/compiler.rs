@@ -116,12 +116,16 @@ pub(crate) enum SpanDraw {
         index_count: u32,
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
     Path {
         first_index: u32,
         index_count: u32,
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
     Image {
         first_index: u32,
@@ -130,6 +134,8 @@ pub(crate) enum SpanDraw {
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
         premultiplied: bool,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
     GroupPageComposite {
         page: u8,
@@ -137,6 +143,28 @@ pub(crate) enum SpanDraw {
         index_count: u32,
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
+    },
+}
+
+/// Ordered GPU effect applied to a materialized layer before compositing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CompiledLayerEffect {
+    GaussianBlur {
+        sigma_x: f32,
+        sigma_y: f32,
+    },
+    BoxBlur {
+        sigma_x: f32,
+        sigma_y: f32,
+    },
+    DropShadow {
+        sigma_x: f32,
+        sigma_y: f32,
+        offset_x: f32,
+        offset_y: f32,
+        color: [f32; 4],
     },
 }
 
@@ -155,25 +183,39 @@ pub(crate) enum CompiledOp {
         uniform_idx: u32,
         width: u32,
         height: u32,
-        origin_x: f32,
-        origin_y: f32,
+        rel_origin_x: f32,
+        rel_origin_y: f32,
         ignore_alpha: bool,
         init_from_background: bool,
         has_effect: bool,
     },
-    PopLayer {
+    /// Renders a vector/brush layer mask span into a temporary mask texture and composites
+    /// it onto `layer_slots[slot]` with `blend_mode` (`BLEND_DST_IN` or `BLEND_DST_OUT`).
+    ApplyLayerMaskSpan {
         slot: usize,
-        origin_x: f32,
-        origin_y: f32,
         width: u32,
         height: u32,
+        uniform_idx: u32,
+        draws_start: usize,
+        draws_end: usize,
+        blend_mode: u32,
+    },
+    PopLayer {
+        slot: usize,
+        rel_origin_x: f32,
+        rel_origin_y: f32,
+        width: u32,
+        height: u32,
+        opacity: f32,
         blend_mode: u32,
         first_vertex: u32,
         vertex_count: u32,
         custom_triangles: bool,
         scissor: ScissorRect,
-        blur_sigma: Option<(f32, f32)>,
-        drop_shadow: Option<(f32, f32, f32, [f32; 4])>,
+        mask_clips: [u32; 4],
+        mask_clip_count: u8,
+        effects_start: usize,
+        effects_end: usize,
     },
 }
 
@@ -205,11 +247,15 @@ pub(crate) enum EncodedDraw {
         first_index: u32,
         index_count: u32,
         scissor: ScissorRect,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
     Path {
         first_index: u32,
         index_count: u32,
         scissor: ScissorRect,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
     Image {
         first_index: u32,
@@ -217,12 +263,16 @@ pub(crate) enum EncodedDraw {
         bind_group: wgpu::BindGroup,
         scissor: ScissorRect,
         premultiplied: bool,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
     GroupPageComposite {
         page: u8,
         first_index: u32,
         index_count: u32,
         scissor: ScissorRect,
+        inline_clips: [u32; 4],
+        inline_clip_count: u8,
     },
 }
 
@@ -233,6 +283,7 @@ struct StateEntry {
     scissor: ScissorRect,
     inline_clips: [u32; 4],
     inline_clip_count: u8,
+    mask_res: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -250,6 +301,8 @@ enum ActiveLayerKind {
         slot: usize,
         origin_x: f32,
         origin_y: f32,
+        rel_origin_x: f32,
+        rel_origin_y: f32,
         width: u32,
         height: u32,
         perspective_res: u32,
@@ -286,6 +339,7 @@ pub(crate) struct CompilerScratch {
     pub image_indices: Vec<u32>,
     pub layer_vertices: Vec<VectorVertex>,
     pub layer_uniforms: Vec<GpuUniforms>,
+    pub layer_effects: Vec<CompiledLayerEffect>,
 
     // Gathered / level-batched GPU arrays (always populated across all spans)
     pub batched_solid_boxes: Vec<GpuSolidBoxInstance>,
@@ -318,7 +372,7 @@ pub(crate) struct CompilerScratch {
     brush_table_map: FastHashMap<(u32, u32, u32), u32>,
     unit_brush_remap: Vec<u32>,
     unit_brush_res: u32,
-    style_table_map: FastHashMap<(u32, u32), u32>,
+    style_table_map: FastHashMap<(u32, u32, u32), u32>,
     inline_clip_dedup: FastHashMap<[u32; 24], u32>,
     inline_clip_chain_dedup: FastHashMap<([u32; 4], u8), u32>,
     glyph_key_tile_res: u32,
@@ -356,6 +410,7 @@ impl Default for CompilerScratch {
             image_indices: Vec::with_capacity(384),
             layer_vertices: Vec::with_capacity(128),
             layer_uniforms: Vec::with_capacity(16),
+            layer_effects: Vec::with_capacity(16),
             batched_solid_boxes: Vec::with_capacity(2048),
             batched_strokes: Vec::with_capacity(1024),
             batched_upright_glyphs: Vec::with_capacity(4096),
@@ -417,6 +472,7 @@ impl CompilerScratch {
         self.image_indices.clear();
         self.layer_vertices.clear();
         self.layer_uniforms.clear();
+        self.layer_effects.clear();
         self.batched_solid_boxes.clear();
         self.batched_strokes.clear();
         self.batched_upright_glyphs.clear();
@@ -490,6 +546,19 @@ impl CompilerScratch {
         } else {
             self.pending_span.push(draw);
         }
+    }
+
+    #[inline]
+    fn current_dedicated_origin(&self) -> (f32, f32) {
+        for active in self.layer_stack.iter().rev() {
+            if let ActiveLayerKind::DedicatedSlot {
+                origin_x, origin_y, ..
+            } = active.kind
+            {
+                return (origin_x, origin_y);
+            }
+        }
+        (0.0, 0.0)
     }
 
     #[inline]
@@ -634,10 +703,26 @@ impl CompilerScratch {
                     }
                 }
                 kind => {
-                    if let Some(&open_idx) = open_nodes.last()
-                        && !is_plain_group_page_command(kind)
-                    {
-                        nodes[open_idx].pure = false;
+                    if let Some(&open_idx) = open_nodes.last() {
+                        if !is_plain_group_page_command(kind) {
+                            nodes[open_idx].pure = false;
+                        } else if cmd.state_index != SCENE_NO_INDEX
+                            && let Some(sres) = stream.resource(cmd.state_index)
+                            && let Some(spay) = stream.resource_payload(sres)
+                            && let Some(st) = wire::State::read(spay)
+                            && (st.flags & SCENE_STATE_MASK) != 0
+                            && st.mask_resource_index != SCENE_NO_INDEX
+                            && let Some(mres) = stream.resource(st.mask_resource_index)
+                            && let Some(mpay) = stream.resource_payload(mres)
+                            && mpay.len() >= 8
+                        {
+                            let mkind = u32::from_le_bytes([mpay[4], mpay[5], mpay[6], mpay[7]]);
+                            if mkind != SCENE_LAYER_MASK_ROUNDED_RECTANGLE
+                                && mkind != SCENE_LAYER_MASK_ANALYTIC_CHAIN
+                            {
+                                nodes[open_idx].pure = false;
+                            }
+                        }
                     }
                 }
             }
@@ -731,22 +816,16 @@ impl CompilerScratch {
         counters: &mut NativeFrameCounters,
     ) -> Result<(), Error> {
         self.reset();
-        let root_scissor = damage_rect
-            .and_then(|d| {
-                ScissorRect {
-                    x: 0,
-                    y: 0,
-                    width,
-                    height,
-                }
-                .intersect(d)
-            })
-            .unwrap_or(ScissorRect {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            });
+        let full_root = ScissorRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let root_scissor = match damage_rect {
+            Some(d) => full_root.intersect(d).unwrap_or_default(),
+            None => full_root,
+        };
         let identity = wire::Affine2d {
             m11: 1.0,
             m12: 0.0,
@@ -761,14 +840,419 @@ impl CompilerScratch {
             scissor: root_scissor,
             inline_clips: [0; 4],
             inline_clip_count: 0,
+            mask_res: SCENE_NO_INDEX,
         });
 
         self.plan_group_pages(stream, root_scissor, dpi_scale);
 
+        self.compile_stream_commands(
+            stream,
+            width,
+            height,
+            dpi_scale,
+            damage_rect,
+            frame_index,
+            device,
+            queue,
+            encoder,
+            pipelines,
+            glyph_atlas,
+            path_atlas,
+            image_cache,
+            outline_registry,
+            external_images,
+            counters,
+        )?;
+
+        let (final_tw, final_th) = self.current_target_extent(width, height);
+        self.flush_span(final_tw, final_th);
+
+        // Flush pre-rendered group page spans (each becomes 1 level-sorted, merged pre-pass!).
+        let page_count = self.group_page_count;
+        let pw = self.group_page_width;
+        let ph = self.group_page_height;
+        for p in 0..page_count {
+            if !self.group_page_pending[p].is_empty() {
+                let mut draws = std::mem::take(&mut self.group_page_pending[p]);
+                let range = self.flush_span_slice(&mut draws, pw, ph);
+                self.group_page_spans[p] = range;
+                draws.clear();
+                self.group_page_pending[p] = draws;
+            }
+        }
+        Ok(())
+    }
+
+    /// Compiles an entire retained `GroupTree` in hierarchy order, honoring each node's
+    /// `transform`, `clip`, and isolated `opacity` properties in a single pass/submit!
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_group_tree(
+        &mut self,
+        tree: &super::stream::GroupTree,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        damage_rect: Option<ScissorRect>,
+        frame_index: u64,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        glyph_atlas: &mut GlyphAtlas,
+        path_atlas: &mut PathAtlas,
+        image_cache: &mut ImageTextureCache,
+        outline_registry: &NativeGlyphOutlineRegistry,
+        external_images: &[NativeExternalImageView],
+        counters: &mut NativeFrameCounters,
+    ) -> Result<(), Error> {
+        self.reset();
+        let full_root = ScissorRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let root_scissor = match damage_rect {
+            Some(d) => full_root.intersect(d).unwrap_or_default(),
+            None => full_root,
+        };
+        let identity = wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        };
+        self.state_stack.push(StateEntry {
+            transform: identity,
+            opacity: 1.0,
+            scissor: root_scissor,
+            inline_clips: [0; 4],
+            inline_clip_count: 0,
+            mask_res: SCENE_NO_INDEX,
+        });
+
+        for &root_id in &tree.root_children {
+            self.compile_group_node(
+                tree,
+                root_id,
+                width,
+                height,
+                dpi_scale,
+                damage_rect,
+                frame_index,
+                device,
+                queue,
+                encoder,
+                pipelines,
+                glyph_atlas,
+                path_atlas,
+                image_cache,
+                outline_registry,
+                external_images,
+                counters,
+            )?;
+        }
+
+        let (final_tw, final_th) = self.current_target_extent(width, height);
+        self.flush_span(final_tw, final_th);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_group_node(
+        &mut self,
+        tree: &super::stream::GroupTree,
+        group_id: u64,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        damage_rect: Option<ScissorRect>,
+        frame_index: u64,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        glyph_atlas: &mut GlyphAtlas,
+        path_atlas: &mut PathAtlas,
+        image_cache: &mut ImageTextureCache,
+        outline_registry: &NativeGlyphOutlineRegistry,
+        external_images: &[NativeExternalImageView],
+        counters: &mut NativeFrameCounters,
+    ) -> Result<(), Error> {
+        let Some(node) = tree.nodes.get(&group_id) else {
+            return Ok(());
+        };
+        let props = node.properties;
+        let opacity = if (props.mask & GROUP_PROPERTY_OPACITY) != 0 {
+            props.opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if opacity <= 0.0 {
+            return Ok(());
+        }
+
+        let saved_state_depth = self.state_stack.len();
+        let parent_state = *self.state_stack.last().ok_or(Error::InvalidInput)?;
+        let (target_w, target_h) = self.current_target_extent(width, height);
+
+        let mut next_state = parent_state;
+        if (props.mask & GROUP_PROPERTY_TRANSFORM) != 0 {
+            next_state.transform = mul_affine(props.transform, parent_state.transform);
+        }
+        if (props.mask & GROUP_PROPERTY_CLIP) != 0 && props.clip_kind != GROUP_CLIP_NONE {
+            let clip_rect = props.clip_rect;
+            let clip_px = transform_clip_rect(clip_rect, next_state.transform, dpi_scale, target_w, target_h);
+            next_state.scissor = next_state.scissor.intersect(clip_px).unwrap_or_default();
+            let axis_aligned = next_state.transform.m12 == 0.0 && next_state.transform.m21 == 0.0;
+            let need_inline = props.clip_kind == GROUP_CLIP_ROUNDED_RECTANGLE || !axis_aligned;
+            if need_inline && (next_state.inline_clip_count as usize) < 4 {
+                let (rx, ry) = if props.clip_kind == GROUP_CLIP_ROUNDED_RECTANGLE {
+                    (props.clip_radius_x.max(0.0), props.clip_radius_y.max(0.0))
+                } else {
+                    (0.0, 0.0)
+                };
+                let mask = wire::LayerMask {
+                    struct_size: wire::LayerMask::WIRE_SIZE as u32,
+                    kind: SCENE_LAYER_MASK_ROUNDED_RECTANGLE,
+                    flags: 0,
+                    reserved: 0,
+                    bounds: clip_rect,
+                    transform: wire::Affine2d {
+                        m11: 1.0,
+                        m12: 0.0,
+                        m21: 0.0,
+                        m22: 1.0,
+                        m31: 0.0,
+                        m32: 0.0,
+                    },
+                    corner_radii_x: [rx; 4],
+                    corner_radii_y: [ry; 4],
+                    opacity: 1.0,
+                    reserved0: 0,
+                    reserved1: 0,
+                    reserved2: 0,
+                };
+                let clip_u = build_inline_clip_uniform(mask, next_state.transform, dpi_scale);
+                let idx = self.intern_inline_clip(clip_u);
+                next_state.inline_clips[next_state.inline_clip_count as usize] = idx;
+                next_state.inline_clip_count += 1;
+            }
+        }
+        if next_state.scissor.width == 0 || next_state.scissor.height == 0 {
+            return Ok(());
+        }
+
+        // Isolate group opacity in a dedicated layer slot if opacity < 1.0!
+        let isolated = if opacity < 1.0 {
+            self.flush_span(target_w, target_h);
+            let slot = self.dedicated_layer_depth;
+            self.dedicated_layer_depth += 1;
+            self.max_layer_slots = self.max_layer_slots.max(self.dedicated_layer_depth);
+            let lw = next_state.scissor.width.max(1);
+            let lh = next_state.scissor.height.max(1);
+            let ox_px = next_state.scissor.x as f32;
+            let oy_px = next_state.scissor.y as f32;
+            let (parent_ox, parent_oy) = self.current_dedicated_origin();
+            let uniform_idx = self.layer_uniforms.len() as u32;
+            self.layer_uniforms.push(GpuUniforms::ortho(
+                lw,
+                lh,
+                dpi_scale,
+                [0.0, 0.0],
+                true,
+            ));
+            let push_op_idx = self.ops.len();
+            self.ops.push(CompiledOp::PushLayer {
+                slot,
+                uniform_idx,
+                width: lw,
+                height: lh,
+                rel_origin_x: ox_px,
+                rel_origin_y: oy_px,
+                ignore_alpha: false,
+                init_from_background: false,
+                has_effect: false,
+            });
+            let inv_dpi = 1.0 / dpi_scale.max(1.0e-4);
+            // Shift child coordinates into the isolated slot's origin and shift inline clips!
+            let mut slot_state = next_state;
+            slot_state.transform.m31 -= ox_px * inv_dpi;
+            slot_state.transform.m32 -= oy_px * inv_dpi;
+            slot_state.scissor = ScissorRect {
+                x: 0,
+                y: 0,
+                width: lw,
+                height: lh,
+            };
+            slot_state.inline_clips = [0; 4];
+            slot_state.inline_clip_count = 0;
+            self.layer_stack.push(ActiveLayer {
+                kind: ActiveLayerKind::DedicatedSlot {
+                    slot,
+                    width: lw,
+                    height: lh,
+                    origin_x: parent_ox + ox_px,
+                    origin_y: parent_oy + oy_px,
+                    rel_origin_x: ox_px,
+                    rel_origin_y: oy_px,
+                    perspective_res: SCENE_NO_INDEX,
+                    push_op_idx,
+                },
+                layer: wire::Layer::default(),
+                saved_state_depth,
+                parent_scissor: next_state.scissor,
+                composite_state_res: SCENE_NO_INDEX,
+            });
+            self.state_stack.push(slot_state);
+            Some((
+                slot,
+                lw,
+                lh,
+                parent_ox + ox_px,
+                parent_oy + oy_px,
+                ox_px,
+                oy_px,
+                next_state.scissor,
+                next_state.inline_clips,
+                next_state.inline_clip_count,
+            ))
+        } else {
+            self.state_stack.push(next_state);
+            None
+        };
+
+        if !node.content.is_empty() {
+            self.brush_table_map.clear();
+            self.style_table_map.clear();
+            let parsed = BorrowedStream::parse(&node.content)?;
+            let frag_state_depth = self.state_stack.len();
+            let frag_layer_depth = self.layer_stack.len();
+            self.compile_stream_commands(
+                parsed,
+                width,
+                height,
+                dpi_scale,
+                damage_rect,
+                frame_index,
+                device,
+                queue,
+                encoder,
+                pipelines,
+                glyph_atlas,
+                path_atlas,
+                image_cache,
+                outline_registry,
+                external_images,
+                counters,
+            )?;
+            self.state_stack.truncate(frag_state_depth);
+            self.layer_stack.truncate(frag_layer_depth);
+        }
+
+        for &child_id in &node.children {
+            self.compile_group_node(
+                tree,
+                child_id,
+                width,
+                height,
+                dpi_scale,
+                damage_rect,
+                frame_index,
+                device,
+                queue,
+                encoder,
+                pipelines,
+                glyph_atlas,
+                path_atlas,
+                image_cache,
+                outline_registry,
+                external_images,
+                counters,
+            )?;
+        }
+
+        if let Some((
+            slot,
+            lw,
+            lh,
+            _origin_x,
+            _origin_y,
+            rel_origin_x,
+            rel_origin_y,
+            comp_scissor,
+            mask_clips,
+            mask_clip_count,
+        )) = isolated
+        {
+            self.flush_span(lw, lh);
+            self.layer_stack.pop();
+            self.dedicated_layer_depth = self.dedicated_layer_depth.saturating_sub(1);
+            let inv_dpi = 1.0 / dpi_scale.max(1.0e-4);
+            let x0 = rel_origin_x * inv_dpi;
+            let y0 = rel_origin_y * inv_dpi;
+            let x1 = (rel_origin_x + lw as f32) * inv_dpi;
+            let y1 = (rel_origin_y + lh as f32) * inv_dpi;
+            let first_vertex = self.layer_vertices.len() as u32;
+            self.layer_vertices
+                .extend_from_slice(&make_layer_quad(x0, y0, x1, y1, opacity));
+            self.ops.push(CompiledOp::PopLayer {
+                slot,
+                rel_origin_x,
+                rel_origin_y,
+                width: lw,
+                height: lh,
+                opacity,
+                blend_mode: BLEND_SRC_OVER,
+                first_vertex,
+                vertex_count: 4,
+                custom_triangles: false,
+                scissor: comp_scissor,
+                mask_clips,
+                mask_clip_count,
+                effects_start: 0,
+                effects_end: 0,
+            });
+        }
+
+        self.state_stack.truncate(saved_state_depth);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_stream_commands(
+        &mut self,
+        stream: BorrowedStream<'_>,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        damage_rect: Option<ScissorRect>,
+        frame_index: u64,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        glyph_atlas: &mut GlyphAtlas,
+        path_atlas: &mut PathAtlas,
+        image_cache: &mut ImageTextureCache,
+        outline_registry: &NativeGlyphOutlineRegistry,
+        external_images: &[NativeExternalImageView],
+        counters: &mut NativeFrameCounters,
+    ) -> Result<(), Error> {
+        let identity = wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        };
+        let band_cull_active = damage_rect.is_some();
         let cmd_count = stream.command_count();
         let mut skipped_layer_depth: u32 = 0;
         let mut push_layer_ordinal: usize = 0;
-        let band_cull_active = damage_rect.is_some();
         for cmd_idx in 0..cmd_count {
             let cmd = stream.command(cmd_idx).ok_or(Error::InvalidInput)?;
             if skipped_layer_depth > 0 {
@@ -810,13 +1294,14 @@ impl CompilerScratch {
                             let hh = (state.scissor.height as f32) * 0.5 * inv_dpi;
                             let cx = (state.scissor.x as f32) * inv_dpi + hw;
                             let cy = (state.scissor.y as f32) * inv_dpi + hh;
+                            let clip_packed = self.pack_inline_clips(&state);
                             let first = self.solid_boxes.len() as u32;
                             self.solid_boxes.push(GpuSolidBoxInstance {
                                 center_half: [cx, cy, hw, hh],
                                 axes: [1.0, 0.0, 0.0, 1.0],
                                 color: premul,
                                 params: [0.0, 0.0, 0.0],
-                                clip_flags: 0,
+                                clip_flags: clip_packed,
                             });
                             let bounds = Some(PixelBounds {
                                 x0: state.scissor.x as i32,
@@ -827,7 +1312,7 @@ impl CompilerScratch {
                             self.push_span_draw(SpanDraw::SolidBox {
                                 first,
                                 count: 1,
-                                opaque: true,
+                                opaque: state.inline_clip_count == 0,
                                 scissor: state.scissor,
                                 bounds,
                             });
@@ -987,6 +1472,7 @@ impl CompilerScratch {
                             scissor: page_local_scissor,
                             inline_clips: child_inline_clips,
                             inline_clip_count: child_inline_clip_count,
+                            mask_res: SCENE_NO_INDEX,
                         });
                         self.layer_stack.push(ActiveLayer {
                             kind: ActiveLayerKind::GroupPage {
@@ -1095,6 +1581,9 @@ impl CompilerScratch {
                         (width.max(1), height.max(1), 0.0, 0.0)
                     };
 
+                    let (parent_ox, parent_oy) = self.current_dedicated_origin();
+                    let rel_ox = if perspective { 0.0 } else { ox - parent_ox };
+                    let rel_oy = if perspective { 0.0 } else { oy - parent_oy };
                     let layer_scissor = ScissorRect {
                         x: 0,
                         y: 0,
@@ -1103,8 +1592,8 @@ impl CompilerScratch {
                     };
                     let mut child_transform = parent_state.transform;
                     if !perspective {
-                        child_transform.m31 -= ox / dpi_scale;
-                        child_transform.m32 -= oy / dpi_scale;
+                        child_transform.m31 -= rel_ox / dpi_scale;
+                        child_transform.m32 -= rel_oy / dpi_scale;
                     } else {
                         child_transform = identity;
                     }
@@ -1114,6 +1603,7 @@ impl CompilerScratch {
                         scissor: layer_scissor,
                         inline_clips: [0; 4],
                         inline_clip_count: 0,
+                        mask_res: SCENE_NO_INDEX,
                     });
                     let uniform_idx = self.layer_uniforms.len() as u32;
                     self.layer_uniforms
@@ -1124,6 +1614,8 @@ impl CompilerScratch {
                             slot,
                             origin_x: ox,
                             origin_y: oy,
+                            rel_origin_x: rel_ox,
+                            rel_origin_y: rel_oy,
                             width: lw,
                             height: lh,
                             perspective_res: if perspective {
@@ -1147,8 +1639,8 @@ impl CompilerScratch {
                         uniform_idx,
                         width: lw,
                         height: lh,
-                        origin_x: ox,
-                        origin_y: oy,
+                        rel_origin_x: rel_ox,
+                        rel_origin_y: rel_oy,
                         ignore_alpha: (layer.flags & SCENE_LAYER_IGNORE_ALPHA) != 0,
                         init_from_background: init_bg,
                         has_effect,
@@ -1172,8 +1664,7 @@ impl CompilerScratch {
                             self.active_group_page = parent_group_page;
                             let parent_state = *self.state_stack.last().ok_or(Error::InvalidInput)?;
                             let (parent_tw, parent_th) = self.current_target_extent(width, height);
-                            let composite_scissor = if active.composite_state_res != SCENE_NO_INDEX
-                            {
+                            let composite_state = if active.composite_state_res != SCENE_NO_INDEX {
                                 self.apply_state_resource(
                                     stream,
                                     active.composite_state_res,
@@ -1182,12 +1673,15 @@ impl CompilerScratch {
                                     parent_tw,
                                     parent_th,
                                 )?
-                                .scissor
                             } else {
-                                active.parent_scissor
+                                StateEntry {
+                                    scissor: active.parent_scissor,
+                                    ..parent_state
+                                }
                             };
+                            let composite_scissor = composite_state.scissor;
                             let opacity =
-                                (active.layer.opacity * parent_state.opacity).clamp(0.0, 1.0);
+                                (active.layer.opacity * composite_state.opacity).clamp(0.0, 1.0);
                             if opacity > 0.0
                                 && composite_scissor.width > 0
                                 && composite_scissor.height > 0
@@ -1219,7 +1713,7 @@ impl CompilerScratch {
                                     brush_index: 0.0,
                                     shape_size: [0.0, 0.0],
                                     corner_radius: 0.0,
-                                    stroke_thickness: 1.0,
+                                    stroke_thickness: 0.0,
                                     shape_type: 1.0,
                                 };
                                 self.image_vertices.extend_from_slice(&[
@@ -1250,6 +1744,8 @@ impl CompilerScratch {
                                     index_count: 6,
                                     scissor: composite_scissor,
                                     bounds,
+                                    inline_clips: [0; 4],
+                                    inline_clip_count: 0,
                                 });
                             }
                         }
@@ -1257,6 +1753,8 @@ impl CompilerScratch {
                             slot,
                             origin_x,
                             origin_y,
+                            rel_origin_x,
+                            rel_origin_y,
                             width: active_w,
                             height: active_h,
                             perspective_res,
@@ -1268,8 +1766,8 @@ impl CompilerScratch {
                             self.state_stack.truncate(active.saved_state_depth);
                             let parent_state = *self.state_stack.last().ok_or(Error::InvalidInput)?;
                             let (parent_tw, parent_th) = self.current_target_extent(width, height);
-                            let composite_scissor = if active.composite_state_res != SCENE_NO_INDEX
-                            {
+                            let (parent_ox, parent_oy) = self.current_dedicated_origin();
+                            let composite_state = if active.composite_state_res != SCENE_NO_INDEX {
                                 self.apply_state_resource(
                                     stream,
                                     active.composite_state_res,
@@ -1278,14 +1776,40 @@ impl CompilerScratch {
                                     parent_tw,
                                     parent_th,
                                 )?
-                                .scissor
                             } else {
-                                active.parent_scissor
+                                StateEntry {
+                                    scissor: active.parent_scissor,
+                                    ..parent_state
+                                }
                             };
+                            let composite_scissor = composite_state.scissor;
 
-                            // Extract group effects (blur / drop shadow) if present.
-                            let mut blur_sigma = None;
-                            let mut drop_shadow = None;
+                            // Apply layer mask resource (vector clip chain, brush mask, or analytic mask).
+                            let mut mask_clips = composite_state.inline_clips;
+                            let mut mask_clip_count = composite_state.inline_clip_count;
+                            if active.layer.mask_resource_index != SCENE_NO_INDEX {
+                                self.compile_layer_mask(
+                                    stream,
+                                    active.layer.mask_resource_index,
+                                    slot,
+                                    active_w,
+                                    active_h,
+                                    origin_x,
+                                    origin_y,
+                                    parent_ox,
+                                    parent_oy,
+                                    dpi_scale,
+                                    device,
+                                    encoder,
+                                    pipelines,
+                                    path_atlas,
+                                    &mut mask_clips,
+                                    &mut mask_clip_count,
+                                )?;
+                            }
+
+                            // Extract ordered group effect chain (Gaussian blur / Box blur / Drop shadow).
+                            let effects_start = self.layer_effects.len();
                             if active.layer.effect_resource_index != SCENE_NO_INDEX
                                 && let Some(eres) =
                                     stream.resource(active.layer.effect_resource_index)
@@ -1294,28 +1818,54 @@ impl CompilerScratch {
                                 && let Some(aux) = stream.resource_auxiliary(eres)
                             {
                                 for ei in 0..chain.effect_count as usize {
-                                    if let Some(eff) = wire::GroupEffect::read(
-                                        &aux[ei * wire::GroupEffect::WIRE_SIZE..],
-                                    ) {
-                                        if eff.kind == GROUP_EFFECT_GAUSSIAN_BLUR {
-                                            blur_sigma = Some((eff.sigma_x, eff.sigma_y));
-                                        } else if eff.kind == GROUP_EFFECT_DROP_SHADOW {
-                                            drop_shadow = Some((
-                                                eff.sigma_x,
-                                                eff.offset_x,
-                                                eff.offset_y,
-                                                [
-                                                    eff.color_r,
-                                                    eff.color_g,
-                                                    eff.color_b,
-                                                    eff.color_a,
-                                                ],
-                                            ));
+                                    let Some(off) = ei.checked_mul(wire::GroupEffect::WIRE_SIZE)
+                                    else {
+                                        break;
+                                    };
+                                    let Some(slice) = aux.get(off..) else {
+                                        break;
+                                    };
+                                    if let Some(eff) = wire::GroupEffect::read(slice) {
+                                        match eff.kind {
+                                            GROUP_EFFECT_GAUSSIAN_BLUR => {
+                                                self.layer_effects.push(
+                                                    CompiledLayerEffect::GaussianBlur {
+                                                        sigma_x: eff.sigma_x,
+                                                        sigma_y: eff.sigma_y,
+                                                    },
+                                                );
+                                            }
+                                            GROUP_EFFECT_BOX_BLUR => {
+                                                self.layer_effects.push(
+                                                    CompiledLayerEffect::BoxBlur {
+                                                        sigma_x: eff.sigma_x,
+                                                        sigma_y: eff.sigma_y,
+                                                    },
+                                                );
+                                            }
+                                            GROUP_EFFECT_DROP_SHADOW => {
+                                                self.layer_effects.push(
+                                                    CompiledLayerEffect::DropShadow {
+                                                        sigma_x: eff.sigma_x,
+                                                        sigma_y: eff.sigma_y,
+                                                        offset_x: eff.offset_x,
+                                                        offset_y: eff.offset_y,
+                                                        color: [
+                                                            eff.color_r,
+                                                            eff.color_g,
+                                                            eff.color_b,
+                                                            eff.color_a,
+                                                        ],
+                                                    },
+                                                );
+                                            }
+                                            _ => {}
                                         }
                                     }
                                 }
                             }
-                            if (blur_sigma.is_some() || drop_shadow.is_some())
+                            let effects_end = self.layer_effects.len();
+                            if effects_end > effects_start
                                 && let CompiledOp::PushLayer { has_effect, .. } =
                                     &mut self.ops[push_op_idx]
                             {
@@ -1323,7 +1873,7 @@ impl CompilerScratch {
                             }
 
                             let opacity =
-                                (active.layer.opacity * parent_state.opacity).clamp(0.0, 1.0);
+                                (active.layer.opacity * composite_state.opacity).clamp(0.0, 1.0);
                             let first_vertex = self.layer_vertices.len() as u32;
                             let (vertex_count, custom_triangles) =
                                 if perspective_res != SCENE_NO_INDEX {
@@ -1348,10 +1898,10 @@ impl CompilerScratch {
                                     self.layer_vertices.extend_from_slice(&tris[..n]);
                                     (n as u32, true)
                                 } else {
-                                    let x0 = origin_x / dpi_scale;
-                                    let y0 = origin_y / dpi_scale;
-                                    let x1 = (origin_x + active_w as f32) / dpi_scale;
-                                    let y1 = (origin_y + active_h as f32) / dpi_scale;
+                                    let x0 = rel_origin_x / dpi_scale;
+                                    let y0 = rel_origin_y / dpi_scale;
+                                    let x1 = (rel_origin_x + active_w as f32) / dpi_scale;
+                                    let y1 = (rel_origin_y + active_h as f32) / dpi_scale;
                                     let quad = make_layer_quad(x0, y0, x1, y1, opacity);
                                     self.layer_vertices.extend_from_slice(&quad);
                                     (4, false)
@@ -1359,17 +1909,20 @@ impl CompilerScratch {
 
                             self.ops.push(CompiledOp::PopLayer {
                                 slot,
-                                origin_x,
-                                origin_y,
+                                rel_origin_x,
+                                rel_origin_y,
                                 width: active_w,
                                 height: active_h,
+                                opacity,
                                 blend_mode: active.layer.blend_mode,
                                 first_vertex,
                                 vertex_count,
                                 custom_triangles,
                                 scissor: composite_scissor,
-                                blur_sigma,
-                                drop_shadow,
+                                mask_clips,
+                                mask_clip_count,
+                                effects_start,
+                                effects_end,
                             });
                         }
                     }
@@ -1385,7 +1938,22 @@ impl CompilerScratch {
                     {
                         continue;
                     }
+                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_analytic_draw(stream, cmd, state, dpi_scale, band_cull_active)?;
+                    if let Some(slot) = mask_slot {
+                        self.end_state_mask_layer(
+                            stream,
+                            &state,
+                            slot,
+                            target_w,
+                            target_h,
+                            dpi_scale,
+                            device,
+                            encoder,
+                            pipelines,
+                            path_atlas,
+                        )?;
+                    }
                 }
                 SCENE_COMMAND_DRAW_STROKE_BATCH => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
@@ -1398,7 +1966,22 @@ impl CompilerScratch {
                     {
                         continue;
                     }
+                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_stroke_draw(stream, cmd, state, dpi_scale, band_cull_active)?;
+                    if let Some(slot) = mask_slot {
+                        self.end_state_mask_layer(
+                            stream,
+                            &state,
+                            slot,
+                            target_w,
+                            target_h,
+                            dpi_scale,
+                            device,
+                            encoder,
+                            pipelines,
+                            path_atlas,
+                        )?;
+                    }
                 }
                 SCENE_COMMAND_DRAW_PATH => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
@@ -1411,6 +1994,7 @@ impl CompilerScratch {
                     {
                         continue;
                     }
+                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_path_draw(
                         stream,
                         cmd,
@@ -1422,6 +2006,20 @@ impl CompilerScratch {
                         pipelines,
                         path_atlas,
                     )?;
+                    if let Some(slot) = mask_slot {
+                        self.end_state_mask_layer(
+                            stream,
+                            &state,
+                            slot,
+                            target_w,
+                            target_h,
+                            dpi_scale,
+                            device,
+                            encoder,
+                            pipelines,
+                            path_atlas,
+                        )?;
+                    }
                 }
                 SCENE_COMMAND_DRAW_GLYPH_RUN => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
@@ -1434,18 +2032,75 @@ impl CompilerScratch {
                     {
                         continue;
                     }
+                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_glyph_draw(
                         stream,
                         cmd,
                         state,
                         dpi_scale,
+                        frame_index,
                         band_cull_active,
+                        device,
+                        queue,
+                        encoder,
+                        pipelines,
+                        glyph_atlas,
+                        image_cache,
+                        outline_registry,
+                        counters,
+                    )?;
+                    if let Some(slot) = mask_slot {
+                        self.end_state_mask_layer(
+                            stream,
+                            &state,
+                            slot,
+                            target_w,
+                            target_h,
+                            dpi_scale,
+                            device,
+                            encoder,
+                            pipelines,
+                            path_atlas,
+                        )?;
+                    }
+                }
+                SCENE_COMMAND_DRAW_RGB_GLYPH_RUN => {
+                    let (target_w, target_h) = self.current_target_extent(width, height);
+                    let state =
+                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    if state.scissor.width == 0
+                        || state.scissor.height == 0
+                        || state.opacity <= 0.0
+                        || (band_cull_active && cmd_culled_by_scissor(cmd, &state, dpi_scale))
+                    {
+                        continue;
+                    }
+                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    self.compile_rgb_glyph_draw(
+                        stream,
+                        cmd,
+                        state,
+                        dpi_scale,
                         device,
                         encoder,
                         pipelines,
                         glyph_atlas,
                         outline_registry,
                     )?;
+                    if let Some(slot) = mask_slot {
+                        self.end_state_mask_layer(
+                            stream,
+                            &state,
+                            slot,
+                            target_w,
+                            target_h,
+                            dpi_scale,
+                            device,
+                            encoder,
+                            pipelines,
+                            path_atlas,
+                        )?;
+                    }
                 }
                 SCENE_COMMAND_DRAW_IMAGE => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
@@ -1458,6 +2113,7 @@ impl CompilerScratch {
                     {
                         continue;
                     }
+                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_image_draw(
                         stream,
                         cmd,
@@ -1471,25 +2127,24 @@ impl CompilerScratch {
                         external_images,
                         counters,
                     )?;
+                    if let Some(slot) = mask_slot {
+                        self.end_state_mask_layer(
+                            stream,
+                            &state,
+                            slot,
+                            target_w,
+                            target_h,
+                            dpi_scale,
+                            device,
+                            encoder,
+                            pipelines,
+                            path_atlas,
+                        )?;
+                    }
                 }
                 _ => {
                     // Other optional/specialized commands can be handled cleanly without crashing.
                 }
-            }
-        }
-        self.flush_span(width, height);
-
-        // Flush pre-rendered group page spans (each becomes 1 level-sorted, merged pre-pass!).
-        let page_count = self.group_page_count;
-        let pw = self.group_page_width;
-        let ph = self.group_page_height;
-        for p in 0..page_count {
-            if !self.group_page_pending[p].is_empty() {
-                let mut draws = std::mem::take(&mut self.group_page_pending[p]);
-                let range = self.flush_span_slice(&mut draws, pw, ph);
-                self.group_page_spans[p] = range;
-                draws.clear();
-                self.group_page_pending[p] = draws;
             }
         }
         Ok(())
@@ -1534,32 +2189,44 @@ impl CompilerScratch {
         }
         let mut inline_clips = parent.inline_clips;
         let mut inline_clip_count = parent.inline_clip_count;
+        let mut mask_res = parent.mask_res;
         if (st.flags & SCENE_STATE_MASK) != 0
             && st.mask_resource_index != SCENE_NO_INDEX
             && let Some(mres) = stream.resource(st.mask_resource_index)
             && let Some(mpay) = stream.resource_payload(mres)
-            && let Some(mask) = wire::LayerMask::read(mpay)
+            && mpay.len() >= 8
         {
-                if mask.kind == SCENE_LAYER_MASK_ROUNDED_RECTANGLE {
-                    let clip_u = build_inline_clip_uniform(mask, parent.transform, dpi_scale);
-                    if (inline_clip_count as usize) < 4 {
-                        let idx = self.intern_inline_clip(clip_u);
-                        inline_clips[inline_clip_count as usize] = idx;
-                        inline_clip_count += 1;
-                    }
-                } else if mask.kind == SCENE_LAYER_MASK_ANALYTIC_CHAIN
-                    && let Some(chain) = wire::LayerMaskChain::read(mpay)
-                {
-                    let count = (chain.mask_count as usize).min(4);
-                    for m in &chain.masks[..count] {
+            let kind = u32::from_le_bytes([mpay[4], mpay[5], mpay[6], mpay[7]]);
+            match kind {
+                SCENE_LAYER_MASK_ROUNDED_RECTANGLE => {
+                    if let Some(mask) = wire::LayerMask::read(mpay) {
+                        let clip_u = build_inline_clip_uniform(mask, parent.transform, dpi_scale);
                         if (inline_clip_count as usize) < 4 {
-                            let clip_u = build_inline_clip_uniform(*m, parent.transform, dpi_scale);
                             let idx = self.intern_inline_clip(clip_u);
                             inline_clips[inline_clip_count as usize] = idx;
                             inline_clip_count += 1;
                         }
                     }
                 }
+                SCENE_LAYER_MASK_ANALYTIC_CHAIN => {
+                    if let Some(chain) = wire::LayerMaskChain::read(mpay) {
+                        let count = (chain.mask_count as usize).min(4);
+                        for m in &chain.masks[..count] {
+                            if (inline_clip_count as usize) < 4 {
+                                let clip_u =
+                                    build_inline_clip_uniform(*m, parent.transform, dpi_scale);
+                                let idx = self.intern_inline_clip(clip_u);
+                                inline_clips[inline_clip_count as usize] = idx;
+                                inline_clip_count += 1;
+                            }
+                        }
+                    }
+                }
+                SCENE_LAYER_MASK_VECTOR_CLIP_CHAIN | SCENE_LAYER_MASK_BRUSH => {
+                    mask_res = st.mask_resource_index;
+                }
+                _ => {}
+            }
         }
         Ok(StateEntry {
             transform,
@@ -1567,6 +2234,7 @@ impl CompilerScratch {
             scissor,
             inline_clips,
             inline_clip_count,
+            mask_res,
         })
     }
 
@@ -1638,19 +2306,39 @@ impl CompilerScratch {
         }
 
         brush.opacity *= state_opacity;
-        let stop_count = brush.stop_count;
-        if stop_count > 0
-            && brush.kind != SCENE_BRUSH_SOLID
-            && let Some(aux) = stream.resource_auxiliary(res)
-        {
-            let packed_stop_off = (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
-            for s in 0..stop_count as usize {
-                let soff = (brush.stop_offset as usize + s) * wire::GradientStop::WIRE_SIZE;
-                if let Some(slice) = aux.get(soff..soff + wire::GradientStop::WIRE_SIZE) {
+        if brush.kind == SCENE_BRUSH_PERLIN_NOISE {
+            // Perlin noise stores octave count in `stop_count` and optional 512-entry lookup table in aux.
+            let table_len = if brush.color_interpolation_mode != 0 {
+                SCENE_PERLIN_TABLE_RECORDS as usize
+            } else {
+                0
+            };
+            if table_len > 0
+                && let Some(aux) = stream.resource_auxiliary(res)
+            {
+                let packed_stop_off = (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
+                let byte_off = (brush.stop_offset as usize).saturating_mul(wire::GradientStop::WIRE_SIZE);
+                let byte_len = table_len.saturating_mul(wire::GradientStop::WIRE_SIZE);
+                if let Some(slice) = aux.get(byte_off..byte_off + byte_len) {
                     self.stop_bytes.extend_from_slice(slice);
                 }
+                brush.stop_offset = packed_stop_off;
             }
-            brush.stop_offset = packed_stop_off;
+        } else if brush.kind != SCENE_BRUSH_SOLID && brush.kind != SCENE_BRUSH_TILE_PATTERN {
+            // Tile pattern stores its 64-bit 8x8 hatch bitmask in stop_offset/stop_count — never overwrite it!
+            let stop_count = brush.stop_count;
+            if stop_count > 0
+                && let Some(aux) = stream.resource_auxiliary(res)
+            {
+                let packed_stop_off = (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
+                for s in 0..stop_count as usize {
+                    let soff = (brush.stop_offset as usize + s) * wire::GradientStop::WIRE_SIZE;
+                    if let Some(slice) = aux.get(soff..soff + wire::GradientStop::WIRE_SIZE) {
+                        self.stop_bytes.extend_from_slice(slice);
+                    }
+                }
+                brush.stop_offset = packed_stop_off;
+            }
         }
         let packed_idx = (self.brush_bytes.len() / wire::Brush::WIRE_SIZE) as u32;
         let off = self.brush_bytes.len();
@@ -1677,15 +2365,15 @@ impl CompilerScratch {
         local_idx: u32,
         state_opacity: f32,
     ) -> Result<(u32, u32), Error> {
-        let key = (style_res_idx, local_idx);
-        if state_opacity == 1.0
-            && let Some(&packed) = self.style_table_map.get(&key)
-        {
+        let key = (style_res_idx, local_idx, state_opacity.to_bits());
+        if let Some(&packed) = self.style_table_map.get(&key) {
             return Ok((packed, self.text_style_transfers[packed as usize]));
         }
         let res = stream.resource(style_res_idx).ok_or(Error::InvalidInput)?;
         let payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
-        let off = (local_idx as usize) * wire::TextStyle::WIRE_SIZE;
+        let off = (local_idx as usize)
+            .checked_mul(wire::TextStyle::WIRE_SIZE)
+            .ok_or(Error::InvalidInput)?;
         let st = wire::TextStyle::read(payload.get(off..).ok_or(Error::InvalidInput)?)
             .ok_or(Error::InvalidInput)?;
         let packed = self.text_styles.len() as u32;
@@ -1702,10 +2390,386 @@ impl CompilerScratch {
             pad2: 0,
         });
         self.text_style_transfers.push(st.coverage_transfer);
-        if state_opacity == 1.0 {
-            self.style_table_map.insert(key, packed);
-        }
+        self.style_table_map.insert(key, packed);
         Ok((packed, st.coverage_transfer))
+    }
+
+    /// Compiles a layer's `mask_resource_index` (analytic rounded-rect/chain, vector clip chain,
+    /// or brush opacity mask) into either analytic `mask_clips` or `ApplyLayerMaskSpan` ops.
+    fn begin_state_mask_layer(
+        &mut self,
+        state: &StateEntry,
+        target_w: u32,
+        target_h: u32,
+        dpi_scale: f32,
+    ) -> Option<usize> {
+        if state.mask_res == SCENE_NO_INDEX || self.active_group_page.is_some() {
+            return None;
+        }
+        self.flush_span(target_w, target_h);
+        let slot = self.dedicated_layer_depth;
+        self.dedicated_layer_depth += 1;
+        self.max_layer_slots = self.max_layer_slots.max(self.dedicated_layer_depth);
+        let uniform_idx = self.layer_uniforms.len() as u32;
+        self.layer_uniforms
+            .push(GpuUniforms::ortho(target_w, target_h, dpi_scale, [0.0, 0.0], true));
+        self.ops.push(CompiledOp::PushLayer {
+            slot,
+            uniform_idx,
+            width: target_w,
+            height: target_h,
+            rel_origin_x: 0.0,
+            rel_origin_y: 0.0,
+            ignore_alpha: false,
+            init_from_background: false,
+            has_effect: false,
+        });
+        Some(slot)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn end_state_mask_layer(
+        &mut self,
+        stream: BorrowedStream<'_>,
+        state: &StateEntry,
+        slot: usize,
+        target_w: u32,
+        target_h: u32,
+        dpi_scale: f32,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        path_atlas: &mut PathAtlas,
+    ) -> Result<(), Error> {
+        self.flush_span(target_w, target_h);
+        self.dedicated_layer_depth = self.dedicated_layer_depth.saturating_sub(1);
+        let (ox, oy) = self.current_dedicated_origin();
+        let mut mask_clips = [0u32; 4];
+        let mut mask_clip_count = 0u8;
+        self.compile_layer_mask(
+            stream,
+            state.mask_res,
+            slot,
+            target_w,
+            target_h,
+            ox,
+            oy,
+            ox,
+            oy,
+            dpi_scale,
+            device,
+            encoder,
+            pipelines,
+            path_atlas,
+            &mut mask_clips,
+            &mut mask_clip_count,
+        )?;
+        let inv_dpi = 1.0 / dpi_scale.max(1.0e-6);
+        let first_vertex = self.layer_vertices.len() as u32;
+        let quad = make_layer_quad(
+            0.0,
+            0.0,
+            (target_w as f32) * inv_dpi,
+            (target_h as f32) * inv_dpi,
+            1.0,
+        );
+        self.layer_vertices.extend_from_slice(&quad);
+        self.ops.push(CompiledOp::PopLayer {
+            slot,
+            rel_origin_x: 0.0,
+            rel_origin_y: 0.0,
+            width: target_w,
+            height: target_h,
+            opacity: 1.0,
+            blend_mode: BLEND_SRC_OVER,
+            first_vertex,
+            vertex_count: 4,
+            custom_triangles: false,
+            scissor: state.scissor,
+            mask_clips,
+            mask_clip_count,
+            effects_start: 0,
+            effects_end: 0,
+        });
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_layer_mask(
+        &mut self,
+        stream: BorrowedStream<'_>,
+        mask_res_idx: u32,
+        slot: usize,
+        layer_w: u32,
+        layer_h: u32,
+        origin_x: f32,
+        origin_y: f32,
+        parent_ox: f32,
+        parent_oy: f32,
+        dpi_scale: f32,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        path_atlas: &mut PathAtlas,
+        out_clips: &mut [u32; 4],
+        out_clip_count: &mut u8,
+    ) -> Result<(), Error> {
+        let Some(mres) = stream.resource(mask_res_idx) else {
+            return Ok(());
+        };
+        let Some(mpay) = stream.resource_payload(mres) else {
+            return Ok(());
+        };
+        if mpay.len() < 8 {
+            return Ok(());
+        }
+        let kind = u32::from_le_bytes([mpay[4], mpay[5], mpay[6], mpay[7]]);
+        let identity = wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: -parent_ox / dpi_scale,
+            m32: -parent_oy / dpi_scale,
+        };
+        match kind {
+            SCENE_LAYER_MASK_ROUNDED_RECTANGLE => {
+                if let Some(lm) = wire::LayerMask::read(mpay) {
+                    let clip_u = build_inline_clip_uniform(lm, identity, dpi_scale);
+                    let idx = self.intern_inline_clip(clip_u);
+                    if (*out_clip_count as usize) < 4 {
+                        out_clips[*out_clip_count as usize] = idx;
+                        *out_clip_count += 1;
+                    }
+                }
+            }
+            SCENE_LAYER_MASK_ANALYTIC_CHAIN => {
+                if let Some(chain) = wire::LayerMaskChain::read(mpay) {
+                    for mi in 0..(chain.mask_count as usize).min(4) {
+                        let clip_u = build_inline_clip_uniform(chain.masks[mi], identity, dpi_scale);
+                        let idx = self.intern_inline_clip(clip_u);
+                        if (*out_clip_count as usize) < 4 {
+                            out_clips[*out_clip_count as usize] = idx;
+                            *out_clip_count += 1;
+                        }
+                    }
+                }
+            }
+            SCENE_LAYER_MASK_VECTOR_CLIP_CHAIN => {
+                let Some(vm) = wire::LayerVectorMask::read(mpay) else {
+                    return Ok(());
+                };
+                let Some(aux) = stream.resource_auxiliary(mres) else {
+                    return Ok(());
+                };
+                let path_count = vm.path_count as usize;
+                let seg_base = path_count.saturating_mul(wire::ClipPath::WIRE_SIZE);
+                let mask_opacity = vm.opacity.clamp(0.0, 1.0);
+                let layer_scissor = ScissorRect {
+                    x: 0,
+                    y: 0,
+                    width: layer_w,
+                    height: layer_h,
+                };
+                let mask_uniform_idx = self.layer_uniforms.len() as u32;
+                self.layer_uniforms
+                    .push(GpuUniforms::ortho(layer_w, layer_h, dpi_scale, [0.0, 0.0], true));
+                let shift_x = -origin_x / dpi_scale;
+                let shift_y = -origin_y / dpi_scale;
+
+                for pi in 0..path_count {
+                    let p_off = pi * wire::ClipPath::WIRE_SIZE;
+                    let Some(cp) = aux.get(p_off..).and_then(wire::ClipPath::read) else {
+                        break;
+                    };
+                    let seg_count = cp.segment_count as usize;
+                    if seg_count == 0 {
+                        continue;
+                    }
+                    self.seg_scratch.clear();
+                    self.seg_scratch.reserve(seg_count);
+                    for s in 0..seg_count {
+                        let soff = seg_base
+                            .saturating_add((cp.segment_offset as usize + s).saturating_mul(wire::PathSegment::WIRE_SIZE));
+                        if let Some(seg) = aux.get(soff..).and_then(wire::PathSegment::read) {
+                            self.seg_scratch.push(seg);
+                        }
+                    }
+                    let mut t = cp.transform;
+                    t.m31 += shift_x;
+                    t.m32 += shift_y;
+                    let scale = min_singular_scale(t).max(1.0e-4) * dpi_scale;
+                    let tile = path_atlas.resolve_or_queue(
+                        device,
+                        encoder,
+                        pipelines,
+                        &self.seg_scratch,
+                        [cp.min_x, cp.min_y, cp.max_x, cp.max_y],
+                        cp.fill_rule,
+                        scale,
+                        scale,
+                        0.0,
+                        0.0,
+                        if cp.sample_grid == 0 {
+                            8
+                        } else {
+                            cp.sample_grid.clamp(1, 8)
+                        },
+                    );
+                    let first_index = self.path_indices.len() as u32;
+                    if tile.width > 0 && tile.height > 0 {
+                        emit_path_atlas_quad(
+                            &mut self.path_vertices,
+                            &mut self.path_indices,
+                            tile,
+                            path_atlas.size(),
+                            scale,
+                            t,
+                            0.0,
+                            [1.0, 1.0, 1.0, mask_opacity],
+                        );
+                    }
+                    let index_count = (self.path_indices.len() as u32) - first_index;
+                    let mut mask_draws = Vec::new();
+                    if index_count > 0 {
+                        mask_draws.push(SpanDraw::Path {
+                            first_index,
+                            index_count,
+                            scissor: layer_scissor,
+                            bounds: None,
+                            inline_clips: [0; 4],
+                            inline_clip_count: 0,
+                        });
+                    }
+                    let (draws_start, draws_end) =
+                        self.flush_span_slice(&mut mask_draws, layer_w, layer_h);
+                    let blend_mode = if cp.operation == CLIP_DIFFERENCE {
+                        BLEND_DST_OUT
+                    } else {
+                        BLEND_DST_IN
+                    };
+                    self.ops.push(CompiledOp::ApplyLayerMaskSpan {
+                        slot,
+                        width: layer_w,
+                        height: layer_h,
+                        uniform_idx: mask_uniform_idx,
+                        draws_start,
+                        draws_end,
+                        blend_mode,
+                    });
+                }
+            }
+            SCENE_LAYER_MASK_BRUSH => {
+                let Some(bm) = wire::LayerBrushMask::read(mpay) else {
+                    return Ok(());
+                };
+                let mut brush = bm.brush;
+                brush.opacity *= bm.opacity.clamp(0.0, 1.0);
+                if brush.kind != SCENE_BRUSH_SOLID
+                    && brush.kind != SCENE_BRUSH_TILE_PATTERN
+                    && bm.gradient_stop_count > 0
+                    && let Some(aux) = stream.resource_auxiliary(mres)
+                {
+                    let packed_stop_off =
+                        (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
+                    for s in 0..bm.gradient_stop_count as usize {
+                        let soff = s * wire::GradientStop::WIRE_SIZE;
+                        if let Some(slice) = aux.get(soff..soff + wire::GradientStop::WIRE_SIZE) {
+                            self.stop_bytes.extend_from_slice(slice);
+                        }
+                    }
+                    brush.stop_offset = packed_stop_off;
+                    brush.stop_count = bm.gradient_stop_count;
+                }
+                let packed_idx = (self.brush_bytes.len() / wire::Brush::WIRE_SIZE) as u32;
+                let boff = self.brush_bytes.len();
+                self.brush_bytes.resize(boff + wire::Brush::WIRE_SIZE, 0);
+                let _ = brush.write_into(&mut self.brush_bytes[boff..]);
+
+                // Brush-mask pass evaluates the brush in target logical coordinates, clipped to
+                // `(bm.bounds, bm.transform)`.
+                let inv_dpi = 1.0 / dpi_scale.max(1.0e-6);
+                let target_shift = wire::Affine2d {
+                    m11: 1.0,
+                    m12: 0.0,
+                    m21: 0.0,
+                    m22: 1.0,
+                    m31: -origin_x * inv_dpi,
+                    m32: -origin_y * inv_dpi,
+                };
+                let p = wire::AnalyticPrimitive {
+                    kind: PRIMITIVE_RECTANGLE,
+                    x: origin_x * inv_dpi,
+                    y: origin_y * inv_dpi,
+                    width: (layer_w as f32) * inv_dpi,
+                    height: (layer_h as f32) * inv_dpi,
+                    ..Default::default()
+                };
+                let first_index = self.vector_indices.len() as u32;
+                let color = if brush.kind == SCENE_BRUSH_SOLID {
+                    [
+                        brush.colors[0].r,
+                        brush.colors[0].g,
+                        brush.colors[0].b,
+                        brush.colors[0].a,
+                    ]
+                } else {
+                    [p.x + p.width * 0.5, p.y + p.height * 0.5, 0.0, 1.0]
+                };
+                emit_general_analytic_quad(
+                    &mut self.vector_vertices,
+                    &mut self.vector_indices,
+                    p,
+                    target_shift,
+                    packed_idx as f32,
+                    color,
+                );
+                let index_count = (self.vector_indices.len() as u32) - first_index;
+                let clip_mask = wire::LayerMask {
+                    struct_size: wire::LayerMask::WIRE_SIZE as u32,
+                    kind: SCENE_LAYER_MASK_ROUNDED_RECTANGLE,
+                    flags: 0,
+                    bounds: bm.bounds,
+                    transform: bm.transform,
+                    corner_radii_x: [0.0; 4],
+                    corner_radii_y: [0.0; 4],
+                    opacity: 1.0,
+                    ..Default::default()
+                };
+                let clip_u = build_inline_clip_uniform(clip_mask, target_shift, dpi_scale);
+                let clip_idx = self.intern_inline_clip(clip_u);
+                let layer_scissor = ScissorRect {
+                    x: 0,
+                    y: 0,
+                    width: layer_w,
+                    height: layer_h,
+                };
+                let mut mask_draws = vec![SpanDraw::AnalyticGeneral {
+                    first_index,
+                    index_count,
+                    scissor: layer_scissor,
+                    bounds: None,
+                    inline_clips: [clip_idx, 0, 0, 0],
+                    inline_clip_count: 1,
+                }];
+                let (draws_start, draws_end) =
+                    self.flush_span_slice(&mut mask_draws, layer_w, layer_h);
+                let mask_uniform_idx = self.layer_uniforms.len() as u32;
+                self.layer_uniforms
+                    .push(GpuUniforms::ortho(layer_w, layer_h, dpi_scale, [0.0, 0.0], true));
+                self.ops.push(CompiledOp::ApplyLayerMaskSpan {
+                    slot,
+                    width: layer_w,
+                    height: layer_h,
+                    uniform_idx: mask_uniform_idx,
+                    draws_start,
+                    draws_end,
+                    blend_mode: BLEND_DST_IN,
+                });
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn compile_analytic_draw(
@@ -1795,20 +2859,24 @@ impl CompilerScratch {
                 let t = mul_affine(p.transform, state.transform);
                 let color = if let Some(db) = draw_brushes {
                     let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
-                    let local_b = u32::from_le_bytes([
-                        brush_payload[b_off],
-                        brush_payload[b_off + 1],
-                        brush_payload[b_off + 2],
-                        brush_payload[b_off + 3],
-                    ]);
-                    let (_, br) =
-                        self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
-                    [
-                        br.colors[0].r,
-                        br.colors[0].g,
-                        br.colors[0].b,
-                        br.colors[0].a * br.opacity,
-                    ]
+                    if let Some(b_slice) = brush_payload.get(b_off..b_off + 4) {
+                        let local_b =
+                            u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+                        let (_, br) = self.resolve_brush(
+                            stream,
+                            db.brush_resource_index,
+                            local_b,
+                            state.opacity,
+                        )?;
+                        [
+                            br.colors[0].r,
+                            br.colors[0].g,
+                            br.colors[0].b,
+                            br.colors[0].a * br.opacity,
+                        ]
+                    } else {
+                        [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity]
+                    }
                 } else {
                     [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity]
                 };
@@ -1932,25 +3000,25 @@ impl CompilerScratch {
                     continue;
                 }
             }
-            let (brush_index, color) = if let Some(db) = draw_brushes {
-                let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
-                let local_b = u32::from_le_bytes([
-                    brush_payload[b_off],
-                    brush_payload[b_off + 1],
-                    brush_payload[b_off + 2],
-                    brush_payload[b_off + 3],
-                ]);
+            let (brush_index, color) = if let Some(db) = draw_brushes
+                && let Some(b_slice) = brush_payload.get(
+                    wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
+                ) {
+                let local_b =
+                    u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
                 let (packed, br) =
                     self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
-                (
-                    packed as f32,
-                    [
-                        br.colors[0].r,
-                        br.colors[0].g,
-                        br.colors[0].b,
-                        br.colors[0].a * br.opacity,
-                    ],
-                )
+                // For solid brushes (`brushType == 0`) with `useBrushSolidColor == false`
+                // (Rect, Ellipse, RoundedRect, Shadow), Vector.wgsl uses `input.color` as the
+                // solid color and multiplies alpha by `brush.opacity` (which already includes
+                // `br.opacity * state.opacity`). For non-solid brushes (gradients, hatches, etc.),
+                // `input.color.xy` carries the primitive center so `evalCoord = color.xy + texCoord`.
+                let color = if br.kind == SCENE_BRUSH_SOLID {
+                    [br.colors[0].r, br.colors[0].g, br.colors[0].b, br.colors[0].a]
+                } else {
+                    [p.x + p.width * 0.5, p.y + p.height * 0.5, 0.0, 1.0]
+                };
+                (packed as f32, color)
             } else {
                 (0.0, [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity])
             };
@@ -1977,6 +3045,8 @@ impl CompilerScratch {
                 index_count,
                 scissor: state.scissor,
                 bounds,
+                inline_clips: state.inline_clips,
+                inline_clip_count: state.inline_clip_count,
             });
         }
         Ok(())
@@ -2036,6 +3106,11 @@ impl CompilerScratch {
 
             let sc = map_stroke_cap(st.start_cap);
             let ec = map_stroke_cap(st.end_cap);
+            let aliased_flag = if (st.flags & POLYLINE_FLAG_EDGE_ALIASED) != 0 {
+                16u32
+            } else {
+                0u32
+            };
             let closed = (st.flags & POLYLINE_FLAG_CLOSED) != 0;
             let seg_count = if closed { n } else { n - 1 };
             let pt_base = (st.point_offset as usize) * wire::Point::WIRE_SIZE;
@@ -2141,7 +3216,7 @@ impl CompilerScratch {
                                     endpoints: [a[0], a[1], b[0], b[1]],
                                     color_rgba8,
                                     half_width: half_w,
-                                    caps_flags: seg_sc | (seg_ec << 2),
+                                    caps_flags: seg_sc | (seg_ec << 2) | aliased_flag,
                                     clip_packed,
                                 });
                                 acc.add(min_x, min_y);
@@ -2186,7 +3261,7 @@ impl CompilerScratch {
                             endpoints: [prev[0], prev[1], next[0], next[1]],
                             color_rgba8,
                             half_width: half_w,
-                            caps_flags: seg_sc | (seg_ec << 2),
+                            caps_flags: seg_sc | (seg_ec << 2) | aliased_flag,
                             clip_packed,
                         });
                         acc.add(min_x, min_y);
@@ -2299,25 +3374,20 @@ impl CompilerScratch {
             if tile.width == 0 || tile.height == 0 {
                 continue;
             }
-            let (brush_index, color) = if let Some(db) = draw_brushes {
-                let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
-                let local_b = u32::from_le_bytes([
-                    brush_payload[b_off],
-                    brush_payload[b_off + 1],
-                    brush_payload[b_off + 2],
-                    brush_payload[b_off + 3],
-                ]);
+            let (brush_index, color) = if let Some(db) = draw_brushes
+                && let Some(b_slice) = brush_payload.get(
+                    wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
+                ) {
+                let local_b =
+                    u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
                 let (packed, br) =
                     self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
-                (
-                    packed as f32,
-                    [
-                        br.colors[0].r,
-                        br.colors[0].g,
-                        br.colors[0].b,
-                        br.colors[0].a * br.opacity,
-                    ],
-                )
+                let color = if br.kind == SCENE_BRUSH_SOLID {
+                    [br.colors[0].r, br.colors[0].g, br.colors[0].b, br.colors[0].a]
+                } else {
+                    [1.0, 1.0, 1.0, 1.0]
+                };
+                (packed as f32, color)
             } else {
                 (
                     0.0,
@@ -2354,6 +3424,8 @@ impl CompilerScratch {
                 index_count,
                 scissor: state.scissor,
                 bounds,
+                inline_clips: state.inline_clips,
+                inline_clip_count: state.inline_clip_count,
             });
         }
         Ok(())
@@ -2366,39 +3438,148 @@ impl CompilerScratch {
         cmd: wire::Command,
         state: StateEntry,
         dpi_scale: f32,
+        frame_index: u64,
         cull_to_scissor: bool,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &SharedPipelineCache,
         glyph_atlas: &mut GlyphAtlas,
+        image_cache: &mut ImageTextureCache,
         outline_registry: &NativeGlyphOutlineRegistry,
+        counters: &mut NativeFrameCounters,
     ) -> Result<(), Error> {
         let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
         let res_payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
-        let res_aux = stream.resource_auxiliary(res).ok_or(Error::InvalidInput)?;
+        let res_aux = stream.resource_auxiliary(res).unwrap_or(&[]);
         let cmd_payload = stream.command_payload(cmd).ok_or(Error::InvalidInput)?;
-        let gdraw = wire::GlyphDraw::read(cmd_payload).ok_or(Error::InvalidInput)?;
-        let count = gdraw.glyph_count as usize;
-        if count == 0 {
+
+        let styled = (cmd.flags & SCENE_GLYPH_STYLED) != 0;
+        let (count, glyphs_off, has_style, style_idx, transfer) = if styled {
+            let gdraw = wire::GlyphDraw::read(cmd_payload).ok_or(Error::InvalidInput)?;
+            let count = gdraw.glyph_count as usize;
+            if count == 0 {
+                return Ok(());
+            }
+            let has_style = gdraw.style_resource_index != SCENE_NO_INDEX;
+            let (style_idx, transfer) = if has_style {
+                self.resolve_text_style(
+                    stream,
+                    gdraw.style_resource_index,
+                    gdraw.style_index,
+                    state.opacity,
+                )?
+            } else {
+                (0, 0)
+            };
+            (count, wire::GlyphDraw::WIRE_SIZE, has_style, style_idx, transfer)
+        } else {
+            let count = cmd_payload.len() / wire::PositionedGlyph::WIRE_SIZE;
+            if count == 0 {
+                return Ok(());
+            }
+            (count, 0usize, false, 0u32, 0u32)
+        };
+
+        let inv_dpi = 1.0 / dpi_scale.max(1.0e-6);
+
+        // Color glyph bitmap resource (COLR/sbix/CBDT RGBA8 bitmaps).
+        if (res.flags & SCENE_COLOR_GLYPH_BITMAPS) != 0 {
+            let t = state.transform;
+            for i in 0..count {
+                let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
+                let g = wire::PositionedGlyph::read(
+                    cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
+                )
+                .ok_or(Error::InvalidInput)?;
+                let boff = (g.outline_index as usize)
+                    .checked_mul(wire::ColorGlyphBitmap::WIRE_SIZE)
+                    .ok_or(Error::InvalidInput)?;
+                let Some(cb) = res_payload.get(boff..).and_then(wire::ColorGlyphBitmap::read) else {
+                    continue;
+                };
+                if cb.width == 0 || cb.height == 0 {
+                    continue;
+                }
+                let px_off = cb.pixel_offset as usize;
+                let row_bytes = cb.row_bytes.max(cb.width.saturating_mul(4));
+                let byte_len = (cb.height as usize)
+                    .saturating_sub(1)
+                    .saturating_mul(row_bytes as usize)
+                    .saturating_add((cb.width as usize).saturating_mul(4));
+                let Some(pixels) = res_aux.get(px_off..px_off.saturating_add(byte_len)) else {
+                    continue;
+                };
+                let bg = image_cache.get_or_upload(
+                    device,
+                    queue,
+                    pipelines,
+                    frame_index,
+                    cb.width,
+                    cb.height,
+                    row_bytes,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    pixels,
+                    false,
+                    counters,
+                );
+                let opacity = (g.color.a * state.opacity).clamp(0.0, 1.0);
+                let rw = if cb.render_width > 0.0 {
+                    cb.render_width
+                } else {
+                    cb.width as f32 * inv_dpi
+                };
+                let rh = if cb.render_height > 0.0 {
+                    cb.render_height
+                } else {
+                    cb.height as f32 * inv_dpi
+                };
+                let gx0 = g.position.x + cb.bear_x * g.atlas_to_logical_scale;
+                let gy0 = g.position.y + cb.bear_y * g.atlas_to_logical_scale;
+                let gx1 = gx0 + rw * g.atlas_to_logical_scale;
+                let gy1 = gy0 + rh * g.atlas_to_logical_scale;
+                let corners = [[gx0, gy0], [gx1, gy0], [gx1, gy1], [gx0, gy1]];
+                let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                let base = self.image_vertices.len() as u32;
+                let first_index = self.image_indices.len() as u32;
+                let mut acc = BoundsAccumulator::default();
+                for k in 0..4 {
+                    let px = t.m11 * corners[k][0] + t.m21 * corners[k][1] + t.m31;
+                    let py = t.m12 * corners[k][0] + t.m22 * corners[k][1] + t.m32;
+                    acc.add(px, py);
+                    self.image_vertices.push(VectorVertex {
+                        position: [px, py],
+                        color: [opacity, 1.0, 0.0, opacity],
+                        texture_coordinate: uvs[k],
+                        brush_index: 0.0,
+                        shape_size: [0.0, 0.0],
+                        corner_radius: 0.0,
+                        stroke_thickness: 0.0,
+                        shape_type: 1.0,
+                    });
+                }
+                self.image_indices
+                    .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                self.push_span_draw(SpanDraw::Image {
+                    first_index,
+                    index_count: 6,
+                    bind_group: bg,
+                    scissor: state.scissor,
+                    bounds: acc.pixels(dpi_scale),
+                    premultiplied: true,
+                    inline_clips: state.inline_clips,
+                    inline_clip_count: state.inline_clip_count,
+                });
+            }
             return Ok(());
         }
+
         let keyed = (res.flags & SCENE_GLYPH_OUTLINE_KEYS) != 0;
-        let has_style = gdraw.style_resource_index != SCENE_NO_INDEX;
-        let (style_idx, transfer) = if has_style {
-            self.resolve_text_style(
-                stream,
-                gdraw.style_resource_index,
-                gdraw.style_index,
-                state.opacity,
-            )?
-        } else {
-            (0, 0)
-        };
         let text_mode = self.text_styles[style_idx as usize].text_rendering_mode;
-        let binary = text_mode == SCENE_TEXT_ALIASED;
+        // Ordinary SCENE_TEXT_ALIASED uses regular GlyphRasterizer.wgsl and thresholds in
+        // TextGlyphCoverageCommon.wgsl (matching C++ `progpu_native_glyph_execution.cpp:1141`).
+        let binary = false;
         let clip_packed = self.pack_inline_clips(&state);
-        let glyphs_off = wire::GlyphDraw::WIRE_SIZE;
-        let inv_dpi = 1.0 / dpi_scale.max(1.0e-6);
 
         // Prepare direct-indexed per-frame tile cache for keyed glyph resources (1 array read per glyph!).
         if keyed
@@ -2579,7 +3760,10 @@ impl CompilerScratch {
         let mut acc = BoundsAccumulator::default();
         for i in 0..count {
             let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
-            let g = wire::PositionedGlyph::read(&cmd_payload[off..]).ok_or(Error::InvalidInput)?;
+            let g = wire::PositionedGlyph::read(
+                cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
+            )
+            .ok_or(Error::InvalidInput)?;
             let Some(tile) = resolve_tile(g.outline_index, glyph_atlas, encoder) else {
                 continue;
             };
@@ -2645,6 +3829,188 @@ impl CompilerScratch {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn compile_rgb_glyph_draw(
+        &mut self,
+        stream: BorrowedStream<'_>,
+        cmd: wire::Command,
+        state: StateEntry,
+        dpi_scale: f32,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &SharedPipelineCache,
+        glyph_atlas: &mut GlyphAtlas,
+        outline_registry: &NativeGlyphOutlineRegistry,
+    ) -> Result<(), Error> {
+        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res_payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
+        let res_aux = stream.resource_auxiliary(res).unwrap_or(&[]);
+        let cmd_payload = stream.command_payload(cmd).ok_or(Error::InvalidInput)?;
+        let rgb = wire::RgbGlyphDraw::read(cmd_payload).ok_or(Error::InvalidInput)?;
+        let count = rgb.glyph_count as usize;
+        if count == 0 {
+            return Ok(());
+        }
+        let tiles_off = wire::RgbGlyphDraw::WIRE_SIZE;
+        let needed = tiles_off.saturating_add(count.saturating_mul(wire::RgbGlyphTile::WIRE_SIZE));
+        if cmd_payload.len() < needed {
+            return Err(Error::InvalidInput);
+        }
+
+        let inv_dpi = if rgb.dpi_scale.is_finite() && rgb.dpi_scale > 0.0 {
+            1.0 / rgb.dpi_scale
+        } else {
+            1.0 / dpi_scale.max(1.0e-4)
+        };
+        let clip_packed = self.pack_inline_clips(&state);
+        let transfer = rgb.coverage_transfer;
+        let uses_keys = (res.flags & SCENE_GLYPH_OUTLINE_KEYS) != 0;
+        let mut seg_scratch = Vec::new();
+        let first = self.clip_glyphs.len() as u32;
+        let mut acc = BoundsAccumulator::default();
+
+        for i in 0..count {
+            let off = tiles_off + i * wire::RgbGlyphTile::WIRE_SIZE;
+            let gt = wire::RgbGlyphTile::read(
+                cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
+            )
+            .ok_or(Error::InvalidInput)?;
+            let tile = if uses_keys {
+                let koff = (gt.outline_index as usize) * wire::GlyphKey::WIRE_SIZE;
+                let Some(gk) = res_payload.get(koff..).and_then(wire::GlyphKey::read) else {
+                    continue;
+                };
+                let Some(entry) = outline_registry.lookup(gk.outline) else {
+                    continue;
+                };
+                let scale = if gt.scale.is_finite() && gt.scale > 0.0 {
+                    gt.scale
+                } else {
+                    gk.raster_scale
+                };
+                let sub_x = if gt.subpixel_x.is_finite() {
+                    gt.subpixel_x
+                } else {
+                    gk.subpixel_x
+                };
+                let key = GlyphAtlasKey {
+                    face_id: gk.outline.face,
+                    glyph_id: gk.outline.glyph,
+                    scale_bits: scale.to_bits(),
+                    phase_x_bits: sub_x.to_bits(),
+                    binary: false,
+                    content_hash: u64::from(gk.outline.variant),
+                };
+                glyph_atlas.resolve_or_queue(
+                    device,
+                    encoder,
+                    pipelines,
+                    key,
+                    entry.bounds,
+                    &entry.segments,
+                    scale,
+                    sub_x,
+                    false,
+                )
+            } else {
+                let ooff = (gt.outline_index as usize) * wire::GlyphOutline::WIRE_SIZE;
+                let Some(go) = res_payload.get(ooff..).and_then(wire::GlyphOutline::read) else {
+                    continue;
+                };
+                seg_scratch.clear();
+                for s in 0..go.segment_count as usize {
+                    let soff = (go.segment_offset as usize + s) * wire::PathSegment::WIRE_SIZE;
+                    if let Some(seg) = res_aux.get(soff..).and_then(wire::PathSegment::read) {
+                        seg_scratch.push(seg);
+                    }
+                }
+                let scale = if gt.scale.is_finite() && gt.scale > 0.0 {
+                    gt.scale
+                } else {
+                    go.raster_scale
+                };
+                let sub_x = if gt.subpixel_x.is_finite() {
+                    gt.subpixel_x
+                } else {
+                    go.subpixel_x
+                };
+                let content_hash = hash_wire_segments(&seg_scratch);
+                let key = GlyphAtlasKey {
+                    face_id: 0,
+                    glyph_id: gt.outline_index,
+                    scale_bits: scale.to_bits(),
+                    phase_x_bits: sub_x.to_bits(),
+                    binary: false,
+                    content_hash,
+                };
+                glyph_atlas.resolve_or_queue(
+                    device,
+                    encoder,
+                    pipelines,
+                    key,
+                    [go.min_x, go.min_y, go.max_x, go.max_y],
+                    &seg_scratch,
+                    scale,
+                    sub_x,
+                    false,
+                )
+            };
+            if tile.width == 0 || tile.height == 0 {
+                continue;
+            }
+            let pos_x = (gt.target_x as f32 - gt.x_start) * inv_dpi;
+            let pos_y = (gt.target_y as f32 - gt.y_start) * inv_dpi;
+            let t = state.transform;
+            let px = t.m11 * pos_x + t.m21 * pos_y + t.m31;
+            let py = t.m12 * pos_x + t.m22 * pos_y + t.m32;
+            let bx = [t.m11, t.m12];
+            let by = [t.m21, t.m22];
+            let bear_x = tile.x_start;
+            let bear_y = tile.y_start;
+            let w_px = tile.width as f32;
+            let h_px = tile.height as f32;
+            let lx0 = bear_x * inv_dpi;
+            let ly0 = bear_y * inv_dpi;
+            let lx1 = lx0 + w_px * inv_dpi;
+            let ly1 = ly0 + h_px * inv_dpi;
+            for [cx, cy] in [[lx0, ly0], [lx1, ly0], [lx1, ly1], [lx0, ly1]] {
+                acc.add(px + cx * bx[0] + cy * by[0], py + cx * bx[1] + cy * by[1]);
+            }
+            let flags = ((transfer & 0xFF) as f32) * 16.0;
+            self.clip_glyphs.push(GpuGlyphInstance {
+                snapped_logical_position: [px, py],
+                basis_x: bx,
+                basis_y: by,
+                bear_size: [bear_x, bear_y, w_px, h_px],
+                texture_coordinates: [
+                    tile.atlas_x as f32,
+                    tile.atlas_y as f32,
+                    (tile.atlas_x + tile.width) as f32,
+                    (tile.atlas_y + tile.height) as f32,
+                ],
+                color: [
+                    gt.foreground.r,
+                    gt.foreground.g,
+                    gt.foreground.b,
+                    gt.foreground.a * state.opacity,
+                ],
+                scale_bold_italic_flags: [1.0, 0.0, 0.0, flags],
+                brush_index: -1.0,
+                clip_packed,
+            });
+        }
+        let emitted = (self.clip_glyphs.len() as u32) - first;
+        if emitted > 0 {
+            self.push_span_draw(SpanDraw::ClipGlyph {
+                first,
+                count: emitted,
+                scissor: state.scissor,
+                bounds: acc.pixels(dpi_scale),
+            });
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn compile_image_draw(
         &mut self,
         stream: BorrowedStream<'_>,
@@ -2686,25 +4052,30 @@ impl CompilerScratch {
             (bg, ext.width.max(1), ext.height.max(1))
         } else {
             let pixels = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
-            let fmt = if (res.flags & SCENE_IMAGE_BGRA8) != 0 {
-                wgpu::TextureFormat::Bgra8Unorm
+            let (fmt, bpp) = if (res.flags & SCENE_IMAGE_R8) != 0 {
+                (wgpu::TextureFormat::R8Unorm, 1u32)
+            } else if (res.flags & SCENE_IMAGE_BGRA8) != 0 {
+                (wgpu::TextureFormat::Bgra8Unorm, 4u32)
             } else {
-                wgpu::TextureFormat::Rgba8Unorm
+                (wgpu::TextureFormat::Rgba8Unorm, 4u32)
             };
+            let img_w = img.image_width.max(1);
+            let img_h = img.image_height.max(1);
+            let min_row_bytes = img_w.saturating_mul(bpp);
             let bg = image_cache.get_or_upload(
                 device,
                 queue,
                 pipelines,
                 frame_index,
-                img.image_width.max(1),
-                img.image_height.max(1),
-                img.row_bytes.max(img.image_width * 4),
+                img_w,
+                img_h,
+                img.row_bytes.max(min_row_bytes),
                 fmt,
                 pixels,
                 nearest,
                 counters,
             );
-            (bg, img.image_width.max(1), img.image_height.max(1))
+            (bg, img_w, img_h)
         };
 
         let t = mul_affine(img.transform, state.transform);
@@ -2722,10 +4093,14 @@ impl CompilerScratch {
         let base = self.image_vertices.len() as u32;
         let first_index = self.image_indices.len() as u32;
         let premultiplied = (img.flags & SCENE_IMAGE_SOURCE_PREMULTIPLIED) != 0;
+        let ignore_alpha = (img.flags & SCENE_IMAGE_SOURCE_ALPHA_IGNORE) != 0;
+        let addr_u = ((img.flags & SCENE_IMAGE_ADDRESS_U_MASK) >> SCENE_IMAGE_ADDRESS_U_SHIFT) as f32;
+        let addr_v = ((img.flags & SCENE_IMAGE_ADDRESS_V_MASK) >> SCENE_IMAGE_ADDRESS_V_SHIFT) as f32;
+        let ignore_flag = if ignore_alpha { -1.0 } else { 0.0 };
         let v_color = if premultiplied {
-            [opacity, 1.0, 0.0, opacity]
+            [opacity, 1.0, ignore_flag, opacity]
         } else {
-            [1.0, 0.0, 0.0, opacity]
+            [1.0, 0.0, ignore_flag, opacity]
         };
         let mut acc = BoundsAccumulator::default();
         for k in 0..4 {
@@ -2738,8 +4113,8 @@ impl CompilerScratch {
                 texture_coordinate: uvs[k],
                 brush_index: 0.0,
                 shape_size: [0.0, 0.0],
-                corner_radius: 0.0,
-                stroke_thickness: 1.0,
+                corner_radius: addr_u,
+                stroke_thickness: addr_v,
                 shape_type: 1.0,
             });
         }
@@ -2752,6 +4127,8 @@ impl CompilerScratch {
             scissor: state.scissor,
             bounds: acc.pixels(dpi_scale),
             premultiplied,
+            inline_clips: state.inline_clips,
+            inline_clip_count: state.inline_clip_count,
         });
         Ok(())
     }
@@ -2832,9 +4209,11 @@ impl CompilerScratch {
             }
         }
 
-        // Gather into contiguous batched buffers & merge adjacent same-family + same-scissor draws!
+        // Gather into contiguous batched buffers & merge adjacent same-family + same-scissor draws
+        // strictly within the current span (`self.encoded_draws.len() > draws_start`)!
         for k in 0..self.sorted_order.len() {
             let (_, idx) = self.sorted_order[k];
+            let can_merge = self.encoded_draws.len() > draws_start;
             match &span[idx] {
                 SpanDraw::SolidBox { first, count, opaque, scissor, .. } => {
                     let first = *first;
@@ -2845,12 +4224,13 @@ impl CompilerScratch {
                     self.batched_solid_boxes.extend_from_slice(
                         &self.solid_boxes[first as usize..(first + count) as usize],
                     );
-                    if let Some(EncodedDraw::SolidBox {
-                        first: rf,
-                        count: rc,
-                        opaque: ro,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::SolidBox {
+                            first: rf,
+                            count: rc,
+                            opaque: ro,
+                            scissor: rs,
+                        }) = self.encoded_draws.last_mut()
                         && *ro == opaque
                         && *rs == scissor
                         && *rf + *rc == dst_first
@@ -2873,11 +4253,12 @@ impl CompilerScratch {
                     self.batched_strokes.extend_from_slice(
                         &self.strokes[first as usize..(first + count) as usize],
                     );
-                    if let Some(EncodedDraw::Stroke {
-                        first: rf,
-                        count: rc,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::Stroke {
+                            first: rf,
+                            count: rc,
+                            scissor: rs,
+                        }) = self.encoded_draws.last_mut()
                         && *rs == scissor
                         && *rf + *rc == dst_first
                     {
@@ -2898,11 +4279,12 @@ impl CompilerScratch {
                     self.batched_upright_glyphs.extend_from_slice(
                         &self.upright_glyphs[first as usize..(first + count) as usize],
                     );
-                    if let Some(EncodedDraw::UprightGlyph {
-                        first: rf,
-                        count: rc,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::UprightGlyph {
+                            first: rf,
+                            count: rc,
+                            scissor: rs,
+                        }) = self.encoded_draws.last_mut()
                         && *rs == scissor
                         && *rf + *rc == dst_first
                     {
@@ -2923,11 +4305,12 @@ impl CompilerScratch {
                     self.batched_clip_glyphs.extend_from_slice(
                         &self.clip_glyphs[first as usize..(first + count) as usize],
                     );
-                    if let Some(EncodedDraw::ClipGlyph {
-                        first: rf,
-                        count: rc,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::ClipGlyph {
+                            first: rf,
+                            count: rc,
+                            scissor: rs,
+                        }) = self.encoded_draws.last_mut()
                         && *rs == scissor
                         && *rf + *rc == dst_first
                     {
@@ -2940,20 +4323,34 @@ impl CompilerScratch {
                         });
                     }
                 }
-                SpanDraw::AnalyticGeneral { first_index, index_count, scissor, .. } => {
+                SpanDraw::AnalyticGeneral {
+                    first_index,
+                    index_count,
+                    scissor,
+                    inline_clips,
+                    inline_clip_count,
+                    ..
+                } => {
                     let first_index = *first_index;
                     let index_count = *index_count;
                     let scissor = *scissor;
+                    let inline_clips = *inline_clips;
+                    let inline_clip_count = *inline_clip_count;
                     let dst_first = self.batched_vector_indices.len() as u32;
                     self.batched_vector_indices.extend_from_slice(
                         &self.vector_indices[first_index as usize..(first_index + index_count) as usize],
                     );
-                    if let Some(EncodedDraw::AnalyticGeneral {
-                        first_index: rf,
-                        index_count: rc,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::AnalyticGeneral {
+                            first_index: rf,
+                            index_count: rc,
+                            scissor: rs,
+                            inline_clips: rcl,
+                            inline_clip_count: rcc,
+                        }) = self.encoded_draws.last_mut()
                         && *rs == scissor
+                        && *rcc == inline_clip_count
+                        && *rcl == inline_clips
                         && *rf + *rc == dst_first
                     {
                         *rc += index_count;
@@ -2962,23 +4359,39 @@ impl CompilerScratch {
                             first_index: dst_first,
                             index_count,
                             scissor,
+                            inline_clips,
+                            inline_clip_count,
                         });
                     }
                 }
-                SpanDraw::Path { first_index, index_count, scissor, .. } => {
+                SpanDraw::Path {
+                    first_index,
+                    index_count,
+                    scissor,
+                    inline_clips,
+                    inline_clip_count,
+                    ..
+                } => {
                     let first_index = *first_index;
                     let index_count = *index_count;
                     let scissor = *scissor;
+                    let inline_clips = *inline_clips;
+                    let inline_clip_count = *inline_clip_count;
                     let dst_first = self.batched_path_indices.len() as u32;
                     self.batched_path_indices.extend_from_slice(
                         &self.path_indices[first_index as usize..(first_index + index_count) as usize],
                     );
-                    if let Some(EncodedDraw::Path {
-                        first_index: rf,
-                        index_count: rc,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::Path {
+                            first_index: rf,
+                            index_count: rc,
+                            scissor: rs,
+                            inline_clips: rcl,
+                            inline_clip_count: rcc,
+                        }) = self.encoded_draws.last_mut()
                         && *rs == scissor
+                        && *rcc == inline_clip_count
+                        && *rcl == inline_clips
                         && *rf + *rc == dst_first
                     {
                         *rc += index_count;
@@ -2987,6 +4400,8 @@ impl CompilerScratch {
                             first_index: dst_first,
                             index_count,
                             scissor,
+                            inline_clips,
+                            inline_clip_count,
                         });
                     }
                 }
@@ -2996,6 +4411,8 @@ impl CompilerScratch {
                     bind_group,
                     scissor,
                     premultiplied,
+                    inline_clips,
+                    inline_clip_count,
                     ..
                 } => {
                     let dst_first = self.batched_image_indices.len() as u32;
@@ -3008,6 +4425,8 @@ impl CompilerScratch {
                         bind_group: bind_group.clone(),
                         scissor: *scissor,
                         premultiplied: *premultiplied,
+                        inline_clips: *inline_clips,
+                        inline_clip_count: *inline_clip_count,
                     });
                 }
                 SpanDraw::GroupPageComposite {
@@ -3015,24 +4434,33 @@ impl CompilerScratch {
                     first_index,
                     index_count,
                     scissor,
+                    inline_clips,
+                    inline_clip_count,
                     ..
                 } => {
                     let page = *page;
                     let first_index = *first_index;
                     let index_count = *index_count;
                     let scissor = *scissor;
+                    let inline_clips = *inline_clips;
+                    let inline_clip_count = *inline_clip_count;
                     let dst_first = self.batched_image_indices.len() as u32;
                     self.batched_image_indices.extend_from_slice(
                         &self.image_indices[first_index as usize..(first_index + index_count) as usize],
                     );
-                    if let Some(EncodedDraw::GroupPageComposite {
-                        page: rp,
-                        first_index: rf,
-                        index_count: rc,
-                        scissor: rs,
-                    }) = self.encoded_draws.last_mut()
+                    if can_merge
+                        && let Some(EncodedDraw::GroupPageComposite {
+                            page: rp,
+                            first_index: rf,
+                            index_count: rc,
+                            scissor: rs,
+                            inline_clips: rcl,
+                            inline_clip_count: rcc,
+                        }) = self.encoded_draws.last_mut()
                         && *rp == page
                         && *rs == scissor
+                        && *rcc == inline_clip_count
+                        && *rcl == inline_clips
                         && *rf + *rc == dst_first
                     {
                         *rc += index_count;
@@ -3042,6 +4470,8 @@ impl CompilerScratch {
                             first_index: dst_first,
                             index_count,
                             scissor,
+                            inline_clips,
+                            inline_clip_count,
                         });
                     }
                 }
@@ -3211,7 +4641,7 @@ fn build_inline_clip_uniform(
         corner_radii_x: mask.corner_radii_x,
         corner_radii_y: mask.corner_radii_y,
         options: [
-            if axis_area { 2.0 } else { 1.0 },
+            if axis_area { 5.0 } else { 2.0 },
             mask.opacity.clamp(0.0, 1.0),
             0.0,
             0.0,
@@ -3239,13 +4669,18 @@ fn emit_general_analytic_quad(
         PRIMITIVE_RECTANGLE => 0.0f32,
         PRIMITIVE_ELLIPSE => 1.0f32,
         PRIMITIVE_ROUNDED_RECTANGLE => 2.0f32,
-        PRIMITIVE_SHADOW => 11.0f32,
+        PRIMITIVE_SHADOW => 28.0f32,
         _ => 0.0f32,
     };
     let shape_type = if (p.flags & PRIMITIVE_FLAG_EDGE_ALIASED) != 0 {
         shape_type_base + 1000.0
     } else {
         shape_type_base
+    };
+    let corner_radius = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE || p.kind == PRIMITIVE_SHADOW {
+        p.corner_radius.clamp(0.0, hw.min(hh))
+    } else {
+        p.corner_radius
     };
     let cx = p.x + hw;
     let cy = p.y + hh;
@@ -3264,7 +4699,7 @@ fn emit_general_analytic_quad(
             texture_coordinate: [lx, ly],
             brush_index,
             shape_size: [p.width, p.height],
-            corner_radius: p.corner_radius,
+            corner_radius,
             stroke_thickness: p.stroke_thickness,
             shape_type,
         });
@@ -3272,7 +4707,6 @@ fn emit_general_analytic_quad(
     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn emit_path_atlas_quad(
     vertices: &mut Vec<VectorVertex>,
@@ -3304,7 +4738,7 @@ fn emit_path_atlas_quad(
             color,
             texture_coordinate: uvs[k],
             brush_index,
-            shape_size: [px, py],
+            shape_size: [corners[k][0], corners[k][1]],
             corner_radius: 1.0,
             stroke_thickness: 0.0,
             shape_type: 4.0, // Path atlas coverage shape type in Vector.wgsl
@@ -3321,7 +4755,7 @@ fn make_layer_quad(x0: f32, y0: f32, x1: f32, y1: f32, opacity: f32) -> [VectorV
         brush_index: 0.0,
         shape_size: [0.0, 0.0],
         corner_radius: 0.0,
-        stroke_thickness: 1.0,
+        stroke_thickness: 0.0,
         shape_type: 1.0,
     };
     [
@@ -3441,7 +4875,7 @@ fn write_perspective_layer_triangles(
             brush_index: 0.0,
             shape_size: [0.0, 0.0],
             corner_radius: 0.0,
-            stroke_thickness: 1.0,
+            stroke_thickness: 0.0,
             shape_type: q,
         };
     }

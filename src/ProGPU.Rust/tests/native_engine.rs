@@ -803,7 +803,7 @@ fn text_upright_keyed_outlines_perspective_layer_and_group_delta() {
     }));
     b.push_cmd(
         SCENE_COMMAND_DRAW_GLYPH_RUN,
-        0,
+        SCENE_GLYPH_STYLED,
         glyph_res,
         SCENE_NO_INDEX,
         &glyph_cmd_payload,

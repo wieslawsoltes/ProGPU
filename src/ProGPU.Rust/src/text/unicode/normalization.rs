@@ -222,6 +222,17 @@ pub fn default_data() -> Result<&'static NormalizationData<'static>, UnicodeErro
     .as_ref()
     .map_err(|e| *e)
 }
+/// Process-wide owned [`NormalizationPlan`] backed by the shared ProGPU normalization resource.
+pub fn default_plan() -> Result<&'static NormalizationPlan, UnicodeError> {
+    static PLAN: OnceLock<Result<NormalizationPlan, UnicodeError>> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        NormalizationPlan::new(
+            include_bytes!("../../../../ProGPU.Text/UnicodeNormalizationData.bin").as_slice(),
+        )
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
 /// Required capacity is the complete decomposition inventory, even for composed
 /// output. Validate every scalar before writing; reject counts above u32::MAX.
 pub fn scalar_capacity(

@@ -194,6 +194,11 @@ impl GlyphAtlas {
     }
 
     #[inline]
+    pub fn last_staging_bytes(&self) -> u32 {
+        self.staging_bytes
+    }
+
+    #[inline]
     pub fn stats(&self) -> (u64, u64, u64) {
         (1, self.evictions, self.growths)
     }
@@ -238,8 +243,9 @@ impl GlyphAtlas {
         let y0 = (-bounds[3] * scale).floor() - pad;
         let x1 = (bounds[2] * scale + subpixel_x).ceil() + pad;
         let y1 = (-bounds[1] * scale).ceil() + pad;
-        let w = ((x1 - x0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
-        let h = ((y1 - y0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
+        let max_tile = MAX_ATLAS_SIZE.saturating_sub(ATLAS_GUTTER * 2);
+        let w = ((x1 - x0).max(1.0) as u32).min(max_tile);
+        let h = ((y1 - y0).max(1.0) as u32).min(max_tile);
 
         let (ax, ay) = self.allocate_slot(device, encoder, pipelines, w, h);
         let tile = AtlasTile {
@@ -301,12 +307,15 @@ impl GlyphAtlas {
     ) -> (u32, u32) {
         let need_w = w + ATLAS_GUTTER;
         let need_h = h + ATLAS_GUTTER;
-        if self.shelf_x + need_w > self.size {
-            self.shelf_x = ATLAS_GUTTER;
-            self.shelf_y += self.row_height + ATLAS_GUTTER;
-            self.row_height = 0;
-        }
-        if self.shelf_y + need_h > self.size {
+        loop {
+            if self.shelf_x + need_w > self.size {
+                self.shelf_x = ATLAS_GUTTER;
+                self.shelf_y += self.row_height + ATLAS_GUTTER;
+                self.row_height = 0;
+            }
+            if self.shelf_x + need_w <= self.size && self.shelf_y + need_h <= self.size {
+                break;
+            }
             if self.size < MAX_ATLAS_SIZE {
                 let new_size = (self.size * 2).min(MAX_ATLAS_SIZE);
                 let (new_tex, new_view) =
@@ -349,6 +358,7 @@ impl GlyphAtlas {
                 self.row_height = 0;
                 self.epoch += 1;
                 self.evictions += 1;
+                break;
             }
         }
         let x = self.shelf_x;
@@ -412,24 +422,16 @@ impl GlyphAtlas {
         let uni_buf = self.uniform_buf.buffer().expect("uniform_buf");
         let cov_buf = self.coverage_buf.buffer().expect("coverage_buf");
 
-        let mut gray_pipe = None;
-        let mut bin_pipe = None;
+        let gray_pipe = pipelines.get_compute(PipelineKey::GlyphRaster, counters);
         {
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ProGPU glyph atlas compute"),
                 timestamp_writes: None,
             });
             counters.compute_pass_count += 1;
+            cpass.set_pipeline(&gray_pipe);
             for (i, p) in self.pending.iter().enumerate() {
-                let pipe = if p.binary {
-                    bin_pipe.get_or_insert_with(|| {
-                        pipelines.get_compute(PipelineKey::BinaryGlyphRaster, counters)
-                    })
-                } else {
-                    gray_pipe.get_or_insert_with(|| {
-                        pipelines.get_compute(PipelineKey::GlyphRaster, counters)
-                    })
-                };
+                let _ = p.binary;
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("ProGPU glyph raster bg"),
                     layout: &pipelines.layouts.glyph_compute,
@@ -456,7 +458,6 @@ impl GlyphAtlas {
                         },
                     ],
                 });
-                cpass.set_pipeline(pipe);
                 cpass.set_bind_group(0, &bg, &[]);
                 let wg_x = p.tile.width.div_ceil(64).max(1);
                 let wg_y = p.tile.height.div_ceil(16).max(1);
@@ -582,6 +583,8 @@ pub(crate) struct PathAtlasKey {
 
 struct PendingPathRaster {
     tile: AtlasTile,
+    pixel_x_start: f32,
+    pixel_y_start: f32,
     record_index: u32,
     scale_x: f32,
     scale_y: f32,
@@ -662,7 +665,9 @@ impl PathAtlas {
             dummy_combine_buf,
             coverage_buf: GrowBuffer::new(
                 "ProGPU path coverage staging",
-                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
                 128 * 1024,
             ),
             scatter_buf: GrowBuffer::new("ProGPU path scatter", wgpu::BufferUsages::STORAGE, 8 * 1024),
@@ -678,6 +683,11 @@ impl PathAtlas {
     #[inline]
     pub fn size(&self) -> u32 {
         self.size
+    }
+
+    #[inline]
+    pub fn last_staging_bytes(&self) -> u32 {
+        self.staging_bytes
     }
 
     pub fn begin_frame(&mut self) {
@@ -734,17 +744,20 @@ impl PathAtlas {
         let y0 = (bounds[1] * scale_y + subpixel_y - pad).floor();
         let x1 = (bounds[2] * scale_x + subpixel_x + pad).ceil();
         let y1 = (bounds[3] * scale_y + subpixel_y + pad).ceil();
-        let w = ((x1 - x0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
-        let h = ((y1 - y0).max(1.0) as u32).min(self.size.saturating_sub(ATLAS_GUTTER * 2));
+        let max_tile = MAX_ATLAS_SIZE.saturating_sub(ATLAS_GUTTER * 2);
+        let w = ((x1 - x0).max(1.0) as u32).min(max_tile);
+        let h = ((y1 - y0).max(1.0) as u32).min(max_tile);
 
         let (ax, ay) = self.allocate_slot(device, encoder, pipelines, w, h);
+        let pixel_x_start = x0 - subpixel_x;
+        let pixel_y_start = y0 - subpixel_y;
         let tile = AtlasTile {
             atlas_x: ax,
             atlas_y: ay,
             width: w,
             height: h,
-            x_start: (x0 - subpixel_x) / scale_x,
-            y_start: (y0 - subpixel_y) / scale_y,
+            x_start: pixel_x_start / scale_x,
+            y_start: pixel_y_start / scale_y,
         };
         let start_seg = self.segments.len() as u32;
         let mut only_lines = true;
@@ -783,6 +796,8 @@ impl PathAtlas {
         self.staging_bytes = offset.saturating_add(row_bytes.saturating_mul(h));
         self.pending.push(PendingPathRaster {
             tile,
+            pixel_x_start,
+            pixel_y_start,
             record_index,
             scale_x,
             scale_y,
@@ -806,12 +821,15 @@ impl PathAtlas {
     ) -> (u32, u32) {
         let need_w = w + ATLAS_GUTTER;
         let need_h = h + ATLAS_GUTTER;
-        if self.shelf_x + need_w > self.size {
-            self.shelf_x = ATLAS_GUTTER;
-            self.shelf_y += self.row_height + ATLAS_GUTTER;
-            self.row_height = 0;
-        }
-        if self.shelf_y + need_h > self.size {
+        loop {
+            if self.shelf_x + need_w > self.size {
+                self.shelf_x = ATLAS_GUTTER;
+                self.shelf_y += self.row_height + ATLAS_GUTTER;
+                self.row_height = 0;
+            }
+            if self.shelf_x + need_w <= self.size && self.shelf_y + need_h <= self.size {
+                break;
+            }
             if self.size < MAX_ATLAS_SIZE {
                 let new_size = (self.size * 2).min(MAX_ATLAS_SIZE);
                 let (new_tex, new_view) =
@@ -850,6 +868,7 @@ impl PathAtlas {
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y = ATLAS_GUTTER;
                 self.row_height = 0;
+                break;
             }
         }
         let x = self.shelf_x;
@@ -923,8 +942,8 @@ impl PathAtlas {
             for &idx in &order[start..end] {
                 let p = &self.pending[idx];
                 let u = GpuPathUniforms {
-                    x_start: p.tile.x_start,
-                    y_start: p.tile.y_start,
+                    x_start: p.pixel_x_start,
+                    y_start: p.pixel_y_start,
                     scale_x: p.scale_x,
                     scale_y: p.scale_y,
                     path_index: p.record_index,
@@ -950,6 +969,8 @@ impl PathAtlas {
         let seg_buf = self.segment_buf.buffer().expect("segment_buf");
         let uni_buf = self.uniform_buf.buffer().expect("uniform_buf");
         let cov_buf = self.coverage_buf.buffer().expect("coverage_buf");
+        let clear_bytes = (u64::from(self.staging_bytes).max(256)).div_ceil(4) * 4;
+        encoder.clear_buffer(cov_buf, 0, Some(clear_bytes));
         let pipe = pipelines.get_compute(kernel, counters);
 
         {
@@ -1099,6 +1120,7 @@ struct CachedImageKey {
     hash: u64,
     width: u32,
     height: u32,
+    row_bytes: u32,
     format: wgpu::TextureFormat,
 }
 
@@ -1168,10 +1190,20 @@ impl ImageTextureCache {
         nearest: bool,
         counters: &mut NativeFrameCounters,
     ) -> wgpu::BindGroup {
+        let max_dim = device.limits().max_texture_dimension_2d.max(1);
+        let width = width.clamp(1, max_dim);
+        let height = height.clamp(1, max_dim);
+        let bpp: u32 = match format {
+            wgpu::TextureFormat::R8Unorm => 1,
+            _ => 4,
+        };
+        let min_row = width.saturating_mul(bpp);
+        let row_bytes = row_bytes.max(min_row);
         let key = CachedImageKey {
             hash: hash_image_bytes(pixels),
             width,
             height,
+            row_bytes,
             format,
         };
         if let Some(entry) = self.entries.get_mut(&key) {
@@ -1182,6 +1214,20 @@ impl ImageTextureCache {
                 entry.linear_bg.clone()
             };
         }
+        let needed_bytes = (height as usize)
+            .saturating_sub(1)
+            .saturating_mul(row_bytes as usize)
+            .saturating_add(min_row as usize);
+        let padded_storage;
+        let upload_slice: &[u8] = if pixels.len() >= needed_bytes {
+            pixels
+        } else {
+            let mut buf = vec![0u8; needed_bytes];
+            let copy_len = pixels.len().min(needed_bytes);
+            buf[..copy_len].copy_from_slice(&pixels[..copy_len]);
+            padded_storage = buf;
+            &padded_storage
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ProGPU cached inline image"),
             size: wgpu::Extent3d {
@@ -1203,7 +1249,7 @@ impl ImageTextureCache {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            pixels,
+            upload_slice,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(row_bytes),
@@ -1215,7 +1261,7 @@ impl ImageTextureCache {
                 depth_or_array_layers: 1,
             },
         );
-        counters.texture_upload_bytes += pixels.len() as u64;
+        counters.texture_upload_bytes += upload_slice.len() as u64;
         counters.texture_write_count += 1;
         let view = texture.create_view(&Default::default());
         let linear_bg = build_texture_bind_group(

@@ -229,7 +229,7 @@ fn default_group_properties() -> wire::GroupProperties {
 }
 
 /// Retained scene group tree supporting atomic delta updates.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct GroupTree {
     pub generation: u64,
     pub root_children: Vec<u64>,
@@ -238,6 +238,21 @@ pub(crate) struct GroupTree {
 }
 
 impl GroupTree {
+    fn is_ancestor(&self, ancestor_id: u64, mut node_id: u64) -> bool {
+        let mut guard = 0usize;
+        while node_id != 0 && guard <= self.nodes.len() {
+            if node_id == ancestor_id {
+                return true;
+            }
+            let Some(node) = self.nodes.get(&node_id) else {
+                break;
+            };
+            node_id = node.parent_id;
+            guard += 1;
+        }
+        false
+    }
+
     pub fn apply_delta(&mut self, stream: BorrowedStream<'_>) -> Result<NativeGroupDeltaMetrics, Error> {
         if !stream.is_group_delta() || stream.resource_count() != 0 {
             return Err(Error::InvalidInput);
@@ -275,14 +290,15 @@ impl GroupTree {
             }
         }
 
-        // Apply atomically.
+        // Apply on a working copy so any mid-delta error leaves `self` untouched (atomic!).
+        let mut next = self.clone();
         for i in 0..cmd_count {
             let cmd = stream.command(i).ok_or(Error::InvalidInput)?;
             let payload = stream.command_payload(cmd).ok_or(Error::InvalidInput)?;
             let rec = wire::GroupRecord::read(payload).ok_or(Error::InvalidInput)?;
             match cmd.kind {
                 SCENE_COMMAND_GROUP_ADD => {
-                    if self.nodes.contains_key(&rec.group_id) {
+                    if next.nodes.contains_key(&rec.group_id) {
                         return Err(Error::InvalidInput);
                     }
                     let mut node = GroupNode {
@@ -290,11 +306,11 @@ impl GroupTree {
                         ..Default::default()
                     };
                     apply_props(&mut node.properties, &rec.properties);
-                    self.insert_child(rec.parent_id, rec.index, rec.group_id)?;
-                    self.nodes.insert(rec.group_id, node);
+                    next.insert_child(rec.parent_id, rec.index, rec.group_id)?;
+                    next.nodes.insert(rec.group_id, node);
                 }
                 SCENE_COMMAND_GROUP_REMOVE => {
-                    self.remove_subtree(rec.group_id);
+                    next.remove_subtree(rec.group_id);
                 }
                 SCENE_COMMAND_GROUP_CONTENT => {
                     let frag = if rec.fragment_size == 0 {
@@ -305,42 +321,49 @@ impl GroupTree {
                         &stream.bytes()[start..end]
                     };
                     let hash = hash_bytes(frag);
-                    let node = self.nodes.get_mut(&rec.group_id).ok_or(Error::InvalidInput)?;
+                    let node = next.nodes.get_mut(&rec.group_id).ok_or(Error::InvalidInput)?;
                     if node.content_hash == hash && node.content.as_slice() == frag {
                         metrics.contents_unchanged += 1;
                     } else {
-                        self.total_content_bytes = self
+                        next.total_content_bytes = next
                             .total_content_bytes
                             .saturating_sub(node.content.len() as u64);
                         node.content.clear();
                         node.content.extend_from_slice(frag);
                         node.content_hash = hash;
-                        self.total_content_bytes += node.content.len() as u64;
+                        next.total_content_bytes += node.content.len() as u64;
                         metrics.contents_replaced += 1;
                     }
                 }
                 SCENE_COMMAND_GROUP_PROPERTIES => {
-                    let node = self.nodes.get_mut(&rec.group_id).ok_or(Error::InvalidInput)?;
+                    let node = next.nodes.get_mut(&rec.group_id).ok_or(Error::InvalidInput)?;
                     apply_props(&mut node.properties, &rec.properties);
                 }
                 SCENE_COMMAND_GROUP_MOVE => {
-                    let old_parent = self
+                    let old_parent = next
                         .nodes
                         .get(&rec.group_id)
                         .ok_or(Error::InvalidInput)?
                         .parent_id;
-                    self.detach_child(old_parent, rec.group_id);
-                    self.insert_child(rec.parent_id, rec.index, rec.group_id)?;
-                    if let Some(node) = self.nodes.get_mut(&rec.group_id) {
+                    if rec.parent_id != 0 && next.is_ancestor(rec.group_id, rec.parent_id) {
+                        return Err(Error::InvalidInput);
+                    }
+                    if rec.parent_id != 0 && !next.nodes.contains_key(&rec.parent_id) {
+                        return Err(Error::InvalidInput);
+                    }
+                    next.detach_child(old_parent, rec.group_id);
+                    next.insert_child(rec.parent_id, rec.index, rec.group_id)?;
+                    if let Some(node) = next.nodes.get_mut(&rec.group_id) {
                         node.parent_id = rec.parent_id;
                     }
                 }
                 _ => return Err(Error::InvalidInput),
             }
         }
-        self.generation = stream.header().generation;
-        metrics.group_count = self.nodes.len() as u64;
-        metrics.content_bytes = self.total_content_bytes;
+        next.generation = stream.header().generation;
+        metrics.group_count = next.nodes.len() as u64;
+        metrics.content_bytes = next.total_content_bytes;
+        *self = next;
         Ok(metrics)
     }
 

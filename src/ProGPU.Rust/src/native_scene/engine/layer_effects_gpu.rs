@@ -354,6 +354,12 @@ impl NativeLayerEffects {
             || !all_finite(&params.k)
             || !affine_finite(params.pixel_to_drawing)
             || !rect_finite(params.grid)
+            || (params.operation == 0
+                && params.blend_mode == 1
+                && (params.grid_columns == 0
+                    || params.grid_rows == 0
+                    || params.grid.width <= 0.0
+                    || params.grid.height <= 0.0))
         {
             return Err(Error::InvalidInput);
         }
@@ -521,6 +527,7 @@ impl NativeLayerEffects {
         {
             return Err(Error::InvalidInput);
         }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -553,6 +560,22 @@ impl NativeLayerEffects {
             "vs_main",
             "fs_main",
         );
+        let validation_err = {
+            use std::future::Future;
+            let mut fut = std::pin::pin!(scope.pop());
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    std::task::Poll::Ready(err) => break err,
+                    std::task::Poll::Pending => {
+                        let _ = self.device.poll(wgpu::PollType::Poll);
+                    }
+                }
+            }
+        };
+        if validation_err.is_some() {
+            return Err(Error::InvalidInput);
+        }
         let uniforms = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ProGPU layer effect program uniforms"),
             size: u64::from(uniform_size),
@@ -621,6 +644,8 @@ impl NativeLayerEffects {
             &program.layout,
             &entries,
             target.output_view,
+            target.width,
+            target.height,
         );
         Ok(())
     }
@@ -667,7 +692,14 @@ impl NativeLayerEffects {
             },
         ];
         let pipeline = self.pipelines[index].as_ref().expect("created pipeline");
-        self.submit_pass(pipeline, &self.layout, &entries, target.output_view);
+        self.submit_pass(
+            pipeline,
+            &self.layout,
+            &entries,
+            target.output_view,
+            target.width,
+            target.height,
+        );
         Ok(())
     }
 
@@ -677,6 +709,8 @@ impl NativeLayerEffects {
         layout: &wgpu::BindGroupLayout,
         entries: &[wgpu::BindGroupEntry<'_>],
         output: &wgpu::TextureView,
+        width: u32,
+        height: u32,
     ) {
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ProGPU layer effect"),
@@ -702,6 +736,8 @@ impl NativeLayerEffects {
                 })],
                 ..Default::default()
             });
+            pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(0, 0, width, height);
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..3, 0..1);

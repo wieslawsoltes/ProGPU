@@ -33,7 +33,7 @@ pub use pipelines::{NativeFrameCounters, NativePrewarmStatus, SharedPipelineCach
 pub use stream::{NativeGroupDeltaMetrics, NativeGroupInfo};
 
 use atlas::{GlyphAtlas, ImageTextureCache, PathAtlas, build_texture_bind_group};
-use compiler::{CompiledOp, CompilerScratch, EncodedDraw, ScissorRect};
+use compiler::{CompiledLayerEffect, CompiledOp, CompilerScratch, EncodedDraw, ScissorRect};
 use pipelines::{PipelineKey, needs_advanced_blend};
 use range_upload::GrowBuffer;
 use records::*;
@@ -89,9 +89,11 @@ enum SpanTarget {
     Root,
     LayerSlot(usize),
     GroupPage(usize),
+    MaskSlot,
 }
 
 struct LayerSlot {
+    format: wgpu::TextureFormat,
     width: u32,
     height: u32,
     tex_width: u32,
@@ -150,6 +152,7 @@ impl LayerSlot {
             }],
         });
         Self {
+            format,
             width: w,
             height: h,
             tex_width: w,
@@ -190,7 +193,7 @@ impl LayerSlot {
         let h = height.max(1);
         self.width = w;
         self.height = h;
-        if self.tex_width == w && self.tex_height == h {
+        if self.format == format && self.tex_width == w && self.tex_height == h {
             return false;
         }
         let (texture, view) = create_layer_texture(device, format, w, h, "ProGPU layer target");
@@ -201,6 +204,7 @@ impl LayerSlot {
             &view,
             "ProGPU layer sample bg",
         );
+        self.format = format;
         self.texture = texture;
         self.view = view;
         self.tex_width = w;
@@ -227,11 +231,11 @@ impl LayerSlot {
         let h = height.max(1);
         self.width = w;
         self.height = h;
-        if w <= self.tex_width && h <= self.tex_height {
+        if self.format == format && w <= self.tex_width && h <= self.tex_height {
             return false;
         }
-        let new_w = self.tex_width.max(w);
-        let new_h = self.tex_height.max(h);
+        let new_w = if self.format == format { self.tex_width.max(w) } else { w };
+        let new_h = if self.format == format { self.tex_height.max(h) } else { h };
         let (texture, view) = create_layer_texture(device, format, new_w, new_h, "ProGPU layer target");
         self.sample_bg = build_texture_bind_group(
             device,
@@ -240,6 +244,7 @@ impl LayerSlot {
             &view,
             "ProGPU layer sample bg",
         );
+        self.format = format;
         self.texture = texture;
         self.view = view;
         self.tex_width = new_w;
@@ -324,8 +329,6 @@ pub struct NativeEngine {
     layer_vertex_buf: GrowBuffer,
     layer_uniform_staging_buf: GrowBuffer,
     layer_index_buf: wgpu::Buffer,
-    blur_uniform_buf: wgpu::Buffer,
-    shadow_uniform_buf: wgpu::Buffer,
 
     // Cached root bind groups (invalidated only when buffer generations advance)
     root_fast_bg: Option<wgpu::BindGroup>,
@@ -340,6 +343,7 @@ pub struct NativeEngine {
     // Pooled layer slots, pre-rendered group pages & root destination-sampling backing slot (PR #511)
     layer_slots: Vec<LayerSlot>,
     group_page_slots: Vec<LayerSlot>,
+    mask_slot: Option<LayerSlot>,
     root_dest_slot: Option<LayerSlot>,
     dest_snapshot_slot: Option<LayerSlot>,
 
@@ -355,6 +359,8 @@ pub struct NativeEngine {
     counters: NativeFrameCounters,
     last_published_counters: NativeFrameCounters,
     last_layer_metrics: wire::LayerMetrics,
+    last_scene_metrics: wire::Metrics,
+    last_frame_metrics: wire::FrameMetrics,
 }
 
 impl NativeEngine {
@@ -440,19 +446,6 @@ impl NativeEngine {
         });
         queue.write_buffer(&layer_index_buf, 0, bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]));
 
-        let blur_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ProGPU blur params"),
-            size: size_of::<GpuGaussianBlurParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let shadow_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ProGPU drop shadow params"),
-            size: size_of::<GpuDropShadowParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let small = (engine_flags & u64::from(ENGINE_MEMORY_PROFILE_BROWSER)) != 0;
         let v_init = if small { 16 * 1024 } else { 64 * 1024 };
         let i_init = if small { 4 * 1024 } else { 16 * 1024 };
@@ -495,8 +488,6 @@ impl NativeEngine {
                 4 * 1024,
             ),
             layer_index_buf,
-            blur_uniform_buf,
-            shadow_uniform_buf,
             root_fast_bg: None,
             root_fast_clip_gen: u64::MAX,
             root_text_clip_bg: None,
@@ -507,6 +498,7 @@ impl NativeEngine {
             root_vector_stop_gen: u64::MAX,
             layer_slots: Vec::new(),
             group_page_slots: Vec::new(),
+            mask_slot: None,
             root_dest_slot: None,
             dest_snapshot_slot: None,
             retained_scenes: HashMap::new(),
@@ -518,6 +510,8 @@ impl NativeEngine {
             counters: NativeFrameCounters::default(),
             last_published_counters: NativeFrameCounters::default(),
             last_layer_metrics: wire::LayerMetrics::default(),
+            last_scene_metrics: wire::Metrics::default(),
+            last_frame_metrics: wire::FrameMetrics::default(),
         })
     }
 
@@ -608,6 +602,11 @@ impl NativeEngine {
         self.pending_present_copy = Some((source, destination));
     }
 
+    /// Clears any queued present copy (e.g. if rendering fails before submission).
+    pub fn clear_present_copy(&mut self) {
+        self.pending_present_copy = None;
+    }
+
     /// Prewarms the common fast UI pipeline set for this engine's target format.
     pub fn prewarm(&self) -> NativePrewarmStatus {
         self.pipelines.prewarm_common(self.format)
@@ -626,6 +625,16 @@ impl NativeEngine {
     /// Returns layer metrics for the last frame.
     pub fn layer_metrics(&self) -> wire::LayerMetrics {
         self.last_layer_metrics
+    }
+
+    /// Returns scene metrics for the last submitted/rendered scene.
+    pub fn last_scene_metrics(&self) -> wire::Metrics {
+        self.last_scene_metrics
+    }
+
+    /// Returns frame metrics for the last rendered frame.
+    pub fn last_frame_metrics(&self) -> wire::FrameMetrics {
+        self.last_frame_metrics
     }
 
     /// Releases temporary CPU/GPU staging buffers and retained scene snapshots while keeping
@@ -648,6 +657,7 @@ impl NativeEngine {
         self.layer_vertex_buf.trim();
         self.layer_slots.clear();
         self.group_page_slots.clear();
+        self.mask_slot = None;
         self.root_dest_slot = None;
         self.dest_snapshot_slot = None;
         self.scratch.trim();
@@ -656,14 +666,28 @@ impl NativeEngine {
         self.root_vector_bg = None;
     }
 
-    /// Renders the currently installed retained scene to `target_view`.
+    /// Renders the currently active retained scene (or group tree) to `target_view`.
     pub fn render_scene(
         &mut self,
         frame: &NativeEngineFrame,
         target_view: &wgpu::TextureView,
         target_texture: Option<&wgpu::Texture>,
     ) -> Result<(), Error> {
-        let Some(bytes) = self.retained_scenes.get(&self.active_scene_id).cloned() else {
+        self.render_scene_by_id(self.active_scene_id, frame, target_view, target_texture)
+    }
+
+    /// Renders a specific retained scene or group tree identified by `scene_id` to `target_view`.
+    pub fn render_scene_by_id(
+        &mut self,
+        scene_id: u64,
+        frame: &NativeEngineFrame,
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+    ) -> Result<(), Error> {
+        if let Some(tree) = self.group_trees.get(&scene_id).cloned() {
+            return self.render_group_tree(scene_id, &tree, frame, target_view, target_texture);
+        }
+        let Some(bytes) = self.retained_scenes.get(&scene_id).cloned() else {
             return Err(Error::InvalidInput);
         };
         self.render_scene_borrowed(frame, &bytes, target_view, target_texture)
@@ -680,10 +704,8 @@ impl NativeEngine {
         let parsed = BorrowedStream::parse(stream)?;
         if parsed.is_group_delta() {
             let _ = self.apply_group_delta(stream)?;
-            // Render the retained group tree fragments in order.
             let scene_id = parsed.header().scene_id;
-            let fragments = self.collect_group_fragments(scene_id);
-            return self.render_fragments(frame, &fragments, target_view, target_texture);
+            return self.render_scene_by_id(scene_id, frame, target_view, target_texture);
         }
         self.render_scene_borrowed(frame, stream, target_view, target_texture)
     }
@@ -705,6 +727,7 @@ impl NativeEngine {
             return Err(Error::InvalidInput);
         }
         let parsed = BorrowedStream::parse(stream)?;
+        let header = parsed.header();
         let frame_start = Instant::now();
         let next_frame_index = self.last_published_counters.frame_index + 1;
         self.counters = NativeFrameCounters {
@@ -731,6 +754,7 @@ impl NativeEngine {
                 label: Some("ProGPU native frame encoder"),
             });
 
+        let compile_start = Instant::now();
         self.scratch.compile(
             parsed,
             frame.width,
@@ -749,7 +773,140 @@ impl NativeEngine {
             &self.external_images,
             &mut self.counters,
         )?;
+        let compile_ns = compile_start.elapsed().as_nanos() as u64;
 
+        self.last_scene_metrics = wire::Metrics {
+            struct_size: wire::Metrics::WIRE_SIZE as u32,
+            flags: 0,
+            command_count: header.command_count,
+            resource_count: header.resource_count,
+            draw_count: self.scratch.encoded_draws.len() as u32,
+            maximum_stack_depth: self.scratch.max_layer_slots as u32,
+            validation_error: 0,
+            error_offset: 0,
+            scene_id: header.scene_id,
+            generation: header.generation,
+            snapshot_bytes: stream.len() as u64,
+            payload_bytes: header.arena_size as u64,
+        };
+
+        self.execute_compiled_frame(
+            frame,
+            target_view,
+            target_texture,
+            encoder,
+            frame_start,
+            compile_ns,
+            next_frame_index,
+            header.command_count,
+        );
+        Ok(())
+    }
+
+    fn render_group_tree(
+        &mut self,
+        scene_id: u64,
+        tree: &GroupTree,
+        frame: &NativeEngineFrame,
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+    ) -> Result<(), Error> {
+        if frame.width == 0
+            || frame.height == 0
+            || !frame.dpi_scale.is_finite()
+            || frame.dpi_scale <= 0.0
+        {
+            return Err(Error::InvalidInput);
+        }
+        let frame_start = Instant::now();
+        let next_frame_index = self.last_published_counters.frame_index + 1;
+        self.counters = NativeFrameCounters {
+            frame_index: next_frame_index,
+            render_pipelines_total: self.last_published_counters.render_pipelines_total,
+            compute_pipelines_total: self.last_published_counters.compute_pipelines_total,
+            shader_modules_total: self.last_published_counters.shader_modules_total,
+            ..Default::default()
+        };
+
+        let damage = frame.damage_rect.map(|[x, y, w, h]| ScissorRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        });
+
+        self.glyph_atlas.begin_frame();
+        self.path_atlas.begin_frame();
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ProGPU native group-tree encoder"),
+            });
+
+        let compile_start = Instant::now();
+        self.scratch.compile_group_tree(
+            tree,
+            frame.width,
+            frame.height,
+            frame.dpi_scale,
+            damage,
+            next_frame_index,
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &self.pipelines,
+            &mut self.glyph_atlas,
+            &mut self.path_atlas,
+            &mut self.image_cache,
+            &self.glyph_outlines,
+            &self.external_images,
+            &mut self.counters,
+        )?;
+        let compile_ns = compile_start.elapsed().as_nanos() as u64;
+
+        let group_count = tree.nodes.len() as u32;
+        self.last_scene_metrics = wire::Metrics {
+            struct_size: wire::Metrics::WIRE_SIZE as u32,
+            flags: 0,
+            command_count: group_count,
+            resource_count: 0,
+            draw_count: self.scratch.encoded_draws.len() as u32,
+            maximum_stack_depth: self.scratch.max_layer_slots as u32,
+            validation_error: 0,
+            error_offset: 0,
+            scene_id,
+            generation: next_frame_index,
+            snapshot_bytes: 0,
+            payload_bytes: 0,
+        };
+
+        self.execute_compiled_frame(
+            frame,
+            target_view,
+            target_texture,
+            encoder,
+            frame_start,
+            compile_ns,
+            next_frame_index,
+            group_count,
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_compiled_frame(
+        &mut self,
+        frame: &NativeEngineFrame,
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+        mut encoder: wgpu::CommandEncoder,
+        frame_start: Instant,
+        compile_ns: u64,
+        next_frame_index: u64,
+        command_count: u32,
+    ) {
+        let resource_start = Instant::now();
         // Flush newly missed glyph & path compute rasters BEFORE the render passes!
         self.glyph_atlas.flush(
             &self.device,
@@ -815,14 +972,22 @@ impl NativeEngine {
             }
         }
 
-        // Prepare dedicated layer slots (grow-only high-water-mark unless effect requires exact size).
+        // Prepare dedicated layer slots (ALWAYS Rgba8Unorm so compute blur/drop-shadow work on BGRA Metal too!).
+        let mut max_mask_w = 0u32;
+        let mut max_mask_h = 0u32;
+        for op in &self.scratch.ops {
+            if let CompiledOp::ApplyLayerMaskSpan { width, height, .. } = *op {
+                max_mask_w = max_mask_w.max(width);
+                max_mask_h = max_mask_h.max(height);
+            }
+        }
         if self.scratch.max_layer_slots > 0 {
             while self.layer_slots.len() < self.scratch.max_layer_slots {
                 self.layer_slots.push(LayerSlot::new(
                     &self.device,
                     &self.pipelines,
                     &self.sentinel_sampler,
-                    self.format,
+                    wgpu::TextureFormat::Rgba8Unorm,
                     64,
                     64,
                 ));
@@ -843,7 +1008,7 @@ impl NativeEngine {
                             &self.device,
                             &self.pipelines,
                             &self.sentinel_sampler,
-                            self.format,
+                            wgpu::TextureFormat::Rgba8Unorm,
                             width,
                             height,
                         )
@@ -852,7 +1017,7 @@ impl NativeEngine {
                             &self.device,
                             &self.pipelines,
                             &self.sentinel_sampler,
-                            self.format,
+                            wgpu::TextureFormat::Rgba8Unorm,
                             width,
                             height,
                         )
@@ -898,6 +1063,34 @@ impl NativeEngine {
                 }
             }
         }
+        if max_mask_w > 0 && max_mask_h > 0 {
+            let slot = self.mask_slot.get_or_insert_with(|| {
+                LayerSlot::new(
+                    &self.device,
+                    &self.pipelines,
+                    &self.sentinel_sampler,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    max_mask_w,
+                    max_mask_h,
+                )
+            });
+            slot.ensure_capacity(
+                &self.device,
+                &self.pipelines,
+                &self.sentinel_sampler,
+                wgpu::TextureFormat::Rgba8Unorm,
+                max_mask_w,
+                max_mask_h,
+            );
+            let tw = slot.tex_width;
+            let th = slot.tex_height;
+            for op in &self.scratch.ops {
+                if let CompiledOp::ApplyLayerMaskSpan { uniform_idx, .. } = *op {
+                    self.scratch.layer_uniforms[uniform_idx as usize] =
+                        GpuUniforms::ortho(tw, th, frame.dpi_scale, [0.0, 0.0], true);
+                }
+            }
+        }
 
         self.upload_compiled_buffers();
         self.ensure_root_bind_groups();
@@ -907,10 +1100,28 @@ impl NativeEngine {
         for s in 0..self.scratch.max_layer_slots {
             self.ensure_layer_bind_groups(s);
         }
+        if let Some(mask_slot) = self.mask_slot.as_mut() {
+            Self::ensure_slot_bind_groups(
+                &self.device,
+                &self.pipelines,
+                &self.inline_clip_buf,
+                &self.style_buf,
+                &self.brush_buf,
+                &self.stop_buf,
+                mask_slot,
+            );
+        }
+        let resource_ns = resource_start.elapsed().as_nanos() as u64;
 
+        let encode_start = Instant::now();
         // PR #511: When destination sampling is active on root, render into `root_dest_slot`
         // and seed it from `target_texture` when `preserve_target` is set!
-        let dest_sampling = self.scratch.uses_destination_sampling && target_texture.is_some();
+        let can_copy_target = target_texture.is_some_and(|t| {
+            let u = t.usage();
+            u.contains(wgpu::TextureUsages::COPY_DST)
+                && (!frame.preserve_target || u.contains(wgpu::TextureUsages::COPY_SRC))
+        });
+        let dest_sampling = self.scratch.uses_destination_sampling && can_copy_target;
         if dest_sampling {
             let slot = self.root_dest_slot.get_or_insert_with(|| {
                 LayerSlot::new(
@@ -1010,100 +1221,45 @@ impl NativeEngine {
                 );
             }
         }
+        let encode_ns = encode_start.elapsed().as_nanos() as u64;
 
+        let submit_start = Instant::now();
         self.queue.submit([encoder.finish()]);
+        let finalize_ns = submit_start.elapsed().as_nanos() as u64;
         self.counters.submit_count += 1;
-        self.counters.encode_nanoseconds = frame_start.elapsed().as_nanos() as u64;
+        let total_ns = frame_start.elapsed().as_nanos() as u64;
+        self.counters.encode_nanoseconds = total_ns;
 
         let (pages, evictions, growths) = self.glyph_atlas.stats();
         self.counters.glyph_atlas_pages = pages;
         self.counters.glyph_atlas_evictions = evictions;
         self.counters.glyph_atlas_growths = growths;
         self.last_published_counters = self.counters;
-        self.image_cache.evict_stale(next_frame_index);
-        Ok(())
-    }
-
-    fn collect_group_fragments(&self, scene_id: u64) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-        let Some(tree) = self.group_trees.get(&scene_id) else {
-            return out;
+        self.last_frame_metrics = wire::FrameMetrics {
+            struct_size: wire::FrameMetrics::WIRE_SIZE as u32,
+            command_count,
+            draw_call_count: self.counters.draw_call_count as u32,
+            family_switch_count: 0,
+            submission_count: self.counters.submit_count,
+            vertex_upload_bytes: self.counters.buffer_upload_bytes,
+            index_upload_bytes: 0,
+            texture_upload_bytes: self.counters.texture_upload_bytes,
+            uniform_upload_bytes: size_of::<GpuUniforms>() as u64,
+            coverage_staging_bytes: u64::from(self.glyph_atlas.last_staging_bytes())
+                + u64::from(self.path_atlas.last_staging_bytes()),
+            payload_hash: 0,
+            brush_upload_bytes: self.scratch.brush_bytes.len() as u64,
+            gradient_stop_upload_bytes: self.scratch.stop_bytes.len() as u64,
+            text_style_upload_bytes: (self.scratch.text_styles.len() * size_of::<GpuTextStyle>()) as u64,
+            color_glyph_upload_bytes: 0,
+            cpu_preflight_nanoseconds: compile_ns,
+            cpu_resource_nanoseconds: resource_ns,
+            cpu_encode_nanoseconds: encode_ns,
+            cpu_flush_nanoseconds: 0,
+            cpu_finalize_nanoseconds: finalize_ns,
+            cpu_total_nanoseconds: total_ns,
         };
-        let mut stack: Vec<u64> = tree.root_children.iter().rev().copied().collect();
-        while let Some(id) = stack.pop() {
-            if let Some(node) = tree.nodes.get(&id) {
-                if !node.content.is_empty() {
-                    out.push(node.content.clone());
-                }
-                for &child in node.children.iter().rev() {
-                    stack.push(child);
-                }
-            }
-        }
-        out
-    }
-
-    fn render_fragments(
-        &mut self,
-        frame: &NativeEngineFrame,
-        fragments: &[Vec<u8>],
-        target_view: &wgpu::TextureView,
-        target_texture: Option<&wgpu::Texture>,
-    ) -> Result<(), Error> {
-        let pending_copy = self.pending_present_copy.take();
-        if fragments.is_empty() {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("ProGPU empty group clear"),
-                });
-            if !frame.preserve_target {
-                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ProGPU empty clear"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: f64::from(frame.clear_color[0]),
-                                g: f64::from(frame.clear_color[1]),
-                                b: f64::from(frame.clear_color[2]),
-                                a: f64::from(frame.clear_color[3]),
-                            }),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-            }
-            if let Some((src, dst)) = pending_copy {
-                let cw = src.size().width.min(dst.size().width);
-                let ch = src.size().height.min(dst.size().height);
-                encoder.copy_texture_to_texture(
-                    src.as_image_copy(),
-                    dst.as_image_copy(),
-                    wgpu::Extent3d {
-                        width: cw,
-                        height: ch,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
-            self.queue.submit([encoder.finish()]);
-            return Ok(());
-        }
-        for (i, frag) in fragments.iter().enumerate() {
-            let mut sub = *frame;
-            if i > 0 {
-                sub.preserve_target = true;
-            }
-            if i + 1 == fragments.len() {
-                self.pending_present_copy = pending_copy.clone();
-            }
-            self.render_scene_borrowed(&sub, frag, target_view, target_texture)?;
-        }
-        Ok(())
+        self.image_cache.evict_stale(next_frame_index);
     }
 
     fn upload_compiled_buffers(&mut self) {
@@ -1414,8 +1570,8 @@ impl NativeEngine {
                     uniform_idx,
                     width,
                     height,
-                    origin_x,
-                    origin_y,
+                    rel_origin_x,
+                    rel_origin_y,
                     ignore_alpha,
                     init_from_background,
                     ..
@@ -1433,35 +1589,124 @@ impl NativeEngine {
                         );
                     }
                     if init_from_background {
-                        let parent_tex = match active_layers.last().copied() {
-                            Some(ps) => Some(&self.layer_slots[ps].texture),
-                            None => self.root_dest_slot.as_ref().map(|r| &r.texture),
-                        };
-                        if let Some(src_tex) = parent_tex {
-                            let sx = (origin_x as u32).min(src_tex.size().width.saturating_sub(1));
-                            let sy = (origin_y as u32).min(src_tex.size().height.saturating_sub(1));
-                            let cw = width.min(src_tex.size().width.saturating_sub(sx));
-                            let ch = height.min(src_tex.size().height.saturating_sub(sy));
-                            if cw > 0 && ch > 0 {
-                                encoder.copy_texture_to_texture(
-                                    wgpu::TexelCopyTextureInfo {
-                                        texture: src_tex,
-                                        mip_level: 0,
-                                        origin: wgpu::Origin3d { x: sx, y: sy, z: 0 },
-                                        aspect: wgpu::TextureAspect::All,
-                                    },
-                                    wgpu::TexelCopyTextureInfo {
-                                        texture: &self.layer_slots[slot].texture,
-                                        mip_level: 0,
-                                        origin: wgpu::Origin3d::ZERO,
-                                        aspect: wgpu::TextureAspect::All,
-                                    },
-                                    wgpu::Extent3d {
-                                        width: cw,
-                                        height: ch,
-                                        depth_or_array_layers: 1,
-                                    },
-                                );
+                        let parent_slot = active_layers.last().copied();
+                        // Ensure parent target is initialized before sampling from it!
+                        match parent_slot {
+                            Some(ps) if !layer_cleared[ps] => {
+                                let _clr = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some("ProGPU init-bg parent pre-clear"),
+                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                        view: &self.layer_slots[ps].view,
+                                        depth_slice: None,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations {
+                                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                    })],
+                                    ..Default::default()
+                                });
+                                self.counters.render_pass_count += 1;
+                                layer_cleared[ps] = true;
+                            }
+                            None if !root_cleared => {
+                                if let Some(root_slot) = &self.root_dest_slot {
+                                    let _clr = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                        label: Some("ProGPU init-bg root pre-clear"),
+                                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                            view: &root_slot.view,
+                                            depth_slice: None,
+                                            resolve_target: None,
+                                            ops: wgpu::Operations {
+                                                load: wgpu::LoadOp::Clear(clear_color),
+                                                store: wgpu::StoreOp::Store,
+                                            },
+                                        })],
+                                        ..Default::default()
+                                    });
+                                    self.counters.render_pass_count += 1;
+                                    root_cleared = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                        let sx = rel_origin_x.max(0.0).floor() as u32;
+                        let sy = rel_origin_y.max(0.0).floor() as u32;
+                        match parent_slot {
+                            Some(ps) => {
+                                // Both parent and child layer_slots are Rgba8Unorm: direct texture copy!
+                                let src_w = self.layer_slots[ps].tex_width;
+                                let src_h = self.layer_slots[ps].tex_height;
+                                let csx = sx.min(src_w.saturating_sub(1));
+                                let csy = sy.min(src_h.saturating_sub(1));
+                                let cw = width.min(src_w.saturating_sub(csx));
+                                let ch = height.min(src_h.saturating_sub(csy));
+                                if cw > 0 && ch > 0 {
+                                    encoder.copy_texture_to_texture(
+                                        wgpu::TexelCopyTextureInfo {
+                                            texture: &self.layer_slots[ps].texture,
+                                            mip_level: 0,
+                                            origin: wgpu::Origin3d { x: csx, y: csy, z: 0 },
+                                            aspect: wgpu::TextureAspect::All,
+                                        },
+                                        wgpu::TexelCopyTextureInfo {
+                                            texture: &self.layer_slots[slot].texture,
+                                            mip_level: 0,
+                                            origin: wgpu::Origin3d::ZERO,
+                                            aspect: wgpu::TextureAspect::All,
+                                        },
+                                        wgpu::Extent3d {
+                                            width: cw,
+                                            height: ch,
+                                            depth_or_array_layers: 1,
+                                        },
+                                    );
+                                }
+                            }
+                            None => {
+                                if self.root_dest_slot.is_some() {
+                                    if self.format == wgpu::TextureFormat::Rgba8Unorm {
+                                        let root = self.root_dest_slot.as_ref().expect("root_dest_slot");
+                                        let src_w = root.tex_width;
+                                        let src_h = root.tex_height;
+                                        let csx = sx.min(src_w.saturating_sub(1));
+                                        let csy = sy.min(src_h.saturating_sub(1));
+                                        let cw = width.min(src_w.saturating_sub(csx));
+                                        let ch = height.min(src_h.saturating_sub(csy));
+                                        if cw > 0 && ch > 0 {
+                                            encoder.copy_texture_to_texture(
+                                                wgpu::TexelCopyTextureInfo {
+                                                    texture: &root.texture,
+                                                    mip_level: 0,
+                                                    origin: wgpu::Origin3d { x: csx, y: csy, z: 0 },
+                                                    aspect: wgpu::TextureAspect::All,
+                                                },
+                                                wgpu::TexelCopyTextureInfo {
+                                                    texture: &self.layer_slots[slot].texture,
+                                                    mip_level: 0,
+                                                    origin: wgpu::Origin3d::ZERO,
+                                                    aspect: wgpu::TextureAspect::All,
+                                                },
+                                                wgpu::Extent3d {
+                                                    width: cw,
+                                                    height: ch,
+                                                    depth_or_array_layers: 1,
+                                                },
+                                            );
+                                        }
+                                    } else {
+                                        // Cross-format blit (e.g. BGRA8 root_dest_slot -> RGBA8 layer_slot).
+                                        self.blit_root_dest_to_layer_slot(
+                                            slot,
+                                            sx,
+                                            sy,
+                                            width,
+                                            height,
+                                            frame.dpi_scale,
+                                            encoder,
+                                        );
+                                    }
+                                }
                             }
                         }
                         layer_cleared[slot] = true;
@@ -1487,30 +1732,152 @@ impl NativeEngine {
                     }
                     active_layers.push(slot);
                 }
+                CompiledOp::ApplyLayerMaskSpan {
+                    slot,
+                    width,
+                    height,
+                    uniform_idx,
+                    draws_start,
+                    draws_end,
+                    blend_mode,
+                } => {
+                    if !layer_cleared[slot] {
+                        let _clr = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("ProGPU layer pre-mask clear"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &self.layer_slots[slot].view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            ..Default::default()
+                        });
+                        self.counters.render_pass_count += 1;
+                        layer_cleared[slot] = true;
+                    }
+                    if let Some(mask_slot) = self.mask_slot.as_mut() {
+                        mask_slot.width = width;
+                        mask_slot.height = height;
+                        if let Some(staging) = self.layer_uniform_staging_buf.buffer() {
+                            let byte_off = u64::from(uniform_idx) * (size_of::<GpuUniforms>() as u64);
+                            encoder.copy_buffer_to_buffer(
+                                staging,
+                                byte_off,
+                                &mask_slot.uniform_buf,
+                                0,
+                                size_of::<GpuUniforms>() as u64,
+                            );
+                        }
+                        self.encode_span_pass(
+                            SpanTarget::MaskSlot,
+                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            draws_start,
+                            draws_end,
+                            frame,
+                            external_target_view,
+                            dest_sampling,
+                            encoder,
+                        );
+                        self.composite_mask_slot_onto_layer(
+                            slot,
+                            width,
+                            height,
+                            frame.dpi_scale,
+                            blend_mode,
+                            encoder,
+                        );
+                    }
+                }
                 CompiledOp::PopLayer {
                     slot,
-                    origin_x,
-                    origin_y,
+                    rel_origin_x,
+                    rel_origin_y,
                     width: layer_w,
                     height: layer_h,
+                    opacity,
                     blend_mode,
                     first_vertex,
                     vertex_count,
                     custom_triangles,
                     scissor,
-                    blur_sigma,
-                    drop_shadow,
+                    mask_clips,
+                    mask_clip_count,
+                    effects_start,
+                    effects_end,
+                    ..
                 } => {
                     active_layers.pop();
-                    // Apply optional compute group effects (Gaussian blur / drop shadow) on slot.
-                    if let Some((sx, sy)) = blur_sigma {
-                        self.apply_layer_blur(slot, sx.max(sy), encoder);
+                    let has_effects = effects_end > effects_start;
+                    if !layer_cleared[slot] {
+                        if blend_mode == BLEND_SRC_OVER && !has_effects {
+                            continue;
+                        }
+                        let _clr = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("ProGPU empty layer clear"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &self.layer_slots[slot].view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            ..Default::default()
+                        });
+                        self.counters.render_pass_count += 1;
+                        layer_cleared[slot] = true;
                     }
-                    if let Some((sigma, ox, oy, color)) = drop_shadow {
-                        self.apply_layer_drop_shadow(slot, sigma, ox, oy, color, encoder);
+                    // Apply ordered compute group effect chain (GaussianBlur, BoxBlur, DropShadow) on Rgba8Unorm slot.
+                    for eff_idx in effects_start..effects_end {
+                        match self.scratch.layer_effects[eff_idx] {
+                            CompiledLayerEffect::GaussianBlur { sigma_x, sigma_y } => {
+                                self.apply_layer_blur(
+                                    slot,
+                                    sigma_x * frame.dpi_scale,
+                                    sigma_y * frame.dpi_scale,
+                                    0,
+                                    encoder,
+                                );
+                            }
+                            CompiledLayerEffect::BoxBlur { sigma_x, sigma_y } => {
+                                self.apply_layer_blur(
+                                    slot,
+                                    sigma_x * frame.dpi_scale,
+                                    sigma_y * frame.dpi_scale,
+                                    1,
+                                    encoder,
+                                );
+                            }
+                            CompiledLayerEffect::DropShadow {
+                                sigma_x,
+                                sigma_y,
+                                offset_x,
+                                offset_y,
+                                color,
+                            } => {
+                                self.apply_layer_drop_shadow(
+                                    slot,
+                                    sigma_x * frame.dpi_scale,
+                                    sigma_y * frame.dpi_scale,
+                                    offset_x * frame.dpi_scale,
+                                    offset_y * frame.dpi_scale,
+                                    color,
+                                    encoder,
+                                );
+                            }
+                        }
                     }
 
                     let parent_slot = active_layers.last().copied();
+                    let parent_format = if parent_slot.is_some() {
+                        wgpu::TextureFormat::Rgba8Unorm
+                    } else {
+                        self.format
+                    };
                     let load = match parent_slot {
                         Some(ps) => {
                             if layer_cleared[ps] {
@@ -1541,12 +1908,23 @@ impl NativeEngine {
                             None => (frame.width, frame.height, dest_sampling),
                         };
                         if can_snapshot && parent_w > 0 && parent_h > 0 {
+                            // If opacity < 1.0, scale the source layer alpha in-place via mask_slot first!
+                            if opacity < 1.0 {
+                                self.scale_layer_opacity_in_place(
+                                    slot,
+                                    layer_w,
+                                    layer_h,
+                                    opacity,
+                                    frame.dpi_scale,
+                                    encoder,
+                                );
+                            }
                             let snap = self.dest_snapshot_slot.get_or_insert_with(|| {
                                 LayerSlot::new(
                                     &self.device,
                                     &self.pipelines,
                                     &self.sentinel_sampler,
-                                    self.format,
+                                    parent_format,
                                     parent_w,
                                     parent_h,
                                 )
@@ -1555,7 +1933,7 @@ impl NativeEngine {
                                 &self.device,
                                 &self.pipelines,
                                 &self.sentinel_sampler,
-                                self.format,
+                                parent_format,
                                 parent_w,
                                 parent_h,
                             );
@@ -1606,7 +1984,7 @@ impl NativeEngine {
                             );
 
                             let u = GpuAdvancedBlendUniforms {
-                                source_origin: [origin_x, origin_y],
+                                source_origin: [rel_origin_x, rel_origin_y],
                                 source_extent: [layer_w as f32, layer_h as f32],
                                 blend_mode,
                                 operation_kind: 0,
@@ -1652,7 +2030,7 @@ impl NativeEngine {
                                 ],
                             });
                             let pipe = self.pipelines.get_render(
-                                PipelineKey::AdvancedBlend(self.format),
+                                PipelineKey::AdvancedBlend(parent_format),
                                 &mut self.counters,
                             );
                             let pview = match parent_slot {
@@ -1691,6 +2069,9 @@ impl NativeEngine {
                         }
                     }
 
+                    let mask_bg = self.build_mask_bind_group(mask_clips, mask_clip_count);
+                    let effective_mask_count = if mask_bg.is_some() { mask_clip_count } else { 0 };
+
                     let (parent_view, parent_frame_bg, parent_w, parent_h) = match parent_slot {
                         Some(ps) => (
                             &self.layer_slots[ps].view,
@@ -1711,19 +2092,49 @@ impl NativeEngine {
                     };
 
                     let pipe = if needs_advanced_blend(blend_mode) {
-                        self.pipelines
-                            .get_render(PipelineKey::TexturePremulUnmasked(self.format), &mut self.counters)
+                        match effective_mask_count {
+                            0 => self.pipelines.get_render(
+                                PipelineKey::TexturePremulUnmasked(parent_format),
+                                &mut self.counters,
+                            ),
+                            1 => self.pipelines.get_render(
+                                PipelineKey::TexturePremulMasked(parent_format),
+                                &mut self.counters,
+                            ),
+                            _ => self.pipelines.get_render(
+                                PipelineKey::TexturePremulChain(parent_format),
+                                &mut self.counters,
+                            ),
+                        }
                     } else if custom_triangles {
+                        match effective_mask_count {
+                            0 => self.pipelines.get_render(
+                                PipelineKey::TexturePerspectiveUnmasked(parent_format),
+                                &mut self.counters,
+                            ),
+                            1 => self.pipelines.get_render(
+                                PipelineKey::TexturePerspectiveMasked(parent_format),
+                                &mut self.counters,
+                            ),
+                            _ => self.pipelines.get_render(
+                                PipelineKey::TexturePremulChain(parent_format),
+                                &mut self.counters,
+                            ),
+                        }
+                    } else if effective_mask_count >= 2 {
                         self.pipelines.get_render(
-                            PipelineKey::TexturePerspectiveUnmasked(self.format),
+                            PipelineKey::GroupBlendChain {
+                                format: parent_format,
+                                blend_mode,
+                            },
                             &mut self.counters,
                         )
                     } else {
                         self.pipelines.get_render(
                             PipelineKey::GroupBlend {
-                                format: self.format,
+                                format: parent_format,
                                 blend_mode,
-                                masked: false,
+                                masked: effective_mask_count == 1,
                             },
                             &mut self.counters,
                         )
@@ -1756,6 +2167,9 @@ impl NativeEngine {
                     pass.set_pipeline(&pipe);
                     pass.set_bind_group(0, parent_frame_bg, &[]);
                     pass.set_bind_group(1, &self.layer_slots[slot].sample_bg, &[]);
+                    if let Some(ref mbg) = mask_bg {
+                        pass.set_bind_group(2, mbg, &[]);
+                    }
                     let v_off = u64::from(first_vertex) * (size_of::<crate::geometry::VectorVertex>() as u64);
                     let v_bytes = u64::from(vertex_count) * (size_of::<crate::geometry::VectorVertex>() as u64);
                     pass.set_vertex_buffer(0, lvb.slice(v_off..v_off + v_bytes));
@@ -1822,20 +2236,25 @@ impl NativeEngine {
         dest_sampling: bool,
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        let pass_format = match target {
+            SpanTarget::LayerSlot(_) | SpanTarget::MaskSlot => wgpu::TextureFormat::Rgba8Unorm,
+            SpanTarget::Root | SpanTarget::GroupPage(_) => self.format,
+        };
+
         // Pre-fetch needed pipelines before borrowing render pass so we avoid
         // redundant pipeline lookups inside the inner draw loop!
         let p_solid_opaque = self.pipelines.get_render(
-            PipelineKey::SolidBoxOpaque(self.format),
+            PipelineKey::SolidBoxOpaque(pass_format),
             &mut self.counters,
         );
         let p_solid_alpha = self.pipelines.get_render(
-            PipelineKey::SolidBoxAlpha(self.format),
+            PipelineKey::SolidBoxAlpha(pass_format),
             &mut self.counters,
         );
         let p_stroke = if !self.scratch.batched_strokes.is_empty() {
             Some(
                 self.pipelines
-                    .get_render(PipelineKey::Stroke(self.format), &mut self.counters),
+                    .get_render(PipelineKey::Stroke(pass_format), &mut self.counters),
             )
         } else {
             None
@@ -1843,7 +2262,7 @@ impl NativeEngine {
         let p_upright = if !self.scratch.batched_upright_glyphs.is_empty() {
             Some(
                 self.pipelines
-                    .get_render(PipelineKey::TextUpright(self.format), &mut self.counters),
+                    .get_render(PipelineKey::TextUpright(pass_format), &mut self.counters),
             )
         } else {
             None
@@ -1851,24 +2270,100 @@ impl NativeEngine {
         let p_clip_glyph = if !self.scratch.batched_clip_glyphs.is_empty() {
             Some(
                 self.pipelines
-                    .get_render(PipelineKey::TextClip(self.format), &mut self.counters),
+                    .get_render(PipelineKey::TextClip(pass_format), &mut self.counters),
             )
         } else {
             None
         };
+
+        // Check if any draw in this span uses inline clips on Vector / Texture pipelines.
+        let mut need_vec_masked = false;
+        let mut need_vec_chain = false;
+        let mut need_tex_masked = false;
+        let mut need_tex_chain = false;
+        let mut span_mask_bgs: Vec<Option<wgpu::BindGroup>> = Vec::new();
+        for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
+            match draw {
+                EncodedDraw::AnalyticGeneral { inline_clip_count, .. }
+                | EncodedDraw::Path { inline_clip_count, .. } => {
+                    if *inline_clip_count == 1 {
+                        need_vec_masked = true;
+                    } else if *inline_clip_count >= 2 {
+                        need_vec_chain = true;
+                    }
+                }
+                EncodedDraw::Image { inline_clip_count, .. }
+                | EncodedDraw::GroupPageComposite { inline_clip_count, .. } => {
+                    if *inline_clip_count == 1 {
+                        need_tex_masked = true;
+                    } else if *inline_clip_count >= 2 {
+                        need_tex_chain = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if need_vec_masked || need_vec_chain || need_tex_masked || need_tex_chain {
+            span_mask_bgs.reserve(draws_end - draws_start);
+            for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
+                let bg = match draw {
+                    EncodedDraw::AnalyticGeneral {
+                        inline_clips,
+                        inline_clip_count,
+                        ..
+                    }
+                    | EncodedDraw::Path {
+                        inline_clips,
+                        inline_clip_count,
+                        ..
+                    }
+                    | EncodedDraw::Image {
+                        inline_clips,
+                        inline_clip_count,
+                        ..
+                    }
+                    | EncodedDraw::GroupPageComposite {
+                        inline_clips,
+                        inline_clip_count,
+                        ..
+                    } if *inline_clip_count > 0 => {
+                        self.build_mask_bind_group(*inline_clips, *inline_clip_count)
+                    }
+                    _ => None,
+                };
+                span_mask_bgs.push(bg);
+            }
+        }
+
         let p_vector = if !self.scratch.batched_vector_indices.is_empty()
             || !self.scratch.batched_path_indices.is_empty()
         {
             Some(
                 self.pipelines
-                    .get_render(PipelineKey::VectorUnmasked(self.format), &mut self.counters),
+                    .get_render(PipelineKey::VectorUnmasked(pass_format), &mut self.counters),
+            )
+        } else {
+            None
+        };
+        let p_vector_masked = if need_vec_masked {
+            Some(
+                self.pipelines
+                    .get_render(PipelineKey::VectorMasked(pass_format), &mut self.counters),
+            )
+        } else {
+            None
+        };
+        let p_vector_chain = if need_vec_chain {
+            Some(
+                self.pipelines
+                    .get_render(PipelineKey::VectorChain(pass_format), &mut self.counters),
             )
         } else {
             None
         };
         let p_image_ret = if !self.scratch.batched_image_indices.is_empty() {
             Some(self.pipelines.get_render(
-                PipelineKey::TextureRetainedUnmasked(self.format),
+                PipelineKey::TextureRetainedUnmasked(pass_format),
                 &mut self.counters,
             ))
         } else {
@@ -1876,7 +2371,23 @@ impl NativeEngine {
         };
         let p_image_premul = if !self.scratch.batched_image_indices.is_empty() {
             Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulUnmasked(self.format),
+                PipelineKey::TexturePremulUnmasked(pass_format),
+                &mut self.counters,
+            ))
+        } else {
+            None
+        };
+        let p_image_masked = if need_tex_masked {
+            Some(self.pipelines.get_render(
+                PipelineKey::TexturePremulMasked(pass_format),
+                &mut self.counters,
+            ))
+        } else {
+            None
+        };
+        let p_image_chain = if need_tex_chain {
+            Some(self.pipelines.get_render(
+                PipelineKey::TexturePremulChain(pass_format),
                 &mut self.counters,
             ))
         } else {
@@ -1915,12 +2426,25 @@ impl NativeEngine {
                 self.group_page_slots[p].vector_bg.as_ref(),
                 &self.group_page_slots[p].frame_only_bg,
             ),
+            SpanTarget::MaskSlot => {
+                let ms = self.mask_slot.as_ref().expect("mask_slot");
+                (
+                    &ms.view,
+                    ms.width,
+                    ms.height,
+                    ms.fast_bg.as_ref(),
+                    ms.text_clip_bg.as_ref(),
+                    ms.vector_bg.as_ref(),
+                    &ms.frame_only_bg,
+                )
+            }
         };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(match target {
                 SpanTarget::GroupPage(_) => "ProGPU group page pre-pass",
                 SpanTarget::LayerSlot(_) => "ProGPU layer span pass",
+                SpanTarget::MaskSlot => "ProGPU layer mask span pass",
                 SpanTarget::Root => "ProGPU root span pass",
             }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1939,7 +2463,7 @@ impl NativeEngine {
         let mut last_scissor: Option<ScissorRect> = None;
         let mut last_family: u8 = u8::MAX;
 
-        for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
+        for (local_i, draw) in self.scratch.encoded_draws[draws_start..draws_end].iter().enumerate() {
             let scissor = match draw {
                 EncodedDraw::SolidBox { scissor, .. }
                 | EncodedDraw::Stroke { scissor, .. }
@@ -1967,6 +2491,8 @@ impl NativeEngine {
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 last_scissor = Some(clamped);
             }
+
+            let mask_bg = span_mask_bgs.get(local_i).and_then(|o| o.as_ref());
 
             match draw {
                 EncodedDraw::SolidBox {
@@ -2038,21 +2564,30 @@ impl NativeEngine {
                 EncodedDraw::AnalyticGeneral {
                     first_index,
                     index_count,
+                    inline_clip_count,
                     ..
                 } => {
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                        (1, Some(_)) => (p_vector_masked.as_ref(), true),
+                        (2.., Some(_)) => (p_vector_chain.as_ref(), true),
+                        _ => (p_vector.as_ref(), false),
+                    };
                     if let (Some(pipe), Some(bg), Some(vb), Some(ib)) = (
-                        &p_vector,
+                        pipe,
                         vec_bg,
                         self.vector_vertex_buf.buffer(),
                         self.vector_index_buf.buffer(),
                     ) {
-                        if last_family != 5 {
+                        if use_mask || last_family != 5 {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, &self.sentinel_tex_bg, &[]);
+                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
+                                pass.set_bind_group(2, mbg, &[]);
+                            }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_family = 5;
+                            last_family = if use_mask { u8::MAX } else { 5 };
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;
@@ -2061,21 +2596,30 @@ impl NativeEngine {
                 EncodedDraw::Path {
                     first_index,
                     index_count,
+                    inline_clip_count,
                     ..
                 } => {
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                        (1, Some(_)) => (p_vector_masked.as_ref(), true),
+                        (2.., Some(_)) => (p_vector_chain.as_ref(), true),
+                        _ => (p_vector.as_ref(), false),
+                    };
                     if let (Some(pipe), Some(bg), Some(vb), Some(ib)) = (
-                        &p_vector,
+                        pipe,
                         vec_bg,
                         self.path_vertex_buf.buffer(),
                         self.path_index_buf.buffer(),
                     ) {
-                        if last_family != 6 {
+                        if use_mask || last_family != 6 {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, self.path_atlas.bind_group(), &[]);
+                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
+                                pass.set_bind_group(2, mbg, &[]);
+                            }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_family = 6;
+                            last_family = if use_mask { u8::MAX } else { 6 };
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;
@@ -2086,12 +2630,14 @@ impl NativeEngine {
                     index_count,
                     bind_group,
                     premultiplied,
+                    inline_clip_count,
                     ..
                 } => {
-                    let pipe = if *premultiplied {
-                        p_image_premul.as_ref()
-                    } else {
-                        p_image_ret.as_ref()
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                        (1, Some(_)) => (p_image_masked.as_ref(), true),
+                        (2.., Some(_)) => (p_image_chain.as_ref(), true),
+                        _ if *premultiplied => (p_image_premul.as_ref(), false),
+                        _ => (p_image_ret.as_ref(), false),
                     };
                     if let (Some(pipe), Some(vb), Some(ib)) =
                         (pipe, self.image_vertex_buf.buffer(), self.image_index_buf.buffer())
@@ -2099,26 +2645,35 @@ impl NativeEngine {
                         pass.set_pipeline(pipe);
                         pass.set_bind_group(0, frame_bg, &[]);
                         pass.set_bind_group(1, bind_group, &[]);
+                        if let Some(mbg) = mask_bg.filter(|_| use_mask) {
+                            pass.set_bind_group(2, mbg, &[]);
+                        }
                         pass.set_vertex_buffer(0, vb.slice(..));
                         pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;
-                        last_family = 7;
+                        last_family = u8::MAX;
                     }
                 }
                 EncodedDraw::GroupPageComposite {
                     page,
                     first_index,
                     index_count,
+                    inline_clip_count,
                     ..
                 } => {
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                        (1, Some(_)) => (p_image_masked.as_ref(), true),
+                        (2.., Some(_)) => (p_image_chain.as_ref(), true),
+                        _ => (p_image_premul.as_ref(), false),
+                    };
                     let fam = 8 + *page;
                     if let (Some(pipe), Some(vb), Some(ib)) = (
-                        p_image_premul.as_ref(),
+                        pipe,
                         self.image_vertex_buf.buffer(),
                         self.image_index_buf.buffer(),
                     ) {
-                        if last_family != fam {
+                        if use_mask || last_family != fam {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, frame_bg, &[]);
                             pass.set_bind_group(
@@ -2126,9 +2681,12 @@ impl NativeEngine {
                                 &self.group_page_slots[*page as usize].sample_bg,
                                 &[],
                             );
+                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
+                                pass.set_bind_group(2, mbg, &[]);
+                            }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_family = fam;
+                            last_family = if use_mask { u8::MAX } else { fam };
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;
@@ -2253,85 +2811,565 @@ impl NativeEngine {
         }
     }
 
-    fn apply_layer_blur(&mut self, slot_idx: usize, sigma: f32, encoder: &mut wgpu::CommandEncoder) {
-        if !sigma.is_finite() || sigma <= 0.0 || self.format != wgpu::TextureFormat::Rgba8Unorm {
+    fn build_mask_bind_group(&self, clips: [u32; 4], count: u8) -> Option<wgpu::BindGroup> {
+        let count = (count as usize).min(4);
+        if count == 0 {
+            return None;
+        }
+        let first = *self.scratch.inline_clips.get(clips[0] as usize)?;
+        let u0 = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU mask uniform"),
+            size: size_of::<GpuMaskSamplingUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        u0.slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped mask uniform")
+            .copy_from_slice(bytemuck::bytes_of(&first));
+        u0.unmap();
+
+        if count == 1 {
+            return Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU single mask bg"),
+                layout: &self.pipelines.layouts.mask_binding,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Sampler(&self.sentinel_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self._sentinel_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: u0.as_entire_binding(),
+                    },
+                ],
+            }));
+        }
+
+        let mut chain = GpuMaskChainUniforms::default();
+        for (dst, &clip_idx) in chain.masks.iter_mut().zip(clips[1..count].iter()) {
+            if let Some(m) = self.scratch.inline_clips.get(clip_idx as usize) {
+                *dst = *m;
+            }
+        }
+        let u_chain = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU mask chain uniform"),
+            size: size_of::<GpuMaskChainUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        u_chain
+            .slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped mask chain uniform")
+            .copy_from_slice(bytemuck::bytes_of(&chain));
+        u_chain.unmap();
+
+        Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ProGPU chain mask bg"),
+            layout: &self.pipelines.layouts.mask_chain_binding,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(&self.sentinel_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self._sentinel_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: u0.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: u_chain.as_entire_binding(),
+                },
+            ],
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit_root_dest_to_layer_slot(
+        &mut self,
+        slot_idx: usize,
+        sx: u32,
+        sy: u32,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let Some(root) = &self.root_dest_slot else {
+            return;
+        };
+        let inv_dpi = 1.0 / dpi_scale.max(1.0e-4);
+        let rw = root.tex_width.max(1) as f32;
+        let rh = root.tex_height.max(1) as f32;
+        let u0 = sx as f32 / rw;
+        let v0 = sy as f32 / rh;
+        let u1 = (sx + width) as f32 / rw;
+        let v1 = (sy + height) as f32 / rh;
+        let x1 = width as f32 * inv_dpi;
+        let y1 = height as f32 * inv_dpi;
+        let make = |x, y, u, v| crate::geometry::VectorVertex {
+            position: [x, y],
+            color: [1.0, 1.0, 0.0, 1.0],
+            texture_coordinate: [u, v],
+            brush_index: 0.0,
+            shape_size: [0.0, 0.0],
+            corner_radius: 0.0,
+            stroke_thickness: 0.0,
+            shape_type: 1.0,
+        };
+        let verts = [
+            make(0.0, 0.0, u0, v0),
+            make(x1, 0.0, u1, v0),
+            make(x1, y1, u1, v1),
+            make(0.0, y1, u0, v1),
+        ];
+        let vb = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU init-bg blit verts"),
+            size: size_of_val(&verts) as u64,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: true,
+        });
+        vb.slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped init-bg blit verts")
+            .copy_from_slice(bytemuck::cast_slice(&verts));
+        vb.unmap();
+
+        let pipe = self.pipelines.get_render(
+            PipelineKey::GroupBlend {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend_mode: BLEND_SRC,
+                masked: false,
+            },
+            &mut self.counters,
+        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ProGPU init-bg format blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.layer_slots[slot_idx].view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        self.counters.render_pass_count += 1;
+        pass.set_scissor_rect(0, 0, width, height);
+        pass.set_pipeline(&pipe);
+        pass.set_bind_group(0, &self.layer_slots[slot_idx].frame_only_bg, &[]);
+        pass.set_bind_group(1, &root.sample_bg, &[]);
+        pass.set_vertex_buffer(0, vb.slice(..));
+        pass.set_index_buffer(self.layer_index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..6, 0, 0..1);
+        self.counters.draw_call_count += 1;
+    }
+
+    fn composite_mask_slot_onto_layer(
+        &mut self,
+        slot_idx: usize,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        blend_mode: u32,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let Some(mask_slot) = &self.mask_slot else {
+            return;
+        };
+        let inv_dpi = 1.0 / dpi_scale.max(1.0e-4);
+        let x1 = width as f32 * inv_dpi;
+        let y1 = height as f32 * inv_dpi;
+        let u1 = width as f32 / mask_slot.tex_width.max(1) as f32;
+        let v1 = height as f32 / mask_slot.tex_height.max(1) as f32;
+        let make = |x, y, u, v| crate::geometry::VectorVertex {
+            position: [x, y],
+            color: [1.0, 1.0, 0.0, 1.0],
+            texture_coordinate: [u, v],
+            brush_index: 0.0,
+            shape_size: [0.0, 0.0],
+            corner_radius: 0.0,
+            stroke_thickness: 0.0,
+            shape_type: 1.0,
+        };
+        let verts = [
+            make(0.0, 0.0, 0.0, 0.0),
+            make(x1, 0.0, u1, 0.0),
+            make(x1, y1, u1, v1),
+            make(0.0, y1, 0.0, v1),
+        ];
+        let vb = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU mask composite verts"),
+            size: size_of_val(&verts) as u64,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: true,
+        });
+        vb.slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped mask composite verts")
+            .copy_from_slice(bytemuck::cast_slice(&verts));
+        vb.unmap();
+
+        let pipe = self.pipelines.get_render(
+            PipelineKey::GroupBlend {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend_mode,
+                masked: false,
+            },
+            &mut self.counters,
+        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ProGPU layer mask composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.layer_slots[slot_idx].view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        self.counters.render_pass_count += 1;
+        pass.set_scissor_rect(0, 0, width, height);
+        pass.set_pipeline(&pipe);
+        pass.set_bind_group(0, &self.layer_slots[slot_idx].frame_only_bg, &[]);
+        pass.set_bind_group(1, &mask_slot.sample_bg, &[]);
+        pass.set_vertex_buffer(0, vb.slice(..));
+        pass.set_index_buffer(self.layer_index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..6, 0, 0..1);
+        self.counters.draw_call_count += 1;
+    }
+
+    fn scale_layer_opacity_in_place(
+        &mut self,
+        slot_idx: usize,
+        width: u32,
+        height: u32,
+        opacity: f32,
+        dpi_scale: f32,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let opacity = opacity.clamp(0.0, 1.0);
+        let temp = self.mask_slot.get_or_insert_with(|| {
+            LayerSlot::new(
+                &self.device,
+                &self.pipelines,
+                &self.sentinel_sampler,
+                wgpu::TextureFormat::Rgba8Unorm,
+                width,
+                height,
+            )
+        });
+        temp.ensure_capacity(
+            &self.device,
+            &self.pipelines,
+            &self.sentinel_sampler,
+            wgpu::TextureFormat::Rgba8Unorm,
+            width,
+            height,
+        );
+        let tw = temp.tex_width;
+        let th = temp.tex_height;
+        let u = GpuUniforms::ortho(tw, th, dpi_scale, [0.0, 0.0], true);
+        let u_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU opacity scale uniform"),
+            size: size_of::<GpuUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        u_buf
+            .slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped opacity uniform")
+            .copy_from_slice(bytemuck::bytes_of(&u));
+        u_buf.unmap();
+        let frame_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ProGPU opacity frame bg"),
+            layout: &self.pipelines.layouts.frame_only,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: u_buf.as_entire_binding(),
+            }],
+        });
+
+        let inv_dpi = 1.0 / dpi_scale.max(1.0e-4);
+        let x1 = width as f32 * inv_dpi;
+        let y1 = height as f32 * inv_dpi;
+        let src_tw = self.layer_slots[slot_idx].tex_width.max(1) as f32;
+        let src_th = self.layer_slots[slot_idx].tex_height.max(1) as f32;
+        let u1 = width as f32 / src_tw;
+        let v1 = height as f32 / src_th;
+        let make = |x, y, u_c, v_c| crate::geometry::VectorVertex {
+            position: [x, y],
+            color: [opacity, 1.0, 0.0, opacity],
+            texture_coordinate: [u_c, v_c],
+            brush_index: 0.0,
+            shape_size: [0.0, 0.0],
+            corner_radius: 0.0,
+            stroke_thickness: 0.0,
+            shape_type: 1.0,
+        };
+        let verts = [
+            make(0.0, 0.0, 0.0, 0.0),
+            make(x1, 0.0, u1, 0.0),
+            make(x1, y1, u1, v1),
+            make(0.0, y1, 0.0, v1),
+        ];
+        let vb = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU opacity scale verts"),
+            size: size_of_val(&verts) as u64,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: true,
+        });
+        vb.slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped opacity verts")
+            .copy_from_slice(bytemuck::cast_slice(&verts));
+        vb.unmap();
+
+        let pipe = self.pipelines.get_render(
+            PipelineKey::GroupBlend {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend_mode: BLEND_SRC,
+                masked: false,
+            },
+            &mut self.counters,
+        );
+        let temp = self.mask_slot.as_ref().expect("mask_slot");
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ProGPU advanced-blend opacity scale"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &temp.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.counters.render_pass_count += 1;
+            pass.set_scissor_rect(0, 0, width, height);
+            pass.set_pipeline(&pipe);
+            pass.set_bind_group(0, &frame_bg, &[]);
+            pass.set_bind_group(1, &self.layer_slots[slot_idx].sample_bg, &[]);
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.set_index_buffer(self.layer_index_buf.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..6, 0, 0..1);
+            self.counters.draw_call_count += 1;
+        }
+        encoder.copy_texture_to_texture(
+            temp.texture.as_image_copy(),
+            self.layer_slots[slot_idx].texture.as_image_copy(),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    fn make_blur_uniform(&self, sigma: f32, kernel_type: u32) -> wgpu::Buffer {
+        let radius = if kernel_type == 1 {
+            (sigma.ceil() as u32).clamp(1, 128)
+        } else {
+            ((sigma * 3.0).ceil() as u32).clamp(1, 128)
+        };
+        let params = GpuGaussianBlurParams {
+            sigma,
+            radius,
+            kernel_type,
+            padding1: 0,
+        };
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU blur params"),
+            size: size_of::<GpuGaussianBlurParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        buf.slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped blur params")
+            .copy_from_slice(bytemuck::bytes_of(&params));
+        buf.unmap();
+        buf
+    }
+
+    fn apply_layer_blur(
+        &mut self,
+        slot_idx: usize,
+        sigma_x: f32,
+        sigma_y: f32,
+        kernel_type: u32,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let do_x = sigma_x.is_finite() && sigma_x > 0.0;
+        let do_y = sigma_y.is_finite() && sigma_y > 0.0;
+        if !do_x && !do_y {
             return;
         }
         self.layer_slots[slot_idx].ensure_effect_scratch(&self.device);
         let w = self.layer_slots[slot_idx].width;
         let h = self.layer_slots[slot_idx].height;
-        let radius = ((sigma * 3.0).ceil() as u32).clamp(1, 64);
-        let params = GpuGaussianBlurParams {
-            sigma,
-            radius,
-            kernel_type: 0,
-            padding1: 0,
+        let h_pipe = if do_x {
+            Some(
+                self.pipelines
+                    .get_compute(PipelineKey::BlurHorizontal, &mut self.counters),
+            )
+        } else {
+            None
         };
-        self.queue
-            .write_buffer(&self.blur_uniform_buf, 0, bytemuck::bytes_of(&params));
-        let h_pipe = self
-            .pipelines
-            .get_compute(PipelineKey::BlurHorizontal, &mut self.counters);
-        let v_pipe = self
-            .pipelines
-            .get_compute(PipelineKey::BlurVertical, &mut self.counters);
+        let v_pipe = if do_y {
+            Some(
+                self.pipelines
+                    .get_compute(PipelineKey::BlurVertical, &mut self.counters),
+            )
+        } else {
+            None
+        };
+        let u_x = do_x.then(|| self.make_blur_uniform(sigma_x, kernel_type));
+        let u_y = do_y.then(|| self.make_blur_uniform(sigma_y, kernel_type));
         let slot = &self.layer_slots[slot_idx];
-        let (Some(v1), Some(v2), Some(t2)) = (&slot.scratch_view, &slot.scratch_view2, &slot.scratch_tex2)
-        else {
+        let (Some(v1), Some(v2), Some(t1), Some(t2)) = (
+            &slot.scratch_view,
+            &slot.scratch_view2,
+            &slot.scratch_tex,
+            &slot.scratch_tex2,
+        ) else {
             return;
         };
-        let bg_h = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ProGPU blur h"),
-            layout: &self.pipelines.layouts.blur_compute,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&slot.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(v1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.blur_uniform_buf.as_entire_binding(),
-                },
-            ],
-        });
-        let bg_v = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ProGPU blur v"),
-            layout: &self.pipelines.layouts.blur_compute,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(v1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(v2),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.blur_uniform_buf.as_entire_binding(),
-                },
-            ],
-        });
-        {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("ProGPU blur compute"),
-                timestamp_writes: None,
-            });
-            cpass.set_pipeline(&h_pipe);
-            cpass.set_bind_group(0, &bg_h, &[]);
-            cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
-            cpass.set_pipeline(&v_pipe);
-            cpass.set_bind_group(0, &bg_v, &[]);
-            cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
-            self.counters.compute_pass_count += 1;
-            self.counters.dispatch_count += 2;
-        }
+
+        let result_tex = match (h_pipe, u_x, v_pipe, u_y) {
+            (Some(hp), Some(ux), Some(vp), Some(uy)) => {
+                let bg_h = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU blur h"),
+                    layout: &self.pipelines.layouts.blur_compute,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(v1),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: ux.as_entire_binding(),
+                        },
+                    ],
+                });
+                let bg_v = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU blur v"),
+                    layout: &self.pipelines.layouts.blur_compute,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(v1),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(v2),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: uy.as_entire_binding(),
+                        },
+                    ],
+                });
+                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("ProGPU blur compute"),
+                    timestamp_writes: None,
+                });
+                cpass.set_pipeline(&hp);
+                cpass.set_bind_group(0, &bg_h, &[]);
+                cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+                cpass.set_pipeline(&vp);
+                cpass.set_bind_group(0, &bg_v, &[]);
+                cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+                self.counters.compute_pass_count += 1;
+                self.counters.dispatch_count += 2;
+                t2
+            }
+            (Some(hp), Some(ux), None, _) => {
+                let bg_h = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU blur h only"),
+                    layout: &self.pipelines.layouts.blur_compute,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(v1),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: ux.as_entire_binding(),
+                        },
+                    ],
+                });
+                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("ProGPU blur h compute"),
+                    timestamp_writes: None,
+                });
+                cpass.set_pipeline(&hp);
+                cpass.set_bind_group(0, &bg_h, &[]);
+                cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+                self.counters.compute_pass_count += 1;
+                self.counters.dispatch_count += 1;
+                t1
+            }
+            (None, _, Some(vp), Some(uy)) => {
+                let bg_v = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("ProGPU blur v only"),
+                    layout: &self.pipelines.layouts.blur_compute,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(v2),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: uy.as_entire_binding(),
+                        },
+                    ],
+                });
+                let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("ProGPU blur v compute"),
+                    timestamp_writes: None,
+                });
+                cpass.set_pipeline(&vp);
+                cpass.set_bind_group(0, &bg_v, &[]);
+                cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+                self.counters.compute_pass_count += 1;
+                self.counters.dispatch_count += 1;
+                t2
+            }
+            _ => return,
+        };
         encoder.copy_texture_to_texture(
-            t2.as_image_copy(),
+            result_tex.as_image_copy(),
             slot.texture.as_image_copy(),
             wgpu::Extent3d {
                 width: w,
@@ -2341,32 +3379,27 @@ impl NativeEngine {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_layer_drop_shadow(
         &mut self,
         slot_idx: usize,
-        sigma: f32,
+        sigma_x: f32,
+        sigma_y: f32,
         offset_x: f32,
         offset_y: f32,
         color: [f32; 4],
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        if self.format != wgpu::TextureFormat::Rgba8Unorm {
-            return;
-        }
         self.layer_slots[slot_idx].ensure_effect_scratch(&self.device);
         let w = self.layer_slots[slot_idx].width;
         let h = self.layer_slots[slot_idx].height;
-        // First blur alpha into scratch_view2 if sigma > 0, else copy source.
-        if sigma > 0.0 {
-            let radius = ((sigma * 3.0).ceil() as u32).clamp(1, 64);
-            let params = GpuGaussianBlurParams {
-                sigma,
-                radius,
-                kernel_type: 0,
-                padding1: 0,
-            };
-            self.queue
-                .write_buffer(&self.blur_uniform_buf, 0, bytemuck::bytes_of(&params));
+        let do_x = sigma_x.is_finite() && sigma_x > 0.0;
+        let do_y = sigma_y.is_finite() && sigma_y > 0.0;
+
+        // Produce blurred shadow alpha into scratch_view2 (t2).
+        if do_x && do_y {
+            let u_x = self.make_blur_uniform(sigma_x, 0);
+            let u_y = self.make_blur_uniform(sigma_y, 0);
             let h_pipe = self
                 .pipelines
                 .get_compute(PipelineKey::BlurHorizontal, &mut self.counters);
@@ -2391,7 +3424,7 @@ impl NativeEngine {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: self.blur_uniform_buf.as_entire_binding(),
+                        resource: u_x.as_entire_binding(),
                     },
                 ],
             });
@@ -2409,7 +3442,7 @@ impl NativeEngine {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: self.blur_uniform_buf.as_entire_binding(),
+                        resource: u_y.as_entire_binding(),
                     },
                 ],
             });
@@ -2425,6 +3458,78 @@ impl NativeEngine {
             cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
             self.counters.compute_pass_count += 1;
             self.counters.dispatch_count += 2;
+        } else if do_x {
+            let u_x = self.make_blur_uniform(sigma_x, 0);
+            let h_pipe = self
+                .pipelines
+                .get_compute(PipelineKey::BlurHorizontal, &mut self.counters);
+            let slot = &self.layer_slots[slot_idx];
+            let Some(v2) = &slot.scratch_view2 else {
+                return;
+            };
+            let bg_h = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU shadow blur h"),
+                layout: &self.pipelines.layouts.blur_compute,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(v2),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: u_x.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ProGPU shadow blur h"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&h_pipe);
+            cpass.set_bind_group(0, &bg_h, &[]);
+            cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+            self.counters.compute_pass_count += 1;
+            self.counters.dispatch_count += 1;
+        } else if do_y {
+            let u_y = self.make_blur_uniform(sigma_y, 0);
+            let v_pipe = self
+                .pipelines
+                .get_compute(PipelineKey::BlurVertical, &mut self.counters);
+            let slot = &self.layer_slots[slot_idx];
+            let Some(v2) = &slot.scratch_view2 else {
+                return;
+            };
+            let bg_v = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU shadow blur v"),
+                layout: &self.pipelines.layouts.blur_compute,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(v2),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: u_y.as_entire_binding(),
+                    },
+                ],
+            });
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("ProGPU shadow blur v"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&v_pipe);
+            cpass.set_bind_group(0, &bg_v, &[]);
+            cpass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+            self.counters.compute_pass_count += 1;
+            self.counters.dispatch_count += 1;
         } else {
             let slot = &self.layer_slots[slot_idx];
             if let Some(t2) = &slot.scratch_tex2 {
@@ -2444,8 +3549,19 @@ impl NativeEngine {
             padding: [0.0, 0.0],
             color,
         };
-        self.queue
-            .write_buffer(&self.shadow_uniform_buf, 0, bytemuck::bytes_of(&s_params));
+        let shadow_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ProGPU drop shadow params"),
+            size: size_of::<GpuDropShadowParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        shadow_buf
+            .slice(..)
+            .get_mapped_range_mut()
+            .expect("mapped drop shadow params")
+            .copy_from_slice(bytemuck::bytes_of(&s_params));
+        shadow_buf.unmap();
+
         let ds_pipe = self
             .pipelines
             .get_compute(PipelineKey::DropShadowCompose, &mut self.counters);
@@ -2472,7 +3588,7 @@ impl NativeEngine {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: self.shadow_uniform_buf.as_entire_binding(),
+                    resource: shadow_buf.as_entire_binding(),
                 },
             ],
         });

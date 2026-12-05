@@ -112,6 +112,10 @@ pub(crate) enum PipelineKey {
         blend_mode: u32,
         masked: bool,
     },
+    GroupBlendChain {
+        format: wgpu::TextureFormat,
+        blend_mode: u32,
+    },
     AdvancedBlend(wgpu::TextureFormat),
     PathScatter,
     // Compute pipelines
@@ -738,19 +742,19 @@ impl SharedPipelineCache {
             PipelineKey::BlurHorizontal => (
                 ShaderKey::BlurHorizontal,
                 &self.layouts.blur_compute_pipeline,
-                "cs_main",
+                "main",
                 "ProGPU blur horizontal",
             ),
             PipelineKey::BlurVertical => (
                 ShaderKey::BlurVertical,
                 &self.layouts.blur_compute_pipeline,
-                "cs_main",
+                "main",
                 "ProGPU blur vertical",
             ),
             PipelineKey::DropShadowCompose => (
                 ShaderKey::DropShadowCompose,
                 &self.layouts.drop_shadow_compute_pipeline,
-                "cs_main",
+                "main",
                 "ProGPU drop shadow compose",
             ),
             _ => unreachable!("non-compute key"),
@@ -1156,6 +1160,22 @@ impl SharedPipelineCache {
                     blend,
                 )
             }
+            PipelineKey::GroupBlendChain {
+                format,
+                blend_mode,
+            } => {
+                let blend = porter_duff_blend_state(blend_mode);
+                make(
+                    "ProGPU group blend chain",
+                    ShaderKey::Texture,
+                    &self.layouts.texture_chain_pipeline,
+                    "vs_main",
+                    "fs_retained_image_chain",
+                    &[vector_buf_layout],
+                    format,
+                    blend,
+                )
+            }
             PipelineKey::AdvancedBlend(fmt) => make(
                 "ProGPU advanced blend",
                 ShaderKey::AdvancedBlend,
@@ -1278,6 +1298,11 @@ pub(crate) fn porter_duff_blend_state(blend_mode: u32) -> Option<wgpu::BlendStat
             wgpu::BlendFactor::OneMinusSrcAlpha,
         ),
         BLEND_PLUS => same(wgpu::BlendFactor::One, wgpu::BlendFactor::One),
+        BLEND_CLEAR => same(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Zero),
+        BLEND_MODULATE => Some(wgpu::BlendState {
+            color: c(wgpu::BlendFactor::Dst, wgpu::BlendFactor::Zero),
+            alpha: c(wgpu::BlendFactor::DstAlpha, wgpu::BlendFactor::Zero),
+        }),
         _ => None,
     }
 }
