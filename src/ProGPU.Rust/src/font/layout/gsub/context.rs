@@ -154,7 +154,12 @@ impl Executor<'_, '_, '_> {
         let start = match self.match_sequence(frame, p, back, matcher, Direction::Back)? {
             Ok(start) => start,
             Err(failed) => {
-                self.failed_backtrack_match(frame, p, failed, input_count.saturating_sub(1) + look_count);
+                self.failed_backtrack_match(
+                    frame,
+                    p,
+                    failed,
+                    input_count.saturating_sub(1) + look_count,
+                );
                 return Ok(Outcome::NoMatch);
             }
         };

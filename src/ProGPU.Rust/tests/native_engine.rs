@@ -293,13 +293,8 @@ fn make_rect_prim(
 #[ignore = "requires an actual GPU device"]
 fn solid_box_inline_clips_level_batching_and_warm_counters() {
     let gpu = GpuFixture::new();
-    let mut engine = NativeEngine::new(
-        &gpu.device,
-        &gpu.queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        0,
-    )
-    .unwrap();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
     let prewarm = engine.prewarm();
     assert!(prewarm.made > 0);
 
@@ -432,9 +427,27 @@ fn solid_box_inline_clips_level_batching_and_warm_counters() {
     b.push_cmd(SCENE_COMMAND_DRAW_ANALYTIC, 0, r2, SCENE_NO_INDEX, &[]);
     b.push_cmd(SCENE_COMMAND_SAVE, 0, SCENE_NO_INDEX, st_outer, &[]);
     b.push_cmd(SCENE_COMMAND_SAVE, 0, SCENE_NO_INDEX, st_inner, &[]);
-    b.push_cmd(SCENE_COMMAND_DRAW_ANALYTIC, 0, r_clipped, SCENE_NO_INDEX, &[]);
-    b.push_cmd(SCENE_COMMAND_RESTORE, 0, SCENE_NO_INDEX, SCENE_NO_INDEX, &[]);
-    b.push_cmd(SCENE_COMMAND_RESTORE, 0, SCENE_NO_INDEX, SCENE_NO_INDEX, &[]);
+    b.push_cmd(
+        SCENE_COMMAND_DRAW_ANALYTIC,
+        0,
+        r_clipped,
+        SCENE_NO_INDEX,
+        &[],
+    );
+    b.push_cmd(
+        SCENE_COMMAND_RESTORE,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &[],
+    );
+    b.push_cmd(
+        SCENE_COMMAND_RESTORE,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &[],
+    );
 
     let stream = b.finish();
     let (target, view) = gpu.make_target(128, 128);
@@ -469,7 +482,11 @@ fn solid_box_inline_clips_level_batching_and_warm_counters() {
 
     let px = gpu.read_pixels(&target);
     assert_eq!(pixel(&px, 128, 25, 25), [255, 0, 0, 255], "red opaque rect");
-    assert_eq!(pixel(&px, 128, 65, 25), [0, 255, 0, 255], "green opaque rect");
+    assert_eq!(
+        pixel(&px, 128, 65, 25),
+        [0, 255, 0, 255],
+        "green opaque rect"
+    );
     assert_eq!(pixel(&px, 128, 50, 60), [0, 0, 255, 255], "blue stroke");
     assert_eq!(
         pixel(&px, 128, 50, 95),
@@ -487,13 +504,8 @@ fn solid_box_inline_clips_level_batching_and_warm_counters() {
 #[ignore = "requires an actual GPU device"]
 fn tiled_paths_scatter_preserve_target_and_advanced_blend() {
     let gpu = GpuFixture::new();
-    let mut engine = NativeEngine::new(
-        &gpu.device,
-        &gpu.queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        0,
-    )
-    .unwrap();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
     let (target, view) = gpu.make_target(128, 128);
 
     // Frame 1: fill entire canvas solid green (0, 255, 0, 255)
@@ -696,13 +708,8 @@ fn layer_effects_color_matrix_invert() {
 #[ignore = "requires an actual GPU device"]
 fn text_upright_keyed_outlines_perspective_layer_and_group_delta() {
     let gpu = GpuFixture::new();
-    let mut engine = NativeEngine::new(
-        &gpu.device,
-        &gpu.queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        0,
-    )
-    .unwrap();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
 
     // Register a simple solid square glyph outline (0..10, -10..0) under face=42, glyph=7.
     let segs = [
@@ -915,4 +922,293 @@ fn text_upright_keyed_outlines_perspective_layer_and_group_delta() {
 
     engine.release_glyph_face(42).unwrap();
     engine.trim_memory();
+}
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn compact_glyphs_monotone_area_and_inline_clipped_image() {
+    let gpu = GpuFixture::new();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
+
+    // Register a simple 10x10 square glyph outline under face=77, glyph=3.
+    let segs = [
+        wire::PathSegment {
+            p0: wire::Point { x: 0.0, y: 0.0 },
+            p1: wire::Point { x: 10.0, y: 0.0 },
+            kind: 0,
+            ..Default::default()
+        },
+        wire::PathSegment {
+            p0: wire::Point { x: 10.0, y: 0.0 },
+            p1: wire::Point { x: 10.0, y: 10.0 },
+            kind: 0,
+            ..Default::default()
+        },
+        wire::PathSegment {
+            p0: wire::Point { x: 10.0, y: 10.0 },
+            p1: wire::Point { x: 0.0, y: 10.0 },
+            kind: 0,
+            ..Default::default()
+        },
+        wire::PathSegment {
+            p0: wire::Point { x: 0.0, y: 10.0 },
+            p1: wire::Point { x: 0.0, y: 0.0 },
+            kind: 0,
+            ..Default::default()
+        },
+    ];
+    let outline = wire::RegisteredGlyphOutline {
+        key: wire::GlyphOutlineKey {
+            face: 77,
+            glyph: 3,
+            variant: 0,
+        },
+        segment_offset: 0,
+        segment_count: 4,
+        min_x: 0.0,
+        min_y: 0.0,
+        max_x: 10.0,
+        max_y: 10.0,
+    };
+    engine.register_glyph_outlines(&[outline], &segs).unwrap();
+
+    let mut b = TestStreamBuilder::new(21);
+    // 1. Compact 12-byte glyph run (PR #516)
+    let style_res = b.push_resource(
+        SCENE_RESOURCE_TEXT_STYLE_TABLE,
+        0,
+        1,
+        &to_bytes(&wire::TextStyle {
+            color: wire::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            },
+            text_rendering_mode: SCENE_TEXT_GRAYSCALE,
+            ..Default::default()
+        }),
+        &[],
+    );
+    let glyph_key = wire::GlyphKey {
+        outline: wire::GlyphOutlineKey {
+            face: 77,
+            glyph: 3,
+            variant: 0,
+        },
+        raster_scale: 1.0,
+        subpixel_x: 0.0,
+    };
+    let glyph_res = b.push_resource(
+        SCENE_RESOURCE_GLYPH_RUN,
+        SCENE_GLYPH_OUTLINE_KEYS,
+        2,
+        &to_bytes(&glyph_key),
+        &[],
+    );
+    let mut compact_payload = to_bytes(&wire::GlyphDraw {
+        struct_size: wire::GlyphDraw::WIRE_SIZE as u32,
+        glyph_count: 1,
+        style_resource_index: style_res,
+        style_index: 0,
+        reserved0: 1.0f32.to_bits(),
+        reserved1: 0,
+    });
+    compact_payload.extend_from_slice(&to_bytes(&wire::CompactGlyph {
+        outline_index: 0,
+        x: 10.0,
+        y: 20.0,
+    }));
+    b.push_cmd(
+        SCENE_COMMAND_DRAW_GLYPH_RUN,
+        SCENE_GLYPH_STYLED | SCENE_GLYPH_COMPACT,
+        glyph_res,
+        SCENE_NO_INDEX,
+        &compact_payload,
+    );
+
+    // 2. Monotone-X linear area chart (6 segments -> triggers PR #517 NativeMonotoneArea.wgsl)
+    let area_pts = [
+        wire::Point { x: 10.0, y: 110.0 },
+        wire::Point { x: 10.0, y: 80.0 },
+        wire::Point { x: 25.0, y: 70.0 },
+        wire::Point { x: 40.0, y: 60.0 },
+        wire::Point { x: 55.0, y: 85.0 },
+        wire::Point { x: 55.0, y: 110.0 },
+    ];
+    let mut area_segs = Vec::new();
+    for i in 0..area_pts.len() {
+        let p0 = area_pts[i];
+        let p1 = area_pts[(i + 1) % area_pts.len()];
+        area_segs.extend_from_slice(&to_bytes(&wire::PathSegment {
+            p0,
+            p1,
+            kind: 0,
+            ..Default::default()
+        }));
+    }
+    let area_fill = wire::PathFill {
+        segment_offset: 0,
+        segment_count: area_pts.len() as u64,
+        min_x: 10.0,
+        min_y: 60.0,
+        max_x: 55.0,
+        max_y: 110.0,
+        fill_rule: 0,
+        sample_grid: 8,
+        color: wire::Color {
+            r: 0.0,
+            g: 1.0,
+            b: 0.0,
+            a: 1.0,
+        },
+        transform: wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        },
+        ..Default::default()
+    };
+    let area_res = b.push_resource(
+        SCENE_RESOURCE_PATH_BATCH,
+        0,
+        3,
+        &to_bytes(&area_fill),
+        &area_segs,
+    );
+    b.push_cmd(SCENE_COMMAND_DRAW_PATH, 0, area_res, SCENE_NO_INDEX, &[]);
+
+    // 3. Retained image clipped by circular rounded-rect inline clip (PR #517 NativeTextureRetainedClip.wgsl)
+    let mut img_pixels = Vec::with_capacity(32 * 32 * 4);
+    for _ in 0..(32 * 32) {
+        img_pixels.extend_from_slice(&[0, 0, 255, 255]);
+    }
+    let img_res = b.push_resource(SCENE_RESOURCE_IMAGE, 0, 4, &img_pixels, &[]);
+    let clip_mask = wire::LayerMask {
+        struct_size: wire::LayerMask::WIRE_SIZE as u32,
+        kind: SCENE_LAYER_MASK_ROUNDED_RECTANGLE,
+        flags: 0,
+        opacity: 1.0,
+        bounds: wire::ImageRect {
+            x: 64.0,
+            y: 64.0,
+            width: 32.0,
+            height: 32.0,
+        },
+        corner_radii_x: [16.0; 4],
+        corner_radii_y: [16.0; 4],
+        transform: wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        },
+        ..Default::default()
+    };
+    let clip_mask_res =
+        b.push_resource(SCENE_RESOURCE_LAYER_MASK, 0, 5, &to_bytes(&clip_mask), &[]);
+    let clip_state = wire::State {
+        struct_size: wire::State::WIRE_SIZE as u32,
+        flags: SCENE_STATE_MASK,
+        opacity: 1.0,
+        transform: wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        },
+        mask_resource_index: clip_mask_res,
+        guideline_resource_index: SCENE_NO_INDEX,
+        ..Default::default()
+    };
+    let clip_state_res = b.push_resource(SCENE_RESOURCE_STATE, 0, 6, &to_bytes(&clip_state), &[]);
+    let img_draw = wire::ImageDraw {
+        struct_size: wire::ImageDraw::WIRE_SIZE as u32,
+        source_rect: wire::ImageRect {
+            x: 0.0,
+            y: 0.0,
+            width: 32.0,
+            height: 32.0,
+        },
+        destination_rect: wire::ImageRect {
+            x: 64.0,
+            y: 64.0,
+            width: 32.0,
+            height: 32.0,
+        },
+        transform: wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        },
+        opacity: 1.0,
+        sampling: IMAGE_SAMPLING_LINEAR,
+        flags: 0,
+        image_width: 32,
+        image_height: 32,
+        row_bytes: 32 * 4,
+        ..Default::default()
+    };
+    b.push_cmd(SCENE_COMMAND_SAVE, 0, SCENE_NO_INDEX, clip_state_res, &[]);
+    b.push_cmd(
+        SCENE_COMMAND_DRAW_IMAGE,
+        0,
+        img_res,
+        SCENE_NO_INDEX,
+        &to_bytes(&img_draw),
+    );
+    b.push_cmd(
+        SCENE_COMMAND_RESTORE,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &[],
+    );
+
+    let stream = b.finish();
+    let (target, view) = gpu.make_target(128, 128);
+    engine
+        .render_scene_borrowed(&make_frame(128, 128), &stream, &view, Some(&target))
+        .unwrap();
+
+    let px = gpu.read_pixels(&target);
+    // 1. Compact glyph white at (15, 15)
+    let gp = pixel(&px, 128, 15, 15);
+    assert!(
+        gp[0] > 200 && gp[1] > 200 && gp[2] > 200 && gp[3] > 200,
+        "compact glyph should render white at (15, 15), got {gp:?}"
+    );
+    // 2. Monotone area green inside (35, 95) and transparent above slope (35, 55)
+    assert_eq!(
+        pixel(&px, 128, 35, 95),
+        [0, 255, 0, 255],
+        "monotone area interior should be green"
+    );
+    assert_eq!(
+        pixel(&px, 128, 35, 55),
+        [0, 0, 0, 0],
+        "above monotone area should be transparent"
+    );
+    // 3. Circular inline-clipped image blue at center (80, 80) and transparent at corner (65, 65)
+    assert_eq!(
+        pixel(&px, 128, 80, 80),
+        [0, 0, 255, 255],
+        "circular clipped image center should be blue"
+    );
+    assert_eq!(
+        pixel(&px, 128, 65, 65),
+        [0, 0, 0, 0],
+        "circular clipped image corner should be clipped out"
+    );
 }

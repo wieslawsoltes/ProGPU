@@ -16,7 +16,7 @@ pub(super) fn admit_commands(
         let c: wire::Command = input.read(offset)?;
         if c.struct_size < wire::Command::WIRE_SIZE as u32
             || c.struct_size > h.command_stride
-            || c.flags & !(RECORD_REQUIRED | GLYPH_STYLED) != 0
+            || c.flags & !(RECORD_REQUIRED | GLYPH_STYLED | GLYPH_COMPACT) != 0
             || c.reserved != 0
             || c.command_id == 0
             || c.reserved0 != 0
@@ -36,7 +36,9 @@ pub(super) fn admit_commands(
             }
             continue;
         };
-        if c.flags & GLYPH_STYLED != 0 && kind != NativeSceneCommandKind::DrawGlyphRun {
+        if (c.flags & GLYPH_STYLED != 0 && kind != NativeSceneCommandKind::DrawGlyphRun)
+            || (c.flags & GLYPH_STYLED == 0 && c.flags & GLYPH_COMPACT != 0)
+        {
             return Err(error(E::Record, offset));
         }
         if c.state_index != NO_INDEX {

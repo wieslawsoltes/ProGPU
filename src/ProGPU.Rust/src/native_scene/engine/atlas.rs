@@ -117,7 +117,8 @@ impl GlyphAtlas {
     pub fn new(device: &wgpu::Device, pipelines: &SharedPipelineCache, initial_size: u32) -> Self {
         let size = initial_size.clamp(512, MAX_ATLAS_SIZE);
         let (texture, view) = create_r8_atlas(device, size, "ProGPU glyph coverage atlas");
-        let (color_texture, color_view) = create_rgba8_atlas(device, 64, "ProGPU color glyph atlas");
+        let (color_texture, color_view) =
+            create_rgba8_atlas(device, 64, "ProGPU color glyph atlas");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ProGPU glyph atlas sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -659,9 +660,21 @@ impl PathAtlas {
             pending: Vec::new(),
             scatter_rasters: Vec::new(),
             staging_bytes: 0,
-            record_buf: GrowBuffer::new("ProGPU path records", wgpu::BufferUsages::STORAGE, 16 * 1024),
-            segment_buf: GrowBuffer::new("ProGPU path segments", wgpu::BufferUsages::STORAGE, 64 * 1024),
-            uniform_buf: GrowBuffer::new("ProGPU path uniforms", wgpu::BufferUsages::STORAGE, 16 * 1024),
+            record_buf: GrowBuffer::new(
+                "ProGPU path records",
+                wgpu::BufferUsages::STORAGE,
+                16 * 1024,
+            ),
+            segment_buf: GrowBuffer::new(
+                "ProGPU path segments",
+                wgpu::BufferUsages::STORAGE,
+                64 * 1024,
+            ),
+            uniform_buf: GrowBuffer::new(
+                "ProGPU path uniforms",
+                wgpu::BufferUsages::STORAGE,
+                16 * 1024,
+            ),
             dummy_combine_buf,
             coverage_buf: GrowBuffer::new(
                 "ProGPU path coverage staging",
@@ -670,7 +683,11 @@ impl PathAtlas {
                     | wgpu::BufferUsages::COPY_DST,
                 128 * 1024,
             ),
-            scatter_buf: GrowBuffer::new("ProGPU path scatter", wgpu::BufferUsages::STORAGE, 8 * 1024),
+            scatter_buf: GrowBuffer::new(
+                "ProGPU path scatter",
+                wgpu::BufferUsages::STORAGE,
+                8 * 1024,
+            ),
         }
     }
 
@@ -1306,7 +1323,11 @@ impl ImageTextureCache {
     }
 }
 
-fn create_r8_atlas(device: &wgpu::Device, size: u32, label: &str) -> (wgpu::Texture, wgpu::TextureView) {
+fn create_r8_atlas(
+    device: &wgpu::Device,
+    size: u32,
+    label: &str,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
@@ -1328,7 +1349,11 @@ fn create_r8_atlas(device: &wgpu::Device, size: u32, label: &str) -> (wgpu::Text
     (tex, view)
 }
 
-fn create_rgba8_atlas(device: &wgpu::Device, size: u32, label: &str) -> (wgpu::Texture, wgpu::TextureView) {
+fn create_rgba8_atlas(
+    device: &wgpu::Device,
+    size: u32,
+    label: &str,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {

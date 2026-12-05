@@ -28,7 +28,8 @@ impl Scene {
             if let Command::ShaderToy(draw) = command {
                 let mut draw = draw.as_ref().clone();
                 if let Some([x, y, w, h]) = clip {
-                    draw.quad.clip = super::shader_toy::intersect_clip(draw.quad.clip, [x, y, x + w, y + h]);
+                    draw.quad.clip =
+                        super::shader_toy::intersect_clip(draw.quad.clip, [x, y, x + w, y + h]);
                 }
                 resolved.draw_shader_toy(draw)?;
                 continue;

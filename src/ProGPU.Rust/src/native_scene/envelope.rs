@@ -195,7 +195,7 @@ impl NativeSceneEnvelope {
                 .ok_or_else(|| error(E::Record, offset))?;
             if command.struct_size < wire::Command::WIRE_SIZE as u32
                 || command.struct_size > h.command_stride
-                || command.flags & !(RECORD_REQUIRED | GLYPH_STYLED) != 0
+                || command.flags & !(RECORD_REQUIRED | GLYPH_STYLED | GLYPH_COMPACT) != 0
                 || command.reserved != 0
                 || command.command_id == 0
                 || command.reserved0 != 0

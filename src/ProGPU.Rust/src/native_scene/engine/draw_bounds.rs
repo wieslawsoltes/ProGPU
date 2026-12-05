@@ -23,7 +23,13 @@ impl PixelBounds {
     }
 
     #[inline]
-    pub fn from_dip_rect(min_x: f32, min_y: f32, max_x: f32, max_y: f32, dpi_scale: f32) -> Option<Self> {
+    pub fn from_dip_rect(
+        min_x: f32,
+        min_y: f32,
+        max_x: f32,
+        max_y: f32,
+        dpi_scale: f32,
+    ) -> Option<Self> {
         if dpi_scale <= 0.0
             || !dpi_scale.is_finite()
             || !min_x.is_finite()
@@ -135,7 +141,7 @@ pub(crate) fn analytic_bounds(
     acc.pixels(dpi_scale)
 }
 
-const CELL_SHIFT: i32 = 4; // 16x16 pixel cells
+const CELL_SHIFT: i32 = 5; // 32x32 pixel cells (PR #517: 4x fewer cell reads/writes)
 const MIXED_KEY: u32 = u32::MAX;
 const SEARCH_LIMIT: u32 = 64;
 const LARGE_CELL_THRESHOLD: u64 = 64;
@@ -211,7 +217,11 @@ impl LevelGrid {
             level = self.barrier_level + u32::from(self.barrier_key != key);
         }
         let Some(bounds) = bounds else {
-            return level.max(if self.placed { self.highest_level + 1 } else { 0 });
+            return level.max(if self.placed {
+                self.highest_level + 1
+            } else {
+                0
+            });
         };
         if !self.large_entries.is_empty() && self.large_max_level >= level {
             for large in &self.large_entries {
@@ -341,8 +351,18 @@ mod tests {
     fn disjoint_alternating_families_stay_at_level_zero() {
         let mut grid = LevelGrid::default();
         grid.reset(1024, 1024);
-        let a = PixelBounds { x0: 0, y0: 0, x1: 100, y1: 100 };
-        let b = PixelBounds { x0: 200, y0: 0, x1: 300, y1: 100 };
+        let a = PixelBounds {
+            x0: 0,
+            y0: 0,
+            x1: 100,
+            y1: 100,
+        };
+        let b = PixelBounds {
+            x0: 200,
+            y0: 0,
+            x1: 300,
+            y1: 100,
+        };
         assert_eq!(grid.level_of(Some(a), 1), 0);
         grid.add(Some(a), 0, 1);
         assert_eq!(grid.level_of(Some(b), 2), 0);

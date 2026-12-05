@@ -1488,7 +1488,8 @@ impl Renderer {
                     continue;
                 }
                 if let DrawRange::ShaderToy(index) = draw {
-                    scene.shader_toys
+                    scene
+                        .shader_toys
                         .as_ref()
                         .ok_or(Error::ResourceDomain)?
                         .draw(&mut pass, &scene.vertices, &scene.indices, *index)?;

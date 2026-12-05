@@ -19,22 +19,22 @@ const _: () = assert!(size_of::<GpuUniforms>() == 224);
 
 impl GpuUniforms {
     /// Creates orthographic logical-to-NDC projection uniforms matching C++ `create_uniforms`.
-    pub fn ortho(width: u32, height: u32, dpi_scale: f32, render_origin: [f32; 2], canonical_text: bool) -> Self {
+    pub fn ortho(
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        render_origin: [f32; 2],
+        canonical_text: bool,
+    ) -> Self {
         let w = (width as f32 / dpi_scale).max(1.0e-6);
         let h = (height as f32 / dpi_scale).max(1.0e-6);
         let sx = 2.0 / w;
         let sy = -2.0 / h;
         let projection = [
-            sx, 0.0, 0.0, 0.0,
-            0.0, sy, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            -1.0, 1.0, 0.0, 1.0,
+            sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0, 1.0,
         ];
         let identity = [
-            1.0, 0.0, 0.0, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
         Self {
             projection,
@@ -93,6 +93,19 @@ pub(crate) struct GpuStrokeInstance {
     pub clip_packed: u32,
 }
 const _: () = assert!(size_of::<GpuStrokeInstance>() == 32);
+
+/// 48-byte instanced analytical monotone-X area trapezoid for `NativeMonotoneArea.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct GpuMonotoneAreaInstance {
+    pub top_segment: [f32; 4],
+    pub grad_plane: [f32; 4],
+    pub color0_rgba8: u32,
+    pub color1_rgba8: u32,
+    pub flags: u32,
+    pub clip_packed: u32,
+}
+const _: () = assert!(size_of::<GpuMonotoneAreaInstance>() == 48);
 
 /// 96-byte general positioned glyph instance for `Text.wgsl` and `NativeTextClip.wgsl`.
 #[repr(C)]

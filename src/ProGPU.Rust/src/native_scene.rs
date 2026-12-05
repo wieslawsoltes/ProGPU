@@ -67,6 +67,8 @@ pub const NO_INDEX: u32 = u32::MAX;
 pub const RECORD_REQUIRED: u32 = 1;
 /// Glyph resource flag selecting original styled outline records.
 pub const GLYPH_STYLED: u32 = 1 << 1;
+/// Styled glyph draw command flag selecting 12-byte compact glyph records.
+pub const GLYPH_COMPACT: u32 = 1 << 8;
 /// Glyph resource flag indicating original color bitmap data.
 pub const COLOR_GLYPH_BITMAPS: u32 = 1 << 2;
 /// Image resource flag selecting an externally supplied view.

@@ -20,13 +20,16 @@ impl Scene {
     }
 
     pub(crate) fn shader_toys(&self) -> impl Iterator<Item = (usize, &ShaderToyDraw)> {
-        self.commands.iter().enumerate().filter_map(|(index, command)| {
-            if let Command::ShaderToy(draw) = command {
-                Some((index, draw.as_ref()))
-            } else {
-                None
-            }
-        })
+        self.commands
+            .iter()
+            .enumerate()
+            .filter_map(|(index, command)| {
+                if let Command::ShaderToy(draw) = command {
+                    Some((index, draw.as_ref()))
+                } else {
+                    None
+                }
+            })
     }
 }
 
@@ -43,7 +46,10 @@ pub(crate) fn vertices(
     quad.vertices()
 }
 
-pub(super) fn intersect_clip(existing: Option<[f32; 4]>, [l, t, r, b]: [f32; 4]) -> Option<[f32; 4]> {
+pub(super) fn intersect_clip(
+    existing: Option<[f32; 4]>,
+    [l, t, r, b]: [f32; 4],
+) -> Option<[f32; 4]> {
     let [l, t, r, b] = if let Some([x, y, w, h]) = existing {
         [l.max(x), t.max(y), r.min(x + w), b.min(y + h)]
     } else {

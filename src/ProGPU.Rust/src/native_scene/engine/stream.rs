@@ -22,9 +22,7 @@ impl<'a> BorrowedStream<'a> {
     /// Parses the `PGS1` header and verifies directory & arena table bounds in O(1).
     #[inline]
     pub fn parse(bytes: &'a [u8]) -> Result<Self, Error> {
-        if bytes.len() < wire::Header::WIRE_SIZE
-            || bytes.len() > SCENE_MAX_STREAM_BYTES as usize
-        {
+        if bytes.len() < wire::Header::WIRE_SIZE || bytes.len() > SCENE_MAX_STREAM_BYTES as usize {
             return Err(Error::InvalidInput);
         }
         let header = wire::Header::read(bytes).ok_or(Error::InvalidInput)?;
@@ -104,7 +102,9 @@ impl<'a> BorrowedStream<'a> {
         }
         let start = res.payload_offset as usize;
         let end = start.checked_add(res.payload_size as usize)?;
-        let arena_end = self.arena_offset.checked_add(self.header.arena_size as usize)?;
+        let arena_end = self
+            .arena_offset
+            .checked_add(self.header.arena_size as usize)?;
         if start < self.arena_offset || end > arena_end {
             return None;
         }
@@ -118,7 +118,9 @@ impl<'a> BorrowedStream<'a> {
         }
         let start = res.auxiliary_offset as usize;
         let end = start.checked_add(res.auxiliary_size as usize)?;
-        let arena_end = self.arena_offset.checked_add(self.header.arena_size as usize)?;
+        let arena_end = self
+            .arena_offset
+            .checked_add(self.header.arena_size as usize)?;
         if start < self.arena_offset || end > arena_end {
             return None;
         }
@@ -141,7 +143,9 @@ impl<'a> BorrowedStream<'a> {
         }
         let start = cmd.payload_offset as usize;
         let end = start.checked_add(cmd.payload_size as usize)?;
-        let arena_end = self.arena_offset.checked_add(self.header.arena_size as usize)?;
+        let arena_end = self
+            .arena_offset
+            .checked_add(self.header.arena_size as usize)?;
         if start < self.arena_offset || end > arena_end {
             return None;
         }
@@ -253,7 +257,10 @@ impl GroupTree {
         false
     }
 
-    pub fn apply_delta(&mut self, stream: BorrowedStream<'_>) -> Result<NativeGroupDeltaMetrics, Error> {
+    pub fn apply_delta(
+        &mut self,
+        stream: BorrowedStream<'_>,
+    ) -> Result<NativeGroupDeltaMetrics, Error> {
         if !stream.is_group_delta() || stream.resource_count() != 0 {
             return Err(Error::InvalidInput);
         }
@@ -321,7 +328,10 @@ impl GroupTree {
                         &stream.bytes()[start..end]
                     };
                     let hash = hash_bytes(frag);
-                    let node = next.nodes.get_mut(&rec.group_id).ok_or(Error::InvalidInput)?;
+                    let node = next
+                        .nodes
+                        .get_mut(&rec.group_id)
+                        .ok_or(Error::InvalidInput)?;
                     if node.content_hash == hash && node.content.as_slice() == frag {
                         metrics.contents_unchanged += 1;
                     } else {
@@ -336,7 +346,10 @@ impl GroupTree {
                     }
                 }
                 SCENE_COMMAND_GROUP_PROPERTIES => {
-                    let node = next.nodes.get_mut(&rec.group_id).ok_or(Error::InvalidInput)?;
+                    let node = next
+                        .nodes
+                        .get_mut(&rec.group_id)
+                        .ok_or(Error::InvalidInput)?;
                     apply_props(&mut node.properties, &rec.properties);
                 }
                 SCENE_COMMAND_GROUP_MOVE => {
@@ -389,7 +402,11 @@ impl GroupTree {
         let list = if parent_id == 0 {
             &mut self.root_children
         } else {
-            &mut self.nodes.get_mut(&parent_id).ok_or(Error::InvalidInput)?.children
+            &mut self
+                .nodes
+                .get_mut(&parent_id)
+                .ok_or(Error::InvalidInput)?
+                .children
         };
         if index == GROUP_APPEND || (index as usize) >= list.len() {
             list.push(child_id);

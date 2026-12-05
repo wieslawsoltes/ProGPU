@@ -191,6 +191,12 @@ pub const NATIVE_STROKE: &str = concat!(
     "\n",
     native_shader!("NativeStroke")
 );
+/// Compact 48-byte instanced analytical monotone-X area trapezoid shader with inline analytic clips.
+pub const NATIVE_MONOTONE_AREA: &str = concat!(
+    native_shader!("NativeAnalyticClipCommon"),
+    "\n",
+    native_shader!("NativeMonotoneArea")
+);
 /// Positioned glyph shader with inline storage-buffer analytic clipping.
 pub const NATIVE_TEXT_CLIP: &str = concat!(
     shader!("TextGlyphGeometryCommon"),
@@ -222,6 +228,14 @@ pub const NATIVE_TEXTURE_RETAINED_UNMASKED: &str = concat!(
     shader!("TextureImageSamplingCommon"),
     "\n",
     native_shader!("NativeTextureRetainedUnmasked")
+);
+/// Inline-clipped retained image shader sharing the frame-wide analytic clip storage buffer.
+pub const NATIVE_TEXTURE_RETAINED_CLIP: &str = concat!(
+    shader!("TextureImageSamplingCommon"),
+    "\n",
+    native_shader!("NativeAnalyticClipCommon"),
+    "\n",
+    native_shader!("NativeTextureRetainedClip")
 );
 /// Single-draw instanced path raster scatter into the R8 path atlas.
 pub const NATIVE_PATH_SCATTER: &str = native_shader!("NativePathScatter");
@@ -267,18 +281,41 @@ pub const MODULES: &[(&str, &str)] = &[
     ("native_3d", NATIVE_3D),
     ("native_solid_box", NATIVE_SOLID_BOX),
     ("native_stroke", NATIVE_STROKE),
+    ("native_monotone_area", NATIVE_MONOTONE_AREA),
     ("native_text_clip", NATIVE_TEXT_CLIP),
     ("native_text_upright", NATIVE_TEXT_UPRIGHT),
     ("native_vector_solid_rect", NATIVE_VECTOR_SOLID_RECT),
-    ("native_vector_solid_box_family", NATIVE_VECTOR_SOLID_BOX_FAMILY),
-    ("native_texture_retained_unmasked", NATIVE_TEXTURE_RETAINED_UNMASKED),
+    (
+        "native_vector_solid_box_family",
+        NATIVE_VECTOR_SOLID_BOX_FAMILY,
+    ),
+    (
+        "native_texture_retained_unmasked",
+        NATIVE_TEXTURE_RETAINED_UNMASKED,
+    ),
+    ("native_texture_retained_clip", NATIVE_TEXTURE_RETAINED_CLIP),
     ("native_path_scatter", NATIVE_PATH_SCATTER),
-    ("native_layer_effect_color_matrix", NATIVE_LAYER_EFFECT_COLOR_MATRIX),
-    ("native_layer_effect_convolution", NATIVE_LAYER_EFFECT_CONVOLUTION),
-    ("native_layer_effect_composite", NATIVE_LAYER_EFFECT_COMPOSITE),
+    (
+        "native_layer_effect_color_matrix",
+        NATIVE_LAYER_EFFECT_COLOR_MATRIX,
+    ),
+    (
+        "native_layer_effect_convolution",
+        NATIVE_LAYER_EFFECT_CONVOLUTION,
+    ),
+    (
+        "native_layer_effect_composite",
+        NATIVE_LAYER_EFFECT_COMPOSITE,
+    ),
     ("native_layer_effect_lighting", NATIVE_LAYER_EFFECT_LIGHTING),
-    ("native_layer_effect_factor_multiply", NATIVE_LAYER_EFFECT_FACTOR_MULTIPLY),
-    ("native_layer_effect_material_noise", NATIVE_LAYER_EFFECT_MATERIAL_NOISE),
+    (
+        "native_layer_effect_factor_multiply",
+        NATIVE_LAYER_EFFECT_FACTOR_MULTIPLY,
+    ),
+    (
+        "native_layer_effect_material_noise",
+        NATIVE_LAYER_EFFECT_MATERIAL_NOISE,
+    ),
     ("mesh3d_solid", MESH_3D_SOLID),
     ("mesh3d_wireframe", MESH_3D_WIREFRAME),
     ("mesh3d_edges", MESH_3D_EDGES),
@@ -339,8 +376,7 @@ pub const MESH_3D_WIREFRAME: &str = include_str!("../../ProGPU.Scene/Shaders/Mes
 /// Original Mesh3D visible and occluded edge program.
 pub const MESH_3D_EDGES: &str = include_str!("../../ProGPU.Scene/Shaders/Mesh3DEdges.wgsl");
 /// Original ShaderToy projection, inputs and opacity-mask evaluation.
-pub const SHADER_TOY_HEADER: &str =
-    include_str!("../../ProGPU.Scene/Shaders/ShaderToyHeader.wgsl");
+pub const SHADER_TOY_HEADER: &str = include_str!("../../ProGPU.Scene/Shaders/ShaderToyHeader.wgsl");
 /// Original straight-alpha ShaderToy fragment wrapper.
 pub const SHADER_TOY_STRAIGHT: &str =
     include_str!("../../ProGPU.Scene/Shaders/ShaderToyStraightWrapper.wgsl");

@@ -41,8 +41,14 @@ impl ScissorRect {
     pub fn intersect(self, other: Self) -> Option<Self> {
         let x0 = self.x.max(other.x);
         let y0 = self.y.max(other.y);
-        let x1 = self.x.saturating_add(self.width).min(other.x.saturating_add(other.width));
-        let y1 = self.y.saturating_add(self.height).min(other.y.saturating_add(other.height));
+        let x1 = self
+            .x
+            .saturating_add(self.width)
+            .min(other.x.saturating_add(other.width));
+        let y1 = self
+            .y
+            .saturating_add(self.height)
+            .min(other.y.saturating_add(other.height));
         if x1 > x0 && y1 > y0 {
             Some(Self {
                 x: x0,
@@ -69,18 +75,19 @@ pub struct NativeExternalImageView {
     pub height: u32,
 }
 
-/// Draw family codes packed into `(level << 3) | family` for level-ordered sorting (PR #513).
+/// Draw family codes packed into `(level << 4) | family` for level-ordered sorting (PR #513/#517).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawFamily {
     SolidBoxOpaque = 0,
     SolidBoxAlpha = 1,
     Stroke = 2,
-    UprightGlyph = 3,
-    ClipGlyph = 4,
-    AnalyticGeneral = 5,
-    Path = 6,
-    Image = 7,
+    MonotoneArea = 3,
+    UprightGlyph = 4,
+    ClipGlyph = 5,
+    AnalyticGeneral = 6,
+    Path = 7,
+    Image = 8,
 }
 
 /// Single recorded draw within a flat span (before level sorting & merging).
@@ -94,6 +101,12 @@ pub(crate) enum SpanDraw {
         bounds: Option<PixelBounds>,
     },
     Stroke {
+        first: u32,
+        count: u32,
+        scissor: ScissorRect,
+        bounds: Option<PixelBounds>,
+    },
+    MonotoneArea {
         first: u32,
         count: u32,
         scissor: ScissorRect,
@@ -134,6 +147,7 @@ pub(crate) enum SpanDraw {
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
         premultiplied: bool,
+        uses_inline_clip: bool,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
     },
@@ -233,6 +247,11 @@ pub(crate) enum EncodedDraw {
         count: u32,
         scissor: ScissorRect,
     },
+    MonotoneArea {
+        first: u32,
+        count: u32,
+        scissor: ScissorRect,
+    },
     UprightGlyph {
         first: u32,
         count: u32,
@@ -263,6 +282,7 @@ pub(crate) enum EncodedDraw {
         bind_group: wgpu::BindGroup,
         scissor: ScissorRect,
         premultiplied: bool,
+        uses_inline_clip: bool,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
     },
@@ -329,6 +349,7 @@ pub(crate) struct CompilerScratch {
     pub inline_clips: Vec<GpuMaskSamplingUniforms>,
     pub solid_boxes: Vec<GpuSolidBoxInstance>,
     pub strokes: Vec<GpuStrokeInstance>,
+    pub monotone_areas: Vec<GpuMonotoneAreaInstance>,
     pub upright_glyphs: Vec<GpuUprightGlyphInstance>,
     pub clip_glyphs: Vec<GpuGlyphInstance>,
     pub vector_vertices: Vec<VectorVertex>,
@@ -344,6 +365,7 @@ pub(crate) struct CompilerScratch {
     // Gathered / level-batched GPU arrays (always populated across all spans)
     pub batched_solid_boxes: Vec<GpuSolidBoxInstance>,
     pub batched_strokes: Vec<GpuStrokeInstance>,
+    pub batched_monotone_areas: Vec<GpuMonotoneAreaInstance>,
     pub batched_upright_glyphs: Vec<GpuUprightGlyphInstance>,
     pub batched_clip_glyphs: Vec<GpuGlyphInstance>,
     pub batched_vector_indices: Vec<u32>,
@@ -385,6 +407,8 @@ pub(crate) struct CompilerScratch {
     layer_stack: Vec<ActiveLayer>,
     dedicated_layer_depth: usize,
     stroke_envelope_pts: Vec<[f32; 2]>,
+    monotone_poly_scratch: Vec<[f32; 2]>,
+    monotone_chain_scratch: Vec<[f32; 2]>,
     pub max_layer_slots: usize,
     pub uses_destination_sampling: bool,
     pub has_inline_clips: bool,
@@ -400,6 +424,7 @@ impl Default for CompilerScratch {
             inline_clips: Vec::with_capacity(64),
             solid_boxes: Vec::with_capacity(2048),
             strokes: Vec::with_capacity(1024),
+            monotone_areas: Vec::with_capacity(512),
             upright_glyphs: Vec::with_capacity(4096),
             clip_glyphs: Vec::with_capacity(512),
             vector_vertices: Vec::with_capacity(2048),
@@ -413,6 +438,7 @@ impl Default for CompilerScratch {
             layer_effects: Vec::with_capacity(16),
             batched_solid_boxes: Vec::with_capacity(2048),
             batched_strokes: Vec::with_capacity(1024),
+            batched_monotone_areas: Vec::with_capacity(512),
             batched_upright_glyphs: Vec::with_capacity(4096),
             batched_clip_glyphs: Vec::with_capacity(512),
             batched_vector_indices: Vec::with_capacity(3072),
@@ -446,6 +472,8 @@ impl Default for CompilerScratch {
             layer_stack: Vec::with_capacity(16),
             dedicated_layer_depth: 0,
             stroke_envelope_pts: Vec::with_capacity(256),
+            monotone_poly_scratch: Vec::with_capacity(128),
+            monotone_chain_scratch: Vec::with_capacity(128),
             max_layer_slots: 0,
             uses_destination_sampling: false,
             has_inline_clips: false,
@@ -462,6 +490,7 @@ impl CompilerScratch {
         self.inline_clips.clear();
         self.solid_boxes.clear();
         self.strokes.clear();
+        self.monotone_areas.clear();
         self.upright_glyphs.clear();
         self.clip_glyphs.clear();
         self.vector_vertices.clear();
@@ -475,6 +504,7 @@ impl CompilerScratch {
         self.layer_effects.clear();
         self.batched_solid_boxes.clear();
         self.batched_strokes.clear();
+        self.batched_monotone_areas.clear();
         self.batched_upright_glyphs.clear();
         self.batched_clip_glyphs.clear();
         self.batched_vector_indices.clear();
@@ -522,7 +552,8 @@ impl CompilerScratch {
         self.brush_bytes.resize(off + wire::Brush::WIRE_SIZE, 0);
         let _ = sentinel_brush.write_into(&mut self.brush_bytes[off..]);
         let soff = self.stop_bytes.len();
-        self.stop_bytes.resize(soff + wire::GradientStop::WIRE_SIZE, 0);
+        self.stop_bytes
+            .resize(soff + wire::GradientStop::WIRE_SIZE, 0);
         let _ = wire::GradientStop::default().write_into(&mut self.stop_bytes[soff..]);
         self.text_styles.push(GpuTextStyle {
             color: [1.0, 1.0, 1.0, 1.0],
@@ -574,12 +605,7 @@ impl CompilerScratch {
         (root_w, root_h)
     }
 
-    fn shift_inline_clip_for_origin(
-        &mut self,
-        clip_idx: u32,
-        ox: f32,
-        oy: f32,
-    ) -> u32 {
+    fn shift_inline_clip_for_origin(&mut self, clip_idx: u32, ox: f32, oy: f32) -> u32 {
         if clip_idx == 0 || (ox == 0.0 && oy == 0.0) {
             return clip_idx;
         }
@@ -650,9 +676,7 @@ impl CompilerScratch {
                         continue;
                     }
                     let parent_idx = open_nodes.last().copied();
-                    let parent_rect = parent_idx
-                        .map(|pi| nodes[pi].rect)
-                        .unwrap_or(root_scissor);
+                    let parent_rect = parent_idx.map(|pi| nodes[pi].rect).unwrap_or(root_scissor);
                     let rect = if (layer.flags & SCENE_LAYER_BOUNDS) != 0
                         && layer.bounds.width > 0.0
                         && layer.bounds.height > 0.0
@@ -1004,7 +1028,13 @@ impl CompilerScratch {
         }
         if (props.mask & GROUP_PROPERTY_CLIP) != 0 && props.clip_kind != GROUP_CLIP_NONE {
             let clip_rect = props.clip_rect;
-            let clip_px = transform_clip_rect(clip_rect, next_state.transform, dpi_scale, target_w, target_h);
+            let clip_px = transform_clip_rect(
+                clip_rect,
+                next_state.transform,
+                dpi_scale,
+                target_w,
+                target_h,
+            );
             next_state.scissor = next_state.scissor.intersect(clip_px).unwrap_or_default();
             let axis_aligned = next_state.transform.m12 == 0.0 && next_state.transform.m21 == 0.0;
             let need_inline = props.clip_kind == GROUP_CLIP_ROUNDED_RECTANGLE || !axis_aligned;
@@ -1057,13 +1087,8 @@ impl CompilerScratch {
             let oy_px = next_state.scissor.y as f32;
             let (parent_ox, parent_oy) = self.current_dedicated_origin();
             let uniform_idx = self.layer_uniforms.len() as u32;
-            self.layer_uniforms.push(GpuUniforms::ortho(
-                lw,
-                lh,
-                dpi_scale,
-                [0.0, 0.0],
-                true,
-            ));
+            self.layer_uniforms
+                .push(GpuUniforms::ortho(lw, lh, dpi_scale, [0.0, 0.0], true));
             let push_op_idx = self.ops.len();
             self.ops.push(CompiledOp::PushLayer {
                 slot,
@@ -1355,15 +1380,24 @@ impl CompilerScratch {
                             && layer.bounds.height > 0.0
                         {
                             let (off_x, off_y) = if self.active_group_page.is_some() {
-                                (self.group_page_origin_x as f32, self.group_page_origin_y as f32)
+                                (
+                                    self.group_page_origin_x as f32,
+                                    self.group_page_origin_y as f32,
+                                )
                             } else {
                                 (0.0, 0.0)
                             };
                             let (tw, th) = self.current_target_extent(width, height);
-                            let x0 = ((layer.bounds.x * dpi_scale).floor() - off_x).clamp(0.0, tw as f32) as u32;
-                            let y0 = ((layer.bounds.y * dpi_scale).floor() - off_y).clamp(0.0, th as f32) as u32;
-                            let x1 = (((layer.bounds.x + layer.bounds.width) * dpi_scale).ceil() - off_x).clamp(0.0, tw as f32) as u32;
-                            let y1 = (((layer.bounds.y + layer.bounds.height) * dpi_scale).ceil() - off_y).clamp(0.0, th as f32) as u32;
+                            let x0 = ((layer.bounds.x * dpi_scale).floor() - off_x)
+                                .clamp(0.0, tw as f32) as u32;
+                            let y0 = ((layer.bounds.y * dpi_scale).floor() - off_y)
+                                .clamp(0.0, th as f32) as u32;
+                            let x1 = (((layer.bounds.x + layer.bounds.width) * dpi_scale).ceil()
+                                - off_x)
+                                .clamp(0.0, tw as f32) as u32;
+                            let y1 = (((layer.bounds.y + layer.bounds.height) * dpi_scale).ceil()
+                                - off_y)
+                                .clamp(0.0, th as f32) as u32;
                             next_scissor = next_scissor
                                 .intersect(ScissorRect {
                                     x: x0,
@@ -1436,7 +1470,9 @@ impl CompilerScratch {
                             width: page_w,
                             height: page_h,
                         };
-                        let clipped = layer_root_rect.intersect(page_bounds_root).unwrap_or_default();
+                        let clipped = layer_root_rect
+                            .intersect(page_bounds_root)
+                            .unwrap_or_default();
                         if clipped.width == 0 || clipped.height == 0 {
                             skipped_layer_depth = 1;
                             continue;
@@ -1534,7 +1570,8 @@ impl CompilerScratch {
                     }
                     let (lw, lh, ox, oy) = if perspective {
                         let pw = (layer.bounds.width * dpi_scale).ceil().clamp(1.0, 16384.0) as u32;
-                        let ph = (layer.bounds.height * dpi_scale).ceil().clamp(1.0, 16384.0) as u32;
+                        let ph =
+                            (layer.bounds.height * dpi_scale).ceil().clamp(1.0, 16384.0) as u32;
                         (pw, ph, 0.0f32, 0.0f32)
                     } else if (layer.flags & SCENE_LAYER_BOUNDS) != 0
                         && layer.bounds.width > 0.0
@@ -1606,8 +1643,13 @@ impl CompilerScratch {
                         mask_res: SCENE_NO_INDEX,
                     });
                     let uniform_idx = self.layer_uniforms.len() as u32;
-                    self.layer_uniforms
-                        .push(GpuUniforms::ortho(lw, lh, dpi_scale, [0.0, 0.0], true));
+                    self.layer_uniforms.push(GpuUniforms::ortho(
+                        lw,
+                        lh,
+                        dpi_scale,
+                        [0.0, 0.0],
+                        true,
+                    ));
                     let push_op_idx = self.ops.len();
                     self.layer_stack.push(ActiveLayer {
                         kind: ActiveLayerKind::DedicatedSlot {
@@ -1662,7 +1704,8 @@ impl CompilerScratch {
                         } => {
                             self.state_stack.truncate(active.saved_state_depth);
                             self.active_group_page = parent_group_page;
-                            let parent_state = *self.state_stack.last().ok_or(Error::InvalidInput)?;
+                            let parent_state =
+                                *self.state_stack.last().ok_or(Error::InvalidInput)?;
                             let (parent_tw, parent_th) = self.current_target_extent(width, height);
                             let composite_state = if active.composite_state_res != SCENE_NO_INDEX {
                                 self.apply_state_resource(
@@ -1764,7 +1807,8 @@ impl CompilerScratch {
                                 self.dedicated_layer_depth.saturating_sub(1);
                             self.flush_span(active_w, active_h);
                             self.state_stack.truncate(active.saved_state_depth);
-                            let parent_state = *self.state_stack.last().ok_or(Error::InvalidInput)?;
+                            let parent_state =
+                                *self.state_stack.last().ok_or(Error::InvalidInput)?;
                             let (parent_tw, parent_th) = self.current_target_extent(width, height);
                             let (parent_ox, parent_oy) = self.current_dedicated_origin();
                             let composite_state = if active.composite_state_res != SCENE_NO_INDEX {
@@ -1929,8 +1973,13 @@ impl CompilerScratch {
                 }
                 SCENE_COMMAND_DRAW_ANALYTIC => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
-                    let state =
-                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    let state = self.resolve_draw_state(
+                        stream,
+                        cmd.state_index,
+                        dpi_scale,
+                        target_w,
+                        target_h,
+                    )?;
                     if state.scissor.width == 0
                         || state.scissor.height == 0
                         || state.opacity <= 0.0
@@ -1938,27 +1987,25 @@ impl CompilerScratch {
                     {
                         continue;
                     }
-                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    let mask_slot =
+                        self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_analytic_draw(stream, cmd, state, dpi_scale, band_cull_active)?;
                     if let Some(slot) = mask_slot {
                         self.end_state_mask_layer(
-                            stream,
-                            &state,
-                            slot,
-                            target_w,
-                            target_h,
-                            dpi_scale,
-                            device,
-                            encoder,
-                            pipelines,
-                            path_atlas,
+                            stream, &state, slot, target_w, target_h, dpi_scale, device, encoder,
+                            pipelines, path_atlas,
                         )?;
                     }
                 }
                 SCENE_COMMAND_DRAW_STROKE_BATCH => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
-                    let state =
-                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    let state = self.resolve_draw_state(
+                        stream,
+                        cmd.state_index,
+                        dpi_scale,
+                        target_w,
+                        target_h,
+                    )?;
                     if state.scissor.width == 0
                         || state.scissor.height == 0
                         || state.opacity <= 0.0
@@ -1966,27 +2013,25 @@ impl CompilerScratch {
                     {
                         continue;
                     }
-                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    let mask_slot =
+                        self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_stroke_draw(stream, cmd, state, dpi_scale, band_cull_active)?;
                     if let Some(slot) = mask_slot {
                         self.end_state_mask_layer(
-                            stream,
-                            &state,
-                            slot,
-                            target_w,
-                            target_h,
-                            dpi_scale,
-                            device,
-                            encoder,
-                            pipelines,
-                            path_atlas,
+                            stream, &state, slot, target_w, target_h, dpi_scale, device, encoder,
+                            pipelines, path_atlas,
                         )?;
                     }
                 }
                 SCENE_COMMAND_DRAW_PATH => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
-                    let state =
-                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    let state = self.resolve_draw_state(
+                        stream,
+                        cmd.state_index,
+                        dpi_scale,
+                        target_w,
+                        target_h,
+                    )?;
                     if state.scissor.width == 0
                         || state.scissor.height == 0
                         || state.opacity <= 0.0
@@ -1994,7 +2039,8 @@ impl CompilerScratch {
                     {
                         continue;
                     }
-                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    let mask_slot =
+                        self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_path_draw(
                         stream,
                         cmd,
@@ -2008,23 +2054,20 @@ impl CompilerScratch {
                     )?;
                     if let Some(slot) = mask_slot {
                         self.end_state_mask_layer(
-                            stream,
-                            &state,
-                            slot,
-                            target_w,
-                            target_h,
-                            dpi_scale,
-                            device,
-                            encoder,
-                            pipelines,
-                            path_atlas,
+                            stream, &state, slot, target_w, target_h, dpi_scale, device, encoder,
+                            pipelines, path_atlas,
                         )?;
                     }
                 }
                 SCENE_COMMAND_DRAW_GLYPH_RUN => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
-                    let state =
-                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    let state = self.resolve_draw_state(
+                        stream,
+                        cmd.state_index,
+                        dpi_scale,
+                        target_w,
+                        target_h,
+                    )?;
                     if state.scissor.width == 0
                         || state.scissor.height == 0
                         || state.opacity <= 0.0
@@ -2032,7 +2075,8 @@ impl CompilerScratch {
                     {
                         continue;
                     }
-                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    let mask_slot =
+                        self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_glyph_draw(
                         stream,
                         cmd,
@@ -2051,23 +2095,20 @@ impl CompilerScratch {
                     )?;
                     if let Some(slot) = mask_slot {
                         self.end_state_mask_layer(
-                            stream,
-                            &state,
-                            slot,
-                            target_w,
-                            target_h,
-                            dpi_scale,
-                            device,
-                            encoder,
-                            pipelines,
-                            path_atlas,
+                            stream, &state, slot, target_w, target_h, dpi_scale, device, encoder,
+                            pipelines, path_atlas,
                         )?;
                     }
                 }
                 SCENE_COMMAND_DRAW_RGB_GLYPH_RUN => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
-                    let state =
-                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    let state = self.resolve_draw_state(
+                        stream,
+                        cmd.state_index,
+                        dpi_scale,
+                        target_w,
+                        target_h,
+                    )?;
                     if state.scissor.width == 0
                         || state.scissor.height == 0
                         || state.opacity <= 0.0
@@ -2075,7 +2116,8 @@ impl CompilerScratch {
                     {
                         continue;
                     }
-                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    let mask_slot =
+                        self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_rgb_glyph_draw(
                         stream,
                         cmd,
@@ -2089,23 +2131,20 @@ impl CompilerScratch {
                     )?;
                     if let Some(slot) = mask_slot {
                         self.end_state_mask_layer(
-                            stream,
-                            &state,
-                            slot,
-                            target_w,
-                            target_h,
-                            dpi_scale,
-                            device,
-                            encoder,
-                            pipelines,
-                            path_atlas,
+                            stream, &state, slot, target_w, target_h, dpi_scale, device, encoder,
+                            pipelines, path_atlas,
                         )?;
                     }
                 }
                 SCENE_COMMAND_DRAW_IMAGE => {
                     let (target_w, target_h) = self.current_target_extent(width, height);
-                    let state =
-                        self.resolve_draw_state(stream, cmd.state_index, dpi_scale, target_w, target_h)?;
+                    let state = self.resolve_draw_state(
+                        stream,
+                        cmd.state_index,
+                        dpi_scale,
+                        target_w,
+                        target_h,
+                    )?;
                     if state.scissor.width == 0
                         || state.scissor.height == 0
                         || state.opacity <= 0.0
@@ -2113,7 +2152,8 @@ impl CompilerScratch {
                     {
                         continue;
                     }
-                    let mask_slot = self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
+                    let mask_slot =
+                        self.begin_state_mask_layer(&state, target_w, target_h, dpi_scale);
                     self.compile_image_draw(
                         stream,
                         cmd,
@@ -2129,16 +2169,8 @@ impl CompilerScratch {
                     )?;
                     if let Some(slot) = mask_slot {
                         self.end_state_mask_layer(
-                            stream,
-                            &state,
-                            slot,
-                            target_w,
-                            target_h,
-                            dpi_scale,
-                            device,
-                            encoder,
-                            pipelines,
-                            path_atlas,
+                            stream, &state, slot, target_w, target_h, dpi_scale, device, encoder,
+                            pipelines, path_atlas,
                         )?;
                     }
                 }
@@ -2184,7 +2216,8 @@ impl CompilerScratch {
         let opacity = (parent.opacity * st.opacity).clamp(0.0, 1.0);
         let mut scissor = parent.scissor;
         if (st.flags & SCENE_STATE_CLIP_RECT) != 0 {
-            let clip_px = transform_clip_rect(st.clip_rect, parent.transform, dpi_scale, width, height);
+            let clip_px =
+                transform_clip_rect(st.clip_rect, parent.transform, dpi_scale, width, height);
             scissor = scissor.intersect(clip_px).unwrap_or_default();
         }
         let mut inline_clips = parent.inline_clips;
@@ -2316,8 +2349,10 @@ impl CompilerScratch {
             if table_len > 0
                 && let Some(aux) = stream.resource_auxiliary(res)
             {
-                let packed_stop_off = (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
-                let byte_off = (brush.stop_offset as usize).saturating_mul(wire::GradientStop::WIRE_SIZE);
+                let packed_stop_off =
+                    (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
+                let byte_off =
+                    (brush.stop_offset as usize).saturating_mul(wire::GradientStop::WIRE_SIZE);
                 let byte_len = table_len.saturating_mul(wire::GradientStop::WIRE_SIZE);
                 if let Some(slice) = aux.get(byte_off..byte_off + byte_len) {
                     self.stop_bytes.extend_from_slice(slice);
@@ -2330,7 +2365,8 @@ impl CompilerScratch {
             if stop_count > 0
                 && let Some(aux) = stream.resource_auxiliary(res)
             {
-                let packed_stop_off = (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
+                let packed_stop_off =
+                    (self.stop_bytes.len() / wire::GradientStop::WIRE_SIZE) as u32;
                 for s in 0..stop_count as usize {
                     let soff = (brush.stop_offset as usize + s) * wire::GradientStop::WIRE_SIZE;
                     if let Some(slice) = aux.get(soff..soff + wire::GradientStop::WIRE_SIZE) {
@@ -2411,8 +2447,13 @@ impl CompilerScratch {
         self.dedicated_layer_depth += 1;
         self.max_layer_slots = self.max_layer_slots.max(self.dedicated_layer_depth);
         let uniform_idx = self.layer_uniforms.len() as u32;
-        self.layer_uniforms
-            .push(GpuUniforms::ortho(target_w, target_h, dpi_scale, [0.0, 0.0], true));
+        self.layer_uniforms.push(GpuUniforms::ortho(
+            target_w,
+            target_h,
+            dpi_scale,
+            [0.0, 0.0],
+            true,
+        ));
         self.ops.push(CompiledOp::PushLayer {
             slot,
             uniform_idx,
@@ -2546,7 +2587,8 @@ impl CompilerScratch {
             SCENE_LAYER_MASK_ANALYTIC_CHAIN => {
                 if let Some(chain) = wire::LayerMaskChain::read(mpay) {
                     for mi in 0..(chain.mask_count as usize).min(4) {
-                        let clip_u = build_inline_clip_uniform(chain.masks[mi], identity, dpi_scale);
+                        let clip_u =
+                            build_inline_clip_uniform(chain.masks[mi], identity, dpi_scale);
                         let idx = self.intern_inline_clip(clip_u);
                         if (*out_clip_count as usize) < 4 {
                             out_clips[*out_clip_count as usize] = idx;
@@ -2572,8 +2614,13 @@ impl CompilerScratch {
                     height: layer_h,
                 };
                 let mask_uniform_idx = self.layer_uniforms.len() as u32;
-                self.layer_uniforms
-                    .push(GpuUniforms::ortho(layer_w, layer_h, dpi_scale, [0.0, 0.0], true));
+                self.layer_uniforms.push(GpuUniforms::ortho(
+                    layer_w,
+                    layer_h,
+                    dpi_scale,
+                    [0.0, 0.0],
+                    true,
+                ));
                 let shift_x = -origin_x / dpi_scale;
                 let shift_y = -origin_y / dpi_scale;
 
@@ -2589,8 +2636,10 @@ impl CompilerScratch {
                     self.seg_scratch.clear();
                     self.seg_scratch.reserve(seg_count);
                     for s in 0..seg_count {
-                        let soff = seg_base
-                            .saturating_add((cp.segment_offset as usize + s).saturating_mul(wire::PathSegment::WIRE_SIZE));
+                        let soff = seg_base.saturating_add(
+                            (cp.segment_offset as usize + s)
+                                .saturating_mul(wire::PathSegment::WIRE_SIZE),
+                        );
                         if let Some(seg) = aux.get(soff..).and_then(wire::PathSegment::read) {
                             self.seg_scratch.push(seg);
                         }
@@ -2755,8 +2804,13 @@ impl CompilerScratch {
                 let (draws_start, draws_end) =
                     self.flush_span_slice(&mut mask_draws, layer_w, layer_h);
                 let mask_uniform_idx = self.layer_uniforms.len() as u32;
-                self.layer_uniforms
-                    .push(GpuUniforms::ortho(layer_w, layer_h, dpi_scale, [0.0, 0.0], true));
+                self.layer_uniforms.push(GpuUniforms::ortho(
+                    layer_w,
+                    layer_h,
+                    dpi_scale,
+                    [0.0, 0.0],
+                    true,
+                ));
                 self.ops.push(CompiledOp::ApplyLayerMaskSpan {
                     slot,
                     width: layer_w,
@@ -2780,7 +2834,9 @@ impl CompilerScratch {
         dpi_scale: f32,
         cull_to_scissor: bool,
     ) -> Result<(), Error> {
-        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res = stream
+            .resource(cmd.resource_index)
+            .ok_or(Error::InvalidInput)?;
         let payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
         let prim_count = payload.len() / wire::AnalyticPrimitive::WIRE_SIZE;
         if prim_count == 0 {
@@ -2797,8 +2853,9 @@ impl CompilerScratch {
         let mut all_fast_box = true;
         let mut all_opaque_rect = state.inline_clip_count == 0;
         for i in 0..prim_count {
-            let p = wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
-                .ok_or(Error::InvalidInput)?;
+            let p =
+                wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
+                    .ok_or(Error::InvalidInput)?;
             if p.kind != PRIMITIVE_RECTANGLE
                 && p.kind != PRIMITIVE_ROUNDED_RECTANGLE
                 && p.kind != PRIMITIVE_ELLIPSE
@@ -2810,8 +2867,14 @@ impl CompilerScratch {
             let (is_solid, alpha) = if let Some(db) = draw_brushes {
                 let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
                 if let Some(b_slice) = brush_payload.get(b_off..b_off + 4) {
-                    let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
-                    let (_, br) = self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
+                    let local_b =
+                        u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+                    let (_, br) = self.resolve_brush(
+                        stream,
+                        db.brush_resource_index,
+                        local_b,
+                        state.opacity,
+                    )?;
                     (br.kind == SCENE_BRUSH_SOLID, br.colors[0].a * br.opacity)
                 } else {
                     (true, p.color.a * state.opacity)
@@ -2824,7 +2887,9 @@ impl CompilerScratch {
                 all_opaque_rect = false;
                 break;
             }
-            if p.kind != PRIMITIVE_RECTANGLE || p.stroke_thickness > 0.0 || alpha < 1.0 - 1.0 / 510.0
+            if p.kind != PRIMITIVE_RECTANGLE
+                || p.stroke_thickness > 0.0
+                || alpha < 1.0 - 1.0 / 510.0
             {
                 all_opaque_rect = false;
             } else {
@@ -2938,9 +3003,11 @@ impl CompilerScratch {
                     let span_y = ex * t.m12.abs() + ey * t.m22.abs();
                     if cull_to_scissor
                         && (((cx + span_x) * dpi_scale) <= state.scissor.x as f32
-                            || ((cx - span_x) * dpi_scale) >= (state.scissor.x + state.scissor.width) as f32
+                            || ((cx - span_x) * dpi_scale)
+                                >= (state.scissor.x + state.scissor.width) as f32
                             || ((cy + span_y) * dpi_scale) <= state.scissor.y as f32
-                            || ((cy - span_y) * dpi_scale) >= (state.scissor.y + state.scissor.height) as f32)
+                            || ((cy - span_y) * dpi_scale)
+                                >= (state.scissor.y + state.scissor.height) as f32)
                     {
                         continue;
                     }
@@ -2971,8 +3038,9 @@ impl CompilerScratch {
         // General Vector.wgsl path (gradients, shadows, etc.)
         let first_index = self.vector_indices.len() as u32;
         for i in 0..prim_count {
-            let p = wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
-                .ok_or(Error::InvalidInput)?;
+            let p =
+                wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
+                    .ok_or(Error::InvalidInput)?;
             let t = mul_affine(p.transform, state.transform);
             if cull_to_scissor {
                 let hw = p.width * 0.5;
@@ -3004,8 +3072,7 @@ impl CompilerScratch {
                 && let Some(b_slice) = brush_payload.get(
                     wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
                 ) {
-                let local_b =
-                    u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+                let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
                 let (packed, br) =
                     self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
                 // For solid brushes (`brushType == 0`) with `useBrushSolidColor == false`
@@ -3014,13 +3081,21 @@ impl CompilerScratch {
                 // `br.opacity * state.opacity`). For non-solid brushes (gradients, hatches, etc.),
                 // `input.color.xy` carries the primitive center so `evalCoord = color.xy + texCoord`.
                 let color = if br.kind == SCENE_BRUSH_SOLID {
-                    [br.colors[0].r, br.colors[0].g, br.colors[0].b, br.colors[0].a]
+                    [
+                        br.colors[0].r,
+                        br.colors[0].g,
+                        br.colors[0].b,
+                        br.colors[0].a,
+                    ]
                 } else {
                     [p.x + p.width * 0.5, p.y + p.height * 0.5, 0.0, 1.0]
                 };
                 (packed as f32, color)
             } else {
-                (0.0, [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity])
+                (
+                    0.0,
+                    [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity],
+                )
             };
             emit_general_analytic_quad(
                 &mut self.vector_vertices,
@@ -3060,7 +3135,9 @@ impl CompilerScratch {
         dpi_scale: f32,
         cull_to_scissor: bool,
     ) -> Result<(), Error> {
-        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res = stream
+            .resource(cmd.resource_index)
+            .ok_or(Error::InvalidInput)?;
         let payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
         let aux = stream.resource_auxiliary(res).ok_or(Error::InvalidInput)?;
         let stroke_count = payload.len() / wire::Stroke::WIRE_SIZE;
@@ -3094,14 +3171,33 @@ impl CompilerScratch {
                 if let Some(b_slice) = brush_payload.get(b_off..b_off + 4) {
                     let local_b =
                         u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
-                    let (_, br) =
-                        self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
-                    pack_rgba8(br.colors[0].r, br.colors[0].g, br.colors[0].b, br.colors[0].a * br.opacity)
+                    let (_, br) = self.resolve_brush(
+                        stream,
+                        db.brush_resource_index,
+                        local_b,
+                        state.opacity,
+                    )?;
+                    pack_rgba8(
+                        br.colors[0].r,
+                        br.colors[0].g,
+                        br.colors[0].b,
+                        br.colors[0].a * br.opacity,
+                    )
                 } else {
-                    pack_rgba8(st.color.r, st.color.g, st.color.b, st.color.a * state.opacity)
+                    pack_rgba8(
+                        st.color.r,
+                        st.color.g,
+                        st.color.b,
+                        st.color.a * state.opacity,
+                    )
                 }
             } else {
-                pack_rgba8(st.color.r, st.color.g, st.color.b, st.color.a * state.opacity)
+                pack_rgba8(
+                    st.color.r,
+                    st.color.g,
+                    st.color.b,
+                    st.color.a * state.opacity,
+                )
             };
 
             let sc = map_stroke_cap(st.start_cap);
@@ -3133,98 +3229,98 @@ impl CompilerScratch {
                 && t.m11 > 0.0
                 && let (Some(p_first), Some(p_last)) = (read_pt(0), read_pt(n - 1))
             {
-                    let span_px = (p_last[0] - p_first[0]) * dpi_scale;
-                    if span_px > 4.0 && (n as f32) > span_px * 2.5 {
-                        self.stroke_envelope_pts.clear();
-                        let bin_scale = dpi_scale;
-                        let mut monotone = true;
-                        let mut prev_x = p_first[0];
-                        let mut cur_bin = (p_first[0] * bin_scale).floor() as i32;
-                        let mut min_y = p_first[1];
-                        let mut max_y = p_first[1];
-                        let mut min_x = p_first[0];
-                        let mut max_x = p_first[0];
-                        let mut min_idx = 0usize;
-                        let mut max_idx = 0usize;
-                        self.stroke_envelope_pts.push(p_first);
-                        for pi in 1..n {
-                            let Some([px, py]) = read_pt(pi) else {
-                                monotone = false;
-                                break;
-                            };
-                            if px < prev_x {
-                                monotone = false;
-                                break;
-                            }
-                            prev_x = px;
-                            let bin = (px * bin_scale).floor() as i32;
-                            if bin != cur_bin {
-                                if min_idx <= max_idx {
-                                    self.stroke_envelope_pts.push([min_x, min_y]);
-                                    if max_idx != min_idx {
-                                        self.stroke_envelope_pts.push([max_x, max_y]);
-                                    }
-                                } else {
-                                    self.stroke_envelope_pts.push([max_x, max_y]);
-                                    self.stroke_envelope_pts.push([min_x, min_y]);
-                                }
-                                cur_bin = bin;
-                                min_y = py;
-                                max_y = py;
-                                min_x = px;
-                                max_x = px;
-                                min_idx = pi;
-                                max_idx = pi;
-                            } else {
-                                if py < min_y {
-                                    min_y = py;
-                                    min_x = px;
-                                    min_idx = pi;
-                                }
-                                if py > max_y {
-                                    max_y = py;
-                                    max_x = px;
-                                    max_idx = pi;
-                                }
-                            }
+                let span_px = (p_last[0] - p_first[0]) * dpi_scale;
+                if span_px > 4.0 && (n as f32) > span_px * 2.5 {
+                    self.stroke_envelope_pts.clear();
+                    let bin_scale = dpi_scale;
+                    let mut monotone = true;
+                    let mut prev_x = p_first[0];
+                    let mut cur_bin = (p_first[0] * bin_scale).floor() as i32;
+                    let mut min_y = p_first[1];
+                    let mut max_y = p_first[1];
+                    let mut min_x = p_first[0];
+                    let mut max_x = p_first[0];
+                    let mut min_idx = 0usize;
+                    let mut max_idx = 0usize;
+                    self.stroke_envelope_pts.push(p_first);
+                    for pi in 1..n {
+                        let Some([px, py]) = read_pt(pi) else {
+                            monotone = false;
+                            break;
+                        };
+                        if px < prev_x {
+                            monotone = false;
+                            break;
                         }
-                        if monotone {
-                            self.stroke_envelope_pts.push(p_last);
-                            let out_segs = self.stroke_envelope_pts.len().saturating_sub(1);
-                            let sx0 = state.scissor.x as f32;
-                            let sy0 = state.scissor.y as f32;
-                            let sx1 = (state.scissor.x + state.scissor.width) as f32;
-                            let sy1 = (state.scissor.y + state.scissor.height) as f32;
-                            for s in 0..out_segs {
-                                let a = self.stroke_envelope_pts[s];
-                                let b = self.stroke_envelope_pts[s + 1];
-                                let min_x = a[0].min(b[0]) - pad;
-                                let max_x = a[0].max(b[0]) + pad;
-                                let min_y = a[1].min(b[1]) - pad;
-                                let max_y = a[1].max(b[1]) + pad;
-                                if cull_to_scissor
-                                    && (max_x * dpi_scale <= sx0
-                                        || min_x * dpi_scale >= sx1
-                                        || max_y * dpi_scale <= sy0
-                                        || min_y * dpi_scale >= sy1)
-                                {
-                                    continue;
+                        prev_x = px;
+                        let bin = (px * bin_scale).floor() as i32;
+                        if bin != cur_bin {
+                            if min_idx <= max_idx {
+                                self.stroke_envelope_pts.push([min_x, min_y]);
+                                if max_idx != min_idx {
+                                    self.stroke_envelope_pts.push([max_x, max_y]);
                                 }
-                                let seg_sc = if s == 0 { sc } else { 2 };
-                                let seg_ec = if s + 1 == out_segs { ec } else { 2 };
-                                self.strokes.push(GpuStrokeInstance {
-                                    endpoints: [a[0], a[1], b[0], b[1]],
-                                    color_rgba8,
-                                    half_width: half_w,
-                                    caps_flags: seg_sc | (seg_ec << 2) | aliased_flag,
-                                    clip_packed,
-                                });
-                                acc.add(min_x, min_y);
-                                acc.add(max_x, max_y);
+                            } else {
+                                self.stroke_envelope_pts.push([max_x, max_y]);
+                                self.stroke_envelope_pts.push([min_x, min_y]);
                             }
-                            emitted_envelope = true;
+                            cur_bin = bin;
+                            min_y = py;
+                            max_y = py;
+                            min_x = px;
+                            max_x = px;
+                            min_idx = pi;
+                            max_idx = pi;
+                        } else {
+                            if py < min_y {
+                                min_y = py;
+                                min_x = px;
+                                min_idx = pi;
+                            }
+                            if py > max_y {
+                                max_y = py;
+                                max_x = px;
+                                max_idx = pi;
+                            }
                         }
                     }
+                    if monotone {
+                        self.stroke_envelope_pts.push(p_last);
+                        let out_segs = self.stroke_envelope_pts.len().saturating_sub(1);
+                        let sx0 = state.scissor.x as f32;
+                        let sy0 = state.scissor.y as f32;
+                        let sx1 = (state.scissor.x + state.scissor.width) as f32;
+                        let sy1 = (state.scissor.y + state.scissor.height) as f32;
+                        for s in 0..out_segs {
+                            let a = self.stroke_envelope_pts[s];
+                            let b = self.stroke_envelope_pts[s + 1];
+                            let min_x = a[0].min(b[0]) - pad;
+                            let max_x = a[0].max(b[0]) + pad;
+                            let min_y = a[1].min(b[1]) - pad;
+                            let max_y = a[1].max(b[1]) + pad;
+                            if cull_to_scissor
+                                && (max_x * dpi_scale <= sx0
+                                    || min_x * dpi_scale >= sx1
+                                    || max_y * dpi_scale <= sy0
+                                    || min_y * dpi_scale >= sy1)
+                            {
+                                continue;
+                            }
+                            let seg_sc = if s == 0 { sc } else { 2 };
+                            let seg_ec = if s + 1 == out_segs { ec } else { 2 };
+                            self.strokes.push(GpuStrokeInstance {
+                                endpoints: [a[0], a[1], b[0], b[1]],
+                                color_rgba8,
+                                half_width: half_w,
+                                caps_flags: seg_sc | (seg_ec << 2) | aliased_flag,
+                                clip_packed,
+                            });
+                            acc.add(min_x, min_y);
+                            acc.add(max_x, max_y);
+                        }
+                        emitted_envelope = true;
+                    }
+                }
             }
 
             if !emitted_envelope {
@@ -3296,7 +3392,9 @@ impl CompilerScratch {
         pipelines: &SharedPipelineCache,
         path_atlas: &mut PathAtlas,
     ) -> Result<(), Error> {
-        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res = stream
+            .resource(cmd.resource_index)
+            .ok_or(Error::InvalidInput)?;
         let payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
         let aux = stream.resource_auxiliary(res).ok_or(Error::InvalidInput)?;
         let path_count = payload.len() / wire::PathFill::WIRE_SIZE;
@@ -3309,6 +3407,29 @@ impl CompilerScratch {
         } else {
             None
         };
+
+        // PR #517 Analytical GPU monotone-area fast path: bypass compute path rasterization
+        // and atlas staging for closed monotone-X linear area polygons (e.g. sparklines).
+        if path_count == 1 {
+            let pf = wire::PathFill::read(payload).ok_or(Error::InvalidInput)?;
+            let seg_count = pf.segment_count as usize;
+            if pf.boolean_node_count == 0
+                && (5..=4096).contains(&seg_count)
+                && self.try_compile_monotone_area_path(
+                    stream,
+                    pf,
+                    aux,
+                    draw_brushes,
+                    brush_payload,
+                    state,
+                    dpi_scale,
+                    cull_to_scissor,
+                )
+            {
+                return Ok(());
+            }
+        }
+
         let first_index = self.path_indices.len() as u32;
         let sx0 = state.scissor.x as f32;
         let sy0 = state.scissor.y as f32;
@@ -3378,12 +3499,16 @@ impl CompilerScratch {
                 && let Some(b_slice) = brush_payload.get(
                     wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
                 ) {
-                let local_b =
-                    u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+                let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
                 let (packed, br) =
                     self.resolve_brush(stream, db.brush_resource_index, local_b, state.opacity)?;
                 let color = if br.kind == SCENE_BRUSH_SOLID {
-                    [br.colors[0].r, br.colors[0].g, br.colors[0].b, br.colors[0].a]
+                    [
+                        br.colors[0].r,
+                        br.colors[0].g,
+                        br.colors[0].b,
+                        br.colors[0].a,
+                    ]
                 } else {
                     [1.0, 1.0, 1.0, 1.0]
                 };
@@ -3431,6 +3556,294 @@ impl CompilerScratch {
         Ok(())
     }
 
+    /// PR #517 analytical 48-byte GPU-instanced monotone-X area fill compiler.
+    /// Matches C++ `try_compile_monotone_area_path` (`ProGPU#517` + `bc43e08e0`).
+    #[allow(clippy::too_many_arguments)]
+    fn try_compile_monotone_area_path(
+        &mut self,
+        stream: BorrowedStream<'_>,
+        pf: wire::PathFill,
+        aux: &[u8],
+        draw_brushes: Option<wire::DrawBrushes>,
+        brush_payload: &[u8],
+        state: StateEntry,
+        dpi_scale: f32,
+        cull_to_scissor: bool,
+    ) -> bool {
+        let seg_count = pf.segment_count as usize;
+        if !(5..=4096).contains(&seg_count) || pf.boolean_node_count != 0 {
+            return false;
+        }
+        let t = mul_affine(pf.transform, state.transform);
+        if t.m12 != 0.0
+            || t.m21 != 0.0
+            || t.m11 <= 0.0
+            || t.m22 <= 0.0
+            || !t.m11.is_finite()
+            || !t.m22.is_finite()
+            || !t.m31.is_finite()
+            || !t.m32.is_finite()
+        {
+            return false;
+        }
+
+        // Resolve brush: solid OR 2-stop Pad sRGB linear gradient.
+        let (color0_rgba8, color1_rgba8, grad_kx, grad_ky, grad_kc) = if let Some(db) = draw_brushes
+            && let Some(b_slice) =
+                brush_payload.get(wire::DrawBrushes::WIRE_SIZE..wire::DrawBrushes::WIRE_SIZE + 4)
+        {
+            let local_b = u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
+            let Some(bres) = stream.resource(db.brush_resource_index) else {
+                return false;
+            };
+            let Some(bpay) = stream.resource_payload(bres) else {
+                return false;
+            };
+            let Some(boff) = (local_b as usize).checked_mul(wire::Brush::WIRE_SIZE) else {
+                return false;
+            };
+            let Some(br) = bpay.get(boff..).and_then(wire::Brush::read) else {
+                return false;
+            };
+            if br.kind == SCENE_BRUSH_SOLID {
+                let c = br.colors[0];
+                let packed = pack_rgba8(c.r, c.g, c.b, c.a * br.opacity * state.opacity);
+                (packed, packed, 0.0f32, 0.0f32, 0.0f32)
+            } else if br.kind == SCENE_BRUSH_LINEAR_GRADIENT
+                && br.stop_count == 2
+                && (br.spread_method & 0x3FFF_FFFF) == 0
+                && br.color_interpolation_mode == 0
+            {
+                let Some(baux) = stream.resource_auxiliary(bres) else {
+                    return false;
+                };
+                let off0 = (br.stop_offset as usize).saturating_mul(wire::GradientStop::WIRE_SIZE);
+                let off1 = off0.saturating_add(wire::GradientStop::WIRE_SIZE);
+                let (Some(s0), Some(s1)) = (
+                    baux.get(off0..).and_then(wire::GradientStop::read),
+                    baux.get(off1..).and_then(wire::GradientStop::read),
+                ) else {
+                    return false;
+                };
+                let gv_x = br.end_point.x - br.start_point.x;
+                let gv_y = br.end_point.y - br.start_point.y;
+                let len_sq = gv_x * gv_x + gv_y * gv_y;
+                let d_off = s1.offset - s0.offset;
+                if len_sq <= 0.0001 || d_off <= 0.0001 {
+                    return false;
+                }
+                let scale = 1.0 / (len_sq * d_off);
+                let inv_m11 = 1.0 / t.m11;
+                let inv_m22 = 1.0 / t.m22;
+                let [c0x, c0y, c0z, _] = br.coordinate_transform0;
+                let [c1x, c1y, c1z, _] = br.coordinate_transform1;
+                let b_xx = c0x * inv_m11;
+                let b_xy = c0y * inv_m22;
+                let b_xc = c0z - b_xx * t.m31 - b_xy * t.m32;
+                let b_yx = c1x * inv_m11;
+                let b_yy = c1y * inv_m22;
+                let b_yc = c1z - b_yx * t.m31 - b_yy * t.m32;
+                let kx = (b_xx * gv_x + b_yx * gv_y) * scale;
+                let ky = (b_xy * gv_x + b_yy * gv_y) * scale;
+                let kc = (((b_xc - br.start_point.x) * gv_x + (b_yc - br.start_point.y) * gv_y)
+                    / len_sq
+                    - s0.offset)
+                    / d_off;
+                let op = br.opacity * state.opacity;
+                let c0 = pack_rgba8(s0.color.r, s0.color.g, s0.color.b, s0.color.a * op);
+                let c1 = pack_rgba8(s1.color.r, s1.color.g, s1.color.b, s1.color.a * op);
+                (c0, c1, kx, ky, kc)
+            } else {
+                return false;
+            }
+        } else {
+            let c = pf.color;
+            let packed = pack_rgba8(c.r, c.g, c.b, c.a * state.opacity);
+            (packed, packed, 0.0f32, 0.0f32, 0.0f32)
+        };
+
+        // Extract single closed linear polygon loop in world DIP coordinates.
+        self.monotone_poly_scratch.clear();
+        self.monotone_poly_scratch.reserve(seg_count);
+        const EPS: f32 = 1.0e-3;
+        let mut expected_start = [0.0f32; 2];
+        let mut has_loop = false;
+        for s in 0..seg_count {
+            let off = (pf.segment_offset as usize + s) * wire::PathSegment::WIRE_SIZE;
+            let Some(seg) = aux.get(off..).and_then(wire::PathSegment::read) else {
+                return false;
+            };
+            if seg.kind != PATH_SEGMENT_LINE {
+                return false;
+            }
+            let p0x = t.m11 * seg.p0.x + t.m31;
+            let p0y = t.m22 * seg.p0.y + t.m32;
+            let p1x = t.m11 * seg.p1.x + t.m31;
+            let p1y = t.m22 * seg.p1.y + t.m32;
+            if !p0x.is_finite() || !p0y.is_finite() || !p1x.is_finite() || !p1y.is_finite() {
+                return false;
+            }
+            if (p1x - p0x).abs() <= 1.0e-5 && (p1y - p0y).abs() <= 1.0e-5 {
+                continue;
+            }
+            if !has_loop {
+                expected_start = [p1x, p1y];
+                self.monotone_poly_scratch.push([p0x, p0y]);
+                has_loop = true;
+            } else {
+                if (p0x - expected_start[0]).abs() > EPS || (p0y - expected_start[1]).abs() > EPS {
+                    return false;
+                }
+                self.monotone_poly_scratch.push([p0x, p0y]);
+                expected_start = [p1x, p1y];
+            }
+        }
+        let n = self.monotone_poly_scratch.len();
+        if !has_loop
+            || n < 3
+            || (expected_start[0] - self.monotone_poly_scratch[0][0]).abs() > EPS
+            || (expected_start[1] - self.monotone_poly_scratch[0][1]).abs() > EPS
+        {
+            return false;
+        }
+
+        let mut min_x = self.monotone_poly_scratch[0][0];
+        let mut max_x = min_x;
+        let mut min_y = self.monotone_poly_scratch[0][1];
+        let mut max_y = min_y;
+        for &[px, py] in &self.monotone_poly_scratch {
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
+        }
+        let span_x = max_x - min_x;
+        if span_x <= EPS {
+            return false;
+        }
+
+        // Scissor cull fast exit.
+        if cull_to_scissor {
+            let sx0 = state.scissor.x as f32;
+            let sy0 = state.scissor.y as f32;
+            let sx1 = (state.scissor.x + state.scissor.width) as f32;
+            let sy1 = (state.scissor.y + state.scissor.height) as f32;
+            if max_x * dpi_scale + 1.0 <= sx0
+                || min_x * dpi_scale - 1.0 >= sx1
+                || max_y * dpi_scale + 1.0 <= sy0
+                || min_y * dpi_scale - 1.0 >= sy1
+            {
+                return true;
+            }
+        }
+
+        let mut base_edge = n;
+        for i in 0..n {
+            let a = self.monotone_poly_scratch[i];
+            let b = self.monotone_poly_scratch[(i + 1) % n];
+            if (a[1] - b[1]).abs() <= EPS && ((b[0] - a[0]).abs() - span_x).abs() <= EPS {
+                base_edge = i;
+                break;
+            }
+        }
+        if base_edge == n {
+            return false;
+        }
+        let base_a = self.monotone_poly_scratch[base_edge];
+        let base_b = self.monotone_poly_scratch[(base_edge + 1) % n];
+        let base_y = 0.5 * (base_a[1] + base_b[1]);
+
+        self.monotone_chain_scratch.clear();
+        self.monotone_chain_scratch.reserve(n);
+        for k in 0..n {
+            self.monotone_chain_scratch
+                .push(self.monotone_poly_scratch[(base_edge + 1 + k) % n]);
+        }
+        if self.monotone_chain_scratch[0][0] > self.monotone_chain_scratch[n - 1][0] {
+            self.monotone_chain_scratch.reverse();
+        }
+
+        let mut c_begin = 0usize;
+        let mut c_end = self.monotone_chain_scratch.len();
+        while c_begin + 1 < c_end
+            && (self.monotone_chain_scratch[c_begin][0] - min_x).abs() <= EPS
+            && (self.monotone_chain_scratch[c_begin + 1][0] - min_x).abs() <= EPS
+        {
+            c_begin += 1;
+        }
+        while c_end > c_begin + 1
+            && (self.monotone_chain_scratch[c_end - 1][0] - max_x).abs() <= EPS
+            && (self.monotone_chain_scratch[c_end - 2][0] - max_x).abs() <= EPS
+        {
+            c_end -= 1;
+        }
+        if c_end - c_begin < 2
+            || (self.monotone_chain_scratch[c_begin][0] - min_x).abs() > EPS
+            || (self.monotone_chain_scratch[c_end - 1][0] - max_x).abs() > EPS
+        {
+            return false;
+        }
+
+        let mut has_above = false;
+        let mut has_below = false;
+        for i in c_begin..c_end {
+            if i > c_begin
+                && self.monotone_chain_scratch[i][0] < self.monotone_chain_scratch[i - 1][0] - EPS
+            {
+                return false;
+            }
+            let dy = self.monotone_chain_scratch[i][1] - base_y;
+            if dy < -EPS {
+                has_above = true;
+            } else if dy > EPS {
+                has_below = true;
+            }
+        }
+        if has_above && has_below {
+            return false;
+        }
+        let top_below_base = has_below;
+        let clip_packed = self.pack_inline_clips(&state);
+        let first_inst = self.monotone_areas.len() as u32;
+        let base_flags = (if top_below_base { 4u32 } else { 0u32 })
+            | (if pf.sample_grid == 1 { 8u32 } else { 0u32 });
+        for i in c_begin..(c_end - 1) {
+            let [x0, y0] = self.monotone_chain_scratch[i];
+            let [x1, y1] = self.monotone_chain_scratch[i + 1];
+            if x1 - x0 <= 1.0e-5 {
+                continue;
+            }
+            self.monotone_areas.push(GpuMonotoneAreaInstance {
+                top_segment: [x0, y0, x1, y1],
+                grad_plane: [grad_kx, grad_ky, grad_kc, base_y],
+                color0_rgba8,
+                color1_rgba8,
+                flags: base_flags,
+                clip_packed,
+            });
+        }
+        let inst_count = (self.monotone_areas.len() as u32) - first_inst;
+        if inst_count > 0 {
+            self.monotone_areas[first_inst as usize].flags |= 1;
+            self.monotone_areas[(first_inst + inst_count - 1) as usize].flags |= 2;
+            let pad = 1.0 / dpi_scale.max(1.0);
+            let bounds = PixelBounds::from_dip_rect(
+                min_x - pad,
+                min_y - pad,
+                max_x + pad,
+                max_y + pad,
+                dpi_scale,
+            );
+            self.push_span_draw(SpanDraw::MonotoneArea {
+                first: first_inst,
+                count: inst_count,
+                scissor: state.scissor,
+                bounds,
+            });
+        }
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn compile_glyph_draw(
         &mut self,
@@ -3449,18 +3862,26 @@ impl CompilerScratch {
         outline_registry: &NativeGlyphOutlineRegistry,
         counters: &mut NativeFrameCounters,
     ) -> Result<(), Error> {
-        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res = stream
+            .resource(cmd.resource_index)
+            .ok_or(Error::InvalidInput)?;
         let res_payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
         let res_aux = stream.resource_auxiliary(res).unwrap_or(&[]);
         let cmd_payload = stream.command_payload(cmd).ok_or(Error::InvalidInput)?;
 
         let styled = (cmd.flags & SCENE_GLYPH_STYLED) != 0;
-        let (count, glyphs_off, has_style, style_idx, transfer) = if styled {
+        let compact = styled && (cmd.flags & SCENE_GLYPH_COMPACT) != 0;
+        let (count, glyphs_off, has_style, style_idx, transfer, compact_scale) = if styled {
             let gdraw = wire::GlyphDraw::read(cmd_payload).ok_or(Error::InvalidInput)?;
             let count = gdraw.glyph_count as usize;
             if count == 0 {
                 return Ok(());
             }
+            let compact_scale = if compact {
+                f32::from_bits(gdraw.reserved0)
+            } else {
+                1.0
+            };
             let has_style = gdraw.style_resource_index != SCENE_NO_INDEX;
             let (style_idx, transfer) = if has_style {
                 self.resolve_text_style(
@@ -3472,13 +3893,20 @@ impl CompilerScratch {
             } else {
                 (0, 0)
             };
-            (count, wire::GlyphDraw::WIRE_SIZE, has_style, style_idx, transfer)
+            (
+                count,
+                wire::GlyphDraw::WIRE_SIZE,
+                has_style,
+                style_idx,
+                transfer,
+                compact_scale,
+            )
         } else {
             let count = cmd_payload.len() / wire::PositionedGlyph::WIRE_SIZE;
             if count == 0 {
                 return Ok(());
             }
-            (count, 0usize, false, 0u32, 0u32)
+            (count, 0usize, false, 0u32, 0u32, 1.0f32)
         };
 
         let inv_dpi = 1.0 / dpi_scale.max(1.0e-6);
@@ -3488,14 +3916,16 @@ impl CompilerScratch {
             let t = state.transform;
             for i in 0..count {
                 let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
-                let g = wire::PositionedGlyph::read(
-                    cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
-                )
-                .ok_or(Error::InvalidInput)?;
+                let g =
+                    wire::PositionedGlyph::read(cmd_payload.get(off..).ok_or(Error::InvalidInput)?)
+                        .ok_or(Error::InvalidInput)?;
                 let boff = (g.outline_index as usize)
                     .checked_mul(wire::ColorGlyphBitmap::WIRE_SIZE)
                     .ok_or(Error::InvalidInput)?;
-                let Some(cb) = res_payload.get(boff..).and_then(wire::ColorGlyphBitmap::read) else {
+                let Some(cb) = res_payload
+                    .get(boff..)
+                    .and_then(wire::ColorGlyphBitmap::read)
+                else {
                     continue;
                 };
                 if cb.width == 0 || cb.height == 0 {
@@ -3543,6 +3973,12 @@ impl CompilerScratch {
                 let base = self.image_vertices.len() as u32;
                 let first_index = self.image_indices.len() as u32;
                 let mut acc = BoundsAccumulator::default();
+                let uses_inline_clip = state.inline_clip_count > 0;
+                let shape_type = if uses_inline_clip {
+                    f32::from_bits(self.pack_inline_clips(&state))
+                } else {
+                    1.0
+                };
                 for k in 0..4 {
                     let px = t.m11 * corners[k][0] + t.m21 * corners[k][1] + t.m31;
                     let py = t.m12 * corners[k][0] + t.m22 * corners[k][1] + t.m32;
@@ -3555,11 +3991,17 @@ impl CompilerScratch {
                         shape_size: [0.0, 0.0],
                         corner_radius: 0.0,
                         stroke_thickness: 0.0,
-                        shape_type: 1.0,
+                        shape_type,
                     });
                 }
-                self.image_indices
-                    .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                self.image_indices.extend_from_slice(&[
+                    base,
+                    base + 1,
+                    base + 2,
+                    base,
+                    base + 2,
+                    base + 3,
+                ]);
                 self.push_span_draw(SpanDraw::Image {
                     first_index,
                     index_count: 6,
@@ -3567,6 +4009,7 @@ impl CompilerScratch {
                     scissor: state.scissor,
                     bounds: acc.pixels(dpi_scale),
                     premultiplied: true,
+                    uses_inline_clip,
                     inline_clips: state.inline_clips,
                     inline_clip_count: state.inline_clip_count,
                 });
@@ -3583,7 +4026,8 @@ impl CompilerScratch {
 
         // Prepare direct-indexed per-frame tile cache for keyed glyph resources (1 array read per glyph!).
         if keyed
-            && (self.glyph_key_tile_res != cmd.resource_index || self.glyph_key_tile_binary != binary)
+            && (self.glyph_key_tile_res != cmd.resource_index
+                || self.glyph_key_tile_binary != binary)
         {
             self.glyph_key_tile_res = cmd.resource_index;
             self.glyph_key_tile_binary = binary;
@@ -3687,37 +4131,47 @@ impl CompilerScratch {
         let sc_x1 = (state.scissor.x + state.scissor.width) as f32;
         let sc_y1 = (state.scissor.y + state.scissor.height) as f32;
 
-        // Speculative single-pass upright emit (no double scan of PositionedGlyph!).
-        if can_upright {
+        // Speculative single-pass upright emit (no double scan of PositionedGlyph / CompactGlyph!).
+        if can_upright && (!compact || compact_scale == 1.0) {
             let first = self.upright_glyphs.len() as u32;
             let mut acc = BoundsAccumulator::default();
             let style_packed = style_idx | ((transfer & 0xFF) << 20);
             let mut fell_back = false;
             for i in 0..count {
-                let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
-                let g = wire::PositionedGlyph::read(
-                    cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
-                )
-                .ok_or(Error::InvalidInput)?;
-                if g.basis_x.x != 1.0
-                    || g.basis_x.y != 0.0
-                    || g.basis_y.x != 0.0
-                    || g.basis_y.y != 1.0
-                    || g.atlas_to_logical_scale != 1.0
-                    || g.bold_offset != 0.0
-                    || g.italic_skew != 0.0
-                {
-                    fell_back = true;
-                    break;
-                }
-                let Some(tile) = resolve_tile(g.outline_index, glyph_atlas, encoder) else {
+                let (outline_index, pos_x, pos_y) = if compact {
+                    let off = glyphs_off + i * wire::CompactGlyph::WIRE_SIZE;
+                    let cg = wire::CompactGlyph::read(
+                        cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
+                    )
+                    .ok_or(Error::InvalidInput)?;
+                    (cg.outline_index, cg.x, cg.y)
+                } else {
+                    let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
+                    let g = wire::PositionedGlyph::read(
+                        cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
+                    )
+                    .ok_or(Error::InvalidInput)?;
+                    if g.basis_x.x != 1.0
+                        || g.basis_x.y != 0.0
+                        || g.basis_y.x != 0.0
+                        || g.basis_y.y != 1.0
+                        || g.atlas_to_logical_scale != 1.0
+                        || g.bold_offset != 0.0
+                        || g.italic_skew != 0.0
+                    {
+                        fell_back = true;
+                        break;
+                    }
+                    (g.outline_index, g.position.x, g.position.y)
+                };
+                let Some(tile) = resolve_tile(outline_index, glyph_atlas, encoder) else {
                     continue;
                 };
                 if tile.width == 0 || tile.height == 0 {
                     continue;
                 }
-                let px = g.position.x + state.transform.m31 + tile.x_start * inv_dpi;
-                let py = g.position.y + state.transform.m32 + tile.y_start * inv_dpi;
+                let px = pos_x + state.transform.m31 + tile.x_start * inv_dpi;
+                let py = pos_y + state.transform.m32 + tile.y_start * inv_dpi;
                 let w = tile.width as f32 * inv_dpi;
                 let h = tile.height as f32 * inv_dpi;
                 if cull_to_scissor
@@ -3759,11 +4213,33 @@ impl CompilerScratch {
         let first = self.clip_glyphs.len() as u32;
         let mut acc = BoundsAccumulator::default();
         for i in 0..count {
-            let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
-            let g = wire::PositionedGlyph::read(
-                cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
-            )
-            .ok_or(Error::InvalidInput)?;
+            let g = if compact {
+                let off = glyphs_off + i * wire::CompactGlyph::WIRE_SIZE;
+                let cg =
+                    wire::CompactGlyph::read(cmd_payload.get(off..).ok_or(Error::InvalidInput)?)
+                        .ok_or(Error::InvalidInput)?;
+                wire::PositionedGlyph {
+                    outline_index: cg.outline_index,
+                    reserved: 0,
+                    position: wire::Point { x: cg.x, y: cg.y },
+                    basis_x: wire::Point { x: 1.0, y: 0.0 },
+                    basis_y: wire::Point { x: 0.0, y: 1.0 },
+                    color: wire::Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    atlas_to_logical_scale: compact_scale,
+                    bold_offset: 0.0,
+                    italic_skew: 0.0,
+                    reserved2: 0.0,
+                }
+            } else {
+                let off = glyphs_off + i * wire::PositionedGlyph::WIRE_SIZE;
+                wire::PositionedGlyph::read(cmd_payload.get(off..).ok_or(Error::InvalidInput)?)
+                    .ok_or(Error::InvalidInput)?
+            };
             let Some(tile) = resolve_tile(g.outline_index, glyph_atlas, encoder) else {
                 continue;
             };
@@ -3811,7 +4287,12 @@ impl CompilerScratch {
                     (tile.atlas_y + tile.height) as f32,
                 ],
                 color: [g.color.r, g.color.g, g.color.b, g.color.a * state.opacity],
-                scale_bold_italic_flags: [g.atlas_to_logical_scale, g.bold_offset, g.italic_skew, flags],
+                scale_bold_italic_flags: [
+                    g.atlas_to_logical_scale,
+                    g.bold_offset,
+                    g.italic_skew,
+                    flags,
+                ],
                 brush_index: if has_style { style_idx as f32 } else { -1.0 },
                 clip_packed,
             });
@@ -3841,7 +4322,9 @@ impl CompilerScratch {
         glyph_atlas: &mut GlyphAtlas,
         outline_registry: &NativeGlyphOutlineRegistry,
     ) -> Result<(), Error> {
-        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res = stream
+            .resource(cmd.resource_index)
+            .ok_or(Error::InvalidInput)?;
         let res_payload = stream.resource_payload(res).ok_or(Error::InvalidInput)?;
         let res_aux = stream.resource_auxiliary(res).unwrap_or(&[]);
         let cmd_payload = stream.command_payload(cmd).ok_or(Error::InvalidInput)?;
@@ -3870,10 +4353,8 @@ impl CompilerScratch {
 
         for i in 0..count {
             let off = tiles_off + i * wire::RgbGlyphTile::WIRE_SIZE;
-            let gt = wire::RgbGlyphTile::read(
-                cmd_payload.get(off..).ok_or(Error::InvalidInput)?,
-            )
-            .ok_or(Error::InvalidInput)?;
+            let gt = wire::RgbGlyphTile::read(cmd_payload.get(off..).ok_or(Error::InvalidInput)?)
+                .ok_or(Error::InvalidInput)?;
             let tile = if uses_keys {
                 let koff = (gt.outline_index as usize) * wire::GlyphKey::WIRE_SIZE;
                 let Some(gk) = res_payload.get(koff..).and_then(wire::GlyphKey::read) else {
@@ -4025,7 +4506,9 @@ impl CompilerScratch {
         external_images: &[NativeExternalImageView],
         counters: &mut NativeFrameCounters,
     ) -> Result<(), Error> {
-        let res = stream.resource(cmd.resource_index).ok_or(Error::InvalidInput)?;
+        let res = stream
+            .resource(cmd.resource_index)
+            .ok_or(Error::InvalidInput)?;
         let cmd_payload = stream.command_payload(cmd).ok_or(Error::InvalidInput)?;
         let img = wire::ImageDraw::read(cmd_payload).ok_or(Error::InvalidInput)?;
         let nearest = img.sampling == IMAGE_SAMPLING_NEAREST;
@@ -4035,7 +4518,11 @@ impl CompilerScratch {
                 .binary_search_by_key(&res.resource_id, |e| e.resource_id)
                 .ok()
                 .map(|i| &external_images[i])
-                .or_else(|| external_images.iter().find(|e| e.resource_id == res.resource_id))
+                .or_else(|| {
+                    external_images
+                        .iter()
+                        .find(|e| e.resource_id == res.resource_id)
+                })
                 .ok_or(Error::InvalidInput)?;
             let sampler = if nearest {
                 image_cache.nearest_sampler()
@@ -4094,13 +4581,21 @@ impl CompilerScratch {
         let first_index = self.image_indices.len() as u32;
         let premultiplied = (img.flags & SCENE_IMAGE_SOURCE_PREMULTIPLIED) != 0;
         let ignore_alpha = (img.flags & SCENE_IMAGE_SOURCE_ALPHA_IGNORE) != 0;
-        let addr_u = ((img.flags & SCENE_IMAGE_ADDRESS_U_MASK) >> SCENE_IMAGE_ADDRESS_U_SHIFT) as f32;
-        let addr_v = ((img.flags & SCENE_IMAGE_ADDRESS_V_MASK) >> SCENE_IMAGE_ADDRESS_V_SHIFT) as f32;
+        let addr_u =
+            ((img.flags & SCENE_IMAGE_ADDRESS_U_MASK) >> SCENE_IMAGE_ADDRESS_U_SHIFT) as f32;
+        let addr_v =
+            ((img.flags & SCENE_IMAGE_ADDRESS_V_MASK) >> SCENE_IMAGE_ADDRESS_V_SHIFT) as f32;
         let ignore_flag = if ignore_alpha { -1.0 } else { 0.0 };
         let v_color = if premultiplied {
             [opacity, 1.0, ignore_flag, opacity]
         } else {
             [1.0, 0.0, ignore_flag, opacity]
+        };
+        let uses_inline_clip = state.inline_clip_count > 0;
+        let shape_type = if uses_inline_clip {
+            f32::from_bits(self.pack_inline_clips(&state))
+        } else {
+            1.0
         };
         let mut acc = BoundsAccumulator::default();
         for k in 0..4 {
@@ -4115,7 +4610,7 @@ impl CompilerScratch {
                 shape_size: [0.0, 0.0],
                 corner_radius: addr_u,
                 stroke_thickness: addr_v,
-                shape_type: 1.0,
+                shape_type,
             });
         }
         self.image_indices
@@ -4127,6 +4622,7 @@ impl CompilerScratch {
             scissor: state.scissor,
             bounds: acc.pixels(dpi_scale),
             premultiplied,
+            uses_inline_clip,
             inline_clips: state.inline_clips,
             inline_clip_count: state.inline_clip_count,
         });
@@ -4153,7 +4649,12 @@ impl CompilerScratch {
     /// Assigns each draw its lowest valid depth level using `LevelGrid`, sorts by
     /// `(level << 4) | family`, gathers disjoint runs of the same family/scissor into
     /// contiguous batched GPU arrays, and emits minimal merged `EncodedDraw` calls.
-    fn flush_span_slice(&mut self, span: &mut [SpanDraw], width: u32, height: u32) -> (usize, usize) {
+    fn flush_span_slice(
+        &mut self,
+        span: &mut [SpanDraw],
+        width: u32,
+        height: u32,
+    ) -> (usize, usize) {
         let draws_start = self.encoded_draws.len();
         if span.is_empty() {
             return (draws_start, draws_start);
@@ -4173,13 +4674,20 @@ impl CompilerScratch {
 
             for (i, draw) in span.iter().enumerate() {
                 let (family_code, bounds) = match draw {
-                    SpanDraw::SolidBox { opaque: true, bounds, .. } => {
-                        (DrawFamily::SolidBoxOpaque as u32, *bounds)
-                    }
-                    SpanDraw::SolidBox { opaque: false, bounds, .. } => {
-                        (DrawFamily::SolidBoxAlpha as u32, *bounds)
-                    }
+                    SpanDraw::SolidBox {
+                        opaque: true,
+                        bounds,
+                        ..
+                    } => (DrawFamily::SolidBoxOpaque as u32, *bounds),
+                    SpanDraw::SolidBox {
+                        opaque: false,
+                        bounds,
+                        ..
+                    } => (DrawFamily::SolidBoxAlpha as u32, *bounds),
                     SpanDraw::Stroke { bounds, .. } => (DrawFamily::Stroke as u32, *bounds),
+                    SpanDraw::MonotoneArea { bounds, .. } => {
+                        (DrawFamily::MonotoneArea as u32, *bounds)
+                    }
                     SpanDraw::UprightGlyph { bounds, .. } => {
                         (DrawFamily::UprightGlyph as u32, *bounds)
                     }
@@ -4190,7 +4698,7 @@ impl CompilerScratch {
                     SpanDraw::Path { bounds, .. } => (DrawFamily::Path as u32, *bounds),
                     SpanDraw::Image { bounds, .. } => (DrawFamily::Image as u32, *bounds),
                     SpanDraw::GroupPageComposite { page, bounds, .. } => {
-                        (8 + u32::from(*page), *bounds)
+                        (9 + u32::from(*page), *bounds)
                     }
                 };
                 let level = self.level_grid.level_of(bounds, family_code);
@@ -4215,7 +4723,13 @@ impl CompilerScratch {
             let (_, idx) = self.sorted_order[k];
             let can_merge = self.encoded_draws.len() > draws_start;
             match &span[idx] {
-                SpanDraw::SolidBox { first, count, opaque, scissor, .. } => {
+                SpanDraw::SolidBox {
+                    first,
+                    count,
+                    opaque,
+                    scissor,
+                    ..
+                } => {
                     let first = *first;
                     let count = *count;
                     let opaque = *opaque;
@@ -4245,14 +4759,18 @@ impl CompilerScratch {
                         });
                     }
                 }
-                SpanDraw::Stroke { first, count, scissor, .. } => {
+                SpanDraw::Stroke {
+                    first,
+                    count,
+                    scissor,
+                    ..
+                } => {
                     let first = *first;
                     let count = *count;
                     let scissor = *scissor;
                     let dst_first = self.batched_strokes.len() as u32;
-                    self.batched_strokes.extend_from_slice(
-                        &self.strokes[first as usize..(first + count) as usize],
-                    );
+                    self.batched_strokes
+                        .extend_from_slice(&self.strokes[first as usize..(first + count) as usize]);
                     if can_merge
                         && let Some(EncodedDraw::Stroke {
                             first: rf,
@@ -4271,7 +4789,43 @@ impl CompilerScratch {
                         });
                     }
                 }
-                SpanDraw::UprightGlyph { first, count, scissor, .. } => {
+                SpanDraw::MonotoneArea {
+                    first,
+                    count,
+                    scissor,
+                    ..
+                } => {
+                    let first = *first;
+                    let count = *count;
+                    let scissor = *scissor;
+                    let dst_first = self.batched_monotone_areas.len() as u32;
+                    self.batched_monotone_areas.extend_from_slice(
+                        &self.monotone_areas[first as usize..(first + count) as usize],
+                    );
+                    if can_merge
+                        && let Some(EncodedDraw::MonotoneArea {
+                            first: rf,
+                            count: rc,
+                            scissor: rs,
+                        }) = self.encoded_draws.last_mut()
+                        && *rs == scissor
+                        && *rf + *rc == dst_first
+                    {
+                        *rc += count;
+                    } else {
+                        self.encoded_draws.push(EncodedDraw::MonotoneArea {
+                            first: dst_first,
+                            count,
+                            scissor,
+                        });
+                    }
+                }
+                SpanDraw::UprightGlyph {
+                    first,
+                    count,
+                    scissor,
+                    ..
+                } => {
                     let first = *first;
                     let count = *count;
                     let scissor = *scissor;
@@ -4297,7 +4851,12 @@ impl CompilerScratch {
                         });
                     }
                 }
-                SpanDraw::ClipGlyph { first, count, scissor, .. } => {
+                SpanDraw::ClipGlyph {
+                    first,
+                    count,
+                    scissor,
+                    ..
+                } => {
                     let first = *first;
                     let count = *count;
                     let scissor = *scissor;
@@ -4338,7 +4897,8 @@ impl CompilerScratch {
                     let inline_clip_count = *inline_clip_count;
                     let dst_first = self.batched_vector_indices.len() as u32;
                     self.batched_vector_indices.extend_from_slice(
-                        &self.vector_indices[first_index as usize..(first_index + index_count) as usize],
+                        &self.vector_indices
+                            [first_index as usize..(first_index + index_count) as usize],
                     );
                     if can_merge
                         && let Some(EncodedDraw::AnalyticGeneral {
@@ -4379,7 +4939,8 @@ impl CompilerScratch {
                     let inline_clip_count = *inline_clip_count;
                     let dst_first = self.batched_path_indices.len() as u32;
                     self.batched_path_indices.extend_from_slice(
-                        &self.path_indices[first_index as usize..(first_index + index_count) as usize],
+                        &self.path_indices
+                            [first_index as usize..(first_index + index_count) as usize],
                     );
                     if can_merge
                         && let Some(EncodedDraw::Path {
@@ -4411,13 +4972,15 @@ impl CompilerScratch {
                     bind_group,
                     scissor,
                     premultiplied,
+                    uses_inline_clip,
                     inline_clips,
                     inline_clip_count,
                     ..
                 } => {
                     let dst_first = self.batched_image_indices.len() as u32;
                     self.batched_image_indices.extend_from_slice(
-                        &self.image_indices[*first_index as usize..(*first_index + *index_count) as usize],
+                        &self.image_indices
+                            [*first_index as usize..(*first_index + *index_count) as usize],
                     );
                     self.encoded_draws.push(EncodedDraw::Image {
                         first_index: dst_first,
@@ -4425,6 +4988,7 @@ impl CompilerScratch {
                         bind_group: bind_group.clone(),
                         scissor: *scissor,
                         premultiplied: *premultiplied,
+                        uses_inline_clip: *uses_inline_clip,
                         inline_clips: *inline_clips,
                         inline_clip_count: *inline_clip_count,
                     });
@@ -4446,7 +5010,8 @@ impl CompilerScratch {
                     let inline_clip_count = *inline_clip_count;
                     let dst_first = self.batched_image_indices.len() as u32;
                     self.batched_image_indices.extend_from_slice(
-                        &self.image_indices[first_index as usize..(first_index + index_count) as usize],
+                        &self.image_indices
+                            [first_index as usize..(first_index + index_count) as usize],
                     );
                     if can_merge
                         && let Some(EncodedDraw::GroupPageComposite {
@@ -4901,9 +5466,8 @@ fn map_stroke_cap(cap: u32) -> u32 {
 fn hash_wire_segments(segments: &[wire::PathSegment]) -> u64 {
     let mut h = 0x9E37_79B9_7F4A_7C15u64;
     for s in segments {
-        let w = u64::from(s.p0.x.to_bits())
-            ^ (u64::from(s.p1.y.to_bits()) << 16)
-            ^ u64::from(s.kind);
+        let w =
+            u64::from(s.p0.x.to_bits()) ^ (u64::from(s.p1.y.to_bits()) << 16) ^ u64::from(s.kind);
         h = (h ^ w).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
     }
     h ^ (segments.len() as u64)

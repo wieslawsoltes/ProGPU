@@ -271,4 +271,97 @@ impl NativeSceneBuilder {
         self.commands.push(command);
         Ok(())
     }
+
+    /// Record a styled upright glyph run using 12-byte `CompactGlyph` records (PR #516).
+    ///
+    /// Cuts glyph command wire payload size by 5.33x compared to 64-byte `PositionedGlyph`
+    /// records when every glyph in the run uses unit upright basis, zero bold/italic,
+    /// and a shared `atlas_to_logical_scale`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_compact_glyph_run(
+        &mut self,
+        glyph_resource_index: u32,
+        glyphs: &[wire::CompactGlyph],
+        atlas_to_logical_scale: f32,
+        bounds: wire::ImageRect,
+        state_resource_index: u32,
+        text_style_index: u32,
+        local_ink_bounds: Option<wire::ImageRect>,
+    ) -> BuildResult<()> {
+        if glyphs.is_empty()
+            || !atlas_to_logical_scale.is_finite()
+            || atlas_to_logical_scale <= 0.0
+            || !finite_rect(bounds)
+            || !self.valid_state_index(state_resource_index, false)
+            || self.commands.len() >= MAX_COMMANDS as usize
+        {
+            return Err(B::InvalidArgument);
+        }
+        let resource = self
+            .resources
+            .get(glyph_resource_index as usize)
+            .ok_or(B::InvalidArgument)?;
+        let record_ink = local_ink_bounds.filter(|_| {
+            self.hit_test_owners
+                .last()
+                .is_some_and(|o| o.owner.is_some())
+        });
+        if record_ink.is_some_and(|r| !finite_rect(r)) {
+            return Err(B::InvalidArgument);
+        }
+        let outline_count = resource.glyph_outline_count;
+        if resource.record.kind != SCENE_RESOURCE_GLYPH_RUN
+            || outline_count == 0
+            || text_style_index == NO_INDEX
+            || self.text_style_resource_index == NO_INDEX
+            || text_style_index as usize >= self.text_styles.len()
+            || !glyphs
+                .iter()
+                .all(|g| g.outline_index < outline_count && g.x.is_finite() && g.y.is_finite())
+        {
+            return Err(B::InvalidArgument);
+        }
+        let payload = glyphs
+            .len()
+            .checked_mul(wire::CompactGlyph::WIRE_SIZE)
+            .and_then(|n| n.checked_add(wire::GlyphDraw::WIRE_SIZE))
+            .filter(|&n| n <= u32::MAX as usize)
+            .ok_or(B::CapacityExceeded)?;
+        reserve_append(&mut self.commands, 1)?;
+        if record_ink.is_some() && self.glyph_hit_bounds.len() == self.glyph_hit_bounds.capacity() {
+            let count = self
+                .glyph_hit_bounds
+                .len()
+                .checked_mul(2)
+                .ok_or(B::InvalidState)?
+                .max(16);
+            reserve_total(&mut self.glyph_hit_bounds, count)?;
+        }
+        let mut command = self.new_command(
+            SCENE_COMMAND_DRAW_GLYPH_RUN,
+            bounds,
+            state_resource_index,
+            glyph_resource_index,
+        );
+        command.record.flags |= SCENE_GLYPH_STYLED | SCENE_GLYPH_COMPACT;
+        command.payload = zeroed(payload)?;
+        let descriptor = wire::GlyphDraw {
+            struct_size: wire::GlyphDraw::WIRE_SIZE as u32,
+            style_resource_index: self.text_style_resource_index,
+            style_index: text_style_index,
+            glyph_count: glyphs.len() as u32,
+            reserved0: atlas_to_logical_scale.to_bits(),
+            reserved1: 0,
+        };
+        write_records(&[descriptor], &mut command.payload)?;
+        write_records(glyphs, &mut command.payload[wire::GlyphDraw::WIRE_SIZE..])?;
+        if let Some(local_bounds) = record_ink {
+            self.glyph_hit_bounds.push(GlyphHitBoundsEntry {
+                command_index: self.commands.len(),
+                local_bounds,
+            });
+        }
+        self.commands.push(command);
+        Ok(())
+    }
 }

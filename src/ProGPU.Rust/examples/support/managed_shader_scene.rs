@@ -301,11 +301,19 @@ pub fn shader_toy_controls(scene: &mut Scene, origin: [f32; 2], scale: f32) -> R
     let mut quad = ManagedShaderQuad::new([4.0, 4.0, 24.0, 24.0]);
     quad.transform = transform;
     scene.push_clip_rect([x + 8.0 * scale, y + 8.0 * scale, 16.0 * scale, 16.0 * scale])?;
-    scene.draw_shader_toy(ShaderToyDraw { program: wgsl, quad, uniforms })?;
+    scene.draw_shader_toy(ShaderToyDraw {
+        program: wgsl,
+        quad,
+        uniforms,
+    })?;
     scene.pop_scope()?;
     quad.bounds[0] = 36.0;
     scene.push_blend(LayerBlend::Screen)?;
-    scene.draw_shader_toy(ShaderToyDraw { program: glsl, quad, uniforms })?;
+    scene.draw_shader_toy(ShaderToyDraw {
+        program: glsl,
+        quad,
+        uniforms,
+    })?;
     scene.pop_blend()?;
     Ok(())
 }

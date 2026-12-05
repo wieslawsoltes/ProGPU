@@ -352,7 +352,8 @@ impl Replay {
                 K::DrawExtension if command.extension_id == 11 => {
                     #[cfg(feature = "gpu")]
                     if let Some(draw) = &command.shader_toy {
-                        self.scene.draw_shader_toy(draw.placed(transform, self.opacity))?;
+                        self.scene
+                            .draw_shader_toy(draw.placed(transform, self.opacity))?;
                     }
                 }
                 K::DrawExtension if command.extension_id == 13 => {

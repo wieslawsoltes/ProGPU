@@ -76,12 +76,20 @@ pub(super) fn validate_styled_glyph_draw(
         return Err(bad());
     }
     let d: wire::GlyphDraw = input.read(c.payload_offset)?;
+    let compact = (c.flags & GLYPH_COMPACT) != 0;
+    let stride = if compact { 12u64 } else { 64u64 };
+    let valid_reserved0 = if compact {
+        let scale = f32::from_bits(d.reserved0);
+        scale.is_finite() && scale > 0.0
+    } else {
+        d.reserved0 == 0
+    };
     if d.struct_size != 24
         || d.glyph_count == 0
         || d.glyph_count > 1 << 24
-        || d.reserved0 != 0
+        || !valid_reserved0
         || d.reserved1 != 0
-        || 24 + u64::from(d.glyph_count) * 64 != u64::from(c.payload_size)
+        || 24 + u64::from(d.glyph_count) * stride != u64::from(c.payload_size)
         || d.style_resource_index >= input.header.resource_count
     {
         return Err(bad());

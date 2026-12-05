@@ -33,14 +33,17 @@ impl ShaderToyProgram {
     ) -> Result<Self, ShaderToyTranslationError> {
         let source = source.into();
         let key = key.into();
-        let wgsl = if !key.is_empty() && looks_like_glsl(&source) && !source.contains("fn mainImage") {
-            glsl::translate(&source)?.into()
-        } else {
-            source.clone()
-        };
-        let source_key = source.encode_utf16().fold(0xcbf2_9ce4_8422_2325, |hash, c| {
-            (hash ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3)
-        });
+        let wgsl =
+            if !key.is_empty() && looks_like_glsl(&source) && !source.contains("fn mainImage") {
+                glsl::translate(&source)?.into()
+            } else {
+                source.clone()
+            };
+        let source_key = source
+            .encode_utf16()
+            .fold(0xcbf2_9ce4_8422_2325, |hash, c| {
+                (hash ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
         Ok(Self(Arc::new(Program {
             source,
             key,
@@ -94,9 +97,16 @@ impl Hash for ShaderToyProgram {
 }
 
 fn looks_like_glsl(source: &str) -> bool {
-    ["void mainImage", "vec3 ", "vec2 ", "vec4 ", "float ", "uniform "]
-        .iter()
-        .any(|token| source.contains(token))
+    [
+        "void mainImage",
+        "vec3 ",
+        "vec2 ",
+        "vec4 ",
+        "float ",
+        "uniform ",
+    ]
+    .iter()
+    .any(|token| source.contains(token))
 }
 
 /// Original 64-byte parameter record. The rendered frame index is signed.
@@ -139,10 +149,14 @@ impl ShaderToyDraw {
         let placed = (crate::vector::Matrix4::from_affine(self.quad.transform) * transform).0;
         let mut result = self.clone();
         result.quad.transform = crate::geometry::Affine([
-            placed[0][0], placed[0][1], placed[1][0], placed[1][1], placed[3][0], placed[3][1],
+            placed[0][0],
+            placed[0][1],
+            placed[1][0],
+            placed[1][1],
+            placed[3][0],
+            placed[3][1],
         ]);
         result.quad.opacity *= opacity;
         result
     }
 }
-

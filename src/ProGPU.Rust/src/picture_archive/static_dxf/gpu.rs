@@ -284,7 +284,9 @@ impl PreparedStaticDxf {
             }
             if let StaticDxfBatchKind::ShaderToy(index) = batch.kind {
                 if let Some(toys) = &self.0.shader_toys
-                    && toys.draws.draw(pass, &toys.vertices, &toys.indices, index)?
+                    && toys
+                        .draws
+                        .draw(pass, &toys.vertices, &toys.indices, index)?
                 {
                     family = Some(batch.kind);
                     draws += 1;
@@ -342,7 +344,9 @@ impl PreparedStaticDxf {
                         pass.set_pipeline(&line.pipeline.pipeline);
                         pass.set_bind_group(0, &line.binding, &[]);
                     }
-                    StaticDxfBatchKind::Text | StaticDxfBatchKind::ShaderToy(_) => return Err(Error::ResourceDomain),
+                    StaticDxfBatchKind::Text | StaticDxfBatchKind::ShaderToy(_) => {
+                        return Err(Error::ResourceDomain);
+                    }
                 }
                 family = Some(batch.kind);
             }
@@ -712,10 +716,18 @@ impl StaticDxfEngine {
             if self.shader_toys.is_none() {
                 self.shader_toys = Some(ShaderToyState::for_static(&self.device, &self.queue)?);
             }
-            let draws = self.shader_toys.as_mut().ok_or(Error::ResourceDomain)?.prepare_static(
-                &self.device, target.frame.format, target.frame.sample_count, live.uniform,
-                uploaded.source().shader_toys(),
-            ).await?;
+            let draws = self
+                .shader_toys
+                .as_mut()
+                .ok_or(Error::ResourceDomain)?
+                .prepare_static(
+                    &self.device,
+                    target.frame.format,
+                    target.frame.sample_count,
+                    live.uniform,
+                    uploaded.source().shader_toys(),
+                )
+                .await?;
             Some(PreparedStaticShaderToys {
                 draws,
                 vertices: live.vertices.clone(),

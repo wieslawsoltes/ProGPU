@@ -84,6 +84,7 @@ pub(crate) enum PipelineKey {
     SolidBoxAlpha(wgpu::TextureFormat),
     SolidBoxOpaque(wgpu::TextureFormat),
     Stroke(wgpu::TextureFormat),
+    MonotoneArea(wgpu::TextureFormat),
     TextUpright(wgpu::TextureFormat),
     TextClip(wgpu::TextureFormat),
     // Lean split Vector & Texture pipelines
@@ -91,6 +92,7 @@ pub(crate) enum PipelineKey {
     VectorSolidBoxFamily(wgpu::TextureFormat),
     VectorOpaqueFill(wgpu::TextureFormat),
     TextureRetainedUnmasked(wgpu::TextureFormat),
+    TextureRetainedClip(wgpu::TextureFormat),
     // General Vector / Text / Texture pipelines
     VectorUnmasked(wgpu::TextureFormat),
     VectorMasked(wgpu::TextureFormat),
@@ -134,11 +136,13 @@ pub(crate) enum PipelineKey {
 enum ShaderKey {
     NativeSolidBox,
     NativeStroke,
+    NativeMonotoneArea,
     NativeTextUpright,
     NativeTextClip,
     NativeVectorSolidRect,
     NativeVectorSolidBoxFamily,
     NativeTextureRetainedUnmasked,
+    NativeTextureRetainedClip,
     NativePathScatter,
     Vector,
     Text,
@@ -177,6 +181,7 @@ pub(crate) struct EngineLayouts {
     pub text_masked_pipeline: wgpu::PipelineLayout,
     pub text_chain_pipeline: wgpu::PipelineLayout,
     pub texture_unmasked_pipeline: wgpu::PipelineLayout,
+    pub texture_clip_pipeline: wgpu::PipelineLayout,
     pub texture_masked_pipeline: wgpu::PipelineLayout,
     pub texture_chain_pipeline: wgpu::PipelineLayout,
     pub target_clear: wgpu::BindGroupLayout,
@@ -309,15 +314,16 @@ impl EngineLayouts {
                 uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
             ],
         });
-        let mask_chain_binding = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("ProGPU analytic mask chain"),
-            entries: &[
-                sampler_entry(0, f),
-                tex_entry(1, f, true),
-                uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
-                uniform_entry(3, f, size_of::<GpuMaskChainUniforms>() as u64),
-            ],
-        });
+        let mask_chain_binding =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ProGPU analytic mask chain"),
+                entries: &[
+                    sampler_entry(0, f),
+                    tex_entry(1, f, true),
+                    uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+                    uniform_entry(3, f, size_of::<GpuMaskChainUniforms>() as u64),
+                ],
+            });
         let text_uniform = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU text uniform + styles"),
             entries: &[
@@ -335,7 +341,8 @@ impl EngineLayouts {
         };
 
         let vector_solid_rect_pipeline = pl("ProGPU solid rect", &[Some(&frame_only)]);
-        let vector_solid_box_family_pipeline = pl("ProGPU solid box family", &[Some(&vector_uniform)]);
+        let vector_solid_box_family_pipeline =
+            pl("ProGPU solid box family", &[Some(&vector_uniform)]);
         let vector_unmasked_pipeline = pl(
             "ProGPU vector unmasked",
             &[Some(&vector_uniform), Some(&texture_binding)],
@@ -362,11 +369,7 @@ impl EngineLayouts {
         );
         let text_masked_pipeline = pl(
             "ProGPU text masked",
-            &[
-                Some(&text_uniform),
-                Some(&text_atlas),
-                Some(&mask_binding),
-            ],
+            &[Some(&text_uniform), Some(&text_atlas), Some(&mask_binding)],
         );
         let text_chain_pipeline = pl(
             "ProGPU text chain",
@@ -379,6 +382,10 @@ impl EngineLayouts {
         let texture_unmasked_pipeline = pl(
             "ProGPU texture unmasked",
             &[Some(&frame_only), Some(&texture_binding)],
+        );
+        let texture_clip_pipeline = pl(
+            "ProGPU texture inline clipped",
+            &[Some(&fast_uniform), Some(&texture_binding)],
         );
         let texture_masked_pipeline = pl(
             "ProGPU texture masked",
@@ -474,24 +481,25 @@ impl EngineLayouts {
         });
         let blur_compute_pipeline = pl("ProGPU blur compute", &[Some(&blur_compute)]);
 
-        let drop_shadow_compute = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("ProGPU drop shadow compute"),
-            entries: &[
-                tex_entry(0, c, false),
-                tex_entry(1, c, false),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: c,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+        let drop_shadow_compute =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ProGPU drop shadow compute"),
+                entries: &[
+                    tex_entry(0, c, false),
+                    tex_entry(1, c, false),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: c,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                uniform_entry(3, c, size_of::<GpuDropShadowParams>() as u64),
-            ],
-        });
+                    uniform_entry(3, c, size_of::<GpuDropShadowParams>() as u64),
+                ],
+            });
         let drop_shadow_compute_pipeline =
             pl("ProGPU drop shadow compute", &[Some(&drop_shadow_compute)]);
 
@@ -516,6 +524,7 @@ impl EngineLayouts {
             text_masked_pipeline,
             text_chain_pipeline,
             texture_unmasked_pipeline,
+            texture_clip_pipeline,
             texture_masked_pipeline,
             texture_chain_pipeline,
             target_clear,
@@ -556,6 +565,7 @@ pub struct SharedPipelineCache {
 
 impl SharedPipelineCache {
     /// Creates a new shared pipeline store for `device`.
+    #[allow(clippy::arc_with_non_send_sync)]
     pub fn new(device: &wgpu::Device) -> Arc<Self> {
         Arc::new(Self {
             device: device.clone(),
@@ -577,9 +587,11 @@ impl SharedPipelineCache {
             PipelineKey::SolidBoxAlpha(format),
             PipelineKey::SolidBoxOpaque(format),
             PipelineKey::Stroke(format),
+            PipelineKey::MonotoneArea(format),
             PipelineKey::TextUpright(format),
             PipelineKey::TextClip(format),
             PipelineKey::TextureRetainedUnmasked(format),
+            PipelineKey::TextureRetainedClip(format),
             PipelineKey::VectorUnmasked(format),
             PipelineKey::PathScatter,
             PipelineKey::PathTiledLinear,
@@ -626,7 +638,11 @@ impl SharedPipelineCache {
             .prewarm_status
     }
 
-    fn get_shader(&self, key: ShaderKey, counters: &mut NativeFrameCounters) -> Arc<wgpu::ShaderModule> {
+    fn get_shader(
+        &self,
+        key: ShaderKey,
+        counters: &mut NativeFrameCounters,
+    ) -> Arc<wgpu::ShaderModule> {
         {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(m) = g.shaders.get(&key) {
@@ -635,10 +651,13 @@ impl SharedPipelineCache {
         }
         let (label, source) = shader_source(key);
         let t0 = Instant::now();
-        let module = Arc::new(self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        }));
+        let module = Arc::new(
+            self.device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                }),
+        );
         let elapsed = t0.elapsed().as_nanos() as u64;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = g.shaders.get(&key) {
@@ -796,12 +815,75 @@ impl SharedPipelineCache {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &vector_attrs,
         };
+        let vector_clip_attrs = vector_clip_vertex_attributes();
+        let vector_clip_buf_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<VectorVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &vector_clip_attrs,
+        };
+        let monotone_area_attrs = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 16,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 32,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 36,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 40,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 44,
+                shader_location: 5,
+            },
+        ];
+        let monotone_area_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<GpuMonotoneAreaInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &monotone_area_attrs,
+        };
         let solid_box_attrs = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 0, shader_location: 0 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 16, shader_location: 1 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 32, shader_location: 2 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 48, shader_location: 3 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 60, shader_location: 4 },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 16,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 32,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 48,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 60,
+                shader_location: 4,
+            },
         ];
         let solid_box_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<GpuSolidBoxInstance>() as u64,
@@ -809,11 +891,31 @@ impl SharedPipelineCache {
             attributes: &solid_box_attrs,
         };
         let stroke_attrs = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 0, shader_location: 0 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 16, shader_location: 1 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 20, shader_location: 2 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 24, shader_location: 3 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 28, shader_location: 4 },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 16,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: 20,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 24,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 28,
+                shader_location: 4,
+            },
         ];
         let stroke_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<GpuStrokeInstance>() as u64,
@@ -821,13 +923,41 @@ impl SharedPipelineCache {
             attributes: &stroke_attrs,
         };
         let upright_attrs = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 8, shader_location: 1 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 12, shader_location: 2 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 16, shader_location: 3 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 20, shader_location: 4 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 24, shader_location: 5 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 28, shader_location: 6 },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 8,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 12,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 16,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 20,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 24,
+                shader_location: 5,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 28,
+                shader_location: 6,
+            },
         ];
         let upright_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<GpuUprightGlyphInstance>() as u64,
@@ -835,15 +965,51 @@ impl SharedPipelineCache {
             attributes: &upright_attrs,
         };
         let glyph_attrs = [
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 8, shader_location: 1 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 16, shader_location: 2 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 24, shader_location: 3 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 40, shader_location: 4 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 56, shader_location: 5 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 72, shader_location: 6 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 88, shader_location: 7 },
-            wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32, offset: 92, shader_location: 8 },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 8,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 16,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 24,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 40,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 56,
+                shader_location: 5,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 72,
+                shader_location: 6,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: 88,
+                shader_location: 7,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 92,
+                shader_location: 8,
+            },
         ];
         let glyph_clip_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<GpuGlyphInstance>() as u64,
@@ -857,13 +1023,13 @@ impl SharedPipelineCache {
         };
 
         let mut make = |label: &str,
-                    shader_key: ShaderKey,
-                    layout: &wgpu::PipelineLayout,
-                    vs: &str,
-                    fs: &str,
-                    buffers: &[wgpu::VertexBufferLayout<'_>],
-                    format: wgpu::TextureFormat,
-                    blend: Option<wgpu::BlendState>| {
+                        shader_key: ShaderKey,
+                        layout: &wgpu::PipelineLayout,
+                        vs: &str,
+                        fs: &str,
+                        buffers: &[wgpu::VertexBufferLayout<'_>],
+                        format: wgpu::TextureFormat,
+                        blend: Option<wgpu::BlendState>| {
             let module = self.get_shader(shader_key, counters);
             let opt_buffers: [Option<wgpu::VertexBufferLayout<'_>>; 1] = match buffers.first() {
                 Some(b) => [Some(b.clone())],
@@ -938,6 +1104,16 @@ impl SharedPipelineCache {
                 fmt,
                 Some(alpha_blend),
             ),
+            PipelineKey::MonotoneArea(fmt) => make(
+                "ProGPU monotone area",
+                ShaderKey::NativeMonotoneArea,
+                &self.layouts.fast_pipeline,
+                "vs_main",
+                "fs_main",
+                &[monotone_area_layout],
+                fmt,
+                Some(alpha_blend),
+            ),
             PipelineKey::TextUpright(fmt) => make(
                 "ProGPU upright text",
                 ShaderKey::NativeTextUpright,
@@ -995,6 +1171,16 @@ impl SharedPipelineCache {
                 "vs_main",
                 "fs_retained_image_unmasked",
                 &[vector_buf_layout],
+                fmt,
+                Some(premul_blend),
+            ),
+            PipelineKey::TextureRetainedClip(fmt) => make(
+                "ProGPU texture retained inline clipped",
+                ShaderKey::NativeTextureRetainedClip,
+                &self.layouts.texture_clip_pipeline,
+                "vs_main",
+                "fs_retained_image_inline_clipped",
+                &[vector_clip_buf_layout],
                 fmt,
                 Some(premul_blend),
             ),
@@ -1147,7 +1333,10 @@ impl SharedPipelineCache {
                 let (layout, fs) = if masked {
                     (&self.layouts.texture_masked_pipeline, "fs_retained_image")
                 } else {
-                    (&self.layouts.texture_unmasked_pipeline, "fs_retained_image_unmasked")
+                    (
+                        &self.layouts.texture_unmasked_pipeline,
+                        "fs_retained_image_unmasked",
+                    )
                 };
                 make(
                     "ProGPU group blend",
@@ -1160,10 +1349,7 @@ impl SharedPipelineCache {
                     blend,
                 )
             }
-            PipelineKey::GroupBlendChain {
-                format,
-                blend_mode,
-            } => {
+            PipelineKey::GroupBlendChain { format, blend_mode } => {
                 let blend = porter_duff_blend_state(blend_mode);
                 make(
                     "ProGPU group blend chain",
@@ -1219,6 +1405,10 @@ fn shader_source(key: ShaderKey) -> (&'static str, &'static str) {
     match key {
         ShaderKey::NativeSolidBox => ("ProGPU NativeSolidBox.wgsl", shaders::NATIVE_SOLID_BOX),
         ShaderKey::NativeStroke => ("ProGPU NativeStroke.wgsl", shaders::NATIVE_STROKE),
+        ShaderKey::NativeMonotoneArea => (
+            "ProGPU NativeMonotoneArea.wgsl",
+            shaders::NATIVE_MONOTONE_AREA,
+        ),
         ShaderKey::NativeTextUpright => ("ProGPU TextUpright.wgsl", shaders::NATIVE_TEXT_UPRIGHT),
         ShaderKey::NativeTextClip => ("ProGPU NativeTextClip.wgsl", shaders::NATIVE_TEXT_CLIP),
         ShaderKey::NativeVectorSolidRect => (
@@ -1233,6 +1423,10 @@ fn shader_source(key: ShaderKey) -> (&'static str, &'static str) {
             "ProGPU NativeTextureRetainedUnmasked.wgsl",
             shaders::NATIVE_TEXTURE_RETAINED_UNMASKED,
         ),
+        ShaderKey::NativeTextureRetainedClip => (
+            "ProGPU NativeTextureRetainedClip.wgsl",
+            shaders::NATIVE_TEXTURE_RETAINED_CLIP,
+        ),
         ShaderKey::NativePathScatter => (
             "ProGPU NativePathScatter.wgsl",
             shaders::NATIVE_PATH_SCATTER,
@@ -1245,26 +1439,107 @@ fn shader_source(key: ShaderKey) -> (&'static str, &'static str) {
         ShaderKey::AdvancedBlend => ("ProGPU AdvancedBlend.wgsl", shaders::ADVANCED_BLEND),
         ShaderKey::PathRaster => ("ProGPU PathRasterizer.wgsl", shaders::PATH),
         ShaderKey::GlyphRaster => ("ProGPU GlyphRasterizer.wgsl", shaders::GLYPH),
-        ShaderKey::BinaryGlyphRaster => ("ProGPU BinaryGlyphRasterizer.wgsl", shaders::BINARY_GLYPH),
-        ShaderKey::BlurHorizontal => ("ProGPU GaussianBlurHorizontal.wgsl", shaders::BLUR_HORIZONTAL),
-        ShaderKey::BlurVertical => ("ProGPU GaussianBlurVertical.wgsl", shaders::BLUR_VERTICAL),
-        ShaderKey::DropShadowCompose => (
-            "ProGPU GroupDropShadowCompose.wgsl",
-            shaders::DROP_SHADOW,
+        ShaderKey::BinaryGlyphRaster => {
+            ("ProGPU BinaryGlyphRasterizer.wgsl", shaders::BINARY_GLYPH)
+        }
+        ShaderKey::BlurHorizontal => (
+            "ProGPU GaussianBlurHorizontal.wgsl",
+            shaders::BLUR_HORIZONTAL,
         ),
+        ShaderKey::BlurVertical => ("ProGPU GaussianBlurVertical.wgsl", shaders::BLUR_VERTICAL),
+        ShaderKey::DropShadowCompose => {
+            ("ProGPU GroupDropShadowCompose.wgsl", shaders::DROP_SHADOW)
+        }
     }
 }
 
 fn vector_vertex_attributes() -> [wgpu::VertexAttribute; 8] {
     [
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 0 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 8, shader_location: 1 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 24, shader_location: 2 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 32, shader_location: 3 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 36, shader_location: 4 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 44, shader_location: 5 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 48, shader_location: 6 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32, offset: 52, shader_location: 7 },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 8,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 24,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 32,
+            shader_location: 3,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 36,
+            shader_location: 4,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 44,
+            shader_location: 5,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 48,
+            shader_location: 6,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 52,
+            shader_location: 7,
+        },
+    ]
+}
+
+fn vector_clip_vertex_attributes() -> [wgpu::VertexAttribute; 8] {
+    [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 8,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 24,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 32,
+            shader_location: 3,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 36,
+            shader_location: 4,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 44,
+            shader_location: 5,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 48,
+            shader_location: 6,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Uint32,
+            offset: 52,
+            shader_location: 7,
+        },
     ]
 }
 
@@ -1291,8 +1566,14 @@ pub(crate) fn porter_duff_blend_state(blend_mode: u32) -> Option<wgpu::BlendStat
         BLEND_DST_IN => same(wgpu::BlendFactor::Zero, wgpu::BlendFactor::SrcAlpha),
         BLEND_SRC_OUT => same(wgpu::BlendFactor::OneMinusDstAlpha, wgpu::BlendFactor::Zero),
         BLEND_DST_OUT => same(wgpu::BlendFactor::Zero, wgpu::BlendFactor::OneMinusSrcAlpha),
-        BLEND_SRC_ATOP => same(wgpu::BlendFactor::DstAlpha, wgpu::BlendFactor::OneMinusSrcAlpha),
-        BLEND_DST_ATOP => same(wgpu::BlendFactor::OneMinusDstAlpha, wgpu::BlendFactor::SrcAlpha),
+        BLEND_SRC_ATOP => same(
+            wgpu::BlendFactor::DstAlpha,
+            wgpu::BlendFactor::OneMinusSrcAlpha,
+        ),
+        BLEND_DST_ATOP => same(
+            wgpu::BlendFactor::OneMinusDstAlpha,
+            wgpu::BlendFactor::SrcAlpha,
+        ),
         BLEND_XOR => same(
             wgpu::BlendFactor::OneMinusDstAlpha,
             wgpu::BlendFactor::OneMinusSrcAlpha,

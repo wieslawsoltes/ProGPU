@@ -174,7 +174,11 @@ impl NativeShapeScratch {
         ensure_len(&mut self.syllables, cap, 0)?;
         ensure_len(&mut self.indices, cap + 1, 0)?;
         ensure_len(&mut self.lookups, r.lookup_capacity, 0)?;
-        ensure_len(&mut self.graphemes, r.grapheme_capacity, GraphemeCluster::default())?;
+        ensure_len(
+            &mut self.graphemes,
+            r.grapheme_capacity,
+            GraphemeCluster::default(),
+        )?;
         ensure_len(
             &mut self.normalized,
             r.normalization_capacity,

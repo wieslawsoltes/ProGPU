@@ -377,7 +377,12 @@ impl NativeLayerEffects {
             params.grid.width,
             params.grid.height,
         ];
-        block[3] = [params.grid_columns as f32, params.grid_rows as f32, 0.0, 0.0];
+        block[3] = [
+            params.grid_columns as f32,
+            params.grid_rows as f32,
+            0.0,
+            0.0,
+        ];
         put_rows(&mut block, 4, params.pixel_to_drawing);
         self.run_builtin(PassKind::Composite, target, &block)
     }

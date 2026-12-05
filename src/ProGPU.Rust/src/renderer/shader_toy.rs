@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::{scene::LayerBlend, shader_toy::ShaderToyProgram};
-use std::{collections::{HashMap, VecDeque}, ops::Range};
+use std::{
+    collections::{HashMap, VecDeque},
+    ops::Range,
+};
 
 type PipelineKey = (ShaderToyProgram, LayerBlend, wgpu::TextureFormat, u32);
 
@@ -50,7 +53,12 @@ impl PreparedShaderToys {
     }
 
     pub(super) fn draw_count(&self, index: usize) -> Result<u32, Error> {
-        Ok(u32::from(self.draws.get(index).ok_or(Error::ResourceDomain)?.is_some()))
+        Ok(u32::from(
+            self.draws
+                .get(index)
+                .ok_or(Error::ResourceDomain)?
+                .is_some(),
+        ))
     }
 }
 
@@ -112,7 +120,11 @@ impl ShaderToyState {
 
     pub(crate) fn for_static(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Error> {
         let no_mask = mask::MaskState::new(device).binding(
-            device, queue, &Default::default(), &mut Default::default(), &mut Default::default(),
+            device,
+            queue,
+            &Default::default(),
+            &mut Default::default(),
+            &mut Default::default(),
         )?;
         Ok(Self::new(device, no_mask))
     }
@@ -165,17 +177,24 @@ impl ShaderToyState {
             }),
             primitive: Default::default(),
             depth_stencil: None,
-            multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
         if let Some(error) = scope.pop().await {
             return Err(error.into());
         }
-        if self.order.len() == 128 && let Some(old) = self.order.pop_front() {
+        if self.order.len() == 128
+            && let Some(old) = self.order.pop_front()
+        {
             self.pipelines.remove(&old);
             let alpha = pipeline_premultiplied(old.1);
-            if !self.order.iter().any(|(program, blend, _, _)| *program == old.0 && pipeline_premultiplied(*blend) == alpha) {
+            if !self.order.iter().any(|(program, blend, _, _)| {
+                *program == old.0 && pipeline_premultiplied(*blend) == alpha
+            }) {
                 self.modules.remove(&(old.0, alpha));
             }
         }
@@ -185,7 +204,11 @@ impl ShaderToyState {
         Ok(pipeline)
     }
 
-    fn parameters(&self, device: &wgpu::Device, uniforms: &crate::shader_toy::ShaderToyUniforms) -> wgpu::BindGroup {
+    fn parameters(
+        &self,
+        device: &wgpu::Device,
+        uniforms: &crate::shader_toy::ShaderToyUniforms,
+    ) -> wgpu::BindGroup {
         let uniform = advanced::buffer(
             device,
             "ProGPU ShaderToy parameter record",
@@ -205,14 +228,18 @@ impl ShaderToyState {
     ) -> Result<PreparedShaderToys, Error> {
         let frame = uniform_binding(device, &self.frame, uniform);
         let mut draws = Vec::new();
-        draws.try_reserve_exact(source.len()).map_err(|_| Error::Capacity)?;
+        draws
+            .try_reserve_exact(source.len())
+            .map_err(|_| Error::Capacity)?;
         for toy in source {
             let program = &toy.draw.program;
             if program.key().is_empty() {
                 draws.push(None);
                 continue;
             }
-            let pipeline = self.pipeline(device, format, samples, program, LayerBlend::SrcOver).await?;
+            let pipeline = self
+                .pipeline(device, format, samples, program, LayerBlend::SrcOver)
+                .await?;
             draws.push(Some(ToyDraw {
                 parameters: self.parameters(device, &toy.draw.uniforms),
                 coverage: self.no_mask.clone(),
@@ -225,11 +252,18 @@ impl ShaderToyState {
 }
 
 fn pipeline_premultiplied(blend: LayerBlend) -> bool {
-    matches!(blend, LayerBlend::DstOver | LayerBlend::Multiply | LayerBlend::Screen)
+    matches!(
+        blend,
+        LayerBlend::DstOver | LayerBlend::Multiply | LayerBlend::Screen
+    )
 }
 
 impl Renderer {
-    pub(super) fn preflight_shader_toys(&self, scene: &Scene, frame: RenderFrame) -> Result<(), Error> {
+    pub(super) fn preflight_shader_toys(
+        &self,
+        scene: &Scene,
+        frame: RenderFrame,
+    ) -> Result<(), Error> {
         let mut draws = scene.shader_toys().peekable();
         if draws.peek().is_none() {
             return Ok(());
@@ -287,19 +321,24 @@ impl Renderer {
             return Ok(());
         }
         if self.shader_toys.is_none() {
-            let no_mask = self.masks.get_or_insert_with(|| mask::MaskState::new(&self.device)).binding(
-                &self.device,
-                &self.queue,
-                &Default::default(),
-                &mut prepared.metrics,
-                &mut Default::default(),
-            )?;
+            let no_mask = self
+                .masks
+                .get_or_insert_with(|| mask::MaskState::new(&self.device))
+                .binding(
+                    &self.device,
+                    &self.queue,
+                    &Default::default(),
+                    &mut prepared.metrics,
+                    &mut Default::default(),
+                )?;
             self.shader_toys = Some(ShaderToyState::new(&self.device, no_mask));
         }
         let engine = self.shader_toys.as_mut().ok_or(Error::ResourceDomain)?;
         let frame_binding = uniform_binding(&self.device, &engine.frame, &prepared.frame_buffer);
         let mut draws = Vec::new();
-        draws.try_reserve_exact(compiled.shader_toys.len()).map_err(|_| Error::Capacity)?;
+        draws
+            .try_reserve_exact(compiled.shader_toys.len())
+            .map_err(|_| Error::Capacity)?;
         let mut cropped_masks = HashMap::new();
         for toy in &compiled.shader_toys {
             let state = &compiled.states[toy.state];
@@ -307,13 +346,18 @@ impl Renderer {
                 draws.push(None);
                 continue;
             }
-            let pipeline = engine.pipeline(&self.device, self.format, 1, &toy.draw.program, state.blend).await?;
+            let pipeline = engine
+                .pipeline(&self.device, self.format, 1, &toy.draw.program, state.blend)
+                .await?;
             let coverage = if state.count == 0 {
                 engine.no_mask.clone()
             } else {
                 let masks = prepared.masks.as_ref().ok_or(Error::ResourceDomain)?;
                 if frame.origin == [0; 2] {
-                    masks.states[toy.state].binding.clone().ok_or(Error::ResourceDomain)?
+                    masks.states[toy.state]
+                        .binding
+                        .clone()
+                        .ok_or(Error::ResourceDomain)?
                 } else if let Some(binding) = cropped_masks.get(&toy.state) {
                     wgpu::BindGroup::clone(binding)
                 } else {
@@ -331,7 +375,8 @@ impl Renderer {
                 }
             };
             let parameters = engine.parameters(&self.device, &toy.draw.uniforms);
-            prepared.metrics.uniform_bytes += size_of::<crate::shader_toy::ShaderToyUniforms>() as u64;
+            prepared.metrics.uniform_bytes +=
+                size_of::<crate::shader_toy::ShaderToyUniforms>() as u64;
             draws.push(Some(ToyDraw {
                 parameters,
                 coverage,

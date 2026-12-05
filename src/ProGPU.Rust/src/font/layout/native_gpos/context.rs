@@ -133,7 +133,12 @@ impl Executor<'_, '_, '_, '_> {
         let start = match self.context_match(frame, p, back, matcher, Walk::Back)? {
             Ok(start) => start,
             Err(failed) => {
-                self.failed_backtrack_match(frame, p, failed, input_count.saturating_sub(1) + look_count);
+                self.failed_backtrack_match(
+                    frame,
+                    p,
+                    failed,
+                    input_count.saturating_sub(1) + look_count,
+                );
                 return Ok(false);
             }
         };

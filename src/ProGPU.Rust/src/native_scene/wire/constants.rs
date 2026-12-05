@@ -57,6 +57,8 @@ pub const SCENE_IMAGE_R8: u32 = 32;
 pub const SCENE_IMAGE_PICTURE: u32 = 64;
 /// Glyph resource flag for explicit immutable outline keys.
 pub const SCENE_GLYPH_OUTLINE_KEYS: u32 = 128;
+/// Styled glyph run command flag for 12-byte compact positioned glyph records.
+pub const SCENE_GLYPH_COMPACT: u32 = 256;
 /// Picture-image flag admitting the original presentation policy.
 pub const SCENE_PICTURE_IMAGE_PRESENTATION: u32 = 1;
 /// Picture-mask flag for the retained source extent.

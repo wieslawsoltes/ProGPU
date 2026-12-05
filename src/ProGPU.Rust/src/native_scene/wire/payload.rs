@@ -757,6 +757,11 @@ record!(PositionedGlyph, 64, {
     italic_skew: f32,
     reserved2: f32,
 });
+record!(CompactGlyph, 12, {
+    outline_index: u32,
+    x: f32,
+    y: f32,
+});
 record!(GroupEffect, 56, {
     struct_size: u32,
     kind: u32,

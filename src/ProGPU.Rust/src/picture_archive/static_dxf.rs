@@ -315,7 +315,9 @@ impl StaticDxfBuffer {
             .iter()
             .filter(|batch| match batch.kind {
                 StaticDxfBatchKind::Line3D => true,
-                StaticDxfBatchKind::ShaderToy(index) => !self.shader_toys()[index].draw.program.key().is_empty(),
+                StaticDxfBatchKind::ShaderToy(index) => {
+                    !self.shader_toys()[index].draw.program.key().is_empty()
+                }
                 _ => false,
             })
             .map(|batch| batch.indices.end as usize)
@@ -328,7 +330,10 @@ impl StaticDxfBuffer {
     }
     #[cfg(feature = "gpu")]
     pub(crate) fn selected_shader_toys(&self) -> usize {
-        self.shader_toys().iter().filter(|toy| !toy.draw.program.key().is_empty()).count()
+        self.shader_toys()
+            .iter()
+            .filter(|toy| !toy.draw.program.key().is_empty())
+            .count()
     }
     /// Return the number of retained path raster requests.
     pub fn path_raster_count(&self) -> usize {
@@ -387,20 +392,22 @@ impl StaticDxfBuffer {
         let parameters = 64 * self.selected_shader_toys() as u64;
         #[cfg(not(feature = "gpu"))]
         let parameters = 0;
-        224 + parameters + if masked
-            && self
-                .batches()
-                .iter()
-                .any(|b| b.kind == StaticDxfBatchKind::Vector && !b.indices.is_empty())
-        {
-            96
-        } else {
-            0
-        } + if self.text_instance_count() != 0 || !self.retained_glyphs().is_empty() {
-            96
-        } else {
-            0
-        }
+        224 + parameters
+            + if masked
+                && self
+                    .batches()
+                    .iter()
+                    .any(|b| b.kind == StaticDxfBatchKind::Vector && !b.indices.is_empty())
+            {
+                96
+            } else {
+                0
+            }
+            + if self.text_instance_count() != 0 || !self.retained_glyphs().is_empty() {
+                96
+            } else {
+                0
+            }
     }
     /// Complete static source compilation with an exclusively transferred actual
     /// glyph atlas. The buffer freezes its slots/textures for its whole lifetime;
