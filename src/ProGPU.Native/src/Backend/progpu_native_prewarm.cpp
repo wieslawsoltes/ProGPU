@@ -22,6 +22,7 @@ bool prewarm_target_clear(progpu_native_engine& engine);
 bool prewarm_destination_blend(progpu_native_engine& engine);
 bool prewarm_rgb_glyph(progpu_native_engine& engine, bool composite, std::uint32_t recipe);
 bool prewarm_retained_3d(progpu_native_engine& engine);
+bool prewarm_hit_test(progpu_native_engine& engine, std::uint32_t recipe);
 
 bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
     const auto recipe = key.recipe;
@@ -98,6 +99,8 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             return prewarm_rgb_glyph(engine, true, recipe);
         case pipeline_family::rgb_glyph_raster:
             return prewarm_rgb_glyph(engine, false, recipe);
+        case pipeline_family::hit_test:
+            return prewarm_hit_test(engine, recipe);
         default:
             // Made from a host program, or from parameters a key does not
             // carry yet: the first draw makes these.

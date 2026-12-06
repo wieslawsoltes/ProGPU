@@ -44,50 +44,8 @@ struct affine_effect_uniforms {
 };
 static_assert(sizeof(affine_effect_uniforms) == 624U);
 
-std::shared_ptr<semantic_shader_program> program_for(progpu_native_engine& engine,
-    const progpu_native_scene_shader_effect& descriptor, std::span<const std::byte> bytecode,
-    bool final_sample_program = false, bool source_vector_mask = false, bool affine_sample_program = false) {
-    if (affine_sample_program && !final_sample_program) return {};
-    if (source_vector_mask && (!final_sample_program || !create_layer_mask_binding_resources(engine))) return {};
-    for (const auto& program : engine.semantic_shader_programs) {
-        if (program->source_sampler == descriptor.source_sampler && program->final_sample_program == final_sample_program &&
-            program->affine_sample_program == affine_sample_program &&
-            program->source_vector_mask == source_vector_mask &&
-            program->target_format == (final_sample_program ? engine.target_format : WGPUTextureFormat_RGBA8Unorm) &&
-            std::ranges::equal(program->bytecode, bytecode)) return program;
-    }
-    std::string body;
-    if (!shader_effect::translate(bytecode, descriptor.source_sampler, &body)) return {};
-    // Evict only cache-owned programs. Published and in-flight retained spans
-    // keep their independent shared ownership; no generation aliases a hash.
-    if (engine.semantic_shader_programs.size() == maximum_programs) {
-        const auto unused = std::ranges::find_if(engine.semantic_shader_programs,
-            [](const auto& program) { return program.use_count() == 1; });
-        if (unused == engine.semantic_shader_programs.end()) return {};
-        engine.semantic_shader_programs.erase(unused);
-    }
-    auto program = std::make_shared<semantic_shader_program>();
-    program->bytecode.assign(bytecode.begin(), bytecode.end());
-    program->source_sampler = descriptor.source_sampler;
-    program->final_sample_program = final_sample_program;
-    program->affine_sample_program = affine_sample_program;
-    program->source_vector_mask = source_vector_mask;
-    program->target_format = final_sample_program ? engine.target_format : WGPUTextureFormat_RGBA8Unorm;
-    const auto* source_bytes = affine_sample_program ? generated::wpf_bytecode_affine_effect_wgsl :
-        final_sample_program ? generated::wpf_bytecode_sample_effect_wgsl : generated::wpf_bytecode_effect_wgsl;
-    const auto source_size = affine_sample_program ? generated::wpf_bytecode_affine_effect_wgsl_size :
-        final_sample_program ? generated::wpf_bytecode_sample_effect_wgsl_size : generated::wpf_bytecode_effect_wgsl_size;
-    std::string source(reinterpret_cast<const char*>(source_bytes), source_size);
-    constexpr std::string_view marker = "// PROGPU_VALIDATED_BYTECODE_BODY";
-    const auto position = source.find(marker);
-    if (position == std::string::npos) return {};
-    source.replace(position, marker.size(), body);
-    webgpu::wgsl_source wgsl(reinterpret_cast<const std::uint8_t*>(source.data()), source.size());
-    WGPUShaderModuleDescriptor shader{};
-    shader.nextInChain = wgsl.chain();
-    shader.label = webgpu::string_view("ProGPU validated original WPF ps_2_0 program");
-    program->module = wgpuDeviceCreateShaderModule(engine.device, &shader);
-    if (program->module == nullptr) return {};
+WGPUBindGroupLayout create_shader_effect_bind_group_layout(
+    WGPUDevice device, bool final_sample_program, bool affine_sample_program) {
     std::array<WGPUBindGroupLayoutEntry, 3U> entries{};
     entries[0].binding = 0U; entries[0].visibility = WGPUShaderStage_Fragment;
     if (final_sample_program) entries[0].visibility |= WGPUShaderStage_Vertex;
@@ -101,7 +59,87 @@ std::shared_ptr<semantic_shader_program> program_for(progpu_native_engine& engin
     entries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
     WGPUBindGroupLayoutDescriptor layout{};
     layout.entryCount = entries.size(); layout.entries = entries.data();
-    program->layout = wgpuDeviceCreateBindGroupLayout(engine.device, &layout);
+    return wgpuDeviceCreateBindGroupLayout(device, &layout);
+}
+
+std::shared_ptr<semantic_shader_program> program_for(progpu_native_engine& engine,
+    const progpu_native_scene_shader_effect& descriptor, std::span<const std::byte> bytecode,
+    bool final_sample_program = false, bool source_vector_mask = false, bool affine_sample_program = false) {
+    if (affine_sample_program && !final_sample_program) return {};
+    if (source_vector_mask && (!final_sample_program || !create_layer_mask_binding_resources(engine))) return {};
+    const auto target_format = final_sample_program ? engine.target_format : WGPUTextureFormat_RGBA8Unorm;
+    for (const auto& program : engine.semantic_shader_programs) {
+        if (program->source_sampler == descriptor.source_sampler && program->final_sample_program == final_sample_program &&
+            program->affine_sample_program == affine_sample_program &&
+            program->source_vector_mask == source_vector_mask &&
+            program->target_format == target_format &&
+            std::ranges::equal(program->bytecode, bytecode)) return program;
+    }
+    const auto cache_flags = static_cast<std::uint8_t>(
+        (final_sample_program ? 1U : 0U) |
+        (affine_sample_program ? 2U : 0U) |
+        (source_vector_mask ? 4U : 0U));
+    WGPUShaderModule cached_module = nullptr;
+    WGPURenderPipeline cached_pipeline = nullptr;
+    const bool cached = engine.pipelines.find_shader_effect(
+        bytecode, descriptor.source_sampler, target_format, cache_flags, cached_module, cached_pipeline);
+    std::string body;
+    if (cached_module == nullptr && !shader_effect::translate(bytecode, descriptor.source_sampler, &body)) return {};
+    // Evict only cache-owned programs. Published and in-flight retained spans
+    // keep their independent shared ownership; no generation aliases a hash.
+    if (engine.semantic_shader_programs.size() == maximum_programs) {
+        const auto unused = std::ranges::find_if(engine.semantic_shader_programs,
+            [](const auto& program) { return program.use_count() == 1; });
+        if (unused == engine.semantic_shader_programs.end()) {
+            if (cached_pipeline != nullptr) wgpuRenderPipelineRelease(cached_pipeline);
+            if (cached_module != nullptr) wgpuShaderModuleRelease(cached_module);
+            return {};
+        }
+        engine.semantic_shader_programs.erase(unused);
+    }
+    auto program = std::make_shared<semantic_shader_program>();
+    program->bytecode.assign(bytecode.begin(), bytecode.end());
+    program->source_sampler = descriptor.source_sampler;
+    program->final_sample_program = final_sample_program;
+    program->affine_sample_program = affine_sample_program;
+    program->source_vector_mask = source_vector_mask;
+    program->target_format = target_format;
+    if (cached) {
+        program->module = cached_module;
+        program->pipeline = cached_pipeline;
+        program->layout = create_shader_effect_bind_group_layout(
+            engine.device, final_sample_program, affine_sample_program);
+        if (program->layout == nullptr) return {};
+        engine.semantic_shader_programs.push_back(program);
+        return program;
+    }
+    std::uint64_t program_hash = 0xCBF29CE484222325ULL;
+    if (cached_module != nullptr) {
+        program->module = cached_module;
+        program_hash = ::progpu::native::pipeline_fingerprint::mix(
+            program_hash, std::string_view(reinterpret_cast<const char*>(bytecode.data()), bytecode.size()));
+        program_hash = ::progpu::native::pipeline_fingerprint::mix(program_hash, descriptor.source_sampler);
+        program_hash = ::progpu::native::pipeline_fingerprint::mix(program_hash, cache_flags);
+    } else {
+        const auto* source_bytes = affine_sample_program ? generated::wpf_bytecode_affine_effect_wgsl :
+            final_sample_program ? generated::wpf_bytecode_sample_effect_wgsl : generated::wpf_bytecode_effect_wgsl;
+        const auto source_size = affine_sample_program ? generated::wpf_bytecode_affine_effect_wgsl_size :
+            final_sample_program ? generated::wpf_bytecode_sample_effect_wgsl_size : generated::wpf_bytecode_effect_wgsl_size;
+        std::string source(reinterpret_cast<const char*>(source_bytes), source_size);
+        constexpr std::string_view marker = "// PROGPU_VALIDATED_BYTECODE_BODY";
+        const auto position = source.find(marker);
+        if (position == std::string::npos) return {};
+        source.replace(position, marker.size(), body);
+        webgpu::wgsl_source wgsl(reinterpret_cast<const std::uint8_t*>(source.data()), source.size());
+        WGPUShaderModuleDescriptor shader{};
+        shader.nextInChain = wgsl.chain();
+        shader.label = webgpu::string_view("ProGPU validated original WPF ps_2_0 program");
+        program->module = wgpuDeviceCreateShaderModule(engine.device, &shader);
+        if (program->module == nullptr) return {};
+        program_hash = ::progpu::native::pipeline_fingerprint::mix(program_hash, std::string_view(source));
+    }
+    program->layout = create_shader_effect_bind_group_layout(
+        engine.device, final_sample_program, affine_sample_program);
     if (program->layout == nullptr) return {};
     WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
     const std::array layouts{program->layout, engine.layer_mask_layout};
@@ -136,9 +174,11 @@ std::shared_ptr<semantic_shader_program> program_for(progpu_native_engine& engin
     pipeline.multisample.count = 1U; pipeline.multisample.mask = 0xFFFFFFFFU;
     pipeline.fragment = &fragment;
     program->pipeline = engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::shader_effect, pipeline,
-        ::progpu::native::pipeline_fingerprint::mix(0xCBF29CE484222325ULL, std::string_view(source)));
+        program_hash);
     wgpuPipelineLayoutRelease(pipeline_layout);
     if (program->pipeline == nullptr) return {};
+    engine.pipelines.keep_shader_effect(
+        bytecode, descriptor.source_sampler, target_format, cache_flags, program->module, program->pipeline);
     engine.semantic_shader_programs.push_back(program);
     return program;
 }

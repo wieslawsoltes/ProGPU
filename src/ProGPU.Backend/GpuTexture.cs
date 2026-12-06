@@ -1876,6 +1876,12 @@ public unsafe class GpuTexture : IDisposable
 
     public void Dispose()
     {
+        if (WgpuFinalizerScope.IsActive)
+        {
+            DisposeFromFinalizer();
+            return;
+        }
+
         if (Interlocked.Exchange(ref _disposeState, 1) != 0)
         {
             return;
