@@ -156,9 +156,38 @@ public ref struct NativeSceneStreamBuilder
         scoped ReadOnlySpan<byte> payload,
         out uint resourceIndex,
         scoped ReadOnlySpan<byte> auxiliary = default,
-        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required)
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required) =>
+        TryAddResourceCore(
+            kind,
+            resourceId,
+            generation,
+            payload,
+            out resourceIndex,
+            auxiliary,
+            flags,
+            allowPictureImage: false);
+
+    private bool TryAddResourceCore(
+        NativeSceneResourceKind kind,
+        ulong resourceId,
+        ulong generation,
+        scoped ReadOnlySpan<byte> payload,
+        out uint resourceIndex,
+        scoped ReadOnlySpan<byte> auxiliary,
+        NativeSceneRecordFlags flags,
+        bool allowPictureImage)
     {
         resourceIndex = NativeMethods.SceneNoIndex;
+        NativeSceneRecordFlags allowedImageFlags =
+            NativeSceneRecordFlags.ExternalImage |
+            NativeSceneRecordFlags.Bgra8Image |
+            NativeSceneRecordFlags.R8Image |
+            (allowPictureImage ? NativeSceneRecordFlags.PictureImage : NativeSceneRecordFlags.None);
+        NativeSceneRecordFlags imageFormatFlags = flags & (
+            NativeSceneRecordFlags.ExternalImage |
+            NativeSceneRecordFlags.Bgra8Image |
+            NativeSceneRecordFlags.R8Image |
+            NativeSceneRecordFlags.PictureImage);
         if (_built || _resourceCount == _resourceCapacity ||
             !IsKnownResource(kind) || resourceId == 0U ||
             resourceId <= _lastResourceId || generation == 0U ||
@@ -170,11 +199,9 @@ public ref struct NativeSceneStreamBuilder
                       NativeSceneRecordFlags.GlyphOutlineKeys
                     : NativeSceneRecordFlags.None) |
                 (kind == NativeSceneResourceKind.Image
-                    ? NativeSceneRecordFlags.ExternalImage |
-                      NativeSceneRecordFlags.Bgra8Image |
-                      NativeSceneRecordFlags.R8Image |
-                      NativeSceneRecordFlags.PictureImage
+                    ? allowedImageFlags
                     : NativeSceneRecordFlags.None))) != 0 ||
+            BitOperations.PopCount((uint)imageFormatFlags) > 1 ||
             ((flags & NativeSceneRecordFlags.ExternalImage) != 0 &&
                 (kind != NativeSceneResourceKind.Image ||
                     !payload.IsEmpty || !auxiliary.IsEmpty)))
@@ -876,29 +903,34 @@ public ref struct NativeSceneStreamBuilder
         uint height,
         scoped ReadOnlySpan<byte> nestedSceneStream,
         out uint resourceIndex,
+        float dpiScale = 1f,
         uint pictureFlags = 0U,
         NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required)
     {
         resourceIndex = NativeMethods.SceneNoIndex;
-        if (width == 0U || height == 0U || nestedSceneStream.IsEmpty)
+        if (width == 0U || height == 0U ||
+            !float.IsFinite(dpiScale) || dpiScale <= 0f ||
+            nestedSceneStream.IsEmpty)
         {
             return false;
         }
         var descriptor = new NativeMethods.ScenePictureImage
         {
             StructSize = (uint)Unsafe.SizeOf<NativeMethods.ScenePictureImage>(),
+            Flags = pictureFlags,
             Width = width,
             Height = height,
-            Flags = pictureFlags
+            DpiScale = dpiScale
         };
-        return TryAddResource(
+        return TryAddResourceCore(
             NativeSceneResourceKind.Image,
             resourceId,
             generation,
             MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref descriptor, 1)),
             out resourceIndex,
             nestedSceneStream,
-            flags | NativeSceneRecordFlags.PictureImage);
+            flags | NativeSceneRecordFlags.PictureImage,
+            allowPictureImage: true);
     }
 
     public bool TryAddGlyphOutlineKeysResource(
