@@ -795,4 +795,126 @@ internal static unsafe partial class NativeMethods
         byte* scratch,
         nuint scratchSize,
         NativeTextParagraphResult* result);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_adopt_owner_thread")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus AdoptOwnerThread(nint engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_update_scene_delta")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus UpdateSceneDelta(
+        nint engine,
+        NativeSceneDelta* delta,
+        SceneMetrics* metrics);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_scene_budget")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetSceneBudget(nint engine, ulong bytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_release_scene")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ReleaseScene(nint engine, ulong sceneId);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_scene_store_metrics")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetSceneStoreMetrics(
+        nint engine,
+        NativeSceneStoreMetrics* metrics);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_take_upload_counters")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus TakeUploadCounters(
+        nint engine,
+        NativeUploadCounters* counters);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_register_glyph_outlines")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus RegisterGlyphOutlines(
+        nint engine,
+        NativeRegisteredGlyphOutline* outlines,
+        nuint outlineCount,
+        NativePathSegment* segments,
+        nuint segmentCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_release_glyph_face")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ReleaseGlyphFace(nint engine, ulong faceId);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_render_scene_borrowed")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus RenderSceneBorrowed(
+        nint engine,
+        SceneFrame* frame,
+        void* stream,
+        nuint streamSize,
+        SceneMetrics* sceneMetrics,
+        SceneFrameMetrics* frameMetrics);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_submit_scene_stream")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SubmitSceneStream(
+        nint engine,
+        SceneFrame* frame,
+        void* stream,
+        nuint streamSize,
+        SceneMetrics* sceneMetrics,
+        SceneFrameMetrics* frameMetrics);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_trim_memory")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus TrimMemory(nint engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_present_copy")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetPresentCopy(
+        nint engine,
+        nuint sourceTexture,
+        nuint destinationTexture);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_memory_census")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetMemoryCensus(
+        nint engine,
+        NativeMemoryCensus* census);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_read_frame_counters")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ReadFrameCounters(
+        nint engine,
+        NativeFrameCounters* counters);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_write_pipeline_record")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus WritePipelineRecord(
+        nint engine,
+        void* buffer,
+        nuint capacity,
+        nuint* written);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_read_pipeline_record")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus ReadPipelineRecord(
+        nint engine,
+        void* bytes,
+        nuint length);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_pipeline_record_info")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetPipelineRecordInfo(
+        nint engine,
+        NativePipelineRecordInfo* info);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_prewarm")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Prewarm(nint engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_prewarm_status")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetPrewarmStatus(
+        nint engine,
+        NativePrewarmStatus* status);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_wait_prewarm")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus WaitPrewarm(nint engine);
 }

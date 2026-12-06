@@ -1011,6 +1011,10 @@ public sealed class GpuHitTestDeviceIndex : IDisposable
 
     private bool _isDisposed;
     private GpuOrderedHitQueries? _orderedQueries;
+    private nint _pointBindGroup;
+    private nint _pointBindGroupPipeline;
+    private nint _listBindGroup;
+    private nint _listBindGroupPipeline;
     internal GpuOrderedHitQueries OrderedQueries
     {
         get
@@ -1116,11 +1120,111 @@ public sealed class GpuHitTestDeviceIndex : IDisposable
         return true;
     }
 
-    public void Dispose()
+    internal unsafe BindGroup* GetOrCreatePointBindGroup(ComputePipeline* pipeline)
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+        nint pipelineKey = (nint)pipeline;
+        if (_pointBindGroup != 0 && _pointBindGroupPipeline == pipelineKey)
+        {
+            return (BindGroup*)_pointBindGroup;
+        }
+
+        if (_pointBindGroup != 0)
+        {
+            Context.Api.BindGroupRelease((BindGroup*)_pointBindGroup);
+            _pointBindGroup = 0;
+            _pointBindGroupPipeline = 0;
+        }
+
+        BindGroup* created = CreateHitTestBindGroup(this, pipeline, useResultList: false);
+        _pointBindGroup = (nint)created;
+        _pointBindGroupPipeline = pipelineKey;
+        return created;
+    }
+
+    internal unsafe BindGroup* GetOrCreateListBindGroup(ComputePipeline* pipeline)
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+        nint pipelineKey = (nint)pipeline;
+        if (_listBindGroup != 0 && _listBindGroupPipeline == pipelineKey)
+        {
+            return (BindGroup*)_listBindGroup;
+        }
+
+        if (_listBindGroup != 0)
+        {
+            Context.Api.BindGroupRelease((BindGroup*)_listBindGroup);
+            _listBindGroup = 0;
+            _listBindGroupPipeline = 0;
+        }
+
+        BindGroup* created = CreateHitTestBindGroup(this, pipeline, useResultList: true);
+        _listBindGroup = (nint)created;
+        _listBindGroupPipeline = pipelineKey;
+        return created;
+    }
+
+    private static unsafe BindGroup* CreateHitTestBindGroup(
+        GpuHitTestDeviceIndex deviceIndex,
+        ComputePipeline* pipeline,
+        bool useResultList)
+    {
+        var context = deviceIndex.Context;
+        BindGroupLayout* bindGroupLayout = context.Api.ComputePipelineGetBindGroupLayout(pipeline, 0);
+        try
+        {
+            var entries = stackalloc BindGroupEntry[6];
+            entries[0] = new BindGroupEntry { Binding = 0, Buffer = deviceIndex.QueryBuffer.BufferPtr, Offset = 0, Size = deviceIndex.QueryBuffer.Size };
+            entries[1] = new BindGroupEntry { Binding = 1, Buffer = deviceIndex.NodeBuffer.BufferPtr, Offset = 0, Size = deviceIndex.NodeBuffer.Size };
+            entries[2] = new BindGroupEntry { Binding = 2, Buffer = deviceIndex.PrimitiveIndexBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PrimitiveIndexBuffer.Size };
+            entries[3] = new BindGroupEntry { Binding = 3, Buffer = deviceIndex.PrimitiveBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PrimitiveBuffer.Size };
+            entries[4] = useResultList
+                ? new BindGroupEntry { Binding = 4, Buffer = deviceIndex.ResultListBuffer.BufferPtr, Offset = 0, Size = deviceIndex.ResultListBuffer.Size }
+                : new BindGroupEntry { Binding = 4, Buffer = deviceIndex.ResultBuffer.BufferPtr, Offset = 0, Size = deviceIndex.ResultBuffer.Size };
+            entries[5] = new BindGroupEntry { Binding = 5, Buffer = deviceIndex.PathSegmentBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PathSegmentBuffer.Size };
+
+            var bgDesc = new BindGroupDescriptor
+            {
+                Layout = bindGroupLayout,
+                EntryCount = 6,
+                Entries = entries
+            };
+            BindGroup* bindGroup = context.Api.DeviceCreateBindGroup(context.Device, &bgDesc);
+            if (bindGroup == null)
+            {
+                throw new InvalidOperationException("Failed to create GPU hit-test bind group.");
+            }
+
+            return bindGroup;
+        }
+        finally
+        {
+            if (bindGroupLayout != null)
+            {
+                context.Api.BindGroupLayoutRelease(bindGroupLayout);
+            }
+        }
+    }
+
+    public unsafe void Dispose()
     {
         if (_isDisposed)
         {
             return;
+        }
+
+        if (_pointBindGroup != 0)
+        {
+            Context.Api.BindGroupRelease((BindGroup*)_pointBindGroup);
+            _pointBindGroup = 0;
+            _pointBindGroupPipeline = 0;
+        }
+
+        if (_listBindGroup != 0)
+        {
+            Context.Api.BindGroupRelease((BindGroup*)_listBindGroup);
+            _listBindGroup = 0;
+            _listBindGroupPipeline = 0;
         }
 
         _orderedQueries?.Dispose();
@@ -1227,33 +1331,12 @@ public static unsafe class GpuHitTestEngine
 
             var shader = cache.GetOrCreateShader("GpuHitTesting.Query", ShaderSource, "GpuHitTesting.Query");
             var pipeline = cache.GetOrCreateComputePipeline("GpuHitTesting.PointQuery", shader, "cs_point");
-            BindGroupLayout* bindGroupLayout = null;
-            BindGroup* bindGroup = null;
             CommandEncoder* encoder = null;
             CommandBuffer* commandBuffer = null;
 
             try
             {
-                bindGroupLayout = context.Api.ComputePipelineGetBindGroupLayout(pipeline, 0);
-                var entries = stackalloc BindGroupEntry[6];
-                entries[0] = new BindGroupEntry { Binding = 0, Buffer = deviceIndex.QueryBuffer.BufferPtr, Offset = 0, Size = deviceIndex.QueryBuffer.Size };
-                entries[1] = new BindGroupEntry { Binding = 1, Buffer = deviceIndex.NodeBuffer.BufferPtr, Offset = 0, Size = deviceIndex.NodeBuffer.Size };
-                entries[2] = new BindGroupEntry { Binding = 2, Buffer = deviceIndex.PrimitiveIndexBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PrimitiveIndexBuffer.Size };
-                entries[3] = new BindGroupEntry { Binding = 3, Buffer = deviceIndex.PrimitiveBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PrimitiveBuffer.Size };
-                entries[4] = new BindGroupEntry { Binding = 4, Buffer = deviceIndex.ResultBuffer.BufferPtr, Offset = 0, Size = deviceIndex.ResultBuffer.Size };
-                entries[5] = new BindGroupEntry { Binding = 5, Buffer = deviceIndex.PathSegmentBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PathSegmentBuffer.Size };
-
-                var bgDesc = new BindGroupDescriptor
-                {
-                    Layout = bindGroupLayout,
-                    EntryCount = 6,
-                    Entries = entries
-                };
-                bindGroup = context.Api.DeviceCreateBindGroup(context.Device, &bgDesc);
-                if (bindGroup == null)
-                {
-                    throw new InvalidOperationException("Failed to create GPU hit-test bind group.");
-                }
+                BindGroup* bindGroup = deviceIndex.GetOrCreatePointBindGroup(pipeline);
 
                 var encoderDesc = new CommandEncoderDescriptor { Label = (byte*)SilkMarshal.StringToPtr("GPU Hit Test Encoder") };
                 encoder = context.Api.DeviceCreateCommandEncoder(context.Device, &encoderDesc);
@@ -1300,16 +1383,6 @@ public static unsafe class GpuHitTestEngine
                 if (encoder != null)
                 {
                     context.Api.CommandEncoderRelease(encoder);
-                }
-
-                if (bindGroup != null)
-                {
-                    context.Api.BindGroupRelease(bindGroup);
-                }
-
-                if (bindGroupLayout != null)
-                {
-                    context.Api.BindGroupLayoutRelease(bindGroupLayout);
                 }
             }
         }
@@ -1559,33 +1632,12 @@ public static unsafe class GpuHitTestEngine
                 !regionQuery ? "GpuHitTesting.PointQuery" :
                     ellipseQuery ? "GpuHitTesting.EllipseQuery" : "GpuHitTesting.BoundsQuery",
                 shader, !regionQuery ? "cs_point" : ellipseQuery ? "cs_ellipse" : "cs_bounds");
-            BindGroupLayout* bindGroupLayout = null;
-            BindGroup* bindGroup = null;
             CommandEncoder* encoder = null;
             CommandBuffer* commandBuffer = null;
 
             try
             {
-                bindGroupLayout = context.Api.ComputePipelineGetBindGroupLayout(pipeline, 0);
-                var entries = stackalloc BindGroupEntry[6];
-                entries[0] = new BindGroupEntry { Binding = 0, Buffer = deviceIndex.QueryBuffer.BufferPtr, Offset = 0, Size = deviceIndex.QueryBuffer.Size };
-                entries[1] = new BindGroupEntry { Binding = 1, Buffer = deviceIndex.NodeBuffer.BufferPtr, Offset = 0, Size = deviceIndex.NodeBuffer.Size };
-                entries[2] = new BindGroupEntry { Binding = 2, Buffer = deviceIndex.PrimitiveIndexBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PrimitiveIndexBuffer.Size };
-                entries[3] = new BindGroupEntry { Binding = 3, Buffer = deviceIndex.PrimitiveBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PrimitiveBuffer.Size };
-                entries[4] = new BindGroupEntry { Binding = 4, Buffer = deviceIndex.ResultListBuffer.BufferPtr, Offset = 0, Size = deviceIndex.ResultListBuffer.Size };
-                entries[5] = new BindGroupEntry { Binding = 5, Buffer = deviceIndex.PathSegmentBuffer.BufferPtr, Offset = 0, Size = deviceIndex.PathSegmentBuffer.Size };
-
-                var bgDesc = new BindGroupDescriptor
-                {
-                    Layout = bindGroupLayout,
-                    EntryCount = 6,
-                    Entries = entries
-                };
-                bindGroup = context.Api.DeviceCreateBindGroup(context.Device, &bgDesc);
-                if (bindGroup == null)
-                {
-                    throw new InvalidOperationException("Failed to create GPU hit-test bind group.");
-                }
+                BindGroup* bindGroup = deviceIndex.GetOrCreateListBindGroup(pipeline);
 
                 var encoderDesc = new CommandEncoderDescriptor { Label = (byte*)SilkMarshal.StringToPtr("GPU Hit Test List Encoder") };
                 encoder = context.Api.DeviceCreateCommandEncoder(context.Device, &encoderDesc);
@@ -1658,16 +1710,6 @@ public static unsafe class GpuHitTestEngine
                 if (encoder != null)
                 {
                     context.Api.CommandEncoderRelease(encoder);
-                }
-
-                if (bindGroup != null)
-                {
-                    context.Api.BindGroupRelease(bindGroup);
-                }
-
-                if (bindGroupLayout != null)
-                {
-                    context.Api.BindGroupLayoutRelease(bindGroupLayout);
                 }
 
                 if (rentedInitialResults != null)

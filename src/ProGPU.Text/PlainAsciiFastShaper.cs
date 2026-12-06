@@ -19,6 +19,7 @@ internal static class PlainAsciiFastShaper
     private const int PairComplex = int.MinValue + 1;
 
     private static readonly OpenTypeTag LatinScript = new("latn");
+    private static readonly OpenTypeTag DfltScript = new("DFLT");
 
     private static readonly uint[] DefaultGsubTags =
     [
@@ -41,7 +42,7 @@ internal static class PlainAsciiFastShaper
         in ShapingRequest request,
         ShapingBuffer buffer)
     {
-        if (request.Direction != ShapingDirection.LeftToRight ||
+        if (request.Direction is not (ShapingDirection.LeftToRight or ShapingDirection.Unspecified) ||
             !request.Features.IsEmpty ||
             !request.PreContext.IsEmpty ||
             !request.PostContext.IsEmpty ||
@@ -49,7 +50,9 @@ internal static class PlainAsciiFastShaper
             (request.Flags & (ShapingBufferFlags.ProduceUnsafeToConcat |
                               ShapingBufferFlags.ProduceSafeToInsertTatweel |
                               ShapingBufferFlags.Verify)) != 0 ||
-            (request.Script != OpenTypeTag.DefaultScript && request.Script != LatinScript))
+            (request.Script != OpenTypeTag.DefaultScript &&
+             request.Script != LatinScript &&
+             request.Script != DfltScript))
         {
             return false;
         }
@@ -60,23 +63,139 @@ internal static class PlainAsciiFastShaper
             return true;
         }
 
-        for (int i = 0; i < text.Length; i++)
+        if (!ScanPrintableAscii(text, out bool hasLatin))
         {
-            uint ch = text[i];
-            if (ch < FirstCp || ch > LastCp)
-            {
-                return false;
-            }
+            return false;
         }
 
-        FontCache cache = s_cache.GetValue(font, static f => new FontCache(f));
-        PlainAsciiTable? table = cache.GetTable(request.Script);
+        bool useLatin = request.Script == LatinScript ||
+            (request.Script == OpenTypeTag.DefaultScript && hasLatin);
+        PlainAsciiTable? table = s_cache.GetValue(font, static f => new FontCache(f)).GetTable(useLatin);
         if (table is null || !table.Usable)
         {
             return false;
         }
 
         return table.TryShape(text, buffer);
+    }
+
+    public static bool TryShape(
+        ReadOnlySpan<char> text,
+        TtfFont font,
+        TextShapingOptions options,
+        ShapingBuffer buffer)
+    {
+        if (!TryResolveTable(text, font, options, out PlainAsciiTable? table))
+        {
+            return false;
+        }
+
+        if (text.IsEmpty)
+        {
+            buffer.Clear();
+            return true;
+        }
+
+        return table is not null && table.TryShape(text, buffer);
+    }
+
+    public static bool TryShapeScaled(
+        ReadOnlySpan<char> text,
+        TtfFont font,
+        float fontSize,
+        TextShapingOptions options,
+        out ShapedGlyph[] result)
+    {
+        result = Array.Empty<ShapedGlyph>();
+        if (!TryResolveTable(text, font, options, out PlainAsciiTable? table))
+        {
+            return false;
+        }
+
+        if (text.IsEmpty)
+        {
+            return true;
+        }
+
+        if (table is null)
+        {
+            return false;
+        }
+
+        float scale = fontSize / font.UnitsPerEm;
+        return table.TryShapeScaled(text, scale, out result);
+    }
+
+    private static bool TryResolveTable(
+        ReadOnlySpan<char> text,
+        TtfFont font,
+        TextShapingOptions options,
+        out PlainAsciiTable? table)
+    {
+        table = null;
+        if (options.Direction is not (ShapingDirection.LeftToRight or ShapingDirection.Unspecified) ||
+            !string.IsNullOrEmpty(options.Language) ||
+            !ReferenceEquals(options.Features, TextShapingOptions.DefaultFeatures) ||
+            (options.ExplicitFeatureTags is { Count: > 0 }) ||
+            !options.RangedFeatures.IsEmpty ||
+            options.BaseFeatures is not null ||
+            (options.BufferFlags & (ShapingBufferFlags.ProduceUnsafeToConcat |
+                                    ShapingBufferFlags.ProduceSafeToInsertTatweel |
+                                    ShapingBufferFlags.Verify)) != 0)
+        {
+            return false;
+        }
+
+        string? requestedScript = options.Script;
+        if (requestedScript is not null &&
+            !string.Equals(requestedScript, "latn", StringComparison.Ordinal) &&
+            !string.Equals(requestedScript, "DFLT", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (text.IsEmpty)
+        {
+            return true;
+        }
+
+        if (!ScanPrintableAscii(text, out bool hasLatin))
+        {
+            return false;
+        }
+
+        bool useLatin = requestedScript is null
+            ? hasLatin
+            : string.Equals(requestedScript, "latn", StringComparison.Ordinal);
+        PlainAsciiTable? resolved = s_cache.GetValue(font, static f => new FontCache(f)).GetTable(useLatin);
+        if (resolved is null || !resolved.Usable)
+        {
+            return false;
+        }
+
+        table = resolved;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ScanPrintableAscii(ReadOnlySpan<char> text, out bool hasLatin)
+    {
+        bool latin = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            uint ch = text[i];
+            if (ch < FirstCp || ch > LastCp)
+            {
+                hasLatin = false;
+                return false;
+            }
+            if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'))
+            {
+                latin = true;
+            }
+        }
+        hasLatin = latin;
+        return true;
     }
 
     private static uint Tag(string s) =>
@@ -86,34 +205,31 @@ internal static class PlainAsciiFastShaper
     {
         private readonly TtfFont _font;
         private readonly object _lock = new();
-        private PlainAsciiTable? _defaultTable;
+        private PlainAsciiTable? _dfltTable;
         private PlainAsciiTable? _latinTable;
 
         public FontCache(TtfFont font) => _font = font;
 
-        public PlainAsciiTable? GetTable(OpenTypeTag script)
+        public PlainAsciiTable? GetTable(bool useLatin)
         {
-            if (script == OpenTypeTag.DefaultScript)
-            {
-                PlainAsciiTable? existing = Volatile.Read(ref _defaultTable);
-                if (existing is not null) return existing;
-                lock (_lock)
-                {
-                    return _defaultTable ??= new PlainAsciiTable(_font, script);
-                }
-            }
-
-            if (script == LatinScript)
+            if (useLatin)
             {
                 PlainAsciiTable? existing = Volatile.Read(ref _latinTable);
                 if (existing is not null) return existing;
                 lock (_lock)
                 {
-                    return _latinTable ??= new PlainAsciiTable(_font, script);
+                    return _latinTable ??= new PlainAsciiTable(_font, "latn");
                 }
             }
 
-            return null;
+            {
+                PlainAsciiTable? existing = Volatile.Read(ref _dfltTable);
+                if (existing is not null) return existing;
+                lock (_lock)
+                {
+                    return _dfltTable ??= new PlainAsciiTable(_font, "DFLT");
+                }
+            }
         }
     }
 
@@ -139,12 +255,12 @@ internal static class PlainAsciiFastShaper
 
         public bool Usable { get; }
 
-        public PlainAsciiTable(TtfFont font, OpenTypeTag script)
+        public PlainAsciiTable(TtfFont font, string effectiveScript)
         {
             _font = font;
             _probeOptions = new TextShapingOptions
             {
-                Script = script == OpenTypeTag.DefaultScript ? null : script.ToString(),
+                Script = effectiveScript,
                 Direction = ShapingDirection.LeftToRight
             };
 
@@ -197,7 +313,7 @@ internal static class PlainAsciiFastShaper
                 }
 
                 string single = ((char)(FirstCp + i)).ToString();
-                OpenTypeTextShaper.ShapeDesignUnits(single, font, _probeOptions, probeBuf);
+                OpenTypeTextShaper.ShapeDesignUnitsCore(single, font, _probeOptions, probeBuf);
                 if (probeBuf.Count != 1)
                 {
                     _entries[i].Complex = true;
@@ -313,6 +429,78 @@ internal static class PlainAsciiFastShaper
             return true;
         }
 
+        public bool TryShapeScaled(ReadOnlySpan<char> text, float scale, out ShapedGlyph[] result)
+        {
+            result = Array.Empty<ShapedGlyph>();
+            int len = text.Length;
+            GlyphEntry[] entries = _entries;
+
+            for (int i = 0; i < len; i++)
+            {
+                if (entries[text[i] - FirstCp].Complex)
+                {
+                    return false;
+                }
+            }
+
+            if (_hasPairPositioning && len > 1)
+            {
+                int[] pairKern = _pairKern;
+                for (int i = 0; i < len - 1; i++)
+                {
+                    int left = text[i] - (int)FirstCp;
+                    int right = text[i + 1] - (int)FirstCp;
+                    int idx = left * AsciiCount + right;
+                    int k = Volatile.Read(ref pairKern[idx]);
+                    if (k == PairUnprobed)
+                    {
+                        k = ProbePair(left, right);
+                    }
+                    if (k == PairComplex)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            var output = new ShapedGlyph[len];
+            for (int i = 0; i < len; i++)
+            {
+                uint cp = text[i];
+                int slot = (int)(cp - FirstCp);
+                ref readonly GlyphEntry entry = ref entries[slot];
+                int advX = entry.AdvanceX;
+                ShapingGlyphFlags flags = entry.Flags;
+
+                if (_hasPairPositioning)
+                {
+                    if (i + 1 < len)
+                    {
+                        int nextSlot = text[i + 1] - (int)FirstCp;
+                        advX += Volatile.Read(ref _pairKern[slot * AsciiCount + nextSlot]);
+                    }
+                    if (i > 0)
+                    {
+                        int prevSlot = text[i - 1] - (int)FirstCp;
+                        flags |= (ShapingGlyphFlags)Volatile.Read(ref _pairRightFlags[prevSlot * AsciiCount + slot]);
+                    }
+                }
+
+                output[i] = new ShapedGlyph(
+                    (ushort)entry.GlyphId,
+                    i,
+                    cp,
+                    advX * scale,
+                    0f,
+                    entry.OffsetX * scale,
+                    entry.OffsetY * scale,
+                    flags);
+            }
+
+            result = output;
+            return true;
+        }
+
         private int ProbePair(int left, int right)
         {
             int idx = left * AsciiCount + right;
@@ -327,7 +515,7 @@ internal static class PlainAsciiFastShaper
                     span[1] = (char)(FirstCp + state.right);
                 });
                 using var probeBuf = new ShapingBuffer(4);
-                OpenTypeTextShaper.ShapeDesignUnits(pair, _font, _probeOptions, probeBuf);
+                OpenTypeTextShaper.ShapeDesignUnitsCore(pair, _font, _probeOptions, probeBuf);
                 ref readonly GlyphEntry l = ref _entries[left];
                 ref readonly GlyphEntry r = ref _entries[right];
 

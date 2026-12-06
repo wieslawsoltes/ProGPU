@@ -156,9 +156,38 @@ public ref struct NativeSceneStreamBuilder
         scoped ReadOnlySpan<byte> payload,
         out uint resourceIndex,
         scoped ReadOnlySpan<byte> auxiliary = default,
-        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required)
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required) =>
+        TryAddResourceCore(
+            kind,
+            resourceId,
+            generation,
+            payload,
+            out resourceIndex,
+            auxiliary,
+            flags,
+            allowPictureImage: false);
+
+    private bool TryAddResourceCore(
+        NativeSceneResourceKind kind,
+        ulong resourceId,
+        ulong generation,
+        scoped ReadOnlySpan<byte> payload,
+        out uint resourceIndex,
+        scoped ReadOnlySpan<byte> auxiliary,
+        NativeSceneRecordFlags flags,
+        bool allowPictureImage)
     {
         resourceIndex = NativeMethods.SceneNoIndex;
+        NativeSceneRecordFlags allowedImageFlags =
+            NativeSceneRecordFlags.ExternalImage |
+            NativeSceneRecordFlags.Bgra8Image |
+            NativeSceneRecordFlags.R8Image |
+            (allowPictureImage ? NativeSceneRecordFlags.PictureImage : NativeSceneRecordFlags.None);
+        NativeSceneRecordFlags imageFormatFlags = flags & (
+            NativeSceneRecordFlags.ExternalImage |
+            NativeSceneRecordFlags.Bgra8Image |
+            NativeSceneRecordFlags.R8Image |
+            NativeSceneRecordFlags.PictureImage);
         if (_built || _resourceCount == _resourceCapacity ||
             !IsKnownResource(kind) || resourceId == 0U ||
             resourceId <= _lastResourceId || generation == 0U ||
@@ -166,11 +195,13 @@ public ref struct NativeSceneStreamBuilder
                 (flags & NativeSceneRecordFlags.ExternalImage) == 0) ||
             (flags & ~(NativeSceneRecordFlags.Required |
                 (kind == NativeSceneResourceKind.GlyphRun
-                    ? NativeSceneRecordFlags.ColorGlyphBitmaps
+                    ? NativeSceneRecordFlags.ColorGlyphBitmaps |
+                      NativeSceneRecordFlags.GlyphOutlineKeys
                     : NativeSceneRecordFlags.None) |
                 (kind == NativeSceneResourceKind.Image
-                    ? NativeSceneRecordFlags.ExternalImage
+                    ? allowedImageFlags
                     : NativeSceneRecordFlags.None))) != 0 ||
+            BitOperations.PopCount((uint)imageFormatFlags) > 1 ||
             ((flags & NativeSceneRecordFlags.ExternalImage) != 0 &&
                 (kind != NativeSceneResourceKind.Image ||
                     !payload.IsEmpty || !auxiliary.IsEmpty)))
@@ -836,6 +867,121 @@ public ref struct NativeSceneStreamBuilder
             ReadOnlySpan<byte>.Empty,
             out resourceIndex,
             flags: flags | NativeSceneRecordFlags.ExternalImage);
+
+    public bool TryAddBgra8ImageResource(
+        ulong resourceId,
+        ulong generation,
+        scoped ReadOnlySpan<byte> bgraPixels,
+        out uint resourceIndex,
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required) =>
+        TryAddResource(
+            NativeSceneResourceKind.Image,
+            resourceId,
+            generation,
+            bgraPixels,
+            out resourceIndex,
+            flags: flags | NativeSceneRecordFlags.Bgra8Image);
+
+    public bool TryAddR8ImageResource(
+        ulong resourceId,
+        ulong generation,
+        scoped ReadOnlySpan<byte> r8Pixels,
+        out uint resourceIndex,
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required) =>
+        TryAddResource(
+            NativeSceneResourceKind.Image,
+            resourceId,
+            generation,
+            r8Pixels,
+            out resourceIndex,
+            flags: flags | NativeSceneRecordFlags.R8Image);
+
+    public bool TryAddPictureImageResource(
+        ulong resourceId,
+        ulong generation,
+        uint width,
+        uint height,
+        scoped ReadOnlySpan<byte> nestedSceneStream,
+        out uint resourceIndex,
+        float dpiScale = 1f,
+        uint pictureFlags = 0U,
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required)
+    {
+        resourceIndex = NativeMethods.SceneNoIndex;
+        if (width == 0U || height == 0U ||
+            !float.IsFinite(dpiScale) || dpiScale <= 0f ||
+            nestedSceneStream.IsEmpty)
+        {
+            return false;
+        }
+        var descriptor = new NativeMethods.ScenePictureImage
+        {
+            StructSize = (uint)Unsafe.SizeOf<NativeMethods.ScenePictureImage>(),
+            Flags = pictureFlags,
+            Width = width,
+            Height = height,
+            DpiScale = dpiScale
+        };
+        return TryAddResourceCore(
+            NativeSceneResourceKind.Image,
+            resourceId,
+            generation,
+            MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref descriptor, 1)),
+            out resourceIndex,
+            nestedSceneStream,
+            flags | NativeSceneRecordFlags.PictureImage,
+            allowPictureImage: true);
+    }
+
+    public bool TryAddGlyphOutlineKeysResource(
+        ulong resourceId,
+        ulong generation,
+        scoped ReadOnlySpan<NativeSceneGlyphKey> glyphKeys,
+        out uint resourceIndex,
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required)
+    {
+        resourceIndex = NativeMethods.SceneNoIndex;
+        if (glyphKeys.IsEmpty)
+        {
+            return false;
+        }
+        for (int i = 0; i < glyphKeys.Length; i++)
+        {
+            if (!float.IsFinite(glyphKeys[i].RasterScale) || glyphKeys[i].RasterScale <= 0f ||
+                !float.IsFinite(glyphKeys[i].SubpixelX))
+            {
+                return false;
+            }
+        }
+        return TryAddResource(
+            NativeSceneResourceKind.GlyphRun,
+            resourceId,
+            generation,
+            MemoryMarshal.AsBytes(glyphKeys),
+            out resourceIndex,
+            flags: flags | NativeSceneRecordFlags.GlyphOutlineKeys);
+    }
+
+    public bool TryAddPerspectiveCompositeResource(
+        ulong resourceId,
+        ulong generation,
+        in NativeScenePerspectiveComposite perspective,
+        out uint resourceIndex,
+        NativeSceneRecordFlags flags = NativeSceneRecordFlags.Required)
+    {
+        resourceIndex = NativeMethods.SceneNoIndex;
+        if (!perspective.IsValid)
+        {
+            return false;
+        }
+        return TryAddResource(
+            NativeSceneResourceKind.PerspectiveComposite,
+            resourceId,
+            generation,
+            MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.AsRef(in perspective), 1)),
+            out resourceIndex,
+            flags: flags);
+    }
 
     public bool TryAddLine3DResource(
         ulong resourceId,
@@ -1954,17 +2100,23 @@ public ref struct NativeSceneStreamBuilder
         in NativeSceneLayer layer,
         uint stateIndex = NativeMethods.SceneNoIndex)
     {
+        bool effectValid = layer.EffectResourceIndex == NativeMethods.SceneNoIndex ||
+            HasOptionalResourceKind(layer.EffectResourceIndex, NativeSceneResourceKind.EffectChain) ||
+            HasOptionalResourceKind(layer.EffectResourceIndex, NativeSceneResourceKind.WpfShaderEffect);
+        bool perspective = (layer.Flags & NativeSceneLayerFlags.Perspective) != 0;
+        bool cacheTile = (layer.Flags & NativeSceneLayerFlags.CacheTile) != 0;
         if (!IsValidLayer(layer) ||
             !HasOptionalResourceKind(
                 layer.MaskResourceIndex,
                 NativeSceneResourceKind.LayerMask) ||
-            !HasOptionalResourceKind(
-                layer.EffectResourceIndex,
-                NativeSceneResourceKind.EffectChain) ||
+            !effectValid ||
             !HasValidCompositeState(in layer) ||
-            ((layer.Flags & NativeSceneLayerFlags.CacheTile) != 0 &&
+            (cacheTile &&
                 (layer.TileCompositeResourceIndex == NativeMethods.SceneNoIndex ||
-                    !HasOptionalResourceKind(layer.TileCompositeResourceIndex, NativeSceneResourceKind.TileComposite))))
+                    !HasOptionalResourceKind(layer.TileCompositeResourceIndex, NativeSceneResourceKind.TileComposite))) ||
+            (perspective &&
+                (layer.TileCompositeResourceIndex == NativeMethods.SceneNoIndex ||
+                    !HasOptionalResourceKind(layer.TileCompositeResourceIndex, NativeSceneResourceKind.PerspectiveComposite))))
         {
             return false;
         }
@@ -3361,7 +3513,7 @@ public ref struct NativeSceneStreamBuilder
 
     private static bool IsKnownResource(NativeSceneResourceKind kind) =>
         kind is >= NativeSceneResourceKind.AnalyticBatch and
-            <= NativeSceneResourceKind.TileComposite;
+            <= NativeSceneResourceKind.PerspectiveComposite;
 
     private static bool IsValidBrushTable(
         ReadOnlySpan<NativeSceneBrush> brushes,
@@ -3605,7 +3757,8 @@ public ref struct NativeSceneStreamBuilder
             NativeSceneLayerFlags.CompositeState | NativeSceneLayerFlags.CacheTile |
             NativeSceneLayerFlags.CacheShared | NativeSceneLayerFlags.AliasedCompositeBounds |
             NativeSceneLayerFlags.InitializeFromBackground | NativeSceneLayerFlags.IgnoreAlpha |
-            NativeSceneLayerFlags.LinearByteOpacity;
+            NativeSceneLayerFlags.LinearByteOpacity | NativeSceneLayerFlags.Perspective;
+        bool perspective = (layer.Flags & NativeSceneLayerFlags.Perspective) != 0;
         bool sourceLayerPolicy =
             (layer.Flags & (NativeSceneLayerFlags.InitializeFromBackground | NativeSceneLayerFlags.IgnoreAlpha |
                 NativeSceneLayerFlags.LinearByteOpacity)) != 0;
@@ -3664,6 +3817,13 @@ public ref struct NativeSceneStreamBuilder
                     NativeSceneLayerFlags.CacheFant) &&
             ((layer.Flags & NativeSceneLayerFlags.CacheTile) == 0 ||
                 (localCache &&
+                    !perspective &&
+                    layer.TileCompositeResourceIndex != NativeMethods.SceneNoIndex)) &&
+            (!perspective ||
+                (hasBounds && !localCache &&
+                    (layer.Flags & NativeSceneLayerFlags.Backdrop) == 0 &&
+                    layer.Bounds.X == 0f && layer.Bounds.Y == 0f &&
+                    layer.Bounds.Width > 0f && layer.Bounds.Height > 0f &&
                     layer.TileCompositeResourceIndex != NativeMethods.SceneNoIndex)) &&
             layer.HasCanonicalReservedFields;
     }
@@ -4123,7 +4283,8 @@ public ref struct NativeSceneStreamBuilder
         (layer.Flags & (NativeSceneLayerFlags.Backdrop |
             NativeSceneLayerFlags.ForceIsolation |
             NativeSceneLayerFlags.CacheContent |
-            NativeSceneLayerFlags.InitializeFromBackground | NativeSceneLayerFlags.IgnoreAlpha)) != 0 ||
+            NativeSceneLayerFlags.InitializeFromBackground | NativeSceneLayerFlags.IgnoreAlpha |
+            NativeSceneLayerFlags.Perspective)) != 0 ||
         layer.Opacity != 1f ||
         layer.BlendMode != GpuBlendMode.SrcOver ||
         layer.MaskResourceIndex != NativeMethods.SceneNoIndex ||

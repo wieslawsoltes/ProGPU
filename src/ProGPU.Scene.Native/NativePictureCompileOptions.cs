@@ -44,6 +44,12 @@ public readonly record struct NativePictureCompileOptions
 
     public Vector3 CameraPosition3D { get; }
 
+    /// <summary>
+    /// When true, lowers eligible upright unit-basis styled glyph runs to 12-byte
+    /// <see cref="ProGPU.Backend.Native.NativeCompactGlyph"/> records (<c>5.3x</c> smaller wire payload).
+    /// </summary>
+    public bool UseCompactGlyphs { get; init; }
+
     internal bool IsValid =>
         float.IsFinite(DpiScale) && DpiScale > 0f &&
         IsFinite(Projection3D) && IsFinite(View3D) &&

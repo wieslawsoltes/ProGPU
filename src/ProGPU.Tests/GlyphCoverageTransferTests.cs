@@ -99,16 +99,18 @@ public sealed class GlyphCoverageTransferTests
     public void InvalidRawTransferDoesNotAlterNativeDestination()
     {
         byte[] destination = new byte[2048];
-        var builder = new NativeSceneStreamBuilder(destination, 921, 1, 0, 1);
+        var builder = new NativeSceneStreamBuilder(destination, 921, 1, 0, 2);
         byte[] original = (byte[])destination.Clone();
         var raw = new NativeSceneTextStyle(Vector4.One);
         Span<NativeSceneTextStyle> styles = stackalloc NativeSceneTextStyle[1];
         styles[0] = raw;
-        BinaryPrimitives.WriteUInt32LittleEndian(MemoryMarshal.AsBytes(styles).Slice(20), 14);
+        BinaryPrimitives.WriteUInt32LittleEndian(MemoryMarshal.AsBytes(styles).Slice(20), 79);
         Assert.False(builder.TryAddTextStyleResource(1, 1, styles, out _));
         Assert.Equal(original, destination);
-        styles[0] = new NativeSceneTextStyle(Vector4.One, coverageTransfer: GlyphCoverageTransfer.GdiPlusGrayscale(0));
+        styles[0] = new NativeSceneTextStyle(Vector4.One, coverageTransfer: GlyphCoverageTransfer.DirectBackgroundExponent(1.0f));
         Assert.True(builder.TryAddTextStyleResource(1, 1, styles, out _));
+        styles[0] = new NativeSceneTextStyle(Vector4.One, coverageTransfer: GlyphCoverageTransfer.GdiPlusGrayscale(0));
+        Assert.True(builder.TryAddTextStyleResource(2, 1, styles, out _));
     }
 
     [Theory]

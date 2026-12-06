@@ -995,4 +995,74 @@ public static partial class GpuPictureNativeSceneCompiler
             maximumY - minimumY + padding * 2f);
     }
 
+    private static bool TryEmitStyledGlyphRun(
+        ref NativeSceneStreamBuilder builder,
+        bool useCompactGlyphs,
+        ulong commandId,
+        uint resourceIndex,
+        NativeImageRect bounds,
+        ReadOnlySpan<NativePositionedGlyph> glyphs,
+        uint styleResourceIndex,
+        uint styleIndex)
+    {
+        if (useCompactGlyphs && !glyphs.IsEmpty)
+        {
+            float sharedScale = glyphs[0].AtlasToLogicalScale;
+            bool compactEligible = float.IsFinite(sharedScale) && sharedScale > 0f;
+            for (int i = 0; compactEligible && i < glyphs.Length; i++)
+            {
+                ref readonly NativePositionedGlyph g = ref glyphs[i];
+                if (g.BasisX != Vector2.UnitX ||
+                    g.BasisY != Vector2.UnitY ||
+                    g.BoldOffset != 0f ||
+                    g.ItalicSkew != 0f ||
+                    g.AtlasToLogicalScale != sharedScale)
+                {
+                    compactEligible = false;
+                }
+            }
+
+            if (compactEligible)
+            {
+                NativeCompactGlyph[]? rented = glyphs.Length > 128
+                    ? System.Buffers.ArrayPool<NativeCompactGlyph>.Shared.Rent(glyphs.Length)
+                    : null;
+                try
+                {
+                    Span<NativeCompactGlyph> compact = rented is not null
+                        ? rented.AsSpan(0, glyphs.Length)
+                        : stackalloc NativeCompactGlyph[glyphs.Length];
+                    for (int i = 0; i < glyphs.Length; i++)
+                    {
+                        ref readonly NativePositionedGlyph g = ref glyphs[i];
+                        compact[i] = new NativeCompactGlyph(g.OutlineIndex, g.Position.X, g.Position.Y);
+                    }
+                    return builder.TryDrawCompactGlyphRun(
+                        commandId,
+                        resourceIndex,
+                        bounds,
+                        compact,
+                        styleResourceIndex,
+                        styleIndex,
+                        sharedScale);
+                }
+                finally
+                {
+                    if (rented is not null)
+                    {
+                        System.Buffers.ArrayPool<NativeCompactGlyph>.Shared.Return(rented);
+                    }
+                }
+            }
+        }
+
+        return builder.TryDrawGlyphRun(
+            commandId,
+            resourceIndex,
+            bounds,
+            glyphs,
+            styleResourceIndex,
+            styleIndex);
+    }
+
 }

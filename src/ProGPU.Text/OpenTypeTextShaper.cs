@@ -429,6 +429,12 @@ public static class OpenTypeTextShaper
             return [];
         }
 
+        if (preContext.IsEmpty && postContext.IsEmpty &&
+            PlainAsciiFastShaper.TryShapeScaled(text.AsSpan(), font, fontSize, options, out ShapedGlyph[] fastResult))
+        {
+            return fastResult;
+        }
+
         ShapingResult shaping = ShapeCore(text, font, options, preContext, postContext);
         using GlyphPositionBuffer positions = shaping.Positions;
         ShapingDirection direction = shaping.Direction;
@@ -484,6 +490,26 @@ public static class OpenTypeTextShaper
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(destination);
+        destination.Clear();
+        if (text.Length == 0) return;
+
+        if (preContext.IsEmpty && postContext.IsEmpty &&
+            PlainAsciiFastShaper.TryShape(text.AsSpan(), font, options, destination))
+        {
+            return;
+        }
+
+        ShapeDesignUnitsCore(text, font, options, destination, preContext, postContext);
+    }
+
+    internal static void ShapeDesignUnitsCore(
+        string text,
+        TtfFont font,
+        TextShapingOptions options,
+        ShapingBuffer destination,
+        ReadOnlyMemory<char> preContext = default,
+        ReadOnlyMemory<char> postContext = default)
+    {
         destination.Clear();
         if (text.Length == 0) return;
 

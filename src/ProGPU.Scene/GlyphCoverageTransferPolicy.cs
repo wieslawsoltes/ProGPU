@@ -5,7 +5,8 @@ namespace ProGPU.Scene;
 internal static class GlyphCoverageTransferPolicy
 {
     internal static bool IsSupported(GlyphCoverageTransfer transfer, TextRenderingMode mode) =>
-        transfer.Encoding <= 13u && (transfer == default || mode == TextRenderingMode.Grayscale);
+        transfer.Encoding <= GlyphCoverageTransfer.MaxEncoding &&
+        (transfer == default || mode == TextRenderingMode.Grayscale);
 
     internal static void Validate(GlyphCoverageTransfer transfer, TextRenderingMode mode)
     {

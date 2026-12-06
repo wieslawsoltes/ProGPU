@@ -151,7 +151,8 @@ public enum NativeAnalyticPrimitiveKind : uint
 {
     Rectangle = 0,
     Ellipse = 1,
-    RoundedRectangle = 2
+    RoundedRectangle = 2,
+    Shadow = 3
 }
 
 public enum NativeGeometryPrimitiveKind : uint
@@ -411,7 +412,8 @@ public enum NativeGroupEffectKind : uint
     None = 0,
     GaussianBlur = 1,
     DropShadow = 2,
-    BoxBlur = 3
+    BoxBlur = 3,
+    WpfShader = 4
 }
 
 internal enum NativeMaskTextureFormat : uint
@@ -1478,7 +1480,7 @@ public readonly struct NativeSceneTextStyle
     [FieldOffset(28)] private readonly uint Reserved2;
 
     internal bool HasCanonicalReservedFields =>
-        CoverageTransfer.Encoding <= 13U &&
+        CoverageTransfer.Encoding <= GlyphCoverageTransfer.MaxEncoding &&
         (CoverageTransfer == default || TextRenderingMode == NativeSceneTextRenderingMode.Grayscale) &&
         Reserved1 == 0U && Reserved2 == 0U;
 }
@@ -1579,7 +1581,8 @@ internal readonly struct NativeSceneGlyphDraw
 /// <summary>Explicit outline integration model, not a DirectWrite rendering mode.</summary>
 public enum NativeRgbGlyphFilter : uint
 {
-    FullPixelBox8X8 = 1
+    FullPixelBox8X8 = 1,
+    Fir5_8X8 = 2
 }
 
 /// <summary>Retained physical RGB draw policy. Does not assert target opacity or select source ClearType.</summary>
@@ -1587,12 +1590,13 @@ public enum NativeRgbGlyphFilter : uint
 public readonly struct NativeSceneRgbGlyphDraw
 {
     public NativeSceneRgbGlyphDraw(uint glyphCount, NativeRgbGlyphFilter filterModel,
-        uint pixelGeometry, float gamma, float enhancedContrast, float clearTypeLevel, float dpiScale)
+        uint pixelGeometry, float gamma, float enhancedContrast, float clearTypeLevel, float dpiScale,
+        GlyphCoverageTransfer coverageTransfer = default)
     {
         StructSize = (uint)Unsafe.SizeOf<NativeSceneRgbGlyphDraw>();
         GlyphCount = glyphCount; FilterModel = filterModel; PixelGeometry = pixelGeometry;
         Gamma = gamma; EnhancedContrast = enhancedContrast; ClearTypeLevel = clearTypeLevel;
-        DpiScale = dpiScale; Reserved0 = Reserved1 = 0U;
+        DpiScale = dpiScale; CoverageTransfer = coverageTransfer; Reserved1 = 0U;
     }
 
     public readonly uint StructSize;
@@ -1603,13 +1607,16 @@ public readonly struct NativeSceneRgbGlyphDraw
     public readonly float EnhancedContrast;
     public readonly float ClearTypeLevel;
     public readonly float DpiScale;
-    private readonly uint Reserved0;
+    public readonly GlyphCoverageTransfer CoverageTransfer;
     private readonly uint Reserved1;
 
     internal bool IsCanonical => StructSize == 40U && GlyphCount is > 0U and <= 65536U &&
-        FilterModel == NativeRgbGlyphFilter.FullPixelBox8X8 && PixelGeometry <= 2U &&
+        FilterModel is NativeRgbGlyphFilter.FullPixelBox8X8 or NativeRgbGlyphFilter.Fir5_8X8 &&
+        PixelGeometry <= 2U &&
         Gamma == 1f && EnhancedContrast == 0f && ClearTypeLevel == 1f &&
-        float.IsFinite(DpiScale) && DpiScale > 0f && Reserved0 == 0U && Reserved1 == 0U;
+        float.IsFinite(DpiScale) && DpiScale > 0f &&
+        (CoverageTransfer == default || CoverageTransfer.IsDirectBackgroundExponent) &&
+        Reserved1 == 0U;
 }
 
 /// <summary>One original outline occurrence with its physical raster frame and straight foreground.</summary>
@@ -1686,7 +1693,7 @@ public readonly struct NativeSceneGlyphPaint
     {
         get
         {
-            if (Kind > Texture || CoverageTransfer.Encoding > 13U || SourceOffsetOpacity.W != 0f ||
+            if (Kind > Texture || CoverageTransfer.Encoding > GlyphCoverageTransfer.MaxEncoding || SourceOffsetOpacity.W != 0f ||
                 !Finite(SourceOffsetOpacity) || !Finite(UVBounds) || !Finite(TextureQuad01) ||
                 !Finite(TextureQuad23) || !Finite(Sampling)) return false;
             if (Kind == Material)
@@ -2191,7 +2198,129 @@ public readonly struct NativeSceneLayer
         ((Flags & (NativeSceneLayerFlags.CacheLocalSpace |
                 NativeSceneLayerFlags.CompositeState)) != 0 ||
             CompositeStateResourceIndex == 0U) &&
-        ((Flags & NativeSceneLayerFlags.CacheTile) != 0 || TileCompositeResourceIndex == 0U);
+        ((Flags & (NativeSceneLayerFlags.CacheTile | NativeSceneLayerFlags.Perspective)) != 0 ||
+            TileCompositeResourceIndex == 0U);
+}
+
+/// <summary>
+/// Stable 16-byte identity for a glyph outline registered on a native engine
+/// (<c>progpu_native_glyph_outline_key</c>).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct NativeGlyphOutlineKey
+{
+    public NativeGlyphOutlineKey(ulong faceId, uint glyph, uint variant = 0U)
+    {
+        FaceId = faceId;
+        Glyph = glyph;
+        Variant = variant;
+    }
+
+    public readonly ulong FaceId;
+    public readonly uint Glyph;
+    public readonly uint Variant;
+}
+
+/// <summary>
+/// One registered vector glyph outline entry (<c>progpu_native_registered_glyph_outline</c>, 48 bytes).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct NativeRegisteredGlyphOutline
+{
+    public NativeRegisteredGlyphOutline(
+        NativeGlyphOutlineKey key,
+        ulong segmentOffset,
+        ulong segmentCount,
+        float minX,
+        float minY,
+        float maxX,
+        float maxY)
+    {
+        Key = key;
+        SegmentOffset = segmentOffset;
+        SegmentCount = segmentCount;
+        MinX = minX;
+        MinY = minY;
+        MaxX = maxX;
+        MaxY = maxY;
+    }
+
+    public readonly NativeGlyphOutlineKey Key;
+    public readonly ulong SegmentOffset;
+    public readonly ulong SegmentCount;
+    public readonly float MinX;
+    public readonly float MinY;
+    public readonly float MaxX;
+    public readonly float MaxY;
+}
+
+/// <summary>
+/// One entry in a <see cref="NativeSceneRecordFlags.GlyphOutlineKeys"/> glyph resource
+/// (<c>progpu_native_scene_glyph_key</c>, 24 bytes).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct NativeSceneGlyphKey
+{
+    public NativeSceneGlyphKey(NativeGlyphOutlineKey outline, float rasterScale, float subpixelX = 0f)
+    {
+        Outline = outline;
+        RasterScale = rasterScale;
+        SubpixelX = subpixelX;
+    }
+
+    public readonly NativeGlyphOutlineKey Outline;
+    public readonly float RasterScale;
+    public readonly float SubpixelX;
+}
+
+/// <summary>
+/// Zero-origin premultiplied local layer composited through a 3x3 projective homography
+/// (<c>progpu_native_scene_perspective_composite</c>, 56 bytes).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct NativeScenePerspectiveComposite
+{
+    public NativeScenePerspectiveComposite(
+        uint sampling,
+        float m11, float m12, float m13,
+        float m21, float m22, float m23,
+        float m31, float m32, float m33,
+        uint flags = 0U)
+    {
+        StructSize = (uint)Unsafe.SizeOf<NativeScenePerspectiveComposite>();
+        Sampling = sampling;
+        Flags = flags;
+        Reserved = 0U;
+        M11 = m11; M12 = m12; M13 = m13;
+        M21 = m21; M22 = m22; M23 = m23;
+        M31 = m31; M32 = m32; M33 = m33;
+        Reserved0 = 0U;
+    }
+
+    public readonly uint StructSize;
+    public readonly uint Sampling;
+    public readonly uint Flags;
+    private readonly uint Reserved;
+    public readonly float M11;
+    public readonly float M12;
+    public readonly float M13;
+    public readonly float M21;
+    public readonly float M22;
+    public readonly float M23;
+    public readonly float M31;
+    public readonly float M32;
+    public readonly float M33;
+    private readonly uint Reserved0;
+
+    internal bool IsValid =>
+        StructSize == 56U &&
+        Sampling <= 2U &&
+        Flags == 0U &&
+        Reserved == 0U &&
+        Reserved0 == 0U &&
+        float.IsFinite(M11) && float.IsFinite(M12) && float.IsFinite(M13) &&
+        float.IsFinite(M21) && float.IsFinite(M22) && float.IsFinite(M23) &&
+        float.IsFinite(M31) && float.IsFinite(M32) && float.IsFinite(M33);
 }
 
 /// <summary>
