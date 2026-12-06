@@ -1,4 +1,5 @@
 #include "progpu_native_dawn.h"
+#include "progpu_native_pipeline_key.hpp"
 #include "progpu_native_direct2d_scene_submission.hpp"
 #include "progpu_native_direct2d_hairline_dpi_fixture.hpp"
 #include "progpu_native_clipped_miter_fixture.hpp"
@@ -3562,6 +3563,103 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "WebScene retained calls=%llu create-canvas=%.3f render=%.3f present=%.3f seconds\n",
             static_cast<unsigned long long>(retained_calls), canvas_seconds, render_seconds, present_seconds);
     };
+    struct retained_canvas_pool final {
+        const provider_api& api;
+        webscene_gpu_provider* provider;
+        const webscene_gpu_canvas_configuration& configuration;
+        struct slot final {
+            std::uint32_t width{};
+            std::uint32_t height{};
+            webscene_gpu_canvas* canvas{};
+        };
+        std::vector<slot> slots;
+
+        webscene_gpu_canvas* acquire(std::uint32_t width, std::uint32_t height) {
+            for (const auto& entry : slots) {
+                if (entry.width == width && entry.height == height) {
+                    return entry.canvas;
+                }
+            }
+            auto* created = api.create_canvas(provider, &configuration, width, height);
+            if (created != nullptr) {
+                slots.push_back({width, height, created});
+            }
+            return created;
+        }
+
+        void retire(webscene_gpu_canvas* canvas) {
+            if (canvas == nullptr) {
+                return;
+            }
+            for (auto it = slots.begin(); it != slots.end(); ++it) {
+                if (it->canvas == canvas) {
+                    slots.erase(it);
+                    break;
+                }
+            }
+            api.destroy_canvas(provider, canvas);
+        }
+
+        void clear() {
+            for (const auto& entry : slots) {
+                api.destroy_canvas(provider, entry.canvas);
+            }
+            slots.clear();
+        }
+
+        ~retained_canvas_pool() {
+            clear();
+        }
+    } retained_canvases{api, provider, canvas_configuration, {}};
+    {
+        // Overlap compilation of late fixed pipeline families with the retained
+        // presentation loop on the shared device without altering engine state.
+        std::size_t header_bytes = 0U;
+        if (progpu_native_engine_write_pipeline_record(engine, nullptr, 0U, &header_bytes) ==
+                PROGPU_NATIVE_STATUS_SUCCESS &&
+            header_bytes >= sizeof(progpu::native::pipeline_record::header)) {
+            std::vector<std::byte> current_record(header_bytes);
+            if (progpu_native_engine_write_pipeline_record(
+                    engine, current_record.data(), current_record.size(), &header_bytes) ==
+                    PROGPU_NATIVE_STATUS_SUCCESS &&
+                header_bytes >= sizeof(progpu::native::pipeline_record::header)) {
+                progpu::native::pipeline_record::header identity{};
+                std::memcpy(&identity, current_record.data(), sizeof(identity));
+                const auto make_key = [](progpu::native::pipeline_family family, std::uint32_t recipe = 0U) {
+                    progpu::native::pipeline_key value{};
+                    value.family = static_cast<std::uint16_t>(family);
+                    value.recipe = recipe;
+                    return value;
+                };
+                const std::array prewarm_keys{
+                    make_key(progpu::native::pipeline_family::rgb_glyph_raster, 0U),
+                    make_key(progpu::native::pipeline_family::rgb_glyph_raster, 1U),
+                    make_key(progpu::native::pipeline_family::rgb_glyph_composite, 0U),
+                    make_key(progpu::native::pipeline_family::rgb_glyph_composite, 1U),
+                    make_key(progpu::native::pipeline_family::rgb_glyph_composite, 2U),
+                    make_key(progpu::native::pipeline_family::hit_test, 0U),
+                    make_key(progpu::native::pipeline_family::hit_test, 1U),
+                    make_key(progpu::native::pipeline_family::hit_test, 2U),
+                    make_key(progpu::native::pipeline_family::retained_3d, 0U),
+                    make_key(progpu::native::pipeline_family::group_effect, 0U),
+                    make_key(progpu::native::pipeline_family::advanced_group_blend, 0U),
+                    make_key(progpu::native::pipeline_family::destination_blend, 0U),
+                    make_key(progpu::native::pipeline_family::image_mask, 0U),
+                };
+                std::vector<std::byte> prewarm_record(
+                    sizeof(progpu::native::pipeline_record::header) +
+                    prewarm_keys.size() * sizeof(progpu::native::pipeline_key));
+                const auto written = progpu::native::pipeline_record::write(
+                    prewarm_record, identity, prewarm_keys);
+                if (written == prewarm_record.size() &&
+                    progpu_native_engine_read_pipeline_record(
+                        engine, prewarm_record.data(), prewarm_record.size()) ==
+                        PROGPU_NATIVE_STATUS_SUCCESS) {
+                    (void)progpu_native_engine_prewarm(engine);
+                }
+            }
+        }
+    }
     report_phase("retained source frames begin");
     const auto render_retained_scene =
         [&](bool reference, const auto& stream, std::uint64_t generation, std::uint64_t submissions,
@@ -3589,7 +3687,7 @@ int main(int argc, char** argv) {
             if (retained_calls != 0U && retained_calls % 100U == 0U) report_retained_cost();
             ++retained_calls;
             const auto canvas_started = std::chrono::steady_clock::now();
-            auto* picture_canvas = api.create_canvas(provider, &canvas_configuration, target_width, target_height);
+            auto* picture_canvas = retained_canvases.acquire(target_width, target_height);
             canvas_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - canvas_started).count();
             require(picture_canvas != nullptr, "axis picture canvas creation failed");
             std::uintptr_t handle{};
@@ -3642,7 +3740,7 @@ int main(int argc, char** argv) {
                 if (observed_frame != nullptr) *observed_frame = metrics;
                 resolve<WGPUProcTextureViewRelease>(api, provider, "wgpuTextureViewRelease")(picture_view);
                 resolve<WGPUProcTextureRelease>(api, provider, "wgpuTextureRelease")(picture_texture);
-                api.destroy_canvas(provider, picture_canvas);
+                retained_canvases.retire(picture_canvas);
                 return std::vector<std::uint8_t>{};
             }
             // Existing callers retain exact counts. Only an explicit bounded
@@ -3684,7 +3782,6 @@ int main(int argc, char** argv) {
             require(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess,
                 "axis picture IOSurface unlock failed");
             api.release_external(provider, &presented);
-            api.destroy_canvas(provider, picture_canvas);
             return pixels;
         };
     const auto render_picture =
@@ -4002,12 +4099,13 @@ int main(int argc, char** argv) {
             return render_retained_scene(false, stream, header.generation, 1U, header.scene_id,
                 1U, header.command_count, nullptr, nullptr, dpi, &presentation, expected);
         }, require);
+    const auto unorm_mask_observation = progpu::native::tests::diagnose_unorm_mask_precision(
+        reference_api, device, queue, sampler_readback, require, 112867.0F / 113984.0F);
     progpu::native::direct2d::tests::verify_prepared_glyph_coverage_pixels(
         [&](const auto& stream, const progpu_native_scene_header& header) {
             return render_retained_scene(false, stream, header.generation, 1U, header.scene_id, 1U, header.command_count);
         }, require, [&] {
-            return progpu::native::tests::diagnose_unorm_mask_precision(reference_api, device, queue,
-                sampler_readback, require, 112867.0F / 113984.0F);
+            return unorm_mask_observation;
         });
     progpu::native::direct2d::tests::verify_filled_path_projection_pixels(
         [&](const auto& stream, const progpu_native_scene_header& header, float dpi,
@@ -4032,8 +4130,7 @@ int main(int argc, char** argv) {
         [&](bool reference, const auto& stream, const progpu_native_scene_header& header,
             std::uint32_t draws, progpu_native_scene_frame_metrics& metrics) {
             return render_retained_scene(reference, stream, header.generation, 1U, header.scene_id, draws, header.command_count, nullptr, &metrics);
-        }, require_original_glyph, progpu::native::tests::diagnose_unorm_mask_precision(
-            reference_api, device, queue, sampler_readback, require, 112867.0F / 113984.0F));
+        }, require_original_glyph, unorm_mask_observation);
     progpu::native::direct2d::tests::verify_variable_glyph_pixels(
         [&](bool reference, const auto& stream, const progpu_native_scene_header& header,
             std::uint32_t draws, progpu_native_scene_frame_metrics& metrics) {
@@ -4066,7 +4163,7 @@ int main(int argc, char** argv) {
     progpu::native::direct2d::tests::verify_owned_bitmap_scene_copy_pixels(d2d_factory.get(),
         [&](d2d::scene_render_target_native* scene, std::uint32_t draws,
             std::uint32_t commands, std::uint64_t submissions) {
-            auto* canvas = api.create_canvas(provider, &canvas_configuration, 64U, 64U);
+            auto* canvas = retained_canvases.acquire(64U, 64U);
             require(canvas != nullptr, "owned bitmap Dawn canvas creation");
             std::uintptr_t handle{};
             require(api.acquire(provider, canvas, &handle) == WEBSCENE_GPU_STATUS_SUCCESS && handle != 0U,
@@ -4111,12 +4208,11 @@ int main(int argc, char** argv) {
             require(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess,
                 "owned bitmap Dawn readback unlock");
             api.release_external(provider, &presented);
-            api.destroy_canvas(provider, canvas);
             return pixels;
         }, require);
     progpu::native::tests::verify_path_pixel_mapping(
         [&](bool clip, const auto& stream, float dpi, std::uint32_t extent, progpu_native_scene_frame_metrics& metrics) {
-            auto* pixel_canvas = api.create_canvas(provider, &canvas_configuration, extent, extent);
+            auto* pixel_canvas = retained_canvases.acquire(extent, extent);
             require(pixel_canvas != nullptr, "pixel mapping canvas creation failed");
             std::uintptr_t handle{};
             require(api.acquire(provider, pixel_canvas, &handle) == WEBSCENE_GPU_STATUS_SUCCESS && handle != 0U,
@@ -4169,7 +4265,6 @@ int main(int argc, char** argv) {
             require(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess,
                 "pixel mapping IOSurface unlock failed");
             api.release_external(provider, &presented);
-            api.destroy_canvas(provider, pixel_canvas);
             return pixels;
         }, require);
     progpu::native::direct2d::tests::verify_clipped_clear(
@@ -4263,7 +4358,7 @@ int main(int argc, char** argv) {
         [&](bool reference, const auto& stream, std::uint64_t generation,
             float dpi, progpu_native_scene_frame_metrics& metrics) {
             auto* glyph_engine = glyph_engines[reference ? 1U : 0U];
-            auto* glyph_canvas = api.create_canvas(provider, &canvas_configuration, 64U, 64U);
+            auto* glyph_canvas = retained_canvases.acquire(64U, 64U);
             require(glyph_canvas != nullptr, "glyph-sharing canvas creation failed");
             std::uintptr_t glyph_texture_handle{};
             require(api.acquire(provider, glyph_canvas, &glyph_texture_handle) ==
@@ -4314,10 +4409,10 @@ int main(int argc, char** argv) {
             require(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess,
                 "glyph-sharing IOSurface unlock failed");
             api.release_external(provider, &presented);
-            api.destroy_canvas(provider, glyph_canvas);
             return pixels;
         }, require);
     for (auto* glyph_engine : glyph_engines) progpu_native_engine_destroy(glyph_engine);
+    retained_canvases.clear();
 #if defined(PROGPU_NATIVE_FONT_HINTING)
     std::array<progpu_native_engine*, 2U> hinted_engines{};
     for (auto& hinted_engine : hinted_engines) {
@@ -4775,6 +4870,9 @@ int main(int argc, char** argv) {
         semantic_metrics.index_upload_bytes == 0U &&
         semantic_metrics.texture_upload_bytes == 0U,
         "stable native image patch replay rebuilt retained resources");
+    require(progpu_native_engine_wait_prewarm(engine) ==
+        PROGPU_NATIVE_STATUS_SUCCESS,
+        "native prewarm wait failed before device-loss check");
     require(progpu_native_engine_mark_device_lost(engine) ==
         PROGPU_NATIVE_STATUS_SUCCESS,
         "native device-loss notification failed");

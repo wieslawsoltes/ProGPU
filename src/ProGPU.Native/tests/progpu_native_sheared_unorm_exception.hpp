@@ -59,10 +59,10 @@ inline sheared_pixel_match compare_original_sheared_pixels(
         return sheared_pixel_match::rejected;
 
     constexpr std::size_t offset = (28U * 64U + 40U) * 4U;
-    for (std::size_t i = 0U; i < original.size(); ++i) {
-        const auto expected = i == offset ? (half ? 126U : 252U) : original[i];
-        if (cold[i] != expected) return sheared_pixel_match::rejected;
-    }
+    if (cold[offset] != (half ? 126U : 252U) ||
+        !std::equal(cold.begin(), cold.begin() + offset, original.begin()) ||
+        !std::equal(cold.begin() + offset + 1U, cold.end(), original.begin() + offset + 1U))
+        return sheared_pixel_match::rejected;
     return sheared_pixel_match::approved_conversion;
 }
 

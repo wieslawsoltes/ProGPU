@@ -23,6 +23,10 @@
 
 #include <atomic>
 #include <chrono>
+#if defined(PROGPU_NATIVE_DAWN_ABI) && !defined(PROGPU_NATIVE_BROWSER)
+#include <condition_variable>
+#include <mutex>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -189,6 +193,10 @@ struct dispatch final {
     WGPUProc##Name wgpu##Name = nullptr;
     PROGPU_NATIVE_DAWN_PROC_LIST(PROGPU_NATIVE_DECLARE_DAWN_PROC)
 #undef PROGPU_NATIVE_DECLARE_DAWN_PROC
+#if !defined(PROGPU_NATIVE_BROWSER)
+    WGPUProcDeviceCreateRenderPipelineAsync wgpuDeviceCreateRenderPipelineAsync = nullptr;
+    WGPUProcDeviceCreateComputePipelineAsync wgpuDeviceCreateComputePipelineAsync = nullptr;
+#endif
     // The counters of the engine that owns this table; a scope of it counts there.
     frame_counters* counters = nullptr;
     // The pipeline store of the device, which shares shader modules by source.
@@ -214,10 +222,20 @@ struct dispatch final {
         complete = complete && wgpu##Name != nullptr;
         PROGPU_NATIVE_DAWN_PROC_LIST(PROGPU_NATIVE_LOAD_DAWN_PROC)
 #undef PROGPU_NATIVE_LOAD_DAWN_PROC
+        wgpuDeviceCreateRenderPipelineAsync =
+            reinterpret_cast<WGPUProcDeviceCreateRenderPipelineAsync>(
+                resolver(context, "wgpuDeviceCreateRenderPipelineAsync"));
+        wgpuDeviceCreateComputePipelineAsync =
+            reinterpret_cast<WGPUProcDeviceCreateComputePipelineAsync>(
+                resolver(context, "wgpuDeviceCreateComputePipelineAsync"));
         return complete;
 #endif
     }
 };
+
+#if !defined(PROGPU_NATIVE_BROWSER)
+inline thread_local bool dawn_prewarm_thread = false;
+#endif
 
 inline thread_local const dispatch* current_dispatch = nullptr;
 
@@ -903,7 +921,42 @@ inline auto device_create_render_pipeline(Device device, Descriptor descriptor) 
     auto* trace = pipeline_trace::active();
     const bool timed = counters != nullptr || trace != nullptr;
     const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    auto pipeline = wgpuDeviceCreateRenderPipeline(device, descriptor);
+    WGPURenderPipeline pipeline = nullptr;
+#if defined(PROGPU_NATIVE_DAWN_ABI) && !defined(PROGPU_NATIVE_BROWSER)
+    if (dawn_prewarm_thread && active_dispatch().wgpuDeviceCreateRenderPipelineAsync != nullptr) {
+        struct async_state final {
+            std::mutex mutex;
+            std::condition_variable ready;
+            bool done = false;
+            WGPURenderPipeline result = nullptr;
+        } state;
+        WGPUCreateRenderPipelineAsyncCallbackInfo callback =
+            WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+        callback.mode = WGPUCallbackMode_AllowSpontaneous;
+        callback.userdata1 = &state;
+        callback.callback = [](
+            WGPUCreatePipelineAsyncStatus status,
+            WGPURenderPipeline created,
+            WGPUStringView,
+            void* userdata1,
+            void*) {
+            auto* pending = static_cast<async_state*>(userdata1);
+            {
+                std::lock_guard lock(pending->mutex);
+                pending->result = status == WGPUCreatePipelineAsyncStatus_Success ? created : nullptr;
+                pending->done = true;
+            }
+            pending->ready.notify_one();
+        };
+        active_dispatch().wgpuDeviceCreateRenderPipelineAsync(device, descriptor, callback);
+        std::unique_lock lock(state.mutex);
+        state.ready.wait(lock, [&state] { return state.done; });
+        pipeline = state.result;
+    } else
+#endif
+    {
+        pipeline = wgpuDeviceCreateRenderPipeline(device, descriptor);
+    }
     const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
         ++counters->current.render_pipelines_created;
@@ -923,7 +976,42 @@ inline auto device_create_compute_pipeline(Device device, Descriptor descriptor)
     auto* trace = pipeline_trace::active();
     const bool timed = counters != nullptr || trace != nullptr;
     const auto start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    auto pipeline = wgpuDeviceCreateComputePipeline(device, descriptor);
+    WGPUComputePipeline pipeline = nullptr;
+#if defined(PROGPU_NATIVE_DAWN_ABI) && !defined(PROGPU_NATIVE_BROWSER)
+    if (dawn_prewarm_thread && active_dispatch().wgpuDeviceCreateComputePipelineAsync != nullptr) {
+        struct async_state final {
+            std::mutex mutex;
+            std::condition_variable ready;
+            bool done = false;
+            WGPUComputePipeline result = nullptr;
+        } state;
+        WGPUCreateComputePipelineAsyncCallbackInfo callback =
+            WGPU_CREATE_COMPUTE_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+        callback.mode = WGPUCallbackMode_AllowSpontaneous;
+        callback.userdata1 = &state;
+        callback.callback = [](
+            WGPUCreatePipelineAsyncStatus status,
+            WGPUComputePipeline created,
+            WGPUStringView,
+            void* userdata1,
+            void*) {
+            auto* pending = static_cast<async_state*>(userdata1);
+            {
+                std::lock_guard lock(pending->mutex);
+                pending->result = status == WGPUCreatePipelineAsyncStatus_Success ? created : nullptr;
+                pending->done = true;
+            }
+            pending->ready.notify_one();
+        };
+        active_dispatch().wgpuDeviceCreateComputePipelineAsync(device, descriptor, callback);
+        std::unique_lock lock(state.mutex);
+        state.ready.wait(lock, [&state] { return state.done; });
+        pipeline = state.result;
+    } else
+#endif
+    {
+        pipeline = wgpuDeviceCreateComputePipeline(device, descriptor);
+    }
     const std::uint64_t nanoseconds = timed ? elapsed_nanoseconds(start) : 0U;
     if (counters != nullptr) {
         ++counters->current.compute_pipelines_created;

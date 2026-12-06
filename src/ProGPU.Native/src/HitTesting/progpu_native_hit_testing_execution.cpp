@@ -728,7 +728,12 @@ progpu_native_status begin_hit_test(
         descriptor.layout = engine->semantic_hit_test_pipeline_layout;
         descriptor.compute.module = engine->semantic_hit_test_shader;
         descriptor.compute.entryPoint = webgpu::string_view(entry_points[query_kind]);
-        query_pipeline = engine->pipelines.compute(engine->device, ::progpu::native::pipeline_family::hit_test, descriptor);
+        query_pipeline = engine->pipelines.compute(
+            engine->device,
+            ::progpu::native::pipeline_family::hit_test,
+            descriptor,
+            0U,
+            static_cast<std::uint32_t>(query_kind));
         if (query_pipeline == nullptr) {
             return engine->fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The retained GPU hit-test pipeline could not be created.");
@@ -1100,6 +1105,31 @@ progpu_native_status poll_hit_test(
     engine->semantic_hit_test_requested_result_count = 0U;
     engine->last_error.clear();
     return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+bool prewarm_hit_test(progpu_native_engine& engine, std::uint32_t recipe) noexcept {
+    if (ordered_queries(engine) || recipe >= 3U || !ensure_hit_test_resources(engine)) {
+        return false;
+    }
+    constexpr std::array<const char*, 3U> entry_points{{
+        "cs_point", "cs_bounds", "cs_ellipse"}};
+    WGPUComputePipelineDescriptor descriptor{};
+    descriptor.label = webgpu::string_view(
+        "ProGPU retained specialized GPU hit-test pipeline");
+    descriptor.layout = engine.semantic_hit_test_pipeline_layout;
+    descriptor.compute.module = engine.semantic_hit_test_shader;
+    descriptor.compute.entryPoint = webgpu::string_view(entry_points[recipe]);
+    auto pipeline = engine.pipelines.compute(
+        engine.device,
+        ::progpu::native::pipeline_family::hit_test,
+        descriptor,
+        0U,
+        recipe);
+    if (pipeline == nullptr) {
+        return false;
+    }
+    wgpuComputePipelineRelease(pipeline);
+    return true;
 }
 
 } // namespace progpu::native::execution
