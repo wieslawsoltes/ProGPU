@@ -4638,9 +4638,10 @@ public unsafe class PathAtlas : IDisposable
                 _context.Api.ComputePassEncoderEnd(pass);
                 _context.Api.ComputePassEncoderRelease(pass);
 
-                // Single-draw instanced scatter (NativePathScatter.wgsl) into the square R8 atlas,
-                // matching C++ and Rust fast-path batching and replacing N CopyBufferToTexture calls.
-                if (_atlasWidth == _atlasHeight && dispatch.Count > 0)
+                // Single-draw instanced scatter (NativePathScatter.wgsl) into the square R8 atlas
+                // when batching multiple paths, matching C++ and Rust fast-path batching and replacing
+                // N CopyBufferToTexture calls while keeping single-path dispatches on one direct copy.
+                if (_atlasWidth == _atlasHeight && dispatch.Count > 1)
                 {
                     var scatterRasters = ArrayPool<ScatterRaster>.Shared.Rent(dispatch.Count);
                     try

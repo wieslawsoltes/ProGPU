@@ -3819,7 +3819,7 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
         {
             Assert.Equal(8, context.CachedDeviceBindGroupLayoutCount);
             Assert.Equal(6, context.CachedDevicePipelineLayoutCount);
-            Assert.Equal(3, context.CachedDeviceShaderModuleCount);
+            Assert.Equal(4, context.CachedDeviceShaderModuleCount);
             Assert.Equal(8, context.CachedDeviceRenderPipelineCount);
             Assert.Equal(0, context.CachedDeviceComputePipelineCount);
 
@@ -3827,7 +3827,7 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
 
             Assert.Equal(8, context.CachedDeviceBindGroupLayoutCount);
             Assert.Equal(6, context.CachedDevicePipelineLayoutCount);
-            Assert.Equal(3, context.CachedDeviceShaderModuleCount);
+            Assert.Equal(4, context.CachedDeviceShaderModuleCount);
             Assert.Equal(8, context.CachedDeviceRenderPipelineCount);
             Assert.Equal(0, context.CachedDeviceComputePipelineCount);
 
@@ -6471,7 +6471,7 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
             compositor.PersistentSceneBufferBytes);
         RenderPipelineCache pipelineCache =
             GetPrivateField<RenderPipelineCache>(compositor, "_pipelineCache");
-        Assert.Equal(3, pipelineCache.ShaderCount);
+        Assert.Equal(4, pipelineCache.ShaderCount);
         Assert.Equal(8, pipelineCache.RenderPipelineCount);
     }
 

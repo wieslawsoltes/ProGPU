@@ -1236,8 +1236,6 @@ public unsafe partial class Compositor : IDisposable
 
     // Masking & Blending state
     private readonly List<GpuTexture> _maskTexturePool = new();
-    private readonly List<GpuTexture> _layerTexturePool = new();
-    private const int LayerTexturePoolRetentionLimit = 8;
     private readonly int[] _recentMaskTextureDemand = new int[8];
     private int _recentMaskTextureDemandIndex;
     private int _recentMaskTextureDemandCount;
@@ -4992,37 +4990,6 @@ SceneStateUploadComplete:
         }
     }
 
-    private GpuTexture AcquireLayerTexture(uint width, uint height)
-    {
-        for (int i = _layerTexturePool.Count - 1; i >= 0; i--)
-        {
-            GpuTexture candidate = _layerTexturePool[i];
-            if (candidate.Width == width && candidate.Height == height && candidate.Format == RenderFormat)
-            {
-                _layerTexturePool.RemoveAt(i);
-                return candidate;
-            }
-        }
-
-        return new GpuTexture(
-            _context,
-            width,
-            height,
-            RenderFormat,
-            TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
-            "Layer Cache Texture",
-            alphaMode: GpuTextureAlphaMode.Premultiplied);
-    }
-
-    private void DisposeLayerTexturePool()
-    {
-        for (int i = 0; i < _layerTexturePool.Count; i++)
-        {
-            _layerTexturePool[i].Dispose();
-        }
-        _layerTexturePool.Clear();
-    }
-
     private void ReleaseLayerTexture(Visual owner, GpuTexture texture)
     {
         if (_allocatedLayerTextures.TryGetValue(owner, out var allocated)
@@ -5034,14 +5001,6 @@ SceneStateUploadComplete:
         if (ReferenceEquals(owner.LayerTexture, texture))
         {
             owner.LayerTexture = null;
-        }
-
-        if (!_isDisposed &&
-            texture.Format == RenderFormat &&
-            _layerTexturePool.Count < LayerTexturePoolRetentionLimit)
-        {
-            _layerTexturePool.Add(texture);
-            return;
         }
 
         texture.Dispose();
@@ -15856,7 +15815,6 @@ CompilePathStroke:
             _maskStack.Dispose();
 
             DisposeMaskTexturePool();
-            DisposeLayerTexturePool();
             for (int i = 0; i < _advancedBlendPassResources.Count; i++)
             {
                 _advancedBlendPassResources[i].UniformBuffer.Dispose();
@@ -17470,7 +17428,7 @@ CompilePathStroke:
         {
             if (node.LayerTexture == null)
             {
-                node.LayerTexture = AcquireLayerTexture(w, h);
+                node.LayerTexture = new GpuTexture(_context, w, h, RenderFormat, TextureUsage.RenderAttachment | TextureUsage.TextureBinding, "Layer Cache Texture", alphaMode: GpuTextureAlphaMode.Premultiplied);
                 _allocatedLayerTextures[node] = node.LayerTexture;
             }
             else if (node.LayerTexture.Width != w || node.LayerTexture.Height != h)
