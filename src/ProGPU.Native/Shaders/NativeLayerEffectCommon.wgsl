@@ -1,3 +1,6 @@
+// Algorithm: Shared fullscreen triangle vertex stage, uniform parameter block, and bounds helpers for split layer effects.
+// Time complexity: O(1) per vertex and per helper call.
+// Space complexity: O(1) per invocation (88 vec4<f32> shared uniform block).
 // Shared vertex stage, uniform block, and pixel helpers for split layer-effect shaders.
 const BLOCK_VECTORS: u32 = 88u;
 @group(0) @binding(0) var<uniform> block: array<vec4<f32>, BLOCK_VECTORS>;

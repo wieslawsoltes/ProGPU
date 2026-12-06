@@ -25,38 +25,58 @@ public sealed class CpuOpenTypeShaper : IOpenTypeShaper
                 nameof(font));
         }
 
-        ReadOnlySpan<ShapingFeature> requestedFeatures = request.Features.Span;
-        var globalOverrides = new List<OpenTypeFeatureSetting>(requestedFeatures.Length);
-        var explicitTags = new HashSet<string>(StringComparer.Ordinal);
-        for (var index = 0; index < requestedFeatures.Length; index++)
+        if (PlainAsciiFastShaper.TryShape(text, ttfFace.Font, request, buffer))
         {
-            ShapingFeature feature = requestedFeatures[index];
-            string tag = feature.Tag.ToString();
-            if (feature.Start == 0 && feature.End == uint.MaxValue)
-                globalOverrides.Add(new OpenTypeFeatureSetting(tag, checked((int)Math.Min(feature.Value, int.MaxValue))));
-            explicitTags.Add(tag);
+            return;
         }
 
-        TextShapingOptions baseline = TextShapingOptions.WithFeatures(globalOverrides.ToArray());
-        var selectedFeatures = baseline.Features.ToList();
-        foreach (ShapingFeature feature in requestedFeatures)
+        ReadOnlySpan<ShapingFeature> requestedFeatures = request.Features.Span;
+        TextShapingOptions options;
+        if (requestedFeatures.IsEmpty)
         {
-            string tag = feature.Tag.ToString();
-            if (feature.Value == 0 || selectedFeatures.Any(setting => setting.Tag == tag && setting.Value != 0)) continue;
-            selectedFeatures.Add(new OpenTypeFeatureSetting(tag, 1));
+            options = new TextShapingOptions
+            {
+                Script = request.Script == OpenTypeTag.DefaultScript ? null : request.Script.ToString(),
+                Language = request.Language,
+                Direction = request.Direction,
+                ClusterLevel = request.ClusterLevel,
+                BufferFlags = request.Flags
+            };
         }
-        var options = new TextShapingOptions
+        else
         {
-            Script = request.Script == OpenTypeTag.DefaultScript ? null : request.Script.ToString(),
-            Language = request.Language,
-            Direction = request.Direction,
-            Features = selectedFeatures,
-            ExplicitFeatureTags = explicitTags,
-            ClusterLevel = request.ClusterLevel,
-            BufferFlags = request.Flags,
-            RangedFeatures = request.Features,
-            BaseFeatures = baseline.Features
-        };
+            var globalOverrides = new List<OpenTypeFeatureSetting>(requestedFeatures.Length);
+            var explicitTags = new HashSet<string>(StringComparer.Ordinal);
+            for (var index = 0; index < requestedFeatures.Length; index++)
+            {
+                ShapingFeature feature = requestedFeatures[index];
+                string tag = feature.Tag.ToString();
+                if (feature.Start == 0 && feature.End == uint.MaxValue)
+                    globalOverrides.Add(new OpenTypeFeatureSetting(tag, checked((int)Math.Min(feature.Value, int.MaxValue))));
+                explicitTags.Add(tag);
+            }
+
+            TextShapingOptions baseline = TextShapingOptions.WithFeatures(globalOverrides.ToArray());
+            var selectedFeatures = baseline.Features.ToList();
+            foreach (ShapingFeature feature in requestedFeatures)
+            {
+                string tag = feature.Tag.ToString();
+                if (feature.Value == 0 || selectedFeatures.Any(setting => setting.Tag == tag && setting.Value != 0)) continue;
+                selectedFeatures.Add(new OpenTypeFeatureSetting(tag, 1));
+            }
+            options = new TextShapingOptions
+            {
+                Script = request.Script == OpenTypeTag.DefaultScript ? null : request.Script.ToString(),
+                Language = request.Language,
+                Direction = request.Direction,
+                Features = selectedFeatures,
+                ExplicitFeatureTags = explicitTags,
+                ClusterLevel = request.ClusterLevel,
+                BufferFlags = request.Flags,
+                RangedFeatures = request.Features,
+                BaseFeatures = baseline.Features
+            };
+        }
 
         OpenTypeTextShaper.ShapeDesignUnits(
             text.ToString(),

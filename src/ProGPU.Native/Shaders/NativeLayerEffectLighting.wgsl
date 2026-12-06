@@ -1,3 +1,6 @@
+// Algorithm: Split fullscreen layer-effect multi-light diffuse/specular height-map lighting fragment shader.
+// Time complexity: O(L) per fragment for up to 8 active point/spot/distant lights.
+// Space complexity: O(1) per invocation.
 const LIGHTS_START: u32 = 6u;
 const LIGHT_VECTORS: u32 = 10u;
 

@@ -16,15 +16,15 @@ Native hosts can explicitly select a WebGPU backend before instance creation wit
 
 ## Rust port
 
-The native Rust port uses wgpu and the same production WGSL as C# and C++.
-Its current increment includes retained analytic vector rendering, a winit
-window sample, native geometry differential tests, GPU pixel/lifetime tests,
-and a Release benchmark. Full-stack parity is in progress; see the explicit
-[port ledger and run instructions](src/ProGPU.Rust/README.md).
+The native Rust port (`src/ProGPU.Rust`, `#![forbid(unsafe_code)]`) uses `wgpu` and the exact same canonical production WGSL shaders as C# and C++, providing full-stack C++ `NativeEngine` parity (analytic fast paths, compact glyphs, monotone-area fills, inline-clipped images, split layer effects, OpenType shaping/layout, winit desktop host, and Chromium WebGPU browser validation). See [src/ProGPU.Rust/README.md](src/ProGPU.Rust/README.md) for run instructions.
 
 ```sh
 cargo run --locked --features window --example winit
 ```
+
+## Contributing
+
+ProGPU maintains **three first-class implementations** — **C++ (`ProGPU.Native`)**, **Rust (`ProGPU.Rust`)**, and **.NET / C# (`ProGPU.Backend` / `Scene` / `Vector` / `Text` / `Backend.Native`)** — sharing one canonical WGSL shader set and rendering contract. All new features, refactors, shader updates, wire/ABI changes, and performance optimizations **must keep all three implementations on par**. See [CONTRIBUTING.md](CONTRIBUTING.md) and [agents.md](agents.md) before opening a pull request.
 
 ## NuGet Packages
 

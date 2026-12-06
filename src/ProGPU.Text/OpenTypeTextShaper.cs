@@ -1814,28 +1814,32 @@ public static class OpenTypeTextShaper
         {
             return false;
         }
+        int lookaheadHeader = cursor + backtrackCount * 2;
+        if (!CanRead(data, lookaheadHeader, 2))
+        {
+            return false;
+        }
+        ushort lookaheadCount = ReadU16(data, lookaheadHeader);
         int matchPosition = position;
         int matchStart = position;
         int matchEnd = position + 1;
         for (var index = 0; index < backtrackCount; index++)
         {
             matchPosition = glyphs.PreviousContextIndex(matchPosition - 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, -1, lookaheadCount, lookupFlags);
+                return false;
+            }
             matchStart = Math.Min(matchStart, matchPosition);
             int coverageOffset = offset + ReadU16(data, cursor + index * 2);
             if (FindCoverage(data, coverageOffset, glyphs[matchPosition]) < 0)
             {
+                glyphs.MarkFailedBacktrackMatch(position, matchPosition, lookaheadCount, lookupFlags);
                 return false;
             }
         }
-        cursor += backtrackCount * 2;
-
-        if (!CanRead(data, cursor, 2))
-        {
-            return false;
-        }
-        ushort lookaheadCount = ReadU16(data, cursor);
-        cursor += 2;
+        cursor = lookaheadHeader + 2;
         if (!CanRead(data, cursor, lookaheadCount * 2))
         {
             return false;
@@ -1844,11 +1848,16 @@ public static class OpenTypeTextShaper
         for (var index = 0; index < lookaheadCount; index++)
         {
             matchPosition = glyphs.NextContextIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             matchEnd = Math.Max(matchEnd, matchPosition + 1);
             int coverageOffset = offset + ReadU16(data, cursor + index * 2);
             if (FindCoverage(data, coverageOffset, glyphs[matchPosition]) < 0)
             {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
                 return false;
             }
         }
@@ -2018,6 +2027,7 @@ public static class OpenTypeTextShaper
                 if (matchPosition < 0 ||
                     glyphs[matchPosition] != ReadU16(data, ruleOffset + 4 + (index - 1) * 2))
                 {
+                    glyphs.MarkFailedForwardMatch(position, matchPosition);
                     matches = false;
                     break;
                 }
@@ -2066,6 +2076,7 @@ public static class OpenTypeTextShaper
                 int expectedClass = ReadU16(data, ruleOffset + 4 + (index - 1) * 2);
                 if (matchPosition < 0 || GetGlyphClass(data, classDef, glyphs[matchPosition]) != expectedClass)
                 {
+                    glyphs.MarkFailedForwardMatch(position, matchPosition);
                     matches = false;
                     break;
                 }
@@ -2094,11 +2105,19 @@ public static class OpenTypeTextShaper
         for (var index = 0; index < glyphCount; index++)
         {
             int coverage = subtableOffset + ReadU16(data, coverageOffsets + index * 2);
-            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0)
+            {
+                if (index > 0) glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
             if (index + 1 < glyphCount)
             {
                 matchPosition = glyphs.NextVisibleIndex(matchPosition + 1, lookupFlags);
-                if (matchPosition < 0) return false;
+                if (matchPosition < 0)
+                {
+                    glyphs.MarkFailedForwardMatch(position, -1);
+                    return false;
+                }
             }
         }
         return ApplySubstitutionRecords(
@@ -2140,46 +2159,71 @@ public static class OpenTypeTextShaper
         ushort backtrackCount = ReadU16(data, cursor);
         cursor += 2;
         if (!CanRead(data, cursor, backtrackCount * 2)) return false;
+        int inputHeader = cursor + backtrackCount * 2;
+        if (!CanRead(data, inputHeader, 2)) return false;
+        ushort inputCount = ReadU16(data, inputHeader);
+        int lookaheadHeader = inputHeader + 2 + inputCount * 2;
+        if (inputCount == 0 || !CanRead(data, inputHeader + 2, inputCount * 2) || !CanRead(data, lookaheadHeader, 2))
+            return false;
+        ushort lookaheadCount = ReadU16(data, lookaheadHeader);
+        int forwardCount = Math.Max(0, inputCount - 1) + lookaheadCount;
         int matchPosition = position;
         int matchStart = position;
         int matchEnd = position + 1;
         for (var index = 0; index < backtrackCount; index++)
         {
             matchPosition = glyphs.PreviousContextIndex(matchPosition - 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, -1, forwardCount, lookupFlags);
+                return false;
+            }
             matchStart = Math.Min(matchStart, matchPosition);
             int coverage = subtableOffset + ReadU16(data, cursor + index * 2);
-            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, matchPosition, forwardCount, lookupFlags);
+                return false;
+            }
         }
-        cursor += backtrackCount * 2;
+        cursor = inputHeader + 2;
 
-        if (!CanRead(data, cursor, 2)) return false;
-        ushort inputCount = ReadU16(data, cursor);
-        cursor += 2;
-        if (inputCount == 0 || !CanRead(data, cursor, inputCount * 2)) return false;
         matchPosition = position;
         for (var index = 0; index < inputCount; index++)
         {
             if (index != 0) matchPosition = glyphs.NextVisibleIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             int coverage = subtableOffset + ReadU16(data, cursor + index * 2);
-            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0)
+            {
+                if (index > 0 || backtrackCount > 0) glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
         }
         int inputEnd = matchPosition + 1;
         matchEnd = Math.Max(matchEnd, inputEnd);
-        cursor += inputCount * 2;
+        cursor = lookaheadHeader + 2;
 
-        if (!CanRead(data, cursor, 2)) return false;
-        ushort lookaheadCount = ReadU16(data, cursor);
-        cursor += 2;
         if (!CanRead(data, cursor, lookaheadCount * 2)) return false;
         for (var index = 0; index < lookaheadCount; index++)
         {
             matchPosition = glyphs.NextContextIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             matchEnd = Math.Max(matchEnd, matchPosition + 1);
             int coverage = subtableOffset + ReadU16(data, cursor + index * 2);
-            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs[matchPosition]) < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
         }
         cursor += lookaheadCount * 2;
 
@@ -2397,56 +2441,58 @@ public static class OpenTypeTextShaper
         {
             return false;
         }
+        int inputHeader = cursor + backtrackCount * 2;
+        if (!CanRead(data, inputHeader, 2)) return false;
+        ushort inputCount = ReadU16(data, inputHeader);
+        int trailingInputCount = Math.Max(0, inputCount - 1);
+        int lookaheadHeader = inputHeader + 2 + trailingInputCount * 2;
+        if (!CanRead(data, inputHeader + 2, trailingInputCount * 2) || !CanRead(data, lookaheadHeader, 2))
+            return false;
+        ushort lookaheadCount = ReadU16(data, lookaheadHeader);
+        int forwardCount = trailingInputCount + lookaheadCount;
         int matchPosition = position;
         for (var index = 0; index < backtrackCount; index++)
         {
             matchPosition = glyphs.PreviousContextIndex(matchPosition - 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, -1, forwardCount, lookupFlags);
+                return false;
+            }
             matchStart = Math.Min(matchStart, matchPosition);
             ushort expected = ReadU16(data, cursor + index * 2);
             ushort actualGlyph = glyphs[matchPosition];
             int actual = useClasses ? GetGlyphClass(data, backtrackClassDef, actualGlyph) : actualGlyph;
             if (actual != expected)
             {
+                glyphs.MarkFailedBacktrackMatch(position, matchPosition, forwardCount, lookupFlags);
                 return false;
             }
         }
-        cursor += backtrackCount * 2;
+        cursor = inputHeader + 2;
 
-        if (!CanRead(data, cursor, 2))
-        {
-            return false;
-        }
-        ushort inputCount = ReadU16(data, cursor);
-        cursor += 2;
-        int trailingInputCount = Math.Max(0, inputCount - 1);
-        if (!CanRead(data, cursor, trailingInputCount * 2))
-        {
-            return false;
-        }
         matchPosition = position;
         for (var index = 0; index < trailingInputCount; index++)
         {
             matchPosition = glyphs.NextVisibleIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             ushort expected = ReadU16(data, cursor + index * 2);
             ushort actualGlyph = glyphs[matchPosition];
             int actual = useClasses ? GetGlyphClass(data, inputClassDef, actualGlyph) : actualGlyph;
             if (actual != expected)
             {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
                 return false;
             }
         }
         inputEnd = matchPosition + 1;
         matchEnd = Math.Max(matchEnd, inputEnd);
-        cursor += trailingInputCount * 2;
+        cursor = lookaheadHeader + 2;
 
-        if (!CanRead(data, cursor, 2))
-        {
-            return false;
-        }
-        ushort lookaheadCount = ReadU16(data, cursor);
-        cursor += 2;
         if (!CanRead(data, cursor, lookaheadCount * 2))
         {
             return false;
@@ -2454,13 +2500,18 @@ public static class OpenTypeTextShaper
         for (var index = 0; index < lookaheadCount; index++)
         {
             matchPosition = glyphs.NextContextIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             matchEnd = Math.Max(matchEnd, matchPosition + 1);
             ushort expected = ReadU16(data, cursor + index * 2);
             ushort actualGlyph = glyphs[matchPosition];
             int actual = useClasses ? GetGlyphClass(data, lookaheadClassDef, actualGlyph) : actualGlyph;
             if (actual != expected)
             {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
                 return false;
             }
         }
@@ -2505,8 +2556,11 @@ public static class OpenTypeTextShaper
                     inputEnd += glyphs.Count - countBefore;
             }
         }
-        if (changed) glyphs.SetContextMatchEnd(inputEnd);
-        return changed;
+        // First matching contextual rule ends the lookup at its position and
+        // consumes the matched input sequence even for no-op exception rules
+        // (OpenType lookup model / C++ 9ed6738f3 parity).
+        glyphs.SetContextMatchEnd(inputEnd);
+        return true;
     }
 
     private static bool ApplyNestedLookup(
@@ -2657,6 +2711,7 @@ public static class OpenTypeTextShaper
                     candidateIndex = glyphs.NextLigatureComponentIndex(candidateIndex + 1, lookupFlags, expectedGlyph);
                     if (candidateIndex < 0 || glyphs[candidateIndex] != expectedGlyph)
                     {
+                        glyphs.MarkFailedForwardMatch(position, candidateIndex);
                         matches = false;
                         break;
                     }
@@ -3478,7 +3533,11 @@ public static class OpenTypeTextShaper
         int coverageIndex = FindCoverage(data, offset + ReadU16(data, offset + 2), glyphs.GetGlyph(position));
         if (coverageIndex < 0) return false;
         int second = glyphs.NextEligibleIndex(position + 1, lookupFlags);
-        if (second < 0) return false;
+        if (second < 0)
+        {
+            glyphs.MarkFailedForwardMatch(position, -1);
+            return false;
+        }
         ushort valueFormat1 = ReadU16(data, offset + 4);
         ushort valueFormat2 = ReadU16(data, offset + 6);
         int valueSize1 = GetValueRecordSize(valueFormat1);
@@ -3521,6 +3580,7 @@ public static class OpenTypeTextShaper
                 glyphs.MarkUnsafeToBreak(position, second + 1);
                 return true;
             }
+            glyphs.MarkUnsafeToConcatDependency(position, second + 1);
             return false;
         }
         if (ReadU16(data, offset) != 2 || !CanRead(data, offset, 16)) return false;
@@ -3528,7 +3588,11 @@ public static class OpenTypeTextShaper
         int class2 = GetGlyphClass(data, offset + ReadU16(data, offset + 10), glyphs.GetGlyph(second));
         int class1Count = ReadU16(data, offset + 12);
         int class2Count = ReadU16(data, offset + 14);
-        if ((uint)class1 >= class1Count || (uint)class2 >= class2Count) return false;
+        if ((uint)class1 >= class1Count || (uint)class2 >= class2Count)
+        {
+            glyphs.MarkUnsafeToConcatDependency(position, second + 1);
+            return false;
+        }
         int recordOffset = offset + 16 + (class1 * class2Count + class2) * (valueSize1 + valueSize2);
         if (!CanRead(data, recordOffset, valueSize1 + valueSize2)) return false;
         if (valueFormat1 != 0) ApplyValueRecord(data, glyphs, position, recordOffset, valueFormat1);
@@ -3772,6 +3836,7 @@ public static class OpenTypeTextShaper
                 if (matchPosition < 0 ||
                     glyphs.GetGlyph(matchPosition) != ReadU16(data, rule + 4 + (index - 1) * 2))
                 {
+                    glyphs.MarkFailedForwardMatch(position, matchPosition);
                     matches = false;
                     break;
                 }
@@ -3820,6 +3885,7 @@ public static class OpenTypeTextShaper
                 if (matchPosition < 0 ||
                     GetGlyphClass(data, classDef, glyphs.GetGlyph(matchPosition)) != expectedClass)
                 {
+                    glyphs.MarkFailedForwardMatch(position, matchPosition);
                     matches = false;
                     break;
                 }
@@ -3847,11 +3913,19 @@ public static class OpenTypeTextShaper
         for (var index = 0; index < glyphCount; index++)
         {
             int coverage = offset + ReadU16(data, coverages + index * 2);
-            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0)
+            {
+                if (index > 0) glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
             if (index + 1 < glyphCount)
             {
                 matchPosition = glyphs.NextEligibleIndex(matchPosition + 1, lookupFlags);
-                if (matchPosition < 0) return false;
+                if (matchPosition < 0)
+                {
+                    glyphs.MarkFailedForwardMatch(position, -1);
+                    return false;
+                }
             }
         }
         glyphs.MarkUnsafeToBreak(position, matchPosition + 1);
@@ -3956,47 +4030,72 @@ public static class OpenTypeTextShaper
         int backtrackCount = ReadU16(data, cursor);
         cursor += 2;
         if (!CanRead(data, cursor, backtrackCount * 2)) return false;
+        int inputHeader = cursor + backtrackCount * 2;
+        if (!CanRead(data, inputHeader, 2)) return false;
+        int inputCount = ReadU16(data, inputHeader);
+        int lookaheadHeader = inputHeader + 2 + inputCount * 2;
+        if (inputCount == 0 || !CanRead(data, inputHeader + 2, inputCount * 2) || !CanRead(data, lookaheadHeader, 2))
+            return false;
+        int lookaheadCount = ReadU16(data, lookaheadHeader);
+        int forwardCount = Math.Max(0, inputCount - 1) + lookaheadCount;
         int matchPosition = position;
         int matchStart = position;
         int matchEnd = position + 1;
         for (var index = 0; index < backtrackCount; index++)
         {
             matchPosition = glyphs.PreviousEligibleIndex(matchPosition - 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, -1, forwardCount, lookupFlags);
+                return false;
+            }
             matchStart = Math.Min(matchStart, matchPosition);
             int coverage = offset + ReadU16(data, cursor + index * 2);
-            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, matchPosition, forwardCount, lookupFlags);
+                return false;
+            }
         }
-        cursor += backtrackCount * 2;
-        if (!CanRead(data, cursor, 2)) return false;
-        int inputCount = ReadU16(data, cursor);
-        cursor += 2;
-        if (inputCount == 0 || !CanRead(data, cursor, inputCount * 2)) return false;
+        cursor = inputHeader + 2;
         matchPosition = position;
         for (var index = 0; index < inputCount; index++)
         {
             int coverage = offset + ReadU16(data, cursor + index * 2);
-            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0)
+            {
+                if (index > 0 || backtrackCount > 0) glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
             if (index + 1 < inputCount)
             {
                 matchPosition = glyphs.NextEligibleIndex(matchPosition + 1, lookupFlags);
-                if (matchPosition < 0) return false;
+                if (matchPosition < 0)
+                {
+                    glyphs.MarkFailedForwardMatch(position, -1);
+                    return false;
+                }
             }
         }
         int inputEnd = matchPosition + 1;
         matchEnd = Math.Max(matchEnd, inputEnd);
-        cursor += inputCount * 2;
-        if (!CanRead(data, cursor, 2)) return false;
-        int lookaheadCount = ReadU16(data, cursor);
-        cursor += 2;
+        cursor = lookaheadHeader + 2;
         if (!CanRead(data, cursor, lookaheadCount * 2)) return false;
         for (var index = 0; index < lookaheadCount; index++)
         {
             matchPosition = glyphs.NextEligibleIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             matchEnd = Math.Max(matchEnd, matchPosition + 1);
             int coverage = offset + ReadU16(data, cursor + index * 2);
-            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0) return false;
+            if (FindCoverage(data, coverage, glyphs.GetGlyph(matchPosition)) < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
         }
         cursor += lookaheadCount * 2;
         if (!CanRead(data, cursor, 2)) return false;
@@ -4033,45 +4132,71 @@ public static class OpenTypeTextShaper
         int backtrackCount = ReadU16(data, cursor);
         cursor += 2;
         if (!CanRead(data, cursor, backtrackCount * 2)) return false;
+        int inputHeader = cursor + backtrackCount * 2;
+        if (!CanRead(data, inputHeader, 2)) return false;
+        int inputCount = ReadU16(data, inputHeader);
+        int trailingInputCount = Math.Max(0, inputCount - 1);
+        int lookaheadHeader = inputHeader + 2 + trailingInputCount * 2;
+        if (inputCount == 0 || !CanRead(data, inputHeader + 2, trailingInputCount * 2) || !CanRead(data, lookaheadHeader, 2))
+            return false;
+        int lookaheadCount = ReadU16(data, lookaheadHeader);
+        int forwardCount = trailingInputCount + lookaheadCount;
         int matchPosition = position;
         for (var index = 0; index < backtrackCount; index++)
         {
             matchPosition = glyphs.PreviousEligibleIndex(matchPosition - 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, -1, forwardCount, lookupFlags);
+                return false;
+            }
             matchStart = Math.Min(matchStart, matchPosition);
             int expected = ReadU16(data, cursor + index * 2);
             ushort glyph = glyphs.GetGlyph(matchPosition);
-            if (useClasses ? GetGlyphClass(data, backtrackClassDef, glyph) != expected : glyph != expected) return false;
+            if (useClasses ? GetGlyphClass(data, backtrackClassDef, glyph) != expected : glyph != expected)
+            {
+                glyphs.MarkFailedBacktrackMatch(position, matchPosition, forwardCount, lookupFlags);
+                return false;
+            }
         }
-        cursor += backtrackCount * 2;
-        if (!CanRead(data, cursor, 2)) return false;
-        int inputCount = ReadU16(data, cursor);
-        cursor += 2;
-        if (inputCount == 0 || !CanRead(data, cursor, (inputCount - 1) * 2)) return false;
+        cursor = inputHeader + 2;
         matchPosition = position;
         for (var index = 1; index < inputCount; index++)
         {
             matchPosition = glyphs.NextEligibleIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             int expected = ReadU16(data, cursor + (index - 1) * 2);
             ushort glyph = glyphs.GetGlyph(matchPosition);
-            if (useClasses ? GetGlyphClass(data, inputClassDef, glyph) != expected : glyph != expected) return false;
+            if (useClasses ? GetGlyphClass(data, inputClassDef, glyph) != expected : glyph != expected)
+            {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
         }
         inputEnd = matchPosition + 1;
         matchEnd = Math.Max(matchEnd, inputEnd);
-        cursor += (inputCount - 1) * 2;
-        if (!CanRead(data, cursor, 2)) return false;
-        int lookaheadCount = ReadU16(data, cursor);
-        cursor += 2;
+        cursor = lookaheadHeader + 2;
         if (!CanRead(data, cursor, lookaheadCount * 2)) return false;
         for (var index = 0; index < lookaheadCount; index++)
         {
             matchPosition = glyphs.NextEligibleIndex(matchPosition + 1, lookupFlags);
-            if (matchPosition < 0) return false;
+            if (matchPosition < 0)
+            {
+                glyphs.MarkFailedForwardMatch(position, -1);
+                return false;
+            }
             matchEnd = Math.Max(matchEnd, matchPosition + 1);
             int expected = ReadU16(data, cursor + index * 2);
             ushort glyph = glyphs.GetGlyph(matchPosition);
-            if (useClasses ? GetGlyphClass(data, lookaheadClassDef, glyph) != expected : glyph != expected) return false;
+            if (useClasses ? GetGlyphClass(data, lookaheadClassDef, glyph) != expected : glyph != expected)
+            {
+                glyphs.MarkFailedForwardMatch(position, matchPosition);
+                return false;
+            }
         }
         cursor += lookaheadCount * 2;
         if (!CanRead(data, cursor, 2)) return false;
@@ -4957,6 +5082,31 @@ public static class OpenTypeTextShaper
                 start,
                 end,
                 ShapingGlyphFlags.UnsafeToBreak | ShapingGlyphFlags.UnsafeToConcat);
+
+        public void MarkFailedForwardMatch(int position, int failedIndex)
+        {
+            if ((_bufferFlags & ShapingBufferFlags.ProduceUnsafeToConcat) == 0 || _glyphs.Count == 0) return;
+            int end = failedIndex >= 0 && failedIndex < _glyphs.Count ? failedIndex + 1 : _glyphs.Count;
+            MarkInteriorGlyphFlags(position, end, ShapingGlyphFlags.UnsafeToConcat);
+        }
+
+        public void MarkFailedBacktrackMatch(int position, int failedIndex, int forwardCount, ushort lookupFlags)
+        {
+            if ((_bufferFlags & ShapingBufferFlags.ProduceUnsafeToConcat) == 0 || _glyphs.Count == 0) return;
+            int start = failedIndex >= 0 && failedIndex < _glyphs.Count ? failedIndex : 0;
+            int last = position;
+            for (var index = 0; index < forwardCount; index++)
+            {
+                int next = NextContextIndex(last + 1, lookupFlags);
+                if (next < 0)
+                {
+                    last = _glyphs.Count - 1;
+                    break;
+                }
+                last = next;
+            }
+            MarkInteriorGlyphFlags(start, last + 1, ShapingGlyphFlags.UnsafeToConcat);
+        }
 
         private void MarkSyllablesUnsafeToBreak()
         {
@@ -8029,6 +8179,7 @@ public static class OpenTypeTextShaper
         private bool _isPooled;
         private readonly ReadOnlyMemory<byte> _gdefTable;
         private readonly ShapingDirection _direction;
+        private readonly bool _produceUnsafeToConcat;
         private int _markFilteringCoverage = -1;
 
         public GlyphPositionBuffer(
@@ -8040,6 +8191,7 @@ public static class OpenTypeTextShaper
             ShapingBufferFlags bufferFlags)
         {
             _direction = direction;
+            _produceUnsafeToConcat = (bufferFlags & ShapingBufferFlags.ProduceUnsafeToConcat) != 0;
             font.TryGetTable("GDEF", out _gdefTable);
             if (OpenTypeGdefPolicy.IsBlocklisted(
                     _gdefTable.Length,
@@ -8367,7 +8519,41 @@ public static class OpenTypeTextShaper
         public void RestoreMarkFilteringCoverage(int coverage) =>
             _markFilteringCoverage = coverage;
 
-        public void MarkUnsafeToBreak(int start, int end)
+        public void MarkUnsafeToBreak(int start, int end) =>
+            MarkInteriorFlags(start, end, ShapingGlyphFlags.UnsafeToBreak | ShapingGlyphFlags.UnsafeToConcat);
+
+        public void MarkUnsafeToConcatDependency(int start, int end)
+        {
+            if (!_produceUnsafeToConcat) return;
+            MarkInteriorFlags(start, end, ShapingGlyphFlags.UnsafeToConcat);
+        }
+
+        public void MarkFailedForwardMatch(int position, int failedIndex)
+        {
+            if (!_produceUnsafeToConcat || _count == 0) return;
+            int end = failedIndex >= 0 && failedIndex < _count ? failedIndex + 1 : _count;
+            MarkInteriorFlags(position, end, ShapingGlyphFlags.UnsafeToConcat);
+        }
+
+        public void MarkFailedBacktrackMatch(int position, int failedIndex, int forwardCount, ushort lookupFlags)
+        {
+            if (!_produceUnsafeToConcat || _count == 0) return;
+            int start = failedIndex >= 0 && failedIndex < _count ? failedIndex : 0;
+            int last = position;
+            for (var index = 0; index < forwardCount; index++)
+            {
+                int next = NextEligibleIndex(last + 1, lookupFlags);
+                if (next < 0)
+                {
+                    last = _count - 1;
+                    break;
+                }
+                last = next;
+            }
+            MarkInteriorFlags(start, last + 1, ShapingGlyphFlags.UnsafeToConcat);
+        }
+
+        private void MarkInteriorFlags(int start, int end, ShapingGlyphFlags flags)
         {
             start = Math.Clamp(start, 0, _count);
             end = Math.Clamp(end, start, _count);
@@ -8379,8 +8565,7 @@ public static class OpenTypeTextShaper
             for (var index = start; index < end; index++)
             {
                 if (_glyphs[index].Cluster == minimumCluster) continue;
-                _glyphs[index].Flags |=
-                    ShapingGlyphFlags.UnsafeToBreak | ShapingGlyphFlags.UnsafeToConcat;
+                _glyphs[index].Flags |= flags;
             }
         }
 

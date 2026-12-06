@@ -8,6 +8,8 @@ on:
       - .cargo/config.toml
       - src/ProGPU.Rust/**
       - src/ProGPU.Backend/Shaders/**
+      - src/ProGPU.Native/Shaders/**
+      - src/ProGPU.Scene/Shaders/**
       - src/ProGPU.Native/src/Backend/progpu_native_geometry*.hpp
       - src/ProGPU.Native/src/Backend/progpu_native_gpu_records.hpp
       - src/ProGPU.Native/src/Backend/progpu_native_path_dispatch.hpp
@@ -114,6 +116,8 @@ on:
       - .cargo/config.toml
       - src/ProGPU.Rust/**
       - src/ProGPU.Backend/Shaders/**
+      - src/ProGPU.Native/Shaders/**
+      - src/ProGPU.Scene/Shaders/**
       - .github/workflows/rust.yml
       - eng/progpu-test-rust-browser.sh
       - eng/native-freetype.json

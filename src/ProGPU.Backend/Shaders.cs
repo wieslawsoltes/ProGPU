@@ -81,4 +81,111 @@ public static class Shaders
 
     public static readonly string AdvancedBlendShader = ShaderResource.Load(typeof(Shaders), "AdvancedBlend.wgsl");
 
+    // Canonical split/instanced fast-path shaders shared across C++, Rust, and C#.
+    // Loaded lazily via owned static holders so ordinary startup cost stays minimal.
+    public static string NativeSolidBoxShader => NativeFastShaders.SolidBox;
+    public static string NativeStrokeShader => NativeFastShaders.Stroke;
+    public static string NativeMonotoneAreaShader => NativeFastShaders.MonotoneArea;
+    public static string NativeTextClipShader => NativeFastShaders.TextClip;
+    public static string TextUprightShader => NativeFastShaders.TextUpright;
+    public static string NativeVectorSolidRectShader => NativeFastShaders.VectorSolidRect;
+    public static string NativeVectorSolidBoxFamilyShader => NativeFastShaders.VectorSolidBoxFamily;
+    public static string NativeTextureRetainedUnmaskedShader => NativeFastShaders.TextureRetainedUnmasked;
+    public static string NativeTextureRetainedClipShader => NativeFastShaders.TextureRetainedClip;
+    public static string NativePathScatterShader => NativeFastShaders.PathScatter;
+    public static string HitTestReadbackShader => NativeFastShaders.HitTestReadback;
+
+    public static string NativeLayerEffectColorMatrixShader => NativeLayerEffectShaders.ColorMatrix;
+    public static string NativeLayerEffectConvolutionShader => NativeLayerEffectShaders.Convolution;
+    public static string NativeLayerEffectCompositeShader => NativeLayerEffectShaders.Composite;
+    public static string NativeLayerEffectLightingShader => NativeLayerEffectShaders.Lighting;
+    public static string NativeLayerEffectFactorMultiplyShader => NativeLayerEffectShaders.FactorMultiply;
+    public static string NativeLayerEffectMaterialNoiseShader => NativeLayerEffectShaders.MaterialNoise;
+
+    private static class NativeFastShaders
+    {
+        static NativeFastShaders() { }
+
+        private static readonly string AnalyticClipCommon =
+            ShaderResource.Load(typeof(Shaders), "NativeAnalyticClipCommon.wgsl");
+
+        internal static readonly string SolidBox = string.Concat(
+            AnalyticClipCommon, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeSolidBox.wgsl"));
+
+        internal static readonly string Stroke = string.Concat(
+            AnalyticClipCommon, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeStroke.wgsl"));
+
+        internal static readonly string MonotoneArea = string.Concat(
+            AnalyticClipCommon, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeMonotoneArea.wgsl"));
+
+        internal static readonly string TextClip = string.Concat(
+            ShaderResource.Load(typeof(Shaders), "TextGlyphGeometryCommon.wgsl"), "\n",
+            ShaderResource.Load(typeof(Shaders), "GlyphCoverageTransfer.wgsl"), "\n",
+            AnalyticClipCommon, "\n",
+            ShaderResource.Load(typeof(Shaders), "TextGlyphCoverageCommon.wgsl"), "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeTextClip.wgsl"));
+
+        internal static readonly string TextUpright = string.Concat(
+            ShaderResource.Load(typeof(Shaders), "GlyphCoverageTransfer.wgsl"), "\n",
+            AnalyticClipCommon, "\n",
+            ShaderResource.Load(typeof(Shaders), "TextGlyphCoverageCommon.wgsl"), "\n",
+            ShaderResource.Load(typeof(Shaders), "TextUpright.wgsl"));
+
+        internal static readonly string VectorSolidRect =
+            ShaderResource.Load(typeof(Shaders), "NativeVectorSolidRect.wgsl");
+
+        internal static readonly string VectorSolidBoxFamily =
+            ShaderResource.Load(typeof(Shaders), "NativeVectorSolidBoxFamily.wgsl");
+
+        internal static readonly string TextureRetainedUnmasked = string.Concat(
+            ShaderResource.Load(typeof(Shaders), "TextureImageSamplingCommon.wgsl"), "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeTextureRetainedUnmasked.wgsl"));
+
+        internal static readonly string TextureRetainedClip = string.Concat(
+            ShaderResource.Load(typeof(Shaders), "TextureImageSamplingCommon.wgsl"), "\n",
+            AnalyticClipCommon, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeTextureRetainedClip.wgsl"));
+
+        internal static readonly string PathScatter =
+            ShaderResource.Load(typeof(Shaders), "NativePathScatter.wgsl");
+
+        internal static readonly string HitTestReadback =
+            ShaderResource.Load(typeof(Shaders), "HitTestReadback.wgsl");
+    }
+
+    private static class NativeLayerEffectShaders
+    {
+        static NativeLayerEffectShaders() { }
+
+        private static readonly string Common =
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectCommon.wgsl");
+
+        internal static readonly string ColorMatrix = string.Concat(
+            Common, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectColorMatrix.wgsl"));
+
+        internal static readonly string Convolution = string.Concat(
+            Common, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectConvolution.wgsl"));
+
+        internal static readonly string Composite = string.Concat(
+            Common, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectComposite.wgsl"));
+
+        internal static readonly string Lighting = string.Concat(
+            Common, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectLighting.wgsl"));
+
+        internal static readonly string FactorMultiply = string.Concat(
+            Common, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectFactorMultiply.wgsl"));
+
+        internal static readonly string MaterialNoise = string.Concat(
+            Common, "\n",
+            ShaderResource.Load(typeof(Shaders), "NativeLayerEffectMaterialNoise.wgsl"));
+    }
+
 }

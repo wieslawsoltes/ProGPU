@@ -49,6 +49,12 @@ internal static unsafe partial class NativeMethods
     internal const ulong EngineImageRequireNativeSampling = 16UL;
     // Native source: PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES.
     internal const ulong EngineOrderedHitQueries = 32UL;
+    // Native source: PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS.
+    internal const ulong EngineGroupsBeforeRootPass = 64UL;
+    // Native source: PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM.
+    internal const ulong EngineTrustedSceneStream = 128UL;
+    // Native source: PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER.
+    internal const ulong EngineMemoryProfileBrowser = 256UL;
     // Native source: PROGPU_NATIVE_SCENE_FRAME_PRESENTATION.
     internal const ulong SceneFramePresentationFlag = 4UL;
     // Native source: PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES.

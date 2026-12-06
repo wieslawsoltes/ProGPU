@@ -1069,13 +1069,16 @@ typedef enum progpu_native_engine_flag {
     /* Renders groups that read nothing of their surroundings before the root pass, one page
      * of the size of the frame for each nesting depth, so that their number does not add
      * render passes. The pixels are those without the flag. */
+    /* PROGPU_CSHARP_ULONG: EngineGroupsBeforeRootPass */
     PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS = 64ULL,
     /* Skips per-record O(N) stream validation and full-stream content hashing when the host
      * guarantees structurally valid, monotonically advancing streams (e.g., in-process Rust
      * SceneBuilder). Header and table bounds remain checked on every update. */
+    /* PROGPU_CSHARP_ULONG: EngineTrustedSceneStream */
     PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM = 128ULL,
     /* Compact browser memory profile: starts glyph/path/clip atlases at 512x512
      * instead of 1024x1024 and keeps resident allocations tight for WASM/WebGPU. */
+    /* PROGPU_CSHARP_ULONG: EngineMemoryProfileBrowser */
     PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL
 } progpu_native_engine_flag;
 

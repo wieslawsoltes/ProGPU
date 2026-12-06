@@ -418,6 +418,19 @@ public unsafe class PathAtlas : IDisposable
         ExactBranchAndBound
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScatterRaster
+    {
+        public uint AtlasX;
+        public uint AtlasY;
+        public uint Width;
+        public uint Height;
+        public uint Offset;
+        public uint RowBytes;
+        public uint AtlasSize;
+        public uint Reserved;
+    }
+
     private readonly RenderPipelineCache _pipelineCache;
     private readonly WgpuBindGroupLayoutLease _computeBindGroupLayoutLease;
     private readonly WgpuPipelineLayoutLease _computePipelineLayoutLease;
@@ -427,6 +440,11 @@ public unsafe class PathAtlas : IDisposable
     private ComputePipeline* _singlePathComputePipeline;
     private ComputePipeline* _linearPathComputePipeline;
     private ComputePipeline* _cubicPathComputePipeline;
+    private WgpuBindGroupLayoutLease? _scatterBindGroupLayoutLease;
+    private WgpuPipelineLayoutLease? _scatterPipelineLayoutLease;
+    private BindGroupLayout* _scatterBindGroupLayout;
+    private PipelineLayout* _scatterPipelineLayout;
+    private RenderPipeline* _scatterPipeline;
     private bool _isDisposed;
 
     public GpuTexture AtlasTexture => _atlasTexture;
@@ -658,6 +676,76 @@ public unsafe class PathAtlas : IDisposable
         if (singlePathOnly) _singlePathComputePipeline = pipeline;
         else _computePipeline = pipeline;
         return pipeline;
+    }
+
+    private RenderPipeline* EnsureScatterPipeline()
+    {
+        if (_scatterPipeline != null) return _scatterPipeline;
+
+        var entries = stackalloc BindGroupLayoutEntry[2];
+        entries[0] = new BindGroupLayoutEntry
+        {
+            Binding = 0,
+            Visibility = ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout
+            {
+                Type = BufferBindingType.ReadOnlyStorage,
+                HasDynamicOffset = false,
+                MinBindingSize = 4
+            }
+        };
+        entries[1] = new BindGroupLayoutEntry
+        {
+            Binding = 1,
+            Visibility = ShaderStage.Vertex | ShaderStage.Fragment,
+            Buffer = new BufferBindingLayout
+            {
+                Type = BufferBindingType.ReadOnlyStorage,
+                HasDynamicOffset = false,
+                MinBindingSize = (ulong)Marshal.SizeOf<ScatterRaster>()
+            }
+        };
+
+        var bglDesc = new BindGroupLayoutDescriptor
+        {
+            EntryCount = 2,
+            Entries = entries
+        };
+        var bglLease = _context.AcquireSharedBindGroupLayout(
+            new WgpuDeviceResourceKey("ProGPU.Vector.PathAtlas", "PathScatterBindings"),
+            &bglDesc);
+        _scatterBindGroupLayoutLease = bglLease;
+        _scatterBindGroupLayout = bglLease.Handle;
+
+        var layouts = stackalloc BindGroupLayout*[1] { _scatterBindGroupLayout };
+        var plDesc = new PipelineLayoutDescriptor
+        {
+            BindGroupLayoutCount = 1,
+            BindGroupLayouts = layouts
+        };
+        var plLease = _context.AcquireSharedPipelineLayout(
+            new WgpuDeviceResourceKey("ProGPU.Vector.PathAtlas", "PathScatterPipeline"),
+            &plDesc);
+        _scatterPipelineLayoutLease = plLease;
+        _scatterPipelineLayout = plLease.Handle;
+
+        var shaderModule = _pipelineCache.GetOrCreateShader(
+            "NativePathScatter",
+            Shaders.NativePathScatterShader,
+            "NativePathScatterShader");
+        _scatterPipeline = _pipelineCache.GetOrCreateRenderPipeline(
+            "NativePathScatter.R8Unorm",
+            shaderModule,
+            ReadOnlySpan<VertexBufferLayout>.Empty,
+            "vs_scatter",
+            "fs_scatter",
+            TextureFormat.R8Unorm,
+            PrimitiveTopology.TriangleList,
+            enableBlend: false,
+            enableDepthStencil: false,
+            sampleCount: 1u,
+            pipelineLayout: _scatterPipelineLayout);
+        return _scatterPipeline;
     }
 
     private static void ClassifyRasterSegments(
@@ -4550,21 +4638,114 @@ public unsafe class PathAtlas : IDisposable
                 _context.Api.ComputePassEncoderEnd(pass);
                 _context.Api.ComputePassEncoderRelease(pass);
 
-                for (int localIndex = 0; localIndex < dispatch.Count; localIndex++)
+                // Single-draw instanced scatter (NativePathScatter.wgsl) into the square R8 atlas,
+                // matching C++ and Rust fast-path batching and replacing N CopyBufferToTexture calls.
+                if (_atlasWidth == _atlasHeight && dispatch.Count > 0)
                 {
-                    var rasterization = rasterizations[dispatch.StartIndex + localIndex];
-                    var info = rasterization.Info;
-                    GpuCoverageUpload.RecordCopy(
-                        _context,
-                        encoder,
-                        coverageBuffer,
-                        checked((uint)rasterization.OutputByteOffset),
-                        rasterization.OutputBytesPerRow,
-                        _atlasTexture,
-                        info.X,
-                        info.Y,
-                        info.Width,
-                        info.Height);
+                    var scatterRasters = ArrayPool<ScatterRaster>.Shared.Rent(dispatch.Count);
+                    try
+                    {
+                        for (int localIndex = 0; localIndex < dispatch.Count; localIndex++)
+                        {
+                            var rasterization = rasterizations[dispatch.StartIndex + localIndex];
+                            var info = rasterization.Info;
+                            scatterRasters[localIndex] = new ScatterRaster
+                            {
+                                AtlasX = info.X,
+                                AtlasY = info.Y,
+                                Width = info.Width,
+                                Height = info.Height,
+                                Offset = checked((uint)rasterization.OutputByteOffset),
+                                RowBytes = rasterization.OutputBytesPerRow,
+                                AtlasSize = _atlasWidth,
+                                Reserved = 0u
+                            };
+                        }
+
+                        var scatterBuffer = new GpuBuffer(
+                            _context,
+                            checked((uint)(dispatch.Count * Marshal.SizeOf<ScatterRaster>())),
+                            BufferUsage.Storage | BufferUsage.CopyDst,
+                            "Path Scatter Rasters");
+                        scatterBuffer.Write(scatterRasters.AsSpan(0, dispatch.Count));
+                        _tempBuffers.Add(scatterBuffer);
+
+                        var scatterPipeline = EnsureScatterPipeline();
+                        var scatterEntries = stackalloc BindGroupEntry[2];
+                        scatterEntries[0] = new BindGroupEntry
+                        {
+                            Binding = 0,
+                            Buffer = coverageBuffer.BufferPtr,
+                            Offset = 0,
+                            Size = coverageBuffer.Size
+                        };
+                        scatterEntries[1] = new BindGroupEntry
+                        {
+                            Binding = 1,
+                            Buffer = scatterBuffer.BufferPtr,
+                            Offset = 0,
+                            Size = scatterBuffer.Size
+                        };
+                        var scatterBgDesc = new BindGroupDescriptor
+                        {
+                            Layout = _scatterBindGroupLayout,
+                            EntryCount = 2,
+                            Entries = scatterEntries
+                        };
+                        var scatterBindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &scatterBgDesc);
+                        if (scatterBindGroup == null)
+                        {
+                            throw new InvalidOperationException("Failed to create the path scatter bind group.");
+                        }
+                        PooledRemovalBuffer.Add(
+                            ref bindGroupsToRelease,
+                            ref bindGroupToReleaseCount,
+                            dispatchCount * 2,
+                            (nint)scatterBindGroup);
+
+                        var colorAttachment = new RenderPassColorAttachment
+                        {
+                            View = _atlasTexture.ViewPtr,
+                            ResolveTarget = null,
+                            LoadOp = LoadOp.Load,
+                            StoreOp = StoreOp.Store
+                        };
+                        var scatterPassDesc = new RenderPassDescriptor
+                        {
+                            ColorAttachmentCount = 1,
+                            ColorAttachments = &colorAttachment,
+                            DepthStencilAttachment = null
+                        };
+                        var scatterPass = _context.Api.CommandEncoderBeginRenderPass(encoder, &scatterPassDesc);
+                        _context.Api.RenderPassEncoderSetPipeline(scatterPass, scatterPipeline);
+                        _context.Api.RenderPassEncoderSetBindGroup(scatterPass, 0, scatterBindGroup, 0, null);
+                        _context.Api.RenderPassEncoderDraw(scatterPass, 6u, checked((uint)dispatch.Count), 0u, 0u);
+                        _context.Api.RenderPassEncoderEnd(scatterPass);
+                        _context.Api.RenderPassEncoderRelease(scatterPass);
+                    }
+                    finally
+                    {
+                        ArrayPool<ScatterRaster>.Shared.Return(scatterRasters);
+                    }
+                }
+                else
+                {
+                    for (int localIndex = 0; localIndex < dispatch.Count; localIndex++)
+                    {
+                        var rasterization = rasterizations[dispatch.StartIndex + localIndex];
+                        var info = rasterization.Info;
+                        GpuCoverageUpload.RecordCopy(
+                            _context,
+                            encoder,
+                            coverageBuffer,
+                            checked((uint)rasterization.OutputByteOffset),
+                            rasterization.OutputBytesPerRow,
+                            _atlasTexture,
+                            info.X,
+                            info.Y,
+                            info.Width,
+                            info.Height);
+                    }
                 }
             }
 
@@ -4654,6 +4835,8 @@ public unsafe class PathAtlas : IDisposable
 
         CleanupFrame();
         _pipelineCache.Dispose();
+        _scatterPipelineLayoutLease?.Dispose();
+        _scatterBindGroupLayoutLease?.Dispose();
         _computePipelineLayoutLease.Dispose();
         _computeBindGroupLayoutLease.Dispose();
         _atlasTexture.Dispose();

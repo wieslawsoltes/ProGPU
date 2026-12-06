@@ -1,3 +1,6 @@
+// Algorithm: Lean split solid-box and opaque-fill fragment/vertex shader using analytic signed-distance box coverage.
+// Time complexity: O(1) per vertex and fragment.
+// Space complexity: O(1) per invocation.
 // Lean native solid-box and opaque-fill family shader split out of Vector.wgsl.
 // Keeps the exact Brush and GradientStop ABI from RegisteredMaterialCommon.wgsl
 // without compiling gradient, hatch, noise, arc, ellipse, spline, shadow, or mesh math.

@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Win32PopupCommonControls.manifest" LogicalName="ProGPU.Backend.Win32PopupCommonControls.manifest" />
+    <EmbeddedResource Include="..\ProGPU.Native\Shaders\*.wgsl" LogicalName="ProGPU.Backend.Shaders.%(Filename)%(Extension)" />
     <PackageReference Include="Silk.NET.WebGPU" />
     <PackageReference Include="Silk.NET.WebGPU.Native.WGPU" />
     <PackageReference Include="Silk.NET.Windowing.Common" />

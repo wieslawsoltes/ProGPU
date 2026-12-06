@@ -1,3 +1,6 @@
+// Algorithm: Split fullscreen layer-effect procedural hash material noise fragment shader.
+// Time complexity: O(1) per fragment.
+// Space complexity: O(1) per invocation.
 fn material_noise(position: vec2<f32>) -> f32 {
     let value = dot(floor(position), vec2<f32>(12.9898, 78.233));
     return fract(sin(value) * 43758.5453);

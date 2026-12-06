@@ -1,3 +1,6 @@
+// Algorithm: Split fullscreen layer-effect blend, arithmetic, and mask-invert composite fragment shader.
+// Time complexity: O(1) per fragment.
+// Space complexity: O(1) per invocation.
 fn perceived(color: vec3<f32>) -> f32 {
     return dot(color, vec3<f32>(0.3, 0.59, 0.11));
 }
