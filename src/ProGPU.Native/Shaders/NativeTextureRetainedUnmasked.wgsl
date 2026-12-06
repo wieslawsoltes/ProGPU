@@ -1,3 +1,6 @@
+// Algorithm: Lean unmasked retained-image quad renderer prefixed with TextureImageSamplingCommon.wgsl.
+// Time complexity: O(1) per vertex and O(1) or O(k) per fragment for bilinear/bicubic image sampling.
+// Space complexity: O(1) per invocation.
 // Lean unmasked retained-image shader split out of Texture.wgsl.
 // Prefixed with TextureImageSamplingCommon.wgsl; strips mask sampling, mask chains,
 // color matrix, layer linear unorm, and coverage entry points from the hot image path.

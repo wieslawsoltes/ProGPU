@@ -1,3 +1,6 @@
+// Algorithm: Lean split solid-rectangle fragment/vertex shader sharing Vector.wgsl vertex and uniform ABI.
+// Time complexity: O(1) per vertex and fragment.
+// Space complexity: O(1) per invocation.
 // Lean native solid-rectangle shader split out of Vector.wgsl for fast startup
 // compilation and minimal fragment register pressure. Exact same VertexInput ABI
 // and @group(0) @binding(0) Uniforms layout as Vector.wgsl.

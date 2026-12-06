@@ -1,3 +1,6 @@
+// Algorithm: Single-draw instanced path raster coverage scatter from packed staging u32 words into an R8 atlas.
+// Time complexity: O(1) per vertex and per atlas texel fragment.
+// Space complexity: O(1) per invocation.
 // Each instance is one raster: a quad over its texels of the atlas, whose
 // fragments read their byte of the staging buffer, as a buffer-to-texture copy
 // of the raster's rows reads it. A texel center lies in exactly one quad, and an

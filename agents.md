@@ -1655,7 +1655,7 @@ contract suitable for desktop, mobile, NativeAOT, and browser/Wasm hosts.
   final managed/native binaries and investigate statistically repeatable regressions before
   integration.
 
-### A-2.1. Mandatory Managed and Native Rendering Parity
+### A-2.1. Mandatory Three-Way Parity (C++ / Rust / C#)
 
 Before implementation freeze, native payload production may use only the explicit
 --build-only / -BuildOnly entry modes when qualification must be deferred. Keep
@@ -1678,22 +1678,25 @@ just like other native render/mask work. Never call raw `wgpuQueueSubmit` or
 increment submission metrics locally: the engine owns provider dispatch, latest
 completion identity and bounded retirement for wgpu-native and Dawn alike.
 
-Treat the managed C# renderer and the native C++ renderer as two implementations of one
-ProGPU rendering contract. Every rendering, scene-compilation, resource-lifetime, cache,
-text, glyph, path, image, effect, invalidation, device-loss, or performance change must
-include an explicit applicability audit for both implementations.
+Treat the **native C++ renderer (`src/ProGPU.Native`)**, the **native Rust renderer (`src/ProGPU.Rust`)**,
+and the **managed .NET/C# renderer & interop layer (`src/ProGPU.Backend`, `src/ProGPU.Scene`,
+`src/ProGPU.Vector`, `src/ProGPU.Text`, `src/ProGPU.Compute`, `src/ProGPU.Backend.Native`,
+`src/ProGPU.Scene.Native`)** as **three first-class implementations of one ProGPU rendering contract**
+(see also `CONTRIBUTING.md`). Every rendering, shader, scene-compilation, resource-lifetime, cache,
+text, glyph, path, image, effect, invalidation, device-loss, refactoring, or performance optimization
+change must include an explicit applicability audit across **all three implementations (C++, Rust, and C#)**.
 
-* When a fix, feature, or optimization applies to both implementations, update both. Keep
-  behavior, quality, resource identity/generation rules, complexity, retention, upload,
-  fallback, and failure semantics equivalent. Do not merge a reduced approximation in one
-  implementation while the other retains the complete algorithm.
+* When a fix, refactor, feature, shader change, or performance optimization applies across C++, Rust,
+  and C#, update **all three implementations**. Keep behavior, quality, resource identity/generation
+  rules, complexity, retention, upload, fallback, and failure semantics equivalent. Do not merge a
+  reduced approximation or leave one implementation behind while the others advance.
 * Prefer one PR when the changes are reviewable together. If platform packaging or review
   scope requires separate PRs, use small linked PRs, identify their dependency and merge
-  order, and do not declare the work complete until both sides are merged and validated.
-* When a change is genuinely implementation-specific, record why the other implementation
-  is not applicable in the task or PR. Language, API shape, or current test coverage alone
-  is not a sufficient non-applicability reason.
-* Add matched managed/native regressions for shared semantic behavior. Performance work must
+  order, and do not declare the work complete until all three sides are merged and validated.
+* When a change is genuinely specific to one or two implementations, record why the remaining
+  implementation(s) are not applicable in the task or PR. Language, API shape, or current test
+  coverage alone is not a sufficient non-applicability reason.
+* Add matched C++ / Rust / C# regressions for shared semantic behavior. Performance work must
   use equivalent workloads and report comparable Release counters and p50/p95/p99 evidence,
   including stable replay, retained uploads, allocations, and GPU resource residency where
   applicable.
@@ -1702,12 +1705,13 @@ include an explicit applicability audit for both implementations.
   Run `python3 eng/progpu-generate-mil-coverage.py`, review the generated diff, and
   run `eng/progpu-verify-native-contract.sh` before committing. Do not hand-edit
   ledger hashes or disable freshness checks to make CI pass.
-* Keep shared public C records, generated C# wire declarations, canonical shaders, fixtures,
-  and expected results synchronized. A wire or shader change is incomplete while generated
-  output is stale or only one implementation consumes the new contract.
-* Before merge, search both implementation trees for the affected algorithm and document the
-  paired files/tests changed or the concrete non-applicability finding. Review and CI must
-  treat an unexplained one-sided rendering change as incomplete.
+* Keep shared public C records, generated C# wire declarations (`NativeContract.g.cs`), Rust wire
+  types (`src/ProGPU.Rust/src/native_scene/wire/`), canonical shaders, fixtures, and expected
+  results synchronized. A wire or shader change is incomplete while generated output is stale or
+  only a subset of C++, Rust, and C# consumes the new contract.
+* Before merge, search all three implementation trees (C++, Rust, and C#) for the affected algorithm
+  and document the paired files/tests changed or the concrete non-applicability finding. Review and
+  CI must treat an unexplained one-sided or two-sided rendering/text/shader/perf change as incomplete.
 
 ### A-3. Mandatory Clang, C++20, and Module-First Native Code
 
@@ -2310,12 +2314,13 @@ When creating or refactoring UI controls:
 
 Static production shader source must be reusable, reviewable source code rather than a C# string literal.
 
-The managed and native backends must consume the same canonical ProGPU-owned production
-shader files whenever they implement the same GPU algorithm. Build systems may generate
-different embedding wrappers or bindings, but must not maintain translated or duplicated
-WGSL, GLSL, or HLSL forks. A genuinely target-specific shader variant requires a documented
-technical reason, the same algorithm/complexity contract, and matched output/performance
-tests against the canonical implementation.
+The managed C#, native C++, and native Rust backends must consume the same canonical
+ProGPU-owned production shader files (across `ProGPU.Backend/Shaders/`, `ProGPU.Native/Shaders/`,
+`ProGPU.Scene/Shaders/`, and `ProGPU.Vector/Shaders/`) whenever they implement the same GPU
+algorithm. Build systems may generate different embedding wrappers or bindings, but must not
+maintain translated or duplicated WGSL, GLSL, or HLSL forks. A genuinely target-specific shader
+variant requires a documented technical reason, the same algorithm/complexity contract, and
+matched output/performance tests against the canonical implementation across all three stacks.
 
 * Put each fixed WGSL, GLSL, or HLSL module or composition template in its owning project's `Shaders/` directory, using the proper `.wgsl`, `.glsl`, or `.hlsl` extension. Keep one logical module or template per file.
 * Load embedded shader source through `ProGPU.Backend.ShaderResource` into a `static readonly string`. The shared build glob in `Directory.Build.props` embeds the files, and the loader caches UTF-8 decoding by assembly and filename. Never open a manifest stream, read a shader file, concatenate fixed helpers, or decode source in a frame, draw, dispatch, atlas, or pipeline-cache hot path.

@@ -12,6 +12,13 @@ mod dispatch;
 pub use buffer::{ManagedGlyphBuffer, ManagedGlyphState};
 pub use dispatch::ManagedSubstitutionPlan;
 type Applied = Result<bool, FontError>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SubtableOutcome {
+    NoMatch,
+    Matched,
+    Applied,
+}
+type SubtableResult = Result<SubtableOutcome, FontError>;
 
 /// Per-operation work limit for untrusted managed lookup graphs. The original
 /// 64-level depth rule remains independent: branching recursion can still require
@@ -252,8 +259,10 @@ impl Executor<'_, '_> {
         let result = (|| {
             for i in 0..count {
                 let sub = at + i64::from(self.read(at + 6 + i64::from(i) * 2)?);
-                if self.subtable(kind, sub, position, flags)? {
-                    return Ok(true);
+                match self.subtable(kind, sub, position, flags)? {
+                    SubtableOutcome::Applied => return Ok(true),
+                    SubtableOutcome::Matched => return Ok(false),
+                    SubtableOutcome::NoMatch => {}
                 }
             }
             Ok(false)
@@ -262,18 +271,24 @@ impl Executor<'_, '_> {
         self.buffer.mark_filtering_coverage = previous;
         result
     }
-    fn subtable(&mut self, mut kind: u16, mut offset: i64, position: usize, flags: u16) -> Applied {
+    fn subtable(
+        &mut self,
+        mut kind: u16,
+        mut offset: i64,
+        position: usize,
+        flags: u16,
+    ) -> SubtableResult {
         let mut extensions = 0;
         let format = loop {
             if !self.fits(offset, 6) {
-                return Ok(false);
+                return Ok(SubtableOutcome::NoMatch);
             }
             let format = self.read(offset)?;
             if kind != 7 {
                 break format;
             }
             if format != 1 || !self.fits(offset, 8) {
-                return Ok(false);
+                return Ok(SubtableOutcome::NoMatch);
             }
             if extensions >= 64 {
                 return Err(FontError::InvalidFace);
@@ -282,7 +297,7 @@ impl Executor<'_, '_> {
             kind = self.read(offset + 2)?;
             let relative = u32_at(self.data, offset as usize + 4);
             if relative > i32::MAX as u32 {
-                return Ok(false);
+                return Ok(SubtableOutcome::NoMatch);
             }
             offset += i64::from(relative);
         };
@@ -290,7 +305,7 @@ impl Executor<'_, '_> {
             return self.context(offset, position, flags, kind == 6, format);
         }
         let Some(index) = self.coverage(offset, offset + 2, position)? else {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         };
         if kind == 1 && format == 1 {
             let id = self
@@ -298,30 +313,30 @@ impl Executor<'_, '_> {
                 .glyph_at(position)?
                 .wrapping_add(self.read(offset + 4)?);
             self.buffer.replace(position, id)?;
-            return Ok(true);
+            return Ok(SubtableOutcome::Applied);
         }
         if kind == 1 && format == 2 {
             let count = self.read(offset + 4)?;
             let p = offset + 6 + i64::from(index) * 2;
             if index < u32::from(count) && self.fits(p, 2) {
                 self.buffer.replace(position, self.read(p)?)?;
-                return Ok(true);
+                return Ok(SubtableOutcome::Applied);
             }
         }
         if (2..=4).contains(&kind) && format == 1 {
             let count = self.read(offset + 4)?;
             let p = offset + 6 + i64::from(index) * 2;
             if index >= u32::from(count) || !self.fits(p, 2) {
-                return Ok(false);
+                return Ok(SubtableOutcome::NoMatch);
             }
             let set = offset + i64::from(self.read(p)?);
             if kind == 2 {
                 if !self.fits(set, 2) {
-                    return Ok(false);
+                    return Ok(SubtableOutcome::NoMatch);
                 }
                 let n = usize::from(self.read(set)?);
                 if !self.fits(set + 2, n * 2) {
-                    return Ok(false);
+                    return Ok(SubtableOutcome::NoMatch);
                 }
                 let mut replacement = Vec::new();
                 replacement
@@ -331,17 +346,17 @@ impl Executor<'_, '_> {
                     replacement.push(self.read(set + 2 + i as i64 * 2)?);
                 }
                 self.buffer.replace_multiple(position, &replacement)?;
-                return Ok(true);
+                return Ok(SubtableOutcome::Applied);
             }
             if kind == 3 {
                 if !self.fits(set, 4) || self.read(set)? == 0 {
-                    return Ok(false);
+                    return Ok(SubtableOutcome::NoMatch);
                 }
                 self.buffer.replace(position, self.read(set + 2)?)?;
-                return Ok(true);
+                return Ok(SubtableOutcome::Applied);
             }
             if !self.fits(set, 2) {
-                return Ok(false);
+                return Ok(SubtableOutcome::NoMatch);
             }
             let n = self.read(set)?;
             for i in 0..n {
@@ -388,10 +403,10 @@ impl Executor<'_, '_> {
                     continue;
                 }
                 self.buffer.replace_ligature(indices, id)?;
-                return Ok(true);
+                return Ok(SubtableOutcome::Applied);
             }
         }
-        Ok(false)
+        Ok(SubtableOutcome::NoMatch)
     }
     fn reverse(&mut self, offset: i64, position: usize, flags: u16) -> Applied {
         if !self.fits(offset, 6) || self.read(offset)? != 1 {

@@ -1074,6 +1074,18 @@ public unsafe partial class Compositor : IDisposable
     public Func<bool>? HasDynamicDiagnostics { get; set; }
     public Vector4 ClearColor { get; set; } = new Vector4(0.08f, 0.08f, 0.12f, 1.0f);
 
+    /// <summary>
+    /// When true (with single-sampled primary target), the primary render pass preserves existing
+    /// target contents (<c>LoadOp.Load</c>) instead of clearing, matching native <c>PRESERVE_TARGET</c>.
+    /// </summary>
+    public bool PreserveTarget { get; set; }
+
+    /// <summary>
+    /// Optional logical-coordinate damage rectangle applied to the primary render pass scissor and
+    /// O(1) draw-call culling, matching native <c>DAMAGE_RECT</c>.
+    /// </summary>
+    public Rect? DamageRect { get; set; }
+
     public unsafe BindGroupLayout* VectorUniformBindGroupLayout => _vectorUniformBindGroupLayout;
     public unsafe BindGroupLayout* VectorUniformBindGroupLayoutOffscreen => _vectorUniformBindGroupLayoutOffscreen;
     internal unsafe BindGroupLayout* MaskBindGroupLayout => _maskBindGroupLayout;
@@ -2429,6 +2441,10 @@ public unsafe partial class Compositor : IDisposable
                 "Vector",
                 Shaders.VectorShader,
                 "VectorShader");
+            var solidRectShaderModule = _pipelineCache.GetOrCreateShader(
+                "NativeVectorSolidRect",
+                Shaders.NativeVectorSolidRectShader,
+                "NativeVectorSolidRectShader");
             var textShaderModule = _pipelineCache.GetOrCreateShader(
                 "Text",
                 Shaders.TextShader,
@@ -2474,7 +2490,7 @@ public unsafe partial class Compositor : IDisposable
 
                 _solidRectPipeline = _pipelineCache.GetOrCreateRenderPipeline(
                     "SolidRect_Unmasked",
-                    vecShaderModule,
+                    solidRectShaderModule,
                     vectorVertexLayouts,
                     "vs_solid_rect",
                     "fs_solid_rect_main_unmasked",
@@ -2562,7 +2578,7 @@ public unsafe partial class Compositor : IDisposable
 
                 _solidRectPipelineOffscreen = _pipelineCache.GetOrCreateRenderPipeline(
                     "SolidRect_Offscreen_Unmasked",
-                    vecShaderModule,
+                    solidRectShaderModule,
                     vectorVertexLayouts,
                     "vs_solid_rect",
                     "fs_solid_rect_main_unmasked",
@@ -3717,7 +3733,9 @@ SceneStateUploadComplete:
                     ? _wavefrontColorTexture.ViewPtr
                     : targetView
                 : null,
-            LoadOp = LoadOp.Clear,
+            LoadOp = PreserveTarget && Options.PrimarySampleCount <= 1 && !(wavefrontEnabled && _wavefrontColorTexture != null)
+                ? LoadOp.Load
+                : LoadOp.Clear,
             StoreOp = Options.PrimarySampleCount > 1 ? StoreOp.Discard : StoreOp.Store,
             ClearValue = new Color { R = bgColor.X, G = bgColor.Y, B = bgColor.Z, A = bgColor.W }
         };
@@ -3739,7 +3757,7 @@ SceneStateUploadComplete:
         byte? currentVectorPipelineKind = null;
 
         var drawCallCount = _drawCalls.Count;
-        if (_compiledRenderBundle != null)
+        if (_compiledRenderBundle != null && !DamageRect.HasValue)
         {
             _context.Api.RenderPassEncoderSetScissorRect(
                 pass,
@@ -16761,10 +16779,33 @@ CompilePathStroke:
         uint targetWidth = CurrentCanvasPixelWidthUInt;
         uint targetHeight = CurrentCanvasPixelHeightUInt;
 
-        if (dc.ClipRect.HasValue)
+        Rect? effectiveClip = dc.ClipRect;
+        if (useRenderTargetViewport && DamageRect.HasValue)
+        {
+            Rect damage = DamageRect.Value;
+            if (effectiveClip.HasValue)
+            {
+                Rect clip = effectiveClip.Value;
+                float x1 = MathF.Max(clip.X, damage.X);
+                float y1 = MathF.Max(clip.Y, damage.Y);
+                float x2 = MathF.Min(clip.X + clip.Width, damage.X + damage.Width);
+                float y2 = MathF.Min(clip.Y + clip.Height, damage.Y + damage.Height);
+                if (x2 <= x1 || y2 <= y1)
+                {
+                    return false;
+                }
+                effectiveClip = new Rect(x1, y1, x2 - x1, y2 - y1);
+            }
+            else
+            {
+                effectiveClip = damage;
+            }
+        }
+
+        if (effectiveClip.HasValue)
         {
             if (!TryComputeScissorRect(
-                    dc.ClipRect.Value,
+                    effectiveClip.Value,
                     _currentDpiScale,
                     viewportX,
                     viewportY,
@@ -21400,10 +21441,22 @@ CompilePathStroke:
             return (RenderPipeline*)selectedPipeline;
         }
 
-        var shaderModule = _pipelineCache.GetOrCreateShader(
-            "Vector",
-            Shaders.VectorShader,
-            "VectorShader");
+        bool writesOpacityMask = overrideFormat == TextureFormat.R8Unorm;
+        string fragmentEntryPoint = GetSolidRectFragmentEntryPoint(
+            blendMode,
+            writesOpacityMask,
+            hasMask);
+        bool useLeanSolidRectShader =
+            string.Equals(fragmentEntryPoint, "fs_solid_rect_main_unmasked", StringComparison.Ordinal);
+        var shaderModule = useLeanSolidRectShader
+            ? _pipelineCache.GetOrCreateShader(
+                "NativeVectorSolidRect",
+                Shaders.NativeVectorSolidRectShader,
+                "NativeVectorSolidRectShader")
+            : _pipelineCache.GetOrCreateShader(
+                "Vector",
+                Shaders.VectorShader,
+                "VectorShader");
         var pipelineLayout = isOffscreen
             ? _vectorPipelineLayoutOffscreen
             : _vectorPipelineLayout;
@@ -21429,11 +21482,6 @@ CompilePathStroke:
                 Attributes = attributesPointer
             };
 
-            bool writesOpacityMask = overrideFormat == TextureFormat.R8Unorm;
-            string fragmentEntryPoint = GetSolidRectFragmentEntryPoint(
-                blendMode,
-                writesOpacityMask,
-                hasMask);
             string targetKey = overrideFormat.HasValue ? $"_{overrideFormat.Value}" : string.Empty;
             string pipelineKey = $"SolidRect_{(isOffscreen ? "Offscreen_" : string.Empty)}{blendMode}{targetKey}_{fragmentEntryPoint}";
             var pipeline = _pipelineCache.GetOrCreateRenderPipeline(

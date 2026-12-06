@@ -539,7 +539,9 @@ public enum NativeSceneResourceKind : uint
     Mesh3DBatch = 15,
     HitTestIndex = 16,
     GuidelineSet = 17,
-    TileComposite = 18
+    TileComposite = 18,
+    WpfShaderEffect = 19,
+    PerspectiveComposite = 20
 }
 
 public enum NativeGpuHitTestPrimitiveKind : uint
@@ -811,7 +813,11 @@ public enum NativeSceneRecordFlags : uint
     StyledGlyphs = 1U << 1,
     ColorGlyphBitmaps = 1U << 2,
     ExternalImage = 1U << 3,
-    Bgra8Image = 1U << 4
+    Bgra8Image = 1U << 4,
+    R8Image = 1U << 5,
+    PictureImage = 1U << 6,
+    GlyphOutlineKeys = 1U << 7,
+    CompactGlyphs = 1U << 8
 }
 
 /// <summary>
@@ -966,7 +972,13 @@ public enum NativeSceneLayerFlags : uint
     /// targets before geometric coverage. Requires transient source-over without
     /// effects, caches, composite state or revisions. Other formats are unchanged.
     /// </summary>
-    LinearByteOpacity = 1 << 13
+    LinearByteOpacity = 1 << 13,
+
+    /// <summary>
+    /// Composites the layer through a pointer-free 3x3 projective homography
+    /// (<see cref="NativeSceneResourceKind.PerspectiveComposite"/>).
+    /// </summary>
+    Perspective = 1 << 14
 }
 
 public enum NativeSceneValidationError : uint
@@ -1518,19 +1530,41 @@ public readonly struct NativeSceneColorGlyphBitmap
         Reserved0 == 0U && Reserved1 == 0U && Reserved2 == 0U;
 }
 
+/// <summary>
+/// Compact 12-byte positioned glyph used when <see cref="NativeSceneRecordFlags.CompactGlyphs"/>
+/// is set on a styled glyph run: unit upright basis ((1,0),(0,1)), zero bold/italic, and
+/// run-wide atlas-to-logical scale bit-packed in <see cref="NativeSceneGlyphDraw.Reserved0"/>.
+/// Matches <c>progpu_native_compact_glyph</c> in C++ and <c>CompactGlyph</c> in Rust.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct NativeCompactGlyph
+{
+    public NativeCompactGlyph(uint outlineIndex, float x, float y)
+    {
+        OutlineIndex = outlineIndex;
+        X = x;
+        Y = y;
+    }
+
+    public readonly uint OutlineIndex;
+    public readonly float X;
+    public readonly float Y;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal readonly struct NativeSceneGlyphDraw
 {
     internal NativeSceneGlyphDraw(
         uint styleResourceIndex,
         uint styleIndex,
-        uint glyphCount)
+        uint glyphCount,
+        uint reserved0 = 0U)
     {
         StructSize = (uint)Unsafe.SizeOf<NativeSceneGlyphDraw>();
         StyleResourceIndex = styleResourceIndex;
         StyleIndex = styleIndex;
         GlyphCount = glyphCount;
-        Reserved0 = 0U;
+        Reserved0 = reserved0;
         Reserved1 = 0U;
     }
 
@@ -1538,7 +1572,7 @@ internal readonly struct NativeSceneGlyphDraw
     internal readonly uint StyleResourceIndex;
     internal readonly uint StyleIndex;
     internal readonly uint GlyphCount;
-    private readonly uint Reserved0;
+    internal readonly uint Reserved0;
     private readonly uint Reserved1;
 }
 

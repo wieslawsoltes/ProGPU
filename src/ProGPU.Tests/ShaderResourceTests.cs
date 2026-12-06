@@ -562,6 +562,7 @@ public class ShaderResourceTests
             ("ProGPU.Browser", typeof(BrowserSmokeScene)),
             ("ProGPU.Compute", typeof(ComputeShaders)),
             ("ProGPU.DirectX", typeof(ProGpuDirectXSciChartRenderContext2D)),
+            ("ProGPU.Native", typeof(Shaders)),
             ("ProGPU.Samples", typeof(ShaderToyPlaygroundPageGrid)),
             ("ProGPU.Scene", typeof(Compositor)),
             ("ProGPU.Vector", typeof(GpuHitTestEngine))

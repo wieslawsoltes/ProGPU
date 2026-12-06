@@ -2299,6 +2299,84 @@ public ref struct NativeSceneStreamBuilder
         return true;
     }
 
+    /// <summary>
+    /// Draws one upright styled glyph run using 12-byte <see cref="NativeCompactGlyph"/>
+    /// records (<see cref="NativeSceneRecordFlags.CompactGlyphs"/>), matching C++ PR #516
+    /// and Rust <c>draw_compact_glyph_run</c> (5.3x smaller wire payload than 64-byte
+    /// <see cref="NativePositionedGlyph"/>).
+    /// </summary>
+    public bool TryDrawCompactGlyphRun(
+        ulong commandId,
+        uint resourceIndex,
+        NativeImageRect bounds,
+        scoped ReadOnlySpan<NativeCompactGlyph> glyphs,
+        uint styleResourceIndex,
+        uint styleIndex,
+        float atlasToLogicalScale,
+        uint stateIndex = uint.MaxValue)
+    {
+        if (_built || _commandCount == _commandCapacity || glyphs.IsEmpty ||
+            !float.IsFinite(atlasToLogicalScale) || atlasToLogicalScale <= 0f ||
+            styleResourceIndex >= (uint)_resourceCount ||
+            !ResourceHasKind(
+                styleResourceIndex,
+                NativeSceneResourceKind.TextStyleTable) ||
+            styleIndex >= GetResourceRecordCount<NativeSceneTextStyle>(
+                styleResourceIndex))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < glyphs.Length; i++)
+        {
+            if (!float.IsFinite(glyphs[i].X) || !float.IsFinite(glyphs[i].Y))
+            {
+                return false;
+            }
+        }
+
+        int originalArenaSize = _arenaSize;
+        int relativeOffset = checked((int)Align8(_arenaSize));
+        int glyphBytes = checked(
+            glyphs.Length * Unsafe.SizeOf<NativeCompactGlyph>());
+        int payloadSize = checked(
+            Unsafe.SizeOf<NativeSceneGlyphDraw>() + glyphBytes);
+        int end = checked(relativeOffset + payloadSize);
+        if (_arenaOffset + end > _destination.Length)
+        {
+            return false;
+        }
+        uint payloadOffset = (uint)(_arenaOffset + relativeOffset);
+        var header = new NativeSceneGlyphDraw(
+            styleResourceIndex,
+            styleIndex,
+            checked((uint)glyphs.Length),
+            BitConverter.SingleToUInt32Bits(atlasToLogicalScale));
+        Write((int)payloadOffset, header);
+        MemoryMarshal.AsBytes(glyphs).CopyTo(
+            _destination.Slice(
+                (int)payloadOffset + Unsafe.SizeOf<NativeSceneGlyphDraw>(),
+                glyphBytes));
+        _arenaSize = end;
+
+        if (!TryWriteDrawCommand(
+                NativeSceneCommandKind.DrawGlyphRun,
+                commandId,
+                resourceIndex,
+                bounds,
+                payloadOffset,
+                checked((uint)payloadSize),
+                stateIndex,
+                NativeSceneRecordFlags.Required |
+                    NativeSceneRecordFlags.StyledGlyphs |
+                    NativeSceneRecordFlags.CompactGlyphs))
+        {
+            _arenaSize = originalArenaSize;
+            return false;
+        }
+        return true;
+    }
+
     public bool TryDrawGlyphRun(
         ulong commandId,
         uint resourceIndex,

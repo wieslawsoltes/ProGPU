@@ -22,6 +22,23 @@ public sealed class ShaderIdentifierCompatibilityTests
         Assert.DoesNotMatch(@"\b(?:var|let|const)\s*(?:<[^>]+>\s*)?\s+packed\b", source);
     }
 
+    [Fact]
+    public void AllNativeCanonicalShadersAvoidGlslPackedIdentifier()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Directory.Packages.props")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string nativeShaderDir = Path.Combine(root.FullName, "src", "ProGPU.Native", "Shaders");
+        string[] files = Directory.GetFiles(nativeShaderDir, "*.wgsl");
+        Assert.NotEmpty(files);
+        foreach (string file in files)
+        {
+            string source = File.ReadAllText(file);
+            Assert.DoesNotMatch(@"\b(?:var|let|const)\s*(?:<[^>]+>\s*)?\s+packed\b", source);
+        }
+    }
+
     [Theory]
     [InlineData("var packed = 0u;")]
     [InlineData("let packed = textureLoad(input, position, 0);")]

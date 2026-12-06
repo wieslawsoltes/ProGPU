@@ -1,3 +1,6 @@
+// Algorithm: Split fullscreen layer-effect separable/2D bounded kernel convolution fragment shader.
+// Time complexity: O(k_x * k_y) texel loads per fragment for bounded kernel dimensions.
+// Space complexity: O(1) per invocation.
 fn kernel_element(index: i32) -> f32 {
     return block[2 + index / 4][index % 4];
 }

@@ -1,3 +1,6 @@
+// Algorithm: Split fullscreen layer-effect bilinear factor-texture modulation fragment shader.
+// Time complexity: O(1) per fragment.
+// Space complexity: O(1) per invocation.
 fn factors_at(unit: vec2<f32>) -> vec3<f32> {
     let size = vec2<i32>(textureDimensions(secondInput));
     let last = size - vec2<i32>(1);
