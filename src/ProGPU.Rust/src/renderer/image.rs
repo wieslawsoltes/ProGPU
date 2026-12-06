@@ -245,6 +245,7 @@ impl ImageState {
                     wgpu::TextureUsages::empty()
                 },
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bytes = u64::from(source.stride()) * u64::from(height - 1)
             + u64::from(width) * u64::from(source.format().bytes_per_pixel());

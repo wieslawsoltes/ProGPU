@@ -11,10 +11,7 @@ use crate::{
 /// Frozen real scene brush. Source masks keep their original paint programs;
 /// source texture generations are retained independently of mutable resources.
 #[derive(Clone, Debug)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the public surface snapshot owns its complete image mapping by value"
-)]
+#[allow(clippy::large_enum_variant)]
 pub enum CompositionBrushSnapshot {
     /// Original color/gradient scene material.
     Material(Arc<Brush>),

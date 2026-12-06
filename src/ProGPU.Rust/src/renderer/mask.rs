@@ -100,6 +100,7 @@ impl MaskState {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             layout: layout::mask(device),
@@ -235,6 +236,7 @@ impl MaskState {
                         format,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     });
                     let bytes = u64::from(pixels.stride) * u64::from(height - 1)
                         + u64::from(width) * u64::from(pixels.format.bytes_per_pixel());

@@ -1258,6 +1258,7 @@ impl ImageTextureCache {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1344,6 +1345,7 @@ fn create_r8_atlas(
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&Default::default());
     (tex, view)
@@ -1367,6 +1369,7 @@ fn create_rgba8_atlas(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&Default::default());
     (tex, view)

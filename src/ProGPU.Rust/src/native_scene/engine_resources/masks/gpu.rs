@@ -747,6 +747,7 @@ fn texture(device: &wgpu::Device, size: [u32; 2], usage: wgpu::TextureUsages) ->
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 fn owned(device: &wgpu::Device, texture: &wgpu::Texture) -> Result<NativeImageTexture, Error> {

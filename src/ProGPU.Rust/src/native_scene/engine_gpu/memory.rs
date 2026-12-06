@@ -184,15 +184,15 @@ impl<T: GpuMemoryOwner> GpuMemoryOwner for [T] {
 /// Opaque receipt of the actual queue submission and its renderer domain.
 #[derive(Clone, Debug)]
 pub struct NativeSubmissionReceipt {
-    index: wgpu::SubmissionIndex,
+    index: Option<wgpu::SubmissionIndex>,
     domain: Arc<()>,
     #[cfg(not(target_arch = "wasm32"))]
     signaled: Arc<AtomicBool>,
 }
 impl NativeSubmissionReceipt {
     /// Borrow the original opaque WebGPU queue submission index.
-    pub fn index(&self) -> &wgpu::SubmissionIndex {
-        &self.index
+    pub fn index(&self) -> Option<&wgpu::SubmissionIndex> {
+        self.index.as_ref()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -237,14 +237,19 @@ impl<T: GpuMemoryOwner> SubmissionInventory<T> {
     pub fn record(
         &mut self,
         queue: &wgpu::Queue,
-        receipt: wgpu::SubmissionIndex,
+        receipt: Option<wgpu::SubmissionIndex>,
         owner: &GpuOwner<T>,
         count: u64,
     ) {
         self.observe(queue, receipt, count);
         self.live.push(GpuOwner::downgrade(owner));
     }
-    pub fn observe(&mut self, _queue: &wgpu::Queue, index: wgpu::SubmissionIndex, _count: u64) {
+    pub fn observe(
+        &mut self,
+        _queue: &wgpu::Queue,
+        index: Option<wgpu::SubmissionIndex>,
+        _count: u64,
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
         let signaled = {
             self.submitted = self.submitted.wrapping_add(_count);

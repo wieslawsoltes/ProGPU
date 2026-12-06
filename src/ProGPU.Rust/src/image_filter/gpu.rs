@@ -692,6 +692,7 @@ fn allocate_texture(
         format,
         usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     GpuImage::from_texture(device, &texture, ImageAlpha::Premultiplied)
 }

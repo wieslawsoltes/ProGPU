@@ -102,6 +102,25 @@ public static class Shaders
     public static string NativeLayerEffectFactorMultiplyShader => NativeLayerEffectShaders.FactorMultiply;
     public static string NativeLayerEffectMaterialNoiseShader => NativeLayerEffectShaders.MaterialNoise;
 
+    // Canonical ray tracing shaders shared verbatim with ProGPU.Rust (wgpu 31+).
+    public static string RayTracingComputeBvhShader => RayTracingShaders.ComputeBvh;
+    public static string RayTracingQueryShader => RayTracingShaders.RayQuery;
+    public static string RayTracingPipelineShader => RayTracingShaders.RayTracingPipeline;
+
+    private static class RayTracingShaders
+    {
+        static RayTracingShaders() { }
+
+        internal static readonly string ComputeBvh =
+            ShaderResource.Load(typeof(Shaders), "RayTracingComputeBvh.wgsl");
+
+        internal static readonly string RayQuery =
+            ShaderResource.Load(typeof(Shaders), "RayTracingQuery.wgsl");
+
+        internal static readonly string RayTracingPipeline =
+            ShaderResource.Load(typeof(Shaders), "RayTracingPipeline.wgsl");
+    }
+
     private static class NativeFastShaders
     {
         static NativeFastShaders() { }

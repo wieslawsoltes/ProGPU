@@ -237,10 +237,10 @@ impl NativeSceneRenderer {
         let submitted = entry.gpu.metrics().submissions.wrapping_sub(previous_count);
         self.require_live_device()?;
         let work = work?;
-        let receipt = work
-            .submission()
-            .cloned()
-            .ok_or(NativeHitQueryError::Unsupported)?;
+        if submitted == 0 && work.submission().is_none() {
+            return Err(NativeHitQueryError::Unsupported);
+        }
+        let receipt = work.submission().cloned();
         self.core
             .submissions
             .observe(&self.core.queue, receipt, submitted);

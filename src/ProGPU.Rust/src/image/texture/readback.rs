@@ -61,7 +61,7 @@ struct Pending {
     buffer: Option<wgpu::Buffer>,
     pitch: u32,
     #[cfg(not(target_arch = "wasm32"))]
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     signal: Arc<Mutex<Signal>>,
     cache: bool,
 }
@@ -110,7 +110,7 @@ impl TextureReadbackWork {
             .context()
             .device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(pending.submission.clone()),
+                submission_index: pending.submission.clone(),
                 timeout: Some(std::time::Duration::from_secs(30)),
             })
             .map_err(|e| ImageResourceError::Readback(e.to_string()))?;

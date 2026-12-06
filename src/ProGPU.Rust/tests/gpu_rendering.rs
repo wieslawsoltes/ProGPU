@@ -160,6 +160,7 @@ fn static_dxf_acis_retains_independent_target_placements() {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         for (prepared, covered, empty) in [(&first, 20, 38), (&second, 38, 20)] {
@@ -275,6 +276,7 @@ fn static_dxf_line_3d_selects_the_receiving_vector_stream() {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         renderer
             .render(
@@ -372,6 +374,7 @@ fn check_mixed_retained_scene(cff: u8) {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         for dpi_scale in [1.0, 1.25, 2.0] {
@@ -786,6 +789,7 @@ fn retained_analytic_pixels_and_lifetimes() {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         let other_renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)

@@ -44,7 +44,7 @@ impl NativeReadback {
         encoder: wgpu::CommandEncoder,
         output: &wgpu::Buffer,
         records: usize,
-    ) -> (wgpu::SubmissionIndex, u64, u64, u64) {
+    ) -> (Option<wgpu::SubmissionIndex>, u64, u64, u64) {
         let bytes = records as u64 * RECORD_BYTES;
         let mut copy = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("ProGPU native hit result copy"),
@@ -63,7 +63,7 @@ impl NativeReadback {
         mut encoder: wgpu::CommandEncoder,
         _output: &wgpu::Buffer,
         records: usize,
-    ) -> (wgpu::SubmissionIndex, u64, u64, u64) {
+    ) -> (Option<wgpu::SubmissionIndex>, u64, u64, u64) {
         let groups = self.browser.encode(&mut encoder, &self.staging, records);
         (
             queue.submit([encoder.finish()]),
@@ -178,6 +178,7 @@ impl BrowserReadback {
             format: wgpu::TextureFormat::Rgba32Uint,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         let bindings = std::array::from_fn(|i| {

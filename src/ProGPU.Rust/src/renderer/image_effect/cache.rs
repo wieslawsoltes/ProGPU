@@ -52,10 +52,7 @@ impl BlurKey {
     }
 }
 #[derive(PartialEq, Eq, Hash)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "The preflight keeps the actual GPU handles inline for identity and allocation-free key construction"
-)]
+#[allow(clippy::large_enum_variant)]
 pub(super) enum PreflightBlurKey {
     Pixels((u8, usize), u32, bool),
     Gpu(BlurKey),

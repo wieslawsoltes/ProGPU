@@ -422,6 +422,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let placeholder =
             GpuImage::from_texture(&self.device, &placeholder, ImageAlpha::Premultiplied)?;

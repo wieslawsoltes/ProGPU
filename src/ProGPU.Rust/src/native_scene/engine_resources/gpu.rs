@@ -776,6 +776,7 @@ fn allocate_texture(
         format,
         usage,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&Default::default());
     NativeImageTexture::from_view(device, &texture, &view, size, None)

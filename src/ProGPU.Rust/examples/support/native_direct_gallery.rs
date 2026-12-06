@@ -148,6 +148,7 @@ impl NativeDirectGallery {
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let target = NativeRenderAttachment::from_texture(device, &texture, None)?;
             let image = GpuImage::from_texture(device, &texture, ImageAlpha::Premultiplied)?;
