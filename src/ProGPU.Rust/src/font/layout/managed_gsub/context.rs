@@ -59,7 +59,7 @@ impl Executor<'_, '_> {
         }
         Ok(Some(position))
     }
-    fn context_records(&mut self, records: Records, position: usize, flags: u16) -> Applied {
+    fn context_records(&mut self, records: Records, position: usize, flags: u16) -> SubtableResult {
         self.buffer.dependency(position, records.input_end);
         let mut changed = false;
         let mut input_end = records.input_end as i64;
@@ -83,10 +83,12 @@ impl Executor<'_, '_> {
                 }
             }
         }
-        if changed {
-            self.buffer.set_context_end(input_end);
-        }
-        Ok(changed)
+        self.buffer.set_context_end(input_end);
+        Ok(if changed {
+            SubtableOutcome::Applied
+        } else {
+            SubtableOutcome::Matched
+        })
     }
     fn chain_rule(
         &self,
@@ -182,7 +184,7 @@ impl Executor<'_, '_> {
         flags: u16,
         chain: bool,
         format: u16,
-    ) -> Applied {
+    ) -> SubtableResult {
         if format == 3 {
             let record = if chain {
                 let Some(r) = self.chain_rule(
@@ -193,7 +195,7 @@ impl Executor<'_, '_> {
                     true,
                 )?
                 else {
-                    return Ok(false);
+                    return Ok(SubtableOutcome::NoMatch);
                 };
                 self.buffer.dependency(r.start, r.end);
                 r
@@ -207,7 +209,7 @@ impl Executor<'_, '_> {
                         (usize::from(count) + usize::from(record_count) * 2) * 2,
                     )
                 {
-                    return Ok(false);
+                    return Ok(SubtableOutcome::NoMatch);
                 }
                 let Some(last) = self.sequence(
                     values,
@@ -218,7 +220,7 @@ impl Executor<'_, '_> {
                     Direction::FirstInput,
                 )?
                 else {
-                    return Ok(false);
+                    return Ok(SubtableOutcome::NoMatch);
                 };
                 Records {
                     offset: values + i64::from(count) * 2,
@@ -231,7 +233,7 @@ impl Executor<'_, '_> {
             return self.context_records(record, position, flags);
         }
         if format != 1 && format != 2 {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         }
         let header = if format == 1 {
             6
@@ -241,10 +243,10 @@ impl Executor<'_, '_> {
             8
         };
         if !self.fits(offset, header) {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         }
         let Some(index) = self.coverage(offset, offset + 2, position)? else {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         };
         let mut matchers = [Matcher::Glyph; 3];
         let mut set_index = i64::from(index);
@@ -268,15 +270,15 @@ impl Executor<'_, '_> {
         let count = self.read(offset + header as i64 - 2)?;
         let p = offset + header as i64 + set_index * 2;
         if set_index >= i64::from(count) || !self.fits(p, 2) {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         }
         let relative = self.read(p)?;
         if relative == 0 {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         }
         let set = offset + i64::from(relative);
         if !self.fits(set, 2) {
-            return Ok(false);
+            return Ok(SubtableOutcome::NoMatch);
         }
         let count = self.read(set)?;
         for i in 0..count {
@@ -326,6 +328,6 @@ impl Executor<'_, '_> {
             };
             return self.context_records(records, position, flags);
         }
-        Ok(false)
+        Ok(SubtableOutcome::NoMatch)
     }
 }

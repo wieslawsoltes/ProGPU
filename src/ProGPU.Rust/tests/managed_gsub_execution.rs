@@ -162,7 +162,8 @@ fn execution_budget_is_separate_from_depth_and_retains_dependency() {
     assert_eq!(buffer.glyphs()[1].flags, 3);
     assert_eq!(buffer.nested_lookup_depth(), 0);
     assert_eq!(buffer.mark_filtering_coverage(), -1);
-    assert_eq!(buffer.state().context_match_end, 0);
+    // Completed depth-limited contextual branches still record matched input_end (9ed6738f3).
+    assert_eq!(buffer.state().context_match_end, 2);
     let single = ManagedGsubTable::new(fixture::table(&[(
         5,
         0,
