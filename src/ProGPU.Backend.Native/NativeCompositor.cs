@@ -29,6 +29,7 @@ public sealed unsafe class NativeCompositor : IDisposable
     private readonly WgpuContext _context;
     private readonly TextureFormat _targetFormat;
     private readonly NativeRendererInteropKind _interopKind;
+    private readonly NativeEngineOptionsFlags _engineOptionsFlags;
     private static long s_nextHitTestOwner;
     private readonly long _hitTestOwner = AllocateHitTestOwner();
     private ulong _installedSceneId;
@@ -43,6 +44,14 @@ public sealed unsafe class NativeCompositor : IDisposable
     public NativeCompositor(
         WgpuContext context,
         TextureFormat targetFormat)
+        : this(context, targetFormat, NativeEngineOptionsFlags.None)
+    {
+    }
+
+    public NativeCompositor(
+        WgpuContext context,
+        TextureFormat targetFormat,
+        NativeEngineOptionsFlags engineOptionsFlags)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.IsDisposed || !context.IsInitialized)
@@ -64,7 +73,7 @@ public sealed unsafe class NativeCompositor : IDisposable
             TargetFormat = nativeFormat,
             Device = (nuint)context.Device,
             Queue = (nuint)context.Queue,
-            Flags = GetEngineFlags(context)
+            Flags = GetEngineFlags(context) | (ulong)engineOptionsFlags
         };
 
         lock (context.RenderLock)
@@ -83,6 +92,7 @@ public sealed unsafe class NativeCompositor : IDisposable
         _context = context;
         _targetFormat = targetFormat;
         _interopKind = NativeRendererInteropKind.WgpuNative;
+        _engineOptionsFlags = engineOptionsFlags;
         WgpuContext.Disposing += OnContextDisposing;
     }
 
@@ -196,7 +206,7 @@ public sealed unsafe class NativeCompositor : IDisposable
             TargetFormat = ToNativeFormat(_targetFormat),
             Device = (nuint)replacementContext.Device,
             Queue = (nuint)replacementContext.Queue,
-            Flags = GetEngineFlags(replacementContext)
+            Flags = GetEngineFlags(replacementContext) | (ulong)_engineOptionsFlags
         };
 
         nint replacement = 0;
@@ -338,6 +348,407 @@ public sealed unsafe class NativeCompositor : IDisposable
 
         return limits;
     }
+
+    /// <summary>Starts asynchronous worker-thread shader/pipeline prewarm for the engine's device.</summary>
+    public void Prewarm()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            ThrowForStatus(NativeRendererInterop.Prewarm(_interopKind, _engine));
+        }
+    }
+
+    /// <summary>Polls non-blocking worker prewarm progress for the engine's device.</summary>
+    public NativePrewarmStatus GetPrewarmStatus()
+    {
+        var status = new NativePrewarmStatus { StructSize = (uint)Unsafe.SizeOf<NativePrewarmStatus>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            ThrowForStatus(NativeRendererInterop.GetPrewarmStatus(_interopKind, _engine, &status));
+        }
+        return status;
+    }
+
+    /// <summary>Waits until any active worker prewarm finishes and returns its final status.</summary>
+    public NativePrewarmStatus WaitPrewarm()
+    {
+        var status = new NativePrewarmStatus { StructSize = (uint)Unsafe.SizeOf<NativePrewarmStatus>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            ThrowForStatus(NativeRendererInterop.WaitPrewarm(_interopKind, _engine));
+            ThrowForStatus(NativeRendererInterop.GetPrewarmStatus(_interopKind, _engine, &status));
+        }
+        return status;
+    }
+
+    /// <summary>Reads host-readable per-frame and cumulative engine counters without resetting them.</summary>
+    public NativeFrameCounters ReadFrameCounters()
+    {
+        var counters = new NativeFrameCounters { StructSize = (uint)Unsafe.SizeOf<NativeFrameCounters>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.ReadFrameCounters(_interopKind, _engine, &counters));
+        }
+        return counters;
+    }
+
+    /// <summary>Takes and resets page-upload shift telemetry since the previous call.</summary>
+    public NativeUploadCounters TakeUploadCounters()
+    {
+        var counters = new NativeUploadCounters { StructSize = (uint)Unsafe.SizeOf<NativeUploadCounters>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.TakeUploadCounters(_interopKind, _engine, &counters));
+        }
+        return counters;
+    }
+
+    /// <summary>Reads per-owner GPU and CPU memory breakdown across all 20 native owners.</summary>
+    public NativeMemoryCensus GetMemoryCensus()
+    {
+        var census = new NativeMemoryCensus
+        {
+            StructSize = (uint)Unsafe.SizeOf<NativeMemoryCensus>(),
+            OwnerCount = NativeMemoryCensus.OwnerCapacity
+        };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.GetMemoryCensus(_interopKind, _engine, &census));
+        }
+        return census;
+    }
+
+    /// <summary>Releases retained scene snapshots, staging vectors, and per-scene buffers while keeping pipelines and atlases warm.</summary>
+    public void TrimMemory()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.TrimMemory(_interopKind, _engine));
+        }
+    }
+
+    /// <summary>Transfers native engine owner-thread affinity to the calling thread.</summary>
+    public void AdoptOwnerThread()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.AdoptOwnerThread(_interopKind, _engine));
+        }
+    }
+
+    /// <summary>Schedules a one-shot texture-to-texture copy on the next render command encoder.</summary>
+    public void SetPresentCopy(GpuTexture source, GpuTexture destination)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            ThrowForStatus(NativeRendererInterop.SetPresentCopy(
+                _interopKind, _engine, (nuint)source.TexturePtr, (nuint)destination.TexturePtr));
+        }
+    }
+
+    /// <summary>Configures the parked-scene byte budget for multi-target scene retention.</summary>
+    public void SetSceneBudget(ulong budgetBytes)
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.SetSceneBudget(_interopKind, _engine, budgetBytes));
+        }
+    }
+
+    /// <summary>Evicts a parked non-active scene by ID.</summary>
+    public void ReleaseScene(ulong sceneId)
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.ReleaseScene(_interopKind, _engine, sceneId));
+        }
+    }
+
+    /// <summary>Queries parked scene count, retained bytes, and active budget.</summary>
+    public NativeSceneStoreMetrics GetSceneStoreMetrics()
+    {
+        var metrics = new NativeSceneStoreMetrics { StructSize = (uint)Unsafe.SizeOf<NativeSceneStoreMetrics>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.GetSceneStoreMetrics(_interopKind, _engine, &metrics));
+        }
+        return metrics;
+    }
+
+    /// <summary>Registers reusable vector glyph outlines by key for <see cref="NativeSceneRecordFlags.GlyphOutlineKeys"/> frames.</summary>
+    public void RegisterGlyphOutlines(
+        ReadOnlySpan<NativeRegisteredGlyphOutline> outlines,
+        ReadOnlySpan<NativePathSegment> segments)
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            fixed (NativeRegisteredGlyphOutline* pOutlines = outlines)
+            fixed (NativePathSegment* pSegments = segments)
+            {
+                ThrowForStatus(NativeRendererInterop.RegisterGlyphOutlines(
+                    _interopKind,
+                    _engine,
+                    pOutlines,
+                    (nuint)outlines.Length,
+                    pSegments,
+                    (nuint)segments.Length));
+            }
+        }
+    }
+
+    /// <summary>Releases all registered glyph outlines associated with <paramref name="faceId"/>.</summary>
+    public void ReleaseGlyphFace(ulong faceId)
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.ReleaseGlyphFace(_interopKind, _engine, faceId));
+        }
+    }
+
+    /// <summary>Reads metadata about recorded and loaded pipeline prewarm keys.</summary>
+    public NativePipelineRecordInfo GetPipelineRecordInfo()
+    {
+        var info = new NativePipelineRecordInfo { StructSize = (uint)Unsafe.SizeOf<NativePipelineRecordInfo>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            ThrowForStatus(NativeRendererInterop.GetPipelineRecordInfo(_interopKind, _engine, &info));
+        }
+        return info;
+    }
+
+    /// <summary>Serializes the engine's warm pipeline-key manifest for startup prewarm persistence.</summary>
+    public byte[] WritePipelineRecord()
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            nuint required = 0;
+            var probeStatus = NativeRendererInterop.WritePipelineRecord(_interopKind, _engine, null, 0, &required);
+            if (probeStatus != NativeRendererStatus.Success && probeStatus != NativeRendererStatus.InvalidArgument)
+            {
+                ThrowForStatus(probeStatus);
+            }
+            if (required == 0)
+            {
+                return Array.Empty<byte>();
+            }
+            byte[] buffer = new byte[checked((int)required)];
+            fixed (byte* pBuffer = buffer)
+            {
+                nuint written = 0;
+                ThrowForStatus(NativeRendererInterop.WritePipelineRecord(
+                    _interopKind, _engine, pBuffer, (nuint)buffer.Length, &written));
+                if ((int)written < buffer.Length)
+                {
+                    Array.Resize(ref buffer, (int)written);
+                }
+            }
+            return buffer;
+        }
+    }
+
+    /// <summary>Loads a previously recorded pipeline-key manifest for subsequent <see cref="Prewarm"/> calls.</summary>
+    public void ReadPipelineRecord(ReadOnlySpan<byte> bytes)
+    {
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            fixed (byte* pBytes = bytes)
+            {
+                ThrowForStatus(NativeRendererInterop.ReadPipelineRecord(
+                    _interopKind, _engine, pBytes, (nuint)bytes.Length));
+            }
+        }
+    }
+
+    /// <summary>Applies a byte-range delta against the currently retained scene generation.</summary>
+    public NativeSceneUpdateMetrics UpdateSceneDelta(
+        ulong sceneId,
+        ulong baseGeneration,
+        ulong streamSize,
+        ReadOnlySpan<NativeSceneDeltaRange> ranges,
+        ReadOnlySpan<byte> patchedBytes)
+    {
+        var metrics = new NativeMethods.SceneMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneMetrics>() };
+        lock (_context.RenderLock)
+        {
+            ThrowIfDisposed();
+            fixed (NativeSceneDeltaRange* pRanges = ranges)
+            fixed (byte* pBytes = patchedBytes)
+            {
+                var delta = new NativeSceneDelta
+                {
+                    StructSize = (uint)Unsafe.SizeOf<NativeSceneDelta>(),
+                    RangeCount = checked((uint)ranges.Length),
+                    SceneId = sceneId,
+                    BaseGeneration = baseGeneration,
+                    StreamSize = streamSize,
+                    Ranges = (nuint)pRanges,
+                    Bytes = (nuint)pBytes,
+                    ByteCount = (ulong)patchedBytes.Length
+                };
+                ThrowForStatus(NativeRendererInterop.UpdateSceneDelta(_interopKind, _engine, &delta, &metrics));
+                _installedSceneId = metrics.SceneId;
+                _installedSceneGeneration = metrics.Generation;
+            }
+        }
+        return ToSceneMetrics(metrics);
+    }
+
+    /// <summary>
+    /// Installs and renders a retained semantic scene stream in a single C ABI crossing
+    /// (<c>progpu_native_engine_submit_scene_stream</c>).
+    /// </summary>
+    public NativeSceneFrameMetrics SubmitSceneStream(
+        GpuTexture target,
+        float dpiScale,
+        Vector4 clearColor,
+        ReadOnlySpan<byte> stream,
+        out NativeSceneUpdateMetrics sceneMetrics,
+        bool preserveTarget = false,
+        NativeSceneDamageRect? damage = null)
+    {
+        ValidateTarget(target);
+        var localSceneMetrics = new NativeMethods.SceneMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneMetrics>() };
+        var frameMetrics = new NativeMethods.SceneFrameMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneFrameMetrics>() };
+        var frame = BuildSceneFrame(target, dpiScale, clearColor, preserveTarget, damage);
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            fixed (byte* pStream = stream)
+            {
+                ThrowForStatus(NativeRendererInterop.SubmitSceneStream(
+                    _interopKind,
+                    _engine,
+                    &frame,
+                    pStream,
+                    (nuint)stream.Length,
+                    &localSceneMetrics,
+                    &frameMetrics));
+                _installedSceneId = localSceneMetrics.SceneId;
+                _installedSceneGeneration = localSceneMetrics.Generation;
+            }
+        }
+        target.NotifyExternalContentChanged();
+        sceneMetrics = ToSceneMetrics(localSceneMetrics);
+        return ToSceneFrameMetrics(in frameMetrics);
+    }
+
+    /// <summary>
+    /// Renders a caller-owned scene stream directly without copying or retaining its bytes inside the engine
+    /// (<c>progpu_native_engine_render_scene_borrowed</c>).
+    /// </summary>
+    public NativeSceneFrameMetrics RenderSceneBorrowed(
+        GpuTexture target,
+        float dpiScale,
+        Vector4 clearColor,
+        ReadOnlySpan<byte> stream,
+        out NativeSceneUpdateMetrics sceneMetrics,
+        bool preserveTarget = false,
+        NativeSceneDamageRect? damage = null)
+    {
+        ValidateTarget(target);
+        var localSceneMetrics = new NativeMethods.SceneMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneMetrics>() };
+        var frameMetrics = new NativeMethods.SceneFrameMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneFrameMetrics>() };
+        var frame = BuildSceneFrame(target, dpiScale, clearColor, preserveTarget, damage);
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            fixed (byte* pStream = stream)
+            {
+                ThrowForStatus(NativeRendererInterop.RenderSceneBorrowed(
+                    _interopKind,
+                    _engine,
+                    &frame,
+                    pStream,
+                    (nuint)stream.Length,
+                    &localSceneMetrics,
+                    &frameMetrics));
+            }
+        }
+        target.NotifyExternalContentChanged();
+        sceneMetrics = ToSceneMetrics(localSceneMetrics);
+        return ToSceneFrameMetrics(in frameMetrics);
+    }
+
+    private static NativeMethods.SceneFrame BuildSceneFrame(
+        GpuTexture target,
+        float dpiScale,
+        Vector4 clearColor,
+        bool preserveTarget,
+        NativeSceneDamageRect? damage)
+    {
+        if (damage is { } value &&
+            (!float.IsFinite(value.X) || !float.IsFinite(value.Y) ||
+             !float.IsFinite(value.Width) || !float.IsFinite(value.Height) ||
+             value.Width <= 0f || value.Height <= 0f))
+        {
+            throw new ArgumentOutOfRangeException(nameof(damage));
+        }
+        return new NativeMethods.SceneFrame
+        {
+            StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneFrame>(),
+            Width = target.Width,
+            Height = target.Height,
+            DpiScale = dpiScale,
+            TargetView = (nuint)target.ViewPtr,
+            ClearColor = new NativeMethods.NativeColor
+            {
+                R = clearColor.X,
+                G = clearColor.Y,
+                B = clearColor.Z,
+                A = clearColor.W
+            },
+            Flags = (preserveTarget ? SceneFramePreserveTargetFlag : 0U) |
+                (damage.HasValue ? SceneFrameDamageRectFlag : 0U),
+            DamageX = damage?.X ?? 0f,
+            DamageY = damage?.Y ?? 0f,
+            DamageWidth = damage?.Width ?? 0f,
+            DamageHeight = damage?.Height ?? 0f
+        };
+    }
+
+    private static NativeSceneFrameMetrics ToSceneFrameMetrics(in NativeMethods.SceneFrameMetrics metrics) =>
+        new(
+            metrics.CommandCount,
+            metrics.DrawCallCount,
+            metrics.FamilySwitchCount,
+            metrics.SubmissionCount,
+            metrics.VertexUploadBytes,
+            metrics.IndexUploadBytes,
+            metrics.TextureUploadBytes,
+            metrics.UniformUploadBytes,
+            metrics.CoverageStagingBytes,
+            metrics.PayloadHash,
+            metrics.BrushUploadBytes,
+            metrics.GradientStopUploadBytes,
+            metrics.TextStyleUploadBytes,
+            metrics.ColorGlyphUploadBytes)
+        {
+            CpuPreflightNanoseconds = metrics.CpuPreflightNanoseconds,
+            CpuResourceNanoseconds = metrics.CpuResourceNanoseconds,
+            CpuEncodeNanoseconds = metrics.CpuEncodeNanoseconds,
+            CpuFlushNanoseconds = metrics.CpuFlushNanoseconds,
+            CpuFinalizeNanoseconds = metrics.CpuFinalizeNanoseconds,
+            CpuTotalNanoseconds = metrics.CpuTotalNanoseconds,
+        };
 
     /// <summary>
     /// Returns pooled group-layer activity for the most recently submitted frame.
@@ -2477,7 +2888,10 @@ public sealed unsafe class NativeCompositor : IDisposable
         };
     }
 
-    private static ulong GetEngineFlags(WgpuContext context) =>
+    private static ulong GetEngineFlags(
+        WgpuContext context,
+        NativeEngineOptionsFlags extraFlags = NativeEngineOptionsFlags.None) =>
+        (ulong)extraFlags |
         (context.HitTestExecutionPath == GpuHitTestExecutionPreference.OrderedStages
             ? NativeMethods.EngineOrderedHitQueries : 0UL) |
         (context.ImageSamplingPreference == GpuImageSamplingPreference.NativeSampler

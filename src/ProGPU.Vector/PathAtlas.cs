@@ -445,6 +445,7 @@ public unsafe class PathAtlas : IDisposable
     private BindGroupLayout* _scatterBindGroupLayout;
     private PipelineLayout* _scatterPipelineLayout;
     private RenderPipeline* _scatterPipeline;
+    private GpuBuffer? _scatterRastersBuffer;
     private bool _isDisposed;
 
     public GpuTexture AtlasTexture => _atlasTexture;
@@ -4597,6 +4598,96 @@ public unsafe class PathAtlas : IDisposable
             };
             var encoder = _context.Api.DeviceCreateCommandEncoder(_context.Device, &encoderDescriptor);
             SilkMarshal.Free((nint)encoderDescriptor.Label);
+
+            RenderPipeline* scatterPipeline = null;
+            BindGroup* scatterBindGroup = null;
+            if (_atlasWidth == _atlasHeight)
+            {
+                bool anyScatter = false;
+                for (int d = 0; d < dispatchCount; d++)
+                {
+                    if (dispatches[d].Count > 1)
+                    {
+                        anyScatter = true;
+                        break;
+                    }
+                }
+
+                if (anyScatter && rasterizationCount > 0)
+                {
+                    var scatterRasters = ArrayPool<ScatterRaster>.Shared.Rent(rasterizationCount);
+                    try
+                    {
+                        for (int i = 0; i < rasterizationCount; i++)
+                        {
+                            var rasterization = rasterizations[i];
+                            var info = rasterization.Info;
+                            scatterRasters[i] = new ScatterRaster
+                            {
+                                AtlasX = info.X,
+                                AtlasY = info.Y,
+                                Width = info.Width,
+                                Height = info.Height,
+                                Offset = checked((uint)rasterization.OutputByteOffset),
+                                RowBytes = rasterization.OutputBytesPerRow,
+                                AtlasSize = _atlasWidth,
+                                Reserved = 0u
+                            };
+                        }
+
+                        uint requiredBytes = checked((uint)(rasterizationCount * Marshal.SizeOf<ScatterRaster>()));
+                        if (_scatterRastersBuffer == null || _scatterRastersBuffer.Size < requiredBytes)
+                        {
+                            _scatterRastersBuffer?.Dispose();
+                            uint allocBytes = Math.Max(requiredBytes, 4096u);
+                            _scatterRastersBuffer = new GpuBuffer(
+                                _context,
+                                allocBytes,
+                                BufferUsage.Storage | BufferUsage.CopyDst,
+                                "Path Scatter Rasters");
+                        }
+                        _scatterRastersBuffer.Write(scatterRasters.AsSpan(0, rasterizationCount));
+                    }
+                    finally
+                    {
+                        ArrayPool<ScatterRaster>.Shared.Return(scatterRasters);
+                    }
+
+                    scatterPipeline = EnsureScatterPipeline();
+                    var scatterEntries = stackalloc BindGroupEntry[2];
+                    scatterEntries[0] = new BindGroupEntry
+                    {
+                        Binding = 0,
+                        Buffer = coverageBuffer.BufferPtr,
+                        Offset = 0,
+                        Size = coverageBuffer.Size
+                    };
+                    scatterEntries[1] = new BindGroupEntry
+                    {
+                        Binding = 1,
+                        Buffer = _scatterRastersBuffer.BufferPtr,
+                        Offset = 0,
+                        Size = _scatterRastersBuffer.Size
+                    };
+                    var scatterBgDesc = new BindGroupDescriptor
+                    {
+                        Layout = _scatterBindGroupLayout,
+                        EntryCount = 2,
+                        Entries = scatterEntries
+                    };
+                    scatterBindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &scatterBgDesc);
+                    if (scatterBindGroup == null)
+                    {
+                        throw new InvalidOperationException("Failed to create the path scatter bind group.");
+                    }
+                    PooledRemovalBuffer.Add(
+                        ref bindGroupsToRelease,
+                        ref bindGroupToReleaseCount,
+                        dispatchCount + 1,
+                        (nint)scatterBindGroup);
+                }
+            }
+
             for (int dispatchIndex = 0; dispatchIndex < dispatchCount; dispatchIndex++)
             {
                 var dispatch = dispatches[dispatchIndex];
@@ -4624,7 +4715,7 @@ public unsafe class PathAtlas : IDisposable
                 PooledRemovalBuffer.Add(
                     ref bindGroupsToRelease,
                     ref bindGroupToReleaseCount,
-                    dispatchCount,
+                    dispatchCount + 1,
                     (nint)bindGroup);
                 var passDescriptor = new ComputePassDescriptor();
                 var pass = _context.Api.CommandEncoderBeginComputePass(encoder, &passDescriptor);
@@ -4641,93 +4732,32 @@ public unsafe class PathAtlas : IDisposable
                 // Single-draw instanced scatter (NativePathScatter.wgsl) into the square R8 atlas
                 // when batching multiple paths, matching C++ and Rust fast-path batching and replacing
                 // N CopyBufferToTexture calls while keeping single-path dispatches on one direct copy.
-                if (_atlasWidth == _atlasHeight && dispatch.Count > 1)
+                if (scatterPipeline != null && scatterBindGroup != null && dispatch.Count > 1)
                 {
-                    var scatterRasters = ArrayPool<ScatterRaster>.Shared.Rent(dispatch.Count);
-                    try
+                    var colorAttachment = new RenderPassColorAttachment
                     {
-                        for (int localIndex = 0; localIndex < dispatch.Count; localIndex++)
-                        {
-                            var rasterization = rasterizations[dispatch.StartIndex + localIndex];
-                            var info = rasterization.Info;
-                            scatterRasters[localIndex] = new ScatterRaster
-                            {
-                                AtlasX = info.X,
-                                AtlasY = info.Y,
-                                Width = info.Width,
-                                Height = info.Height,
-                                Offset = checked((uint)rasterization.OutputByteOffset),
-                                RowBytes = rasterization.OutputBytesPerRow,
-                                AtlasSize = _atlasWidth,
-                                Reserved = 0u
-                            };
-                        }
-
-                        var scatterBuffer = new GpuBuffer(
-                            _context,
-                            checked((uint)(dispatch.Count * Marshal.SizeOf<ScatterRaster>())),
-                            BufferUsage.Storage | BufferUsage.CopyDst,
-                            "Path Scatter Rasters");
-                        scatterBuffer.Write(scatterRasters.AsSpan(0, dispatch.Count));
-                        _tempBuffers.Add(scatterBuffer);
-
-                        var scatterPipeline = EnsureScatterPipeline();
-                        var scatterEntries = stackalloc BindGroupEntry[2];
-                        scatterEntries[0] = new BindGroupEntry
-                        {
-                            Binding = 0,
-                            Buffer = coverageBuffer.BufferPtr,
-                            Offset = 0,
-                            Size = coverageBuffer.Size
-                        };
-                        scatterEntries[1] = new BindGroupEntry
-                        {
-                            Binding = 1,
-                            Buffer = scatterBuffer.BufferPtr,
-                            Offset = 0,
-                            Size = scatterBuffer.Size
-                        };
-                        var scatterBgDesc = new BindGroupDescriptor
-                        {
-                            Layout = _scatterBindGroupLayout,
-                            EntryCount = 2,
-                            Entries = scatterEntries
-                        };
-                        var scatterBindGroup = _context.Api.DeviceCreateBindGroup(_context.Device, &scatterBgDesc);
-                        if (scatterBindGroup == null)
-                        {
-                            throw new InvalidOperationException("Failed to create the path scatter bind group.");
-                        }
-                        PooledRemovalBuffer.Add(
-                            ref bindGroupsToRelease,
-                            ref bindGroupToReleaseCount,
-                            dispatchCount * 2,
-                            (nint)scatterBindGroup);
-
-                        var colorAttachment = new RenderPassColorAttachment
-                        {
-                            View = _atlasTexture.ViewPtr,
-                            ResolveTarget = null,
-                            LoadOp = LoadOp.Load,
-                            StoreOp = StoreOp.Store
-                        };
-                        var scatterPassDesc = new RenderPassDescriptor
-                        {
-                            ColorAttachmentCount = 1,
-                            ColorAttachments = &colorAttachment,
-                            DepthStencilAttachment = null
-                        };
-                        var scatterPass = _context.Api.CommandEncoderBeginRenderPass(encoder, &scatterPassDesc);
-                        _context.Api.RenderPassEncoderSetPipeline(scatterPass, scatterPipeline);
-                        _context.Api.RenderPassEncoderSetBindGroup(scatterPass, 0, scatterBindGroup, 0, null);
-                        _context.Api.RenderPassEncoderDraw(scatterPass, 6u, checked((uint)dispatch.Count), 0u, 0u);
-                        _context.Api.RenderPassEncoderEnd(scatterPass);
-                        _context.Api.RenderPassEncoderRelease(scatterPass);
-                    }
-                    finally
+                        View = _atlasTexture.ViewPtr,
+                        ResolveTarget = null,
+                        LoadOp = LoadOp.Load,
+                        StoreOp = StoreOp.Store
+                    };
+                    var scatterPassDesc = new RenderPassDescriptor
                     {
-                        ArrayPool<ScatterRaster>.Shared.Return(scatterRasters);
-                    }
+                        ColorAttachmentCount = 1,
+                        ColorAttachments = &colorAttachment,
+                        DepthStencilAttachment = null
+                    };
+                    var scatterPass = _context.Api.CommandEncoderBeginRenderPass(encoder, &scatterPassDesc);
+                    _context.Api.RenderPassEncoderSetPipeline(scatterPass, scatterPipeline);
+                    _context.Api.RenderPassEncoderSetBindGroup(scatterPass, 0, scatterBindGroup, 0, null);
+                    _context.Api.RenderPassEncoderDraw(
+                        scatterPass,
+                        6u,
+                        checked((uint)dispatch.Count),
+                        0u,
+                        checked((uint)dispatch.StartIndex));
+                    _context.Api.RenderPassEncoderEnd(scatterPass);
+                    _context.Api.RenderPassEncoderRelease(scatterPass);
                 }
                 else
                 {
@@ -4835,6 +4865,8 @@ public unsafe class PathAtlas : IDisposable
         if (_isDisposed) return;
 
         CleanupFrame();
+        _scatterRastersBuffer?.Dispose();
+        _scatterRastersBuffer = null;
         _pipelineCache.Dispose();
         _scatterPipelineLayoutLease?.Dispose();
         _scatterBindGroupLayoutLease?.Dispose();

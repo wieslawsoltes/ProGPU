@@ -247,4 +247,141 @@ internal static unsafe class NativeRendererInterop
                 engine, destination, destinationSize)
             : NativeMethods.GetLastError(
                 engine, destination, destinationSize);
+
+    internal static NativeRendererStatus AdoptOwnerThread(
+        NativeRendererInteropKind kind, nint engine) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.AdoptOwnerThread(engine)
+            : NativeMethods.AdoptOwnerThread(engine);
+
+    internal static NativeRendererStatus UpdateSceneDelta(
+        NativeRendererInteropKind kind, nint engine, NativeSceneDelta* delta, NativeMethods.SceneMetrics* metrics) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.UpdateSceneDelta(engine, delta, metrics)
+            : NativeMethods.UpdateSceneDelta(engine, delta, metrics);
+
+    internal static NativeRendererStatus SetSceneBudget(
+        NativeRendererInteropKind kind, nint engine, ulong bytes) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.SetSceneBudget(engine, bytes)
+            : NativeMethods.SetSceneBudget(engine, bytes);
+
+    internal static NativeRendererStatus ReleaseScene(
+        NativeRendererInteropKind kind, nint engine, ulong sceneId) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ReleaseScene(engine, sceneId)
+            : NativeMethods.ReleaseScene(engine, sceneId);
+
+    internal static NativeRendererStatus GetSceneStoreMetrics(
+        NativeRendererInteropKind kind, nint engine, NativeSceneStoreMetrics* metrics) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.GetSceneStoreMetrics(engine, metrics)
+            : NativeMethods.GetSceneStoreMetrics(engine, metrics);
+
+    internal static NativeRendererStatus TakeUploadCounters(
+        NativeRendererInteropKind kind, nint engine, NativeUploadCounters* counters) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.TakeUploadCounters(engine, counters)
+            : NativeMethods.TakeUploadCounters(engine, counters);
+
+    internal static NativeRendererStatus RegisterGlyphOutlines(
+        NativeRendererInteropKind kind,
+        nint engine,
+        NativeRegisteredGlyphOutline* outlines,
+        nuint outlineCount,
+        NativePathSegment* segments,
+        nuint segmentCount) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.RegisterGlyphOutlines(engine, outlines, outlineCount, segments, segmentCount)
+            : NativeMethods.RegisterGlyphOutlines(engine, outlines, outlineCount, segments, segmentCount);
+
+    internal static NativeRendererStatus ReleaseGlyphFace(
+        NativeRendererInteropKind kind, nint engine, ulong faceId) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ReleaseGlyphFace(engine, faceId)
+            : NativeMethods.ReleaseGlyphFace(engine, faceId);
+
+    internal static NativeRendererStatus RenderSceneBorrowed(
+        NativeRendererInteropKind kind,
+        nint engine,
+        NativeMethods.SceneFrame* frame,
+        void* stream,
+        nuint streamSize,
+        NativeMethods.SceneMetrics* sceneMetrics,
+        NativeMethods.SceneFrameMetrics* frameMetrics) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.RenderSceneBorrowed(engine, frame, stream, streamSize, sceneMetrics, frameMetrics)
+            : NativeMethods.RenderSceneBorrowed(engine, frame, stream, streamSize, sceneMetrics, frameMetrics);
+
+    internal static NativeRendererStatus SubmitSceneStream(
+        NativeRendererInteropKind kind,
+        nint engine,
+        NativeMethods.SceneFrame* frame,
+        void* stream,
+        nuint streamSize,
+        NativeMethods.SceneMetrics* sceneMetrics,
+        NativeMethods.SceneFrameMetrics* frameMetrics) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.SubmitSceneStream(engine, frame, stream, streamSize, sceneMetrics, frameMetrics)
+            : NativeMethods.SubmitSceneStream(engine, frame, stream, streamSize, sceneMetrics, frameMetrics);
+
+    internal static NativeRendererStatus TrimMemory(
+        NativeRendererInteropKind kind, nint engine) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.TrimMemory(engine)
+            : NativeMethods.TrimMemory(engine);
+
+    internal static NativeRendererStatus SetPresentCopy(
+        NativeRendererInteropKind kind, nint engine, nuint sourceTexture, nuint destinationTexture) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.SetPresentCopy(engine, sourceTexture, destinationTexture)
+            : NativeMethods.SetPresentCopy(engine, sourceTexture, destinationTexture);
+
+    internal static NativeRendererStatus GetMemoryCensus(
+        NativeRendererInteropKind kind, nint engine, NativeMemoryCensus* census) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.GetMemoryCensus(engine, census)
+            : NativeMethods.GetMemoryCensus(engine, census);
+
+    internal static NativeRendererStatus ReadFrameCounters(
+        NativeRendererInteropKind kind, nint engine, NativeFrameCounters* counters) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ReadFrameCounters(engine, counters)
+            : NativeMethods.ReadFrameCounters(engine, counters);
+
+    internal static NativeRendererStatus WritePipelineRecord(
+        NativeRendererInteropKind kind, nint engine, void* buffer, nuint capacity, nuint* written) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.WritePipelineRecord(engine, buffer, capacity, written)
+            : NativeMethods.WritePipelineRecord(engine, buffer, capacity, written);
+
+    internal static NativeRendererStatus ReadPipelineRecord(
+        NativeRendererInteropKind kind, nint engine, void* bytes, nuint length) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.ReadPipelineRecord(engine, bytes, length)
+            : NativeMethods.ReadPipelineRecord(engine, bytes, length);
+
+    internal static NativeRendererStatus GetPipelineRecordInfo(
+        NativeRendererInteropKind kind, nint engine, NativePipelineRecordInfo* info) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.GetPipelineRecordInfo(engine, info)
+            : NativeMethods.GetPipelineRecordInfo(engine, info);
+
+    internal static NativeRendererStatus Prewarm(
+        NativeRendererInteropKind kind, nint engine) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.Prewarm(engine)
+            : NativeMethods.Prewarm(engine);
+
+    internal static NativeRendererStatus GetPrewarmStatus(
+        NativeRendererInteropKind kind, nint engine, NativePrewarmStatus* status) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.GetPrewarmStatus(engine, status)
+            : NativeMethods.GetPrewarmStatus(engine, status);
+
+    internal static NativeRendererStatus WaitPrewarm(
+        NativeRendererInteropKind kind, nint engine) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.WaitPrewarm(engine)
+            : NativeMethods.WaitPrewarm(engine);
 }

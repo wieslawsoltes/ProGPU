@@ -1769,7 +1769,9 @@ public static partial class GpuPictureNativeSceneCompiler
                                 operation.PositionedGlyphIndex >= 0 ? 1 : batch.SecondaryCount),
                             batch.GlyphPaint.Kind == NativeSceneGlyphPaint.Material ? brushResourceIndex : batch.PaintResourceIndex,
                             batch.GlyphPaint.BrushIndex, in batch.GlyphPaint, batch.GlyphPaintMode)
-                        : builder.TryDrawGlyphRun(
+                        : TryEmitStyledGlyphRun(
+                            ref builder,
+                            options.UseCompactGlyphs,
                             commandId,
                             batch.ResourceIndex,
                             batch.Bounds,

@@ -9,6 +9,7 @@ using ProGPU.Backend.Native;
 using ProGPU.Fonts.Inter;
 using ProGPU.Fonts.Noto;
 using ProGPU.Scene;
+using ProGPU.Scene.Native;
 using ProGPU.Tests.Headless;
 using ProGPU.Text;
 using ProGPU.Text.Shaping;
@@ -300,6 +301,301 @@ public sealed class DotNetThreeWayParityTests
         Assert.Equal(3u, decoded[1].OutlineIndex);
         Assert.Equal(18.0f, decoded[1].X);
         Assert.Equal(20.25f, decoded[1].Y);
+    }
+
+    [Theory]
+    [InlineData("12345")]
+    [InlineData("A1")]
+    [InlineData("1A")]
+    [InlineData("AVATAR WAVE 123.45")]
+    [InlineData("0123456789 !@#$%^&*()")]
+    public void OpenTypeTextShaperShapeAndDesignUnitsUseFastPathWithExactScriptParity(string text)
+    {
+        var font = InterFontFamily.Regular;
+        var verifyOptions = new TextShapingOptions { BufferFlags = ShapingBufferFlags.Verify };
+
+        IReadOnlyList<ShapedGlyph> fastScaled = OpenTypeTextShaper.Shape(text, font, 24f);
+        IReadOnlyList<ShapedGlyph> fullScaled = OpenTypeTextShaper.Shape(text, font, 24f, verifyOptions);
+
+        Assert.Equal(fullScaled.Count, fastScaled.Count);
+        for (int i = 0; i < fullScaled.Count; i++)
+        {
+            Assert.Equal(fullScaled[i].GlyphIndex, fastScaled[i].GlyphIndex);
+            Assert.Equal(fullScaled[i].Cluster, fastScaled[i].Cluster);
+            Assert.Equal(fullScaled[i].CodePoint, fastScaled[i].CodePoint);
+            Assert.Equal(fullScaled[i].AdvanceX, fastScaled[i].AdvanceX);
+            Assert.Equal(fullScaled[i].AdvanceY, fastScaled[i].AdvanceY);
+            Assert.Equal(fullScaled[i].OffsetX, fastScaled[i].OffsetX);
+            Assert.Equal(fullScaled[i].OffsetY, fastScaled[i].OffsetY);
+            Assert.Equal(fullScaled[i].Flags, fastScaled[i].Flags);
+        }
+
+        using var fastBuf = new ShapingBuffer();
+        using var fullBuf = new ShapingBuffer();
+        OpenTypeTextShaper.ShapeDesignUnits(text, font, TextShapingOptions.Default, fastBuf);
+        OpenTypeTextShaper.ShapeDesignUnits(text, font, verifyOptions, fullBuf);
+
+        Assert.Equal(fullBuf.Count, fastBuf.Count);
+        for (int i = 0; i < fullBuf.Count; i++)
+        {
+            Assert.Equal(fullBuf[i].GlyphId, fastBuf[i].GlyphId);
+            Assert.Equal(fullBuf[i].AdvanceX, fastBuf[i].AdvanceX);
+            Assert.Equal(fullBuf[i].OffsetX, fastBuf[i].OffsetX);
+            Assert.Equal(fullBuf[i].OffsetY, fastBuf[i].OffsetY);
+            Assert.Equal(fullBuf[i].Flags, fastBuf[i].Flags);
+        }
+    }
+
+    [Fact]
+    public void GlyphCoverageTransferDirectExponentsAndRgbFir5MatchCppAbi()
+    {
+        Assert.Equal(14u, GlyphCoverageTransfer.DirectBackgroundExponent(0.5f).Encoding);
+        Assert.Equal(30u, GlyphCoverageTransfer.DirectBackgroundExponent(1.0f).Encoding);
+        Assert.Equal(78u, GlyphCoverageTransfer.DirectBackgroundExponent(2.5f).Encoding);
+        Assert.True(GlyphCoverageTransfer.DirectBackgroundExponentStep(0).IsDirectBackgroundExponent);
+        Assert.True(GlyphCoverageTransfer.DirectBackgroundExponentStep(64).IsDirectBackgroundExponent);
+        Assert.False(GlyphCoverageTransfer.GdiPlusGrayscale(12).IsDirectBackgroundExponent);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => GlyphCoverageTransfer.DirectBackgroundExponentStep(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => GlyphCoverageTransfer.DirectBackgroundExponentStep(65));
+        Assert.Throws<ArgumentOutOfRangeException>(() => GlyphCoverageTransfer.DirectBackgroundExponent(0.25f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => GlyphCoverageTransfer.DirectBackgroundExponent(3.0f));
+
+        Assert.Equal(2u, (uint)NativeRgbGlyphFilter.Fir5_8X8);
+        var fir5WithTransfer = new NativeSceneRgbGlyphDraw(
+            2u,
+            NativeRgbGlyphFilter.Fir5_8X8,
+            1u,
+            1f,
+            0f,
+            1f,
+            1f,
+            GlyphCoverageTransfer.DirectBackgroundExponent(1.25f));
+        Assert.True(fir5WithTransfer.IsCanonical);
+
+        var invalidGdiOnRgb = new NativeSceneRgbGlyphDraw(
+            2u,
+            NativeRgbGlyphFilter.Fir5_8X8,
+            1u,
+            1f,
+            0f,
+            1f,
+            1f,
+            GlyphCoverageTransfer.GdiPlusGrayscale(4));
+        Assert.False(invalidGdiOnRgb.IsCanonical);
+    }
+
+    [Fact]
+    public void GpuLayerEffectsExecutesAllSixCanonicalSplitShadersOnLiveWebGpuDevice()
+    {
+        WgpuContext context = HeadlessWindow.Shared.Context;
+        const uint w = 16;
+        const uint h = 16;
+
+        byte[] redPixels = new byte[w * h * 4];
+        byte[] halfPixels = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++)
+        {
+            redPixels[i * 4 + 0] = 255;
+            redPixels[i * 4 + 1] = 0;
+            redPixels[i * 4 + 2] = 0;
+            redPixels[i * 4 + 3] = 255;
+
+            halfPixels[i * 4 + 0] = 128;
+            halfPixels[i * 4 + 1] = 128;
+            halfPixels[i * 4 + 2] = 128;
+            halfPixels[i * 4 + 3] = 255;
+        }
+
+        using var source = new GpuTexture(
+            context, w, h, TextureFormat.Rgba8Unorm,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            "LayerEffects Test Source");
+        source.WritePixels<byte>(redPixels);
+
+        using var factor = new GpuTexture(
+            context, w, h, TextureFormat.Rgba8Unorm,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            "LayerEffects Test Factor");
+        factor.WritePixels<byte>(halfPixels);
+
+        using var dest = new GpuTexture(
+            context, w, h, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc | TextureUsage.TextureBinding,
+            "LayerEffects Test Dest");
+
+        using var effects = new GpuLayerEffects(context);
+
+        // 1. ColorMatrix: invert RGB (red -> cyan).
+        effects.ApplyColorMatrix(
+            source,
+            dest,
+            new Vector4(-1f, 0f, 0f, 0f),
+            new Vector4(0f, -1f, 0f, 0f),
+            new Vector4(0f, 0f, -1f, 0f),
+            new Vector4(0f, 0f, 0f, 1f),
+            new Vector4(1f, 1f, 1f, 0f));
+        byte[] inverted = dest.ReadPixels();
+        AssertPixelApprox(inverted, w, 8, 8, 0, 255, 255, 255);
+
+        // 2. FactorMultiply: red * 0.5 -> ~(128, 0, 0, 255).
+        effects.ApplyFactorMultiply(source, factor, dest, scale: 1f);
+        byte[] modulated = dest.ReadPixels();
+        AssertPixelApprox(modulated, w, 8, 8, 128, 0, 0, 255);
+
+        // 3. Smoke-execute the other 4 canonical split shaders on live GPU.
+        Span<Vector4> block = stackalloc Vector4[8];
+        block[0] = new Vector4(w, h, 0f, 0f);
+        effects.Apply(GpuLayerEffectKind.Composite, block, source, factor, dest);
+        effects.Apply(GpuLayerEffectKind.Convolution, block, source, null, dest);
+        effects.Apply(GpuLayerEffectKind.Lighting, block, source, null, dest);
+        effects.Apply(GpuLayerEffectKind.MaterialNoise, block, source, null, dest);
+    }
+
+    [Fact]
+    public void NativeTextureRetainedUnmaskedRendersStraightAndPremultipliedTextures()
+    {
+        using var window = new HeadlessWindow(64, 32);
+        byte[] straightHalfRed = new byte[16 * 16 * 4];
+        byte[] premulHalfBlue = new byte[16 * 16 * 4];
+        for (int i = 0; i < 16 * 16; i++)
+        {
+            straightHalfRed[i * 4 + 0] = 255;
+            straightHalfRed[i * 4 + 3] = 128;
+
+            premulHalfBlue[i * 4 + 2] = 128;
+            premulHalfBlue[i * 4 + 3] = 128;
+        }
+
+        using var texStraight = new GpuTexture(
+            window.Context, 16, 16, TextureFormat.Rgba8Unorm,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            "Straight Half Red",
+            alphaMode: GpuTextureAlphaMode.Straight);
+        texStraight.WritePixels<byte>(straightHalfRed);
+
+        using var texPremul = new GpuTexture(
+            window.Context, 16, 16, TextureFormat.Rgba8Unorm,
+            TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            "Premul Half Blue",
+            alphaMode: GpuTextureAlphaMode.Premultiplied);
+        texPremul.WritePixels<byte>(premulHalfBlue);
+
+        window.Content = new DualTextureVisual(texStraight, texPremul);
+        window.Render();
+        byte[] pixels = window.ReadPixels();
+
+        // White background + 50% red straight => ~(255, 127, 127, 255).
+        AssertPixelApprox(pixels, window.Width, 8, 8, 255, 127, 127, 255);
+        // White background + 50% blue premul => ~(127, 127, 255, 255).
+        AssertPixelApprox(pixels, window.Width, 40, 8, 127, 127, 255, 255);
+    }
+
+    [Fact]
+    public void NativeRound2WireAndCAbiStructSizesMatchCppAndRust()
+    {
+        Assert.Equal(3u, (uint)NativeAnalyticPrimitiveKind.Shadow);
+        Assert.Equal(4u, (uint)NativeGroupEffectKind.WpfShader);
+        Assert.Equal(64UL, (ulong)NativeEngineOptionsFlags.GroupsBeforeRootPass);
+        Assert.Equal(128UL, (ulong)NativeEngineOptionsFlags.TrustedSceneStream);
+        Assert.Equal(256UL, (ulong)NativeEngineOptionsFlags.MemoryProfileBrowser);
+
+        Assert.Equal(16, Unsafe.SizeOf<NativeGlyphOutlineKey>());
+        Assert.Equal(48, Unsafe.SizeOf<NativeRegisteredGlyphOutline>());
+        Assert.Equal(24, Unsafe.SizeOf<NativeSceneGlyphKey>());
+        Assert.Equal(56, Unsafe.SizeOf<NativeScenePerspectiveComposite>());
+        Assert.Equal(16, Unsafe.SizeOf<NativeSceneDeltaRange>());
+        Assert.Equal(56, Unsafe.SizeOf<NativeSceneDelta>());
+        Assert.Equal(24, Unsafe.SizeOf<NativeSceneStoreMetrics>());
+        Assert.Equal(56, Unsafe.SizeOf<NativeUploadCounters>());
+        Assert.Equal(448, Unsafe.SizeOf<NativeMemoryCensus>());
+        Assert.Equal(256, Unsafe.SizeOf<NativeFrameCounters>());
+        Assert.Equal(40, Unsafe.SizeOf<NativePipelineRecordInfo>());
+        Assert.Equal(40, Unsafe.SizeOf<NativePrewarmStatus>());
+
+        byte[] destination = new byte[8192];
+        var builder = new NativeSceneStreamBuilder(destination, sceneId: 500, generation: 1, commandCapacity: 8, resourceCapacity: 8);
+
+        byte[] bgra = new byte[16];
+        byte[] r8 = new byte[4];
+        byte[] nested = new byte[32];
+        Assert.True(builder.TryAddBgra8ImageResource(1, 1, bgra, out _));
+        Assert.True(builder.TryAddR8ImageResource(2, 1, r8, out _));
+        Assert.True(builder.TryAddPictureImageResource(3, 1, 8, 8, nested, out _));
+
+        NativeSceneGlyphKey[] glyphKeys = [new NativeSceneGlyphKey(new NativeGlyphOutlineKey(7UL, 42u), 16f, 0.25f)];
+        Assert.True(builder.TryAddGlyphOutlineKeysResource(4, 1, glyphKeys, out _));
+
+        var perspective = new NativeScenePerspectiveComposite(
+            sampling: 1u,
+            1f, 0f, 0f,
+            0f, 1f, 0f,
+            0f, 0f, 1f);
+        Assert.True(builder.TryAddPerspectiveCompositeResource(5, 1, in perspective, out uint perspRes));
+
+        var perspLayer = new NativeSceneLayer(
+            opacity: 1f,
+            blendMode: GpuBlendMode.SrcOver,
+            flags: NativeSceneLayerFlags.Bounds | NativeSceneLayerFlags.Perspective,
+            bounds: new NativeImageRect(0f, 0f, 64f, 64f),
+            tileCompositeResourceIndex: perspRes);
+        Assert.True(builder.TryPushLayer(1, in perspLayer));
+        Assert.True(builder.TryPopLayer(2));
+        Assert.True(builder.TryBuild(out ReadOnlySpan<byte> stream));
+        Assert.True(stream.Length > 0);
+    }
+
+    [Fact]
+    public void GpuPictureNativeSceneCompilerOptInCompactGlyphsReducesWireSize()
+    {
+        using var picture = new GpuPicture(
+            [
+                new RenderCommand
+                {
+                    Type = RenderCommandType.DrawText,
+                    Text = "Hello ProGPU Compact Glyphs!",
+                    Font = InterFontFamily.Regular,
+                    FontSize = 18f,
+                    Brush = new SolidColorBrush(Vector4.One),
+                    Position = new Vector2(10f, 24f),
+                    PreferGlyphAtlas = true
+                }
+            ],
+            Array.Empty<Vector2>(),
+            Array.Empty<double>(),
+            Array.Empty<Line3D>(),
+            Array.Empty<float>());
+
+        Assert.True(GpuPictureNativeSceneCompiler.TryCompile(
+            picture,
+            sceneId: 700,
+            generation: 1,
+            NativePictureCompileOptions.Default,
+            out NativeCompiledPicture? standard,
+            out _));
+        Assert.True(GpuPictureNativeSceneCompiler.TryCompile(
+            picture,
+            sceneId: 701,
+            generation: 1,
+            NativePictureCompileOptions.Default with { UseCompactGlyphs = true },
+            out NativeCompiledPicture? compact,
+            out _));
+
+        Assert.NotNull(standard);
+        Assert.NotNull(compact);
+        Assert.True(
+            compact!.Stream.Length < standard!.Stream.Length,
+            $"Expected compact glyph stream ({compact.Stream.Length}B) to be smaller than 64B positioned stream ({standard.Stream.Length}B).");
+    }
+
+    private sealed class DualTextureVisual(GpuTexture left, GpuTexture right) : FrameworkElement
+    {
+        public override void OnRender(DrawingContext context)
+        {
+            context.DrawRectangle(new SolidColorBrush(Vector4.One), null, new Rect(0, 0, 64, 32));
+            context.DrawTexture(left, new Rect(0, 0, 16, 16));
+            context.DrawTexture(right, new Rect(32, 0, 16, 16));
+        }
     }
 
     private static void AssertPixelApprox(byte[] pixels, uint width, int x, int y, byte r, byte g, byte b, byte a)

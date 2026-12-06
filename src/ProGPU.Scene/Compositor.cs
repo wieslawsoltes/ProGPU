@@ -1463,6 +1463,8 @@ public unsafe partial class Compositor : IDisposable
     private readonly List<CompiledEffectVersion> _compiledEffectOwners = new();
     private readonly Dictionary<TextureCacheKey, CachedBindGroup> _persistentTextureBindGroups = new();
     private readonly List<GpuBrush> _activeBrushes = new();
+    private Dictionary<int, int>? _activeBrushHead = new();
+    private List<int>? _activeBrushNext = new();
     private readonly List<GpuTextStyle> _activeTextStyles = new();
     private int _legacyTextVertexCount;
     private readonly List<GpuGradientStop> _activeGradientStops = new();
@@ -2450,9 +2452,9 @@ public unsafe partial class Compositor : IDisposable
                 Shaders.TextShader,
                 "TextShader");
             var texShaderModule = _pipelineCache.GetOrCreateShader(
-                "Texture",
-                Shaders.TextureShader,
-                "TextureShader");
+                "NativeTextureRetainedUnmasked",
+                Shaders.NativeTextureRetainedUnmaskedShader,
+                "NativeTextureRetainedUnmaskedShader");
             Span<VertexAttribute> vectorAttrs = stackalloc VertexAttribute[8];
             vectorAttrs[0] = new VertexAttribute { Format = VertexFormat.Float32x2, Offset = 0, ShaderLocation = 0 }; // Position
             vectorAttrs[1] = new VertexAttribute { Format = VertexFormat.Float32x4, Offset = 8, ShaderLocation = 1 }; // Color
@@ -2554,7 +2556,7 @@ public unsafe partial class Compositor : IDisposable
                     texShaderModule,
                     vectorVertexLayouts,
                     "vs_main",
-                    "fs_main_unmasked",
+                    "fs_retained_image_unmasked",
                     RenderFormat,
                     PrimitiveTopology.TriangleList,
                     enableBlend: true,
@@ -2594,7 +2596,7 @@ public unsafe partial class Compositor : IDisposable
                     texShaderModule,
                     vectorVertexLayouts,
                     "vs_main",
-                    "fs_main_unmasked",
+                    "fs_retained_image_unmasked",
                     RenderFormat,
                     PrimitiveTopology.TriangleList,
                     enableBlend: true,
@@ -3188,7 +3190,7 @@ public unsafe partial class Compositor : IDisposable
             ReleaseCompiledSceneAnalyticMaskResources();
             ReleaseCompiledSceneRetainedResources();
             _currentSolidRoundedPrimitiveCount = 0;
-            _activeBrushes.Clear();
+            ClearActiveBrushes();
             _activeTextStyles.Clear();
             _hintedGlyphPaints?.Clear();
             _legacyTextVertexCount = 0;
@@ -3755,6 +3757,7 @@ SceneStateUploadComplete:
         BindGroup* currentMaskBindGroup = null;
         bool? currentPipelineHasMask = null;
         byte? currentVectorPipelineKind = null;
+        RenderPipeline* currentTexturePipeline = null;
 
         var drawCallCount = _drawCalls.Count;
         if (_compiledRenderBundle != null && !DamageRect.HasValue)
@@ -3804,11 +3807,18 @@ SceneStateUploadComplete:
                         _context.Api.RenderPassEncoderSetBindGroup(pass, 1, *pPathAtlas, 0, null);
                     }
                     _context.Api.RenderPassEncoderSetBindGroup(pass, 2, maskBindGroup, 0, null);
+                    if (currentType != DrawCallType.Vector)
+                    {
+                        var buffer = _vectorVertexBuffer.BufferPtr;
+                        _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _vectorVertexBuffer.Size);
+                        _context.Api.RenderPassEncoderSetIndexBuffer(pass, _vectorIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _vectorIndexBuffer.Size);
+                    }
                     currentType = DrawCallType.Vector;
                     currentBlendMode = dc.BlendMode;
                     currentMaskBindGroup = maskBindGroup;
                     currentPipelineHasMask = hasMask;
                     currentVectorPipelineKind = vectorPipelineKind;
+                    currentTexturePipeline = null;
                 }
                 else if (currentMaskBindGroup != maskBindGroup)
                 {
@@ -3816,9 +3826,6 @@ SceneStateUploadComplete:
                     currentMaskBindGroup = maskBindGroup;
                 }
 
-                var buffer = _vectorVertexBuffer.BufferPtr;
-                _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _vectorVertexBuffer.Size);
-                _context.Api.RenderPassEncoderSetIndexBuffer(pass, _vectorIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _vectorIndexBuffer.Size);
                 _context.Api.RenderPassEncoderDrawIndexed(pass, dc.IndexCount, 1, dc.IndexStart, 0, 0);
             }
             else if (dc.Type == DrawCallType.Text)
@@ -3882,23 +3889,31 @@ SceneStateUploadComplete:
                     hasMask: hasMask);
                 var maskBindGroup = GetDrawCallMaskBindGroup(dc, isOffscreen: false);
 
-                _context.Api.RenderPassEncoderSetPipeline(pass, activePipeline);
-                fixed (BindGroup** pGrp = &_textureUniformBindGroup)
+                if (currentType != DrawCallType.Texture || currentTexturePipeline != activePipeline)
                 {
-                    _context.Api.RenderPassEncoderSetBindGroup(pass, 0, *pGrp, 0, null);
+                    _context.Api.RenderPassEncoderSetPipeline(pass, activePipeline);
+                    if (currentType != DrawCallType.Texture)
+                    {
+                        fixed (BindGroup** pGrp = &_textureUniformBindGroup)
+                        {
+                            _context.Api.RenderPassEncoderSetBindGroup(pass, 0, *pGrp, 0, null);
+                        }
+                        var buffer = _textureVertexBuffer.BufferPtr;
+                        _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _textureVertexBuffer.Size);
+                        _context.Api.RenderPassEncoderSetIndexBuffer(pass, _textureIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _textureIndexBuffer.Size);
+                    }
+                    _context.Api.RenderPassEncoderSetBindGroup(pass, 2, maskBindGroup, 0, null);
+                    currentMaskBindGroup = maskBindGroup;
+                    currentType = DrawCallType.Texture;
+                    currentBlendMode = dc.BlendMode;
+                    currentPipelineHasMask = hasMask;
+                    currentTexturePipeline = activePipeline;
                 }
-                var buffer = _textureVertexBuffer.BufferPtr;
-                _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _textureVertexBuffer.Size);
-                _context.Api.RenderPassEncoderSetIndexBuffer(pass, _textureIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _textureIndexBuffer.Size);
-                if (currentMaskBindGroup != maskBindGroup || currentType != DrawCallType.Texture || currentBlendMode != dc.BlendMode)
+                else if (currentMaskBindGroup != maskBindGroup)
                 {
                     _context.Api.RenderPassEncoderSetBindGroup(pass, 2, maskBindGroup, 0, null);
                     currentMaskBindGroup = maskBindGroup;
                 }
-
-                currentType = DrawCallType.Texture;
-                currentBlendMode = dc.BlendMode;
-                currentPipelineHasMask = hasMask;
 
                 var cachedBg = GetOrCreatePersistentTextureBindGroup(
                     texture,
@@ -13052,31 +13067,99 @@ CompilePathStroke:
                 Matrix4x4.CreateTranslation(-tilePattern.Origin.X, -tilePattern.Origin.Y, 0f));
         }
 
-        for (int i = 0; i < _activeBrushes.Count; i++)
+        int brushHash = ComputeBrushHash(in gpuBrush);
+        EnsureActiveBrushIndex();
+        var activeBrushSpan = CollectionsMarshal.AsSpan(_activeBrushes);
+        if (_activeBrushHead!.TryGetValue(brushHash, out int bucketIndex))
         {
-            if (BrushesEqual(_activeBrushes[i], gpuBrush))
+            while (bucketIndex >= 0)
             {
-                TrimGradientStops((uint)gradientStopStart);
-                return (float)i;
+                if (BrushesEqual(in activeBrushSpan[bucketIndex], in gpuBrush))
+                {
+                    TrimGradientStops((uint)gradientStopStart);
+                    return (float)bucketIndex;
+                }
+                bucketIndex = _activeBrushNext![bucketIndex];
             }
         }
 
         if (perlinNoiseBrush != null && !ApplyPerlinNoiseTable(ref gpuBrush, perlinNoiseBrush.Seed))
         {
             gpuBrush.ColorInterpolationMode = 0u;
+            brushHash = ComputeBrushHash(in gpuBrush);
         }
 
         if (_activeBrushes.Count < MaxBrushes)
         {
+            int newIndex = _activeBrushes.Count;
             _activeBrushes.Add(gpuBrush);
-            return (float)(_activeBrushes.Count - 1);
+            _activeBrushNext!.Add(_activeBrushHead.TryGetValue(brushHash, out int prevHead) ? prevHead : -1);
+            _activeBrushHead[brushHash] = newIndex;
+            return (float)newIndex;
         }
 
         TrimGradientStops((uint)gradientStopStart);
         return 0f;
     }
 
-    private bool BrushesEqual(GpuBrush a, GpuBrush b)
+    private void ClearActiveBrushes()
+    {
+        _activeBrushes.Clear();
+        _activeBrushHead?.Clear();
+        _activeBrushNext?.Clear();
+    }
+
+    private void EnsureActiveBrushIndex()
+    {
+        if (_activeBrushHead == null || _activeBrushNext == null || _activeBrushNext.Count != _activeBrushes.Count)
+        {
+            RebuildActiveBrushIndex();
+        }
+    }
+
+    private void RebuildActiveBrushIndex()
+    {
+        _activeBrushHead ??= new Dictionary<int, int>();
+        _activeBrushNext ??= new List<int>();
+        _activeBrushHead.Clear();
+        _activeBrushNext.Clear();
+        var span = CollectionsMarshal.AsSpan(_activeBrushes);
+        for (int i = 0; i < span.Length; i++)
+        {
+            int hash = ComputeBrushHash(in span[i]);
+            _activeBrushNext.Add(_activeBrushHead.TryGetValue(hash, out int prevHead) ? prevHead : -1);
+            _activeBrushHead[hash] = i;
+        }
+    }
+
+    private static int ComputeBrushHash(in GpuBrush b)
+    {
+        var hash = new HashCode();
+        hash.Add(b.Type);
+        hash.Add(b.Opacity);
+        hash.Add(b.StartPoint);
+        hash.Add(b.EndPoint);
+        hash.Add(b.Center);
+        hash.Add(b.Radius);
+        hash.Add(b.RadiusY);
+        hash.Add(b.SpreadMethod);
+        hash.Add(b.ColorInterpolationMode);
+        hash.Add(b.StopCount);
+        hash.Add(b.Color0);
+        hash.Add(b.Color1);
+        hash.Add(b.Color2);
+        hash.Add(b.Color3);
+        hash.Add(b.Offsets);
+        hash.Add(b.CoordinateTransform0);
+        hash.Add(b.CoordinateTransform1);
+        if (b.Type == 9)
+        {
+            hash.Add(b.StopOffset);
+        }
+        return hash.ToHashCode();
+    }
+
+    private bool BrushesEqual(in GpuBrush a, in GpuBrush b)
     {
         if (a.Type != b.Type ||
             a.Opacity != b.Opacity ||
@@ -13109,7 +13192,7 @@ CompilePathStroke:
             return false;
         }
 
-        return !UsesAuxiliaryBrushRecords(a.Type) || GradientStopsEqual(a, b);
+        return !UsesAuxiliaryBrushRecords(a.Type) || GradientStopsEqual(in a, in b);
     }
 
     private float RegisterTextStyle(
@@ -13119,15 +13202,24 @@ CompilePathStroke:
         var solid = brush as SolidColorBrush;
         Vector4 color = solid?.Color ?? Vector4.One;
         color.W *= (brush?.Opacity ?? 1f) * _activeOpacity;
+        uint mode = (uint)textRenderingMode;
+        var span = CollectionsMarshal.AsSpan(_activeTextStyles);
+        for (int i = 0; i < span.Length; i++)
+        {
+            if (span[i].TextRenderingMode == mode && span[i].Color == color)
+            {
+                return i;
+            }
+        }
         _activeTextStyles.Add(new GpuTextStyle
         {
             Color = color,
-            TextRenderingMode = (uint)textRenderingMode
+            TextRenderingMode = mode
         });
         return _activeTextStyles.Count - 1;
     }
 
-    private bool GradientStopsEqual(GpuBrush a, GpuBrush b)
+    private bool GradientStopsEqual(in GpuBrush a, in GpuBrush b)
     {
         for (var i = 0; i < a.StopCount; i++)
         {
@@ -18277,7 +18369,7 @@ CompilePathStroke:
         _textureVerticesList.Clear();
         _textureIndicesList.Clear();
         _drawCalls.Clear();
-        _activeBrushes.Clear();
+        ClearActiveBrushes();
         _activeTextStyles.Clear();
         _hintedGlyphPaints?.Clear();
         _legacyTextVertexCount = 0;
@@ -18475,6 +18567,7 @@ CompilePathStroke:
         BindGroup* currentMaskBindGroup = null;
         bool? currentPipelineHasMask = null;
         byte? currentVectorPipelineKind = null;
+        RenderPipeline* currentTexturePipeline = null;
         _advancedBlendPassResourceCount = 0;
         bool hasHostBackdrop = HasHostBackdropDrawCall(targetTexture);
         bool hasAdvancedBlend = TryGetAdvancedBlendSourceCapacity(
@@ -18637,11 +18730,18 @@ CompilePathStroke:
                         _context.Api.RenderPassEncoderSetBindGroup(pass, 1, *pPathAtlas, 0, null);
                     }
                     _context.Api.RenderPassEncoderSetBindGroup(pass, 2, maskBindGroup, 0, null);
+                    if (currentType != DrawCallType.Vector)
+                    {
+                        var buffer = _vectorVertexBuffer.BufferPtr;
+                        _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _vectorVertexBuffer.Size);
+                        _context.Api.RenderPassEncoderSetIndexBuffer(pass, _vectorIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _vectorIndexBuffer.Size);
+                    }
                     currentType = DrawCallType.Vector;
                     currentBlendMode = dc.BlendMode;
                     currentMaskBindGroup = maskBindGroup;
                     currentPipelineHasMask = hasMask;
                     currentVectorPipelineKind = vectorPipelineKind;
+                    currentTexturePipeline = null;
                 }
                 else if (currentMaskBindGroup != maskBindGroup)
                 {
@@ -18649,9 +18749,6 @@ CompilePathStroke:
                     currentMaskBindGroup = maskBindGroup;
                 }
 
-                var buffer = _vectorVertexBuffer.BufferPtr;
-                _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _vectorVertexBuffer.Size);
-                _context.Api.RenderPassEncoderSetIndexBuffer(pass, _vectorIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _vectorIndexBuffer.Size);
                 _context.Api.RenderPassEncoderDrawIndexed(pass, dc.IndexCount, 1, dc.IndexStart, 0, 0);
             }
             else if (dc.Type == DrawCallType.Text)
@@ -18715,23 +18812,31 @@ CompilePathStroke:
                     hasMask: hasMask);
                 var maskBindGroup = GetDrawCallMaskBindGroup(dc, isOffscreen: true);
 
-                _context.Api.RenderPassEncoderSetPipeline(pass, activePipeline);
-                fixed (BindGroup** pGrp = &_textureUniformBindGroupOffscreen)
+                if (currentType != DrawCallType.Texture || currentTexturePipeline != activePipeline)
                 {
-                    _context.Api.RenderPassEncoderSetBindGroup(pass, 0, *pGrp, 0, null);
+                    _context.Api.RenderPassEncoderSetPipeline(pass, activePipeline);
+                    if (currentType != DrawCallType.Texture)
+                    {
+                        fixed (BindGroup** pGrp = &_textureUniformBindGroupOffscreen)
+                        {
+                            _context.Api.RenderPassEncoderSetBindGroup(pass, 0, *pGrp, 0, null);
+                        }
+                        var buffer = _textureVertexBuffer.BufferPtr;
+                        _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _textureVertexBuffer.Size);
+                        _context.Api.RenderPassEncoderSetIndexBuffer(pass, _textureIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _textureIndexBuffer.Size);
+                    }
+                    _context.Api.RenderPassEncoderSetBindGroup(pass, 2, maskBindGroup, 0, null);
+                    currentMaskBindGroup = maskBindGroup;
+                    currentType = DrawCallType.Texture;
+                    currentBlendMode = dc.BlendMode;
+                    currentPipelineHasMask = hasMask;
+                    currentTexturePipeline = activePipeline;
                 }
-                var buffer = _textureVertexBuffer.BufferPtr;
-                _context.Api.RenderPassEncoderSetVertexBuffer(pass, 0, buffer, 0, _textureVertexBuffer.Size);
-                _context.Api.RenderPassEncoderSetIndexBuffer(pass, _textureIndexBuffer.BufferPtr, IndexFormat.Uint32, 0, _textureIndexBuffer.Size);
-                if (currentMaskBindGroup != maskBindGroup || currentType != DrawCallType.Texture || currentBlendMode != dc.BlendMode)
+                else if (currentMaskBindGroup != maskBindGroup)
                 {
                     _context.Api.RenderPassEncoderSetBindGroup(pass, 2, maskBindGroup, 0, null);
                     currentMaskBindGroup = maskBindGroup;
                 }
-
-                currentType = DrawCallType.Texture;
-                currentBlendMode = dc.BlendMode;
-                currentPipelineHasMask = hasMask;
 
                 var cachedBg = GetOrCreatePersistentTextureBindGroup(
                     texture,
@@ -19066,6 +19171,7 @@ CompilePathStroke:
             RestoreList(_textureIndicesList, savedTextureIndices, savedTextureIndicesCount);
             RestoreList(_drawCalls, savedDrawCalls, savedDrawCallsCount);
             RestoreList(_activeBrushes, savedActiveBrushes, savedActiveBrushesCount);
+            RebuildActiveBrushIndex();
             RestoreList(_activeTextStyles, savedActiveTextStyles, savedActiveTextStylesCount);
             if (savedHintedPaints != null)
                 RestoreList(_hintedGlyphPaints!, savedHintedPaints, savedHintedPaintCount);
@@ -19194,7 +19300,7 @@ CompilePathStroke:
         _textureVerticesList.Clear();
         _textureIndicesList.Clear();
         _drawCalls.Clear();
-        _activeBrushes.Clear();
+        ClearActiveBrushes();
         _activeGradientStops.Clear();
         _compiledTextRecords.Clear();
 
@@ -19571,6 +19677,7 @@ CompilePathStroke:
             RestoreList(_textureIndicesList, dxfSavedTextureIndices, dxfSavedTextureIndicesCount);
             RestoreList(_drawCalls, dxfSavedDrawCalls, dxfSavedDrawCallsCount);
             RestoreList(_activeBrushes, dxfSavedActiveBrushes, dxfSavedActiveBrushesCount);
+            RebuildActiveBrushIndex();
             RestoreList(_activeGradientStops, dxfSavedActiveGradientStops, dxfSavedActiveGradientStopsCount);
             RestoreList(_compiledTextRecords, dxfSavedCompiledTextRecords, dxfSavedCompiledTextRecordsCount);
 
@@ -19665,7 +19772,7 @@ CompilePathStroke:
         _textureVerticesList.Clear();
         _textureIndicesList.Clear();
         _drawCalls.Clear();
-        _activeBrushes.Clear();
+        ClearActiveBrushes();
         _activeGradientStops.Clear();
         _compiledTextRecords.Clear();
 
@@ -20111,6 +20218,7 @@ CompilePathStroke:
             RestoreList(_textureIndicesList, dxfSavedTextureIndices, dxfSavedTextureIndicesCount);
             RestoreList(_drawCalls, dxfSavedDrawCalls, dxfSavedDrawCallsCount);
             RestoreList(_activeBrushes, dxfSavedActiveBrushes, dxfSavedActiveBrushesCount);
+            RebuildActiveBrushIndex();
             RestoreList(_activeGradientStops, dxfSavedActiveGradientStops, dxfSavedActiveGradientStopsCount);
             RestoreList(_compiledTextRecords, dxfSavedCompiledTextRecords, dxfSavedCompiledTextRecordsCount);
 
@@ -21728,7 +21836,6 @@ CompilePathStroke:
             }
 
             if (type == DrawCallType.Texture &&
-                textureAlphaMode == GpuTextureAlphaMode.Premultiplied &&
                 !hasMask)
             {
                 var cachedPipeline = isOffscreen
@@ -21803,6 +21910,9 @@ CompilePathStroke:
         string baseName;
         ShaderModule* shaderModule;
         PipelineLayout* pipelineLayout;
+        bool writesMaskTarget = overrideFormat == TextureFormat.R8Unorm;
+        bool useRetainedUnmaskedTexture =
+            type == DrawCallType.Texture && !hasMask && !writesMaskTarget;
         if (type == DrawCallType.Vector)
         {
             baseName = isOffscreen ? "Vector_Offscreen" : "Vector";
@@ -21812,7 +21922,12 @@ CompilePathStroke:
         else if (type == DrawCallType.Texture)
         {
             baseName = isOffscreen ? "Texture_Offscreen" : "Texture";
-            shaderModule = _pipelineCache.GetOrCreateShader("Texture", Shaders.TextureShader, "TextureShader");
+            shaderModule = useRetainedUnmaskedTexture
+                ? _pipelineCache.GetOrCreateShader(
+                    "NativeTextureRetainedUnmasked",
+                    Shaders.NativeTextureRetainedUnmaskedShader,
+                    "NativeTextureRetainedUnmaskedShader")
+                : _pipelineCache.GetOrCreateShader("Texture", Shaders.TextureShader, "TextureShader");
             pipelineLayout = isOffscreen ? _texturePipelineLayoutOffscreen : _texturePipelineLayout;
         }
         else
@@ -21841,15 +21956,20 @@ CompilePathStroke:
                 Attributes = attribsPtr
             };
 
-            bool writesMaskTarget = overrideFormat == TextureFormat.R8Unorm;
-            var fragmentEntryPoint = GetFragmentEntryPoint(
-                type,
-                blendMode,
-                textureAlphaMode,
-                writesMaskTarget,
-                hasMask);
-            var sourceAlphaMode = GetPipelineSourceAlphaMode(type, blendMode, textureAlphaMode, writesMaskTarget);
-            string alphaModeKey = type == DrawCallType.Texture ? $"_{textureAlphaMode}" : string.Empty;
+            var fragmentEntryPoint = useRetainedUnmaskedTexture
+                ? "fs_retained_image_unmasked"
+                : GetFragmentEntryPoint(
+                    type,
+                    blendMode,
+                    textureAlphaMode,
+                    writesMaskTarget,
+                    hasMask);
+            var sourceAlphaMode = useRetainedUnmaskedTexture
+                ? GpuTextureAlphaMode.Premultiplied
+                : GetPipelineSourceAlphaMode(type, blendMode, textureAlphaMode, writesMaskTarget);
+            string alphaModeKey = type == DrawCallType.Texture
+                ? (useRetainedUnmaskedTexture ? "_RetainedUnmasked" : $"_{textureAlphaMode}")
+                : string.Empty;
             string fragmentKey = fragmentEntryPoint == "fs_main" ? string.Empty : $"_{fragmentEntryPoint}";
             string pipelineKey = overrideFormat.HasValue
                 ? $"{baseName}_{blendMode}_{overrideFormat.Value}{alphaModeKey}{fragmentKey}"
