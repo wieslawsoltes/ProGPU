@@ -349,6 +349,11 @@ pub const MODULES: &[(&str, &str)] = &[
     ("path_operation", PATH_OPERATION),
     ("path_operation_finalizer", PATH_OPERATION_FINALIZER),
     ("ray_tracing_compute_bvh", RAY_TRACING_COMPUTE_BVH),
+];
+
+/// Hardware ray tracing WGSL extension modules that require optional WebGPU device features
+/// (`EXPERIMENTAL_RAY_QUERY` or `EXPERIMENTAL_RAY_TRACING_PIPELINES`).
+pub const RAY_TRACING_EXTENSION_MODULES: &[(&str, &str)] = &[
     ("ray_tracing_query", RAY_TRACING_QUERY),
     ("ray_tracing_pipeline", RAY_TRACING_PIPELINE),
 ];
