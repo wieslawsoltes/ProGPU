@@ -210,7 +210,10 @@ impl RayTracingRenderer {
                         closest_hit: RayTracingStageDesc::new(&module, Some("closest_hit")),
                         any_hit: None,
                     }],
-                    max_recursion_depth: 2,
+                    // `RayTracingPipeline.wgsl` loops iteratively in `@ray_generation` (never tracing
+                    // recursively from closest-hit/miss), so depth 1 satisfies Vulkan minimum limits
+                    // including software adapters like Mesa Lavapipe (`max_ray_recursion_depth == 1`).
+                    max_recursion_depth: 1,
                 })?;
             (Some(bgl), Some(pipeline))
         } else {

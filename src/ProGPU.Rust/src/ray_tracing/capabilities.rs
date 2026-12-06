@@ -334,6 +334,7 @@ pub fn recommended_device_limits(
         && available.contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)
     {
         limits = limits.using_minimum_supported_ray_tracing_pipeline_values();
+        limits.max_ray_recursion_depth = adapter_limits.max_ray_recursion_depth.max(1);
     }
     limits
 }
