@@ -259,8 +259,27 @@ fn source_checkout() -> Option<PathBuf> {
         Some(dir) => PathBuf::from(dir),
         None => Path::new(&env::var_os("CARGO_MANIFEST_DIR")?).join("../../.."),
     };
-    let candidate = candidate.canonicalize().ok()?;
+    let candidate = strip_verbatim_prefix(candidate.canonicalize().ok()?);
     candidate.join("src/ProGPU.Native/CMakeLists.txt").is_file().then_some(candidate)
+}
+
+/// Strips the Win32 `\\?\` verbatim path prefix added by `Path::canonicalize` on Windows so CMake
+/// and `clang-cl` can resolve relative `#include "../..."` headers inside the source tree.
+#[cfg(windows)]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{stripped}"))
+    } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// Builds the engine of the checkout at `source` for `rid` (in `OUT_DIR`, incrementally) as static
