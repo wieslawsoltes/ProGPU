@@ -536,6 +536,7 @@ pub(crate) fn texture(
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 pub(crate) fn sampler(device: &wgpu::Device) -> wgpu::Sampler {

@@ -537,6 +537,7 @@ impl ImageBlurEngine {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let allocations = if reused.is_some() { 0 } else { 2 };

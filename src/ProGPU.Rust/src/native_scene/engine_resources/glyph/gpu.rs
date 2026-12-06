@@ -950,6 +950,7 @@ fn atlas_resources<P: NativeGlyphRasterPlan>(
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     });
     let color = color.unwrap_or_else(|| {

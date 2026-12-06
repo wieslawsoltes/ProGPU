@@ -8,6 +8,9 @@ compile_error!(
     "native-freetype requires an original verified native dependency; browser outline providers remain independent"
 );
 
+#[cfg(feature = "gpu")]
+pub use wgpu;
+
 pub mod canvas;
 pub mod composition;
 pub mod effects;
@@ -24,6 +27,7 @@ pub mod native_scene;
 pub mod paint;
 pub mod path;
 pub mod picture_archive;
+pub mod ray_tracing;
 #[cfg(feature = "gpu")]
 pub mod renderer;
 pub mod runtime_effect;

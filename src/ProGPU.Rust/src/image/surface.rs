@@ -465,7 +465,7 @@ impl<'pixels> RenderSurface<'pixels> {
         }
         self.has_contents = true;
         let mut result = SurfaceFlush {
-            submission: Some(submission),
+            submission,
             copied_to_cpu: false,
         };
         if copy_to_cpu && self.cpu.is_some() {

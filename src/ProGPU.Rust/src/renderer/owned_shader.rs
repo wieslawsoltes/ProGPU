@@ -288,7 +288,7 @@ impl Renderer {
         &self,
         scene: &PreparedScene,
         encoder: wgpu::CommandEncoder,
-    ) -> Result<wgpu::SubmissionIndex, Error> {
+    ) -> Result<Option<wgpu::SubmissionIndex>, Error> {
         if !self.is_scene_current(scene) {
             return Err(Error::ResourceDomain);
         }

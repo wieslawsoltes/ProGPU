@@ -78,7 +78,7 @@ pub struct NativeLayerEffectTarget<'a> {
 #[derive(Clone, Debug)]
 pub struct NativeLayerEffectSubmission {
     /// Submission index on the actual device queue.
-    pub index: wgpu::SubmissionIndex,
+    pub index: Option<wgpu::SubmissionIndex>,
     /// Total number of uniform bytes written for this pass.
     pub uniform_upload_bytes: u64,
     /// Whether this pass created the built-in pipeline it used.
@@ -138,6 +138,7 @@ impl NativeLayerEffectRenderer {
                 format: FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let empty_view = empty_texture.create_view(&Default::default());
             Self {

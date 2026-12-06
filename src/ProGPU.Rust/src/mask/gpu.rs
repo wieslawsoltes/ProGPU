@@ -595,6 +595,7 @@ fn texture(d: &wgpu::Device, size: [u32; 2], label: &str) -> wgpu::Texture {
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 fn compose_binding(

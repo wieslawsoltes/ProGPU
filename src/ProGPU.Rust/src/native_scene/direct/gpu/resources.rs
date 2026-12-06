@@ -394,6 +394,7 @@ pub(super) fn texture(
         format,
         usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = t.create_view(&Default::default());
     NativeImageTexture::from_view(d, &t, &view, size, None)

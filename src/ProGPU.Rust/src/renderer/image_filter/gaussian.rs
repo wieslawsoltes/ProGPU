@@ -125,6 +125,7 @@ fn output(device: &wgpu::Device, size: [u32; 2]) -> Result<GpuImage, Error> {
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     GpuImage::from_texture(device, &texture, ImageAlpha::Premultiplied)
 }

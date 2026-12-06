@@ -164,6 +164,7 @@ impl PreparedDirectImage {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             allocation_bytes =
                 u64::from(source.image_size[0]) * u64::from(source.image_size[1]) * 4;

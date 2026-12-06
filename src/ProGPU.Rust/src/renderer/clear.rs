@@ -22,7 +22,7 @@ pub struct ReplayMetrics {
 /// Actual queue submission and the work encoded for it; completion is independent.
 pub struct RenderSubmission {
     /// Submission returned by the renderer's actual device queue.
-    pub submission_index: wgpu::SubmissionIndex,
+    pub submission_index: Option<wgpu::SubmissionIndex>,
     /// Actual encoded work for this submission's scene replay.
     pub metrics: ReplayMetrics,
 }

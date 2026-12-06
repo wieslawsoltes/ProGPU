@@ -815,6 +815,7 @@ impl NativePictureRuntime {
             format: self.format.texture_format(),
             usage: output_usage(recipe.image),
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         if let Some(error) = scope.pop().await {

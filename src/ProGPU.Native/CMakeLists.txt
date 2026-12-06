@@ -1080,6 +1080,7 @@ add_custom_target(progpu_native_generated_shaders
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp
     src/Backend/progpu_native_target_clear.cpp
+    src/Backend/progpu_native_ray_tracing.cpp
     src/Geometry/progpu_native_geometry_utility.cpp
     src/Geometry/progpu_native_path_measure_abi.cpp
     src/Backend/progpu_native_advanced_blend_execution.cpp

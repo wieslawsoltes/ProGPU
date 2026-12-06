@@ -305,13 +305,7 @@ const _: () = {
 
 /// Retained RGB pixels/texture or an actual owned planar texture pair.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    feature = "gpu",
-    expect(
-        clippy::large_enum_variant,
-        reason = "preserve the public inline planar source and its actual lease"
-    )
-)]
+#[cfg_attr(feature = "gpu", allow(clippy::large_enum_variant))]
 pub enum ImageEffectSource {
     /// Original immutable RGB pixels or actual sampled GPU handle.
     Rgb(crate::image::ImageSource),

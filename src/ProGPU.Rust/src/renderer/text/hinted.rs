@@ -78,6 +78,7 @@ impl HintedPaintState {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ProGPU hinted material placeholder sampler"),

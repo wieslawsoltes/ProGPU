@@ -449,7 +449,7 @@ impl BooleanWork {
                 pending
                     .device
                     .poll(wgpu::PollType::Wait {
-                        submission_index: Some(pending.submission.clone()),
+                        submission_index: pending.submission.clone(),
                         timeout: Some(std::time::Duration::from_secs(5)),
                     })
                     .map_err(|e| PathOperationError::Readback(e.to_string()))?;
@@ -480,7 +480,7 @@ struct Pending {
     device: wgpu::Device,
     staging: wgpu::Buffer,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     maximum: u32,
     fill_rule: FillRule,
     signal: Arc<Mutex<MapSignal>>,

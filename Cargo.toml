@@ -81,8 +81,8 @@ browser = ["gpu", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 [dependencies]
 bytemuck = { version = "1.24", features = ["derive"] }
 thiserror = "2"
-wgpu = { version = "30.0.1", optional = true }
-naga = { version = "30.0.1", optional = true, features = ["glsl-in", "wgsl-out"] }
+wgpu = { version = "31.0.1", optional = true }
+naga = { version = "31.0.1", optional = true, features = ["glsl-in", "wgsl-out"] }
 winit = { version = "0.30.13", optional = true }
 pollster = { version = "0.4", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "hdr", "pnm", "tga"] }
@@ -103,7 +103,7 @@ js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", features = ["HtmlCanvasElement", "console"], optional = true }
 
 [dev-dependencies]
-naga = { version = "30.0.0", features = ["wgsl-in"] }
+naga = { version = "31.0.1", features = ["wgsl-in"] }
 pollster = "0.4"
 
 [[test]]
@@ -425,3 +425,12 @@ path = "src/ProGPU.Rust/tests/managed_mapping.rs"
 [[example]]
 name = "managed_mapping_benchmark"
 path = "src/ProGPU.Rust/examples/managed_mapping_benchmark.rs"
+
+[[test]]
+name = "ray_tracing"
+path = "src/ProGPU.Rust/tests/ray_tracing.rs"
+
+[[example]]
+name = "ray_tracing"
+path = "src/ProGPU.Rust/examples/ray_tracing.rs"
+required-features = ["gpu"]

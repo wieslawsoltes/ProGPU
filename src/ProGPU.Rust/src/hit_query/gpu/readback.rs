@@ -57,7 +57,7 @@ struct Pending {
     device: wgpu::Device,
     staging: wgpu::Buffer,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     resources: Arc<Resources>,
     execution: HitQueryExecution,
     capacity: Option<usize>,
@@ -85,7 +85,7 @@ impl HitQueryWork {
     pub(super) fn pending(
         device: wgpu::Device,
         staging: wgpu::Buffer,
-        submission: wgpu::SubmissionIndex,
+        submission: Option<wgpu::SubmissionIndex>,
         resources: Arc<Resources>,
         execution: HitQueryExecution,
         capacity: Option<usize>,
@@ -120,7 +120,9 @@ impl HitQueryWork {
         }
     }
     pub(crate) fn submission(&self) -> Option<&wgpu::SubmissionIndex> {
-        self.pending.as_ref().map(|pending| &pending.submission)
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.submission.as_ref())
     }
 
     /// Only a published map callback can complete this work. The native caller
@@ -179,7 +181,7 @@ impl HitQueryWork {
         pending
             .device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(pending.submission.clone()),
+                submission_index: pending.submission.clone(),
                 timeout: Some(std::time::Duration::from_secs(30)),
             })
             .map_err(|e| HitQueryError::Readback(e.to_string()))?;

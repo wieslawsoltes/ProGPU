@@ -364,6 +364,7 @@ impl ColorFilterComputeEngine {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let input_views: Vec<_> = std::iter::once(background)
             .chain(foreground)

@@ -286,6 +286,7 @@ impl LayerSlot {
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let v = t.create_view(&Default::default());
             (t, v)
@@ -417,6 +418,7 @@ impl NativeEngine {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let sentinel_view = sentinel_texture.create_view(&Default::default());
         let sentinel_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -3812,6 +3814,7 @@ fn create_layer_texture(
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = tex.create_view(&Default::default());
     (tex, view)

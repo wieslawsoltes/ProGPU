@@ -241,6 +241,7 @@ impl UniformBackdropEngine {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let output = GpuImage::from_texture(&self.device, &texture, ImageAlpha::Premultiplied)?;
         let data = advanced::buffer(

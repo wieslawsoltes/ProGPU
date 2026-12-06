@@ -348,7 +348,22 @@ pub const MODULES: &[(&str, &str)] = &[
     ("drop_shadow", DROP_SHADOW),
     ("path_operation", PATH_OPERATION),
     ("path_operation_finalizer", PATH_OPERATION_FINALIZER),
+    ("ray_tracing_compute_bvh", RAY_TRACING_COMPUTE_BVH),
 ];
+
+/// Hardware ray tracing WGSL extension modules that require optional WebGPU device features
+/// (`EXPERIMENTAL_RAY_QUERY` or `EXPERIMENTAL_RAY_TRACING_PIPELINES`).
+pub const RAY_TRACING_EXTENSION_MODULES: &[(&str, &str)] = &[
+    ("ray_tracing_query", RAY_TRACING_QUERY),
+    ("ray_tracing_pipeline", RAY_TRACING_PIPELINE),
+];
+
+/// Portable WGSL compute SAH-BVH path tracer (Desktop + Browser WebGPU).
+pub const RAY_TRACING_COMPUTE_BVH: &str = shader!("RayTracingComputeBvh");
+/// Hardware inline ray-query path tracer (`enable wgpu_ray_query`, Metal / Vulkan / DX12).
+pub const RAY_TRACING_QUERY: &str = shader!("RayTracingQuery");
+/// Hardware ray tracing pipeline (`enable wgpu_ray_tracing_pipeline`, wgpu 31 PR #10144, Vulkan).
+pub const RAY_TRACING_PIPELINE: &str = shader!("RayTracingPipeline");
 
 /// Original built-in chart-line coverage, independent of the extension variant.
 pub const CHART_LINE: &str = shader!("ChartLine");

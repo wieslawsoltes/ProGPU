@@ -248,6 +248,7 @@ impl EffectEngine {
                     | wgpu::TextureUsages::STORAGE_BINDING
                     | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             views.push(texture.create_view(&Default::default()));
             textures.push(texture);

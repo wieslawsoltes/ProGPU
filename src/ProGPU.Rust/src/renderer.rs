@@ -467,6 +467,7 @@ impl Renderer {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
@@ -1152,7 +1153,7 @@ impl Renderer {
         scene: &PreparedScene,
         target: &wgpu::TextureView,
         clear: wgpu::Color,
-    ) -> Result<wgpu::SubmissionIndex, Error> {
+    ) -> Result<Option<wgpu::SubmissionIndex>, Error> {
         Ok(self
             .render_with_metrics(scene, target, clear)?
             .submission_index)

@@ -240,6 +240,7 @@ pub(crate) fn allocate(
                 wgpu::TextureUsages::empty()
             },
         view_formats: &[],
+        texture_binding_view_dimension: None,
     }))
 }
 pub(super) fn upload(
