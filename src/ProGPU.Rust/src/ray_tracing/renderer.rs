@@ -31,6 +31,7 @@ use crate::ray_tracing::scene::{
     RayTracingSky,
 };
 use crate::shaders;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Mutex;
 use wgpu::util::DeviceExt;
 
@@ -525,6 +526,7 @@ impl RayTracingRenderer {
         // Build hardware BLASes + TLAS if hardware ray queries or RT pipelines are enabled.
         let mut hw_blases = Vec::new();
         let mut hw_tlas = None;
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut blas_compacted = false;
         if (self.capabilities.supports_ray_query
             || self.capabilities.supports_ray_tracing_pipelines)
