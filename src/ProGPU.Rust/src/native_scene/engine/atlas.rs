@@ -84,7 +84,16 @@ struct PendingGlyphRaster {
     binary: bool,
 }
 
-/// Persistent GPU glyph coverage atlas + color bitmap atlas.
+struct GlyphAtlasGpu {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    _color_texture: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    bind_group: wgpu::BindGroup,
+}
+
+/// Persistent GPU glyph coverage atlas + color bitmap atlas (allocated lazily on first glyph).
 pub(crate) struct GlyphAtlas {
     size: u32,
     shelf_x: u32,
@@ -93,12 +102,7 @@ pub(crate) struct GlyphAtlas {
     epoch: u64,
     evictions: u64,
     growths: u64,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    _color_texture: wgpu::Texture,
-    color_view: wgpu::TextureView,
-    sampler: wgpu::Sampler,
-    bind_group: wgpu::BindGroup,
+    gpu: Option<GlyphAtlasGpu>,
     tiles: FastHashMap<GlyphAtlasKey, AtlasTile>,
     // Pending raster staging (reused every frame)
     records: Vec<GpuGlyphRecord>,
@@ -114,27 +118,8 @@ pub(crate) struct GlyphAtlas {
 }
 
 impl GlyphAtlas {
-    pub fn new(device: &wgpu::Device, pipelines: &SharedPipelineCache, initial_size: u32) -> Self {
+    pub fn new(initial_size: u32) -> Self {
         let size = initial_size.clamp(512, MAX_ATLAS_SIZE);
-        let (texture, view) = create_r8_atlas(device, size, "ProGPU glyph coverage atlas");
-        let (color_texture, color_view) =
-            create_rgba8_atlas(device, 64, "ProGPU color glyph atlas");
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("ProGPU glyph atlas sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
-        let bind_group = build_text_atlas_bind_group(
-            device,
-            &pipelines.layouts.text_atlas,
-            &sampler,
-            &view,
-            &color_view,
-        );
         Self {
             size,
             shelf_x: ATLAS_GUTTER,
@@ -143,13 +128,8 @@ impl GlyphAtlas {
             epoch: 1,
             evictions: 0,
             growths: 0,
-            texture,
-            view,
-            _color_texture: color_texture,
-            color_view,
-            sampler,
-            bind_group,
-            tiles: FastHashMap::with_capacity_and_hasher(1024, Default::default()),
+            gpu: None,
+            tiles: FastHashMap::default(),
             records: Vec::new(),
             segments: Vec::new(),
             pending: Vec::new(),
@@ -183,9 +163,46 @@ impl GlyphAtlas {
         }
     }
 
+    fn ensure_gpu<'a>(
+        gpu: &'a mut Option<GlyphAtlasGpu>,
+        size: u32,
+        device: &wgpu::Device,
+        pipelines: &SharedPipelineCache,
+    ) -> &'a mut GlyphAtlasGpu {
+        gpu.get_or_insert_with(|| {
+            let (texture, view) = create_r8_atlas(device, size, "ProGPU glyph coverage atlas");
+            let (color_texture, color_view) =
+                create_rgba8_atlas(device, 64, "ProGPU color glyph atlas");
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("ProGPU glyph atlas sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                ..Default::default()
+            });
+            let bind_group = build_text_atlas_bind_group(
+                device,
+                &pipelines.layouts.text_atlas,
+                &sampler,
+                &view,
+                &color_view,
+            );
+            GlyphAtlasGpu {
+                texture,
+                view,
+                _color_texture: color_texture,
+                color_view,
+                sampler,
+                bind_group,
+            }
+        })
+    }
+
     #[inline]
-    pub fn bind_group(&self) -> &wgpu::BindGroup {
-        &self.bind_group
+    pub fn bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.gpu.as_ref().map(|g| &g.bind_group)
     }
 
     #[allow(dead_code)]
@@ -201,7 +218,7 @@ impl GlyphAtlas {
 
     #[inline]
     pub fn stats(&self) -> (u64, u64, u64) {
-        (1, self.evictions, self.growths)
+        (u64::from(self.gpu.is_some()), self.evictions, self.growths)
     }
 
     pub fn begin_frame(&mut self) {
@@ -306,6 +323,7 @@ impl GlyphAtlas {
         w: u32,
         h: u32,
     ) -> (u32, u32) {
+        let gpu = Self::ensure_gpu(&mut self.gpu, self.size, device, pipelines);
         let need_w = w + ATLAS_GUTTER;
         let need_h = h + ATLAS_GUTTER;
         loop {
@@ -323,7 +341,7 @@ impl GlyphAtlas {
                     create_r8_atlas(device, new_size, "ProGPU glyph coverage atlas");
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
-                        texture: &self.texture,
+                        texture: &gpu.texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d::ZERO,
                         aspect: wgpu::TextureAspect::All,
@@ -340,16 +358,16 @@ impl GlyphAtlas {
                         depth_or_array_layers: 1,
                     },
                 );
-                self.texture = new_tex;
-                self.view = new_view;
+                gpu.texture = new_tex;
+                gpu.view = new_view;
                 self.size = new_size;
                 self.growths += 1;
-                self.bind_group = build_text_atlas_bind_group(
+                gpu.bind_group = build_text_atlas_bind_group(
                     device,
                     &pipelines.layouts.text_atlas,
-                    &self.sampler,
-                    &self.view,
-                    &self.color_view,
+                    &gpu.sampler,
+                    &gpu.view,
+                    &gpu.color_view,
                 );
             } else {
                 // Full at 4096x4096: reset shelf & start new epoch.
@@ -468,6 +486,7 @@ impl GlyphAtlas {
         }
 
         // Copy rasterized glyphs into the R8 atlas (use single-draw NativePathScatter when >= 8!).
+        let gpu = self.gpu.as_ref().expect("glyph atlas gpu initialized");
         if self.pending.len() >= SCATTER_THRESHOLD {
             self.scatter_rasters.clear();
             for p in &self.pending {
@@ -508,7 +527,7 @@ impl GlyphAtlas {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ProGPU glyph scatter pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
+                    view: &gpu.view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -535,7 +554,7 @@ impl GlyphAtlas {
                         },
                     },
                     wgpu::TexelCopyTextureInfo {
-                        texture: &self.texture,
+                        texture: &gpu.texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
                             x: p.tile.atlas_x,
@@ -596,15 +615,20 @@ struct PendingPathRaster {
     only_lines_or_cubics: bool,
 }
 
+struct PathAtlasGpu {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    bind_group: wgpu::BindGroup,
+    dummy_combine_buf: wgpu::Buffer,
+}
+
 pub(crate) struct PathAtlas {
     size: u32,
     shelf_x: u32,
     shelf_y: u32,
     row_height: u32,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    sampler: wgpu::Sampler,
-    bind_group: wgpu::BindGroup,
+    gpu: Option<PathAtlasGpu>,
     tiles: HashMap<PathAtlasKey, AtlasTile>,
     records: Vec<GpuPathRecord>,
     segments: Vec<GpuSegment>,
@@ -614,47 +638,20 @@ pub(crate) struct PathAtlas {
     record_buf: GrowBuffer,
     segment_buf: GrowBuffer,
     uniform_buf: GrowBuffer,
-    dummy_combine_buf: wgpu::Buffer,
     coverage_buf: GrowBuffer,
     scatter_buf: GrowBuffer,
 }
 
 impl PathAtlas {
-    pub fn new(device: &wgpu::Device, pipelines: &SharedPipelineCache, initial_size: u32) -> Self {
+    pub fn new(initial_size: u32) -> Self {
         let size = initial_size.clamp(512, MAX_ATLAS_SIZE);
-        let (texture, view) = create_r8_atlas(device, size, "ProGPU path coverage atlas");
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("ProGPU path atlas sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
-        });
-        let bind_group = build_texture_bind_group(
-            device,
-            &pipelines.layouts.texture_binding,
-            &sampler,
-            &view,
-            "ProGPU path atlas bg",
-        );
-        let dummy_combine_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ProGPU dummy combine"),
-            size: 64,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
         Self {
             size,
             shelf_x: ATLAS_GUTTER,
             shelf_y: ATLAS_GUTTER,
             row_height: 0,
-            texture,
-            view,
-            sampler,
-            bind_group,
-            tiles: HashMap::with_capacity(512),
+            gpu: None,
+            tiles: HashMap::new(),
             records: Vec::new(),
             segments: Vec::new(),
             pending: Vec::new(),
@@ -675,7 +672,6 @@ impl PathAtlas {
                 wgpu::BufferUsages::STORAGE,
                 16 * 1024,
             ),
-            dummy_combine_buf,
             coverage_buf: GrowBuffer::new(
                 "ProGPU path coverage staging",
                 wgpu::BufferUsages::STORAGE
@@ -691,9 +687,49 @@ impl PathAtlas {
         }
     }
 
+    fn ensure_gpu<'a>(
+        gpu: &'a mut Option<PathAtlasGpu>,
+        size: u32,
+        device: &wgpu::Device,
+        pipelines: &SharedPipelineCache,
+    ) -> &'a mut PathAtlasGpu {
+        gpu.get_or_insert_with(|| {
+            let (texture, view) = create_r8_atlas(device, size, "ProGPU path coverage atlas");
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("ProGPU path atlas sampler"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                ..Default::default()
+            });
+            let bind_group = build_texture_bind_group(
+                device,
+                &pipelines.layouts.texture_binding,
+                &sampler,
+                &view,
+                "ProGPU path atlas bg",
+            );
+            let dummy_combine_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("ProGPU dummy combine"),
+                size: 64,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            PathAtlasGpu {
+                texture,
+                view,
+                sampler,
+                bind_group,
+                dummy_combine_buf,
+            }
+        })
+    }
+
     #[inline]
-    pub fn bind_group(&self) -> &wgpu::BindGroup {
-        &self.bind_group
+    pub fn bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.gpu.as_ref().map(|g| &g.bind_group)
     }
 
     #[allow(dead_code)]
@@ -836,6 +872,7 @@ impl PathAtlas {
         w: u32,
         h: u32,
     ) -> (u32, u32) {
+        let gpu = Self::ensure_gpu(&mut self.gpu, self.size, device, pipelines);
         let need_w = w + ATLAS_GUTTER;
         let need_h = h + ATLAS_GUTTER;
         loop {
@@ -853,7 +890,7 @@ impl PathAtlas {
                     create_r8_atlas(device, new_size, "ProGPU path coverage atlas");
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
-                        texture: &self.texture,
+                        texture: &gpu.texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d::ZERO,
                         aspect: wgpu::TextureAspect::All,
@@ -870,14 +907,14 @@ impl PathAtlas {
                         depth_or_array_layers: 1,
                     },
                 );
-                self.texture = new_tex;
-                self.view = new_view;
+                gpu.texture = new_tex;
+                gpu.view = new_view;
                 self.size = new_size;
-                self.bind_group = build_texture_bind_group(
+                gpu.bind_group = build_texture_bind_group(
                     device,
                     &pipelines.layouts.texture_binding,
-                    &self.sampler,
-                    &self.view,
+                    &gpu.sampler,
+                    &gpu.view,
                     "ProGPU path atlas bg",
                 );
             } else {
@@ -989,6 +1026,7 @@ impl PathAtlas {
         let clear_bytes = (u64::from(self.staging_bytes).max(256)).div_ceil(4) * 4;
         encoder.clear_buffer(cov_buf, 0, Some(clear_bytes));
         let pipe = pipelines.get_compute(kernel, counters);
+        let gpu = self.gpu.as_ref().expect("path atlas gpu initialized");
 
         {
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1024,7 +1062,7 @@ impl PathAtlas {
                         },
                         wgpu::BindGroupEntry {
                             binding: 4,
-                            resource: self.dummy_combine_buf.as_entire_binding(),
+                            resource: gpu.dummy_combine_buf.as_entire_binding(),
                         },
                     ],
                 });
@@ -1075,7 +1113,7 @@ impl PathAtlas {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ProGPU path scatter pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
+                    view: &gpu.view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1102,7 +1140,7 @@ impl PathAtlas {
                         },
                     },
                     wgpu::TexelCopyTextureInfo {
-                        texture: &self.texture,
+                        texture: &gpu.texture,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
                             x: p.tile.atlas_x,

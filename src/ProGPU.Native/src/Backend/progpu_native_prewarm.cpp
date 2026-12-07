@@ -115,22 +115,26 @@ std::vector<pipeline_key> common_prewarm_keys() {
         value.recipe = recipe;
         return value;
     };
-    // Source-over group blends, masked or not, in every channel set.
+    // Hot-first order: fast split UI & upright/clipped text shaders compile first
+    // so the very first UI frame rarely waits on cold legacy shaders.
     const std::uint32_t source_over = PROGPU_NATIVE_BLEND_SRC_OVER;
     return {
-        key(pipeline_family::analytic_primitive),
         key(pipeline_family::native_fast_ui, 0U),
         key(pipeline_family::native_fast_ui, 1U),
+        key(pipeline_family::glyph_raster),
+        key(pipeline_family::solid_rectangle),
         key(pipeline_family::retained_image),
+        key(pipeline_family::analytic_primitive),
         key(pipeline_family::group_composite),
         key(pipeline_family::masked_group_composite),
         key(pipeline_family::fixed_group_blend, source_over),
         key(pipeline_family::fixed_group_blend, source_over | (1U << 8U)),
-        key(pipeline_family::masked_text),
-        key(pipeline_family::glyph_raster),
-        key(pipeline_family::image_mask),
+        key(pipeline_family::path_raster, 9U),
         key(pipeline_family::path_raster, 0U),
+        key(pipeline_family::path_raster, 2U),
         key(pipeline_family::path_raster, 3U),
+        key(pipeline_family::masked_text),
+        key(pipeline_family::image_mask),
         key(pipeline_family::clip_path),
         key(pipeline_family::sampled_mask_composition),
         key(pipeline_family::brush_mask),

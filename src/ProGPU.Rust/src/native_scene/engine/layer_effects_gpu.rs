@@ -4,8 +4,9 @@
 //! host-supplied custom WGSL fragment programs (`NativeLayerEffectProgram`), matching
 //! `progpu_native_layer_effects.cpp` bit-for-bit in uniform block packing and bindings.
 
+use super::pipelines::SharedPipelineCache;
 use crate::{Error, native_scene::wire, shaders};
-use std::num::NonZeroU64;
+use std::{num::NonZeroU64, sync::Arc};
 
 const BLOCK_VECTORS: usize = 88;
 const BLOCK_BYTES: u64 = (BLOCK_VECTORS * 16) as u64;
@@ -220,6 +221,7 @@ pub struct NativeLayerEffectProgram {
 pub struct NativeLayerEffects {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    shared_pipelines: Option<Arc<SharedPipelineCache>>,
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: [Option<wgpu::RenderPipeline>; 6],
@@ -231,6 +233,24 @@ pub struct NativeLayerEffects {
 impl NativeLayerEffects {
     /// Creates a lazy-compiled layer effects executor on `(device, queue)`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self::new_inner(device, queue, None)
+    }
+
+    /// Creates a lazy-compiled layer effects executor sharing `shared_pipelines`'s pipeline cache
+    /// and optional shader module factory.
+    pub fn new_shared(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shared_pipelines: Arc<SharedPipelineCache>,
+    ) -> Self {
+        Self::new_inner(device, queue, Some(shared_pipelines))
+    }
+
+    fn new_inner(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shared_pipelines: Option<Arc<SharedPipelineCache>>,
+    ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU native layer effects layout"),
             entries: &[
@@ -269,6 +289,7 @@ impl NativeLayerEffects {
         Self {
             device: device.clone(),
             queue: queue.clone(),
+            shared_pipelines,
             layout,
             pipeline_layout,
             pipelines: Default::default(),
@@ -559,12 +580,17 @@ impl NativeLayerEffects {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             });
+        let pipeline_cache = self
+            .shared_pipelines
+            .as_ref()
+            .and_then(|p| p.pipeline_cache());
         let pipeline = create_effect_pipeline(
             &self.device,
             &pipeline_layout,
             &shader,
             "vs_main",
             "fs_main",
+            pipeline_cache.as_deref(),
         );
         let validation_err = {
             use std::future::Future;
@@ -665,18 +691,26 @@ impl NativeLayerEffects {
         let index = kind as usize;
         if self.pipelines[index].is_none() {
             let (label, source, entry) = PASS_SPECS[index];
-            let module = self
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(source.into()),
-                });
+            let module = match &self.shared_pipelines {
+                Some(shared) => shared.create_shader_module(label, source),
+                None => self
+                    .device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some(label),
+                        source: wgpu::ShaderSource::Wgsl(source.into()),
+                    }),
+            };
+            let pipeline_cache = self
+                .shared_pipelines
+                .as_ref()
+                .and_then(|p| p.pipeline_cache());
             self.pipelines[index] = Some(create_effect_pipeline(
                 &self.device,
                 &self.pipeline_layout,
                 &module,
                 "vs_layer_effect",
                 entry,
+                pipeline_cache.as_deref(),
             ));
         }
         self.queue
@@ -758,6 +792,7 @@ fn create_effect_pipeline(
     module: &wgpu::ShaderModule,
     vertex_entry: &str,
     fragment_entry: &str,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("ProGPU layer effect"),
@@ -787,7 +822,7 @@ fn create_effect_pipeline(
             })],
         }),
         multiview_mask: None,
-        cache: None,
+        cache,
     })
 }
 

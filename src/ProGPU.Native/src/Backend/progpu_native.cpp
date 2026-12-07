@@ -101,8 +101,6 @@ progpu_native_status create_engine(
         }
         progpu::native::webgpu::device_add_ref(result->device);
         progpu::native::webgpu::queue_add_ref(result->queue);
-        progpu::native::shared_device_pipeline_cache::instance().register_engine(result->device);
-        result->registered_shared_pipeline_cache = true;
         if (shared_vector_pipeline != nullptr) {
             if (shared_vector_pipeline->device != device ||
                 shared_vector_pipeline->target_format != target_format ||

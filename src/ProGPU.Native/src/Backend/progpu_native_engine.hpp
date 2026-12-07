@@ -27,7 +27,6 @@
 #include "progpu_native_submission_resources.hpp"
 #include "progpu_native_webgpu_resources.hpp"
 #include "progpu_native_memory_inventory.hpp"
-#include "progpu_native_shared_pipeline_cache.hpp"
 #include "progpu_native_worker_pool.hpp"
 
 #include <algorithm>
@@ -1140,7 +1139,6 @@ struct progpu_native_engine {
     std::vector<std::byte> semantic_scene_snapshot;
     const std::byte* borrowed_scene_bytes = nullptr;
     std::size_t borrowed_scene_size = 0U;
-    bool registered_shared_pipeline_cache = false;
     // Reusable per-frame level-batching scratch buffers: eliminates per-frame MALLOC_LARGE
     // alloc/free churn across band workers; released on trim_memory().
     std::vector<semantic_pending_batch> scratch_span_draws;
@@ -3506,10 +3504,6 @@ struct progpu_native_engine {
         }
         if (shader != nullptr && !borrows_shared_vector_shader) {
             wgpuShaderModuleRelease(shader);
-        }
-        if (registered_shared_pipeline_cache && device != nullptr) {
-            progpu::native::shared_device_pipeline_cache::instance().unregister_engine(device);
-            registered_shared_pipeline_cache = false;
         }
         if (queue != nullptr) {
             wgpuQueueRelease(queue);

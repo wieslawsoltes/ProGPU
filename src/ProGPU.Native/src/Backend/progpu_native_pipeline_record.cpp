@@ -17,11 +17,27 @@
 #include "ImageEffectWgsl.generated.hpp"
 #include "LayerEffectsWgsl.generated.hpp"
 #include "Native3DWgsl.generated.hpp"
+#include "NativeLayerEffectColorMatrixWgsl.generated.hpp"
+#include "NativeLayerEffectCompositeWgsl.generated.hpp"
+#include "NativeLayerEffectConvolutionWgsl.generated.hpp"
+#include "NativeLayerEffectFactorMultiplyWgsl.generated.hpp"
+#include "NativeLayerEffectLightingWgsl.generated.hpp"
+#include "NativeLayerEffectMaterialNoiseWgsl.generated.hpp"
+#include "NativeMonotoneAreaWgsl.generated.hpp"
+#include "NativePathScatterWgsl.generated.hpp"
+#include "NativeSolidBoxWgsl.generated.hpp"
+#include "NativeStrokeWgsl.generated.hpp"
+#include "NativeTextClipWgsl.generated.hpp"
+#include "NativeTextureRetainedClipWgsl.generated.hpp"
+#include "NativeTextureRetainedUnmaskedWgsl.generated.hpp"
+#include "NativeVectorSolidBoxFamilyWgsl.generated.hpp"
+#include "NativeVectorSolidRectWgsl.generated.hpp"
 #include "PathRasterizerWgsl.generated.hpp"
 #include "PathSignedWindingCoverageWgsl.generated.hpp"
 #include "PathSignedWindingEvaluateWgsl.generated.hpp"
 #include "PathSignedWindingLeafWgsl.generated.hpp"
 #include "TargetClearWgsl.generated.hpp"
+#include "TextUprightWgsl.generated.hpp"
 #include "TextWgsl.generated.hpp"
 #include "TextureGaussianBlurUnfilterableWgsl.generated.hpp"
 #include "TextureGaussianBlurWgsl.generated.hpp"
@@ -57,6 +73,22 @@ std::uint64_t build_identity() noexcept {
         std::string_view(reinterpret_cast<const char*>(generated::image_effect_wgsl), generated::image_effect_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::layer_effects_wgsl), generated::layer_effects_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_3d_wgsl), generated::native_3d_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_color_matrix_wgsl), generated::native_layer_effect_color_matrix_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_composite_wgsl), generated::native_layer_effect_composite_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_convolution_wgsl), generated::native_layer_effect_convolution_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_factor_multiply_wgsl), generated::native_layer_effect_factor_multiply_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_lighting_wgsl), generated::native_layer_effect_lighting_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_material_noise_wgsl), generated::native_layer_effect_material_noise_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_monotone_area_wgsl), generated::native_monotone_area_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_path_scatter_wgsl), generated::native_path_scatter_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_solid_box_wgsl), generated::native_solid_box_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_stroke_wgsl), generated::native_stroke_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_text_clip_wgsl), generated::native_text_clip_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_text_upright_wgsl), generated::native_text_upright_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_texture_retained_clip_wgsl), generated::native_texture_retained_clip_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_texture_retained_unmasked_wgsl), generated::native_texture_retained_unmasked_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_box_family_wgsl), generated::native_vector_solid_box_family_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_rect_wgsl), generated::native_vector_solid_rect_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_rasterizer_wgsl), generated::path_rasterizer_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_signed_winding_coverage_wgsl), generated::path_signed_winding_coverage_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_signed_winding_evaluate_wgsl), generated::path_signed_winding_evaluate_wgsl_size),

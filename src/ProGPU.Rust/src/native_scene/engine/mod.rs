@@ -29,7 +29,10 @@ pub use layer_effects_gpu::{
     LayerFactorMultiplyParams, LayerLightParams, LayerLightingParams, LayerMaterialNoiseParams,
     NativeLayerEffectProgram, NativeLayerEffects,
 };
-pub use pipelines::{NativeFrameCounters, NativePrewarmStatus, SharedPipelineCache};
+pub use pipelines::{
+    NativeFrameCounters, NativePipelineRecordInfo, NativePrewarmStatus, ShaderModuleFactory,
+    SharedPipelineCache,
+};
 pub use stream::{NativeGroupDeltaMetrics, NativeGroupInfo};
 
 use atlas::{GlyphAtlas, ImageTextureCache, PathAtlas, build_texture_bind_group};
@@ -401,8 +404,8 @@ impl NativeEngine {
         } else {
             1024
         };
-        let glyph_atlas = GlyphAtlas::new(device, &pipelines, initial_atlas);
-        let path_atlas = PathAtlas::new(device, &pipelines, initial_atlas);
+        let glyph_atlas = GlyphAtlas::new(initial_atlas);
+        let path_atlas = PathAtlas::new(initial_atlas);
         let image_cache = ImageTextureCache::new(device);
 
         let sentinel_texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -453,14 +456,13 @@ impl NativeEngine {
         let layer_index_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ProGPU layer quad indices"),
             size: 24,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+            usage: wgpu::BufferUsages::INDEX,
+            mapped_at_creation: true,
         });
-        queue.write_buffer(
-            &layer_index_buf,
-            0,
-            bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
-        );
+        if let Ok(mut mapped) = layer_index_buf.slice(..).get_mapped_range_mut() {
+            mapped.copy_from_slice(bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]));
+        }
+        layer_index_buf.unmap();
 
         let small = (engine_flags & u64::from(ENGINE_MEMORY_PROFILE_BROWSER)) != 0;
         let v_init = if small { 16 * 1024 } else { 64 * 1024 };
@@ -668,14 +670,38 @@ impl NativeEngine {
         self.pending_present_copy = None;
     }
 
-    /// Prewarms the common fast UI pipeline set for this engine's target format.
+    /// Prewarms the requested pipeline record (if loaded) or the common fast UI pipeline set
+    /// for this engine's target format synchronously.
     pub fn prewarm(&self) -> NativePrewarmStatus {
         self.pipelines.prewarm_common(self.format)
     }
 
-    /// Returns the status of the last pipeline prewarm pass.
+    /// Starts asynchronous background pipeline prewarming on a dedicated worker thread
+    /// (matching C++ `progpu_native_prewarm`). Returns `false` if a prewarm is already running.
+    pub fn start_prewarm(&self) -> bool {
+        self.pipelines.start_prewarm(self.format)
+    }
+
+    /// Blocks until any in-flight background prewarm pass finishes.
+    pub fn wait_prewarm(&self) {
+        self.pipelines.wait_prewarm();
+    }
+
+    /// Returns the status of the last or currently running pipeline prewarm pass.
     pub fn prewarm_status(&self) -> NativePrewarmStatus {
         self.pipelines.prewarm_status()
+    }
+
+    /// Serializes the pipelines used by this engine's shared cache for its target format
+    /// into a `PGPR` pipeline record (matching C++ `progpu_native_write_pipeline_record`).
+    pub fn write_pipeline_record(&self) -> Vec<u8> {
+        self.pipelines.write_pipeline_record(self.format)
+    }
+
+    /// Validates and loads a `PGPR` pipeline record for the next prewarm pass
+    /// (matching C++ `progpu_native_read_pipeline_record`). Returns accepted key count.
+    pub fn read_pipeline_record(&self, bytes: &[u8]) -> usize {
+        self.pipelines.read_pipeline_record(bytes, self.format)
     }
 
     /// Returns telemetry counters for the last published frame.
@@ -2687,13 +2713,16 @@ impl NativeEngine {
                     }
                 }
                 EncodedDraw::UprightGlyph { first, count, .. } => {
-                    if let (Some(pipe), Some(bg), Some(vb)) =
-                        (&p_upright, text_bg, self.upright_glyph_buf.buffer())
-                    {
+                    if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb)) = (
+                        &p_upright,
+                        text_bg,
+                        self.glyph_atlas.bind_group(),
+                        self.upright_glyph_buf.buffer(),
+                    ) {
                         if last_family != 3 {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
-                            pass.set_bind_group(1, self.glyph_atlas.bind_group(), &[]);
+                            pass.set_bind_group(1, atlas_bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = 3;
                         }
@@ -2702,13 +2731,16 @@ impl NativeEngine {
                     }
                 }
                 EncodedDraw::ClipGlyph { first, count, .. } => {
-                    if let (Some(pipe), Some(bg), Some(vb)) =
-                        (&p_clip_glyph, text_bg, self.clip_glyph_buf.buffer())
-                    {
+                    if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb)) = (
+                        &p_clip_glyph,
+                        text_bg,
+                        self.glyph_atlas.bind_group(),
+                        self.clip_glyph_buf.buffer(),
+                    ) {
                         if last_family != 4 {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
-                            pass.set_bind_group(1, self.glyph_atlas.bind_group(), &[]);
+                            pass.set_bind_group(1, atlas_bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = 4;
                         }
@@ -2759,16 +2791,17 @@ impl NativeEngine {
                         (2.., Some(_)) => (p_vector_chain.as_ref(), true),
                         _ => (p_vector.as_ref(), false),
                     };
-                    if let (Some(pipe), Some(bg), Some(vb), Some(ib)) = (
+                    if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb), Some(ib)) = (
                         pipe,
                         vec_bg,
+                        self.path_atlas.bind_group(),
                         self.path_vertex_buf.buffer(),
                         self.path_index_buf.buffer(),
                     ) {
                         if use_mask || last_family != 6 {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
-                            pass.set_bind_group(1, self.path_atlas.bind_group(), &[]);
+                            pass.set_bind_group(1, atlas_bg, &[]);
                             if let Some(mbg) = mask_bg.filter(|_| use_mask) {
                                 pass.set_bind_group(2, mbg, &[]);
                             }

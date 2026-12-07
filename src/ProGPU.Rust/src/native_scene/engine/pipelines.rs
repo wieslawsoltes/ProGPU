@@ -4,11 +4,32 @@
 use super::records::*;
 use crate::{geometry::VectorVertex, native_scene::wire::constants::*, shaders};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     num::NonZeroU64,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
+
+/// Optional host-supplied shader module factory (e.g., AOT or disk-cached passthrough modules).
+/// Returning `None` falls back to standard WGSL compilation on `device`.
+pub type ShaderModuleFactory =
+    Arc<dyn Fn(&wgpu::Device, &str, &str) -> Option<wgpu::ShaderModule> + Send + Sync>;
+
+/// Decoded header metadata of a `PGPR` pipeline record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativePipelineRecordInfo {
+    /// Hash of all embedded engine WGSL shader sources and key layout version.
+    pub build: u64,
+    /// Hash of the device limits identifying the GPU adapter/driver.
+    pub adapter: u64,
+    /// Encoded `wgpu::TextureFormat` discriminant of the target surface.
+    pub target_format: u32,
+    /// Number of serialized pipeline keys in the record.
+    pub key_count: u32,
+}
 
 /// Per-frame and cumulative engine telemetry matching `progpu_native_frame_counters`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,6 +80,11 @@ pub struct NativeFrameCounters {
     pub glyph_atlas_evictions: u64,
     /// Cumulative glyph atlas growths.
     pub glyph_atlas_growths: u64,
+    /// Number of times this thread waited on an in-flight shader or pipeline compilation
+    /// (for example, a background prewarm worker compiling the same key).
+    pub prewarm_waits: u64,
+    /// CPU nanoseconds spent waiting on in-flight shader or pipeline compilations.
+    pub prewarm_wait_nanoseconds: u64,
 }
 
 /// Status of background pipeline prewarming matching `progpu_native_prewarm_status`.
@@ -551,8 +577,13 @@ struct SharedPipelineInner {
     shaders: HashMap<ShaderKey, Arc<wgpu::ShaderModule>>,
     render_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     compute_pipelines: HashMap<PipelineKey, wgpu::ComputePipeline>,
+    in_flight_shaders: HashSet<ShaderKey>,
+    in_flight_pipelines: HashSet<PipelineKey>,
     used_keys: Vec<PipelineKey>,
+    requested_keys: Vec<PipelineKey>,
     prewarm_status: NativePrewarmStatus,
+    pipeline_cache: Option<Arc<wgpu::PipelineCache>>,
+    shader_module_factory: Option<ShaderModuleFactory>,
 }
 
 /// Device-wide shared shader module and pipeline cache, safe to share across multi-band workers
@@ -561,12 +592,43 @@ pub struct SharedPipelineCache {
     device: wgpu::Device,
     pub(crate) layouts: EngineLayouts,
     inner: Mutex<SharedPipelineInner>,
+    changed: Condvar,
+    stop: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
+
+impl Drop for SharedPipelineCache {
+    fn drop(&mut self) {
+        self.stop_prewarm();
+    }
+}
+
+/// Stack size for the background prewarm worker: WGSL validation and translation recurse deeply
+/// in debug builds, matching C++ `device_pipeline_store::prewarm_stack_bytes`.
+#[cfg(not(target_arch = "wasm32"))]
+const PREWARM_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+const PIPELINE_RECORD_MAGIC: u32 = 0x5250_4750; // "PGPR"
+const PIPELINE_RECORD_FORMAT_VERSION: u16 = 1;
+const PIPELINE_KEY_LAYOUT_VERSION: u16 = 2; // Distinct from C++ layout 1 (Rust PipelineKey encoding)
+const PIPELINE_RECORD_CAPACITY: usize = 4096;
+const PIPELINE_RECORD_HEADER_BYTES: usize = 32;
+const PIPELINE_RECORD_KEY_BYTES: usize = 24;
 
 impl SharedPipelineCache {
     /// Creates a new shared pipeline store for `device`.
     #[allow(clippy::arc_with_non_send_sync)]
     pub fn new(device: &wgpu::Device) -> Arc<Self> {
+        Self::with_pipeline_cache(device, None)
+    }
+
+    /// Creates a new shared pipeline store for `device` backed by an optional `wgpu::PipelineCache`.
+    #[allow(clippy::arc_with_non_send_sync)]
+    pub fn with_pipeline_cache(
+        device: &wgpu::Device,
+        pipeline_cache: Option<Arc<wgpu::PipelineCache>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             device: device.clone(),
             layouts: EngineLayouts::new(device),
@@ -574,34 +636,114 @@ impl SharedPipelineCache {
                 shaders: HashMap::new(),
                 render_pipelines: HashMap::new(),
                 compute_pipelines: HashMap::new(),
+                in_flight_shaders: HashSet::new(),
+                in_flight_pipelines: HashSet::new(),
                 used_keys: Vec::new(),
+                requested_keys: Vec::new(),
                 prewarm_status: NativePrewarmStatus::default(),
+                pipeline_cache,
+                shader_module_factory: None,
             }),
+            changed: Condvar::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_arch = "wasm32"))]
+            worker: Mutex::new(None),
         })
     }
 
-    /// Prewarms the common fast UI pipeline set for `format` synchronously or from a worker.
-    pub fn prewarm_common(&self, format: wgpu::TextureFormat) -> NativePrewarmStatus {
-        let start = Instant::now();
-        let keys = [
+    /// Attaches or replaces the optional `wgpu::PipelineCache` used when creating pipelines.
+    pub fn set_pipeline_cache(&self, cache: Option<Arc<wgpu::PipelineCache>>) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.pipeline_cache = cache;
+    }
+
+    /// Returns the attached `wgpu::PipelineCache`, if any.
+    pub fn pipeline_cache(&self) -> Option<Arc<wgpu::PipelineCache>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pipeline_cache
+            .clone()
+    }
+
+    /// Attaches an optional host shader-module factory (e.g., AOT or disk-cached passthrough
+    /// shader binaries). Returning `None` falls back to standard WGSL compilation.
+    pub fn set_shader_module_factory(&self, factory: Option<ShaderModuleFactory>) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.shader_module_factory = factory;
+    }
+
+    /// Creates a shader module using the optional host factory or standard WGSL compilation.
+    pub(crate) fn create_shader_module(&self, label: &str, source: &str) -> wgpu::ShaderModule {
+        let factory = self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shader_module_factory
+            .clone();
+        if let Some(factory) = factory
+            && let Some(module) = factory(&self.device, label, source)
+        {
+            return module;
+        }
+        self.device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+    }
+
+    /// Hot-first common UI pipeline key set for `format`, matching C++ `common_prewarm_keys()`.
+    fn common_prewarm_keys(format: wgpu::TextureFormat) -> Vec<PipelineKey> {
+        vec![
             PipelineKey::SolidBoxAlpha(format),
             PipelineKey::SolidBoxOpaque(format),
             PipelineKey::Stroke(format),
             PipelineKey::MonotoneArea(format),
             PipelineKey::TextUpright(format),
             PipelineKey::TextClip(format),
+            PipelineKey::GlyphRaster,
+            PipelineKey::VectorSolidRect(format),
+            PipelineKey::VectorSolidBoxFamily(format),
             PipelineKey::TextureRetainedUnmasked(format),
             PipelineKey::TextureRetainedClip(format),
             PipelineKey::VectorUnmasked(format),
+            PipelineKey::GroupBlend {
+                format,
+                blend_mode: BLEND_SRC_OVER,
+                masked: false,
+            },
+            PipelineKey::GroupBlend {
+                format,
+                blend_mode: BLEND_SRC_OVER,
+                masked: true,
+            },
             PipelineKey::PathScatter,
             PipelineKey::PathTiledLinear,
             PipelineKey::PathTiledSingle,
-            PipelineKey::GlyphRaster,
-        ];
+            PipelineKey::TextMasked(format),
+            PipelineKey::VectorMasked(format),
+        ]
+    }
+
+    fn resolve_prewarm_keys(&self, format: wgpu::TextureFormat) -> Vec<PipelineKey> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.requested_keys.is_empty() {
+            g.requested_keys.clone()
+        } else {
+            Self::common_prewarm_keys(format)
+        }
+    }
+
+    fn run_prewarm_keys(&self, keys: &[PipelineKey], check_stop: bool) -> NativePrewarmStatus {
+        let start = Instant::now();
         let mut made = 0u64;
         let mut skipped = 0u64;
         let mut dummy = NativeFrameCounters::default();
-        for key in keys {
+        for &key in keys {
+            if check_stop && self.stop.load(Ordering::Relaxed) {
+                break;
+            }
             let existed = {
                 let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 g.render_pipelines.contains_key(&key) || g.compute_pipelines.contains_key(&key)
@@ -610,32 +752,339 @@ impl SharedPipelineCache {
                 skipped += 1;
             } else {
                 if is_compute_key(key) {
-                    let _ = self.get_compute(key, &mut dummy);
+                    let _ = self.get_compute_internal(key, &mut dummy, false);
                 } else {
-                    let _ = self.get_render(key, &mut dummy);
+                    let _ = self.get_render_internal(key, &mut dummy, false);
                 }
                 made += 1;
             }
+            if let Ok(mut g) = self.inner.lock() {
+                g.prewarm_status.made = made;
+                g.prewarm_status.skipped = skipped;
+            }
         }
-        let status = NativePrewarmStatus {
+        NativePrewarmStatus {
             running: false,
             queued: keys.len() as u64,
             made,
             skipped,
             nanoseconds: start.elapsed().as_nanos() as u64,
-        };
-        if let Ok(mut g) = self.inner.lock() {
+        }
+    }
+
+    /// Prewarms the requested pipeline record (if loaded) or the common fast UI pipeline set
+    /// for `format` synchronously on the calling thread.
+    pub fn prewarm_common(&self, format: wgpu::TextureFormat) -> NativePrewarmStatus {
+        let keys = self.resolve_prewarm_keys(format);
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.prewarm_status.running {
+                return g.prewarm_status;
+            }
+            g.prewarm_status = NativePrewarmStatus {
+                running: true,
+                queued: keys.len() as u64,
+                made: 0,
+                skipped: 0,
+                nanoseconds: 0,
+            };
+        }
+        let status = self.run_prewarm_keys(&keys, false);
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.prewarm_status = status;
+            self.changed.notify_all();
         }
         status
     }
 
-    /// Returns the status of the last prewarm pass.
+    /// Starts asynchronous background prewarming on a dedicated worker thread (matching C++
+    /// `progpu_native_prewarm`), returning `false` if a prewarm is already running or if a
+    /// background thread could not be spawned.
+    ///
+    /// On `wasm32` targets without threads, falls back to synchronous prewarming and returns `true`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_prewarm(self: &Arc<Self>, format: wgpu::TextureFormat) -> bool {
+        let keys = self.resolve_prewarm_keys(format);
+        let prev_handle = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.prewarm_status.running {
+                return false;
+            }
+            g.prewarm_status = NativePrewarmStatus {
+                running: true,
+                queued: keys.len() as u64,
+                made: 0,
+                skipped: 0,
+                nanoseconds: 0,
+            };
+            self.stop.store(false, Ordering::Relaxed);
+            self.worker.lock().unwrap_or_else(|e| e.into_inner()).take()
+        };
+        if let Some(handle) = prev_handle
+            && handle.thread().id() != std::thread::current().id()
+        {
+            let _ = handle.join();
+        }
+
+        let weak = Arc::downgrade(self);
+        let stop = Arc::clone(&self.stop);
+        let spawned = std::thread::Builder::new()
+            .name("progpu-prewarm".to_string())
+            .stack_size(PREWARM_STACK_BYTES)
+            .spawn(move || {
+                let start = Instant::now();
+                let mut made = 0u64;
+                let mut skipped = 0u64;
+                let mut dummy = NativeFrameCounters::default();
+                for &key in &keys {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let Some(cache) = weak.upgrade() else {
+                        return;
+                    };
+                    let existed = {
+                        let g = cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        g.render_pipelines.contains_key(&key)
+                            || g.compute_pipelines.contains_key(&key)
+                    };
+                    if existed {
+                        skipped += 1;
+                    } else {
+                        if is_compute_key(key) {
+                            let _ = cache.get_compute_internal(key, &mut dummy, false);
+                        } else {
+                            let _ = cache.get_render_internal(key, &mut dummy, false);
+                        }
+                        made += 1;
+                    }
+                    if let Ok(mut g) = cache.inner.lock() {
+                        g.prewarm_status.made = made;
+                        g.prewarm_status.skipped = skipped;
+                    }
+                }
+                if let Some(cache) = weak.upgrade() {
+                    let mut g = cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.prewarm_status = NativePrewarmStatus {
+                        running: false,
+                        queued: keys.len() as u64,
+                        made,
+                        skipped,
+                        nanoseconds: start.elapsed().as_nanos() as u64,
+                    };
+                    cache.changed.notify_all();
+                }
+            });
+
+        match spawned {
+            Ok(handle) => {
+                *self.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+                true
+            }
+            Err(_) => {
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.prewarm_status.running = false;
+                self.changed.notify_all();
+                false
+            }
+        }
+    }
+
+    /// Starts prewarming on `wasm32` (runs synchronously because background threads are unavailable).
+    #[cfg(target_arch = "wasm32")]
+    pub fn start_prewarm(self: &Arc<Self>, format: wgpu::TextureFormat) -> bool {
+        let _ = self.prewarm_common(format);
+        true
+    }
+
+    /// Blocks until any in-flight background prewarm pass completes.
+    pub fn wait_prewarm(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        while g.prewarm_status.running {
+            g = self.changed.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Requests early termination of any running prewarm worker and joins it.
+    pub fn stop_prewarm(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let handle = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(handle) = handle
+                && handle.thread().id() != std::thread::current().id()
+            {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    /// Returns the status of the last or currently running prewarm pass.
     pub fn prewarm_status(&self) -> NativePrewarmStatus {
         self.inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .prewarm_status
+    }
+
+    /// Computes a deterministic hash of all embedded Rust engine WGSL shader sources and the
+    /// key layout version (matching C++ `pipeline_record::build_identity()`).
+    pub fn build_identity() -> u64 {
+        let sources: [&str; 28] = [
+            shaders::NATIVE_SOLID_BOX,
+            shaders::NATIVE_STROKE,
+            shaders::NATIVE_MONOTONE_AREA,
+            shaders::NATIVE_TEXT_UPRIGHT,
+            shaders::NATIVE_TEXT_CLIP,
+            shaders::NATIVE_VECTOR_SOLID_RECT,
+            shaders::NATIVE_VECTOR_SOLID_BOX_FAMILY,
+            shaders::NATIVE_TEXTURE_RETAINED_UNMASKED,
+            shaders::NATIVE_TEXTURE_RETAINED_CLIP,
+            shaders::NATIVE_PATH_SCATTER,
+            shaders::NATIVE_LAYER_EFFECT_COLOR_MATRIX,
+            shaders::NATIVE_LAYER_EFFECT_CONVOLUTION,
+            shaders::NATIVE_LAYER_EFFECT_COMPOSITE,
+            shaders::NATIVE_LAYER_EFFECT_LIGHTING,
+            shaders::NATIVE_LAYER_EFFECT_FACTOR_MULTIPLY,
+            shaders::NATIVE_LAYER_EFFECT_MATERIAL_NOISE,
+            shaders::VECTOR,
+            shaders::TEXT,
+            shaders::TEXTURE,
+            shaders::TARGET_CLEAR,
+            shaders::GROUP_BLEND,
+            shaders::ADVANCED_BLEND,
+            shaders::PATH,
+            shaders::GLYPH,
+            shaders::BINARY_GLYPH,
+            shaders::BLUR_HORIZONTAL,
+            shaders::BLUR_VERTICAL,
+            shaders::DROP_SHADOW,
+        ];
+        let mut hash = fnv_mix_u64(
+            0xCBF2_9CE4_8422_2325,
+            u64::from(PIPELINE_KEY_LAYOUT_VERSION),
+        );
+        for src in sources {
+            hash = fnv_mix_str(hash, src);
+        }
+        hash
+    }
+
+    /// Computes a deterministic hash of the device limits identifying the adapter/driver
+    /// (matching C++ `pipeline_record::adapter_identity()`).
+    pub fn adapter_identity(device: &wgpu::Device) -> u64 {
+        let limits = device.limits();
+        let values: [u64; 11] = [
+            u64::from(limits.max_texture_dimension_2d),
+            u64::from(limits.max_bind_groups),
+            u64::from(limits.max_sampled_textures_per_shader_stage),
+            u64::from(limits.max_storage_buffers_per_shader_stage),
+            limits.max_uniform_buffer_binding_size,
+            limits.max_storage_buffer_binding_size,
+            u64::from(limits.min_uniform_buffer_offset_alignment),
+            limits.max_buffer_size,
+            u64::from(limits.max_compute_workgroup_storage_size),
+            u64::from(limits.max_compute_invocations_per_workgroup),
+            u64::from(limits.max_compute_workgroups_per_dimension),
+        ];
+        let mut hash = 0xCBF2_9CE4_8422_2325u64;
+        for value in values {
+            hash = fnv_mix_u64(hash, value);
+        }
+        hash
+    }
+
+    /// Serializes the pipelines used on this cache for `format` into a `PGPR` pipeline record.
+    pub fn write_pipeline_record(&self, format: wgpu::TextureFormat) -> Vec<u8> {
+        let keys: Vec<PipelineKey> = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.used_keys
+                .iter()
+                .copied()
+                .filter(|k| key_matches_format(*k, format))
+                .take(PIPELINE_RECORD_CAPACITY)
+                .collect()
+        };
+        let mut out = Vec::with_capacity(
+            PIPELINE_RECORD_HEADER_BYTES + keys.len() * PIPELINE_RECORD_KEY_BYTES,
+        );
+        out.extend_from_slice(&PIPELINE_RECORD_MAGIC.to_le_bytes());
+        out.extend_from_slice(&PIPELINE_RECORD_FORMAT_VERSION.to_le_bytes());
+        out.extend_from_slice(&PIPELINE_KEY_LAYOUT_VERSION.to_le_bytes());
+        out.extend_from_slice(&Self::build_identity().to_le_bytes());
+        out.extend_from_slice(&Self::adapter_identity(&self.device).to_le_bytes());
+        out.extend_from_slice(&encode_texture_format(format).to_le_bytes());
+        out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+        for key in keys {
+            out.extend_from_slice(&encode_pipeline_key(key));
+        }
+        out
+    }
+
+    /// Inspects the header of a `PGPR` pipeline record without applying it.
+    pub fn inspect_pipeline_record(bytes: &[u8]) -> Option<NativePipelineRecordInfo> {
+        if bytes.len() < PIPELINE_RECORD_HEADER_BYTES {
+            return None;
+        }
+        let magic = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+        let format_version = u16::from_le_bytes(bytes[4..6].try_into().ok()?);
+        let key_layout_version = u16::from_le_bytes(bytes[6..8].try_into().ok()?);
+        if magic != PIPELINE_RECORD_MAGIC
+            || format_version != PIPELINE_RECORD_FORMAT_VERSION
+            || key_layout_version != PIPELINE_KEY_LAYOUT_VERSION
+        {
+            return None;
+        }
+        let build = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+        let adapter = u64::from_le_bytes(bytes[16..24].try_into().ok()?);
+        let target_format = u32::from_le_bytes(bytes[24..28].try_into().ok()?);
+        let key_count = u32::from_le_bytes(bytes[28..32].try_into().ok()?);
+        let expected_len = PIPELINE_RECORD_HEADER_BYTES
+            .checked_add((key_count as usize).checked_mul(PIPELINE_RECORD_KEY_BYTES)?)?;
+        if (key_count as usize) > PIPELINE_RECORD_CAPACITY || bytes.len() != expected_len {
+            return None;
+        }
+        Some(NativePipelineRecordInfo {
+            build,
+            adapter,
+            target_format,
+            key_count,
+        })
+    }
+
+    /// Validates and loads a `PGPR` pipeline record for the next prewarm pass on `format`.
+    /// Returns the number of accepted pipeline keys (`0` if the record belongs to another
+    /// build, adapter, or target format, or is malformed).
+    pub fn read_pipeline_record(&self, bytes: &[u8], format: wgpu::TextureFormat) -> usize {
+        let Some(info) = Self::inspect_pipeline_record(bytes) else {
+            return 0;
+        };
+        if info.build != Self::build_identity()
+            || info.adapter != Self::adapter_identity(&self.device)
+            || info.target_format != encode_texture_format(format)
+        {
+            return 0;
+        }
+        let mut keys = Vec::with_capacity(info.key_count as usize);
+        let mut seen = HashSet::with_capacity(info.key_count as usize);
+        for index in 0..(info.key_count as usize) {
+            let start = PIPELINE_RECORD_HEADER_BYTES + index * PIPELINE_RECORD_KEY_BYTES;
+            let slice: &[u8; PIPELINE_RECORD_KEY_BYTES] =
+                match bytes[start..start + PIPELINE_RECORD_KEY_BYTES].try_into() {
+                    Ok(arr) => arr,
+                    Err(_) => continue,
+                };
+            if let Some(key) = decode_pipeline_key(slice)
+                && seen.insert(key)
+            {
+                keys.push(key);
+            }
+        }
+        let count = keys.len();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.requested_keys = keys;
+        count
     }
 
     fn get_shader(
@@ -644,29 +1093,32 @@ impl SharedPipelineCache {
         counters: &mut NativeFrameCounters,
     ) -> Arc<wgpu::ShaderModule> {
         {
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(m) = g.shaders.get(&key) {
-                return m.clone();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(m) = g.shaders.get(&key) {
+                    return m.clone();
+                }
+                if !g.in_flight_shaders.contains(&key) {
+                    g.in_flight_shaders.insert(key);
+                    break;
+                }
+                let wait_start = Instant::now();
+                g = self.changed.wait(g).unwrap_or_else(|e| e.into_inner());
+                counters.prewarm_waits += 1;
+                counters.prewarm_wait_nanoseconds += wait_start.elapsed().as_nanos() as u64;
             }
         }
         let (label, source) = shader_source(key);
         let t0 = Instant::now();
-        let module = Arc::new(
-            self.device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(source.into()),
-                }),
-        );
+        let module = Arc::new(self.create_shader_module(label, source));
         let elapsed = t0.elapsed().as_nanos() as u64;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = g.shaders.get(&key) {
-            return existing.clone();
-        }
+        g.in_flight_shaders.remove(&key);
         g.shaders.insert(key, module.clone());
         counters.shader_modules_created += 1;
         counters.shader_modules_total += 1;
         counters.shader_module_create_nanoseconds += elapsed;
+        self.changed.notify_all();
         module
     }
 
@@ -675,24 +1127,51 @@ impl SharedPipelineCache {
         key: PipelineKey,
         counters: &mut NativeFrameCounters,
     ) -> wgpu::RenderPipeline {
+        self.get_render_internal(key, counters, true)
+    }
+
+    fn get_render_internal(
+        &self,
+        key: PipelineKey,
+        counters: &mut NativeFrameCounters,
+        note_used: bool,
+    ) -> wgpu::RenderPipeline {
         {
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(p) = g.render_pipelines.get(&key) {
-                return p.clone();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(p) = g.render_pipelines.get(&key).cloned() {
+                    if note_used
+                        && g.used_keys.len() < PIPELINE_RECORD_CAPACITY
+                        && !g.used_keys.contains(&key)
+                    {
+                        g.used_keys.push(key);
+                    }
+                    return p;
+                }
+                if !g.in_flight_pipelines.contains(&key) {
+                    g.in_flight_pipelines.insert(key);
+                    break;
+                }
+                let wait_start = Instant::now();
+                g = self.changed.wait(g).unwrap_or_else(|e| e.into_inner());
+                counters.prewarm_waits += 1;
+                counters.prewarm_wait_nanoseconds += wait_start.elapsed().as_nanos() as u64;
             }
         }
         let t0 = Instant::now();
         let pipeline = self.build_render_pipeline(key, counters);
         let elapsed = t0.elapsed().as_nanos() as u64;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = g.render_pipelines.get(&key) {
-            return existing.clone();
-        }
+        g.in_flight_pipelines.remove(&key);
         g.render_pipelines.insert(key, pipeline.clone());
-        g.used_keys.push(key);
+        if note_used && g.used_keys.len() < PIPELINE_RECORD_CAPACITY && !g.used_keys.contains(&key)
+        {
+            g.used_keys.push(key);
+        }
         counters.render_pipelines_created += 1;
         counters.render_pipelines_total += 1;
         counters.pipeline_create_nanoseconds += elapsed;
+        self.changed.notify_all();
         pipeline
     }
 
@@ -701,24 +1180,51 @@ impl SharedPipelineCache {
         key: PipelineKey,
         counters: &mut NativeFrameCounters,
     ) -> wgpu::ComputePipeline {
+        self.get_compute_internal(key, counters, true)
+    }
+
+    fn get_compute_internal(
+        &self,
+        key: PipelineKey,
+        counters: &mut NativeFrameCounters,
+        note_used: bool,
+    ) -> wgpu::ComputePipeline {
         {
-            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(p) = g.compute_pipelines.get(&key) {
-                return p.clone();
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(p) = g.compute_pipelines.get(&key).cloned() {
+                    if note_used
+                        && g.used_keys.len() < PIPELINE_RECORD_CAPACITY
+                        && !g.used_keys.contains(&key)
+                    {
+                        g.used_keys.push(key);
+                    }
+                    return p;
+                }
+                if !g.in_flight_pipelines.contains(&key) {
+                    g.in_flight_pipelines.insert(key);
+                    break;
+                }
+                let wait_start = Instant::now();
+                g = self.changed.wait(g).unwrap_or_else(|e| e.into_inner());
+                counters.prewarm_waits += 1;
+                counters.prewarm_wait_nanoseconds += wait_start.elapsed().as_nanos() as u64;
             }
         }
         let t0 = Instant::now();
         let pipeline = self.build_compute_pipeline(key, counters);
         let elapsed = t0.elapsed().as_nanos() as u64;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = g.compute_pipelines.get(&key) {
-            return existing.clone();
-        }
+        g.in_flight_pipelines.remove(&key);
         g.compute_pipelines.insert(key, pipeline.clone());
-        g.used_keys.push(key);
+        if note_used && g.used_keys.len() < PIPELINE_RECORD_CAPACITY && !g.used_keys.contains(&key)
+        {
+            g.used_keys.push(key);
+        }
         counters.compute_pipelines_created += 1;
         counters.compute_pipelines_total += 1;
         counters.pipeline_create_nanoseconds += elapsed;
+        self.changed.notify_all();
         pipeline
     }
 
@@ -779,6 +1285,7 @@ impl SharedPipelineCache {
             _ => unreachable!("non-compute key"),
         };
         let module = self.get_shader(shader_key, counters);
+        let pipeline_cache = self.pipeline_cache();
         self.device
             .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
@@ -786,7 +1293,7 @@ impl SharedPipelineCache {
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: pipeline_cache.as_deref(),
             })
     }
 
@@ -807,6 +1314,7 @@ impl SharedPipelineCache {
                 operation: wgpu::BlendOperation::Add,
             },
         };
+        let pipeline_cache = self.pipeline_cache();
         let premul_blend = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
 
         let vector_attrs = vector_vertex_attributes();
@@ -1069,7 +1577,7 @@ impl SharedPipelineCache {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pipeline_cache.as_deref(),
                 })
         };
 
@@ -1592,4 +2100,198 @@ pub(crate) fn porter_duff_blend_state(blend_mode: u32) -> Option<wgpu::BlendStat
 #[inline]
 pub(crate) fn needs_advanced_blend(blend_mode: u32) -> bool {
     porter_duff_blend_state(blend_mode).is_none()
+}
+
+#[inline]
+fn fnv_mix_u64(hash: u64, value: u64) -> u64 {
+    hash ^ value
+        .wrapping_add(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(hash << 6)
+        .wrapping_add(hash >> 2)
+}
+
+#[inline]
+fn fnv_mix_str(mut hash: u64, text: &str) -> u64 {
+    for &byte in text.as_bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3);
+    }
+    fnv_mix_u64(hash, text.len() as u64)
+}
+
+fn encode_texture_format(format: wgpu::TextureFormat) -> u32 {
+    match format {
+        wgpu::TextureFormat::Rgba8Unorm => 1,
+        wgpu::TextureFormat::Rgba8UnormSrgb => 2,
+        wgpu::TextureFormat::Bgra8Unorm => 3,
+        wgpu::TextureFormat::Bgra8UnormSrgb => 4,
+        wgpu::TextureFormat::Rgba16Float => 5,
+        wgpu::TextureFormat::R8Unorm => 6,
+        _ => 0,
+    }
+}
+
+fn decode_texture_format(code: u32) -> Option<wgpu::TextureFormat> {
+    match code {
+        1 => Some(wgpu::TextureFormat::Rgba8Unorm),
+        2 => Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        3 => Some(wgpu::TextureFormat::Bgra8Unorm),
+        4 => Some(wgpu::TextureFormat::Bgra8UnormSrgb),
+        5 => Some(wgpu::TextureFormat::Rgba16Float),
+        6 => Some(wgpu::TextureFormat::R8Unorm),
+        _ => None,
+    }
+}
+
+fn key_matches_format(key: PipelineKey, format: wgpu::TextureFormat) -> bool {
+    match key {
+        PipelineKey::SolidBoxAlpha(f)
+        | PipelineKey::SolidBoxOpaque(f)
+        | PipelineKey::Stroke(f)
+        | PipelineKey::MonotoneArea(f)
+        | PipelineKey::TextUpright(f)
+        | PipelineKey::TextClip(f)
+        | PipelineKey::VectorSolidRect(f)
+        | PipelineKey::VectorSolidBoxFamily(f)
+        | PipelineKey::VectorOpaqueFill(f)
+        | PipelineKey::TextureRetainedUnmasked(f)
+        | PipelineKey::TextureRetainedClip(f)
+        | PipelineKey::VectorUnmasked(f)
+        | PipelineKey::VectorMasked(f)
+        | PipelineKey::VectorChain(f)
+        | PipelineKey::TextUnmasked(f)
+        | PipelineKey::TextMasked(f)
+        | PipelineKey::TextChain(f)
+        | PipelineKey::TextureUnmasked(f)
+        | PipelineKey::TexturePremulUnmasked(f)
+        | PipelineKey::TexturePremulMasked(f)
+        | PipelineKey::TexturePremulChain(f)
+        | PipelineKey::TextureStraightMasked(f)
+        | PipelineKey::TexturePerspectiveUnmasked(f)
+        | PipelineKey::TexturePerspectiveMasked(f)
+        | PipelineKey::TargetClear(f)
+        | PipelineKey::GroupBlend { format: f, .. }
+        | PipelineKey::GroupBlendChain { format: f, .. }
+        | PipelineKey::AdvancedBlend(f) => f == format,
+        PipelineKey::PathScatter
+        | PipelineKey::PathTiledSingle
+        | PipelineKey::PathTiledLinear
+        | PipelineKey::PathTiledCubic
+        | PipelineKey::GlyphRaster
+        | PipelineKey::BinaryGlyphRaster
+        | PipelineKey::BlurHorizontal
+        | PipelineKey::BlurVertical
+        | PipelineKey::DropShadowCompose => true,
+    }
+}
+
+fn encode_pipeline_key(key: PipelineKey) -> [u8; PIPELINE_RECORD_KEY_BYTES] {
+    let (tag, fmt, recipe): (u16, u32, u32) = match key {
+        PipelineKey::SolidBoxAlpha(f) => (1, encode_texture_format(f), 0),
+        PipelineKey::SolidBoxOpaque(f) => (2, encode_texture_format(f), 0),
+        PipelineKey::Stroke(f) => (3, encode_texture_format(f), 0),
+        PipelineKey::MonotoneArea(f) => (4, encode_texture_format(f), 0),
+        PipelineKey::TextUpright(f) => (5, encode_texture_format(f), 0),
+        PipelineKey::TextClip(f) => (6, encode_texture_format(f), 0),
+        PipelineKey::VectorSolidRect(f) => (7, encode_texture_format(f), 0),
+        PipelineKey::VectorSolidBoxFamily(f) => (8, encode_texture_format(f), 0),
+        PipelineKey::VectorOpaqueFill(f) => (9, encode_texture_format(f), 0),
+        PipelineKey::TextureRetainedUnmasked(f) => (10, encode_texture_format(f), 0),
+        PipelineKey::TextureRetainedClip(f) => (11, encode_texture_format(f), 0),
+        PipelineKey::VectorUnmasked(f) => (12, encode_texture_format(f), 0),
+        PipelineKey::VectorMasked(f) => (13, encode_texture_format(f), 0),
+        PipelineKey::VectorChain(f) => (14, encode_texture_format(f), 0),
+        PipelineKey::TextUnmasked(f) => (15, encode_texture_format(f), 0),
+        PipelineKey::TextMasked(f) => (16, encode_texture_format(f), 0),
+        PipelineKey::TextChain(f) => (17, encode_texture_format(f), 0),
+        PipelineKey::TextureUnmasked(f) => (18, encode_texture_format(f), 0),
+        PipelineKey::TexturePremulUnmasked(f) => (19, encode_texture_format(f), 0),
+        PipelineKey::TexturePremulMasked(f) => (20, encode_texture_format(f), 0),
+        PipelineKey::TexturePremulChain(f) => (21, encode_texture_format(f), 0),
+        PipelineKey::TextureStraightMasked(f) => (22, encode_texture_format(f), 0),
+        PipelineKey::TexturePerspectiveUnmasked(f) => (23, encode_texture_format(f), 0),
+        PipelineKey::TexturePerspectiveMasked(f) => (24, encode_texture_format(f), 0),
+        PipelineKey::TargetClear(f) => (25, encode_texture_format(f), 0),
+        PipelineKey::GroupBlend {
+            format: f,
+            blend_mode,
+            masked,
+        } => (
+            26,
+            encode_texture_format(f),
+            (blend_mode & 0xFF) | if masked { 1 << 8 } else { 0 },
+        ),
+        PipelineKey::GroupBlendChain {
+            format: f,
+            blend_mode,
+        } => (27, encode_texture_format(f), blend_mode & 0xFF),
+        PipelineKey::AdvancedBlend(f) => (28, encode_texture_format(f), 0),
+        PipelineKey::PathScatter => (29, 0, 0),
+        PipelineKey::PathTiledSingle => (30, 0, 0),
+        PipelineKey::PathTiledLinear => (31, 0, 0),
+        PipelineKey::PathTiledCubic => (32, 0, 0),
+        PipelineKey::GlyphRaster => (33, 0, 0),
+        PipelineKey::BinaryGlyphRaster => (34, 0, 0),
+        PipelineKey::BlurHorizontal => (35, 0, 0),
+        PipelineKey::BlurVertical => (36, 0, 0),
+        PipelineKey::DropShadowCompose => (37, 0, 0),
+    };
+    let mut out = [0u8; PIPELINE_RECORD_KEY_BYTES];
+    out[0..2].copy_from_slice(&tag.to_le_bytes());
+    out[8..12].copy_from_slice(&fmt.to_le_bytes());
+    out[12..16].copy_from_slice(&recipe.to_le_bytes());
+    out
+}
+
+fn decode_pipeline_key(bytes: &[u8; PIPELINE_RECORD_KEY_BYTES]) -> Option<PipelineKey> {
+    let tag = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let fmt_code = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let recipe = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+    let fmt = || decode_texture_format(fmt_code);
+    match tag {
+        1 => Some(PipelineKey::SolidBoxAlpha(fmt()?)),
+        2 => Some(PipelineKey::SolidBoxOpaque(fmt()?)),
+        3 => Some(PipelineKey::Stroke(fmt()?)),
+        4 => Some(PipelineKey::MonotoneArea(fmt()?)),
+        5 => Some(PipelineKey::TextUpright(fmt()?)),
+        6 => Some(PipelineKey::TextClip(fmt()?)),
+        7 => Some(PipelineKey::VectorSolidRect(fmt()?)),
+        8 => Some(PipelineKey::VectorSolidBoxFamily(fmt()?)),
+        9 => Some(PipelineKey::VectorOpaqueFill(fmt()?)),
+        10 => Some(PipelineKey::TextureRetainedUnmasked(fmt()?)),
+        11 => Some(PipelineKey::TextureRetainedClip(fmt()?)),
+        12 => Some(PipelineKey::VectorUnmasked(fmt()?)),
+        13 => Some(PipelineKey::VectorMasked(fmt()?)),
+        14 => Some(PipelineKey::VectorChain(fmt()?)),
+        15 => Some(PipelineKey::TextUnmasked(fmt()?)),
+        16 => Some(PipelineKey::TextMasked(fmt()?)),
+        17 => Some(PipelineKey::TextChain(fmt()?)),
+        18 => Some(PipelineKey::TextureUnmasked(fmt()?)),
+        19 => Some(PipelineKey::TexturePremulUnmasked(fmt()?)),
+        20 => Some(PipelineKey::TexturePremulMasked(fmt()?)),
+        21 => Some(PipelineKey::TexturePremulChain(fmt()?)),
+        22 => Some(PipelineKey::TextureStraightMasked(fmt()?)),
+        23 => Some(PipelineKey::TexturePerspectiveUnmasked(fmt()?)),
+        24 => Some(PipelineKey::TexturePerspectiveMasked(fmt()?)),
+        25 => Some(PipelineKey::TargetClear(fmt()?)),
+        26 => Some(PipelineKey::GroupBlend {
+            format: fmt()?,
+            blend_mode: recipe & 0xFF,
+            masked: (recipe & (1 << 8)) != 0,
+        }),
+        27 => Some(PipelineKey::GroupBlendChain {
+            format: fmt()?,
+            blend_mode: recipe & 0xFF,
+        }),
+        28 => Some(PipelineKey::AdvancedBlend(fmt()?)),
+        29 => Some(PipelineKey::PathScatter),
+        30 => Some(PipelineKey::PathTiledSingle),
+        31 => Some(PipelineKey::PathTiledLinear),
+        32 => Some(PipelineKey::PathTiledCubic),
+        33 => Some(PipelineKey::GlyphRaster),
+        34 => Some(PipelineKey::BinaryGlyphRaster),
+        35 => Some(PipelineKey::BlurHorizontal),
+        36 => Some(PipelineKey::BlurVertical),
+        37 => Some(PipelineKey::DropShadowCompose),
+        _ => None,
+    }
 }
