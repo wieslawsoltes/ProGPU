@@ -90,6 +90,10 @@ pub struct RayTracingCapabilities {
     pub max_tlas_instance_count: u32,
     /// Maximum acceleration structures bindable per shader stage.
     pub max_acceleration_structures_per_shader_stage: u32,
+    /// Maximum ray recursion depth reported for ray tracing pipelines (`0` when unsupported).
+    pub max_ray_recursion_depth: u32,
+    /// Maximum ray dispatch count reported for ray tracing pipelines (`0` when unsupported).
+    pub max_ray_dispatch_count: u32,
     /// Required byte alignment for acceleration structure scratch buffers.
     pub ray_tracing_scratch_buffer_alignment: u32,
     /// Human-readable explanation when hardware ray tracing pipelines or queries are unavailable.
@@ -116,6 +120,8 @@ impl RayTracingCapabilities {
             max_blas_geometry_count: 0,
             max_tlas_instance_count: 0,
             max_acceleration_structures_per_shader_stage: 0,
+            max_ray_recursion_depth: 0,
+            max_ray_dispatch_count: 0,
             ray_tracing_scratch_buffer_alignment: 0,
             hardware_pipeline_note:
                 "No WebGPU device available; running deterministic CPU SAH-BVH reference tracer."
@@ -198,6 +204,30 @@ impl RayTracingCapabilities {
         )
     }
 
+    /// Probe enabled ray tracing capabilities from a live [`wgpu::Device`] while preserving
+    /// adapter-only metadata such as [`wgpu::Adapter::ray_tracing_invocation_reorder_mode`].
+    #[cfg(feature = "gpu")]
+    pub fn from_device_and_adapter(device: &wgpu::Device, adapter: &wgpu::Adapter) -> Self {
+        let features = device.features();
+        let limits = device.limits();
+        let info = adapter.get_info();
+        let reorder_mode =
+            if features.contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER) {
+                match adapter.ray_tracing_invocation_reorder_mode() {
+                    wgpu::RayTracingInvocationReorderMode::None => {
+                        RayTracingInvocationReorderMode::None
+                    }
+                    wgpu::RayTracingInvocationReorderMode::Reorder => {
+                        RayTracingInvocationReorderMode::Reorder
+                    }
+                }
+            } else {
+                RayTracingInvocationReorderMode::None
+            };
+        let summary = format!("{} ({:?})", info.name, info.backend);
+        Self::from_features_and_limits(features, &limits, true, reorder_mode, summary)
+    }
+
     #[cfg(feature = "gpu")]
     fn from_features_and_limits(
         features: wgpu::Features,
@@ -260,6 +290,8 @@ impl RayTracingCapabilities {
             max_tlas_instance_count: limits.max_tlas_instance_count,
             max_acceleration_structures_per_shader_stage: limits
                 .max_acceleration_structures_per_shader_stage,
+            max_ray_recursion_depth: limits.max_ray_recursion_depth,
+            max_ray_dispatch_count: limits.max_ray_dispatch_count,
             ray_tracing_scratch_buffer_alignment: limits.min_storage_buffer_offset_alignment,
             hardware_pipeline_note,
             adapter_summary,
@@ -335,6 +367,9 @@ pub fn recommended_device_limits(
     {
         limits = limits.using_minimum_supported_ray_tracing_pipeline_values();
         limits.max_ray_recursion_depth = adapter_limits.max_ray_recursion_depth.max(1);
+        limits.max_ray_dispatch_count = adapter_limits
+            .max_ray_dispatch_count
+            .max(limits.max_ray_dispatch_count);
     }
     limits
 }
@@ -352,8 +387,6 @@ pub async fn request_ray_tracing_device(
     let features = recommended_device_features(adapter, experimental_features)
         | (extra_features & adapter.features());
     let limits = recommended_device_limits(adapter, experimental_features);
-    let info = adapter.get_info();
-    let summary = format!("{} ({:?})", info.name, info.backend);
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label,
@@ -365,6 +398,6 @@ pub async fn request_ray_tracing_device(
             default_queue: wgpu::QueueDescriptor { label: None },
         })
         .await?;
-    let caps = RayTracingCapabilities::from_device(&device, summary);
+    let caps = RayTracingCapabilities::from_device_and_adapter(&device, adapter);
     Ok((device, queue, caps))
 }

@@ -60,6 +60,8 @@ pub struct ProGpuRayTracingPipelineDescriptor<'a> {
     pub intersections: &'a [RayTracingIntersectionGroup<'a>],
     /// Maximum recursive `traceRay` depth (must be `>= 1`).
     pub max_recursion_depth: u32,
+    /// Optional pipeline cache passed to [`wgpu::RayTracingPipelineDescriptor::cache`].
+    pub cache: Option<&'a wgpu::PipelineCache>,
 }
 
 /// Safe handle to a hardware [`wgpu::RayTracingPipeline`] (wgpu 31 PR #10144).
@@ -202,7 +204,7 @@ impl RayTracingDeviceExt for wgpu::Device {
             miss: desc.miss.to_wgpu(),
             intersections: &intersections,
             max_recursion_depth: desc.max_recursion_depth,
-            cache: None,
+            cache: desc.cache,
         });
 
         Ok(ProGpuRayTracingPipeline {
@@ -221,6 +223,9 @@ pub trait RayTracingCommandEncoderExt {
         tlases: &[&ProGpuTlas],
     );
 
+    /// Record a TLAS-only build or incremental refit without rebuilding any BLAS.
+    fn build_progpu_tlas(&mut self, tlas: &ProGpuTlas);
+
     /// Begin a hardware ray tracing pass (`CommandEncoder::begin_ray_tracing_pass`).
     fn begin_progpu_ray_tracing_pass<'a>(
         &'a mut self,
@@ -235,6 +240,10 @@ impl RayTracingCommandEncoderExt for wgpu::CommandEncoder {
         tlases: &[&ProGpuTlas],
     ) {
         crate::ray_tracing::acceleration::build_acceleration_structures(self, blases, tlases);
+    }
+
+    fn build_progpu_tlas(&mut self, tlas: &ProGpuTlas) {
+        crate::ray_tracing::acceleration::build_tlas(self, tlas);
     }
 
     fn begin_progpu_ray_tracing_pass<'a>(

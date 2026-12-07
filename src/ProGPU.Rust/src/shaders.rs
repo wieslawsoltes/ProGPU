@@ -352,18 +352,30 @@ pub const MODULES: &[(&str, &str)] = &[
 ];
 
 /// Hardware ray tracing WGSL extension modules that require optional WebGPU device features
-/// (`EXPERIMENTAL_RAY_QUERY` or `EXPERIMENTAL_RAY_TRACING_PIPELINES`).
+/// (`EXPERIMENTAL_RAY_QUERY`, `EXPERIMENTAL_RAY_HIT_VERTEX_RETURN`,
+/// `EXPERIMENTAL_RAY_TRACING_PIPELINES`, or `EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER`).
 pub const RAY_TRACING_EXTENSION_MODULES: &[(&str, &str)] = &[
     ("ray_tracing_query", RAY_TRACING_QUERY),
+    (
+        "ray_tracing_query_vertex_return",
+        RAY_TRACING_QUERY_VERTEX_RETURN,
+    ),
     ("ray_tracing_pipeline", RAY_TRACING_PIPELINE),
+    ("ray_tracing_pipeline_reorder", RAY_TRACING_PIPELINE_REORDER),
 ];
 
 /// Portable WGSL compute SAH-BVH path tracer (Desktop + Browser WebGPU).
 pub const RAY_TRACING_COMPUTE_BVH: &str = shader!("RayTracingComputeBvh");
 /// Hardware inline ray-query path tracer (`enable wgpu_ray_query`, Metal / Vulkan / DX12).
 pub const RAY_TRACING_QUERY: &str = shader!("RayTracingQuery");
+/// Hardware inline ray-query path tracer with hit vertex return
+/// (`enable wgpu_ray_query_vertex_return`, Vulkan `VK_KHR_ray_tracing_position_fetch`).
+pub const RAY_TRACING_QUERY_VERTEX_RETURN: &str = shader!("RayTracingQueryVertexReturn");
 /// Hardware ray tracing pipeline (`enable wgpu_ray_tracing_pipeline`, wgpu 31 PR #10144, Vulkan).
 pub const RAY_TRACING_PIPELINE: &str = shader!("RayTracingPipeline");
+/// Hardware ray tracing pipeline with Shader Execution Reordering
+/// (`enable wgpu_ray_tracing_invocation_reorder`, Vulkan `VK_EXT_ray_tracing_invocation_reorder`).
+pub const RAY_TRACING_PIPELINE_REORDER: &str = shader!("RayTracingPipelineReorder");
 
 /// Original built-in chart-line coverage, independent of the extension variant.
 pub const CHART_LINE: &str = shader!("ChartLine");

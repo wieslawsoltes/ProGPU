@@ -13,6 +13,9 @@ pub struct TriangleBlasInput<'a> {
     pub positions: &'a [[f32; 3]],
     /// Triangle index triples (`indices.len() % 3 == 0`).
     pub indices: &'a [u32],
+    /// Optional row-major 3x4 affine pre-transform baked into the BLAS via
+    /// [`wgpu::AccelerationStructureFlags::USE_TRANSFORM`] and `transform_buffer`.
+    pub transform: Option<[f32; 12]>,
     /// Geometry flags (e.g. [`wgpu::AccelerationStructureGeometryFlags::OPAQUE`]).
     pub geometry_flags: wgpu::AccelerationStructureGeometryFlags,
     /// Acceleration structure build flags (e.g. `PREFER_FAST_TRACE`, `ALLOW_COMPACTION`).
@@ -40,11 +43,13 @@ pub struct AabbBlasInput<'a> {
 }
 
 /// Owned hardware Bottom-Level Acceleration Structure (BLAS) together with its
-/// GPU input buffers and size descriptors so it can be built or rebuilt safely.
+/// GPU input buffers and size descriptors so it can be built, compacted, or rebuilt safely.
 #[derive(Debug)]
 pub struct ProGpuBlas {
     blas: wgpu::Blas,
     geometry: OwnedBlasGeometry,
+    flags: wgpu::AccelerationStructureFlags,
+    compacted: bool,
 }
 
 #[derive(Debug)]
@@ -52,6 +57,7 @@ enum OwnedBlasGeometry {
     Triangles {
         vertex_buffer: wgpu::Buffer,
         index_buffer: wgpu::Buffer,
+        transform_buffer: Option<wgpu::Buffer>,
         size_desc: wgpu::BlasTriangleGeometrySizeDescriptor,
     },
     Aabbs {
@@ -71,9 +77,45 @@ impl ProGpuBlas {
         self.blas.handle()
     }
 
+    /// Flags this BLAS was created with.
+    pub fn flags(&self) -> wgpu::AccelerationStructureFlags {
+        self.flags
+    }
+
+    /// Whether this BLAS was created with [`wgpu::AccelerationStructureFlags::ALLOW_COMPACTION`].
+    pub fn allows_compaction(&self) -> bool {
+        self.flags
+            .contains(wgpu::AccelerationStructureFlags::ALLOW_COMPACTION)
+    }
+
+    /// Whether this BLAS has already been compacted via [`wgpu::Queue::compact_blas`].
+    pub fn is_compacted(&self) -> bool {
+        self.compacted
+    }
+
     /// Whether this BLAS is ready to be compacted (when created with `ALLOW_COMPACTION`).
     pub fn ready_for_compaction(&self) -> bool {
         self.blas.ready_for_compaction()
+    }
+
+    /// Asynchronously prepare this BLAS for compaction after its initial build submission.
+    pub fn prepare_compaction_async(
+        &self,
+        callback: impl FnOnce(Result<(), wgpu::BlasAsyncError>) + wgpu::WasmNotSend + 'static,
+    ) {
+        self.blas.prepare_compaction_async(callback);
+    }
+
+    /// Replace the backing [`wgpu::Blas`] with its compacted form when [`Self::ready_for_compaction`]
+    /// is `true`. Returns `Ok(true)` if compacted, `Ok(false)` if already compacted or not ready.
+    pub fn compact_in_place(&mut self, queue: &wgpu::Queue) -> Result<bool, RayTracingError> {
+        if self.compacted || !self.allows_compaction() || !self.blas.ready_for_compaction() {
+            return Ok(false);
+        }
+        let compacted = queue.compact_blas(&self.blas);
+        self.blas = compacted;
+        self.compacted = true;
+        Ok(true)
     }
 
     /// Construct a [`wgpu::BlasBuildEntry`] referencing this BLAS and its owned geometry buffers.
@@ -82,6 +124,7 @@ impl ProGpuBlas {
             OwnedBlasGeometry::Triangles {
                 vertex_buffer,
                 index_buffer,
+                transform_buffer,
                 size_desc,
             } => wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
                 size: size_desc,
@@ -90,8 +133,8 @@ impl ProGpuBlas {
                 vertex_stride: std::mem::size_of::<[f32; 3]>() as u64,
                 index_buffer: Some(index_buffer),
                 first_index: Some(0),
-                transform_buffer: None,
-                transform_buffer_offset: None,
+                transform_buffer: transform_buffer.as_ref(),
+                transform_buffer_offset: transform_buffer.as_ref().map(|_| 0),
             }]),
             OwnedBlasGeometry::Aabbs {
                 aabb_buffer,
@@ -179,6 +222,47 @@ impl ProGpuTlas {
         self.tlas.as_binding()
     }
 
+    /// Update a single TLAS instance slot in place via [`wgpu::Tlas::get_mut_single`].
+    pub fn set_instance(
+        &mut self,
+        slot: usize,
+        input: Option<&TlasInstanceInput<'_>>,
+    ) -> Result<(), RayTracingError> {
+        if slot >= self.max_instances as usize {
+            return Err(RayTracingError::InvalidInput(format!(
+                "TLAS instance slot {slot} exceeds capacity {}",
+                self.max_instances
+            )));
+        }
+        let entry = match input {
+            Some(input) => {
+                if (input.custom_data >> 24) != 0 {
+                    return Err(RayTracingError::InvalidInput(format!(
+                        "TLAS instance {slot} custom_data exceeds 24-bit limit"
+                    )));
+                }
+                if (input.intersection_index >> 24) != 0 {
+                    return Err(RayTracingError::InvalidInput(format!(
+                        "TLAS instance {slot} intersection_index exceeds 24-bit limit"
+                    )));
+                }
+                Some(wgpu::TlasInstance::new(
+                    input.blas.raw(),
+                    input.transform,
+                    input.custom_data,
+                    input.mask,
+                    input.intersection_index,
+                    input.flags,
+                ))
+            }
+            None => None,
+        };
+        if let Some(target) = self.tlas.get_mut_single(slot) {
+            *target = entry;
+        }
+        Ok(())
+    }
+
     /// Populate instance slots in this TLAS. Remaining slots up to `max_instances` are cleared.
     pub fn set_instances(
         &mut self,
@@ -257,6 +341,16 @@ pub fn create_triangle_blas(
         usage: wgpu::BufferUsages::BLAS_INPUT,
     });
 
+    let mut flags = input.flags;
+    let transform_buffer = input.transform.map(|xf| {
+        flags |= wgpu::AccelerationStructureFlags::USE_TRANSFORM;
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: input.label,
+            contents: bytemuck::cast_slice(&xf),
+            usage: wgpu::BufferUsages::BLAS_INPUT,
+        })
+    });
+
     let size_desc = wgpu::BlasTriangleGeometrySizeDescriptor {
         vertex_format: wgpu::VertexFormat::Float32x3,
         vertex_count: input.positions.len() as u32,
@@ -268,7 +362,7 @@ pub fn create_triangle_blas(
     let blas = device.create_blas(
         &wgpu::CreateBlasDescriptor {
             label: input.label,
-            flags: input.flags,
+            flags,
             update_mode: input.update_mode,
         },
         wgpu::BlasGeometrySizeDescriptors::Triangles {
@@ -281,8 +375,11 @@ pub fn create_triangle_blas(
         geometry: OwnedBlasGeometry::Triangles {
             vertex_buffer,
             index_buffer,
+            transform_buffer,
             size_desc,
         },
+        flags,
+        compacted: false,
     })
 }
 
@@ -326,6 +423,8 @@ pub fn create_aabb_blas(
             aabb_buffer,
             size_desc,
         },
+        flags: input.flags,
+        compacted: false,
     })
 }
 
@@ -365,4 +464,58 @@ pub fn build_acceleration_structures(
         blases.iter().map(|b| b.build_entry()).collect();
     let tlas_refs: Vec<&wgpu::Tlas> = tlases.iter().map(|t| t.raw()).collect();
     encoder.build_acceleration_structures(blas_entries.iter(), tlas_refs);
+}
+
+/// Record a TLAS-only build or incremental refit onto `encoder` (without rebuilding any BLAS).
+pub fn build_tlas(encoder: &mut wgpu::CommandEncoder, tlas: &ProGpuTlas) {
+    encoder.build_acceleration_structures(std::iter::empty(), [tlas.raw()]);
+}
+
+/// Prepare and compact all `ALLOW_COMPACTION` BLASes in `blases` in one synchronized pass
+/// (`Blas::prepare_compaction_async` + `Device::poll` + `Queue::compact_blas`).
+///
+/// Returns the number of BLASes newly compacted.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn compact_blases_blocking(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    blases: &mut [ProGpuBlas],
+) -> Result<usize, RayTracingError> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let mut pending = 0usize;
+    let completed = Arc::new(AtomicUsize::new(0));
+    let failed = Arc::new(AtomicUsize::new(0));
+
+    for blas in blases.iter() {
+        if !blas.is_compacted() && blas.allows_compaction() && !blas.ready_for_compaction() {
+            pending += 1;
+            let done = Arc::clone(&completed);
+            let err = Arc::clone(&failed);
+            blas.prepare_compaction_async(move |res| {
+                if res.is_err() {
+                    err.fetch_add(1, Ordering::Relaxed);
+                }
+                done.fetch_add(1, Ordering::Release);
+            });
+        }
+    }
+
+    if pending > 0 {
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        });
+    }
+
+    let mut compacted_count = 0usize;
+    for blas in blases.iter_mut() {
+        if blas.compact_in_place(queue)? {
+            compacted_count += 1;
+        }
+    }
+    Ok(compacted_count)
 }

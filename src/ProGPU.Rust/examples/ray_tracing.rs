@@ -133,8 +133,8 @@ fn main() {
     ))
     .expect("request_ray_tracing_device failed");
 
-    let mut renderer = RayTracingRenderer::new(device, queue, device_caps.adapter_summary)
-        .expect("RayTracingRenderer::new failed");
+    let mut renderer = RayTracingRenderer::new_with_capabilities(device, queue, device_caps)
+        .expect("RayTracingRenderer::new_with_capabilities failed");
 
     let mut scene = opts.scene.build();
     let (target, yaw, pitch, dist, fov) = opts.scene.default_orbit();
@@ -175,14 +175,20 @@ fn main() {
         let total_rays = stats.estimated_total_rays * (opts.frames as u64);
         let mrays_per_sec = (total_rays as f64 / 1.0e6) / elapsed.as_secs_f64().max(1.0e-6);
         println!(
-            "Rendered '{}' ({w}x{h}) on {} in {:.1}ms ({} accumulated spp, {} tris, {} BVH nodes, ~{:.1} Mrays/s)",
+            "Rendered '{}' ({w}x{h}) on {} in {:.1}ms ({} accumulated spp, {} tris, {} BVH nodes, ~{:.1} Mrays/s, compacted={}, vertex_return={}, ser={}, indirect={}, blas_builds={}, tlas_updates={})",
             opts.scene.title(),
             stats.active_tier.display_name(),
             elapsed.as_secs_f64() * 1000.0,
             stats.total_samples_per_pixel,
             stats.triangle_count,
             stats.bvh_node_count,
-            mrays_per_sec
+            mrays_per_sec,
+            stats.blas_compacted,
+            stats.using_vertex_return,
+            stats.using_invocation_reorder,
+            stats.using_indirect_dispatch,
+            stats.blas_build_count,
+            stats.tlas_update_count,
         );
     }
 
