@@ -29,10 +29,13 @@ endforeach()
 if(MINIFY)
     file(READ "${INPUT}" input_text)
     string(APPEND shader_text "${input_text}")
-    # Safe WGSL minification (WGSL has no string literals): strip // comments,
+    # Safe WGSL minification (WGSL has no string literals): strip // comments
+    # (preserving runtime template markers like `// PROGPU_VALIDATED_BYTECODE_BODY`),
     # normalize CRLF, trim leading/trailing spaces per line, collapse blank lines.
     string(REPLACE "\r\n" "\n" shader_text "${shader_text}")
+    string(REPLACE "// PROGPU_" "__PROGPU_KEEP_MARKER__" shader_text "${shader_text}")
     string(REGEX REPLACE "//[^\n]*" "" shader_text "${shader_text}")
+    string(REPLACE "__PROGPU_KEEP_MARKER__" "// PROGPU_" shader_text "${shader_text}")
     string(REGEX REPLACE "[ \t]+\n" "\n" shader_text "${shader_text}")
     string(REGEX REPLACE "\n[ \t]+" "\n" shader_text "${shader_text}")
     string(REGEX REPLACE "\n\n+" "\n" shader_text "${shader_text}")
