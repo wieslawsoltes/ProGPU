@@ -1,6 +1,5 @@
 #include "progpu_native_frame_execution_common.hpp"
-
-namespace {
+#include "TextWgsl.generated.hpp"
 
 bool create_text_bind_group_layouts(progpu_native_engine& engine) {
     if (engine.text_uniform_layout != nullptr &&
@@ -66,6 +65,8 @@ bool create_text_bind_group_layouts(progpu_native_engine& engine) {
     }
     return true;
 }
+
+namespace {
 
 WGPURenderPipeline create_text_render_pipeline(
     progpu_native_engine& engine,
@@ -153,9 +154,22 @@ bool create_text_pipeline(progpu_native_engine& engine) {
     if (engine.text_pipeline != nullptr) {
         return true;
     }
-    if (engine.text_shader == nullptr ||
-        !create_text_bind_group_layouts(engine)) {
+    if (!create_text_bind_group_layouts(engine)) {
         return false;
+    }
+    if (engine.text_shader == nullptr) {
+        progpu::native::webgpu::wgsl_source text_wgsl(
+            progpu::native::generated::text_wgsl,
+            progpu::native::generated::text_wgsl_size);
+        WGPUShaderModuleDescriptor text_shader_descriptor{};
+        text_shader_descriptor.nextInChain = text_wgsl.chain();
+        text_shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU shared Text.wgsl");
+        engine.text_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &text_shader_descriptor);
+        if (engine.text_shader == nullptr) {
+            return false;
+        }
     }
     const std::array<WGPUBindGroupLayout, 2U> layouts{{
         engine.text_uniform_layout,
