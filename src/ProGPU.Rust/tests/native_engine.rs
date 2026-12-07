@@ -1213,3 +1213,96 @@ fn compact_glyphs_monotone_area_and_inline_clipped_image() {
         "circular clipped image corner should be clipped out"
     );
 }
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn async_prewarm_pipeline_record_lazy_atlases_and_shader_factory() {
+    use progpu::native_scene::engine::SharedPipelineCache;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let gpu = GpuFixture::new();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let shared = SharedPipelineCache::new(&gpu.device);
+    let factory_calls = Arc::new(AtomicUsize::new(0));
+    let factory_calls_clone = Arc::clone(&factory_calls);
+    shared.set_shader_module_factory(Some(Arc::new(move |_device, _label, _source| {
+        factory_calls_clone.fetch_add(1, Ordering::Relaxed);
+        None
+    })));
+
+    let mut engine = NativeEngine::new_shared(&gpu.device, &gpu.queue, format, 0, shared).unwrap();
+
+    // 1. Solid-only frame must keep GlyphAtlas lazy (0 pages allocated).
+    let mut b = TestStreamBuilder::new(31);
+    let r1 = b.push_resource(
+        SCENE_RESOURCE_ANALYTIC_BATCH,
+        0,
+        10,
+        &to_bytes(&make_rect_prim(8.0, 8.0, 32.0, 32.0, 0.2, 0.6, 0.9, 1.0)),
+        &[],
+    );
+    b.push_cmd(SCENE_COMMAND_DRAW_ANALYTIC, 0, r1, SCENE_NO_INDEX, &[]);
+    let stream = b.finish();
+    let (target, view) = gpu.make_target(64, 64);
+    engine
+        .render_scene_borrowed(&make_frame(64, 64), &stream, &view, Some(&target))
+        .unwrap();
+    let counters = engine.read_frame_counters();
+    assert_eq!(
+        counters.glyph_atlas_pages, 0,
+        "solid-only scene should not eagerly allocate the glyph atlas"
+    );
+    assert!(
+        factory_calls.load(Ordering::Relaxed) >= 1,
+        "shader module factory hook should be consulted on shader compilation"
+    );
+
+    // 2. Write PGPR pipeline record and inspect/validate it.
+    let record = engine.write_pipeline_record();
+    let info = SharedPipelineCache::inspect_pipeline_record(&record)
+        .expect("written PGPR pipeline record should decode");
+    assert_eq!(info.build, SharedPipelineCache::build_identity());
+    assert_eq!(
+        info.adapter,
+        SharedPipelineCache::adapter_identity(&gpu.device)
+    );
+    assert!(info.key_count >= 1, "record should contain used pipelines");
+
+    // Wrong format or truncated record must be rejected cleanly.
+    let other_cache = SharedPipelineCache::new(&gpu.device);
+    assert_eq!(
+        other_cache.read_pipeline_record(&record, wgpu::TextureFormat::Bgra8Unorm),
+        0,
+        "mismatched target format record must yield 0 accepted keys"
+    );
+    assert_eq!(
+        other_cache.read_pipeline_record(&record[..8], format),
+        0,
+        "truncated record must yield 0 accepted keys"
+    );
+
+    // 3. Load valid record into a fresh SharedPipelineCache and run async background prewarm.
+    let accepted = other_cache.read_pipeline_record(&record, format);
+    assert_eq!(accepted as u32, info.key_count);
+    assert!(
+        other_cache.start_prewarm(format),
+        "async background prewarm should start"
+    );
+    other_cache.wait_prewarm();
+    let status = other_cache.prewarm_status();
+    assert!(!status.running);
+    assert_eq!(status.queued, u64::from(info.key_count));
+    assert_eq!(status.made, u64::from(info.key_count));
+    assert_eq!(status.skipped, 0);
+
+    // Second prewarm pass on same keys skips all already-cached pipelines.
+    assert!(other_cache.start_prewarm(format));
+    other_cache.wait_prewarm();
+    let status2 = other_cache.prewarm_status();
+    assert!(!status2.running);
+    assert_eq!(status2.made, 0);
+    assert_eq!(status2.skipped, u64::from(info.key_count));
+}

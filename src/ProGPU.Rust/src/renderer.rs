@@ -388,6 +388,17 @@ impl Renderer {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Result<Self, Error> {
+        Self::new_with_pipeline_cache(device, queue, format, None).await
+    }
+
+    /// Compile the canonical vector pipeline for a single-sample target format using an optional
+    /// `wgpu::PipelineCache` for faster startup on drivers that support binary pipeline caching.
+    pub async fn new_with_pipeline_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Result<Self, Error> {
         if !matches!(
             format,
             wgpu::TextureFormat::Rgba8Unorm
@@ -433,7 +444,7 @@ impl Renderer {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         // Check pipeline compilation before asking for its inferred layouts.
         if let Some(error) = scope.pop().await {

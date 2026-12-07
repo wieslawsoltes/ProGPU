@@ -75,7 +75,7 @@ set(PROGPU_NATIVE_BROWSER_BRIDGE_WEBGPU_INCLUDE_DIR "" CACHE PATH
     "Optional directory containing standard webgpu.h for the JS-WebGPU binary bridge")
 option(PROGPU_NATIVE_MINIFY_SHADERS
     "Strip WGSL comments and redundant whitespace when embedding shaders"
-    ${EMSCRIPTEN})
+    ON)
 set(PROGPU_NATIVE_WEBSCENE_PROVIDER_INCLUDE_DIR "" CACHE PATH
     "Optional directory containing webscene_gpu_provider.h")
 set(PROGPU_NATIVE_WEBSCENE_PROVIDER_LIBRARY "" CACHE FILEPATH
