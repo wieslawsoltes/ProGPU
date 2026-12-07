@@ -94,6 +94,25 @@ pub struct GpuPointLight {
     pub color_intensity: [f32; 4],
 }
 
+/// 16-byte per-instance metadata indexed by hardware `instance_index` in `RayTracingQuery`
+/// and `RayTracingPipeline` shaders.
+///
+/// Decouples hardware BLAS mesh triangles (stored once per unique mesh in object space) from
+/// per-instance material assignments and TLAS transforms, allowing dynamic TLAS refits and
+/// material edits with zero BLAS rebuilds and zero triangle re-uploads.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct GpuInstanceMeta {
+    /// Starting triangle index of this instance's BLAS mesh inside `mesh_triangles`.
+    pub mesh_tri_offset: u32,
+    /// Material index inside `materials`.
+    pub material_index: u32,
+    /// Per-instance flags (e.g. non-opaque / double-sided hints).
+    pub flags: u32,
+    /// Reserved padding for 16-byte alignment.
+    pub pad: u32,
+}
+
 /// Flattened, GPU-ready scene buffers for Compute BVH, Hardware Ray Query, Hardware RT Pipelines,
 /// and CPU reference tracing.
 #[derive(Clone, Debug)]
@@ -102,9 +121,16 @@ pub struct RayTracingSceneBuffers {
     pub bvh_nodes: Vec<GpuBvhNode>,
     /// World-space triangles ordered to match BVH leaf ranges (for Compute BVH & CPU).
     pub bvh_triangles: Vec<GpuTriangle>,
-    /// World-space triangles ordered by `(instance_offset + primitive_index)` for hardware BLAS/TLAS lookup.
+    /// World-space triangles ordered by `(instance_offset + primitive_index)` for compatibility.
     pub hw_triangles: Vec<GpuTriangle>,
-    /// Starting triangle offset in `hw_triangles` for each instance (`instance_custom_data`).
+    /// Object-space triangles stored once per unique [`crate::ray_tracing::RayTracingMesh`]
+    /// (shared across all TLAS instances referencing the same BLAS).
+    pub mesh_triangles: Vec<GpuTriangle>,
+    /// Starting triangle offset in `mesh_triangles` for each unique mesh in `scene.meshes`.
+    pub mesh_triangle_offsets: Vec<u32>,
+    /// Per-instance metadata table indexed by hardware `instance_index`.
+    pub instance_meta: Vec<GpuInstanceMeta>,
+    /// Starting triangle offset in `hw_triangles` for each instance.
     pub instance_triangle_offsets: Vec<u32>,
     /// Packed material table.
     pub materials: Vec<GpuMaterial>,
@@ -112,45 +138,96 @@ pub struct RayTracingSceneBuffers {
     pub lights: Vec<GpuPointLight>,
 }
 
+/// Pack scene materials into GPU storage layout (always non-empty for WebGPU binding rules).
+pub fn pack_gpu_materials(materials: &[RayTracingMaterial]) -> Vec<GpuMaterial> {
+    let mut packed: Vec<GpuMaterial> = materials.iter().map(pack_material).collect();
+    if packed.is_empty() {
+        packed.push(pack_material(&RayTracingMaterial::Diffuse {
+            albedo: [0.8, 0.8, 0.8],
+        }));
+    }
+    packed
+}
+
+/// Pack scene point/area lights into GPU storage layout (always non-empty for WebGPU binding rules).
+pub fn pack_gpu_lights(lights: &[crate::ray_tracing::RayTracingPointLight]) -> Vec<GpuPointLight> {
+    let mut packed: Vec<GpuPointLight> = lights
+        .iter()
+        .map(|l| GpuPointLight {
+            pos_radius: [
+                l.position[0],
+                l.position[1],
+                l.position[2],
+                l.radius.max(0.0),
+            ],
+            color_intensity: [l.color[0], l.color[1], l.color[2], l.intensity.max(0.0)],
+        })
+        .collect();
+    if packed.is_empty() {
+        packed.push(GpuPointLight::zeroed());
+    }
+    packed
+}
+
 impl RayTracingSceneBuffers {
     /// Pack a [`RayTracingScene`] into linear SAH-BVH and hardware-indexed GPU buffers.
     pub fn from_scene(scene: &RayTracingScene) -> Self {
-        let mut materials: Vec<GpuMaterial> = scene.materials.iter().map(pack_material).collect();
-        if materials.is_empty() {
-            materials.push(pack_material(&RayTracingMaterial::Diffuse {
-                albedo: [0.8, 0.8, 0.8],
-            }));
+        let materials = pack_gpu_materials(&scene.materials);
+        let lights = pack_gpu_lights(&scene.lights);
+
+        // 1. Pack unique object-space mesh triangles ONCE per BLAS mesh (zero instance duplication).
+        let mut mesh_triangles = Vec::new();
+        let mut mesh_triangle_offsets = Vec::with_capacity(scene.meshes.len());
+        for mesh in &scene.meshes {
+            let offset = mesh_triangles.len() as u32;
+            mesh_triangle_offsets.push(offset);
+            for tri in mesh.indices.chunks_exact(3) {
+                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 >= mesh.positions.len()
+                    || i1 >= mesh.positions.len()
+                    || i2 >= mesh.positions.len()
+                {
+                    continue;
+                }
+                let v0 = mesh.positions[i0];
+                let v1 = mesh.positions[i1];
+                let v2 = mesh.positions[i2];
+                let fallback_n = normalize3(cross3(sub3(v1, v0), sub3(v2, v0)));
+                let n0 = mesh.normals.get(i0).copied().unwrap_or(fallback_n);
+                let n1 = mesh.normals.get(i1).copied().unwrap_or(fallback_n);
+                let n2 = mesh.normals.get(i2).copied().unwrap_or(fallback_n);
+                mesh_triangles.push(GpuTriangle {
+                    v0_mat: [v0[0], v0[1], v0[2], 0.0],
+                    v1_pad: [v1[0], v1[1], v1[2], 0.0],
+                    v2_pad: [v2[0], v2[1], v2[2], 0.0],
+                    n0_pad: [n0[0], n0[1], n0[2], 0.0],
+                    n1_pad: [n1[0], n1[1], n1[2], 0.0],
+                    n2_pad: [n2[0], n2[1], n2[2], 0.0],
+                });
+            }
         }
 
-        let mut lights: Vec<GpuPointLight> = scene
-            .lights
-            .iter()
-            .map(|l| GpuPointLight {
-                pos_radius: [
-                    l.position[0],
-                    l.position[1],
-                    l.position[2],
-                    l.radius.max(0.0),
-                ],
-                color_intensity: [l.color[0], l.color[1], l.color[2], l.intensity.max(0.0)],
-            })
-            .collect();
-        let actual_light_count = lights.len();
-        if lights.is_empty() {
-            // Keep storage buffer non-empty for WebGPU binding rules.
-            lights.push(GpuPointLight::zeroed());
-        }
-        let _ = actual_light_count;
-
+        // 2. Pack per-instance metadata + world-space triangles for Compute BVH & CPU reference.
         let mut hw_triangles = Vec::new();
         let mut instance_triangle_offsets = Vec::with_capacity(scene.instances.len());
+        let mut instance_meta = Vec::with_capacity(scene.instances.len());
         for inst in &scene.instances {
             let offset = hw_triangles.len() as u32;
             instance_triangle_offsets.push(offset);
+            let mat_idx = (inst.material_index.min(materials.len().saturating_sub(1))) as u32;
+            let mesh_tri_offset = mesh_triangle_offsets
+                .get(inst.mesh_index)
+                .copied()
+                .unwrap_or(0);
+            instance_meta.push(GpuInstanceMeta {
+                mesh_tri_offset,
+                material_index: mat_idx,
+                flags: 0,
+                pad: 0,
+            });
             let Some(mesh) = scene.meshes.get(inst.mesh_index) else {
                 continue;
             };
-            let mat_idx = (inst.material_index.min(materials.len().saturating_sub(1))) as u32;
             for tri in mesh.indices.chunks_exact(3) {
                 let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
                 if i0 >= mesh.positions.len()
@@ -194,6 +271,9 @@ impl RayTracingSceneBuffers {
             bvh_nodes,
             bvh_triangles,
             hw_triangles,
+            mesh_triangles,
+            mesh_triangle_offsets,
+            instance_meta,
             instance_triangle_offsets,
             materials,
             lights,

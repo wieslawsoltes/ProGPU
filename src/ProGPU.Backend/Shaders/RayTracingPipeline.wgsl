@@ -41,15 +41,22 @@ struct GpuPointLight {
     color_intensity: vec4<f32>,
 };
 
+struct GpuInstanceMeta {
+    mesh_tri_offset: u32,
+    material_index: u32,
+    flags: u32,
+    pad: u32,
+};
+
 struct RayPayload {
     hit_t: f32,
-    tri_index: u32,
-    bary_u: f32,
-    bary_v: f32,
+    world_nx: f32,
+    world_ny: f32,
+    world_nz: f32,
+    mat_index: u32,
     hit_flag: u32,
     pad0: u32,
     pad1: u32,
-    pad2: u32,
 };
 
 const FLAG_SHADOWS: u32 = 1u;
@@ -66,6 +73,7 @@ const MAT_CHECKERBOARD: u32 = 4u;
 const PI: f32 = 3.14159265359;
 const RAY_EPS: f32 = 0.001;
 const RAY_MAX_T: f32 = 10000.0;
+const RAY_FLAG_OPAQUE: u32 = 1u;
 const RAY_FLAG_TERMINATE_ON_FIRST: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> uniforms: RayTracingUniforms;
@@ -75,6 +83,7 @@ const RAY_FLAG_TERMINATE_ON_FIRST: u32 = 4u;
 @group(0) @binding(4) var<storage, read> lights: array<GpuPointLight>;
 @group(0) @binding(5) var<storage, read_write> accum_buffer: array<vec4<f32>>;
 @group(0) @binding(6) var output_tex: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(7) var<storage, read> instances: array<GpuInstanceMeta>;
 
 var<ray_payload> outgoing_payload: RayPayload;
 var<incoming_ray_payload> incoming_payload: RayPayload;
@@ -137,8 +146,12 @@ fn eval_albedo(mat: GpuMaterial, hit_pos: vec3<f32>) -> vec3<f32> {
 }
 
 fn trace_pipeline_shadow(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> bool {
-    outgoing_payload = RayPayload(t_max, 0u, 0.0, 0.0, 0u, 0u, 0u, 0u);
-    traceRay(acc_struct, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST, 0xFFu, RAY_EPS, t_max, origin, dir), &outgoing_payload);
+    outgoing_payload = RayPayload(t_max, 0.0, 1.0, 0.0, 0u, 0u, 0u, 0u);
+    traceRay(
+        acc_struct,
+        RayDesc(RAY_FLAG_TERMINATE_ON_FIRST | RAY_FLAG_OPAQUE, 0xFFu, RAY_EPS, t_max, origin, dir),
+        &outgoing_payload,
+    );
     return outgoing_payload.hit_flag != 0u;
 }
 
@@ -222,7 +235,7 @@ fn ray_gen(
     let flags = uniforms.trace_params.y;
     let reflections_on = (flags & FLAG_REFLECTIONS) != 0u;
     let ao_on = (flags & FLAG_AMBIENT_OCCLUSION) != 0u;
-    let max_tri = max(uniforms.trace_params.w, 1u) - 1u;
+    let max_mat = max(arrayLength(&materials), 1u) - 1u;
 
     var rng = pixel_idx * 1973u + frame_idx * 9277u + 26699u;
     let tan_half_fov = uniforms.camera_params.x;
@@ -257,22 +270,21 @@ fn ray_gen(
         var radiance = vec3<f32>(0.0);
 
         for (var bounce: u32 = 0u; bounce < max_bounces; bounce += 1u) {
-            outgoing_payload = RayPayload(RAY_MAX_T, 0u, 0.0, 0.0, 0u, 0u, 0u, 0u);
+            outgoing_payload = RayPayload(RAY_MAX_T, 0.0, 1.0, 0.0, 0u, 0u, 0u, 0u);
             traceRay(acc_struct, RayDesc(0u, 0xFFu, RAY_EPS, RAY_MAX_T, origin, dir), &outgoing_payload);
             if (outgoing_payload.hit_flag == 0u) {
                 radiance += throughput * eval_sky(dir);
                 break;
             }
 
-            let tri_idx = min(outgoing_payload.tri_index, max_tri);
-            let tri = triangles[tri_idx];
-            let mat_idx = min(bitcast<u32>(tri.v0_mat.w), max(uniforms.counts.y, 1u) - 1u);
+            let mat_idx = min(outgoing_payload.mat_index, max_mat);
             let mat = materials[mat_idx];
             let hit_pos = origin + dir * outgoing_payload.hit_t;
-            let bu = outgoing_payload.bary_u;
-            let bv = outgoing_payload.bary_v;
-            let bw = 1.0 - bu - bv;
-            let interp_n = normalize(tri.n0_pad.xyz * bw + tri.n1_pad.xyz * bu + tri.n2_pad.xyz * bv);
+            let interp_n = vec3<f32>(
+                outgoing_payload.world_nx,
+                outgoing_payload.world_ny,
+                outgoing_payload.world_nz,
+            );
             let front_face = dot(dir, interp_n) < 0.0;
             let normal = select(-interp_n, interp_n, front_face);
 
@@ -367,15 +379,30 @@ fn ray_gen(
 @closest_hit
 @incoming_payload(incoming_payload)
 fn closest_hit(
-    @builtin(instance_custom_data) instance_offset: u32,
+    @builtin(instance_index) inst_idx: u32,
     @builtin(primitive_index) prim_idx: u32,
     @builtin(hit_barycentrics) bary: vec2<f32>,
     @builtin(ray_t_current_max) hit_t: f32,
+    @builtin(world_to_object) w2o: mat4x3<f32>,
 ) {
+    let max_inst = max(arrayLength(&instances), 1u) - 1u;
+    let max_tri = max(arrayLength(&triangles), 1u) - 1u;
+    let inst = instances[min(inst_idx, max_inst)];
+    let tri = triangles[min(inst.mesh_tri_offset + prim_idx, max_tri)];
+    let bw = 1.0 - bary.x - bary.y;
+    let local_n = normalize(tri.n0_pad.xyz * bw + tri.n1_pad.xyz * bary.x + tri.n2_pad.xyz * bary.y);
+    let wn_raw = vec3<f32>(
+        dot(w2o[0], local_n),
+        dot(w2o[1], local_n),
+        dot(w2o[2], local_n),
+    );
+    let len_sq = dot(wn_raw, wn_raw);
+    let wn = select(vec3<f32>(0.0, 1.0, 0.0), wn_raw * inverseSqrt(len_sq), len_sq > 1.0e-10);
     incoming_payload.hit_t = hit_t;
-    incoming_payload.tri_index = instance_offset + prim_idx;
-    incoming_payload.bary_u = bary.x;
-    incoming_payload.bary_v = bary.y;
+    incoming_payload.world_nx = wn.x;
+    incoming_payload.world_ny = wn.y;
+    incoming_payload.world_nz = wn.z;
+    incoming_payload.mat_index = inst.material_index;
     incoming_payload.hit_flag = 1u;
 }
 

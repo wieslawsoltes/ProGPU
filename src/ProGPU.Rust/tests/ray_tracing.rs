@@ -20,6 +20,12 @@ fn preset_scenes_build_valid_bvh_and_buffers() {
             buffers.instance_triangle_offsets.len(),
             scene.instances.len()
         );
+        assert_eq!(buffers.instance_meta.len(), scene.instances.len());
+        assert_eq!(buffers.mesh_triangle_offsets.len(), scene.meshes.len());
+        assert!(
+            !buffers.mesh_triangles.is_empty(),
+            "{preset:?} has unique object-space mesh triangles"
+        );
         // Verify root node bounds are finite and non-inverted.
         let root = &buffers.bvh_nodes[0];
         for axis in 0..3 {
@@ -28,6 +34,17 @@ fn preset_scenes_build_valid_bvh_and_buffers() {
             assert!(root.min_bounds[axis] <= root.max_bounds[axis]);
         }
     }
+
+    // Verify true BLAS mesh sharing: ShadowBenchmark instantiates 25 spheres from 1 unique mesh,
+    // so `mesh_triangles` must be much smaller than expanded `hw_triangles`.
+    let bench = RayTracingPresetScene::ShadowBenchmark.build();
+    let bench_bufs = RayTracingSceneBuffers::from_scene(&bench);
+    assert!(
+        bench_bufs.mesh_triangles.len() * 5 < bench_bufs.hw_triangles.len(),
+        "expected unique mesh triangle sharing: mesh_triangles={} vs hw_triangles={}",
+        bench_bufs.mesh_triangles.len(),
+        bench_bufs.hw_triangles.len(),
+    );
 }
 
 #[test]
@@ -110,9 +127,22 @@ fn canonical_ray_tracing_shaders_validate_with_explicit_naga_capabilities() {
             naga::valid::Capabilities::RAY_QUERY,
         ),
         (
+            "RayTracingQueryVertexReturn.wgsl",
+            progpu::shaders::RAY_TRACING_QUERY_VERTEX_RETURN,
+            naga::valid::Capabilities::RAY_QUERY
+                | naga::valid::Capabilities::RAY_HIT_VERTEX_POSITION,
+        ),
+        (
             "RayTracingPipeline.wgsl",
             progpu::shaders::RAY_TRACING_PIPELINE,
             naga::valid::Capabilities::RAY_TRACING_PIPELINE
+                | naga::valid::Capabilities::PRIMITIVE_INDEX,
+        ),
+        (
+            "RayTracingPipelineReorder.wgsl",
+            progpu::shaders::RAY_TRACING_PIPELINE_REORDER,
+            naga::valid::Capabilities::RAY_TRACING_PIPELINE
+                | naga::valid::Capabilities::RAY_TRACING_INVOCATION_REORDER
                 | naga::valid::Capabilities::PRIMITIVE_INDEX,
         ),
     ];
@@ -225,4 +255,94 @@ fn gpu_compute_bvh_ray_tracer_renders_and_matches_cpu_reference() {
         renderer.render_frame(&hw_settings),
         Err(RayTracingError::UnsupportedFeature(_))
     ));
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a live WebGPU adapter"]
+fn gpu_dynamic_transforms_materials_and_cached_bind_groups() {
+    use progpu::ray_tracing::{
+        RayTracingInstance, RayTracingMaterial, RayTracingRenderer, request_ray_tracing_device,
+    };
+
+    let instance =
+        progpu::wgpu::Instance::new(progpu::wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(
+        &progpu::wgpu::RequestAdapterOptions {
+            power_preference: progpu::wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        },
+    ))
+    .expect("WebGPU adapter required");
+
+    let (device, queue, dev_caps) = pollster::block_on(request_ray_tracing_device(
+        &adapter,
+        Some("ProGPU Dynamic RT Test"),
+        progpu::wgpu::Features::empty(),
+        progpu::wgpu::ExperimentalFeatures::disabled(),
+    ))
+    .expect("request_ray_tracing_device failed");
+
+    let mut renderer =
+        RayTracingRenderer::new_with_capabilities(device, queue, dev_caps).expect("renderer init");
+    let scene = RayTracingPresetScene::HardwarePrismShowcase.build();
+    renderer.set_scene(scene.clone()).expect("set_scene");
+
+    let settings = RayTracingRenderSettings {
+        width: 96,
+        height: 64,
+        samples_per_frame: 2,
+        max_bounces: 3,
+        frame_index: 0,
+        enable_accumulation: false,
+        backend_preference: RayTracingBackendPreference::ComputeBvh,
+        ..Default::default()
+    };
+    let stats0 = renderer.render_frame(&settings).expect("frame 0");
+    assert_eq!(stats0.active_tier, RayTracingTier::ComputeBvh);
+    let (_, _, rgba0) = renderer.read_rgba8_blocking().expect("readback 0");
+
+    // 1. Update an instance transform and verify pixels visibly change.
+    let _ = renderer
+        .update_instance_transforms(&[(1, RayTracingInstance::translation(3.5, 2.0, 0.0), 0xFF)])
+        .expect("update_instance_transforms");
+    renderer.render_frame(&settings).expect("moved frame");
+    let (_, _, rgba_moved) = renderer.read_rgba8_blocking().expect("moved readback");
+    let diff_pixels = rgba0
+        .chunks_exact(4)
+        .zip(rgba_moved.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        diff_pixels > 50,
+        "expected visible change after instance transform update, got {diff_pixels}"
+    );
+
+    // 2. Update materials in place (zero BVH/AS rebuild) and verify red shift.
+    let mut new_mats = scene.materials.clone();
+    new_mats.fill(RayTracingMaterial::Diffuse {
+        albedo: [0.95, 0.15, 0.15],
+    });
+    renderer
+        .update_materials_and_lights(&new_mats, &scene.lights, scene.sky)
+        .expect("update_materials_and_lights");
+    renderer.render_frame(&settings).expect("mat frame");
+    let (_, _, rgba_red) = renderer.read_rgba8_blocking().expect("mat readback");
+    let mean_rgb = |bytes: &[u8]| -> [f64; 3] {
+        let mut sum = [0.0f64; 3];
+        let count = (bytes.len() / 4) as f64;
+        for px in bytes.chunks_exact(4) {
+            sum[0] += f64::from(px[0]);
+            sum[1] += f64::from(px[1]);
+            sum[2] += f64::from(px[2]);
+        }
+        [sum[0] / count, sum[1] / count, sum[2] / count]
+    };
+    let red_mean = mean_rgb(&rgba_red);
+    assert!(
+        red_mean[0] > red_mean[1] + 15.0,
+        "expected red-shifted image after in-place material update, got {red_mean:?}"
+    );
 }

@@ -40,6 +40,13 @@ struct GpuPointLight {
     color_intensity: vec4<f32>,
 };
 
+struct GpuInstanceMeta {
+    mesh_tri_offset: u32,
+    material_index: u32,
+    flags: u32,
+    pad: u32,
+};
+
 const FLAG_SHADOWS: u32 = 1u;
 const FLAG_REFLECTIONS: u32 = 2u;
 const FLAG_AMBIENT_OCCLUSION: u32 = 4u;
@@ -54,6 +61,7 @@ const MAT_CHECKERBOARD: u32 = 4u;
 const PI: f32 = 3.14159265359;
 const RAY_EPS: f32 = 0.001;
 const RAY_MAX_T: f32 = 10000.0;
+const RAY_FLAG_OPAQUE: u32 = 1u;
 const RAY_FLAG_TERMINATE_ON_FIRST: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> uniforms: RayTracingUniforms;
@@ -63,6 +71,7 @@ const RAY_FLAG_TERMINATE_ON_FIRST: u32 = 4u;
 @group(0) @binding(4) var<storage, read> lights: array<GpuPointLight>;
 @group(0) @binding(5) var<storage, read_write> accum_buffer: array<vec4<f32>>;
 @group(0) @binding(6) var output_tex: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(7) var<storage, read> instances: array<GpuInstanceMeta>;
 
 fn pcg_hash(state: ptr<function, u32>) -> f32 {
     let old = *state;
@@ -90,10 +99,33 @@ fn cosine_hemisphere(normal: vec3<f32>, rng: ptr<function, u32>) -> vec3<f32> {
 
 fn trace_hw_shadow(origin: vec3<f32>, dir: vec3<f32>, t_max: f32) -> bool {
     var rq: ray_query;
-    rayQueryInitialize(&rq, acc_struct, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST, 0xFFu, RAY_EPS, t_max, origin, dir));
-    rayQueryProceed(&rq);
+    rayQueryInitialize(
+        &rq,
+        acc_struct,
+        RayDesc(RAY_FLAG_TERMINATE_ON_FIRST | RAY_FLAG_OPAQUE, 0xFFu, RAY_EPS, t_max, origin, dir),
+    );
+    while (rayQueryProceed(&rq)) {
+        let cand = rayQueryGetCandidateIntersection(&rq);
+        if (cand.kind == RAY_QUERY_INTERSECTION_TRIANGLE) {
+            rayQueryConfirmIntersection(&rq);
+            rayQueryTerminate(&rq);
+        }
+    }
     let hit = rayQueryGetCommittedIntersection(&rq);
     return hit.kind != RAY_QUERY_INTERSECTION_NONE;
+}
+
+fn transform_normal_world(w2o: mat4x3<f32>, local_n: vec3<f32>) -> vec3<f32> {
+    let wn = vec3<f32>(
+        dot(w2o[0], local_n),
+        dot(w2o[1], local_n),
+        dot(w2o[2], local_n),
+    );
+    let len_sq = dot(wn, wn);
+    if (len_sq < 1.0e-10) {
+        return vec3<f32>(0.0, 1.0, 0.0);
+    }
+    return wn * inverseSqrt(len_sq);
 }
 
 fn eval_sky(dir: vec3<f32>) -> vec3<f32> {
@@ -204,26 +236,35 @@ fn trace_path_hw(
     let flags = uniforms.trace_params.y;
     let reflections_on = (flags & FLAG_REFLECTIONS) != 0u;
     let ao_on = (flags & FLAG_AMBIENT_OCCLUSION) != 0u;
-    let max_tri = max(uniforms.trace_params.w, 1u) - 1u;
+    let max_tri = max(arrayLength(&triangles), 1u) - 1u;
+    let max_inst = max(arrayLength(&instances), 1u) - 1u;
+    let max_mat = max(arrayLength(&materials), 1u) - 1u;
 
     for (var bounce: u32 = 0u; bounce < max_bounces; bounce += 1u) {
         var rq: ray_query;
         rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, RAY_EPS, RAY_MAX_T, origin, dir));
-        rayQueryProceed(&rq);
+        while (rayQueryProceed(&rq)) {
+            let cand = rayQueryGetCandidateIntersection(&rq);
+            if (cand.kind == RAY_QUERY_INTERSECTION_TRIANGLE) {
+                rayQueryConfirmIntersection(&rq);
+            }
+        }
         let hit = rayQueryGetCommittedIntersection(&rq);
         if (hit.kind == RAY_QUERY_INTERSECTION_NONE) {
             radiance += throughput * eval_sky(dir);
             break;
         }
 
-        let tri_idx = min(hit.instance_custom_data + hit.primitive_index, max_tri);
+        let inst = instances[min(hit.instance_index, max_inst)];
+        let tri_idx = min(inst.mesh_tri_offset + hit.primitive_index, max_tri);
         let tri = triangles[tri_idx];
-        let mat_idx = min(bitcast<u32>(tri.v0_mat.w), max(uniforms.counts.y, 1u) - 1u);
+        let mat_idx = min(inst.material_index, max_mat);
         let mat = materials[mat_idx];
         let hit_pos = origin + dir * hit.t;
         let b = hit.barycentrics;
         let w = 1.0 - b.x - b.y;
-        let interp_n = normalize(tri.n0_pad.xyz * w + tri.n1_pad.xyz * b.x + tri.n2_pad.xyz * b.y);
+        let local_n = normalize(tri.n0_pad.xyz * w + tri.n1_pad.xyz * b.x + tri.n2_pad.xyz * b.y);
+        let interp_n = transform_normal_world(hit.world_to_object, local_n);
         let front_face = dot(dir, interp_n) < 0.0;
         let normal = select(-interp_n, interp_n, front_face);
 

@@ -24,14 +24,16 @@ pub mod pipeline;
 pub mod renderer;
 pub mod scene;
 
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+pub use acceleration::compact_blases_blocking;
 #[cfg(feature = "gpu")]
 pub use acceleration::{
     AabbBlasInput, ProGpuBlas, ProGpuTlas, TlasInstanceInput, TriangleBlasInput,
-    build_acceleration_structures, create_aabb_blas, create_tlas, create_triangle_blas,
+    build_acceleration_structures, build_tlas, create_aabb_blas, create_tlas, create_triangle_blas,
 };
 pub use bvh::{
-    CpuRayTracer, GpuBvhNode, GpuMaterial, GpuPointLight, GpuRayTracingUniforms, GpuTriangle,
-    RayTracingSceneBuffers, build_bvh,
+    CpuRayTracer, GpuBvhNode, GpuInstanceMeta, GpuMaterial, GpuPointLight, GpuRayTracingUniforms,
+    GpuTriangle, RayTracingSceneBuffers, build_bvh, pack_gpu_lights, pack_gpu_materials,
 };
 pub use capabilities::{
     RayTracingBackendPreference, RayTracingCapabilities, RayTracingInvocationReorderMode,

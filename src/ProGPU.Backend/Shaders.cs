@@ -105,7 +105,9 @@ public static class Shaders
     // Canonical ray tracing shaders shared verbatim with ProGPU.Rust (wgpu 31+).
     public static string RayTracingComputeBvhShader => RayTracingShaders.ComputeBvh;
     public static string RayTracingQueryShader => RayTracingShaders.RayQuery;
+    public static string RayTracingQueryVertexReturnShader => RayTracingShaders.RayQueryVertexReturn;
     public static string RayTracingPipelineShader => RayTracingShaders.RayTracingPipeline;
+    public static string RayTracingPipelineReorderShader => RayTracingShaders.RayTracingPipelineReorder;
 
     private static class RayTracingShaders
     {
@@ -117,8 +119,14 @@ public static class Shaders
         internal static readonly string RayQuery =
             ShaderResource.Load(typeof(Shaders), "RayTracingQuery.wgsl");
 
+        internal static readonly string RayQueryVertexReturn =
+            ShaderResource.Load(typeof(Shaders), "RayTracingQueryVertexReturn.wgsl");
+
         internal static readonly string RayTracingPipeline =
             ShaderResource.Load(typeof(Shaders), "RayTracingPipeline.wgsl");
+
+        internal static readonly string RayTracingPipelineReorder =
+            ShaderResource.Load(typeof(Shaders), "RayTracingPipelineReorder.wgsl");
     }
 
     private static class NativeFastShaders
