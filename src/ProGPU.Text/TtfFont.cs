@@ -189,7 +189,7 @@ public partial class TtfFont
     public ushort WidthClass { get; private set; } = 5;
     public bool IsItalic { get; private set; }
     public bool HasTrueTypeOutlines { get; private set; }
-    public bool HasCffOutlines => _cffTypeface is not null;
+    public bool HasCffOutlines => _cffOutlineSource is not null;
     public bool HasBitmapGlyphs { get; }
     public bool HasColorGlyphs { get; }
     public bool UsesSymbolCharacterMap => _face.UsesSymbolCharacterMap;
@@ -285,7 +285,7 @@ public partial class TtfFont
         HasColorGlyphs =
             (_tables.ContainsKey("COLR") && _tables.ContainsKey("CPAL")) ||
             _tables.ContainsKey("SVG ");
-        if (_tables.ContainsKey("CFF "))
+        if (_tables.ContainsKey("CFF ") || _tables.ContainsKey("CFF2"))
         {
             _cffOutlineSource = new Lazy<Cff1OutlineSource?>(
                 LoadCffOutlineSource,
@@ -306,6 +306,12 @@ public partial class TtfFont
 
     private Typeface? LoadCffTypeface()
     {
+        // The Typography fallback reads CFF 1 only; a CFF2 font has no fallback.
+        if (!_tables.ContainsKey("CFF "))
+        {
+            return null;
+        }
+
         byte[] data = _face.BaseOffset == 0 && _ownedFontData is not null
             ? _ownedFontData
             : _face.CreateStandaloneFontData();
@@ -313,7 +319,7 @@ public partial class TtfFont
     }
 
     private Cff1OutlineSource? LoadCffOutlineSource() =>
-        _face.TryGetTable("CFF ", out ReadOnlyMemory<byte> table)
+        _face.TryGetTable("CFF ", out ReadOnlyMemory<byte> table) || _face.TryGetTable("CFF2", out table)
             ? Cff1OutlineSource.TryCreate(table, NumGlyphs)
             : null;
 
