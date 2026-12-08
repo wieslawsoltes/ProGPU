@@ -459,7 +459,10 @@ fn subsegment(source: PathSegment, from: f32, to: f32) -> Result<PathSegment, E>
     }
     let from = from.clamp(0.0, 1.0);
     let to = to.clamp(0.0, 1.0);
-    if to <= from + EPSILON {
+    // No parameter-space epsilon: a resolved zero-length dash is a few thousandths of a unit
+    // long, which on a long segment is under any fixed parameter span. The caller already
+    // requires the dash to be longer than EPSILON in space.
+    if to <= from {
         return Err(E::InvalidArgument);
     }
     let mut result = source;
