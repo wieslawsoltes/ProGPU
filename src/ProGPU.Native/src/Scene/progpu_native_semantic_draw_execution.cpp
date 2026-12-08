@@ -520,14 +520,14 @@ progpu_native_status encode_semantic_glyph_draw(
         }
         WGPUBindGroup clip_uniform_group =
             select_semantic_native_text_clip_uniform_bind_group(engine, target_layer);
-        if (clip_uniform_group == nullptr || engine.native_text_clip_pipeline == nullptr) {
+        if (clip_uniform_group == nullptr) {
             return engine.fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The native inline-clipped glyph binding is incomplete.");
         }
         if (draw.uses_upright_fast &&
-            engine.native_text_upright_pipeline != nullptr &&
-            batched_instance_buffer != nullptr) {
+            batched_instance_buffer != nullptr &&
+            ensure_native_text_upright_pipeline(engine)) {
             Commands::set_pipeline(encoder, engine.native_text_upright_pipeline);
             Commands::set_bind_group(encoder, 0U, clip_uniform_group);
             Commands::set_bind_group(encoder, 1U, engine.text_atlas_bind_group);
@@ -539,6 +539,11 @@ progpu_native_status encode_semantic_glyph_draw(
                 encoder, 6U, draw.instance_count, 0U, draw.first_instance);
             return PROGPU_NATIVE_STATUS_SUCCESS;
         }
+        if (!ensure_native_text_clip_only_pipeline(engine)) {
+            return engine.fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The native inline-clipped glyph pipeline could not be created.");
+        }
         Commands::set_pipeline(encoder, engine.native_text_clip_pipeline);
         Commands::set_bind_group(encoder, 0U, clip_uniform_group);
         Commands::set_bind_group(encoder, 1U, engine.text_atlas_bind_group);
@@ -549,6 +554,12 @@ progpu_native_status encode_semantic_glyph_draw(
         Commands::draw(
             encoder, 6U, draw.instance_count, 0U, draw.first_instance);
         return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (!masked && engine.text_pipeline == nullptr &&
+        !create_text_pipeline(engine)) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The semantic unmasked glyph pipeline could not be created.");
     }
     if (masked && !chained && engine.text_masked_pipeline == nullptr &&
         !create_text_masked_pipeline(engine)) {
@@ -926,7 +937,10 @@ progpu_native_status encode_semantic_solid_box_draw(
     if (draw.instance_count == 0U) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-    if (!ensure_native_fast_uniform_bind_group(engine)) {
+    if (!ensure_native_fast_uniform_bind_group(engine) ||
+        !(draw.opaque
+            ? ensure_native_solid_box_opaque_pipeline(engine)
+            : ensure_native_solid_box_pipeline(engine))) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native instanced solid-box pipeline could not be prepared.");
@@ -963,7 +977,8 @@ progpu_native_status encode_semantic_stroke_draw(
     if (draw.instance_count == 0U) {
         return PROGPU_NATIVE_STATUS_SUCCESS;
     }
-    if (!ensure_native_fast_uniform_bind_group(engine)) {
+    if (!ensure_native_fast_uniform_bind_group(engine) ||
+        !ensure_native_stroke_pipeline(engine)) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native instanced stroke pipeline could not be prepared.");

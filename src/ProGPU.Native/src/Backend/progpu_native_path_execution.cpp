@@ -1638,6 +1638,16 @@ progpu_native_status render_paths(
     }
     if (selected_index_count != 0U && draw_state.opacity != 0.0F &&
         (use_group_layer || draw_state.has_drawable_clip)) {
+        if (engine->analytic_pipeline == nullptr && !create_analytic_pipeline(*engine)) {
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+            if (owns_encoder) {
+                wgpuCommandEncoderRelease(encoder);
+            }
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The native analytic path pipeline could not be created.");
+        }
         if (!use_group_layer) {
             apply_scissor(pass, draw_state);
         }

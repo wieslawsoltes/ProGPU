@@ -1,4 +1,5 @@
 #include "progpu_native_frame_execution_common.hpp"
+#include "progpu_native_fast_pipelines.hpp"
 #include "progpu_native_glyph_raster_identity.hpp"
 #include "progpu_native_glyph_coverage_frame.hpp"
 #include "../Text/Font/progpu_native_binary_glyph_contract.hpp"
@@ -1510,7 +1511,8 @@ progpu_native_status render_glyphs(
                 !engine->compiled->late_translation &&
                 engine->compiled->glyph_draw_active &&
                 !use_group_layer &&
-                engine->native_text_upright_pipeline != nullptr &&
+                (engine->native_text_upright_pipeline != nullptr ||
+                    ensure_native_text_upright_pipeline(*engine)) &&
                 frame->dpi_scale > 0.0F &&
                 frame->glyph_count != 0U &&
                 engine->compiled->glyph_cache.paints.empty() &&
@@ -2234,6 +2236,16 @@ progpu_native_status render_glyphs(
     }
     if (selected_instance_count != 0U && draw_state.opacity != 0.0F &&
         (use_group_layer || draw_state.has_drawable_clip)) {
+        if (engine->text_pipeline == nullptr && !create_text_pipeline(*engine)) {
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+            if (owns_encoder) {
+                wgpuCommandEncoderRelease(encoder);
+            }
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The native positioned glyph pipeline could not be created.");
+        }
         if (!use_group_layer) {
             apply_scissor(pass, draw_state);
         }

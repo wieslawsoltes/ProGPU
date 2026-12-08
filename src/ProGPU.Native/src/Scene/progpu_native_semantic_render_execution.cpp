@@ -5872,10 +5872,10 @@ progpu_native_status render_scene(
     }
     if (can_use_fast_instanced &&
         (!compiled.solid_box_instances.empty() || !compiled.stroke_instances.empty()) &&
-        !ensure_native_fast_pipelines(*engine)) {
+        !ensure_native_fast_uniform_layout(*engine)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The native fast instanced pipelines could not be created.");
+            "The native fast instanced uniform layout could not be created.");
     }
     if (can_use_fast_instanced &&
         !compiled.monotone_area_instances.empty() &&
@@ -5895,10 +5895,10 @@ progpu_native_status render_scene(
     if (can_use_fast_instanced &&
         any_glyph_uses_inline_clip &&
         engine->text_atlas_layout != nullptr &&
-        !ensure_native_text_clip_pipeline(*engine)) {
+        !ensure_native_text_upright_pipeline(*engine)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
-            "The native inline-clipped text pipeline could not be created.");
+            "The native inline-clipped upright text pipeline could not be created.");
     }
 
     if (capture_cpu_stages) {

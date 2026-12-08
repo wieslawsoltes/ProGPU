@@ -133,8 +133,7 @@ bool create_path_resources(progpu_native_engine& engine) {
         engine.path_atlas_bind_group != nullptr) {
         return false;
     }
-    if (engine.analytic_pipeline == nullptr &&
-        !create_analytic_pipeline(engine)) {
+    if (!create_analytic_resources(engine)) {
         return false;
     }
 
@@ -620,29 +619,14 @@ bool create_compiled_text_bindings(progpu_native_engine& engine) {
 bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_raster) {
     if (!create_analytic_resources(engine) ||
         (require_vector_raster && !create_vector_glyph_raster_resources(engine))) return false;
-    if (engine.text_pipeline != nullptr && engine.text_atlas_bind_group != nullptr) {
+    if (engine.text_atlas_bind_group != nullptr) {
         return create_compiled_text_bindings(engine);
     }
-    if (engine.text_shader != nullptr || engine.text_pipeline != nullptr ||
-        engine.text_uniform_layout != nullptr || engine.text_atlas_layout != nullptr ||
-        engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
+    if (engine.compiled->text_style_buffer != nullptr || engine.compiled->text_uniform_bind_group != nullptr ||
         engine.glyph_atlas_sampler != nullptr || engine.glyph_atlas_texture != nullptr ||
         engine.glyph_atlas_texture_view != nullptr || engine.text_atlas_bind_group != nullptr) return false;
 
-    progpu::native::webgpu::wgsl_source text_wgsl(
-        progpu::native::generated::text_wgsl,
-        progpu::native::generated::text_wgsl_size);
-    WGPUShaderModuleDescriptor text_shader_descriptor{};
-    text_shader_descriptor.nextInChain = text_wgsl.chain();
-    text_shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU shared Text.wgsl");
-    engine.text_shader = wgpuDeviceCreateShaderModule(
-        engine.device,
-        &text_shader_descriptor);
-    if (engine.text_shader == nullptr) {
-        return false;
-    }
-
-    if (!create_text_pipeline(engine)) {
+    if (!create_text_bind_group_layouts(engine)) {
         return false;
     }
 
