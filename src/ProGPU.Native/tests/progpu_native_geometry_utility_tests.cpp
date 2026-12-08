@@ -341,6 +341,26 @@ bool stroke_queries_preserve_caps_gaps_dashes_and_world_order()
             &pen, dashes.data(), 2, nullptr, &p, 0.01F, &bounds, &has, &contains) != PROGPU_NATIVE_STATUS_SUCCESS ||
             contains != (p.x == 1 ? 1U : 0U)) return false;
     }
+    // WPF DashStyles.Dot is {0, 2}: zero-length dashes, resolved to a sliver a thousandth of the thickness long. On a
+    // long line that sliver is under any fixed parameter span, and the query once failed instead of measuring the dots
+    // (a dotted text underline's hit-test bounds).
+    const std::array<float, 2> dots{0, 2};
+    const std::array long_line{line_segment({0, 0}, {1000, 0})};
+    for (const std::uint32_t cap : {0U, 2U}) { // flat, round
+        pen.dash_cap = cap;
+        if (progpu_native_geometry_stroke_query(one.data(), 1, long_line.data(), stroked.data(), 1,
+            &pen, dots.data(), 2, nullptr, nullptr, 0.01F, &bounds, &has, &contains) != PROGPU_NATIVE_STATUS_SUCCESS ||
+            has != 1 || bounds.x != 0 || bounds.y != -1 || bounds.height != 2 ||
+            // The sliver lengthens the period to 4.002: the last dot sits near 996.5, and a round cap adds 1.
+            bounds.width < (cap == 0U ? 996.0F : 997.0F) || bounds.width > (cap == 0U ? 997.0F : 998.0F)) return false;
+        const point dot{4, 0}, between{6, 0};
+        for (const auto p : {dot, between}) {
+            if (progpu_native_geometry_stroke_query(one.data(), 1, long_line.data(), stroked.data(), 1,
+                &pen, dots.data(), 2, nullptr, &p, 0.01F, &bounds, &has, &contains) != PROGPU_NATIVE_STATUS_SUCCESS ||
+                contains != (cap != 0U && p.x == 4 ? 1U : 0U)) return false;
+        }
+    }
+    pen.dash_cap = 0;
     return true;
 }
 
