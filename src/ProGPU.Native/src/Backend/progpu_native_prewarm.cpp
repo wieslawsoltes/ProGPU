@@ -15,6 +15,9 @@
 #include "progpu_native_replay_execution.hpp"
 
 bool create_advanced_group_blend_resources(progpu_native_engine& engine);
+bool create_semantic_vector_mask_chain_pipeline(progpu_native_engine& engine);
+bool create_semantic_text_mask_chain_pipeline(progpu_native_engine& engine);
+bool create_semantic_image_mask_chain_pipelines(progpu_native_engine& engine);
 
 namespace progpu::native::execution {
 
@@ -23,6 +26,9 @@ bool prewarm_destination_blend(progpu_native_engine& engine);
 bool prewarm_rgb_glyph(progpu_native_engine& engine, bool composite, std::uint32_t recipe);
 bool prewarm_retained_3d(progpu_native_engine& engine);
 bool prewarm_hit_test(progpu_native_engine& engine, std::uint32_t recipe);
+bool prewarm_layer_effect(progpu_native_engine& engine, std::uint32_t recipe);
+bool prewarm_image_blur(progpu_native_engine& engine);
+bool prewarm_image_effect(progpu_native_engine& engine);
 
 bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
     const auto recipe = key.recipe;
@@ -76,6 +82,20 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             return create_glyph_resources(engine, true);
         case pipeline_family::image_mask:
             return create_image_mask_resources(engine);
+        case pipeline_family::layer_effect:
+            return prewarm_layer_effect(engine, recipe);
+        case pipeline_family::image_blur:
+            return prewarm_image_blur(engine);
+        case pipeline_family::image_effect:
+            return prewarm_image_effect(engine);
+        case pipeline_family::mask_chain:
+            if (recipe == 1U) {
+                return create_semantic_text_mask_chain_pipeline(engine);
+            }
+            if (recipe == 2U) {
+                return create_semantic_image_mask_chain_pipelines(engine);
+            }
+            return create_semantic_vector_mask_chain_pipeline(engine);
         case pipeline_family::sampled_mask_composition:
             return create_sampled_mask_composition_resources(engine);
         case pipeline_family::clip_path:
@@ -116,7 +136,8 @@ std::vector<pipeline_key> common_prewarm_keys() {
         return value;
     };
     // Hot-first order: fast split UI & upright/clipped text shaders compile first
-    // so the very first UI frame rarely waits on cold legacy shaders.
+    // so the very first UI frame rarely waits on cold legacy shaders, followed by
+    // deferred mask/path/effect/3D pipelines so first page visits never stall.
     const std::uint32_t source_over = PROGPU_NATIVE_BLEND_SRC_OVER;
     return {
         key(pipeline_family::native_fast_ui, 0U),
@@ -131,6 +152,7 @@ std::vector<pipeline_key> common_prewarm_keys() {
         key(pipeline_family::fixed_group_blend, source_over | (1U << 8U)),
         key(pipeline_family::path_raster, 9U),
         key(pipeline_family::path_raster, 0U),
+        key(pipeline_family::path_raster, 1U),
         key(pipeline_family::path_raster, 2U),
         key(pipeline_family::path_raster, 3U),
         key(pipeline_family::masked_text),
@@ -139,6 +161,20 @@ std::vector<pipeline_key> common_prewarm_keys() {
         key(pipeline_family::sampled_mask_composition),
         key(pipeline_family::brush_mask),
         key(pipeline_family::masked_vector),
+        key(pipeline_family::mask_chain, 0U),
+        key(pipeline_family::mask_chain, 1U),
+        key(pipeline_family::mask_chain, 2U),
+        key(pipeline_family::group_effect),
+        key(pipeline_family::layer_effect, 5U), // material_noise (Acrylic)
+        key(pipeline_family::layer_effect, 0U), // color_matrix
+        key(pipeline_family::layer_effect, 3U), // lighting (Shadows & Reveal)
+        key(pipeline_family::layer_effect, 2U), // composite (Blend effects)
+        key(pipeline_family::layer_effect, 1U), // convolution (Image effects)
+        key(pipeline_family::layer_effect, 4U), // factor_multiply
+        key(pipeline_family::advanced_group_blend),
+        key(pipeline_family::image_blur),
+        key(pipeline_family::image_effect),
+        key(pipeline_family::retained_3d),
     };
 }
 

@@ -62,6 +62,13 @@ void progpu_native_browser_bridge_end_frame(
 /* Flushes any queued commands in the `PGPU` packet buffer to JS immediately. */
 int progpu_native_browser_bridge_flush(uint32_t target_id);
 
+/* When non-zero, marks flushed `PGPU` packets with the async-pipeline hint flag
+ * (header flags bit 0) so the JS WebGPU bridge compiles new render/compute pipelines
+ * with `createRenderPipelineAsync` / `createComputePipelineAsync` off the GPU
+ * command stream (with synchronous fallback on first draw). Flushes any pending
+ * commands in the previous mode before switching. */
+void progpu_native_browser_bridge_set_async_pipelines(int enabled);
+
 /* Resets bridge state (e.g., after WebGPU device loss / recovery). */
 void progpu_native_browser_bridge_reset(void);
 

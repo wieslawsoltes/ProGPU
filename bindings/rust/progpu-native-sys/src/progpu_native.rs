@@ -7093,6 +7093,11 @@ unsafe extern "C" {
         info: *mut progpu_native_pipeline_record_info,
     ) -> progpu_native_status;
     pub fn progpu_native_engine_prewarm(engine: *mut progpu_native_engine) -> progpu_native_status;
+    pub fn progpu_native_engine_prewarm_step(
+        engine: *mut progpu_native_engine,
+        max_families: u32,
+        remaining_out: *mut u32,
+    ) -> progpu_native_status;
     pub fn progpu_native_engine_get_prewarm_status(
         engine: *mut progpu_native_engine,
         status: *mut progpu_native_prewarm_status,

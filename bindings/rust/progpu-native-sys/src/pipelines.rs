@@ -1,8 +1,8 @@
 use crate::progpu::{
     progpu_native_engine, progpu_native_engine_get_pipeline_record_info, progpu_native_engine_get_prewarm_status,
-    progpu_native_engine_prewarm, progpu_native_engine_read_pipeline_record, progpu_native_engine_wait_prewarm,
-    progpu_native_engine_write_pipeline_record, progpu_native_pipeline_record_info, progpu_native_prewarm_status,
-    progpu_native_status, PROGPU_NATIVE_STATUS_SUCCESS,
+    progpu_native_engine_prewarm, progpu_native_engine_prewarm_step, progpu_native_engine_read_pipeline_record,
+    progpu_native_engine_wait_prewarm, progpu_native_engine_write_pipeline_record, progpu_native_pipeline_record_info,
+    progpu_native_prewarm_status, progpu_native_status, PROGPU_NATIVE_STATUS_SUCCESS,
 };
 
 /// The last prewarm of the engine's device: running, the keys queued, made and skipped, and its
@@ -26,6 +26,19 @@ fn status(status: progpu_native_status) -> Result<(), progpu_native_status> {
 pub unsafe fn prewarm(engine: *mut progpu_native_engine) -> Result<(), progpu_native_status> {
     // SAFETY: the caller guarantees the engine.
     status(unsafe { progpu_native_engine_prewarm(engine) })
+}
+
+/// Prewarms up to `max_families` queued pipeline families synchronously on the owner thread and
+/// returns the number of queued families remaining. Intended for incremental idle prewarming on
+/// single-threaded hosts such as browser WebAssembly.
+///
+/// # Safety
+/// `engine` is a live engine, used from the thread that owns it.
+pub unsafe fn prewarm_step(engine: *mut progpu_native_engine, max_families: u32) -> Result<u32, progpu_native_status> {
+    let mut remaining = 0u32;
+    // SAFETY: the caller guarantees the engine and `remaining` is a valid out-pointer.
+    status(unsafe { progpu_native_engine_prewarm_step(engine, max_families, &mut remaining) })?;
+    Ok(remaining)
 }
 
 /// The status of the last prewarm of the engine's device.

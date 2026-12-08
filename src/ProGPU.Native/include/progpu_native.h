@@ -4274,6 +4274,10 @@ typedef struct progpu_native_prewarm_status {
 
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_prewarm(
     progpu_native_engine* engine);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_prewarm_step(
+    progpu_native_engine* engine,
+    uint32_t max_families,
+    uint32_t* remaining_out);
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_prewarm_status(
     progpu_native_engine* engine,
     progpu_native_prewarm_status* status);

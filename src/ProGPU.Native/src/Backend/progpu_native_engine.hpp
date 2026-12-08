@@ -725,6 +725,10 @@ struct progpu_native_engine {
     // Released after the destructor's dispatch scope, when the last engine of
     // the device goes, so the store can join its prewarm worker.
     std::shared_ptr<progpu::native::device_pipeline_store> pipeline_store;
+    // Incremental owner-thread prewarm state (used on single-threaded hosts such as browser WASM).
+    std::vector<progpu::native::pipeline_key> incremental_prewarm_keys;
+    std::size_t incremental_prewarm_index = 0U;
+    bool incremental_prewarm_initialized = false;
     // The trees of retained groups, one per scene id (docs/native/retained-groups.md).
     std::unordered_map<std::uint64_t, progpu::native::groups::tree> group_trees;
     // The scene stream of each tree as last flattened (stage 1 of #470).
