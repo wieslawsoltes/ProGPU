@@ -38,10 +38,20 @@ struct MaskChainUniforms {
 
 @group(2) @binding(3) var<uniform> maskChain: MaskChainUniforms;
 
-fn rounded_mask_alpha_local(local: vec2<f32>, bounds: vec4<f32>, radiiX: vec4<f32>, radiiY: vec4<f32>) -> f32 {
-    let edge = max(
-        max(bounds.x - local.x, local.x - bounds.z),
-        max(bounds.y - local.y, local.y - bounds.w));
+fn rounded_mask_alpha_local(
+    local: vec2<f32>,
+    dlocalDx: vec2<f32>,
+    dlocalDy: vec2<f32>,
+    bounds: vec4<f32>,
+    radiiX: vec4<f32>,
+    radiiY: vec4<f32>) -> f32 {
+    let edgeX = max(bounds.x - local.x, local.x - bounds.z);
+    let edgeY = max(bounds.y - local.y, local.y - bounds.w);
+    let edge = max(edgeX, edgeY);
+    let edgeFw = select(
+        abs(dlocalDx.y) + abs(dlocalDy.y),
+        abs(dlocalDx.x) + abs(dlocalDy.x),
+        edgeX >= edgeY);
 
     var center = vec2<f32>(0.0);
     var radius = vec2<f32>(0.0);
@@ -69,10 +79,13 @@ fn rounded_mask_alpha_local(local: vec2<f32>, bounds: vec4<f32>, radiiX: vec4<f3
     }
 
     let safeRadius = max(radius, vec2<f32>(0.000001));
-    let ellipsePoint = (local - center) / safeRadius;
+    let delta = local - center;
+    let ellipsePoint = delta / safeRadius;
     let ellipse = dot(ellipsePoint, ellipsePoint) - 1.0;
+    let ellipseGrad = 2.0 * delta / (safeRadius * safeRadius);
+    let ellipseFw = abs(dot(ellipseGrad, dlocalDx)) + abs(dot(ellipseGrad, dlocalDy));
     let implicit = select(edge, ellipse, usesCorner);
-    let antialiasWidth = max(fwidth(implicit), 0.0001);
+    let antialiasWidth = max(select(edgeFw, ellipseFw, usesCorner), 0.0001);
     return clamp(0.5 - implicit / antialiasWidth, 0.0, 1.0);
 }
 
@@ -90,8 +103,10 @@ fn analytic_rounded_mask_alpha_for(position: vec2<f32>, sampling: MaskSamplingUn
         let coverage = clamp(overlap / pixel, vec2<f32>(0.0), vec2<f32>(1.0));
         return coverage.x * coverage.y;
     }
+    let dlocalDx = vec2<f32>(sampling.coordinate0.x, sampling.coordinate1.x);
+    let dlocalDy = vec2<f32>(sampling.coordinate0.y, sampling.coordinate1.y);
     let outerAlpha = rounded_mask_alpha_local(
-        local, sampling.bounds, sampling.cornerRadiiX, sampling.cornerRadiiY);
+        local, dlocalDx, dlocalDy, sampling.bounds, sampling.cornerRadiiX, sampling.cornerRadiiY);
     if (sampling.options.x < 2.5) {
         return outerAlpha;
     }
@@ -99,6 +114,8 @@ fn analytic_rounded_mask_alpha_for(position: vec2<f32>, sampling: MaskSamplingUn
     if (sampling.options.x > 3.5) {
         let innerAlpha = rounded_mask_alpha_local(
             local,
+            dlocalDx,
+            dlocalDy,
             vec4<f32>(sampling.coordinate0.w, sampling.coordinate1.w, sampling.options.z, sampling.options.w),
             vec4<f32>(0.0),
             vec4<f32>(0.0));
@@ -109,6 +126,8 @@ fn analytic_rounded_mask_alpha_for(position: vec2<f32>, sampling: MaskSamplingUn
     let innerBounds = sampling.bounds + vec4<f32>(inset, inset, -inset, -inset);
     let innerAlpha = rounded_mask_alpha_local(
         local,
+        dlocalDx,
+        dlocalDy,
         innerBounds,
         max(sampling.cornerRadiiX - vec4<f32>(inset), vec4<f32>(0.0)),
         max(sampling.cornerRadiiY - vec4<f32>(inset), vec4<f32>(0.0)));

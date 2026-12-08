@@ -819,7 +819,8 @@ bool resize_path_atlas(
     progpu_native_engine& engine,
     std::uint32_t requested_size,
     bool preserve_content) {
-    if (requested_size <= engine.path_atlas_size) {
+    const std::uint32_t target_size = std::max(requested_size, engine.path_atlas_size);
+    if (preserve_content && target_size <= engine.path_atlas_size) {
         return true;
     }
     WGPUTextureDescriptor descriptor{};
@@ -828,7 +829,7 @@ bool resize_path_atlas(
         WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc |
         WGPUTextureUsage_RenderAttachment;
     descriptor.dimension = WGPUTextureDimension_2D;
-    descriptor.size = {requested_size, requested_size, 1U};
+    descriptor.size = {target_size, target_size, 1U};
     descriptor.format = WGPUTextureFormat_R8Unorm;
     descriptor.mipLevelCount = 1U;
     descriptor.sampleCount = 1U;
@@ -863,12 +864,14 @@ bool resize_path_atlas(
     }
 
     // The tiles the cache keeps are copied into the larger atlas. An open scene
-    // encoder may hold raster work into the old atlas that is not submitted yet
-    // (the compiles before this one in a frame): the copy then goes into that
-    // encoder, after that work and before the work for the new atlas, and the old
-    // texture lives until the encoder is done.
+    // encoder may hold raster work or draws bound to the old atlas that are not
+    // submitted yet (earlier compiles or draws in this frame): keep the old
+    // texture alive until the encoder finishes, and on a new epoch allocate a
+    // clean zeroed atlas so gutters never bleed stale texels and earlier draws
+    // in the same encoder are never overwritten.
     WGPUTexture old_texture = engine.path_atlas_texture;
-    const bool in_scene_encoder = preserve_content && engine.semantic_encoder != nullptr;
+    const bool has_open_scene_encoder = engine.semantic_encoder != nullptr;
+    const bool in_scene_encoder = preserve_content && has_open_scene_encoder;
     bool preserved = false;
     const auto copy_into = [&](WGPUCommandEncoder encoder) noexcept {
         progpu::native::webgpu::image_copy_texture source{};
@@ -908,14 +911,14 @@ bool resize_path_atlas(
     }
     wgpuBindGroupRelease(engine.path_atlas_bind_group);
     wgpuTextureViewRelease(engine.path_atlas_texture_view);
-    if (!in_scene_encoder) {
+    if (!has_open_scene_encoder) {
         wgpuTextureDestroy(old_texture);
     }
     wgpuTextureRelease(old_texture);
     engine.path_atlas_bind_group = group;
     engine.path_atlas_texture_view = view;
     engine.path_atlas_texture = texture;
-    engine.path_atlas_size = requested_size;
+    engine.path_atlas_size = target_size;
     ++engine.path_atlas_generation;
     // A caller that placed tiles next to the kept ones cannot go on without them.
     return preserved || !preserve_content;

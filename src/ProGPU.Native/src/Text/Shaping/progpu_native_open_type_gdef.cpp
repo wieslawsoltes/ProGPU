@@ -131,7 +131,18 @@ bool open_type_gdef_view::try_create(
     open_type_class_definition_view glyph_classes{};
     open_type_class_definition_view mark_attachment_classes{};
     const std::size_t glyph_classes_offset = read_u16(table, 4U);
-    const std::size_t mark_attachment_offset = read_u16(table, 10U);
+    const std::size_t attach_list_offset = read_u16(table, 6U);
+    const std::size_t lig_caret_offset = read_u16(table, 8U);
+    // Legacy FontLab/CoreText GDEF v1.0 tables omit the 2-byte MarkAttachClassDef
+    // header field (10-byte header instead of 12-byte), placing the first subtable
+    // immediately at offset 10. Match HarfBuzz by treating markAttachClassDef as absent.
+    const bool has_legacy_10_byte_header =
+        minor == 0U &&
+        (glyph_classes_offset == 10U ||
+            attach_list_offset == 10U ||
+            lig_caret_offset == 10U);
+    const std::size_t mark_attachment_offset =
+        has_legacy_10_byte_header ? 0U : read_u16(table, 10U);
     if ((glyph_classes_offset != 0U &&
             !open_type_class_definition_view::try_create(
                 table, glyph_classes_offset, glyph_classes, error)) ||

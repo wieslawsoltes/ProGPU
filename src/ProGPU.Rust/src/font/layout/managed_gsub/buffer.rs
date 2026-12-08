@@ -189,7 +189,11 @@ impl ManagedGlyphBuffer {
             }
             let attachment = flags >> 8;
             if attachment != 0 {
-                let actual = if fits(data, 10, 2) && u16_at(data, 10) != 0 {
+                let legacy_10 = fits(data, 0, 10)
+                    && u16_at(data, 0) == 1
+                    && u16_at(data, 2) == 0
+                    && (u16_at(data, 4) == 10 || u16_at(data, 6) == 10 || u16_at(data, 8) == 10);
+                let actual = if !legacy_10 && fits(data, 10, 2) && u16_at(data, 10) != 0 {
                     class_at(data, i64::from(u16_at(data, 10)), g.glyph_index)
                 } else {
                     0

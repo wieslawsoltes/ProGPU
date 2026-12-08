@@ -1174,6 +1174,25 @@ void open_type_gdef_classes_and_mark_sets_are_borrowed_and_bounded() {
     write_u16(malformed, 54U, 10U);
     require(!open_type_gdef_view::try_create(malformed, gdef, &error));
     require(error == font_error::invalid_face && gdef.mark_set_count() == 0U);
+
+    // Legacy 10-byte FontLab GDEF v1.0 header (omits MarkAttachClassDef; GlyphClassDef starts at offset 10).
+    std::array<std::byte, 24U> legacy{};
+    write_u16(legacy, 0U, 1U);   // majorVersion = 1
+    write_u16(legacy, 2U, 0U);   // minorVersion = 0
+    write_u16(legacy, 4U, 10U);  // glyphClassDefOffset = 10
+    write_u16(legacy, 6U, 0U);   // attachListOffset = 0
+    write_u16(legacy, 8U, 0U);   // ligCaretListOffset = 0
+    // Bytes 10..24: ClassDef format 2 with 1 range [glyph 10..12 -> base(1)]
+    write_u16(legacy, 10U, 2U);
+    write_u16(legacy, 12U, 1U);
+    write_u16(legacy, 14U, 10U);
+    write_u16(legacy, 16U, 12U);
+    write_u16(legacy, 18U, 1U);
+    require(open_type_gdef_view::try_create(legacy, gdef, &error));
+    require(error == font_error::none &&
+        gdef.glyph_class(10U) == open_type_glyph_class::base &&
+        gdef.glyph_class(13U) == open_type_glyph_class::unclassified &&
+        gdef.mark_attachment_class(10U) == 0U);
 }
 
 void open_type_gsub_basic_lookups_use_caller_owned_storage() {

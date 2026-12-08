@@ -156,6 +156,20 @@ fn malformed_inventories_and_lazy_lookup_validation() {
     for minor in [1, 4, 65535] {
         assert!(Gdef::parse(&fixture::gdef(minor)).is_err());
     }
+    // Legacy 10-byte FontLab GDEF v1.0 header (omits MarkAttachClassDef; GlyphClassDef starts at offset 10).
+    let mut legacy = vec![0u8; 20];
+    font::u16_at(&mut legacy, 0, 1);
+    font::u16_at(&mut legacy, 2, 0);
+    font::u16_at(&mut legacy, 4, 10);
+    font::u16_at(&mut legacy, 10, 2);
+    font::u16_at(&mut legacy, 12, 1);
+    font::u16_at(&mut legacy, 14, 10);
+    font::u16_at(&mut legacy, 16, 12);
+    font::u16_at(&mut legacy, 18, 1);
+    let parsed = Gdef::parse(&legacy).expect("legacy 10-byte GDEF v1.0 must parse");
+    assert_eq!(parsed.glyph_class(10), GlyphClass::Base);
+    assert_eq!(parsed.glyph_class(13), GlyphClass::Unclassified);
+    assert_eq!(parsed.mark_attachment_class(10), 0);
     for (kind, b) in fixture::seeds() {
         for length in 0..b.len() {
             snapshot(kind, &b[..length], 0, &[0, 10, 65535, u32::MAX]);

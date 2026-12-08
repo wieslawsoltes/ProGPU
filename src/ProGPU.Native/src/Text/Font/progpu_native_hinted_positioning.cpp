@@ -175,8 +175,9 @@ bool try_recompose_hinted_positioning(std::shared_ptr<const hinted_shaped_run> o
         open_type_gdef_view gdef{};
         const open_type_gdef_view* gdef_pointer = nullptr;
         if (font.try_get_table(gdef_tag, table)) {
-            if (!open_type_gdef_view::try_create(table.bytes, gdef, error)) return false;
-            gdef_pointer = &gdef;
+            if (open_type_gdef_view::try_create(table.bytes, gdef, nullptr)) {
+                gdef_pointer = &gdef;
+            }
         }
         const auto options = recipe.options();
         if (!recipe.lookups.empty()) {
