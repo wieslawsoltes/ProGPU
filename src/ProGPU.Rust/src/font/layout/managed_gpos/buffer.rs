@@ -163,7 +163,11 @@ impl ManagedPositionBuffer {
                 return Ok(true);
             }
             if flags >> 8 != 0 {
-                let actual = if fits(d, 10, 2) && u16_at(d, 10) != 0 {
+                let legacy_10 = fits(d, 0, 10)
+                    && u16_at(d, 0) == 1
+                    && u16_at(d, 2) == 0
+                    && (u16_at(d, 4) == 10 || u16_at(d, 6) == 10 || u16_at(d, 8) == 10);
+                let actual = if !legacy_10 && fits(d, 10, 2) && u16_at(d, 10) != 0 {
                     class_at(d, i64::from(u16_at(d, 10)), g.glyph_index)
                 } else {
                     0

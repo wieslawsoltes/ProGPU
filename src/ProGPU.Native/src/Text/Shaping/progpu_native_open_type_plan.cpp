@@ -596,11 +596,12 @@ bool try_build_shape_plan(
     if (font.try_get_table(gdef_tag, gdef_table) &&
         !is_open_type_gdef_blocklisted(
             gdef_table.bytes.size(), gsub_length, gpos_length)) {
-        if (!open_type_gdef_view::try_create(
-                gdef_table.bytes, gdef, error)) {
-            return false;
+        if (open_type_gdef_view::try_create(
+                gdef_table.bytes, gdef, nullptr)) {
+            has_gdef = true;
+        } else {
+            gdef = {};
         }
-        has_gdef = true;
     }
 
     const auto bytes = font.data();

@@ -57,7 +57,18 @@ impl<'a> Gdef<'a> {
             }
         };
         let glyphs = class(4)?;
-        let attachments = class(10)?;
+        let attach_list = usize::from(u16_at(data, 6));
+        let lig_caret = usize::from(u16_at(data, 8));
+        // Legacy FontLab/CoreText GDEF v1.0 tables omit the 2-byte MarkAttachClassDef
+        // header field (10-byte header instead of 12-byte), placing the first subtable
+        // immediately at offset 10. Match HarfBuzz by treating markAttachClassDef as absent.
+        let has_legacy_10_byte_header = minor == 0
+            && (usize::from(u16_at(data, 4)) == 10 || attach_list == 10 || lig_caret == 10);
+        let attachments = if has_legacy_10_byte_header {
+            None
+        } else {
+            class(10)?
+        };
         let sets_offset = if minor >= 2 {
             usize::from(u16_at(data, 12))
         } else {

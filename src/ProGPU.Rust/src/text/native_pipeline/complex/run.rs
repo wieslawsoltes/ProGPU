@@ -257,7 +257,7 @@ impl NativeShaper {
         let gdef = if is_gdef_blocklisted(len(Tag::new(*b"GDEF")), len(GSUB), len(GPOS)) {
             None
         } else {
-            OwnedGdef::from_face(font.clone())?
+            OwnedGdef::from_face(font.clone()).ok().flatten()
         };
         let gpos_kerning = gpos.as_ref().is_some_and(|s| {
             s.resolutions.iter().any(|r| {

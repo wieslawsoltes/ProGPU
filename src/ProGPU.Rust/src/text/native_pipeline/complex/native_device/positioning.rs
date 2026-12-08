@@ -191,7 +191,7 @@ impl NativeDeviceRun {
         let mut attachments = filled(length, GposAttachment::default())?;
         // Recomposition intentionally reads raw GDEF, independently of ordinary
         // shaping's compatibility blocklist, matching the original bounded recipe.
-        let gdef = OwnedGdef::from_face(font.clone())?;
+        let gdef = OwnedGdef::from_face(font.clone()).ok().flatten();
         let gdef = gdef.as_ref().map(OwnedGdef::view);
         if !recipe.lookups.is_empty() {
             let table =

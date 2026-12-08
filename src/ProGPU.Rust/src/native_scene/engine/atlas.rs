@@ -370,7 +370,19 @@ impl GlyphAtlas {
                     &gpu.color_view,
                 );
             } else {
-                // Full at 4096x4096: reset shelf & start new epoch.
+                // Full at 4096x4096: reset shelf & start new epoch on a clean texture so stale
+                // gutter texels never bleed and earlier draws in the same encoder stay intact.
+                let (new_tex, new_view) =
+                    create_r8_atlas(device, self.size, "ProGPU glyph coverage atlas");
+                gpu.texture = new_tex;
+                gpu.view = new_view;
+                gpu.bind_group = build_text_atlas_bind_group(
+                    device,
+                    &pipelines.layouts.text_atlas,
+                    &gpu.sampler,
+                    &gpu.view,
+                    &gpu.color_view,
+                );
                 self.tiles.clear();
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y = ATLAS_GUTTER;
@@ -918,6 +930,19 @@ impl PathAtlas {
                     "ProGPU path atlas bg",
                 );
             } else {
+                // Full at max size: reset shelf on a clean texture so stale gutter texels never
+                // bleed into new path tiles and earlier draws in the same encoder stay intact.
+                let (new_tex, new_view) =
+                    create_r8_atlas(device, self.size, "ProGPU path coverage atlas");
+                gpu.texture = new_tex;
+                gpu.view = new_view;
+                gpu.bind_group = build_texture_bind_group(
+                    device,
+                    &pipelines.layouts.texture_binding,
+                    &gpu.sampler,
+                    &gpu.view,
+                    "ProGPU path atlas bg",
+                );
                 self.tiles.clear();
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y = ATLAS_GUTTER;

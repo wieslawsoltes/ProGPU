@@ -1310,6 +1310,7 @@ bool try_get_gdef(
     open_type_gdef_view& result,
     bool& has_gdef,
     font_error* error) noexcept {
+    (void)error;
     result = {};
     has_gdef = false;
     sfnt_table_view table{};
@@ -1318,8 +1319,10 @@ bool try_get_gdef(
             table.bytes.size(), gsub_length, gpos_length)) {
         return true;
     }
-    if (!open_type_gdef_view::try_create(table.bytes, result, error)) {
-        return false;
+    if (!open_type_gdef_view::try_create(table.bytes, result, nullptr)) {
+        result = {};
+        has_gdef = false;
+        return true;
     }
     has_gdef = true;
     return true;

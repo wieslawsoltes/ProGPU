@@ -148,7 +148,7 @@ progpu_native_status render_paths(
     // The texels of the tiles this compile's paths use, and whether the atlas
     // holds tiles of earlier compiles that a growth must keep.
     std::uint64_t compile_area = 0U;
-    bool preserve_atlas = false;
+    bool preserve_atlas = true;
     std::uint64_t coverage_staging_bytes = 0U;
     std::uint64_t path_upload_bytes = 0U;
     std::uint32_t rasterized_path_count = 0U;
@@ -727,7 +727,8 @@ progpu_native_status render_paths(
 
     const std::uint32_t atlas_generation_before =
         engine->path_atlas_generation;
-    if (engine->path_atlas_texture == nullptr) {
+    const bool atlas_created_fresh = engine->path_atlas_texture == nullptr;
+    if (atlas_created_fresh) {
         engine->path_atlas_size = required_atlas_size;
     }
     if (!create_path_resources(*engine)) {
@@ -735,7 +736,7 @@ progpu_native_status render_paths(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path atlas WebGPU resources could not be created.");
     }
-    if (!resize_path_atlas(*engine, required_atlas_size, preserve_atlas)) {
+    if (!resize_path_atlas(*engine, required_atlas_size, preserve_atlas || atlas_created_fresh)) {
         return engine->fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The native path atlas WebGPU resources could not be created.");

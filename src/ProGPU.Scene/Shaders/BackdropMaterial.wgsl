@@ -42,8 +42,20 @@ struct MaskSamplingUniforms {
 
 @group(3) @binding(2) var<uniform> maskSampling: MaskSamplingUniforms;
 
-fn rounded_mask_alpha_local(local: vec2<f32>, bounds: vec4<f32>, radiiX: vec4<f32>, radiiY: vec4<f32>) -> f32 {
-	let edge = max(max(bounds.x - local.x, local.x - bounds.z), max(bounds.y - local.y, local.y - bounds.w));
+fn rounded_mask_alpha_local(
+	local: vec2<f32>,
+	dlocalDx: vec2<f32>,
+	dlocalDy: vec2<f32>,
+	bounds: vec4<f32>,
+	radiiX: vec4<f32>,
+	radiiY: vec4<f32>) -> f32 {
+	let edgeX = max(bounds.x - local.x, local.x - bounds.z);
+	let edgeY = max(bounds.y - local.y, local.y - bounds.w);
+	let edge = max(edgeX, edgeY);
+	let edgeFw = select(
+		abs(dlocalDx.y) + abs(dlocalDy.y),
+		abs(dlocalDx.x) + abs(dlocalDy.x),
+		edgeX >= edgeY);
 	var center = vec2<f32>(0.0);
 	var radius = vec2<f32>(0.0);
 	var usesCorner = false;
@@ -65,10 +77,13 @@ fn rounded_mask_alpha_local(local: vec2<f32>, bounds: vec4<f32>, radiiX: vec4<f3
 		usesCorner = all(radius > vec2<f32>(0.0));
 	}
 	let safeRadius = max(radius, vec2<f32>(0.000001));
-	let ellipsePoint = (local - center) / safeRadius;
+	let delta = local - center;
+	let ellipsePoint = delta / safeRadius;
 	let ellipse = dot(ellipsePoint, ellipsePoint) - 1.0;
+	let ellipseGrad = 2.0 * delta / (safeRadius * safeRadius);
+	let ellipseFw = abs(dot(ellipseGrad, dlocalDx)) + abs(dot(ellipseGrad, dlocalDy));
 	let implicit = select(edge, ellipse, usesCorner);
-	let antialiasWidth = max(fwidth(implicit), 0.0001);
+	let antialiasWidth = max(select(edgeFw, ellipseFw, usesCorner), 0.0001);
 	return clamp(0.5 - implicit / antialiasWidth, 0.0, 1.0);
 }
 
@@ -76,13 +91,17 @@ fn analytic_rounded_mask_alpha(position: vec2<f32>) -> f32 {
     let local = vec2<f32>(
         dot(vec3<f32>(position, 1.0), maskSampling.coordinate0.xyz),
         dot(vec3<f32>(position, 1.0), maskSampling.coordinate1.xyz));
-	let outerAlpha = rounded_mask_alpha_local(local, maskSampling.bounds, maskSampling.cornerRadiiX, maskSampling.cornerRadiiY);
+	let dlocalDx = vec2<f32>(maskSampling.coordinate0.x, maskSampling.coordinate1.x);
+	let dlocalDy = vec2<f32>(maskSampling.coordinate0.y, maskSampling.coordinate1.y);
+	let outerAlpha = rounded_mask_alpha_local(local, dlocalDx, dlocalDy, maskSampling.bounds, maskSampling.cornerRadiiX, maskSampling.cornerRadiiY);
 	if (maskSampling.options.x < 2.5) {
 		return outerAlpha;
 	}
 	if (maskSampling.options.x > 3.5) {
 		let innerAlpha = rounded_mask_alpha_local(
 			local,
+			dlocalDx,
+			dlocalDy,
 			vec4<f32>(maskSampling.coordinate0.w, maskSampling.coordinate1.w, maskSampling.options.z, maskSampling.options.w),
 			vec4<f32>(0.0),
 			vec4<f32>(0.0));
@@ -91,6 +110,8 @@ fn analytic_rounded_mask_alpha(position: vec2<f32>) -> f32 {
 	let inset = maskSampling.options.z;
 	let innerAlpha = rounded_mask_alpha_local(
 		local,
+		dlocalDx,
+		dlocalDy,
 		maskSampling.bounds + vec4<f32>(inset, inset, -inset, -inset),
 		max(maskSampling.cornerRadiiX - vec4<f32>(inset), vec4<f32>(0.0)),
 		max(maskSampling.cornerRadiiY - vec4<f32>(inset), vec4<f32>(0.0)));

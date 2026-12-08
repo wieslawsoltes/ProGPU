@@ -67,7 +67,7 @@ impl NativeLatinShaper {
         let gdef = if is_gdef_blocklisted(length(Tag::new(*b"GDEF")), length(GSUB), length(GPOS)) {
             None
         } else {
-            OwnedGdef::from_face(font.clone())?
+            OwnedGdef::from_face(font.clone()).ok().flatten()
         };
         let has_gpos_kerning = gpos.as_ref().is_some_and(|stage| {
             stage.resolutions.iter().any(|r| {
