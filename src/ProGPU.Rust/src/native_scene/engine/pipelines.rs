@@ -720,9 +720,17 @@ impl SharedPipelineCache {
             },
             PipelineKey::PathScatter,
             PipelineKey::PathTiledLinear,
+            PipelineKey::PathTiledCubic,
             PipelineKey::PathTiledSingle,
             PipelineKey::TextMasked(format),
             PipelineKey::VectorMasked(format),
+            PipelineKey::VectorChain(format),
+            PipelineKey::TextChain(format),
+            PipelineKey::TexturePremulChain(format),
+            PipelineKey::BlurHorizontal,
+            PipelineKey::BlurVertical,
+            PipelineKey::DropShadowCompose,
+            PipelineKey::AdvancedBlend(format),
         ]
     }
 

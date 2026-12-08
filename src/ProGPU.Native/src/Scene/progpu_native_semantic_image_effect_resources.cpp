@@ -213,6 +213,15 @@ bool create_semantic_image_effect_mask_chain_pipeline(
     return engine.image_effect_mask_chain_pipeline != nullptr;
 }
 
+namespace progpu::native::execution {
+
+bool prewarm_image_effect(progpu_native_engine& engine) {
+    return create_semantic_image_effect_pipelines(engine) &&
+        create_semantic_image_effect_mask_chain_pipeline(engine);
+}
+
+} // namespace progpu::native::execution
+
 namespace progpu::native::semantic {
 
 bool create_semantic_image_effect_resources(

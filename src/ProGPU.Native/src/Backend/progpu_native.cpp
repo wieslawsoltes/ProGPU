@@ -1468,6 +1468,65 @@ progpu_native_status progpu_native_engine_prewarm(progpu_native_engine* engine) 
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+progpu_native_status progpu_native_engine_prewarm_step(
+    progpu_native_engine* engine,
+    std::uint32_t max_families,
+    std::uint32_t* remaining_out) {
+    const auto status = check_record_owner(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    auto* store = engine->webgpu_dispatch.store;
+    if (store == nullptr || engine->device_lost) {
+        if (remaining_out != nullptr) {
+            *remaining_out = 0U;
+        }
+        return engine->fail(PROGPU_NATIVE_STATUS_UNSUPPORTED, "The engine has no pipeline store to prewarm.");
+    }
+    try {
+        if (!engine->incremental_prewarm_initialized) {
+            engine->incremental_prewarm_keys.clear();
+            engine->incremental_prewarm_index = 0U;
+            const auto requested = engine->pipelines.requested();
+            const auto source = requested.empty()
+                ? progpu::native::execution::common_prewarm_keys()
+                : std::vector<progpu::native::pipeline_key>(requested.begin(), requested.end());
+            for (const auto& key : source) {
+                if (std::none_of(engine->incremental_prewarm_keys.begin(), engine->incremental_prewarm_keys.end(),
+                        [&](const auto& kept) {
+                            return kept.family == key.family && kept.recipe == key.recipe;
+                        })) {
+                    engine->incremental_prewarm_keys.push_back(key);
+                }
+            }
+            engine->incremental_prewarm_initialized = true;
+        }
+        const std::uint32_t budget = max_families == 0U ? 1U : max_families;
+        auto prewarm_dispatch = engine->webgpu_dispatch;
+        prewarm_dispatch.counters = nullptr;
+        std::uint32_t built = 0U;
+        while (built < budget && engine->incremental_prewarm_index < engine->incremental_prewarm_keys.size()) {
+            const auto key = engine->incremental_prewarm_keys[engine->incremental_prewarm_index++];
+            if (key.variant != 0U && store->contains(key)) {
+                continue;
+            }
+            const progpu::native::webgpu::dispatch_scope scope(&prewarm_dispatch);
+            (void)progpu::native::execution::prewarm_family(*engine, key);
+            ++built;
+        }
+        if (remaining_out != nullptr) {
+            const std::size_t left = engine->incremental_prewarm_index < engine->incremental_prewarm_keys.size()
+                ? (engine->incremental_prewarm_keys.size() - engine->incremental_prewarm_index)
+                : 0U;
+            *remaining_out = static_cast<std::uint32_t>(left);
+        }
+    } catch (const std::bad_alloc&) {
+        return engine->fail(PROGPU_NATIVE_STATUS_OUT_OF_MEMORY, "The incremental prewarm could not allocate keys.");
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
 progpu_native_status progpu_native_engine_get_prewarm_status(
     progpu_native_engine* engine,
     progpu_native_prewarm_status* status) {

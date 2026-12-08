@@ -677,3 +677,50 @@ progpu_native_status progpu_native_layer_effects_run_program(progpu_native_layer
 }
 
 } // extern "C"
+
+namespace progpu::native::execution {
+
+bool prewarm_layer_effect(progpu_native_engine& engine, std::uint32_t recipe) {
+    if (recipe >= static_cast<std::uint32_t>(pass_kind::count)) {
+        return false;
+    }
+    const std::array entries{
+        uniform_entry(0U, sizeof(parameter_block)),
+        texture_entry(1U),
+        texture_entry(2U)};
+    WGPUBindGroupLayoutDescriptor bind_layout{};
+    bind_layout.entryCount = entries.size();
+    bind_layout.entries = entries.data();
+    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(engine.device, &bind_layout);
+    if (layout == nullptr) {
+        return false;
+    }
+    WGPUPipelineLayoutDescriptor pipeline_layout_desc{};
+    pipeline_layout_desc.bindGroupLayoutCount = 1U;
+    pipeline_layout_desc.bindGroupLayouts = &layout;
+    WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(engine.device, &pipeline_layout_desc);
+    if (pipeline_layout == nullptr) {
+        wgpuBindGroupLayoutRelease(layout);
+        return false;
+    }
+    const auto& desc = split_effect_sources[recipe];
+    webgpu::wgsl_source source(desc.bytes, desc.size);
+    WGPUShaderModuleDescriptor shader_descriptor{};
+    shader_descriptor.nextInChain = source.chain();
+    shader_descriptor.label = webgpu::string_view(desc.label);
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(engine.device, &shader_descriptor);
+    WGPURenderPipeline pipeline = nullptr;
+    if (module != nullptr) {
+        pipeline = create_pipeline(engine, pipeline_family::layer_effect, 0U, pipeline_layout, module,
+            "vs_layer_effect", fragment_entries[recipe]);
+        wgpuShaderModuleRelease(module);
+    }
+    if (pipeline != nullptr) {
+        wgpuRenderPipelineRelease(pipeline);
+    }
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    wgpuBindGroupLayoutRelease(layout);
+    return pipeline != nullptr;
+}
+
+} // namespace progpu::native::execution

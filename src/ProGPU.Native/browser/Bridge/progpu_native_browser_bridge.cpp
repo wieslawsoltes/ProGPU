@@ -83,6 +83,7 @@ namespace {
 
 constexpr uint32_t kPgpuMagic = 0x55504750U; // "PGPU"
 constexpr uint16_t kPgpuVersion = 1U;
+constexpr uint16_t kPgpuFlagAsyncPipelines = 1U;
 constexpr size_t kPacketHeaderSize = 16U;
 constexpr size_t kCommandHeaderSize = 8U;
 constexpr uint32_t kRenderPipelineFullMagic = 0x4C4C5546U; // "FULL"
@@ -116,6 +117,7 @@ struct BridgeState {
     uint32_t next_handle = kFirstDynamicHandle;
     uint32_t active_target_id = 0U;
     uint32_t command_count = 0U;
+    bool async_pipelines = false;
     progpu_browser_submit_packet_fn custom_sink = nullptr;
     std::vector<uint8_t> packet;
     std::unordered_map<uint32_t, HandleEntry> handles;
@@ -338,7 +340,7 @@ int flush_packet(uint32_t target_id) {
     const uint32_t total_len = static_cast<uint32_t>(st.packet.size());
     write_u32_at(st.packet, 0U, kPgpuMagic);
     write_u16_at(st.packet, 4U, kPgpuVersion);
-    write_u16_at(st.packet, 6U, 0U);
+    write_u16_at(st.packet, 6U, st.async_pipelines ? kPgpuFlagAsyncPipelines : 0U);
     write_u32_at(st.packet, 8U, total_len);
     write_u32_at(st.packet, 12U, st.command_count);
     const uint32_t effective_target = target_id != 0U ? target_id : st.active_target_id;
@@ -452,9 +454,22 @@ int progpu_native_browser_bridge_flush(uint32_t target_id) {
     return flush_packet(target_id);
 }
 
+void progpu_native_browser_bridge_set_async_pipelines(int enabled) {
+    auto& st = bridge();
+    const bool next = enabled != 0;
+    if (st.async_pipelines == next) {
+        return;
+    }
+    if (st.command_count != 0U) {
+        (void)flush_packet(st.active_target_id);
+    }
+    st.async_pipelines = next;
+}
+
 void progpu_native_browser_bridge_reset(void) {
     auto& st = bridge();
     st.next_handle = kFirstDynamicHandle;
+    st.async_pipelines = false;
     st.handles.clear();
     st.buffers.clear();
     st.textures.clear();

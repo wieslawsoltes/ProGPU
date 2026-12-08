@@ -269,6 +269,18 @@ bool create_blur_pipelines(progpu_native_engine& engine) noexcept {
             engine.semantic_image_blur_unfilterable_pipeline);
 }
 
+} // namespace
+
+namespace progpu::native::execution {
+
+bool prewarm_image_blur(progpu_native_engine& engine) {
+    return create_blur_pipelines(engine);
+}
+
+} // namespace progpu::native::execution
+
+namespace {
+
 bool encode_blur_pass(
     WGPUCommandEncoder encoder,
     WGPUTextureView target_view,

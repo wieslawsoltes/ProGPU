@@ -71,6 +71,7 @@ unsafe extern "C" {
         view: usize,
     );
     pub fn progpu_native_browser_bridge_flush(target_id: u32) -> ::core::ffi::c_int;
+    pub fn progpu_native_browser_bridge_set_async_pipelines(enabled: ::core::ffi::c_int);
     pub fn progpu_native_browser_bridge_reset();
     pub fn progpu_native_browser_bridge_is_ready() -> ::core::ffi::c_int;
     pub fn progpu_native_browser_bridge_preferred_format() -> u32;
