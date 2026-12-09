@@ -898,16 +898,24 @@ bool create_semantic_layer_mask_binding(
     const progpu_native_scene_state* composite_state,
     semantic_render_bundle_span& operation,
     std::uint64_t& texture_upload_bytes,
-    const progpu_native_scene_presentation& presentation) {
+    const progpu_native_scene_presentation& presentation,
+    semantic_layer_mask_failure_detail* failure) {
     texture_upload_bytes = 0U;
     semantic::semantic_layer_mask parsed{};
+    const auto report = [&](bool prepared, const char* stage,
+                            std::uint32_t width = 0U, std::uint32_t height = 0U) {
+        if (!prepared && failure != nullptr) {
+            *failure = {stage, parsed.kind, width, height};
+        }
+        return prepared;
+    };
     std::uint32_t error_offset = resource.payload_offset;
     if (!semantic::validate_layer_mask_resource(
             bytes, resource, error_offset, &parsed)) {
-        return false;
+        return report(false, "resource validation");
     }
     if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_COVERAGE_BITMAP) {
-        return create_semantic_coverage_mask_binding(
+        return report(create_semantic_coverage_mask_binding(
             engine,
             parsed.coverage,
             bytes + resource.auxiliary_offset,
@@ -915,20 +923,20 @@ bool create_semantic_layer_mask_binding(
             dpi_scale,
             operation,
             texture_upload_bytes,
-            presentation);
+            presentation), "coverage bitmap binding", parsed.coverage.width, parsed.coverage.height);
     }
     if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_VECTOR_CLIP_CHAIN) {
-        return create_semantic_vector_mask_binding(
+        return report(create_semantic_vector_mask_binding(
             engine,
             parsed,
             resource,
             target_extent,
             dpi_scale,
             operation,
-            &presentation);
+            &presentation), "vector clip binding");
     }
     if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_BRUSH) {
-        return create_semantic_brush_mask_binding(
+        return report(create_semantic_brush_mask_binding(
             engine,
             parsed,
             target_extent,
@@ -936,19 +944,19 @@ bool create_semantic_layer_mask_binding(
             composite_state_cursor,
             composite_state,
             operation,
-            &presentation);
+            &presentation), "brush binding");
     }
     if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_GEOMETRY) {
-        return create_semantic_geometry_mask_binding(
+        return report(create_semantic_geometry_mask_binding(
             engine,
             parsed,
             target_extent,
             dpi_scale,
             operation,
-            &presentation);
+            &presentation), "geometry binding");
     }
     if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_PICTURE) {
-        return create_semantic_picture_mask_binding(
+        const bool prepared = create_semantic_picture_mask_binding(
             engine,
             parsed.picture,
             parsed.composite_picture_streams,
@@ -958,9 +966,22 @@ bool create_semantic_layer_mask_binding(
             composite_state,
             operation,
             &presentation);
+        if (prepared || failure == nullptr) {
+            return prepared;
+        }
+        progpu_native_scene_frame picture_frame{};
+        if (!semantic::try_resolve_semantic_picture_frame(
+                parsed.picture, target_extent, dpi_scale, &presentation, picture_frame)) {
+            return report(false, "picture frame geometry");
+        }
+        const auto raster_bytes =
+            static_cast<std::uint64_t>(picture_frame.width) * picture_frame.height * 4U;
+        const auto stage = raster_bytes > PROGPU_NATIVE_SCENE_MAX_LAYER_BYTES
+            ? "picture raster byte limit" : "picture binding";
+        return report(false, stage, picture_frame.width, picture_frame.height);
     }
     if (parsed.kind == PROGPU_NATIVE_SCENE_LAYER_MASK_COMPOSITE) {
-        return create_semantic_composite_mask_binding(
+        return report(create_semantic_composite_mask_binding(
             engine,
             parsed,
             resource,
@@ -969,10 +990,10 @@ bool create_semantic_layer_mask_binding(
             composite_state_cursor,
             composite_state,
             operation,
-            &presentation);
+            &presentation), "composite mask binding");
     }
     if (!create_layer_mask_binding_resources(engine)) {
-        return false;
+        return report(false, "shared mask GPU resources");
     }
     const auto create_uniforms_for = [&](
         const progpu_native_scene_layer_mask& source,
@@ -1009,7 +1030,7 @@ bool create_semantic_layer_mask_binding(
         : parsed.analytic;
     gpu_mask_sampling_uniforms uniforms{};
     if (!create_uniforms_for(primary_source, uniforms)) {
-        return false;
+        return report(false, "primary analytic mask coordinates");
     }
     if (!chained) {
         // One mask of its own: the uniforms go into a slot of a shared page
@@ -1018,7 +1039,7 @@ bool create_semantic_layer_mask_binding(
         WGPUBindGroup bind_group = take_layer_mask_slot(
             engine, uniforms, slot);
         if (bind_group == nullptr) {
-            return false;
+            return report(false, "analytic mask slot or bind group");
         }
         operation.mask_bind_group = bind_group;
         operation.mask_slot = slot;
@@ -1034,7 +1055,7 @@ bool create_semantic_layer_mask_binding(
     descriptor.size = sizeof(uniforms);
     WGPUBuffer buffer = wgpuDeviceCreateBuffer(engine.device, &descriptor);
     if (buffer == nullptr) {
-        return false;
+        return report(false, "primary analytic mask uniform buffer");
     }
     wgpuQueueWriteBuffer(
         engine.queue,
@@ -1056,7 +1077,7 @@ bool create_semantic_layer_mask_binding(
                 wgpuBufferRelease(buffer);
                 operation.mask_uniform_buffer = nullptr;
                 operation.mask_uniform_upload_bytes = 0U;
-                return false;
+                return report(false, "chained analytic mask coordinates");
             }
         }
         WGPUBufferDescriptor chain_descriptor{};
@@ -1077,6 +1098,8 @@ bool create_semantic_layer_mask_binding(
                 buffer,
                 chain_buffer);
         if (chain_bind_group == nullptr) {
+            const auto stage = chain_buffer == nullptr
+                ? "analytic mask chain uniform buffer" : "analytic mask chain bind group";
             if (chain_buffer != nullptr) {
                 wgpuBufferDestroy(chain_buffer);
                 wgpuBufferRelease(chain_buffer);
@@ -1085,7 +1108,7 @@ bool create_semantic_layer_mask_binding(
             wgpuBufferRelease(buffer);
             operation.mask_uniform_buffer = nullptr;
             operation.mask_uniform_upload_bytes = 0U;
-            return false;
+            return report(false, stage);
         }
         wgpuQueueWriteBuffer(
             engine.queue,
