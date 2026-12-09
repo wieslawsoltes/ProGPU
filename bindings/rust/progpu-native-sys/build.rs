@@ -218,6 +218,9 @@ fn compile_native_abis(include: &Path, sdk: &Path) {
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         build.flag("-fvisibility=hidden");
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        build.cpp_link_stdlib("c++_static");
+    }
     build.compile("progpu_native_scene_builder_c");
     println!("cargo:rustc-link-search=native={}", sdk.display());
     for library in SDK_LIBRARIES {
@@ -229,15 +232,66 @@ fn compile_native_abis(include: &Path, sdk: &Path) {
 fn runtime_identifier() -> Option<&'static str> {
     let os = env::var("CARGO_CFG_TARGET_OS").ok()?;
     let arch = env::var("CARGO_CFG_TARGET_ARCH").ok()?;
-    Some(match (os.as_str(), arch.as_str()) {
-        ("macos", "aarch64") => "osx-arm64",
-        ("macos", "x86_64") => "osx-x64",
-        ("linux", "x86_64") => "linux-x64",
-        ("linux", "aarch64") => "linux-arm64",
-        ("windows", "x86_64") => "win-x64",
-        ("windows", "aarch64") => "win-arm64",
+    let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
+    Some(match (os.as_str(), arch.as_str(), abi.as_str()) {
+        ("macos", "aarch64", _) => "osx-arm64",
+        ("macos", "x86_64", _) => "osx-x64",
+        ("ios", "aarch64", "sim") => "iossimulator-arm64",
+        ("ios", "aarch64", _) => "ios-arm64",
+        ("ios", "x86_64", _) => "iossimulator-x64",
+        ("android", "aarch64", _) => "android-arm64",
+        ("android", "x86_64", _) => "android-x64",
+        ("linux", "x86_64", _) => "linux-x64",
+        ("linux", "aarch64", _) => "linux-arm64",
+        ("windows", "x86_64", _) => "win-x64",
+        ("windows", "aarch64", _) => "win-arm64",
         _ => return None,
     })
+}
+
+fn resolve_android_ndk() -> Result<PathBuf, String> {
+    for var in ["FERROUI_ANDROID_NDK", "ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"] {
+        println!("cargo:rerun-if-env-changed={var}");
+        if let Some(dir) = env::var_os(var) {
+            let path = PathBuf::from(dir);
+            if path.join("build/cmake/android.toolchain.cmake").is_file() {
+                return Ok(path);
+            }
+        }
+    }
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        println!("cargo:rerun-if-env-changed={var}");
+        if let Some(sdk) = env::var_os(var) {
+            let ndk_parent = PathBuf::from(sdk).join("ndk");
+            if let Ok(entries) = fs::read_dir(&ndk_parent) {
+                let mut best: Option<(String, PathBuf)> = None;
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.join("build/cmake/android.toolchain.cmake").is_file() {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if best.as_ref().is_none_or(|(best_name, _)| name > *best_name) {
+                            best = Some((name, path));
+                        }
+                    }
+                }
+                if let Some((_, path)) = best {
+                    return Ok(path);
+                }
+            }
+        }
+    }
+    Err("Android NDK not found; set FERROUI_ANDROID_NDK, ANDROID_NDK_ROOT, or ANDROID_HOME".to_string())
+}
+
+fn xcrun_stdout(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("xcrun")
+        .args(args)
+        .output()
+        .map_err(|error| format!("xcrun {:?} could not be run: {error}", args))?;
+    if !output.status.success() {
+        return Err(format!("xcrun {:?} failed ({})", args, output.status));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 fn cache_root() -> PathBuf {
@@ -309,6 +363,8 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
     let cached = fetch_file(&cache_root().join("webgpu-headers"), &WEBGPU_HEADER)?;
     fs::copy(&cached, webgpu.join(WEBGPU_HEADER.name)).map_err(|error| error.to_string())?;
     let windows = rid.starts_with("win-");
+    let ios = rid.starts_with("ios");
+    let android = rid.starts_with("android-");
 
     let build = out.join("build");
     let mut configure = Command::new("cmake");
@@ -317,9 +373,21 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
         if Command::new("ninja").arg("--version").output().is_ok() {
             configure.args(["-G", "Ninja"]);
         }
-        let compiler = env::var("PROGPU_NATIVE_CXX_COMPILER")
-            .unwrap_or_else(|_| if windows { "clang-cl".to_string() } else { "clang++".to_string() });
-        configure.arg(format!("-DCMAKE_CXX_COMPILER={compiler}"));
+        if android {
+            // The Android NDK toolchain file selects the exact cross-compiler and sysroot.
+        } else if ios {
+            let sdk = if rid.starts_with("iossimulator-") { "iphonesimulator" } else { "iphoneos" };
+            let cxx = env::var("PROGPU_NATIVE_CXX_COMPILER")
+                .or_else(|_| xcrun_stdout(&["--sdk", sdk, "--find", "clang++"]))?;
+            let cc = xcrun_stdout(&["--sdk", sdk, "--find", "clang"])?;
+            configure
+                .arg(format!("-DCMAKE_C_COMPILER={cc}"))
+                .arg(format!("-DCMAKE_CXX_COMPILER={cxx}"));
+        } else {
+            let compiler = env::var("PROGPU_NATIVE_CXX_COMPILER")
+                .unwrap_or_else(|_| if windows { "clang-cl".to_string() } else { "clang++".to_string() });
+            configure.arg(format!("-DCMAKE_CXX_COMPILER={compiler}"));
+        }
     }
     configure
         .arg("-DCMAKE_BUILD_TYPE=Release")
@@ -335,6 +403,28 @@ fn build_from_source(source: &Path, rid: &str) -> Result<PathBuf, String> {
         ]);
     if rid.starts_with("osx-") {
         configure.arg(format!("-DCMAKE_OSX_ARCHITECTURES={}", if rid == "osx-arm64" { "arm64" } else { "x86_64" }));
+    } else if ios {
+        println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
+        let sdk = if rid.starts_with("iossimulator-") { "iphonesimulator" } else { "iphoneos" };
+        let sysroot = xcrun_stdout(&["--sdk", sdk, "--show-sdk-path"])?;
+        let arch = if rid.ends_with("-x64") { "x86_64" } else { "arm64" };
+        let deployment_target = env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "15.0".to_string());
+        configure
+            .arg("-DCMAKE_SYSTEM_NAME=iOS")
+            .arg(format!("-DCMAKE_OSX_SYSROOT={sysroot}"))
+            .arg(format!("-DCMAKE_OSX_ARCHITECTURES={arch}"))
+            .arg(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target}"))
+            .arg("-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY");
+    } else if android {
+        println!("cargo:rerun-if-env-changed=FERROUI_ANDROID_API");
+        let ndk = resolve_android_ndk()?;
+        let abi = if rid == "android-arm64" { "arm64-v8a" } else { "x86_64" };
+        let api = env::var("FERROUI_ANDROID_API").unwrap_or_else(|_| "26".to_string());
+        configure
+            .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", ndk.join("build/cmake/android.toolchain.cmake").display()))
+            .arg(format!("-DANDROID_ABI={abi}"))
+            .arg(format!("-DANDROID_PLATFORM=android-{api}"))
+            .arg("-DANDROID_STL=c++_static");
     }
     run(&mut configure)?;
     let mut compile = Command::new("cmake");
