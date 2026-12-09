@@ -1300,7 +1300,14 @@ impl SharedPipelineCache {
                 layout: Some(layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                // All internal ProGPU compute shaders explicitly initialize their workgroup memory
+                // before reading (matching `wgpu-native`). Disabling naga's synthetic workgroup
+                // zero-init loop avoids redundant barriers and works around MoltenVK/SPIRV-Cross
+                // failing to declare `gl_WorkGroupSize` on Android Emulator `-gpu host`.
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    zero_initialize_workgroup_memory: false,
+                    ..Default::default()
+                },
                 cache: pipeline_cache.as_deref(),
             })
     }

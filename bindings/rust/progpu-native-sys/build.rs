@@ -219,12 +219,18 @@ fn compile_native_abis(include: &Path, sdk: &Path) {
         build.flag("-fvisibility=hidden");
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        build.cpp_link_stdlib("c++_static");
+        // Link the static C++ runtime and ABI *after* the static SDK libraries below so lld
+        // resolves C++ standard library and RTTI/exception symbols from both archives.
+        build.cpp_link_stdlib(None);
     }
     build.compile("progpu_native_scene_builder_c");
     println!("cargo:rustc-link-search=native={}", sdk.display());
     for library in SDK_LIBRARIES {
         println!("cargo:rustc-link-lib=static={library}");
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-lib=c++_static");
+        println!("cargo:rustc-link-lib=c++abi");
     }
 }
 
