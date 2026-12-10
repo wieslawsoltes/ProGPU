@@ -1,0 +1,196 @@
+//! GPU-free differential validation tests connecting `progpu` directly to the
+//! Lean 4 `ProGpuLean` executable oracle (`formal/Oracle.lean`).
+//!
+//! Run with:
+//!   `CARGO_TARGET_DIR=/Volumes/1TB-macOS/.progpu-rust-target-qdk564g1 /Volumes/1TB-macOS/fcargo test --locked --no-default-features --lib lean_formal_tests`
+
+use crate::geometry::VectorVertex;
+use crate::native_scene::execution::NativeScissor;
+use crate::text::paint::{GlyphCoverageTransfer, GlyphInstance, TextRenderingMode, test_placement_flags};
+use std::io::Write;
+use std::mem::size_of;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+fn formal_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("formal")
+}
+
+fn query_lean_oracle(queries: &[String]) -> Option<Vec<String>> {
+    let dir = formal_dir();
+    if !dir.join("Oracle.lean").is_file() {
+        if std::env::var("PROGPU_REQUIRE_LEAN_ORACLE").ok().as_deref() == Some("1") {
+            panic!("formal/Oracle.lean not found at {}", dir.display());
+        }
+        return None;
+    }
+    let mut child = match Command::new("lake")
+        .args(["env", "lean", "--run", "Oracle.lean"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            if std::env::var("PROGPU_REQUIRE_LEAN_ORACLE").ok().as_deref() == Some("1") {
+                panic!("Failed to spawn ProGPU Lean oracle: {err}");
+            }
+            return None;
+        }
+    };
+    {
+        let mut stdin = child.stdin.take().expect("oracle stdin");
+        for q in queries {
+            writeln!(stdin, "{q}").expect("write oracle query");
+        }
+    }
+    let out = child.wait_with_output().expect("wait oracle");
+    assert!(
+        out.status.success(),
+        "progpu-oracle failed ({:?}): {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).expect("utf8 oracle output");
+    let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    assert_eq!(lines.len(), queries.len(), "oracle response count mismatch");
+    Some(lines)
+}
+
+/// Cross-checks core Rust `#[repr(C)]` GPU struct byte sizes directly against the
+/// kernel-verified WGSL/C layout calculator in `ProGpuLean.Core.AbiLayout`.
+#[test]
+fn differential_abi_struct_sizes_against_lean_oracle() {
+    let queries = vec![
+        "struct_size VectorVertex".to_string(),
+        "struct_size GpuGlyphInstance".to_string(),
+        "dynamic_stride 96 256".to_string(),
+        "dynamic_stride 288 256".to_string(),
+        "dynamic_stride 48 256".to_string(),
+    ];
+    assert_eq!(size_of::<VectorVertex>(), 56);
+    assert_eq!(size_of::<GlyphInstance>(), 96);
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        assert_eq!(lines[0], size_of::<VectorVertex>().to_string());
+        assert_eq!(lines[1], size_of::<GlyphInstance>().to_string());
+        assert_eq!(lines[2], "256");
+        assert_eq!(lines[3], "512");
+        assert_eq!(lines[4], "256");
+    }
+}
+
+/// Exhaustively validates `text::paint::placement::flags` across ALL
+/// `(mvp, mode, color, contrast)` combinations against `ProGpuLean.Text.encodeFlagsGuarded`
+/// and `decodeFlagsWgsl`, confirming the Lean-discovered `Aliased + transfer >= 1`
+/// collision is permanently prevented.
+#[test]
+fn differential_placement_flags_codec_against_lean_oracle() {
+    let modes = [
+        (0u32, TextRenderingMode::Aliased),
+        (1u32, TextRenderingMode::Grayscale),
+        (2u32, TextRenderingMode::ClearType),
+    ];
+    let mut transfers = vec![GlyphCoverageTransfer::default()];
+    for contrast in 0u8..=12 {
+        transfers.push(GlyphCoverageTransfer::grayscale_contrast(contrast).unwrap());
+    }
+
+    let mut queries = Vec::new();
+    let mut rust_flags = Vec::new();
+    for mvp in [false, true] {
+        for &(mode_id, mode) in &modes {
+            for color in [false, true] {
+                for &transfer in &transfers {
+                    let encoded = test_placement_flags(mvp, mode, color, transfer);
+                    // Verify WGSL decoder recovers exact `(mvp, mode, color)` for EVERY combination!
+                    let ct = (encoded.max(0.0) / 16.0).floor() as u32;
+                    let rem = encoded - (ct as f32) * 16.0;
+                    let dec_color = rem > 5.5;
+                    let mf = if dec_color { rem - 8.0 } else { rem };
+                    let dec_mode = if mf < 0.0 {
+                        TextRenderingMode::Aliased
+                    } else if mf >= 2.0 {
+                        TextRenderingMode::ClearType
+                    } else {
+                        TextRenderingMode::Grayscale
+                    };
+                    let dec_mvp = mf == -2.0 || mf == 1.0 || mf == 3.0;
+                    assert_eq!(dec_mvp, mvp, "mvp mismatch for mode={mode:?} color={color} transfer={}", transfer.encoding());
+                    assert_eq!(dec_mode, mode, "mode mismatch for mode={mode:?} color={color} transfer={}", transfer.encoding());
+                    assert_eq!(dec_color, color, "color mismatch for mode={mode:?} color={color} transfer={}", transfer.encoding());
+                    if mode == TextRenderingMode::Grayscale {
+                        assert_eq!(ct, transfer.encoding());
+                    } else {
+                        assert_eq!(ct, 0);
+                    }
+
+                    queries.push(format!(
+                        "flags_guarded {} {} {} {}",
+                        if mvp { 1 } else { 0 },
+                        mode_id,
+                        if color { 1 } else { 0 },
+                        transfer.encoding()
+                    ));
+                    rust_flags.push((encoded as i32, mvp, mode_id, color, ct));
+                }
+            }
+        }
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for ((raw, mvp, mode_id, color, ct), line) in rust_flags.iter().zip(lines.iter()) {
+            let expected = format!(
+                "{raw} {} {mode_id} {} {ct}",
+                if *mvp { 1 } else { 0 },
+                if *color { 1 } else { 0 }
+            );
+            assert_eq!(line, &expected);
+        }
+    }
+}
+
+/// Cross-validates `NativeScissor::intersection` across overlapping, touching, nested,
+/// and disjoint rectangles directly against `ProGpuLean.Vector.ScissorRect.intersect`.
+#[test]
+fn differential_native_scissor_intersection_against_lean_oracle() {
+    let rects = [
+        (0u32, 0u32, 100u32, 100u32),
+        (10, 20, 100, 80),
+        (50, 40, 100, 100),
+        (200, 200, 50, 50),
+        (10, 20, 0, 80),
+        (95, 95, 20, 20),
+        (110, 100, 30, 30),
+    ];
+
+    let mut queries = Vec::new();
+    let mut rust_results = Vec::new();
+    for &(ax, ay, aw, ah) in &rects {
+        for &(bx, by, bw, bh) in &rects {
+            let a = NativeScissor { x: ax, y: ay, width: aw, height: ah, drawable: true };
+            let b = NativeScissor { x: bx, y: by, width: bw, height: bh, drawable: true };
+            let c = a.intersection(b);
+            let c_comm = b.intersection(a);
+            assert_eq!(c, c_comm, "NativeScissor::intersection must be commutative");
+            queries.push(format!("scissor_intersect {ax} {ay} {aw} {ah} {bx} {by} {bw} {bh}"));
+            rust_results.push(c);
+        }
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (c, line) in rust_results.iter().zip(lines.iter()) {
+            let parts: Vec<u32> = line.split_whitespace().map(|s| s.parse().unwrap()).collect();
+            assert_eq!(parts.len(), 4);
+            let (ox, oy, ow, oh) = (parts[0], parts[1], parts[2], parts[3]);
+            if ow == 0 || oh == 0 {
+                assert!(!c.drawable || c.width == 0 || c.height == 0);
+            } else {
+                assert!(c.drawable);
+                assert_eq!((c.x, c.y, c.width, c.height), (ox, oy, ow, oh));
+            }
+        }
+    }
+}

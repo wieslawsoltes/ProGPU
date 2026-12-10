@@ -1,0 +1,35 @@
+name: Lean Formal Verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'formal/**'
+      - '.github/workflows/lean-formal-verification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/**'
+      - '.github/workflows/lean-formal-verification.yml'
+
+concurrency:
+  group: lean-formal-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lean-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Lean 4 toolchain (elan)
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Run ProGPU-Lean build, kernel axiom audit, contract drift check, and oracle tests
+        run: |
+          python3 formal/tools/verify.py --all --write-laws
+          git diff --exit-code -- formal/laws-manifest.json formal/LAWS.md

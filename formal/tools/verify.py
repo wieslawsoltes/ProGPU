@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""ProGPU-Lean Production Verification CLI."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+ORACLE_VECTORS: list[tuple[str, str]] = [
+    ("ping", "pong"),
+    ("struct_size GpuUniforms", "224"),
+    ("struct_size GpuMaskSamplingUniforms", "96"),
+    ("struct_size GpuMaskChainUniforms", "288"),
+    ("struct_size VectorVertex", "56"),
+    ("struct_size Brush", "256"),
+    ("struct_size GradientStop", "32"),
+    ("struct_size GpuSolidBoxInstance", "64"),
+    ("struct_size GpuStrokeInstance", "32"),
+    ("struct_size GpuMonotoneAreaInstance", "48"),
+    ("struct_size GpuGlyphInstance", "96"),
+    ("struct_size GpuUprightGlyphInstance", "32"),
+    ("struct_size BlurEffects", "912"),
+    ("struct_size WpfEffectUniforms", "560"),
+    ("struct_size HitTestPrimitive", "128"),
+    ("dynamic_stride 96 256", "256"),
+    ("dynamic_stride 288 256", "512"),
+    ("dynamic_stride 48 256", "256"),
+    ("pack_solid_box 12345 7 1 0 1", "1459630137 12345 7 1 0 1"),
+    ("pack_stroke 2 3 1 1", "62 2 3 1 1"),
+    ("pack_upright_style 500 42", "44040692 500 42"),
+    ("pd_src_over 0 0 120 200", "120 200"),
+    ("pd_src_over 100 255 120 200", "100 255"),
+    ("unpremul_clamped 200 100", "255"),
+    ("unpremul_clamped 100 200", "127"),
+    ("rop3 204 17 170 85", "170"),
+    ("rop3 102 0 170 85", "255"),
+    ("rgb_fir5 200 200 200", "200"),
+    ("rgb_fir5 255 255 255", "255"),
+    ("rgb_fir5 0 0 0", "0"),
+    ("flags_guarded 0 0 0 5", "-1 0 0 0 0"),
+    ("flags_guarded 1 1 0 14", "225 1 1 0 14"),
+    ("flags_guarded 0 2 1 3", "10 0 2 1 0"),
+    ("round_class8 13 256", "16"),
+    ("round_class8 3 256", "8"),
+    ("script_range_pack 2304 2431 7", "30791423756544 2304 2431 7"),
+    ("scissor_intersect 10 20 100 80 50 40 100 100", "50 40 60 60"),
+    ("level_cell 3 1 1", "3"),
+    ("level_cell 3 1 2", "4"),
+    ("hmtx_index 50 10", "9"),
+]
+
+
+def run_step(label: str, cmd: list[str], cwd: Path) -> float:
+    t0 = time.monotonic()
+    print(f"[progpu-verify] >> {label}: {' '.join(cmd)}")
+    res = subprocess.run(cmd, cwd=str(cwd))
+    dt = time.monotonic() - t0
+    if res.returncode != 0:
+        raise RuntimeError(f"{label} failed with exit code {res.returncode} ({dt:.2f}s)")
+    print(f"[progpu-verify] OK {label} ({dt:.2f}s)")
+    return dt
+
+
+def run_oracle_tests(formal_dir: Path) -> float:
+    t0 = time.monotonic()
+    stdin_payload = "\n".join(q for q, _ in ORACLE_VECTORS) + "\n"
+    proc = subprocess.run(
+        ["lake", "env", "lean", "--run", "Oracle.lean"],
+        input=stdin_payload,
+        text=True,
+        capture_output=True,
+        cwd=str(formal_dir),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"progpu-oracle exited with {proc.returncode}: {proc.stderr}")
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if len(lines) != len(ORACLE_VECTORS):
+        raise RuntimeError(f"Expected {len(ORACLE_VECTORS)} oracle responses, got {len(lines)}")
+    for (query, expected), actual in zip(ORACLE_VECTORS, lines):
+        if actual != expected:
+            raise RuntimeError(f"Oracle mismatch for {query!r}: expected {expected!r}, got {actual!r}")
+    dt = time.monotonic() - t0
+    print(f"[progpu-verify] OK oracle-test ({len(ORACLE_VECTORS)}/{len(ORACLE_VECTORS)} vectors verified in {dt:.3f}s)")
+    return dt
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ProGPU-Lean formal verification runner")
+    parser.add_argument("--build", action="store_true", help="Build Lean 4 proofs and binaries (--wfail)")
+    parser.add_argument("--audit", action="store_true", help="Run kernel axiom audit (0 sorry, 0 custom axioms)")
+    parser.add_argument("--write-laws", action="store_true", help="Regenerate laws-manifest.json and LAWS.md")
+    parser.add_argument("--contracts", action="store_true", help="Run Rust/WGSL source-contract drift check")
+    parser.add_argument("--oracle-test", action="store_true", help="Run compiled Lean oracle self-tests")
+    parser.add_argument("--clean", action="store_true", help="Remove formal/.lake build cache")
+    parser.add_argument("--all", action="store_true", help="Run full verification pipeline")
+    args = parser.parse_args()
+
+    formal_dir = Path(__file__).resolve().parent.parent
+
+    if not any([args.build, args.audit, args.write_laws, args.contracts, args.oracle_test, args.clean, args.all]):
+        args.all = True
+
+    timings: list[tuple[str, float]] = []
+    try:
+        if args.all or args.build:
+            timings.append(("lake build --wfail", run_step("lake build --wfail", ["lake", "build", "--wfail"], formal_dir)))
+        if args.all or args.audit or args.write_laws:
+            cmd = ["lake", "env", "lean", "--run", "Audit.lean"]
+            if args.write_laws:
+                cmd.append("write")
+            timings.append(("kernel axiom audit", run_step("kernel axiom audit", cmd, formal_dir)))
+        if args.all or args.contracts:
+            timings.append((
+                "source contracts",
+                run_step("source contracts", [sys.executable, str(formal_dir / "tools" / "check_contracts.py")], formal_dir),
+            ))
+        if args.all or args.oracle_test:
+            timings.append(("oracle self-test", run_oracle_tests(formal_dir)))
+        if args.clean:
+            timings.append(("lake clean", run_step("lake clean", ["lake", "clean"], formal_dir)))
+    except RuntimeError as exc:
+        print(f"[progpu-verify] ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    total = sum(dt for _, dt in timings)
+    print("\n=== ProGPU-Lean Verification Profile ===")
+    for name, dt in timings:
+        print(f"  {name:<24} {dt:>6.2f}s")
+    print(f"  {'TOTAL':<24} {total:>6.2f}s")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
