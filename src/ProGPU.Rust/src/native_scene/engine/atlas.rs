@@ -109,6 +109,7 @@ pub(crate) struct GlyphAtlas {
     segments: Vec<GpuSegment>,
     pending: Vec<PendingGlyphRaster>,
     scatter_rasters: Vec<GpuScatterRaster>,
+    uniform_bytes: Vec<u8>,
     staging_bytes: u32,
     record_buf: GrowBuffer,
     segment_buf: GrowBuffer,
@@ -134,6 +135,7 @@ impl GlyphAtlas {
             segments: Vec::new(),
             pending: Vec::new(),
             scatter_rasters: Vec::new(),
+            uniform_bytes: Vec::new(),
             staging_bytes: 0,
             record_buf: GrowBuffer::new(
                 "ProGPU glyph records",
@@ -424,7 +426,9 @@ impl GlyphAtlas {
 
         let min_align = device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
         let stride = size_of::<GpuGlyphUniforms>().div_ceil(min_align) * min_align;
-        let mut uniform_bytes = vec![0u8; stride * self.pending.len()];
+        let total_uniform_bytes = stride * self.pending.len();
+        self.uniform_bytes.clear();
+        self.uniform_bytes.resize(total_uniform_bytes, 0u8);
         for (i, p) in self.pending.iter().enumerate() {
             let u = GpuGlyphUniforms {
                 x_start: p.tile.x_start,
@@ -441,10 +445,12 @@ impl GlyphAtlas {
                 pad2: 0.0,
             };
             let off = i * stride;
-            uniform_bytes[off..off + size_of::<GpuGlyphUniforms>()]
+            self.uniform_bytes[off..off + size_of::<GpuGlyphUniforms>()]
                 .copy_from_slice(bytemuck::bytes_of(&u));
         }
-        let (_, uni_b) = self.uniform_buf.write_all(device, queue, &uniform_bytes);
+        let (_, uni_b) = self
+            .uniform_buf
+            .write_all(device, queue, &self.uniform_bytes);
         counters.buffer_upload_bytes += uni_b;
         counters.buffer_write_count += 1;
 
@@ -454,6 +460,32 @@ impl GlyphAtlas {
         let cov_buf = self.coverage_buf.buffer().expect("coverage_buf");
 
         let gray_pipe = pipelines.get_compute(PipelineKey::GlyphRaster, counters);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ProGPU glyph raster bg"),
+            layout: &pipelines.layouts.glyph_compute,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: uni_buf,
+                        offset: 0,
+                        size: NonZeroU64::new(size_of::<GpuGlyphUniforms>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rec_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: seg_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: cov_buf.as_entire_binding(),
+                },
+            ],
+        });
         {
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ProGPU glyph atlas compute"),
@@ -463,33 +495,7 @@ impl GlyphAtlas {
             cpass.set_pipeline(&gray_pipe);
             for (i, p) in self.pending.iter().enumerate() {
                 let _ = p.binary;
-                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("ProGPU glyph raster bg"),
-                    layout: &pipelines.layouts.glyph_compute,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: uni_buf,
-                                offset: (i * stride) as u64,
-                                size: NonZeroU64::new(size_of::<GpuGlyphUniforms>() as u64),
-                            }),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: rec_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: seg_buf.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: cov_buf.as_entire_binding(),
-                        },
-                    ],
-                });
-                cpass.set_bind_group(0, &bg, &[]);
+                cpass.set_bind_group(0, &bg, &[(i * stride) as u32]);
                 let wg_x = p.tile.width.div_ceil(64).max(1);
                 let wg_y = p.tile.height.div_ceil(16).max(1);
                 cpass.dispatch_workgroups(wg_x, wg_y, 1);
@@ -641,7 +647,7 @@ pub(crate) struct PathAtlas {
     shelf_y: u32,
     row_height: u32,
     gpu: Option<PathAtlasGpu>,
-    tiles: HashMap<PathAtlasKey, AtlasTile>,
+    tiles: FastHashMap<PathAtlasKey, AtlasTile>,
     records: Vec<GpuPathRecord>,
     segments: Vec<GpuSegment>,
     pending: Vec<PendingPathRaster>,
@@ -663,7 +669,7 @@ impl PathAtlas {
             shelf_y: ATLAS_GUTTER,
             row_height: 0,
             gpu: None,
-            tiles: HashMap::new(),
+            tiles: FastHashMap::default(),
             records: Vec::new(),
             segments: Vec::new(),
             pending: Vec::new(),
