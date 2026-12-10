@@ -240,6 +240,16 @@ impl EngineLayouts {
             },
             count: None,
         };
+        let uniform_entry_dynamic = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: NonZeroU64::new(min_size),
+            },
+            count: None,
+        };
         let storage_ro = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: vis,
@@ -337,7 +347,7 @@ impl EngineLayouts {
             entries: &[
                 sampler_entry(0, f),
                 tex_entry(1, f, true),
-                uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+                uniform_entry_dynamic(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
             ],
         });
         let mask_chain_binding =
@@ -346,8 +356,8 @@ impl EngineLayouts {
                 entries: &[
                     sampler_entry(0, f),
                     tex_entry(1, f, true),
-                    uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
-                    uniform_entry(3, f, size_of::<GpuMaskChainUniforms>() as u64),
+                    uniform_entry_dynamic(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+                    uniform_entry_dynamic(3, f, size_of::<GpuMaskChainUniforms>() as u64),
                 ],
             });
         let text_uniform = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -480,7 +490,7 @@ impl EngineLayouts {
         let glyph_compute = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU glyph compute"),
             entries: &[
-                uniform_entry(0, c, size_of::<GpuGlyphUniforms>() as u64),
+                uniform_entry_dynamic(0, c, size_of::<GpuGlyphUniforms>() as u64),
                 storage_ro(1, c, size_of::<GpuGlyphRecord>() as u64),
                 storage_ro(2, c, size_of::<GpuSegment>() as u64),
                 storage_rw(3, c, 4),

@@ -1445,6 +1445,14 @@ struct progpu_native_engine {
     std::deque<std::pair<std::uint64_t, std::uint64_t>> raster_submissions;
     static constexpr std::size_t raster_submission_capacity = 256U;
 
+    // Periodic submission retirement watch: tracks every poll_interval submission
+    // individually via nonblocking queue work-done callbacks so `retired_count_`
+    // advances smoothly when earlier frames complete instead of hitting the
+    // 64-submission forced blocking drain while a host keeps frames in flight.
+    progpu::native::webgpu::submission_watch retirement_watch;
+    std::deque<std::pair<std::uint64_t, std::uint64_t>> watched_submissions;
+    static constexpr std::size_t watched_submission_capacity = 64U;
+
     // Before new raster work: the work of earlier submissions that has
     // completed retires now. The periodic poll after a submission learns only
     // that the queue is empty, which a host that keeps a frame or more in
@@ -1679,8 +1687,35 @@ struct progpu_native_engine {
                 // Its completion is learned with a later one's.
             }
         }
+        // Advance retirement non-blockingly using per-submission completion
+        // callbacks before deciding whether a forced queue drain is needed.
+        if (!watched_submissions.empty()) {
+            std::uint64_t completed = submission_retirement.retired_count();
+            while (!watched_submissions.empty()) {
+                const auto [count, index] = watched_submissions.front();
+                if (count > completed && !retirement_watch.done(instance, device, queue, index, count)) {
+                    break;
+                }
+                completed = std::max(completed, count);
+                watched_submissions.pop_front();
+            }
+            if (completed > submission_retirement.retired_count()) {
+                submission_retirement.observe_completion(completed);
+                retire_raster_resources(completed);
+            }
+        }
         const auto retirement_action =
             submission_retirement.on_submission(submission_count);
+        if (retirement_action ==
+            progpu::native::webgpu::submission_retirement_action::poll) {
+            if (watched_submissions.size() < watched_submission_capacity &&
+                retirement_watch.watch(queue, submission_count)) {
+                try {
+                    watched_submissions.emplace_back(submission_count, last_submission_index);
+                } catch (const std::bad_alloc&) {
+                }
+            }
+        }
         if (retirement_action !=
             progpu::native::webgpu::submission_retirement_action::none) {
             const bool completed =
@@ -1695,6 +1730,7 @@ struct progpu_native_engine {
                 submission_retirement.observe_latest_completion(
                     submission_count);
                 raster_submissions.clear();
+                watched_submissions.clear();
                 retire_raster_resources(submission_count);
             }
         }
