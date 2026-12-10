@@ -482,10 +482,8 @@ impl NativeEngine {
         let small = (engine_flags & u64::from(ENGINE_MEMORY_PROFILE_BROWSER)) != 0;
         let v_init = if small { 16 * 1024 } else { 64 * 1024 };
         let i_init = if small { 4 * 1024 } else { 16 * 1024 };
-        let mask_uniform_align = device
-            .limits()
-            .min_uniform_buffer_offset_alignment
-            .max(256) as usize;
+        let mask_uniform_align =
+            device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
 
         Ok(Self {
             device: device.clone(),
@@ -1047,7 +1045,8 @@ impl NativeEngine {
             GpuUniforms::ortho(frame.width, frame.height, frame.dpi_scale, [0.0, 0.0], true);
         let root_bytes = bytemuck::bytes_of(&root_u);
         if self.last_root_uniforms.as_ref().map(|b| b.as_slice()) != Some(root_bytes) {
-            self.queue.write_buffer(&self.root_uniform_buf, 0, root_bytes);
+            self.queue
+                .write_buffer(&self.root_uniform_buf, 0, root_bytes);
             let mut saved = [0u8; size_of::<GpuUniforms>()];
             saved.copy_from_slice(root_bytes);
             self.last_root_uniforms = Some(saved);
@@ -3154,7 +3153,7 @@ impl NativeEngine {
                             buffer: buf,
                             offset: 0,
                             size: std::num::NonZeroU64::new(
-                                size_of::<GpuMaskSamplingUniforms>() as u64,
+                                size_of::<GpuMaskSamplingUniforms>() as u64
                             ),
                         }),
                     },
@@ -3178,7 +3177,7 @@ impl NativeEngine {
                             buffer: buf,
                             offset: 0,
                             size: std::num::NonZeroU64::new(
-                                size_of::<GpuMaskSamplingUniforms>() as u64,
+                                size_of::<GpuMaskSamplingUniforms>() as u64
                             ),
                         }),
                     },
@@ -3188,7 +3187,7 @@ impl NativeEngine {
                             buffer: buf,
                             offset: 0,
                             size: std::num::NonZeroU64::new(
-                                size_of::<GpuMaskChainUniforms>() as u64,
+                                size_of::<GpuMaskChainUniforms>() as u64
                             ),
                         }),
                     },
@@ -3227,7 +3226,6 @@ fn bind_mask<'p>(
 }
 
 impl NativeEngine {
-
     #[allow(clippy::too_many_arguments)]
     fn blit_root_dest_to_layer_slot(
         &mut self,

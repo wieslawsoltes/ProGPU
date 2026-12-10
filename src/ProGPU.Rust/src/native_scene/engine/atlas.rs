@@ -448,7 +448,9 @@ impl GlyphAtlas {
             self.uniform_bytes[off..off + size_of::<GpuGlyphUniforms>()]
                 .copy_from_slice(bytemuck::bytes_of(&u));
         }
-        let (_, uni_b) = self.uniform_buf.write_all(device, queue, &self.uniform_bytes);
+        let (_, uni_b) = self
+            .uniform_buf
+            .write_all(device, queue, &self.uniform_bytes);
         counters.buffer_upload_bytes += uni_b;
         counters.buffer_write_count += 1;
 
