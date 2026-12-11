@@ -1520,7 +1520,7 @@ private def lawsChunk26 : List LawEntry := [
     summary     := "Frame Navigate(page) always clears the forward navigation stack." },
   { theoremName := "ProGpuLean.WinUI.winui_range_base_clamp_bounds"
     subsystem   := "WinUI/Controls"
-    sourceFile  := "src/ProGPU.WinUI/Primitives/RangeBase.cs"
+    sourceFile  := "src/ProGPU.WinUI/Controls/Primitives/RangeBase.cs"
     sourceLines := "L1-L90"
     summary     := "RangeBase clamping guarantees Minimum <= Value <= Maximum whenever Minimum <= Maximum." },
   { theoremName := "ProGpuLean.WinUI.charts_linear_scale_endpoints"
@@ -1638,6 +1638,117 @@ private def lawsChunk27 : List LawEntry := [
     summary     := "Proves hardcoded 256px glyph pre-cull drops valid large atlas tiles while exact outline-bounds pre-cull is sound." }
 ]
 
+private def lawsChunk28 : List LawEntry := [
+  { theoremName := "ProGpuLean.Runtime.align8_ge"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L131-L133"
+    summary     := "SceneWriter 8-byte arena align8(v) is always >= v." },
+  { theoremName := "ProGpuLean.Runtime.align8_dvd"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L131-L133"
+    summary     := "SceneWriter 8-byte arena align8(v) is always divisible by 8." },
+  { theoremName := "ProGpuLean.Runtime.align8_minimal"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L131-L133"
+    summary     := "SceneWriter align8(v) is the minimal 8-byte-aligned bound >= v." },
+  { theoremName := "ProGpuLean.Runtime.align8_idempotent"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L131-L133"
+    summary     := "SceneWriter align8 is idempotent." },
+  { theoremName := "ProGpuLean.Runtime.sceneWriter_new_valid_iff"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L199-L225"
+    summary     := "SceneWriter::new and reset require both scene_id and generation to be nonzero." },
+  { theoremName := "ProGpuLean.Runtime.scope_save_restore_roundtrip"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L172-L195"
+    summary     := "SceneWriter save followed by restore restores the exact scope stack when below MAX_STACK." },
+  { theoremName := "ProGpuLean.Runtime.scope_layer_push_pop_roundtrip"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L172-L195"
+    summary     := "SceneWriter push_layer followed by pop_layer restores the exact scope stack when below MAX_STACK." },
+  { theoremName := "ProGpuLean.Runtime.scope_mismatch_rejected"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L34-L41"
+    summary     := "Mismatched restore/pop_layer returns SceneWriteError::UnbalancedStack." },
+  { theoremName := "ProGpuLean.Runtime.scope_empty_pop_rejected"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L34-L41"
+    summary     := "Popping an empty scene scope stack returns SceneWriteError::UnbalancedStack." },
+  { theoremName := "ProGpuLean.Runtime.scope_build_requires_empty"
+    subsystem   := "Bindings/Native"
+    sourceFile  := "bindings/rust/progpu-native/src/scene_writer.rs"
+    sourceLines := "L34-L41"
+    summary     := "SceneWriter::build succeeds only when all open save/layer scopes are closed." }
+]
+
+private def lawsChunk29 : List LawEntry := [
+  { theoremName := "ProGpuLean.Runtime.sdk_and_browser_libraries_valid"
+    subsystem   := "Bindings/Sys"
+    sourceFile  := "bindings/rust/progpu-native-sys/build.rs"
+    sourceLines := "L38-L96"
+    summary     := "SDK_LIBRARIES (9) and BROWSER_LIBRARIES (7) have unique archives sharing the 6 core engine archives in exact link order." },
+  { theoremName := "ProGpuLean.Runtime.webgpu_header_pin_sha256_valid"
+    subsystem   := "Bindings/Sys"
+    sourceFile  := "bindings/rust/progpu-native-sys/build.rs"
+    sourceLines := "L31-L35"
+    summary     := "Pinned webgpu.h SHA-256 checksum is a well-formed 64-character lowercase hexadecimal digest." },
+  { theoremName := "ProGpuLean.Runtime.win32Length_ok_iff"
+    subsystem   := "Runtime/WindowsPath"
+    sourceFile  := "src/ProGPU.Rust/windows-path/src/lib.rs"
+    sourceLines := "L81-L83"
+    summary     := "win32_length accepts lengths iff <= i32::MAX preventing native API truncation." },
+  { theoremName := "ProGpuLean.Runtime.dupenv_slice_nonempty_and_bounded"
+    subsystem   := "Runtime/WindowsPath"
+    sourceFile  := "src/ProGPU.Rust/windows-path/src/lib.rs"
+    sourceLines := "L206-L227"
+    summary     := "narrow_environment _dupenv_s guard (2 <= len <= isize::MAX) guarantees non-empty NUL-stripped slice in bounds." },
+  { theoremName := "ProGpuLean.Runtime.browser_writer_grow_rejects_over_64mib"
+    subsystem   := "Runtime/BrowserNpm"
+    sourceFile  := "src/ProGPU.Native/browser/npm/scene.js"
+    sourceLines := "L6-L63"
+    summary     := "Browser typed scene Writer.grow rejects payloads exceeding the 64 MiB transport limit." },
+  { theoremName := "ProGpuLean.Runtime.browser_writer_grow_sufficient_and_bounded"
+    subsystem   := "Runtime/BrowserNpm"
+    sourceFile  := "src/ProGPU.Native/browser/npm/scene.js"
+    sourceLines := "L58-L63"
+    summary     := "Browser Writer.grow doubling capacity always accommodates length + size while staying <= 64 MiB." },
+  { theoremName := "ProGpuLean.Runtime.gradient_stops_valid_bounds"
+    subsystem   := "Runtime/BrowserNpm"
+    sourceFile  := "src/ProGPU.Native/browser/npm/scene.js"
+    sourceLines := "L42-L50"
+    summary     := "Browser linearGradient brush enforces 2..=65536 monotone ordered stops in [0, 1]." },
+  { theoremName := "ProGpuLean.Runtime.npm_wasm_magic_and_flat_name_valid"
+    subsystem   := "Packaging/Npm"
+    sourceFile  := "eng/progpu-pack-npm.mjs"
+    sourceLines := "L44-L95"
+    summary     := "npm runtime pack validates WebAssembly v1 magic header and flat archive path without directory traversal." },
+  { theoremName := "ProGpuLean.Runtime.dx12_rid_windows_only"
+    subsystem   := "Packaging/NuGet"
+    sourceFile  := "src/ProGPU.Backend.Dx12/buildTransitive/ProGPU.Backend.Dx12.targets"
+    sourceLines := "L1-L12"
+    summary     := "ProGPU.Backend.Dx12 transitive targets stage native DXC payloads exclusively on win-x64 and win-arm64." },
+  { theoremName := "ProGpuLean.Runtime.binary_compat_opt_in_requires_payload"
+    subsystem   := "Packaging/NuGet"
+    sourceFile  := "src/ProGPU.BinaryCompatibility/build/ProGPU.BinaryCompatibility.targets"
+    sourceLines := "L1-L15"
+    summary     := "ProGPU.BinaryCompatibility enforces SkiaSharp.dll payload presence when opted in and stays inert otherwise." },
+  { theoremName := "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
+    subsystem   := "Packaging/NuGet"
+    sourceFile  := "eng/progpu-package-list.sh"
+    sourceLines := "L128-L190"
+    summary     := "Avalonia (11) and Drawing (14) NuGet runtime package closures have distinct entries containing Native.Sdk and BinaryCompatibility." }
+]
+
 def allLaws : List LawEntry :=
   lawsChunk0 ++
   lawsChunk1 ++
@@ -1666,6 +1777,8 @@ def allLaws : List LawEntry :=
   lawsChunk24 ++
   lawsChunk25 ++
   lawsChunk26 ++
-  lawsChunk27
+  lawsChunk27 ++
+  lawsChunk28 ++
+  lawsChunk29
 
 end ProGpuLean.Registry

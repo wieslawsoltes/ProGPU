@@ -1,6 +1,6 @@
 # ProGPU-Lean Verified Laws Catalog
 
-> Auto-generated and kernel-audited by `progpu-audit` (`Lean 4.14.0`). Total registered laws: **309** (0 `sorry`, 0 custom axioms).
+> Auto-generated and kernel-audited by `progpu-audit` (`Lean 4.14.0`). Total registered laws: **330** (0 `sorry`, 0 custom axioms).
 
 | Subsystem | Theorem | Source Anchor | Axioms | Summary |
 |---|---|---|---|---|
@@ -290,7 +290,7 @@
 | WinUI/Dispatching | `ProGpuLean.WinUI.winui_shutdown_tracker_rejects_after_seal` | `src/ProGPU.WinUI/Dispatching/DispatcherQueue.cs:L120-L220` | `propext` | Sealed ShutdownDeferralTracker rejects all subsequent deferral acquisitions. |
 | WinUI/Navigation | `ProGpuLean.WinUI.winui_frame_back_forward_roundtrip` | `src/ProGPU.WinUI/Controls/Frame.cs:L80-L175` | `propext` | Frame GoBack followed by GoForward is an exact bijection on (back, current, forward) stacks. |
 | WinUI/Navigation | `ProGpuLean.WinUI.winui_frame_navigate_clears_forward` | `src/ProGPU.WinUI/Controls/Frame.cs:L80-L175` | `none` (constructive) | Frame Navigate(page) always clears the forward navigation stack. |
-| WinUI/Controls | `ProGpuLean.WinUI.winui_range_base_clamp_bounds` | `src/ProGPU.WinUI/Primitives/RangeBase.cs:L1-L90` | `Classical.choice`, `Quot.sound`, `propext` | RangeBase clamping guarantees Minimum <= Value <= Maximum whenever Minimum <= Maximum. |
+| WinUI/Controls | `ProGpuLean.WinUI.winui_range_base_clamp_bounds` | `src/ProGPU.WinUI/Controls/Primitives/RangeBase.cs:L1-L90` | `Classical.choice`, `Quot.sound`, `propext` | RangeBase clamping guarantees Minimum <= Value <= Maximum whenever Minimum <= Maximum. |
 | WinUI/Charts | `ProGpuLean.WinUI.charts_linear_scale_endpoints` | `src/ProGPU.WinUI.Charts/ChartScales.cs:L55-L95` | `Quot.sound`, `propext` | LinearScale maps DomainMin -> RangeMin and DomainMax -> RangeMax exactly for non-degenerate domains. |
 | WinUI/Charts | `ProGpuLean.WinUI.charts_safe_zoom_range_invariant` | `src/ProGPU.WinUI.Charts/ChartControl.cs:L225-L238` | `Classical.choice`, `Quot.sound`, `propext` | Safe ChartControl SetZoomRange preserves 0 <= start, start + 2% <= end <= 100% without ArgumentException. |
 | WinUI/Charts | `ProGpuLean.WinUI.charts_dpi_snapper_idempotent` | `src/ProGPU.WinUI.Charts/ChartScales.cs:L110-L135` | `Quot.sound`, `propext` | DpiSnapper quarter-pixel grid snapping is idempotent on snapped coordinates. |
@@ -313,3 +313,24 @@
 | Scene/Compiler | `ProGpuLean.Shaders.corner_radius_safe_clamp` | `src/ProGPU.Rust/src/native_scene/engine/compiler.rs:L2950-L2968` | `Quot.sound`, `propext` | Guarded rounded-rectangle corner_radius clamp with max(0, min(hw, hh)) prevents panic on negative/NaN streams. |
 | Scene/Compiler | `ProGpuLean.Shaders.opaque_rect_patch_margin_sound` | `src/ProGPU.Rust/src/native_scene/engine/compiler.rs:L2920-L2935` | `Classical.choice`, `Quot.sound`, `propext` | PixelBounds 1/16 px margin strictly dominates the 1e-3 px opaque axis-rect alignment tolerance. |
 | Scene/Compiler | `ProGpuLean.Shaders.glyph_precull_exact_vs_256_witness` | `src/ProGPU.Rust/src/native_scene/engine/compiler.rs:L4154-L4210` | `Quot.sound`, `propext` | Proves hardcoded 256px glyph pre-cull drops valid large atlas tiles while exact outline-bounds pre-cull is sound. |
+| Bindings/Native | `ProGpuLean.Runtime.align8_ge` | `bindings/rust/progpu-native/src/scene_writer.rs:L131-L133` | `Quot.sound`, `propext` | SceneWriter 8-byte arena align8(v) is always >= v. |
+| Bindings/Native | `ProGpuLean.Runtime.align8_dvd` | `bindings/rust/progpu-native/src/scene_writer.rs:L131-L133` | `Quot.sound`, `propext` | SceneWriter 8-byte arena align8(v) is always divisible by 8. |
+| Bindings/Native | `ProGpuLean.Runtime.align8_minimal` | `bindings/rust/progpu-native/src/scene_writer.rs:L131-L133` | `Quot.sound`, `propext` | SceneWriter align8(v) is the minimal 8-byte-aligned bound >= v. |
+| Bindings/Native | `ProGpuLean.Runtime.align8_idempotent` | `bindings/rust/progpu-native/src/scene_writer.rs:L131-L133` | `Quot.sound`, `propext` | SceneWriter align8 is idempotent. |
+| Bindings/Native | `ProGpuLean.Runtime.sceneWriter_new_valid_iff` | `bindings/rust/progpu-native/src/scene_writer.rs:L199-L225` | `Quot.sound`, `propext` | SceneWriter::new and reset require both scene_id and generation to be nonzero. |
+| Bindings/Native | `ProGpuLean.Runtime.scope_save_restore_roundtrip` | `bindings/rust/progpu-native/src/scene_writer.rs:L172-L195` | `propext` | SceneWriter save followed by restore restores the exact scope stack when below MAX_STACK. |
+| Bindings/Native | `ProGpuLean.Runtime.scope_layer_push_pop_roundtrip` | `bindings/rust/progpu-native/src/scene_writer.rs:L172-L195` | `propext` | SceneWriter push_layer followed by pop_layer restores the exact scope stack when below MAX_STACK. |
+| Bindings/Native | `ProGpuLean.Runtime.scope_mismatch_rejected` | `bindings/rust/progpu-native/src/scene_writer.rs:L34-L41` | `propext` | Mismatched restore/pop_layer returns SceneWriteError::UnbalancedStack. |
+| Bindings/Native | `ProGpuLean.Runtime.scope_empty_pop_rejected` | `bindings/rust/progpu-native/src/scene_writer.rs:L34-L41` | `none` (constructive) | Popping an empty scene scope stack returns SceneWriteError::UnbalancedStack. |
+| Bindings/Native | `ProGpuLean.Runtime.scope_build_requires_empty` | `bindings/rust/progpu-native/src/scene_writer.rs:L34-L41` | `propext` | SceneWriter::build succeeds only when all open save/layer scopes are closed. |
+| Bindings/Sys | `ProGpuLean.Runtime.sdk_and_browser_libraries_valid` | `bindings/rust/progpu-native-sys/build.rs:L38-L96` | `none` (constructive) | SDK_LIBRARIES (9) and BROWSER_LIBRARIES (7) have unique archives sharing the 6 core engine archives in exact link order. |
+| Bindings/Sys | `ProGpuLean.Runtime.webgpu_header_pin_sha256_valid` | `bindings/rust/progpu-native-sys/build.rs:L31-L35` | `none` (constructive) | Pinned webgpu.h SHA-256 checksum is a well-formed 64-character lowercase hexadecimal digest. |
+| Runtime/WindowsPath | `ProGpuLean.Runtime.win32Length_ok_iff` | `src/ProGPU.Rust/windows-path/src/lib.rs:L81-L83` | `propext` | win32_length accepts lengths iff <= i32::MAX preventing native API truncation. |
+| Runtime/WindowsPath | `ProGpuLean.Runtime.dupenv_slice_nonempty_and_bounded` | `src/ProGPU.Rust/windows-path/src/lib.rs:L206-L227` | `Classical.choice`, `Quot.sound`, `propext` | narrow_environment _dupenv_s guard (2 <= len <= isize::MAX) guarantees non-empty NUL-stripped slice in bounds. |
+| Runtime/BrowserNpm | `ProGpuLean.Runtime.browser_writer_grow_rejects_over_64mib` | `src/ProGPU.Native/browser/npm/scene.js:L6-L63` | `propext` | Browser typed scene Writer.grow rejects payloads exceeding the 64 MiB transport limit. |
+| Runtime/BrowserNpm | `ProGpuLean.Runtime.browser_writer_grow_sufficient_and_bounded` | `src/ProGPU.Native/browser/npm/scene.js:L58-L63` | `Quot.sound`, `propext` | Browser Writer.grow doubling capacity always accommodates length + size while staying <= 64 MiB. |
+| Runtime/BrowserNpm | `ProGpuLean.Runtime.gradient_stops_valid_bounds` | `src/ProGPU.Native/browser/npm/scene.js:L42-L50` | `propext` | Browser linearGradient brush enforces 2..=65536 monotone ordered stops in [0, 1]. |
+| Packaging/Npm | `ProGpuLean.Runtime.npm_wasm_magic_and_flat_name_valid` | `eng/progpu-pack-npm.mjs:L44-L95` | `none` (constructive) | npm runtime pack validates WebAssembly v1 magic header and flat archive path without directory traversal. |
+| Packaging/NuGet | `ProGpuLean.Runtime.dx12_rid_windows_only` | `src/ProGPU.Backend.Dx12/buildTransitive/ProGPU.Backend.Dx12.targets:L1-L12` | `propext` | ProGPU.Backend.Dx12 transitive targets stage native DXC payloads exclusively on win-x64 and win-arm64. |
+| Packaging/NuGet | `ProGpuLean.Runtime.binary_compat_opt_in_requires_payload` | `src/ProGPU.BinaryCompatibility/build/ProGPU.BinaryCompatibility.targets:L1-L15` | `none` (constructive) | ProGPU.BinaryCompatibility enforces SkiaSharp.dll payload presence when opted in and stays inert otherwise. |
+| Packaging/NuGet | `ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete` | `eng/progpu-package-list.sh:L128-L190` | `propext` | Avalonia (11) and Drawing (14) NuGet runtime package closures have distinct entries containing Native.Sdk and BinaryCompatibility. |

@@ -626,6 +626,78 @@
       "file": "src/ProGPU.Rust/src/native_scene/wire.rs",
       "pattern": "if bytes\\.len\\(\\) < (Self::WIRE_SIZE) \\{\\s*return None;\\s*\\}",
       "expected": "Self::WIRE_SIZE"
+    },
+    {
+      "id": "bindings.progpu_native_align8",
+      "file": "bindings/rust/progpu-native/src/scene_writer.rs",
+      "pattern": "const fn align8\\(value: u64\\) -> u64 \\{\\s*\\((value \\+ 7\\) & !7)",
+      "expected": "value + 7) & !7"
+    },
+    {
+      "id": "bindings.progpu_native_unbalanced_stack",
+      "file": "bindings/rust/progpu-native/src/scene_writer.rs",
+      "pattern": "pub enum SceneWriteError \\{[^}]*(UnbalancedStack)",
+      "expected": "UnbalancedStack"
+    },
+    {
+      "id": "bindings.progpu_native_sys_sdk_libraries_9",
+      "file": "bindings/rust/progpu-native-sys/build.rs",
+      "pattern": "const SDK_LIBRARIES: \\[&str; (9)\\]",
+      "expected": "9"
+    },
+    {
+      "id": "bindings.progpu_native_sys_browser_libraries_7",
+      "file": "bindings/rust/progpu-native-sys/build.rs",
+      "pattern": "const BROWSER_LIBRARIES: \\[&str; (7)\\]",
+      "expected": "7"
+    },
+    {
+      "id": "bindings.progpu_native_sys_webgpu_sha256",
+      "file": "bindings/rust/progpu-native-sys/build.rs",
+      "pattern": "sha256: \"(a483031c3fed05ea5dd1c74082a71676c46c5b2b820ccca10da515c033efc997)\"",
+      "expected": "a483031c3fed05ea5dd1c74082a71676c46c5b2b820ccca10da515c033efc997"
+    },
+    {
+      "id": "windows_path.dupenv_length_guard",
+      "file": "src/ProGPU.Rust/windows-path/src/lib.rs",
+      "pattern": "if status != 0 \\|\\| buffer\\.0\\.is_null\\(\\) \\|\\| (length < 2)",
+      "expected": "length < 2"
+    },
+    {
+      "id": "browser_npm.transport_64mib_limit",
+      "file": "src/ProGPU.Native/browser/npm/scene.js",
+      "pattern": "const limit = (64 \\* 1024 \\* 1024);",
+      "expected": "64 * 1024 * 1024"
+    },
+    {
+      "id": "browser_npm.gradient_stop_bounds",
+      "file": "src/ProGPU.Native/browser/npm/scene.js",
+      "pattern": "value\\.stops\\.length < (2) \\|\\| value\\.stops\\.length > 65536",
+      "expected": "2"
+    },
+    {
+      "id": "browser_npm.pack_wasm_magic",
+      "file": "eng/progpu-pack-npm.mjs",
+      "pattern": "Buffer\\.from\\(\\[(0,97,115,109,1,0,0,0)\\]\\)",
+      "expected": "0,97,115,109,1,0,0,0"
+    },
+    {
+      "id": "nuget.dx12_rid_windows_only",
+      "file": "src/ProGPU.Backend.Dx12/buildTransitive/ProGPU.Backend.Dx12.targets",
+      "pattern": "'\\$\\(RuntimeIdentifier\\)' == '(win-x64)' Or '\\$\\(RuntimeIdentifier\\)' == 'win-arm64'",
+      "expected": "win-x64"
+    },
+    {
+      "id": "nuget.binary_compat_payload_check",
+      "file": "src/ProGPU.BinaryCompatibility/build/ProGPU.BinaryCompatibility.targets",
+      "pattern": "!Exists\\('\\$\\(_ProGpuBinaryCompatibilityPayload\\)\\\\(SkiaSharp\\.dll)'\\)",
+      "expected": "SkiaSharp.dll"
+    },
+    {
+      "id": "nuget.native_sdk_packable",
+      "file": "src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj",
+      "pattern": "<IsPackable>(true)</IsPackable>",
+      "expected": "true"
     }
   ]
 }

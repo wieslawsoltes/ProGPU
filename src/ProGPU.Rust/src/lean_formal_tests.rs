@@ -416,9 +416,9 @@ fn differential_phase4_full_codebase_against_lean_oracle() {
         expected.push(exact.to_string());
     }
 
-    // 3. Cross-domain Phase 4 Lean oracle vectors across all 10 ProGPU domains.
+    // 3. Cross-domain Phase 4-6 Lean oracle vectors across all 10 ProGPU domains.
     for &(q, exp) in &[
-        ("codebase_unit_count", "92"),
+        ("codebase_unit_count", "102"),
         ("effect_ping_pong 3 0", "3 0 1 1"),
         ("effect_ping_pong 1 1", "1 0 2 0"),
         ("buffer_capacity 512 900 256 1000", "1000"),
@@ -441,6 +441,13 @@ fn differential_phase4_full_codebase_against_lean_oracle() {
         ("wgsl_escape ref", "_ref"),
         ("safe_zoom 9900 100", "9800 10000"),
         ("hipow2 1000", "512"),
+        ("align8 13", "16"),
+        ("win32_len 2147483648", "err"),
+        ("dupenv_slice 0 0 5 100", "4"),
+        ("browser_grow 256 200 100", "512"),
+        ("browser_grow 256 67108860 10", "err"),
+        ("dx12_rid win-x64", "1"),
+        ("dx12_rid linux-x64", "0"),
     ] {
         queries.push(q.to_string());
         expected.push(exp.to_string());

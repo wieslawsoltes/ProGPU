@@ -21,6 +21,7 @@ import ProGpuLean.Scene.SceneGraphAndCompositor
 import ProGpuLean.Geometry.GeometryPathAndRayTracing
 import ProGpuLean.Imaging.ImageCodecsAndArchive
 import ProGpuLean.Runtime.BackendsCanvasAndMedia
+import ProGpuLean.Runtime.ShippedPackagesAndBindings
 import ProGpuLean.WinUI.WinUIFrameworkAndCharts
 import ProGpuLean.CodebaseCatalog
 import ProGpuLean.Registry

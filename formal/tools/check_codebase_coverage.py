@@ -23,24 +23,52 @@ CODE_EXTS = {
     ".wgsl", ".hlsl", ".glsl", ".metal", ".slang", ".js", ".mjs", ".ts",
     ".xaml", ".py", ".sh", ".ps1",
 }
+PACK_META_EXTS = {".csproj", ".targets", ".props"}
 SKIP_PARTS = {"bin", "obj", "target", "node_modules", ".lake", "__pycache__"}
 
 
-def count_code_files(directory: pathlib.Path, recursive: bool = True) -> int:
+def count_code_files(directory: pathlib.Path, recursive: bool = True, exclude_subdirs: set[str] | None = None) -> int:
     if not directory.is_dir():
         return 0
     it = directory.rglob("*") if recursive else directory.iterdir()
+    exclude = exclude_subdirs or set()
+    total = 0
+    for f in it:
+        if not f.is_file() or f.suffix.lower() not in CODE_EXTS:
+            continue
+        if any(part in SKIP_PARTS for part in f.parts):
+            continue
+        rel_parts = f.relative_to(directory).parts
+        if exclude and rel_parts and rel_parts[0] in exclude:
+            continue
+        total += 1
+    return total
+
+
+def is_packable_msbuild_project(directory: pathlib.Path) -> int:
+    """Return count of .csproj/.targets/.props files if directory is a packable MSBuild-only NuGet project."""
+    csprojs = sorted(directory.glob("*.csproj"))
+    if not csprojs:
+        return 0
+    packable = False
+    for cp in csprojs:
+        txt = cp.read_text(encoding="utf-8", errors="ignore")
+        if "<IsPackable>true</IsPackable>" in txt:
+            packable = True
+            break
+    if not packable:
+        return 0
     return sum(
         1
-        for f in it
+        for f in directory.rglob("*")
         if f.is_file()
-        and f.suffix.lower() in CODE_EXTS
+        and f.suffix.lower() in PACK_META_EXTS
         and not any(part in SKIP_PARTS for part in f.parts)
     )
 
 
 def discover_live_units(repo_root: pathlib.Path) -> dict[str, int]:
-    """Return mapping `unit_path -> live_code_file_count` covering 100% of `src/`."""
+    """Return mapping `unit_path -> live_code_file_count` covering 100% of `src/` + `bindings/rust/`."""
     units: dict[str, int] = {}
     src_root = repo_root / "src"
     for p in sorted(src_root.iterdir()):
@@ -55,7 +83,7 @@ def discover_live_units(repo_root: pathlib.Path) -> dict[str, int]:
                     c = count_code_files(sub)
                     if c > 0:
                         units[f"src/ProGPU.Rust/src/{sub.name}"] = c
-            for extra in ("freetype/src", "browser", "tests"):
+            for extra in ("freetype/src", "browser", "windows-path", "tests"):
                 c = count_code_files(p / extra)
                 if c > 0:
                     units[f"src/ProGPU.Rust/{extra}"] = c
@@ -72,10 +100,30 @@ def discover_live_units(repo_root: pathlib.Path) -> dict[str, int]:
                 c = count_code_files(p / extra)
                 if c > 0:
                     units[f"src/ProGPU.Native/{extra}"] = c
+            browser_dir = p / "browser"
+            if browser_dir.is_dir():
+                bc = count_code_files(browser_dir, exclude_subdirs={"npm"})
+                if bc > 0:
+                    units["src/ProGPU.Native/browser"] = bc
+                npm_c = count_code_files(browser_dir / "npm")
+                if npm_c > 0:
+                    units["src/ProGPU.Native/browser/npm"] = npm_c
         else:
             c = count_code_files(p)
             if c > 0:
                 units[f"src/{p.name}"] = c
+            else:
+                mc = is_packable_msbuild_project(p)
+                if mc > 0:
+                    units[f"src/{p.name}"] = mc
+
+    bindings_rust = repo_root / "bindings" / "rust"
+    if bindings_rust.is_dir():
+        for sub in sorted(bindings_rust.iterdir()):
+            if sub.is_dir() and (sub / "Cargo.toml").is_file():
+                c = count_code_files(sub)
+                if c > 0:
+                    units[f"bindings/rust/{sub.name}"] = c
     return units
 
 

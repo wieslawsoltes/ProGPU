@@ -81,7 +81,7 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("round_half_pos -32", "0"),
     ("quarter_phase -1", "-1 3"),
     ("sfnt_checksum 0", "2981146554"),
-    ("codebase_unit_count", "92"),
+    ("codebase_unit_count", "102"),
     ("effect_ping_pong 3 0", "3 0 1 1"),
     ("effect_ping_pong 1 1", "1 0 2 0"),
     ("buffer_capacity 512 900 256 1000", "1000"),
@@ -115,6 +115,16 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("corner_clamp_safe 12 20 8", "8"),
     ("glyph_precull_exact -280 50 0 -20 300 40 0 0 100 100", "1"),
     ("glyph_precull_exact -400 50 0 -20 300 40 0 0 100 100", "0"),
+    ("align8 13", "16"),
+    ("align8 16", "16"),
+    ("win32_len 2147483647", "2147483647"),
+    ("win32_len 2147483648", "err"),
+    ("dupenv_slice 0 0 5 100", "4"),
+    ("dupenv_slice 0 0 1 100", "none"),
+    ("browser_grow 256 200 100", "512"),
+    ("browser_grow 256 67108860 10", "err"),
+    ("dx12_rid win-x64", "1"),
+    ("dx12_rid linux-x64", "0"),
 ]
 
 
@@ -161,6 +171,9 @@ def main() -> int:
     parser.add_argument("--shader-coverage", action="store_true", help="Run 100%% shader coverage & drift gate")
     parser.add_argument("--text-coverage", action="store_true", help="Run 100%% full text stack coverage & drift gate")
     parser.add_argument("--codebase-coverage", action="store_true", help="Run 100%% full codebase coverage & drift gate")
+    parser.add_argument("--change-gate", action="store_true", help="Run shipped-code change-proof gate and gate unit tests")
+    parser.add_argument("--base-ref", default=None, help="Git base ref for shipped-code change-proof diff gate")
+    parser.add_argument("--head-ref", default="HEAD", help="Git head ref for shipped-code change-proof diff gate")
     parser.add_argument("--oracle-test", action="store_true", help="Run compiled Lean oracle self-tests")
     parser.add_argument("--clean", action="store_true", help="Remove formal/.lake build cache")
     parser.add_argument("--all", action="store_true", help="Run full verification pipeline")
@@ -168,7 +181,7 @@ def main() -> int:
 
     formal_dir = Path(__file__).resolve().parent.parent
 
-    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.oracle_test, args.clean, args.all]):
+    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.change_gate, args.oracle_test, args.clean, args.all]):
         args.all = True
 
     timings: list[tuple[str, float]] = []
@@ -200,6 +213,20 @@ def main() -> int:
                 "100% codebase coverage",
                 run_step("100% codebase coverage", [sys.executable, str(formal_dir / "tools" / "check_codebase_coverage.py")], formal_dir),
             ))
+        if args.all or args.change_gate:
+            gate_cmd = [sys.executable, str(formal_dir / "tools" / "check_change_proof_gate.py")]
+            if args.base_ref:
+                gate_cmd.extend(["--base-ref", args.base_ref, "--head-ref", args.head_ref])
+            timings.append((
+                "shipped-code proof gate",
+                run_step("shipped-code proof gate", gate_cmd, formal_dir),
+            ))
+            gate_tests = formal_dir / "tools" / "test_change_proof_gate.py"
+            if gate_tests.is_file():
+                timings.append((
+                    "proof gate unit tests",
+                    run_step("proof gate unit tests", [sys.executable, "-m", "unittest", str(gate_tests)], formal_dir),
+                ))
         if args.all or args.oracle_test:
             timings.append(("oracle self-test", run_oracle_tests(formal_dir)))
         if args.clean:

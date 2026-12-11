@@ -1,6 +1,18 @@
 {
   "units": [
     {
+      "path": "bindings/rust/progpu-native",
+      "domain": "backendsRuntime",
+      "fileCount": 7,
+      "primaryLaw": "ProGpuLean.Runtime.scope_save_restore_roundtrip"
+    },
+    {
+      "path": "bindings/rust/progpu-native-sys",
+      "domain": "backendsRuntime",
+      "fileCount": 47,
+      "primaryLaw": "ProGpuLean.Runtime.sdk_and_browser_libraries_valid"
+    },
+    {
       "path": "src/ProGPU.Android",
       "domain": "backendsRuntime",
       "fileCount": 8,
@@ -31,10 +43,22 @@
       "primaryLaw": "ProGpuLean.Scene.avalonia_dirty_region_count_bounded"
     },
     {
+      "path": "src/ProGPU.Avalonia.Rendering.V11",
+      "domain": "sceneCompositor",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
+    },
+    {
       "path": "src/ProGPU.Avalonia.SilkNet",
       "domain": "sceneCompositor",
       "fileCount": 19,
       "primaryLaw": "ProGpuLean.Scene.scissor_intersect_comm"
+    },
+    {
+      "path": "src/ProGPU.Avalonia.SilkNet.V11",
+      "domain": "sceneCompositor",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
     },
     {
       "path": "src/ProGPU.Avalonia.Skia.BinaryCompatibility",
@@ -55,6 +79,12 @@
       "primaryLaw": "ProGpuLean.Runtime.dawn_present_mode_in_inventory"
     },
     {
+      "path": "src/ProGPU.Backend.Dx12",
+      "domain": "backendsRuntime",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Runtime.dx12_rid_windows_only"
+    },
+    {
       "path": "src/ProGPU.Backend.Native",
       "domain": "sceneCompositor",
       "fileCount": 58,
@@ -65,6 +95,12 @@
       "domain": "samplesTestsBench",
       "fileCount": 2,
       "primaryLaw": "ProGpuLean.Runtime.webgpu_checked_write_bounds"
+    },
+    {
+      "path": "src/ProGPU.BinaryCompatibility",
+      "domain": "backendsRuntime",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Runtime.binary_compat_opt_in_requires_payload"
     },
     {
       "path": "src/ProGPU.Browser",
@@ -151,10 +187,28 @@
       "primaryLaw": "ProGpuLean.Scene.scene_span_disjoint_iff"
     },
     {
+      "path": "src/ProGPU.Native.Sdk",
+      "domain": "backendsRuntime",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
+    },
+    {
       "path": "src/ProGPU.Native/Shaders",
       "domain": "shaders",
       "fileCount": 19,
       "primaryLaw": "ProGpuLean.Shaders.progpu_shader_catalog_wgpu_limits"
+    },
+    {
+      "path": "src/ProGPU.Native/browser",
+      "domain": "backendsRuntime",
+      "fileCount": 12,
+      "primaryLaw": "ProGpuLean.Runtime.browser_writer_grow_sufficient_and_bounded"
+    },
+    {
+      "path": "src/ProGPU.Native/browser/npm",
+      "domain": "backendsRuntime",
+      "fileCount": 8,
+      "primaryLaw": "ProGpuLean.Runtime.browser_writer_grow_rejects_over_64mib"
     },
     {
       "path": "src/ProGPU.Native/include",
@@ -397,6 +451,12 @@
       "primaryLaw": "ProGpuLean.Text.progpu_text_catalog_covers_all_implementations"
     },
     {
+      "path": "src/ProGPU.Rust/windows-path",
+      "domain": "backendsRuntime",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Runtime.dupenv_slice_nonempty_and_bounded"
+    },
+    {
       "path": "src/ProGPU.Samples",
       "domain": "samplesTestsBench",
       "fileCount": 72,
@@ -552,5 +612,7 @@
       "fileCount": 80,
       "primaryLaw": "ProGpuLean.Imaging.premul_fast_exact_and_bounded"
     }
-  ]
+  ],
+  "unitCount": 102,
+  "totalSourceFiles": 3852
 }

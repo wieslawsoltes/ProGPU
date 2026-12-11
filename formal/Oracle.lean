@@ -221,6 +221,22 @@ private def handleLine (line : String) : String :=
         (x0.toInt?.getD 0) (y0.toInt?.getD 0) (x1.toInt?.getD 0) (y1.toInt?.getD 0)
         (scX0.toInt?.getD 0) (scY0.toInt?.getD 0) (scX1.toInt?.getD 0) (scY1.toInt?.getD 0)
     then "1" else "0"
+  | ["align8", v] =>
+    toString (ProGpuLean.Runtime.align8 (v.toNat?.getD 0))
+  | ["win32_len", v] =>
+    match ProGpuLean.Runtime.win32Length (v.toNat?.getD 0) with
+    | some n => toString n
+    | none => "err"
+  | ["dupenv_slice", st, isNull, rawLen, maxIsize] =>
+    match ProGpuLean.Runtime.dupenvSliceLen (st.toInt?.getD 0) (isNull == "1") (rawLen.toNat?.getD 0) (maxIsize.toNat?.getD 0) with
+    | some n => toString n
+    | none => "none"
+  | ["browser_grow", cap, len, sz] =>
+    match ProGpuLean.Runtime.browserWriterGrow (cap.toNat?.getD 0) (len.toNat?.getD 0) (sz.toNat?.getD 0) with
+    | some n => toString n
+    | none => "err"
+  | ["dx12_rid", rid] =>
+    if ProGpuLean.Runtime.dx12RidSelected rid then "1" else "0"
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do
