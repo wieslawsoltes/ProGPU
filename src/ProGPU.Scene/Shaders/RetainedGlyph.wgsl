@@ -211,7 +211,13 @@ fn solve_quadratic(a: f32, b: f32, c: f32, roots: ptr<function, array<f32, 2>>) 
 }
 
 fn signed_cbrt(value: f32) -> f32 {
-    return select(pow(value, 1.0 / 3.0), -pow(-value, 1.0 / 3.0), value < 0.0);
+    if (value == 0.0) {
+        return 0.0;
+    }
+    if (value < 0.0) {
+        return -pow(-value, 1.0 / 3.0);
+    }
+    return pow(value, 1.0 / 3.0);
 }
 
 fn solve_cubic(aIn: f32, bIn: f32, cIn: f32, dIn: f32, roots: ptr<function, array<f32, 3>>) -> u32 {

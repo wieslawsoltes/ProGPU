@@ -55,6 +55,9 @@ fn highlight(to_light: vec3<f32>, shine: f32) -> f32 {
 fn reflected_light(light: u32, drawing: vec2<f32>) -> vec3<f32> {
     let row = vec3<f32>(drawing, 1.0);
     let w = dot(light_field(light, 9u).xyz, row);
+    if (abs(w) < 1.0e-12) {
+        return vec3<f32>(0.0);
+    }
     let point = vec2<f32>(dot(light_field(light, 7u).xyz, row), dot(light_field(light, 8u).xyz, row)) / w;
     let origin = light_field(light, 3u).xyz;
     let to_light = vec3<f32>(origin.xy - point, origin.z);
@@ -84,7 +87,7 @@ fn reflected_light(light: u32, drawing: vec2<f32>) -> vec3<f32> {
 fn light_at(position: vec2<f32>) -> vec3<f32> {
     let drawing = through_rows(block[3], block[4], position + block[5].xy);
     var light = block[1].rgb;
-    let count = u32(block[0].w);
+    let count = min(u32(max(block[0].w, 0.0)), 8u);
     for (var index = 0u; index < count; index++) {
         light += reflected_light(index, drawing);
     }

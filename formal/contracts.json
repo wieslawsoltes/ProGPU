@@ -32,6 +32,24 @@
     { "id": "shader.image_blend_unpremul_clamp", "file": "src/ProGPU.Compute/Shaders/ImageBlend.wgsl", "pattern": "clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\)" },
     { "id": "shader.advanced_blend_unpremul_clamp", "file": "src/ProGPU.Backend/Shaders/AdvancedBlend.wgsl", "pattern": "return clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\);" },
     { "id": "shader.group_blend_unpremul_clamp", "file": "src/ProGPU.Backend/Shaders/GroupBlend.wgsl", "pattern": "clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\)" },
-    { "id": "text.placement_flags_grayscale_guard", "file": "src/ProGPU.Rust/src/text/paint/placement.rs", "pattern": "TextRenderingMode::Grayscale => transfer\\.encoding\\(\\)," }
+    { "id": "text.placement_flags_grayscale_guard", "file": "src/ProGPU.Rust/src/text/paint/placement.rs", "pattern": "TextRenderingMode::Grayscale => transfer\\.encoding\\(\\)," },
+    { "id": "shader.layer_effects_light_count_clamp", "file": "src/ProGPU.Backend/Shaders/LayerEffects.wgsl", "pattern": "let count = min\\(u32\\(max\\(block\\[0\\]\\.w, 0\\.0\\)\\), 8u\\);" },
+    { "id": "shader.native_layer_lighting_count_clamp", "file": "src/ProGPU.Native/Shaders/NativeLayerEffectLighting.wgsl", "pattern": "let count = min\\(u32\\(max\\(block\\[0\\]\\.w, 0\\.0\\)\\), 8u\\);" },
+    { "id": "shader.layer_effects_unpremul_clamp", "file": "src/ProGPU.Backend/Shaders/LayerEffects.wgsl", "pattern": "return clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\);" },
+    { "id": "shader.vector_mesh_unpremul_clamp", "file": "src/ProGPU.Backend/Shaders/Vector.wgsl", "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);" },
+    { "id": "shader.vector_safe_miter_normalize", "file": "src/ProGPU.Backend/Shaders/Vector.wgsl", "pattern": "miterN = select\\(n1, safe_normalize\\(rawMiter\\), length\\(rawMiter\\) > 0\\.0001\\);" },
+    { "id": "shader.texture_atlas_unpremul_clamp", "file": "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl", "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);" },
+    { "id": "shader.text_chain_uniform_derivatives", "file": "src/ProGPU.Backend/Shaders/Text.wgsl", "pattern": "let color = text_fs_main_with_mask_alpha\\(input, maskAlpha\\);\\s*if \\(maskAlpha <= 0\\.0\\)" },
+    { "id": "shader.chart_scatter_smoothstep_guard", "file": "src/ProGPU.Backend/Shaders/ChartScatter.wgsl", "pattern": "let w = max\\(fwidth\\(dist\\), 1\\.0e-6\\);" },
+    { "id": "shader.nonlinear_filter_unpremul_clamp", "file": "src/ProGPU.Compute/Shaders/NonlinearColorFilter.wgsl", "pattern": "straight = vec4<f32>\\(clamp\\(input\\.rgb / input\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), input\\.a\\);" },
+    { "id": "shader.image_lighting_no_eager_pow_zero", "file": "src/ProGPU.Compute/Shaders/ImageLighting.wgsl", "pattern": "if \\(coneCosine >= cutoffCosine && coneCosine > 0\\.0\\)" },
+    { "id": "shader.drop_shadow_nonneg_radius", "file": "src/ProGPU.Compute/Shaders/DropShadow.wgsl", "pattern": "let radius = max\\(vec2<i32>\\(params\\.blurRadius\\), vec2<i32>\\(0\\)\\);" },
+    { "id": "shader.opentype_schrage_minstd", "file": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl", "pattern": "let t1 = 48271u \\* \\(s % 44488u\\);\\s*let t2 = 3399u \\* \\(s / 44488u\\);" },
+    { "id": "shader.opentype_btt_cursive_offset", "file": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl", "pattern": "glyphs\\[position\\]\\.advance_y = entry\\.y \\+ glyphs\\[position\\]\\.offset_y;" },
+    { "id": "shader.retained_glyph_branched_cbrt", "file": "src/ProGPU.Scene/Shaders/RetainedGlyph.wgsl", "pattern": "fn signed_cbrt\\(value: f32\\) -> f32 \\{\\s*if \\(value == 0\\.0\\)" },
+    { "id": "shader.cosmic_waves_valid_smoothstep", "file": "src/ProGPU.Samples/Shaders/CosmicWaves.wgsl", "pattern": "let circle = 1\\.0 - smoothstep\\(58\\.0, 60\\.0, dist\\);" },
+    { "id": "shader.native_tex_projective_sign", "file": "src/ProGPU.Native/Shaders/NativeTextureRetainedUnmasked.wgsl", "pattern": "let safeQ = select\\(min\\(input\\.projectiveQ, -0\\.000001\\), max\\(input\\.projectiveQ, 0\\.000001\\), input\\.projectiveQ >= 0\\.0\\);" },
+    { "id": "shader.rt_bvh_safe_dir_sign", "file": "src/ProGPU.Backend/Shaders/RayTracingComputeBvh.wgsl", "pattern": "select\\(-1\\.0e-8, 1\\.0e-8, dir\\.x >= 0\\.0\\)" },
+    { "id": "shader.wpf_premul_wrapper_clamp", "file": "src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl", "pattern": "let shadedColor = vec4<f32>\\(min\\(clamped\\.rgb, vec3<f32>\\(clamped\\.a\\)\\), clamped\\.a\\);" }
   ]
 }

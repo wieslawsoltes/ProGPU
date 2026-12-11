@@ -80,10 +80,11 @@ fn text_fs_main(input: VertexOutput) -> vec4<f32> {
 fn fs_main_chain(input: VertexOutput) -> @location(0) vec4<f32> {
     let maskAlpha = sample_mask_alpha(input.position.xy) *
         sample_mask_chain_alpha(input.position.xy);
+    let color = text_fs_main_with_mask_alpha(input, maskAlpha);
     if (maskAlpha <= 0.0) {
         discard;
     }
-    return text_fs_main_with_mask_alpha(input, maskAlpha);
+    return color;
 }
 
 @fragment

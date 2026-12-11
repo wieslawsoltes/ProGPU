@@ -3249,7 +3249,13 @@ fn apply_alternate(subtable: u32, position: u32, feature_value: u32, feature_tag
     if (count == 0u) { return false; }
     var selected = min(max(feature_value, 1u), count) - 1u;
     if (feature_tag == 0x72616e64u && feature_value == 65535u) {
-        run_state.random_state = (run_state.random_state * 48271u) % 2147483647u;
+        // Exact 32-bit Schrage MINSTD (a = 48271, m = 2^31 - 1, q = 44488, r = 3399)
+        // proven overflow-free in `ProGpuLean.Shaders.minstdSchrage_exact`.
+        let s = max(run_state.random_state % 2147483647u, 1u);
+        let t1 = 48271u * (s % 44488u);
+        let t2 = 3399u * (s / 44488u);
+        let next_s = select(t1 + 2147483647u - t2, t1 - t2, t1 >= t2);
+        run_state.random_state = max(next_s, 1u);
         selected = run_state.random_state % count;
     }
     glyphs[position].glyph_id = table_u16(alternate_set + 2u + selected * 2u);
@@ -4557,7 +4563,7 @@ fn apply_cursive_position(subtable: u32, position: u32,
         let delta = exit.y + glyphs[previous].offset_y;
         glyphs[previous].advance_y -= delta;
         glyphs[previous].offset_y -= delta;
-        glyphs[position].advance_y = entry.y;
+        glyphs[position].advance_y = entry.y + glyphs[position].offset_y;
     }
     let rtl_lookup = (lookup_flags & 1u) != 0u;
     let child = select(position, previous, rtl_lookup);

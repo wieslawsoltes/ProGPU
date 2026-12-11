@@ -101,6 +101,23 @@ private def handleLine (line : String) : String :=
     toString (requiredLevelForCell (some cell) (newKey.toNat?.getD 0))
   | ["hmtx_index", gid, num] =>
     toString (hmtxIndex (gid.toNat?.getD 0) (num.toNat?.getD 1))
+  | ["minstd_schrage", s] =>
+    toString (minstdSchrage (s.toNat?.getD 1))
+  | ["dx_binding", st, k, slot] =>
+    let stage := match st with | "vs" => DxStage.vs | "ps" => DxStage.ps | "gs" => DxStage.gs | _ => DxStage.cs
+    let kind := match k with | "cbv" => DxKind.cbv | "srv" => DxKind.srv | "sampler" => DxKind.sampler | _ => DxKind.uav
+    toString (dxNativeBinding stage kind (slot.toNat?.getD 0))
+  | ["tile_addr", mode, coord, sz] =>
+    match tileAddress (mode.toNat?.getD 0) (coord.toInt?.getD 0) (sz.toNat?.getD 1) with
+    | some idx => toString idx
+    | none     => "none"
+  | ["shadow_pack", x] =>
+    let xv := x.toNat?.getD 0
+    s!"{shadowPackTexel xv} {shadowPackLane xv}"
+  | ["halfplane_cross", a, b, y] =>
+    toString (halfPlaneCross (a.toInt?.getD 0) (b.toInt?.getD 0) (y.toInt?.getD 0))
+  | ["shader_count"] =>
+    toString allProGpuShaders.length
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

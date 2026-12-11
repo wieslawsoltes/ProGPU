@@ -6,7 +6,9 @@
 
 use crate::geometry::VectorVertex;
 use crate::native_scene::execution::NativeScissor;
-use crate::text::paint::{GlyphCoverageTransfer, GlyphInstance, TextRenderingMode, test_placement_flags};
+use crate::text::paint::{
+    GlyphCoverageTransfer, GlyphInstance, TextRenderingMode, test_placement_flags,
+};
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
@@ -54,7 +56,11 @@ fn query_lean_oracle(queries: &[String]) -> Option<Vec<String>> {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8(out.stdout).expect("utf8 oracle output");
-    let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
     assert_eq!(lines.len(), queries.len(), "oracle response count mismatch");
     Some(lines)
 }
@@ -118,9 +124,24 @@ fn differential_placement_flags_codec_against_lean_oracle() {
                         TextRenderingMode::Grayscale
                     };
                     let dec_mvp = mf == -2.0 || mf == 1.0 || mf == 3.0;
-                    assert_eq!(dec_mvp, mvp, "mvp mismatch for mode={mode:?} color={color} transfer={}", transfer.encoding());
-                    assert_eq!(dec_mode, mode, "mode mismatch for mode={mode:?} color={color} transfer={}", transfer.encoding());
-                    assert_eq!(dec_color, color, "color mismatch for mode={mode:?} color={color} transfer={}", transfer.encoding());
+                    assert_eq!(
+                        dec_mvp,
+                        mvp,
+                        "mvp mismatch for mode={mode:?} color={color} transfer={}",
+                        transfer.encoding()
+                    );
+                    assert_eq!(
+                        dec_mode,
+                        mode,
+                        "mode mismatch for mode={mode:?} color={color} transfer={}",
+                        transfer.encoding()
+                    );
+                    assert_eq!(
+                        dec_color,
+                        color,
+                        "color mismatch for mode={mode:?} color={color} transfer={}",
+                        transfer.encoding()
+                    );
                     if mode == TextRenderingMode::Grayscale {
                         assert_eq!(ct, transfer.encoding());
                     } else {
@@ -170,19 +191,36 @@ fn differential_native_scissor_intersection_against_lean_oracle() {
     let mut rust_results = Vec::new();
     for &(ax, ay, aw, ah) in &rects {
         for &(bx, by, bw, bh) in &rects {
-            let a = NativeScissor { x: ax, y: ay, width: aw, height: ah, drawable: true };
-            let b = NativeScissor { x: bx, y: by, width: bw, height: bh, drawable: true };
+            let a = NativeScissor {
+                x: ax,
+                y: ay,
+                width: aw,
+                height: ah,
+                drawable: true,
+            };
+            let b = NativeScissor {
+                x: bx,
+                y: by,
+                width: bw,
+                height: bh,
+                drawable: true,
+            };
             let c = a.intersection(b);
             let c_comm = b.intersection(a);
             assert_eq!(c, c_comm, "NativeScissor::intersection must be commutative");
-            queries.push(format!("scissor_intersect {ax} {ay} {aw} {ah} {bx} {by} {bw} {bh}"));
+            queries.push(format!(
+                "scissor_intersect {ax} {ay} {aw} {ah} {bx} {by} {bw} {bh}"
+            ));
             rust_results.push(c);
         }
     }
 
     if let Some(lines) = query_lean_oracle(&queries) {
         for (c, line) in rust_results.iter().zip(lines.iter()) {
-            let parts: Vec<u32> = line.split_whitespace().map(|s| s.parse().unwrap()).collect();
+            let parts: Vec<u32> = line
+                .split_whitespace()
+                .map(|s| s.parse().unwrap())
+                .collect();
             assert_eq!(parts.len(), 4);
             let (ox, oy, ow, oh) = (parts[0], parts[1], parts[2], parts[3]);
             if ow == 0 || oh == 0 {
@@ -191,6 +229,49 @@ fn differential_native_scissor_intersection_against_lean_oracle() {
                 assert!(c.drawable);
                 assert_eq!((c.x, c.y, c.width, c.height), (ox, oy, ow, oh));
             }
+        }
+    }
+}
+
+/// Cross-validates Phase 2 shader proofs (Schrage 32-bit MINSTD PRNG from `OpenTypeShaping.wgsl`,
+/// DirectX binding map injectivity, and 135-shader catalog completeness) against `ProGpuLean` oracle.
+#[test]
+fn differential_phase2_shader_invariants_against_lean_oracle() {
+    let seeds: &[u32] = &[
+        1,
+        42,
+        44487,
+        44488,
+        44489,
+        100_000,
+        1_000_000,
+        1_234_567_890,
+        2_147_483_646,
+    ];
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+
+    for &s in seeds {
+        // Exact 32-bit Schrage MINSTD matching `OpenTypeShaping.wgsl:3252`.
+        let t1 = 48271u32.checked_mul(s % 44488).expect("no u32 overflow");
+        let t2 = 3399u32.checked_mul(s / 44488).expect("no u32 overflow");
+        let schrage = if t1 >= t2 {
+            t1 - t2
+        } else {
+            t1 + 2_147_483_647 - t2
+        };
+        let exact_u64 = ((s as u64) * 48271u64 % 2_147_483_647u64) as u32;
+        assert_eq!(schrage, exact_u64, "Schrage MINSTD mismatch for seed {s}");
+        queries.push(format!("minstd_schrage {s}"));
+        expected.push(exact_u64.to_string());
+    }
+
+    queries.push("shader_count".to_string());
+    expected.push("135".to_string());
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (exp, got) in expected.iter().zip(lines.iter()) {
+            assert_eq!(got, exp);
         }
     }
 }

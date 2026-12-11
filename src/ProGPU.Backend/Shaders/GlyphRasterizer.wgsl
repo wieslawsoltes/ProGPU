@@ -91,6 +91,9 @@ fn solve_quadratic(a: f32, b: f32, c: f32) -> QuadraticRoots {
 }
 
 fn cbrt(x: f32) -> f32 {
+    if (x == 0.0) {
+        return 0.0;
+    }
     if (x < 0.0) {
         return -pow(-x, 1.0 / 3.0);
     }
@@ -127,7 +130,8 @@ fn solve_cubic(a_in: f32, b_in: f32, c_in: f32, d_in: f32) -> CubicRoots {
     } else {
         if (p < 0.0) {
             let r = 2.0 * sqrt(-p / 3.0);
-            let val = clamp(-q / (2.0 * sqrt(-p * p * p / 27.0)), -1.0, 1.0);
+            let denom = r * (-p / 3.0);
+            let val = select(0.0, clamp(-q / denom, -1.0, 1.0), denom > 0.0);
             let theta = acos(val);
             let pi = 3.14159265359;
             result.values = vec3<f32>(

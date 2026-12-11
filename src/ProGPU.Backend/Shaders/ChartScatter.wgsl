@@ -58,7 +58,7 @@ fn vs_main(in: VSIn, @builtin(vertex_index) vertexIndex: u32) -> VSOut {
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dist = length(in.localPx) - in.radiusPx;
-  let w = fwidth(dist);
+  let w = max(fwidth(dist), 1.0e-6);
   let a = 1.0 - smoothstep(0.0, w, dist);
 
   if (a <= 0.0) {

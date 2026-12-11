@@ -1,6 +1,12 @@
 import ProGpuLean.Core.AbiLayout
 import ProGpuLean.Shaders.BindGroupsAndDynamicOffsets
 import ProGpuLean.Shaders.BlendAndColor
+import ProGpuLean.Shaders.EffectsAndFilters
+import ProGpuLean.Shaders.VectorAndPathRaster
+import ProGpuLean.Shaders.TextAndGlyphShaders
+import ProGpuLean.Shaders.TextureMediaAndCharts
+import ProGpuLean.Shaders.Scene3DRayTracingAndEffects
+import ProGpuLean.Shaders.ShaderCatalog
 import ProGpuLean.Text.PlacementAndCoverage
 import ProGpuLean.Text.AtlasPacking
 import ProGpuLean.Text.UnicodeAndShaping
