@@ -72,18 +72,19 @@ fn solid_rect_distance(coordinate: vec2<f32>, shapeSize: vec2<f32>) -> f32 {
 fn fs_solid_rect_main_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
     let aliasedEdge = input.shapeType >= 1000.0;
     let edgeDistance = abs(input.texCoord) - input.shapeSize * 0.5;
+    let texDx = dpdx(input.texCoord);
+    let texDy = dpdy(input.texCoord);
     let edgeWidth = max(
-        abs(dpdx(input.texCoord)) + abs(dpdy(input.texCoord)),
+        vec2<f32>(
+            select(length(vec2<f32>(texDx.x, texDy.x)), abs(texDx.x), texDy.x == 0.0),
+            select(length(vec2<f32>(texDx.y, texDy.y)), abs(texDy.y), texDx.y == 0.0)),
         vec2<f32>(0.0001));
     let distance = solid_rect_distance(input.texCoord, input.shapeSize);
-    let thinStrokeInset = select(
-        0.0,
-        0.0625,
-        !aliasedEdge && input.strokeThickness <= 1.0001);
-    let strokeDistance = abs(distance) -
-        max(input.strokeThickness * 0.5 - thinStrokeInset, 0.0);
+    let strokeDistance = abs(distance) - input.strokeThickness * 0.5;
+    let sdx = dpdx(strokeDistance);
+    let sdy = dpdy(strokeDistance);
     let strokeFilterWidth = max(
-        abs(dpdx(strokeDistance)) + abs(dpdy(strokeDistance)),
+        select(select(length(vec2<f32>(sdx, sdy)), abs(sdx), sdy == 0.0), abs(sdy), sdx == 0.0),
         0.0001);
 
     var shapeAlpha = 1.0;
