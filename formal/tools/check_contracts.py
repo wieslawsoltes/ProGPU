@@ -22,15 +22,19 @@ def main() -> int:
 
     failures: list[str] = []
     checked = 0
+    file_cache: dict[str, str] = {}
 
     for item in data["contracts"]:
         cid = item["id"]
         rel_file = item["file"]
-        src_path = repo_root / rel_file
-        if not src_path.is_file():
-            failures.append(f"[{cid}] Missing source file: {rel_file}")
-            continue
-        text = src_path.read_text(encoding="utf-8")
+        text = file_cache.get(rel_file)
+        if text is None:
+            src_path = repo_root / rel_file
+            if not src_path.is_file():
+                failures.append(f"[{cid}] Missing source file: {rel_file}")
+                continue
+            text = src_path.read_text(encoding="utf-8", errors="ignore")
+            file_cache[rel_file] = text
         pattern = item["pattern"]
         flags = re.MULTILINE | (re.DOTALL if item.get("dotall") else 0)
         m = re.search(pattern, text, flags)

@@ -10,3 +10,4 @@ import ProGpuLean.Catalogs.ShaderCatalog
 import ProGpuLean.Catalogs.TextStackCatalog
 import ProGpuLean.CodebaseCatalog
 import ProGpuLean.Registry
+import ProGpuLean.Src.CoverageP9

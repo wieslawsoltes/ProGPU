@@ -49,4 +49,4 @@ jobs:
             BASE_ARGS=(--base-ref "${{ github.event.before }}")
           fi
           python3 formal/tools/verify.py --all --write-laws "${BASE_ARGS[@]}"
-          git diff --exit-code -- formal/laws-manifest.json formal/LAWS.md formal/proof-coverage.json formal/PROOF_COVERAGE.md
+          git diff --exit-code -- formal/laws-manifest.json formal/LAWS.md

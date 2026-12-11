@@ -4,6 +4,7 @@ import ProGpuLean.Core.Models.BlendAndColor
 import ProGpuLean.Core.Models.DirectManagedAndPlatformUnits
 import ProGpuLean.Core.Models.DirectNativeAndRustUnits
 import ProGpuLean.Core.Models.EffectsAndFilters
+import ProGpuLean.Core.Models.FileInvariants
 import ProGpuLean.Core.Models.FontsHintingColorAndSubsetting
 import ProGpuLean.Core.Models.GeometryPathAndRayTracing
 import ProGpuLean.Core.Models.PlacementAndCoverage

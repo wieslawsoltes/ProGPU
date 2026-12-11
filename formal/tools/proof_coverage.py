@@ -107,15 +107,21 @@ def count_symbols(file_path: pathlib.Path) -> int:
     return len(pat.findall(txt))
 
 
-def classify_lean_file(rel_under_suite: str, line_count: int, theorem_count: int) -> str:
+def classify_lean_file(rel_under_suite: str, line_count: int, theorem_count: int, text: str = "") -> str:
     if rel_under_suite == "Registry.lean" or rel_under_suite.startswith("Registry/"):
         return "registry"
     if rel_under_suite.endswith("Catalog.lean") or rel_under_suite.startswith("Catalogs/"):
         return "catalog"
     if rel_under_suite.startswith("Core/"):
         return "core"
-    if theorem_count == 0 and line_count <= 80:
-        return "barrel"
+    if theorem_count == 0:
+        if line_count <= 80:
+            return "barrel"
+        if text and all(
+            (not ln.strip()) or ln.strip().startswith("import ") or ln.strip().startswith("--")
+            for ln in text.splitlines()
+        ):
+            return "barrel"
     return "proof"
 
 
@@ -188,17 +194,26 @@ def compute_report(
         return None
 
     laws_by_file: dict[str, list[dict]] = defaultdict(list)
+    laws_by_unit: dict[str, list[dict]] = defaultdict(list)
     laws_by_lean_file: dict[str, list[dict]] = defaultdict(list)
     for law in laws:
         sf = norm(law.get("sourceFile", ""))
         laws_by_file[sf].append(law)
+        ow = owner_of(sf)
+        if ow:
+            laws_by_unit[ow].append(law)
         lf = norm(law.get("leanFile", ""))
         if lf:
             laws_by_lean_file[lf].append(law)
 
     contracts_by_file: dict[str, list[dict]] = defaultdict(list)
+    contracts_by_unit: dict[str, list[dict]] = defaultdict(list)
     for c in contracts:
-        contracts_by_file[norm(c.get("file", ""))].append(c)
+        cf = norm(c.get("file", ""))
+        contracts_by_file[cf].append(c)
+        ow = owner_of(cf)
+        if ow:
+            contracts_by_unit[ow].append(c)
 
     # Scan all Lean files for architecture & bloat hygiene
     suite_dir = formal_dir / SUITE
@@ -214,7 +229,7 @@ def compute_report(
         txt = lf.read_text(encoding="utf-8", errors="ignore")
         line_cnt = len(txt.splitlines())
         thm_cnt = len(LEAN_THEOREM_RE.findall(txt))
-        kind = classify_lean_file(rel_suite, line_cnt, thm_cnt)
+        kind = classify_lean_file(rel_suite, line_cnt, thm_cnt, txt)
         anchored_laws = laws_by_lean_file.get(rel_repo, [])
         anchored_units = sorted({owner_of(l.get("sourceFile", "")) for l in anchored_laws} - {None})
         aligned = rel_suite.startswith(ALIGNED_PREFIXES) or rel_suite in {"CodebaseCatalog.lean", "Registry.lean"}
@@ -348,8 +363,8 @@ def compute_report(
                     contracted_shipped_sub += 1
 
         # Count any unit laws/contracts on non-prod/test files inside non-shipped units
-        all_u_laws = [l for sf, ls in laws_by_file.items() if owner_of(sf) == up for l in ls]
-        all_u_contracts = [c for cf, cs in contracts_by_file.items() if owner_of(cf) == up for c in cs]
+        all_u_laws = laws_by_unit.get(up, [])
+        all_u_contracts = contracts_by_unit.get(up, [])
         for l in all_u_laws:
             if l.get("leanModule"):
                 u_lean_mods.add(l["leanModule"])
@@ -565,6 +580,7 @@ def main() -> int:
     ap.add_argument("--write", action="store_true", help="Write formal/proof-coverage.json and formal/PROOF_COVERAGE.md")
     ap.add_argument("--check", action="store_true", help="Enforce proof coverage and architecture hygiene gates")
     ap.add_argument("--require-submodules-100", action="store_true", help="Fail unless 100.0%% of shipped production submodules have Lean proofs")
+    ap.add_argument("--require-files-100", action="store_true", help="Fail unless 100.0%% of shipped production source files and public symbols have Lean proofs")
     ap.add_argument("--require-aligned", action="store_true", help="Fail if any proof file is unaligned, oversized, or a multi-unit dump")
     ap.add_argument("--max-proof-lines", type=int, default=300, help="Max allowed lines per proof .lean file (default 300)")
     args = ap.parse_args()
@@ -614,6 +630,16 @@ def main() -> int:
             failures.append(
                 f"Shipped submodule proof coverage {s['shippedSubmodulesProven']}/{s['shippedSubmodulesTotal']} "
                 f"({s['shippedSubmoduleCoveragePct']}%) < 100.0% ({len(report['uncoveredShippedSubmodules'])} uncovered)"
+            )
+        if args.require_files_100 and s["shippedProdFilesProven"] != s["shippedProdFilesTotal"]:
+            failures.append(
+                f"Shipped production file proof coverage {s['shippedProdFilesProven']}/{s['shippedProdFilesTotal']} "
+                f"({s['shippedFileCoveragePct']}%) < 100.0% ({s['shippedProdFilesTotal'] - s['shippedProdFilesProven']} uncovered)"
+            )
+        if args.require_files_100 and s["symbolsInProvenFiles"] != s["symbolsTotal"]:
+            failures.append(
+                f"Public symbol proof coverage {s['symbolsInProvenFiles']}/{s['symbolsTotal']} "
+                f"({s['symbolFileDensityPct']}%) < 100.0%"
             )
         if args.require_aligned:
             for e in hyg["oversizedProofFiles"]:

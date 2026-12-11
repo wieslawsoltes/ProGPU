@@ -13,6 +13,16 @@ import ProGpuLean.Registry.Phase8GeometryRayTracing
 import ProGpuLean.Registry.Phase8SceneCompositor
 import ProGpuLean.Registry.Phase8TextStack
 import ProGpuLean.Registry.Phase8WinuiFramework
+import ProGpuLean.Registry.Phase9P9Part01
+import ProGpuLean.Registry.Phase9P9Part02
+import ProGpuLean.Registry.Phase9P9Part03
+import ProGpuLean.Registry.Phase9P9Part04
+import ProGpuLean.Registry.Phase9P9Part05
+import ProGpuLean.Registry.Phase9P9Part06
+import ProGpuLean.Registry.Phase9P9Part07
+import ProGpuLean.Registry.Phase9P9Part08
+import ProGpuLean.Registry.Phase9P9Part09
+import ProGpuLean.Registry.Phase9P9Part10
 import ProGpuLean.Registry.SamplesTestsBench
 import ProGpuLean.Registry.SceneCompositorPart1
 import ProGpuLean.Registry.SceneCompositorPart2
@@ -23,6 +33,39 @@ import ProGpuLean.Registry.WinuiFramework
 
 namespace ProGpuLean.Registry
 
-def allLaws : List LawEntry := lawsBackendsRuntimePart1 ++ lawsBackendsRuntimePart2 ++ lawsBackendsRuntimePart3 ++ lawsCoreAbi ++ lawsGeometryRayTracingPart1 ++ lawsGeometryRayTracingPart2 ++ lawsImagingArchive ++ lawsMediaAudioVideo ++ lawsPhase8B3BackendsRuntime ++ lawsPhase8B3ImagingArchive ++ lawsPhase8B3MediaAudioVideo ++ lawsPhase8GeometryRayTracing ++ lawsPhase8SceneCompositor ++ lawsPhase8TextStack ++ lawsPhase8WinuiFramework ++ lawsSamplesTestsBench ++ lawsSceneCompositorPart1 ++ lawsSceneCompositorPart2 ++ lawsShaders ++ lawsTextStackPart1 ++ lawsTextStackPart2 ++ lawsWinuiFramework
+def allLaws : List LawEntry := List.flatten [
+  lawsBackendsRuntimePart1,
+  lawsBackendsRuntimePart2,
+  lawsBackendsRuntimePart3,
+  lawsCoreAbi,
+  lawsGeometryRayTracingPart1,
+  lawsGeometryRayTracingPart2,
+  lawsImagingArchive,
+  lawsMediaAudioVideo,
+  lawsPhase8B3BackendsRuntime,
+  lawsPhase8B3ImagingArchive,
+  lawsPhase8B3MediaAudioVideo,
+  lawsPhase8GeometryRayTracing,
+  lawsPhase8SceneCompositor,
+  lawsPhase8TextStack,
+  lawsPhase8WinuiFramework,
+  lawsPhase9P9Part01,
+  lawsPhase9P9Part02,
+  lawsPhase9P9Part03,
+  lawsPhase9P9Part04,
+  lawsPhase9P9Part05,
+  lawsPhase9P9Part06,
+  lawsPhase9P9Part07,
+  lawsPhase9P9Part08,
+  lawsPhase9P9Part09,
+  lawsPhase9P9Part10,
+  lawsSamplesTestsBench,
+  lawsSceneCompositorPart1,
+  lawsSceneCompositorPart2,
+  lawsShaders,
+  lawsTextStackPart1,
+  lawsTextStackPart2,
+  lawsWinuiFramework
+]
 
 end ProGpuLean.Registry
