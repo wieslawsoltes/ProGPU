@@ -16,25 +16,25 @@
       "path": "src/ProGPU.Android",
       "domain": "backendsRuntime",
       "fileCount": 8,
-      "primaryLaw": "ProGpuLean.Runtime.webgpu_align256_sound"
+      "primaryLaw": "ProGpuLean.DirectManaged.android_scroll_density_pos_and_precise_iff"
     },
     {
       "path": "src/ProGPU.Android.Media",
       "domain": "mediaAudioVideo",
       "fileCount": 15,
-      "primaryLaw": "ProGpuLean.Runtime.media_pcm16_q15_no_int32_overflow"
+      "primaryLaw": "ProGpuLean.DirectManaged.android_pcm16_mix_slice_in_bounds"
     },
     {
       "path": "src/ProGPU.Apple.Media",
       "domain": "mediaAudioVideo",
       "fileCount": 4,
-      "primaryLaw": "ProGpuLean.Runtime.media_split_timestamp_exact"
+      "primaryLaw": "ProGpuLean.DirectManaged.apple_audio_tap_frame_stride_bounded"
     },
     {
       "path": "src/ProGPU.Avalonia",
       "domain": "sceneCompositor",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Scene.avalonia_dirty_region_count_bounded"
+      "primaryLaw": "ProGpuLean.DirectManaged.avalonia_iosurface_pitch_256_aligned"
     },
     {
       "path": "src/ProGPU.Avalonia.Rendering",
@@ -46,25 +46,25 @@
       "path": "src/ProGPU.Avalonia.Rendering.V11",
       "domain": "sceneCompositor",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
+      "primaryLaw": "ProGpuLean.DirectManaged.avalonia_rendering_v11_contract_valid"
     },
     {
       "path": "src/ProGPU.Avalonia.SilkNet",
       "domain": "sceneCompositor",
       "fileCount": 19,
-      "primaryLaw": "ProGpuLean.Scene.scissor_intersect_comm"
+      "primaryLaw": "ProGpuLean.DirectManaged.silknet_fb_growth_ge_req_and_no_overflow"
     },
     {
       "path": "src/ProGPU.Avalonia.SilkNet.V11",
       "domain": "sceneCompositor",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
+      "primaryLaw": "ProGpuLean.DirectManaged.avalonia_silknet_v11_contract_valid"
     },
     {
       "path": "src/ProGPU.Avalonia.Skia.BinaryCompatibility",
       "domain": "imagingArchive",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Imaging.premul_fast_exact_and_bounded"
+      "primaryLaw": "ProGpuLean.DirectManaged.avalonia_skia_compat_forwards_complete_and_unique"
     },
     {
       "path": "src/ProGPU.Backend",
@@ -88,13 +88,13 @@
       "path": "src/ProGPU.Backend.Native",
       "domain": "sceneCompositor",
       "fileCount": 58,
-      "primaryLaw": "ProGpuLean.Scene.scene_span_disjoint_iff"
+      "primaryLaw": "ProGpuLean.DirectManaged.backend_native_tile_composite_valid_iff"
     },
     {
       "path": "src/ProGPU.Backend.Tests",
       "domain": "samplesTestsBench",
       "fileCount": 2,
-      "primaryLaw": "ProGpuLean.Runtime.webgpu_checked_write_bounds"
+      "primaryLaw": "ProGpuLean.DirectManaged.backend_tests_frame_insets_valid_nonneg_sums"
     },
     {
       "path": "src/ProGPU.BinaryCompatibility",
@@ -106,7 +106,7 @@
       "path": "src/ProGPU.Browser",
       "domain": "backendsRuntime",
       "fileCount": 20,
-      "primaryLaw": "ProGpuLean.Runtime.webgpu_mip_dimension_exact"
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
     },
     {
       "path": "src/ProGPU.Compute",
@@ -118,7 +118,7 @@
       "path": "src/ProGPU.Direct2D",
       "domain": "geometryRayTracing",
       "fileCount": 5,
-      "primaryLaw": "ProGpuLean.Geometry.d2d_scope_rejects_mismatch"
+      "primaryLaw": "ProGpuLean.DirectManaged.direct2d_recorder_target_positive_area"
     },
     {
       "path": "src/ProGPU.DirectX",
@@ -136,13 +136,13 @@
       "path": "src/ProGPU.Fonts.Inter",
       "domain": "textStack",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Text.sfnt_head_checksum_magic"
+      "primaryLaw": "ProGpuLean.DirectManaged.fonts_inter_slant_match_strictly_dominates_weight"
     },
     {
       "path": "src/ProGPU.Fonts.Noto",
       "domain": "textStack",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Text.sfnt_head_checksum_magic"
+      "primaryLaw": "ProGpuLean.DirectManaged.fonts_noto_symbols_precedes_cjk"
     },
     {
       "path": "src/ProGPU.Layout",
@@ -154,7 +154,7 @@
       "path": "src/ProGPU.Linux.Media",
       "domain": "mediaAudioVideo",
       "fileCount": 20,
-      "primaryLaw": "ProGpuLean.Runtime.media_pcm16_q15_no_int32_overflow"
+      "primaryLaw": "ProGpuLean.DirectManaged.linux_media_annexb_expansion_bounded"
     },
     {
       "path": "src/ProGPU.Media",
@@ -172,37 +172,37 @@
       "path": "src/ProGPU.Media.Scene",
       "domain": "mediaAudioVideo",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Runtime.media_boundary_frame_bounded"
+      "primaryLaw": "ProGpuLean.DirectManaged.media_scene_norm_rect_contained_in_unit"
     },
     {
       "path": "src/ProGPU.Native.Benchmarks",
       "domain": "samplesTestsBench",
       "fileCount": 20,
-      "primaryLaw": "ProGpuLean.Scene.buffer_capacity_encloses_required"
+      "primaryLaw": "ProGpuLean.DirectManaged.benchmarks_stereo_interleave_disjoint_in_bounds"
     },
     {
       "path": "src/ProGPU.Native.ManagedSample",
       "domain": "samplesTestsBench",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Scene.scene_span_disjoint_iff"
+      "primaryLaw": "ProGpuLean.DirectManaged.managed_sample_dims_positive_and_exact_half"
     },
     {
       "path": "src/ProGPU.Native.Sdk",
       "domain": "backendsRuntime",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
+      "primaryLaw": "ProGpuLean.DirectManaged.native_sdk_archive_only_policy"
     },
     {
       "path": "src/ProGPU.Native/Shaders",
       "domain": "shaders",
       "fileCount": 19,
-      "primaryLaw": "ProGpuLean.Shaders.progpu_shader_catalog_wgpu_limits"
+      "primaryLaw": "ProGpuLean.Core.gpuSolidBox_clipFlags_offset_60"
     },
     {
       "path": "src/ProGPU.Native/browser",
       "domain": "backendsRuntime",
       "fileCount": 12,
-      "primaryLaw": "ProGpuLean.Runtime.browser_writer_grow_sufficient_and_bounded"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.native_browser_readback_row_256_aligned"
     },
     {
       "path": "src/ProGPU.Native/browser/npm",
@@ -214,7 +214,7 @@
       "path": "src/ProGPU.Native/include",
       "domain": "coreAbi",
       "fileCount": 26,
-      "primaryLaw": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.native_include_conv_kernel_indices_in_bounds"
     },
     {
       "path": "src/ProGPU.Native/src/Backend",
@@ -226,7 +226,7 @@
       "path": "src/ProGPU.Native/src/Compression",
       "domain": "imagingArchive",
       "fileCount": 6,
-      "primaryLaw": "ProGpuLean.Imaging.deflate_empty_distance_admitted_for_literals"
+      "primaryLaw": "ProGpuLean.Imaging.zlib_standard_headers_valid"
     },
     {
       "path": "src/ProGPU.Native/src/Direct2D",
@@ -238,67 +238,67 @@
       "path": "src/ProGPU.Native/src/Geometry",
       "domain": "geometryRayTracing",
       "fileCount": 11,
-      "primaryLaw": "ProGpuLean.Geometry.path_bool_step_in_bounds"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.native_geometry_dash_effective_count_even"
     },
     {
       "path": "src/ProGPU.Native/src/HitTesting",
       "domain": "geometryRayTracing",
       "fileCount": 5,
-      "primaryLaw": "ProGpuLean.Geometry.hit_page_layout_non_overlapping"
+      "primaryLaw": "ProGpuLean.Geometry.hit_bvh_forward_child_acyclic"
     },
     {
       "path": "src/ProGPU.Native/src/Image",
       "domain": "imagingArchive",
       "fileCount": 14,
-      "primaryLaw": "ProGpuLean.Imaging.gif_lzw_min_code_size_invariant"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.native_image_png_paeth_range_and_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/src/Mil",
       "domain": "sceneCompositor",
       "fileCount": 5,
-      "primaryLaw": "ProGpuLean.Scene.mil_packet_strict_progress"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.native_mil_cache_raster_axis_bounded"
     },
     {
       "path": "src/ProGPU.Native/src/Scene",
       "domain": "sceneCompositor",
       "fileCount": 82,
-      "primaryLaw": "ProGpuLean.Scene.scene_builder_push_pop_layer_roundtrip"
+      "primaryLaw": "ProGpuLean.Geometry.path_bool_flag_pack_injective"
     },
     {
       "path": "src/ProGPU.Native/src/Text",
       "domain": "textStack",
       "fileCount": 200,
-      "primaryLaw": "ProGpuLean.Text.progpu_text_catalog_all_valid"
+      "primaryLaw": "ProGpuLean.Text.reverseRange_length"
     },
     {
       "path": "src/ProGPU.Native/tests",
       "domain": "samplesTestsBench",
       "fileCount": 205,
-      "primaryLaw": "ProGpuLean.Scene.effect_ping_pong_hazard_free"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {
       "path": "src/ProGPU.Rust/browser",
       "domain": "backendsRuntime",
       "fileCount": 7,
-      "primaryLaw": "ProGpuLean.Runtime.webgpu_mip_dimension_positive"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_browser_queue_diag_conservation"
     },
     {
       "path": "src/ProGPU.Rust/freetype/src",
       "domain": "textStack",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Text.ft_mul_fix_identity"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_freetype_load_flags_injective_and_contains_common"
     },
     {
       "path": "src/ProGPU.Rust/src",
       "domain": "coreAbi",
       "fileCount": 31,
-      "primaryLaw": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
+      "primaryLaw": "ProGpuLean.Vector.affine_mul_identity_left"
     },
     {
       "path": "src/ProGPU.Rust/src/backdrop",
       "domain": "sceneCompositor",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Scene.effect_ping_pong_hazard_free"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_backdrop_extent_positive_and_subrect_in_unit"
     },
     {
       "path": "src/ProGPU.Rust/src/canvas",
@@ -316,7 +316,7 @@
       "path": "src/ProGPU.Rust/src/effects",
       "domain": "sceneCompositor",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Scene.effect_ping_pong_hazard_free"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_effects_workgroup16_exact_cover"
     },
     {
       "path": "src/ProGPU.Rust/src/font",
@@ -328,7 +328,7 @@
       "path": "src/ProGPU.Rust/src/hit_query",
       "domain": "geometryRayTracing",
       "fileCount": 4,
-      "primaryLaw": "ProGpuLean.Geometry.hit_page_layout_non_overlapping"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_hit_query_summary_slot_always_in_bounds"
     },
     {
       "path": "src/ProGPU.Rust/src/image",
@@ -340,13 +340,13 @@
       "path": "src/ProGPU.Rust/src/image_effect",
       "domain": "imagingArchive",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Imaging.premul_fast_exact_and_bounded"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_image_effect_quat_row0_norm_sq"
     },
     {
       "path": "src/ProGPU.Rust/src/image_filter",
       "domain": "imagingArchive",
       "fileCount": 7,
-      "primaryLaw": "ProGpuLean.Imaging.icc_parametric_type2_continuity"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_image_filter_morphology_taps_bounded"
     },
     {
       "path": "src/ProGPU.Rust/src/mask",
@@ -364,7 +364,7 @@
       "path": "src/ProGPU.Rust/src/native_geometry",
       "domain": "geometryRayTracing",
       "fileCount": 34,
-      "primaryLaw": "ProGpuLean.Geometry.path_bool_flag_pack_injective"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_native_geometry_two_rect_grid_bounds"
     },
     {
       "path": "src/ProGPU.Rust/src/native_scene",
@@ -376,7 +376,7 @@
       "path": "src/ProGPU.Rust/src/paint",
       "domain": "geometryRayTracing",
       "fileCount": 5,
-      "primaryLaw": "ProGpuLean.Geometry.vector_fill_rule_encoding_involution"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_paint_shoelace_edge_antisymmetric"
     },
     {
       "path": "src/ProGPU.Rust/src/path",
@@ -388,7 +388,7 @@
       "path": "src/ProGPU.Rust/src/picture_archive",
       "domain": "imagingArchive",
       "fileCount": 44,
-      "primaryLaw": "ProGpuLean.Imaging.picture_archive_command_count_bounded"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_picture_archive_nullable_count_roundtrip"
     },
     {
       "path": "src/ProGPU.Rust/src/ray_tracing",
@@ -400,13 +400,13 @@
       "path": "src/ProGPU.Rust/src/renderer",
       "domain": "backendsRuntime",
       "fileCount": 45,
-      "primaryLaw": "ProGpuLean.Runtime.upload_ring_no_double_write"
+      "primaryLaw": "ProGpuLean.Shaders.r8unorm_dstAlpha_breaks_all_6_modes"
     },
     {
       "path": "src/ProGPU.Rust/src/runtime_effect",
       "domain": "imagingArchive",
       "fileCount": 4,
-      "primaryLaw": "ProGpuLean.Imaging.d3d9_bytecode_len_valid"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_runtime_effect_uniform_size_aligned4_and_bounded"
     },
     {
       "path": "src/ProGPU.Rust/src/scene",
@@ -418,7 +418,7 @@
       "path": "src/ProGPU.Rust/src/shader",
       "domain": "shaders",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Shaders.progpu_shader_catalog_wgpu_limits"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_shader_gradient_weights_partition_of_unity"
     },
     {
       "path": "src/ProGPU.Rust/src/shader_effect",
@@ -430,25 +430,25 @@
       "path": "src/ProGPU.Rust/src/shader_toy",
       "domain": "backendsRuntime",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Runtime.transpiler_escape_never_reserved"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_shader_toy_redaction_preserves_byte_length"
     },
     {
       "path": "src/ProGPU.Rust/src/text",
       "domain": "textStack",
       "fileCount": 217,
-      "primaryLaw": "ProGpuLean.Text.progpu_text_catalog_all_valid"
+      "primaryLaw": "ProGpuLean.Text.flags_codec_roundtrip_valid_domain"
     },
     {
       "path": "src/ProGPU.Rust/src/vector",
       "domain": "geometryRayTracing",
       "fileCount": 39,
-      "primaryLaw": "ProGpuLean.Geometry.vector_fill_rule_encoding_involution"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_vector_round_rect_scaled_radii_non_overlap"
     },
     {
       "path": "src/ProGPU.Rust/tests",
       "domain": "samplesTestsBench",
       "fileCount": 149,
-      "primaryLaw": "ProGpuLean.Text.progpu_text_catalog_covers_all_implementations"
+      "primaryLaw": "ProGpuLean.DirectNativeRust.rust_tests_ray_tracing_luma_bounds"
     },
     {
       "path": "src/ProGPU.Rust/windows-path",
@@ -466,43 +466,43 @@
       "path": "src/ProGPU.Samples.ActivityMonitor",
       "domain": "samplesTestsBench",
       "fileCount": 10,
-      "primaryLaw": "ProGpuLean.WinUI.charts_safe_zoom_range_invariant"
+      "primaryLaw": "ProGpuLean.DirectManaged.activity_monitor_si_decimals_bounded"
     },
     {
       "path": "src/ProGPU.Samples.Android",
       "domain": "samplesTestsBench",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Runtime.webgpu_align256_sound"
+      "primaryLaw": "ProGpuLean.DirectManaged.samples_android_media_lifecycle_balanced"
     },
     {
       "path": "src/ProGPU.Samples.Avalonia",
       "domain": "samplesTestsBench",
       "fileCount": 4,
-      "primaryLaw": "ProGpuLean.Scene.avalonia_dirty_region_count_bounded"
+      "primaryLaw": "ProGpuLean.DirectManaged.samples_avalonia_percentile_indices_valid"
     },
     {
       "path": "src/ProGPU.Samples.Browser",
       "domain": "samplesTestsBench",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Runtime.webgpu_mip_dimension_exact"
+      "primaryLaw": "ProGpuLean.DirectManaged.samples_browser_worklet_gain_nonneg"
     },
     {
       "path": "src/ProGPU.Samples.Desktop",
       "domain": "samplesTestsBench",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Scene.scissor_intersect_comm"
+      "primaryLaw": "ProGpuLean.DirectManaged.samples_desktop_rgba_size_and_counts"
     },
     {
       "path": "src/ProGPU.Samples.Uno",
       "domain": "samplesTestsBench",
       "fileCount": 11,
-      "primaryLaw": "ProGpuLean.WinUI.winui_dp_animation_dominates"
+      "primaryLaw": "ProGpuLean.DirectManaged.samples_uno_frame_delta_bounded"
     },
     {
       "path": "src/ProGPU.Samples.iOS",
       "domain": "samplesTestsBench",
       "fileCount": 1,
-      "primaryLaw": "ProGpuLean.Runtime.pixel_swizzle_rb_involution"
+      "primaryLaw": "ProGpuLean.DirectManaged.samples_ios_release_device_is_pure_aot"
     },
     {
       "path": "src/ProGPU.Scene",
@@ -526,7 +526,7 @@
       "path": "src/ProGPU.Tests.Headless",
       "domain": "samplesTestsBench",
       "fileCount": 22,
-      "primaryLaw": "ProGpuLean.Scene.scissor_intersect_contained_left"
+      "primaryLaw": "ProGpuLean.DirectManaged.tests_headless_adler32_pack_lossless"
     },
     {
       "path": "src/ProGPU.Text",
@@ -538,7 +538,7 @@
       "path": "src/ProGPU.Text.Shaping",
       "domain": "textStack",
       "fileCount": 3,
-      "primaryLaw": "ProGpuLean.Text.gpos_cursive_zero_exit_is_nomatch"
+      "primaryLaw": "ProGpuLean.DirectManaged.text_shaping_buffer_growth_bounded"
     },
     {
       "path": "src/ProGPU.Transpiler",
@@ -550,7 +550,7 @@
       "path": "src/ProGPU.Uno",
       "domain": "winuiFramework",
       "fileCount": 2,
-      "primaryLaw": "ProGpuLean.WinUI.winui_dp_animation_dominates"
+      "primaryLaw": "ProGpuLean.DirectManaged.uno_staging_pitch_aligned_and_covers"
     },
     {
       "path": "src/ProGPU.Vector",
@@ -574,7 +574,7 @@
       "path": "src/ProGPU.WinRT",
       "domain": "winuiFramework",
       "fileCount": 23,
-      "primaryLaw": "ProGpuLean.WinUI.winui_range_base_clamp_bounds"
+      "primaryLaw": "ProGpuLean.DirectManaged.winrt_software_bitmap_valid_and_monotone_dispose"
     },
     {
       "path": "src/ProGPU.WinUI",
@@ -592,25 +592,25 @@
       "path": "src/ProGPU.WinUI.Themes.Fluent",
       "domain": "winuiFramework",
       "fileCount": 2,
-      "primaryLaw": "ProGpuLean.WinUI.winui_vsm_failed_apply_restores_prev"
+      "primaryLaw": "ProGpuLean.DirectManaged.winui_fluent_theme_init_always_reaches_ready"
     },
     {
       "path": "src/ProGPU.Windows.Media",
       "domain": "mediaAudioVideo",
       "fileCount": 13,
-      "primaryLaw": "ProGpuLean.Runtime.media_pcm16_q15_no_int32_overflow"
+      "primaryLaw": "ProGpuLean.DirectManaged.windows_media_effect_plan_identity_iff"
     },
     {
       "path": "src/ProGPU.iOS",
       "domain": "backendsRuntime",
       "fileCount": 6,
-      "primaryLaw": "ProGpuLean.Runtime.pixel_swizzle_rb_involution"
+      "primaryLaw": "ProGpuLean.DirectManaged.ios_scroll_norm_unit_when_imprecise"
     },
     {
       "path": "src/SkiaSharp",
       "domain": "imagingArchive",
       "fileCount": 80,
-      "primaryLaw": "ProGpuLean.Imaging.premul_fast_exact_and_bounded"
+      "primaryLaw": "ProGpuLean.DirectManaged.skiasharp_hex_nibble_expand_exact_8bit"
     }
   ],
   "unitCount": 102,

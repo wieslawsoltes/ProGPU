@@ -14,8 +14,8 @@ Every change that **adds, modifies, or refactors shipped ProGPU code** (NuGet pa
 
 ## Three Enforced Gates
 
-1. **100% Shipped Package Inventory Audit** (always runs):
-   Every owned shipped package/crate/unit must be registered in `formal/codebase_manifest.json` and `formal/ProGpuLean/CodebaseCatalog.lean` and linked to a kernel-audited Lean 4 theorem in `formal/laws-manifest.json` (`0 sorry`, `0` custom axioms).
+1. **100% Direct Shipped Package Inventory Audit** (always runs):
+   Every owned shipped package/crate/unit must be registered in `formal/codebase_manifest.json` and `formal/ProGpuLean/CodebaseCatalog.lean`, linked to a **self-anchored** kernel-audited Lean 4 `primaryLaw` in `formal/laws-manifest.json` (`sourceFile` inside that exact unit — zero proxy/borrowed laws, `0 sorry`, `0` custom axioms), AND covered by ≥ 1 direct live source contract in `formal/contracts.json`.
 2. **Zero-Stale Proof Pointer Audit** (always runs):
    Every `sourceFile` in `formal/laws-manifest.json`, `file` in `formal/contracts.json`, and `files` entry in `formal/proof_attestations.json` must exist on disk. Renaming or deleting a proven file without updating its proof anchor fails immediately.
 3. **Added / Changed / Refactored Shipped-Code Diff Gate** (`--base-ref <ref>`):

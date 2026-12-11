@@ -133,14 +133,22 @@ def main() -> int:
 
     manifest = json.loads((formal_dir / "codebase_manifest.json").read_text(encoding="utf-8"))
     laws_manifest = json.loads((formal_dir / "laws-manifest.json").read_text(encoding="utf-8"))
+    contracts_data = json.loads((formal_dir / "contracts.json").read_text(encoding="utf-8"))
     catalog_text = (formal_dir / "ProGpuLean" / "CodebaseCatalog.lean").read_text(encoding="utf-8")
 
-    audited_laws = {entry["theorem"] for entry in laws_manifest.get("laws", [])}
+    audited_laws = {entry["theorem"]: entry for entry in laws_manifest.get("laws", [])}
     entries = manifest["units"]
 
     live = discover_live_units(repo_root)
     manifest_ids = {e["path"] for e in entries}
     live_ids = set(live.keys())
+
+    def owner_of(rel_path: str) -> str | None:
+        norm = rel_path.replace("\\", "/").lstrip("./")
+        matches = [u for u in manifest_ids if norm == u or norm.startswith(u + "/")]
+        return max(matches, key=len) if matches else None
+
+    contracted_units = {owner_of(c.get("file", "")) for c in contracts_data.get("contracts", [])} - {None}
 
     failures: list[str] = []
     uncovered = sorted(live_ids - manifest_ids)
@@ -165,6 +173,15 @@ def main() -> int:
         law = entry["primaryLaw"]
         if law not in audited_laws:
             failures.append(f"Unit {uid} references unaudited law: {law}")
+        else:
+            law_owner = owner_of(audited_laws[law].get("sourceFile", ""))
+            if law_owner != uid:
+                failures.append(
+                    f"Unit {uid} uses proxy/cross-unit primaryLaw {law} "
+                    f"(anchored in {audited_laws[law].get('sourceFile')} -> {law_owner})"
+                )
+        if uid not in contracted_units:
+            failures.append(f"Unit {uid} has no direct live source contract in formal/contracts.json")
 
     if failures:
         print(f"[progpu-codebase] FAIL ({len(failures)} issues):", file=sys.stderr)
@@ -175,9 +192,9 @@ def main() -> int:
     total_files = sum(live.values())
     domains = len({e["domain"] for e in entries})
     print(
-        f"[progpu-codebase] PASS: 100.0% ProGPU codebase coverage verified "
+        f"[progpu-codebase] PASS: 100.0% ProGPU direct codebase coverage verified "
         f"({len(entries)}/{len(live)} units across {domains} domains, {total_files} live source files, "
-        f"0 uncovered, 0 drift, 100% linked to audited Lean laws)."
+        f"0 uncovered, 0 proxy laws, 100% self-anchored Lean laws & direct contracts)."
     )
     return 0
 

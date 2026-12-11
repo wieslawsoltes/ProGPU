@@ -1749,6 +1749,309 @@ private def lawsChunk29 : List LawEntry := [
     summary     := "Avalonia (11) and Drawing (14) NuGet runtime package closures have distinct entries containing Native.Sdk and BinaryCompatibility." }
 ]
 
+private def lawsChunk30 : List LawEntry := [
+  { theoremName := "ProGpuLean.DirectManaged.android_scroll_density_pos_and_precise_iff"
+    subsystem   := "Platform/Android"
+    sourceFile  := "src/ProGPU.Android/AndroidScrollDeltaPolicy.cs"
+    sourceLines := "L14-L36"
+    summary     := "AndroidScrollDeltaPolicy normalizes non-positive density to 1 and sets IsPrecise iff dx!=0 or dy!=0." },
+  { theoremName := "ProGpuLean.DirectManaged.android_pcm16_mix_slice_in_bounds"
+    subsystem   := "Media/Android"
+    sourceFile  := "src/ProGPU.Android.Media/AndroidPcm16Mixer.cs"
+    sourceLines := "L63-L104"
+    summary     := "AndroidPcm16Mixer enforces channelCount in {1,2} and non-overflowing destination slice bounds." },
+  { theoremName := "ProGpuLean.DirectManaged.apple_audio_tap_frame_stride_bounded"
+    subsystem   := "Media/Apple"
+    sourceFile  := "src/ProGPU.Apple.Media/AppleAudioEffectGraph.cs"
+    sourceLines := "L772-L795"
+    summary     := "AppleAudioTapFormat bounds channels to 1..=64 and per-frame byte stride to [4, 256]." },
+  { theoremName := "ProGpuLean.DirectManaged.avalonia_iosurface_pitch_256_aligned"
+    subsystem   := "Avalonia/Interop"
+    sourceFile  := "src/ProGPU.Avalonia/GpuSharingInterop.cs"
+    sourceLines := "L98-L103"
+    summary     := "IOSurface bytesPerRow is 256-byte aligned and tightly encloses width*4." },
+  { theoremName := "ProGpuLean.DirectManaged.avalonia_rendering_v11_contract_valid"
+    subsystem   := "Avalonia/V11"
+    sourceFile  := "src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj"
+    sourceLines := "L3-L14"
+    summary     := "ProGPU.Avalonia.Rendering.V11 targets net10.0, defines AVALONIA11, and is packable." },
+  { theoremName := "ProGpuLean.DirectManaged.silknet_fb_growth_ge_req_and_no_overflow"
+    subsystem   := "Avalonia/SilkNet"
+    sourceFile  := "src/ProGPU.Avalonia.SilkNet/FramebufferStorage.cs"
+    sourceLines := "L23-L45"
+    summary     := "FramebufferStorage geometric growth always satisfies requestedBytes without overflowing int.MaxValue." },
+  { theoremName := "ProGpuLean.DirectManaged.avalonia_silknet_v11_contract_valid"
+    subsystem   := "Avalonia/V11"
+    sourceFile  := "src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj"
+    sourceLines := "L3-L14"
+    summary     := "ProGPU.Avalonia.SilkNet.V11 targets net10.0, defines AVALONIA11, and is packable." },
+  { theoremName := "ProGpuLean.DirectManaged.avalonia_skia_compat_forwards_complete_and_unique"
+    subsystem   := "Compat/Avalonia"
+    sourceFile  := "src/ProGPU.Avalonia.Skia.BinaryCompatibility/TypeForwards.cs"
+    sourceLines := "L3-L5"
+    summary     := "Avalonia Skia binary-compatibility shim forwards all 3 distinct lease interfaces." },
+  { theoremName := "ProGpuLean.DirectManaged.backend_native_tile_composite_valid_iff"
+    subsystem   := "Backend/Native"
+    sourceFile  := "src/ProGPU.Backend.Native/NativeSceneTileComposite.cs"
+    sourceLines := "L27-L34"
+    summary     := "NativeSceneTileComposite.IsValid enforces address modes <= 2, zero reserved fields, and positive extents." },
+  { theoremName := "ProGpuLean.DirectManaged.backend_tests_frame_insets_valid_nonneg_sums"
+    subsystem   := "Tests/Backend"
+    sourceFile  := "src/ProGPU.Backend.Tests/PortableWindowFrameInsetsTests.cs"
+    sourceLines := "L30-L60"
+    summary     := "Valid PortableWindowFrameInsets have non-negative sides and non-negative horizontal/vertical sums." }
+]
+
+private def lawsChunk31 : List LawEntry := [
+  { theoremName := "ProGpuLean.DirectManaged.direct2d_recorder_target_positive_area"
+    subsystem   := "Direct2D"
+    sourceFile  := "src/ProGPU.Direct2D/ProGpuDirect2DSceneRecorder.cs"
+    sourceLines := "L12-L18"
+    summary     := "ProGpuDirect2DSceneRecorder validates strictly positive pixel dimensions and positive DPI." },
+  { theoremName := "ProGpuLean.DirectManaged.fonts_inter_slant_match_strictly_dominates_weight"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Fonts.Inter/InterFontFamily.cs"
+    sourceLines := "L108-L126"
+    summary     := "InterFontFamily 10000 slant penalty strictly dominates any [100,900] weight difference." },
+  { theoremName := "ProGpuLean.DirectManaged.fonts_noto_symbols_precedes_cjk"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Fonts.Noto/NotoFontFamily.cs"
+    sourceLines := "L32-L43"
+    summary     := "NotoFontFamily registers Symbols fallback strictly before CJK JP with unique family names." },
+  { theoremName := "ProGpuLean.DirectManaged.linux_media_annexb_expansion_bounded"
+    subsystem   := "Media/Linux"
+    sourceFile  := "src/ProGPU.Linux.Media/IsoBmffNalAccessUnitReader.cs"
+    sourceLines := "L16-L74"
+    summary     := "ISO-BMFF to Annex-B NAL expansion is bounded by 4x input size." },
+  { theoremName := "ProGpuLean.DirectManaged.linux_media_largest_sample_quarter_cap"
+    subsystem   := "Media/Linux"
+    sourceFile  := "src/ProGPU.Linux.Media/IsoBmffNalAccessUnitReader.cs"
+    sourceLines := "L62-L74"
+    summary     := "largestSample <= MaximumAccessUnitBytes/4 guarantees 4x Annex-B output stays within 256 MiB." },
+  { theoremName := "ProGpuLean.DirectManaged.media_scene_norm_rect_contained_in_unit"
+    subsystem   := "Media/Scene"
+    sourceFile  := "src/ProGPU.Media.Scene/MediaVideoPresentation.cs"
+    sourceLines := "L466-L477"
+    summary     := "ClampNormalizedRect guarantees positive extents contained inside [0, 1]^2." },
+  { theoremName := "ProGpuLean.DirectManaged.benchmarks_stereo_interleave_disjoint_in_bounds"
+    subsystem   := "Benchmarks"
+    sourceFile  := "src/ProGPU.Native.Benchmarks/Pcm16SimdBenchmark.cs"
+    sourceLines := "L144-L166"
+    summary     := "Stereo PCM16 interleave maps frame i to disjoint in-bounds indices 2i and 2i+1." },
+  { theoremName := "ProGpuLean.DirectManaged.managed_sample_dims_positive_and_exact_half"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Native.ManagedSample/Program.cs"
+    sourceLines := "L32-L37"
+    summary     := "ManagedSample software qualification halves 640x360 cleanly to positive 320x180." },
+  { theoremName := "ProGpuLean.DirectManaged.native_sdk_archive_only_policy"
+    subsystem   := "Packaging/NuGet"
+    sourceFile  := "src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj"
+    sourceLines := "L3-L11"
+    summary     := "ProGPU.Native.Sdk packs static archives only without managed build output or dynamic libraries." },
+  { theoremName := "ProGpuLean.DirectManaged.activity_monitor_si_decimals_bounded"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.ActivityMonitor/Presentation/ActivityMetricFormatter.cs"
+    sourceLines := "L7-L20"
+    summary     := "ActivityMetricFormatter always selects decimal precision in {0, 1, 2}." }
+]
+
+private def lawsChunk32 : List LawEntry := [
+  { theoremName := "ProGpuLean.DirectManaged.samples_android_media_lifecycle_balanced"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.Android/Program.cs"
+    sourceLines := "L27-L45"
+    summary     := "Android sample media registration is idempotent on launch and clears on destroy." },
+  { theoremName := "ProGpuLean.DirectManaged.samples_avalonia_percentile_indices_valid"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.Avalonia/AvaloniaSampleBenchmark.cs"
+    sourceLines := "L603-L635"
+    summary     := "Benchmark percentile linear interpolation keeps lowerIndex <= upperIndex < count." },
+  { theoremName := "ProGpuLean.DirectManaged.samples_browser_worklet_gain_nonneg"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.Browser/wwwroot/progpu-audio-worklet-smoke.js"
+    sourceLines := "L11-L44"
+    summary     := "AudioWorklet smoke processor clamps configured gain to finite non-negative values." },
+  { theoremName := "ProGpuLean.DirectManaged.samples_desktop_rgba_size_and_counts"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.Desktop/NativeRepresentativeSceneSample.cs"
+    sourceLines := "L15-L67"
+    summary     := "Representative scene enforces exact 192x128x4=98304 RGBA bytes and DrawCount <= CommandCount." },
+  { theoremName := "ProGpuLean.DirectManaged.samples_uno_frame_delta_bounded"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.Uno/ProGPU.Samples.Uno/MainPage.xaml.cs"
+    sourceLines := "L59-L78"
+    summary     := "Uno sample clamps stalled frame deltas > 100ms to 16ms." },
+  { theoremName := "ProGpuLean.DirectManaged.samples_ios_release_device_is_pure_aot"
+    subsystem   := "Samples"
+    sourceFile  := "src/ProGPU.Samples.iOS/ProGPU.Samples.iOS.csproj"
+    sourceLines := "L4-L20"
+    summary     := "iOS sample disables interpreter on Release ios-arm64 device builds for pure AOT." },
+  { theoremName := "ProGpuLean.DirectManaged.tests_headless_adler32_pack_lossless"
+    subsystem   := "Tests/Headless"
+    sourceFile  := "src/ProGPU.Tests.Headless/PngEncoder.cs"
+    sourceLines := "L129-L139"
+    summary     := "RFC 1950 Adler-32 mod 65521 keeps s1,s2 < 65536 for lossless 16-bit hi/lo packing." },
+  { theoremName := "ProGpuLean.DirectManaged.text_shaping_buffer_growth_bounded"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Text.Shaping/ShapingBuffer.cs"
+    sourceLines := "L12-L70"
+    summary     := "ShapingBuffer exponential growth satisfies req <= newCapacity <= maxGlyphCount." },
+  { theoremName := "ProGpuLean.DirectManaged.uno_staging_pitch_aligned_and_covers"
+    subsystem   := "Platform/Uno"
+    sourceFile  := "src/ProGPU.Uno/ProGpuHostControl.cs"
+    sourceLines := "L181-L188"
+    summary     := "ProGpuHostControl staging row pitch is 256-byte aligned and encloses width*4*height." },
+  { theoremName := "ProGpuLean.DirectManaged.winrt_software_bitmap_valid_and_monotone_dispose"
+    subsystem   := "WinUI/WinRT"
+    sourceFile  := "src/ProGPU.WinRT/Windows/Graphics/Imaging/SoftwareBitmap.cs"
+    sourceLines := "L40-L106"
+    summary     := "SoftwareBitmap enforces known pixel format, positive dimensions, and monotonic disposal." }
+]
+
+private def lawsChunk33 : List LawEntry := [
+  { theoremName := "ProGpuLean.DirectManaged.winui_fluent_theme_init_always_reaches_ready"
+    subsystem   := "WinUI/Themes"
+    sourceFile  := "src/ProGPU.WinUI.Themes.Fluent/FluentThemeResources.cs"
+    sourceLines := "L15-L34"
+    summary     := "FluentThemeResources ensures module initializer executes before resource dictionary lookup." },
+  { theoremName := "ProGpuLean.DirectManaged.windows_media_effect_plan_identity_iff"
+    subsystem   := "Media/Windows"
+    sourceFile  := "src/ProGPU.Windows.Media/WindowsGpuVideoEffectPlan.cs"
+    sourceLines := "L13-L52"
+    summary     := "WindowsGpuVideoEffectPlan.IsIdentity holds iff color transform is identity and blur == 0." },
+  { theoremName := "ProGpuLean.DirectManaged.ios_scroll_norm_unit_when_imprecise"
+    subsystem   := "Platform/iOS"
+    sourceFile  := "src/ProGPU.iOS/IosIndirectScrollPolicy.cs"
+    sourceLines := "L9-L21"
+    summary     := "IosIndirectScrollPolicy normalizes non-zero imprecise scroll deltas to +-1 and preserves precise values." },
+  { theoremName := "ProGpuLean.DirectManaged.skiasharp_hex_nibble_expand_exact_8bit"
+    subsystem   := "Compat/SkiaSharp"
+    sourceFile  := "src/SkiaSharp/SKColor.cs"
+    sourceLines := "L109-L157"
+    summary     := "SKColor short hex nibble expansion n*17 equals (n<<4)|n and stays <= 255." },
+  { theoremName := "ProGpuLean.DirectManaged.skiasharp_nibble_sign_guard_iff"
+    subsystem   := "Compat/SkiaSharp"
+    sourceFile  := "src/SkiaSharp/SKColor.cs"
+    sourceLines := "L109-L128"
+    summary     := "SKColor bitwise-OR negative check accepts nibbles iff all 4 channels are non-negative." },
+  { theoremName := "ProGpuLean.DirectNativeRust.native_browser_readback_row_256_aligned"
+    subsystem   := "Native/Browser"
+    sourceFile  := "src/ProGPU.Native/browser/progpu_native_browser_evidence.cpp"
+    sourceLines := "L146-L148"
+    summary     := "Browser readback row_bytes is 256-byte aligned and tightly encloses width*4." },
+  { theoremName := "ProGpuLean.DirectNativeRust.native_include_conv_kernel_indices_in_bounds"
+    subsystem   := "Native/ABI"
+    sourceFile  := "src/ProGPU.Native/include/progpu_native_layer_effects.h"
+    sourceLines := "L22-L72"
+    summary     := "5x5 layer-effect convolution kernel bounds cols*rows <= 25 with center and 180-deg indices in bounds." },
+  { theoremName := "ProGpuLean.DirectNativeRust.native_geometry_dash_effective_count_even"
+    subsystem   := "Native/Geometry"
+    sourceFile  := "src/ProGPU.Native/src/Geometry/progpu_native_curve_dash.hpp"
+    sourceLines := "L190-L198"
+    summary     := "Curve dash pattern doubling yields even effective_count >= 2 preserving dash/gap parity." },
+  { theoremName := "ProGpuLean.DirectNativeRust.native_image_png_paeth_range_and_roundtrip"
+    subsystem   := "Native/Image"
+    sourceFile  := "src/ProGPU.Native/src/Image/progpu_native_png_filter.cpp"
+    sourceLines := "L11-L79"
+    summary     := "Native PNG Paeth predictor stays in [0,255] without int overflow and unfilters mod 256 losslessly." },
+  { theoremName := "ProGpuLean.DirectNativeRust.native_mil_cache_raster_axis_bounded"
+    subsystem   := "Native/Mil"
+    sourceFile  := "src/ProGPU.Native/src/Mil/progpu_native_cache_raster_frame.hpp"
+    sourceLines := "L36-L54"
+    summary     := "MIL cache raster axis guard prevents uint32 overflow and clamps pixels to [1, limit]." }
+]
+
+private def lawsChunk34 : List LawEntry := [
+  { theoremName := "ProGpuLean.DirectNativeRust.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
+    subsystem   := "Native/Tests"
+    sourceFile  := "src/ProGPU.Native/tests/progpu_native_dawn_contract_tests.cpp"
+    sourceLines := "L118-L181"
+    summary     := "Dawn contract flag oracle rejects unknown high bit 1<<63 and multi-fallback combinations." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_browser_queue_diag_conservation"
+    subsystem   := "Rust/Browser"
+    sourceFile  := "src/ProGPU.Rust/browser/diagnostics.mjs"
+    sourceLines := "L32-L38"
+    summary     := "Browser GPU queue diagnostics conserve completed + pending = submitted under out-of-order completions." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_freetype_load_flags_injective_and_contains_common"
+    subsystem   := "Rust/FreeType"
+    sourceFile  := "src/ProGPU.Rust/freetype/src/lib.rs"
+    sourceLines := "L52-L63"
+    summary     := "FreeType OutlineTarget::load_flags is injective across all 4 variants and preserves common=32904 bits." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_backdrop_extent_positive_and_subrect_in_unit"
+    subsystem   := "Rust/Backdrop"
+    sourceFile  := "src/ProGPU.Rust/src/backdrop/vertices.rs"
+    sourceLines := "L41-L58"
+    summary     := "Backdrop texture extent clamp max(1, v) prevents zero-division and keeps valid subrects in unit UV." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_effects_workgroup16_exact_cover"
+    subsystem   := "Rust/Effects"
+    sourceFile  := "src/ProGPU.Rust/src/effects/gpu.rs"
+    sourceLines := "L194-L195"
+    summary     := "16x16 compute dispatch ceiling division (size+15)/16 gives minimal complete pixel coverage." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_hit_query_summary_slot_always_in_bounds"
+    subsystem   := "Rust/HitQuery"
+    sourceFile  := "src/ProGPU.Rust/src/hit_query/gpu/readback.rs"
+    sourceLines := "L212-L222"
+    summary     := "Hit-query readback reserves >= 1 summary slot with exact 32-byte record alignment." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_image_effect_quat_row0_norm_sq"
+    subsystem   := "Rust/ImageEffect"
+    sourceFile  := "src/ProGPU.Rust/src/image_effect/managed.rs"
+    sourceLines := "L40-L58"
+    summary     := "Spherical-projection quaternion-to-rotation row-0 preserves SO(3) squared norm s^2." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_image_filter_morphology_taps_bounded"
+    subsystem   := "Rust/ImageFilter"
+    sourceFile  := "src/ProGPU.Rust/src/image_filter/parameters.rs"
+    sourceLines := "L10-L35"
+    summary     := "MorphologyParams admits only unit axis directions with radius <= 128 (tap count 1..=257)." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_native_geometry_two_rect_grid_bounds"
+    subsystem   := "Rust/NativeGeometry"
+    sourceFile  := "src/ProGPU.Rust/src/native_geometry/query/compat/rectangle_boolean.rs"
+    sourceLines := "L58-L81"
+    summary     := "Two-rectangle Boolean grid has <= 9 cells and <= 36 boundary edges fitting fixed [GridEdge; 36]." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_paint_shoelace_edge_antisymmetric"
+    subsystem   := "Rust/Paint"
+    sourceFile  := "src/ProGPU.Rust/src/paint/fill_path/winding.rs"
+    sourceLines := "L49-L62"
+    summary     := "Shoelace 2D cross-product term is antisymmetric under edge reversal." }
+]
+
+private def lawsChunk35 : List LawEntry := [
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_paint_shoelace_triangle_translation_invariant"
+    subsystem   := "Rust/Paint"
+    sourceFile  := "src/ProGPU.Rust/src/paint/fill_path/winding.rs"
+    sourceLines := "L49-L62"
+    summary     := "Shoelace signed polygon area is strictly invariant under 2D translation." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_picture_archive_nullable_count_roundtrip"
+    subsystem   := "Rust/PictureArchive"
+    sourceFile  := "src/ProGPU.Rust/src/picture_archive/io.rs"
+    sourceLines := "L52-L61"
+    summary     := "PictureArchive nullable count encoding (None=-1, Some(n)=n) round-trips losslessly." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_runtime_effect_uniform_size_aligned4_and_bounded"
+    subsystem   := "Rust/RuntimeEffect"
+    sourceFile  := "src/ProGPU.Rust/src/runtime_effect/bindings.rs"
+    sourceLines := "L37-L57"
+    summary     := "RuntimeUniformValue::size is 4-byte aligned and bounded by i32::MAX." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_shader_gradient_weights_partition_of_unity"
+    subsystem   := "Rust/Shader"
+    sourceFile  := "src/ProGPU.Rust/src/shader/gradient.rs"
+    sourceLines := "L96-L111"
+    summary     := "Clamped monotone gradient average_color stop intervals telescope to exact partition of unity." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_shader_toy_redaction_preserves_byte_length"
+    subsystem   := "Rust/ShaderToy"
+    sourceFile  := "src/ProGPU.Rust/src/shader_toy/glsl.rs"
+    sourceLines := "L142-L195"
+    summary     := "GLSL declaration redaction with ASCII spaces preserves exact source byte length without underflow." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_vector_round_rect_scaled_radii_non_overlap"
+    subsystem   := "Rust/Vector"
+    sourceFile  := "src/ProGPU.Rust/src/vector/round_rect.rs"
+    sourceLines := "L190-L200"
+    summary     := "Nine-patch corner radius proportional scaling guarantees scale*(l+r)<=W and scale*(t+b)<=H." },
+  { theoremName := "ProGpuLean.DirectNativeRust.rust_tests_ray_tracing_luma_bounds"
+    subsystem   := "Rust/Tests"
+    sourceFile  := "src/ProGPU.Rust/tests/ray_tracing.rs"
+    sourceLines := "L73-L81"
+    summary     := "RGB8 ray-tracing test luma (r+g+b)/3 never overflows u16 and lies in [min, max] subset [0, 255]." }
+]
+
 def allLaws : List LawEntry :=
   lawsChunk0 ++
   lawsChunk1 ++
@@ -1779,6 +2082,12 @@ def allLaws : List LawEntry :=
   lawsChunk26 ++
   lawsChunk27 ++
   lawsChunk28 ++
-  lawsChunk29
+  lawsChunk29 ++
+  lawsChunk30 ++
+  lawsChunk31 ++
+  lawsChunk32 ++
+  lawsChunk33 ++
+  lawsChunk34 ++
+  lawsChunk35
 
 end ProGpuLean.Registry

@@ -496,12 +496,27 @@ def check_gate(
         failures.append(
             f"Uncovered shipped ProGPU packages/units ({len(missing_from_manifest)}): {missing_from_manifest}"
         )
-    for uid in sorted(shipped_units & set(manifest_units.keys())):
+    all_manifest_ids = set(manifest_units.keys())
+
+    def owner_of_path(rel_path: str) -> str | None:
+        norm = _norm(rel_path)
+        matches = [u for u in all_manifest_ids if norm == u or norm.startswith(u + "/")]
+        return max(matches, key=len) if matches else None
+
+    for uid in sorted(shipped_units & all_manifest_ids):
         if f'"{uid}"' not in catalog_text:
             failures.append(f"Shipped unit missing from CodebaseCatalog.lean: {uid}")
         plaw = unit_primary_laws[uid]
         if plaw not in audited_laws:
             failures.append(f"Shipped unit '{uid}' references unaudited primaryLaw '{plaw}'")
+        else:
+            src_owner = owner_of_path(audited_laws[plaw].get("sourceFile", ""))
+            if src_owner != uid:
+                failures.append(
+                    f"Shipped unit '{uid}' uses proxy/cross-unit primaryLaw '{plaw}' "
+                    f"(sourceFile={audited_laws[plaw].get('sourceFile')} -> {src_owner}); "
+                    f"every shipped unit must have a self-anchored primaryLaw."
+                )
 
     # ---- Gate 2: Zero-Stale Proof Pointers & Attestation Integrity ----
     stale_law_files: list[str] = []

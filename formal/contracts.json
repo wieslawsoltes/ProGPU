@@ -698,6 +698,353 @@
       "file": "src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj",
       "pattern": "<IsPackable>(true)</IsPackable>",
       "expected": "true"
+    },
+    {
+      "id": "direct.android.scroll_precise",
+      "file": "src/ProGPU.Android/AndroidScrollDeltaPolicy.cs",
+      "pattern": "return new AndroidScrollDelta\\(x, y, IsPrecise: x != 0f \\|\\| y != 0f\\);"
+    },
+    {
+      "id": "direct.android_media.pcm_channels",
+      "file": "src/ProGPU.Android.Media/AndroidPcm16Mixer.cs",
+      "pattern": "if \\(channelCount is not \\(1u or 2u\\)\\)"
+    },
+    {
+      "id": "direct.apple_media.tap_channels",
+      "file": "src/ProGPU.Apple.Media/AppleAudioEffectGraph.cs",
+      "pattern": "value\\.ChannelsPerFrame is >= 1 and <= 64;"
+    },
+    {
+      "id": "direct.avalonia.iosurface_pitch",
+      "file": "src/ProGPU.Avalonia/GpuSharingInterop.cs",
+      "pattern": "uint bytesPerRow = \\(width \\* 4 \\+ 255\\) & ~255u;"
+    },
+    {
+      "id": "direct.avalonia_rendering_v11.define",
+      "file": "src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj",
+      "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>"
+    },
+    {
+      "id": "direct.avalonia_silknet.fb_growth",
+      "file": "src/ProGPU.Avalonia.SilkNet/FramebufferStorage.cs",
+      "pattern": ": _capacity <= int\\.MaxValue / 2"
+    },
+    {
+      "id": "direct.avalonia_silknet_v11.define",
+      "file": "src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj",
+      "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>"
+    },
+    {
+      "id": "direct.avalonia_skia_compat.forward",
+      "file": "src/ProGPU.Avalonia.Skia.BinaryCompatibility/TypeForwards.cs",
+      "pattern": "\\[assembly: TypeForwardedTo\\(typeof\\(Avalonia\\.Skia\\.ISkiaSharpApiLeaseFeature\\)\\)\\]"
+    },
+    {
+      "id": "direct.backend_native.tile_composite",
+      "file": "src/ProGPU.Backend.Native/NativeSceneTileComposite.cs",
+      "pattern": "AddressU <= 2 && AddressV <= 2 && Reserved == 0 && Reserved0 == 0 && Reserved1 == 0 &&"
+    },
+    {
+      "id": "direct.backend_tests.frame_insets",
+      "file": "src/ProGPU.Backend.Tests/PortableWindowFrameInsetsTests.cs",
+      "pattern": "Assert\\.False\\(new PortableWindowFrameInsets\\(left, top, right, bottom\\)\\.IsValid\\);"
+    },
+    {
+      "id": "direct.direct2d.recorder_dpi",
+      "file": "src/ProGPU.Direct2D/ProGpuDirect2DSceneRecorder.cs",
+      "pattern": "!float\\.IsFinite\\(DpiX\\) \\|\\| !float\\.IsFinite\\(DpiY\\) \\|\\| DpiX <= 0f \\|\\| DpiY <= 0f\\)"
+    },
+    {
+      "id": "direct.fonts_inter.slant_penalty",
+      "file": "src/ProGPU.Fonts.Inter/InterFontFamily.cs",
+      "pattern": "\\(candidate\\.Style\\.Slant == slant \\? 0 : 10_000\\);"
+    },
+    {
+      "id": "direct.fonts_noto.symbols_fallback",
+      "file": "src/ProGPU.Fonts.Noto/NotoFontFamily.cs",
+      "pattern": "manager\\.RegisterFont\\(SymbolsFamilyName, s_symbols, FontStyleRequest\\.Normal, isFallback: true\\);"
+    },
+    {
+      "id": "direct.linux_media.nal_quarter_cap",
+      "file": "src/ProGPU.Linux.Media/IsoBmffNalAccessUnitReader.cs",
+      "pattern": "if \\(largestSample > MaximumAccessUnitBytes / 4\\)"
+    },
+    {
+      "id": "direct.media_scene.clamp_norm_rect",
+      "file": "src/ProGPU.Media.Scene/MediaVideoPresentation.cs",
+      "pattern": "float width = Math\\.Clamp\\(value\\.Z, 0f, 1f - x\\);"
+    },
+    {
+      "id": "direct.native_benchmarks.stereo_even",
+      "file": "src/ProGPU.Native.Benchmarks/Pcm16SimdBenchmark.cs",
+      "pattern": "destination\\[frame \\* 2\\] = left\\[frame\\];"
+    },
+    {
+      "id": "direct.native_managed_sample.half_w",
+      "file": "src/ProGPU.Native.ManagedSample/Program.cs",
+      "pattern": "uint width = softwareAdapterQualification \\? fullWidth / 2U : fullWidth;"
+    },
+    {
+      "id": "direct.native_sdk.no_build_output",
+      "file": "src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj",
+      "pattern": "<IncludeBuildOutput>false</IncludeBuildOutput>"
+    },
+    {
+      "id": "direct.samples_activity.si_decimals",
+      "file": "src/ProGPU.Samples.ActivityMonitor/Presentation/ActivityMetricFormatter.cs",
+      "pattern": "int decimals = suffix == 0 \\? 0 : value >= 100 \\? 0 : value >= 10 \\? 1 : 2;"
+    },
+    {
+      "id": "direct.samples_android.dispose_reg",
+      "file": "src/ProGPU.Samples.Android/Program.cs",
+      "pattern": "_mediaRegistration\\?\\.Dispose\\(\\);"
+    },
+    {
+      "id": "direct.samples_avalonia.percentile",
+      "file": "src/ProGPU.Samples.Avalonia/AvaloniaSampleBenchmark.cs",
+      "pattern": "int upperIndex = Math\\.Min\\(count - 1, lowerIndex \\+ 1\\);"
+    },
+    {
+      "id": "direct.samples_browser.worklet_gain",
+      "file": "src/ProGPU.Samples.Browser/wwwroot/progpu-audio-worklet-smoke.js",
+      "pattern": "target\\[frame\\] = source\\[frame\\] \\* this\\.gain;"
+    },
+    {
+      "id": "direct.samples_desktop.rgba_len",
+      "file": "src/ProGPU.Samples.Desktop/NativeRepresentativeSceneSample.cs",
+      "pattern": "if \\(imagePixels\\.Length != ImageWidth \\* ImageHeight \\* 4\\)"
+    },
+    {
+      "id": "direct.samples_uno.delta_clamp",
+      "file": "src/ProGPU.Samples.Uno/ProGPU.Samples.Uno/MainPage.xaml.cs",
+      "pattern": "if \\(delta > 0\\.1\\) delta = 0\\.016;"
+    },
+    {
+      "id": "direct.samples_ios.aot_interpreter",
+      "file": "src/ProGPU.Samples.iOS/ProGPU.Samples.iOS.csproj",
+      "pattern": "<UseInterpreter Condition=\\\"'\\$\\(Configuration\\)' == 'Debug' or '\\$\\(RuntimeIdentifier\\)' == 'iossimulator-arm64'\\\">true</UseInterpreter>"
+    },
+    {
+      "id": "direct.tests_headless.adler32_mod",
+      "file": "src/ProGPU.Tests.Headless/PngEncoder.cs",
+      "pattern": "s1 = \\(s1 \\+ data\\[i\\]\\) % 65521;"
+    },
+    {
+      "id": "direct.text_shaping.buffer_grow",
+      "file": "src/ProGPU.Text.Shaping/ShapingBuffer.cs",
+      "pattern": "Math\\.Max\\(capacity, Math\\.Max\\(32, checked\\(current\\.Length \\* 2\\)\\)\\)\\);"
+    },
+    {
+      "id": "direct.uno.staging_pitch",
+      "file": "src/ProGPU.Uno/ProGpuHostControl.cs",
+      "pattern": "_bytesPerRow = \\(unalignedBytesPerRow \\+ 255\\) & ~255u;"
+    },
+    {
+      "id": "direct.winrt.software_bitmap_width",
+      "file": "src/ProGPU.WinRT/Windows/Graphics/Imaging/SoftwareBitmap.cs",
+      "pattern": "if \\(width <= 0\\)"
+    },
+    {
+      "id": "direct.winui_fluent.module_ctor",
+      "file": "src/ProGPU.WinUI.Themes.Fluent/FluentThemeResources.cs",
+      "pattern": "RuntimeHelpers\\.RunModuleConstructor\\(typeof\\(FluentThemeResources\\)\\.Module\\.ModuleHandle\\);"
+    },
+    {
+      "id": "direct.windows_media.blur_positive",
+      "file": "src/ProGPU.Windows.Media/WindowsGpuVideoEffectPlan.cs",
+      "pattern": "BlurStandardDeviation > 0f;"
+    },
+    {
+      "id": "direct.ios.scroll_copysign",
+      "file": "src/ProGPU.iOS/IosIndirectScrollPolicy.cs",
+      "pattern": "precise \\|\\| value == 0f \\? value : MathF\\.CopySign\\(1f, value\\);"
+    },
+    {
+      "id": "direct.skiasharp.nibble_or_neg",
+      "file": "src/SkiaSharp/SKColor.cs",
+      "pattern": "if \\(\\(alpha \\| red \\| green \\| blue\\) < 0\\)"
+    },
+    {
+      "id": "direct.native_browser.row_256",
+      "file": "src/ProGPU.Native/browser/progpu_native_browser_evidence.cpp",
+      "pattern": "const std::uint32_t row_bytes = \\(width \\* 4U \\+ 255U\\) & ~255U;"
+    },
+    {
+      "id": "direct.native_include.max_kernel_25",
+      "file": "src/ProGPU.Native/include/progpu_native_layer_effects.h",
+      "pattern": "PROGPU_NATIVE_LAYER_EFFECT_MAX_KERNEL_ELEMENTS = 25,"
+    },
+    {
+      "id": "direct.native_geometry.dash_even",
+      "file": "src/ProGPU.Native/src/Geometry/progpu_native_curve_dash.hpp",
+      "pattern": "\\(source\\.size\\(\\) & 1U\\) == 0U \\? source\\.size\\(\\) : source\\.size\\(\\) \\* 2U;"
+    },
+    {
+      "id": "direct.native_image.png_paeth",
+      "file": "src/ProGPU.Native/src/Image/progpu_native_png_filter.cpp",
+      "pattern": "const auto prediction = a \\+ b - c;"
+    },
+    {
+      "id": "direct.native_mil.cache_u32_guard",
+      "file": "src/ProGPU.Native/src/Mil/progpu_native_cache_raster_frame.hpp",
+      "pattern": "if \\(increment && integer == UINT32_MAX\\) return false;"
+    },
+    {
+      "id": "direct.native_tests.dawn_high_bit",
+      "file": "src/ProGPU.Native/tests/progpu_native_dawn_contract_tests.cpp",
+      "pattern": "options\\.flags = 1ULL << 63U;"
+    },
+    {
+      "id": "direct.rust_browser.queue_diag",
+      "file": "src/ProGPU.Rust/browser/diagnostics.mjs",
+      "pattern": "const newlyCompleted=sequence-state\\.completed;if\\(newlyCompleted>0\\)"
+    },
+    {
+      "id": "direct.rust_freetype.common_flags",
+      "file": "src/ProGPU.Rust/freetype/src/lib.rs",
+      "pattern": "let common = \\(1 << 3\\) \\| \\(1 << 15\\) \\| \\(1 << 7\\);"
+    },
+    {
+      "id": "direct.rust_backdrop.extent_min1",
+      "file": "src/ProGPU.Rust/src/backdrop/vertices.rs",
+      "pattern": "let size = image\\.size\\(\\)\\.map\\(\\|v\\| \\(v as f32\\)\\.max\\(1\\.0\\)\\);"
+    },
+    {
+      "id": "direct.rust_effects.wg16_div_ceil",
+      "file": "src/ProGPU.Rust/src/effects/gpu.rs",
+      "pattern": "let workgroups = size\\.map\\(\\|v\\| v\\.div_ceil\\(16\\)\\);"
+    },
+    {
+      "id": "direct.rust_hit_query.summary_slot",
+      "file": "src/ProGPU.Rust/src/hit_query/gpu/readback.rs",
+      "pattern": "let count = self\\.capacity\\.map_or\\(1, \\|n\\| n \\+ 1\\);"
+    },
+    {
+      "id": "direct.rust_image_effect.quat_row0",
+      "file": "src/ProGPU.Rust/src/image_effect/managed.rs",
+      "pattern": "\\[1\\.0 - 2\\.0 \\* \\(yy \\+ zz\\), 2\\.0 \\* \\(xy \\+ wz\\), 2\\.0 \\* \\(xz - wy\\), 0\\.0\\],"
+    },
+    {
+      "id": "direct.rust_image_filter.morph_guard",
+      "file": "src/ProGPU.Rust/src/image_filter/parameters.rs",
+      "pattern": "if !matches!\\(self\\.direction, \\[1, 0\\] \\| \\[0, 1\\]\\) \\|\\| self\\.radius > 128 \\|\\| self\\.dilate > 1 \\{"
+    },
+    {
+      "id": "direct.rust_native_geom.grid_36",
+      "file": "src/ProGPU.Rust/src/native_geometry/query/compat/rectangle_boolean.rs",
+      "pattern": "let mut edges = \\[GridEdge::default\\(\\); 36\\];"
+    },
+    {
+      "id": "direct.rust_paint.shoelace_twice",
+      "file": "src/ProGPU.Rust/src/paint/fill_path/winding.rs",
+      "pattern": "twice \\+= previous\\[0\\] \\* current\\[1\\] - current\\[0\\] \\* previous\\[1\\];"
+    },
+    {
+      "id": "direct.rust_pic_archive.max_array",
+      "file": "src/ProGPU.Rust/src/picture_archive/io.rs",
+      "pattern": "if count < 0 \\|\\| count as usize > MAX_ARRAY_ELEMENTS \\{"
+    },
+    {
+      "id": "direct.rust_runtime_eff.i32_max",
+      "file": "src/ProGPU.Rust/src/runtime_effect/bindings.rs",
+      "pattern": "\\.filter\\(\\|&v\\| v <= i32::MAX as usize\\)"
+    },
+    {
+      "id": "direct.rust_shader.grad_clamp",
+      "file": "src/ProGPU.Rust/src/shader/gradient.rs",
+      "pattern": "let offset = clamp\\(pair\\[1\\]\\.offset, previous, 1\\.0\\);"
+    },
+    {
+      "id": "direct.rust_shader_toy.space_repeat",
+      "file": "src/ProGPU.Rust/src/shader_toy/glsl.rs",
+      "pattern": "normalized\\.push_str\\(&\\\" \\\"\\.repeat\\(remove\\.len\\(\\)\\)\\);"
+    },
+    {
+      "id": "direct.rust_vector.round_rect_scale",
+      "file": "src/ProGPU.Rust/src/vector/round_rect.rs",
+      "pattern": "scale = minimum\\(scale, self\\.height\\(\\) / \\(t \\+ b\\)\\);"
+    },
+    {
+      "id": "direct.rust_tests.ray_luma",
+      "file": "src/ProGPU.Rust/tests/ray_tracing.rs",
+      "pattern": "let luma = \\(\\(u16::from\\(px\\[0\\]\\) \\+ u16::from\\(px\\[1\\]\\) \\+ u16::from\\(px\\[2\\]\\)\\) / 3\\) as u8;"
+    },
+    {
+      "id": "direct.backend_dawn.present_policy",
+      "file": "src/ProGPU.Backend.Dawn/DawnSurfacePresentModePolicy.cs",
+      "pattern": "internal static W\\.PresentMode Select\\(bool vsync, ReadOnlySpan<W\\.PresentMode> modes\\)"
+    },
+    {
+      "id": "direct.browser.media_comp_wgsl",
+      "file": "src/ProGPU.Browser/Shaders/BrowserMediaComposition.wgsl",
+      "pattern": "fn fs_main\\(input: VertexOutput\\) -> @location\\(0\\) vec4<f32> \\{"
+    },
+    {
+      "id": "direct.layout.grid_length_star",
+      "file": "src/ProGPU.Layout/LayoutContainers.cs",
+      "pattern": "public static GridLength Star\\(float weight = 1f\\) => new\\(weight, GridUnitType\\.Star\\);"
+    },
+    {
+      "id": "direct.media_editing.media_clip",
+      "file": "src/ProGPU.Media.Editing/MediaEditing.cs",
+      "pattern": "public sealed class MediaClip"
+    },
+    {
+      "id": "direct.native_d2d.valid_color",
+      "file": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_render_target.cpp",
+      "pattern": "\\[\\[nodiscard\\]\\] bool valid_color\\(const color_f& value\\) noexcept"
+    },
+    {
+      "id": "direct.native_hit.page_layout",
+      "file": "src/ProGPU.Native/src/HitTesting/progpu_native_hit_testing_validation.hpp",
+      "pattern": "struct hit_test_page_layout final \\{"
+    },
+    {
+      "id": "direct.rust_comp.cached_picture",
+      "file": "src/ProGPU.Rust/src/composition/cached_picture.rs",
+      "pattern": "pub struct CachedPictureSnapshot \\{"
+    },
+    {
+      "id": "direct.rust_mask.clip_path",
+      "file": "src/ProGPU.Rust/src/mask/clip.rs",
+      "pattern": "pub struct ClipPath \\{"
+    },
+    {
+      "id": "direct.rust_mesh3d.proj_camera",
+      "file": "src/ProGPU.Rust/src/mesh3d/camera.rs",
+      "pattern": "pub struct ProjectionCamera \\{"
+    },
+    {
+      "id": "direct.rust_path.atlas_border2",
+      "file": "src/ProGPU.Rust/src/path/managed_atlas/packing.rs",
+      "pattern": "const BORDER: u32 = (2);",
+      "expected": "2"
+    },
+    {
+      "id": "direct.rust_renderer.bounded_mask",
+      "file": "src/ProGPU.Rust/src/renderer/bounded_mask/pipeline.rs",
+      "pattern": "pub\\(in crate::renderer\\) struct BoundedMaskPipelines \\{"
+    },
+    {
+      "id": "direct.rust_scene.layer_blend",
+      "file": "src/ProGPU.Rust/src/scene/layer.rs",
+      "pattern": "pub enum LayerBlend \\{"
+    },
+    {
+      "id": "direct.scene_native.brush_table",
+      "file": "src/ProGPU.Scene.Native/NativeBrushTableBuilder.cs",
+      "pattern": "const int recordsPerFamily = (4);",
+      "expected": "4"
+    },
+    {
+      "id": "direct.tests.binary_glyph_trace",
+      "file": "src/ProGPU.Tests/Shaders/BinaryGlyphVisitTrace.wgsl",
+      "pattern": "fn cs_trace\\(@builtin\\(workgroup_id\\) group: vec3<u32>, @builtin\\(local_invocation_index\\) lane: u32\\) \\{"
+    },
+    {
+      "id": "direct.virtualization.hipow2",
+      "file": "src/ProGPU.Virtualization/VariableSizeIndex.cs",
+      "pattern": "private static int HighestPowerOfTwoAtMost\\(int value\\)"
     }
   ]
 }

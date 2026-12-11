@@ -237,6 +237,17 @@ private def handleLine (line : String) : String :=
     | none => "err"
   | ["dx12_rid", rid] =>
     if ProGpuLean.Runtime.dx12RidSelected rid then "1" else "0"
+  | ["adler32_step", s1, s2, b] =>
+    let (s1', s2') := ProGpuLean.DirectManaged.adler32Step (s1.toNat?.getD 1) (s2.toNat?.getD 0) (b.toNat?.getD 0)
+    toString (ProGpuLean.DirectManaged.adler32Pack s1' s2')
+  | ["hex_nibble", n] =>
+    toString (ProGpuLean.DirectManaged.expandHexNibble (n.toNat?.getD 0))
+  | ["dash_eff", n] =>
+    toString (ProGpuLean.DirectNativeRust.effectiveDashCount (n.toNat?.getD 1))
+  | ["wg16", sz] =>
+    toString (ProGpuLean.DirectNativeRust.effectsWorkgroups16 (sz.toNat?.getD 1))
+  | ["rgb8_luma", r, g, b] =>
+    toString (ProGpuLean.DirectNativeRust.rgb8Luma (r.toNat?.getD 0) (g.toNat?.getD 0) (b.toNat?.getD 0))
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

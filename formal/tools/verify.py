@@ -125,6 +125,11 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("browser_grow 256 67108860 10", "err"),
     ("dx12_rid win-x64", "1"),
     ("dx12_rid linux-x64", "0"),
+    ("adler32_step 1 0 65", "4325442"),
+    ("hex_nibble 15", "255"),
+    ("dash_eff 3", "6"),
+    ("wg16 17", "2"),
+    ("rgb8_luma 100 200 255", "185"),
 ]
 
 
