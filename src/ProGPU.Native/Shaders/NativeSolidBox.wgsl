@@ -116,10 +116,7 @@ fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
                 select(length(vec2<f32>(localDx.x, localDy.x)), abs(localDx.x), localDy.x == 0.0),
                 select(length(vec2<f32>(localDx.y, localDy.y)), abs(localDy.y), localDx.y == 0.0)),
             vec2<f32>(0.0001));
-        let aaCov = select(
-            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
-            vec2<f32>(1.0),
-            edgeDistance <= -0.5 * edgeWidth);
+        let aaCov = vec2<f32>(1.0) - smoothstep(-0.5 * edgeWidth, 0.5 * edgeWidth, edgeDistance);
         let aliasedCov = select(vec2<f32>(0.0), vec2<f32>(1.0), edgeDistance <= vec2<f32>(0.0));
         let cov = select(aaCov, aliasedCov, aliasedEdge);
         shapeAlpha = cov.x * cov.y;
@@ -137,7 +134,7 @@ fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
         let fw = max(
             select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
             0.0001);
-        let aaAlpha = select(clamp(0.5 - shapeDist / fw, 0.0, 1.0), 1.0, shapeDist <= -0.5 * fw);
+        let aaAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, shapeDist);
         let aliasedAlpha = select(0.0, 1.0, shapeDist <= 0.0);
         shapeAlpha = select(aaAlpha, aliasedAlpha, aliasedEdge);
     }

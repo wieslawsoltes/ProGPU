@@ -1099,10 +1099,10 @@ fn solid_rect_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
     if (input.strokeThickness <= 0.0) {
         // Match the general fill-rectangle path exactly: separable derivative AA
         // keeps axis-aligned one-pixel edges crisp and remains affine-safe.
-        let antialiasedCoverage = select(
-            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
-            vec2<f32>(1.0),
-            edgeDistance <= -0.5 * edgeWidth);
+        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
+            -0.5 * edgeWidth,
+            0.5 * edgeWidth,
+            edgeDistance);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -1110,10 +1110,10 @@ fn solid_rect_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
         let coverage = select(antialiasedCoverage, aliasedCoverage, aliasedEdge);
         shapeAlpha = coverage.x * coverage.y;
     } else {
-        let antialiasedAlpha = select(
-            clamp(0.5 - strokeDistance / strokeFilterWidth, 0.0, 1.0),
-            1.0,
-            strokeDistance <= -0.5 * strokeFilterWidth);
+        let antialiasedAlpha = 1.0 - smoothstep(
+            -0.5 * strokeFilterWidth,
+            0.5 * strokeFilterWidth,
+            strokeDistance);
         let aliasedAlpha = select(0.0, 1.0, strokeDistance <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }
@@ -1214,10 +1214,10 @@ fn solid_rounded_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
     let filterWidth = max(
         select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
         0.0001);
-    let antialiasedAlpha = select(
-        clamp(0.5 - shapeDistance / filterWidth, 0.0, 1.0),
-        1.0,
-        shapeDistance <= -0.5 * filterWidth);
+    let antialiasedAlpha = 1.0 - smoothstep(
+        -0.5 * filterWidth,
+        0.5 * filterWidth,
+        shapeDistance);
     let aliasedAlpha = select(0.0, 1.0, shapeDistance <= 0.0);
     let shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     if (shapeAlpha <= 0.0 || maskAlpha <= 0.0) {
@@ -1634,10 +1634,10 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
                 select(length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)), abs(atlasCoordDx.x), atlasCoordDy.x == 0.0),
                 select(length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y)), abs(atlasCoordDy.y), atlasCoordDx.y == 0.0)),
             vec2<f32>(0.0001));
-        let antialiasedCoverage = select(
-            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
-            vec2<f32>(1.0),
-            edgeDistance <= -0.5 * edgeWidth);
+        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
+            -0.5 * edgeWidth,
+            0.5 * edgeWidth,
+            edgeDistance);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -1717,7 +1717,7 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
         } else {
             d_shape = d;
         }
-        let antialiasedAlpha = select(clamp(0.5 - d_shape / fw, 0.0, 1.0), 1.0, d_shape <= -0.5 * fw);
+        let antialiasedAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, d_shape);
         let aliasedAlpha = select(0.0, 1.0, d_shape <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     } else if (sType == 28u) {
@@ -2424,10 +2424,10 @@ fn analytic_solid_box_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
                 select(length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)), abs(atlasCoordDx.x), atlasCoordDy.x == 0.0),
                 select(length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y)), abs(atlasCoordDy.y), atlasCoordDx.y == 0.0)),
             vec2<f32>(0.0001));
-        let antialiasedCoverage = select(
-            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
-            vec2<f32>(1.0),
-            edgeDistance <= -0.5 * edgeWidth);
+        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
+            -0.5 * edgeWidth,
+            0.5 * edgeWidth,
+            edgeDistance);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -2446,7 +2446,7 @@ fn analytic_solid_box_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
         let fw = max(
             select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
             0.0001);
-        let antialiasedAlpha = select(clamp(0.5 - d / fw, 0.0, 1.0), 1.0, d <= -0.5 * fw);
+        let antialiasedAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, d);
         let aliasedAlpha = select(0.0, 1.0, d <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }

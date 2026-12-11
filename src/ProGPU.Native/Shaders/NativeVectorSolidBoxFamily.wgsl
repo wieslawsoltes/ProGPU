@@ -142,10 +142,10 @@ fn fs_solid_box_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
                 select(length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)), abs(atlasCoordDx.x), atlasCoordDy.x == 0.0),
                 select(length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y)), abs(atlasCoordDy.y), atlasCoordDx.y == 0.0)),
             vec2<f32>(0.0001));
-        let antialiasedCoverage = select(
-            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
-            vec2<f32>(1.0),
-            edgeDistance <= -0.5 * edgeWidth);
+        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
+            -0.5 * edgeWidth,
+            0.5 * edgeWidth,
+            edgeDistance);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -164,7 +164,7 @@ fn fs_solid_box_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
         let fw = max(
             select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
             0.0001);
-        let antialiasedAlpha = select(clamp(0.5 - d / fw, 0.0, 1.0), 1.0, d <= -0.5 * fw);
+        let antialiasedAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, d);
         let aliasedAlpha = select(0.0, 1.0, d <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }

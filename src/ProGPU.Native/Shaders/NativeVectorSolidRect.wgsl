@@ -89,10 +89,10 @@ fn fs_solid_rect_main_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
 
     var shapeAlpha = 1.0;
     if (input.strokeThickness <= 0.0) {
-        let antialiasedCoverage = select(
-            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
-            vec2<f32>(1.0),
-            edgeDistance <= -0.5 * edgeWidth);
+        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
+            -0.5 * edgeWidth,
+            0.5 * edgeWidth,
+            edgeDistance);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -100,10 +100,10 @@ fn fs_solid_rect_main_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
         let coverage = select(antialiasedCoverage, aliasedCoverage, aliasedEdge);
         shapeAlpha = coverage.x * coverage.y;
     } else {
-        let antialiasedAlpha = select(
-            clamp(0.5 - strokeDistance / strokeFilterWidth, 0.0, 1.0),
-            1.0,
-            strokeDistance <= -0.5 * strokeFilterWidth);
+        let antialiasedAlpha = 1.0 - smoothstep(
+            -0.5 * strokeFilterWidth,
+            0.5 * strokeFilterWidth,
+            strokeDistance);
         let aliasedAlpha = select(0.0, 1.0, strokeDistance <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }
