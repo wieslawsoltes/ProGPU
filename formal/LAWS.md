@@ -1,6 +1,6 @@
 # ProGPU-Lean Verified Laws Catalog
 
-> Auto-generated and kernel-audited by `progpu-audit` (`Lean 4.14.0`). Total registered laws: **297** (0 `sorry`, 0 custom axioms).
+> Auto-generated and kernel-audited by `progpu-audit` (`Lean 4.14.0`). Total registered laws: **309** (0 `sorry`, 0 custom axioms).
 
 | Subsystem | Theorem | Source Anchor | Axioms | Summary |
 |---|---|---|---|---|
@@ -301,3 +301,15 @@
 | Codebase/Catalog | `ProGpuLean.progpu_codebase_catalog_unique_paths` | `formal/ProGpuLean/CodebaseCatalog.lean:L1-L260` | `propext` | All 92 ProGPU codebase catalog entries have strictly unique paths (O(N) chunked sorted proof). |
 | Codebase/Catalog | `ProGpuLean.progpu_codebase_catalog_all_valid` | `formal/ProGpuLean/CodebaseCatalog.lean:L1-L260` | `propext` | Every ProGPU codebase unit has non-empty path, positive live file count, and kernel-audited primary law. |
 | Codebase/Catalog | `ProGpuLean.progpu_codebase_catalog_covers_all_domains` | `formal/ProGpuLean/CodebaseCatalog.lean:L1-L260` | `none` (constructive) | Every one of ProGPU's 10 architectural domains is covered by the machine-checked codebase catalog. |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.euclid_fw_axis_x` | `src/ProGPU.Backend/Shaders/Vector.wgsl:L1081-L1088` | `propext` | Horizontal axis-aligned Euclidean AA filter width reduces exactly to |dx| = Manhattan L1. |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.euclid_fw_axis_y` | `src/ProGPU.Backend/Shaders/Vector.wgsl:L1081-L1088` | `propext` | Vertical axis-aligned Euclidean AA filter width reduces exactly to |dy| = Manhattan L1. |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.euclid_fw_sq_le_l1_sq` | `src/ProGPU.Backend/Shaders/Vector.wgsl:L1694-L1698` | `Quot.sound`, `propext` | Squared Euclidean AA filter width never exceeds squared Manhattan L1 width (L2 <= L1). |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.l1_sq_le_two_euclid_fw_sq` | `src/ProGPU.Backend/Shaders/Vector.wgsl:L1694-L1698` | `Quot.sound`, `propext` | Manhattan L1 width never exceeds sqrt(2) times Euclidean L2 width (L1^2 <= 2 * L2^2). |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.euclid_fw_clamped_pos` | `src/ProGPU.Native/Shaders/NativeSolidBox.wgsl:L110-L130` | `Quot.sound`, `propext` | Clamped positive AA filter width (>= 0.0001) eliminates division-by-zero and preserves smoothstep ordering. |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.analytic_clip_interior_exact` | `src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl:L50-L65` | `Quot.sound`, `propext` | NativeAnalyticClipCommon linear AA saturates to exact interior 1.0 when dist <= -0.5*fw and stays in [0,1]. |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.quad_abs_fold_vanishes_witness` | `src/ProGPU.Native/Shaders/NativeStroke.wgsl:L90-L145` | `none` (constructive) | Counterexample witness proving dpdx/dpdy(abs(y)) collapses to 0 on odd-integer pixels and drops subpixel strokes. |
+| Shaders/EuclideanAA | `ProGpuLean.Shaders.analytic_grad_preserves_fw` | `src/ProGPU.Native/Shaders/NativeStroke.wgsl:L90-L145` | `Quot.sound`, `propext` | Hoisting dpdx/dpdy(localPos) before abs() and projecting the analytic unit SDF gradient preserves non-zero fw. |
+| Scene/Compiler | `ProGpuLean.Shaders.wire_record_read_bounds_safe` | `src/ProGPU.Rust/src/native_scene/wire.rs:L119-L136` | `Quot.sound`, `propext` | PGS1 wire record deserialization WIRE_SIZE prefix check guarantees all field reads remain in bounds. |
+| Scene/Compiler | `ProGpuLean.Shaders.corner_radius_safe_clamp` | `src/ProGPU.Rust/src/native_scene/engine/compiler.rs:L2950-L2968` | `Quot.sound`, `propext` | Guarded rounded-rectangle corner_radius clamp with max(0, min(hw, hh)) prevents panic on negative/NaN streams. |
+| Scene/Compiler | `ProGpuLean.Shaders.opaque_rect_patch_margin_sound` | `src/ProGPU.Rust/src/native_scene/engine/compiler.rs:L2920-L2935` | `Classical.choice`, `Quot.sound`, `propext` | PixelBounds 1/16 px margin strictly dominates the 1e-3 px opaque axis-rect alignment tolerance. |
+| Scene/Compiler | `ProGpuLean.Shaders.glyph_precull_exact_vs_256_witness` | `src/ProGPU.Rust/src/native_scene/engine/compiler.rs:L4154-L4210` | `Quot.sound`, `propext` | Proves hardcoded 256px glyph pre-cull drops valid large atlas tiles while exact outline-bounds pre-cull is sound. |

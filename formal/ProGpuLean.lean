@@ -6,6 +6,7 @@ import ProGpuLean.Shaders.VectorAndPathRaster
 import ProGpuLean.Shaders.TextAndGlyphShaders
 import ProGpuLean.Shaders.TextureMediaAndCharts
 import ProGpuLean.Shaders.Scene3DRayTracingAndEffects
+import ProGpuLean.Shaders.EuclideanAA
 import ProGpuLean.Shaders.ShaderCatalog
 import ProGpuLean.Text.PlacementAndCoverage
 import ProGpuLean.Text.AtlasPacking

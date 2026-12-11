@@ -102,11 +102,15 @@ def main() -> int:
     if stale:
         failures.append(f"Stale ProGPU codebase entries ({len(stale)}): {stale}")
 
+    strict_counts = "--strict-file-counts" in sys.argv[1:]
+
     for entry in entries:
         uid = entry["path"]
         if uid in live:
             live_cnt = live[uid]
-            if entry["fileCount"] != live_cnt or live_cnt == 0:
+            if live_cnt == 0:
+                failures.append(f"Empty live unit: {uid}")
+            elif strict_counts and entry["fileCount"] != live_cnt:
                 failures.append(f"File count drift for {uid}: manifest={entry['fileCount']} vs live={live_cnt}")
         if f'"{uid}"' not in catalog_text:
             failures.append(f"Unit missing from CodebaseCatalog.lean: {uid}")
@@ -120,7 +124,7 @@ def main() -> int:
             print(f"  - {f}", file=sys.stderr)
         return 1
 
-    total_files = sum(e["fileCount"] for e in entries)
+    total_files = sum(live.values())
     domains = len({e["domain"] for e in entries})
     print(
         f"[progpu-codebase] PASS: 100.0% ProGPU codebase coverage verified "

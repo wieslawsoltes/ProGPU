@@ -452,3 +452,53 @@ fn differential_phase4_full_codebase_against_lean_oracle() {
         }
     }
 }
+
+/// Phase 5 live differential tests against `ProGpuLean`'s executable Lean 4 oracle:
+/// - Live `GpuTextStyle` (32 B) and `GpuPathRecord` (32 B) ABI sizes vs Lean `struct_size`
+/// - Live `image::png::filter::paeth` across 64 byte triples vs Lean `paeth`
+/// - Phase 5 Euclidean AA (`euclid_aa_sq`, `linear_aa_cov`), safe corner-radius clamp
+///   (`corner_clamp_safe`), and exact outline-bounds glyph pre-cull (`glyph_precull_exact`).
+#[test]
+fn differential_phase5_euclidean_aa_compiler_and_live_abi_against_lean_oracle() {
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+
+    // 1. Live ABI struct sizes vs Lean `struct_size`.
+    queries.push("struct_size GpuTextStyle".to_string());
+    expected.push(std::mem::size_of::<crate::text::paint::GpuTextStyle>().to_string());
+    queries.push("struct_size GpuPathRecord".to_string());
+    expected.push(std::mem::size_of::<crate::vector::GpuPathRecord>().to_string());
+
+    // 2. Live PNG Paeth predictor across 64 (a, b, c) byte triples vs Lean `paeth`.
+    let samples = [0u8, 17, 128, 255];
+    for &a in &samples {
+        for &b in &samples {
+            for &c in &samples {
+                let p = crate::image::test_paeth(a, b, c);
+                queries.push(format!("paeth {a} {b} {c}"));
+                expected.push(p.to_string());
+            }
+        }
+    }
+
+    // 3. Phase 5 Euclidean AA, compiler safe clamp, and exact glyph pre-cull oracle checks.
+    for &(q, exp) in &[
+        ("euclid_aa_sq 3 4", "25 7"),
+        ("euclid_aa_sq 5 0", "25 5"),
+        ("linear_aa_cov -50 100 255", "255"),
+        ("linear_aa_cov 100 1 255", "0"),
+        ("corner_clamp_safe 12 -1 10", "0"),
+        ("corner_clamp_safe 12 20 8", "8"),
+        ("glyph_precull_exact -280 50 0 -20 300 40 0 0 100 100", "1"),
+        ("glyph_precull_exact -400 50 0 -20 300 40 0 0 100 100", "0"),
+    ] {
+        queries.push(q.to_string());
+        expected.push(exp.to_string());
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (exp, got) in expected.iter().zip(lines.iter()) {
+            assert_eq!(got, exp);
+        }
+    }
+}

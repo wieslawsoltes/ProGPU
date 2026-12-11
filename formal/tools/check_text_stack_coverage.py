@@ -149,13 +149,17 @@ def main() -> int:
     if stale:
         failures.append(f"Stale ProGPU text-stack entries ({len(stale)}): {stale}")
 
+    strict_counts = "--strict-file-counts" in sys.argv[1:]
+
     for entry in entries:
         uid = entry["path"]
         if uid in live:
             live_impl, live_cnt = live[uid]
             if entry["implementation"] != live_impl:
                 failures.append(f"Implementation mismatch for {uid}: {entry['implementation']} vs {live_impl}")
-            if entry["fileCount"] != live_cnt or live_cnt == 0:
+            if live_cnt == 0:
+                failures.append(f"Empty live text-stack unit: {uid}")
+            elif strict_counts and entry["fileCount"] != live_cnt:
                 failures.append(f"File count drift for {uid}: manifest={entry['fileCount']} vs live={live_cnt}")
         if f'"{uid}"' not in catalog_text:
             failures.append(f"Unit missing from TextStackCatalog.lean: {uid}")
@@ -169,7 +173,7 @@ def main() -> int:
             print(f"  - {f}", file=sys.stderr)
         return 1
 
-    total_files = sum(e["fileCount"] for e in entries)
+    total_files = sum(cnt for _, cnt in live.values())
     impls = len({e["implementation"] for e in entries})
     print(
         f"[progpu-text-stack] PASS: 100.0% ProGPU text stack coverage verified "

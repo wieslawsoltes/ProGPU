@@ -590,6 +590,42 @@
       "file": "src/ProGPU.Transpiler/ShaderToyTranspiler.cs",
       "pattern": "\"(ref)\", \"let\", \"var\", \"fn\", \"ptr\"",
       "expected": "ref"
+    },
+    {
+      "id": "shaders.vector_euclid_aa_filter_width",
+      "file": "src/ProGPU.Backend/Shaders/Vector.wgsl",
+      "pattern": "select\\(select\\((length\\(vec2<f32>\\(gdx, gdy\\)\\)), abs\\(gdx\\), gdy == 0\\.0\\), abs\\(gdy\\), gdx == 0\\.0\\)",
+      "expected": "length(vec2<f32>(gdx, gdy))"
+    },
+    {
+      "id": "shaders.native_stroke_hoisted_local_derivs",
+      "file": "src/ProGPU.Native/Shaders/NativeStroke.wgsl",
+      "pattern": "let localDx = (dpdx\\(input\\.localPos\\));\\s*let localDy = dpdy\\(input\\.localPos\\);",
+      "expected": "dpdx(input.localPos)"
+    },
+    {
+      "id": "shaders.native_analytic_clip_euclid",
+      "file": "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl",
+      "pattern": "clamp\\((0\\.5 - implicit / antialiasWidth), 0\\.0, 1\\.0\\)",
+      "expected": "0.5 - implicit / antialiasWidth"
+    },
+    {
+      "id": "compiler.safe_corner_radius_clamp",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
+      "pattern": "let max_r = (hw\\.min\\(hh\\)\\.max\\(0\\.0\\));",
+      "expected": "hw.min(hh).max(0.0)"
+    },
+    {
+      "id": "compiler.exact_glyph_bounds_precull",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
+      "pattern": "(glyph_precull_exact_vs_256_witness)",
+      "expected": "glyph_precull_exact_vs_256_witness"
+    },
+    {
+      "id": "wire.record_size_bounds_guard",
+      "file": "src/ProGPU.Rust/src/native_scene/wire.rs",
+      "pattern": "if bytes\\.len\\(\\) < (Self::WIRE_SIZE) \\{\\s*return None;\\s*\\}",
+      "expected": "Self::WIRE_SIZE"
     }
   ]
 }

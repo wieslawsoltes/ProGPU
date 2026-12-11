@@ -107,6 +107,14 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("wgsl_escape ref", "_ref"),
     ("safe_zoom 9900 100", "9800 10000"),
     ("hipow2 1000", "512"),
+    ("euclid_aa_sq 3 4", "25 7"),
+    ("euclid_aa_sq 5 0", "25 5"),
+    ("linear_aa_cov -50 100 255", "255"),
+    ("linear_aa_cov 100 1 255", "0"),
+    ("corner_clamp_safe 12 -1 10", "0"),
+    ("corner_clamp_safe 12 20 8", "8"),
+    ("glyph_precull_exact -280 50 0 -20 300 40 0 0 100 100", "1"),
+    ("glyph_precull_exact -400 50 0 -20 300 40 0 0 100 100", "0"),
 ]
 
 

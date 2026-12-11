@@ -207,6 +207,20 @@ private def handleLine (line : String) : String :=
     s!"{zs} {ze}"
   | ["hipow2", n] =>
     toString (ProGpuLean.WinUI.highestPow2AtMost (n.toNat?.getD 0))
+  | ["euclid_aa_sq", dx, dy] =>
+    let l2 := ProGpuLean.Shaders.euclidFilterWidthSq (dx.toInt?.getD 0) (dy.toInt?.getD 0)
+    let l1 := ProGpuLean.Shaders.l1FilterWidth (dx.toInt?.getD 0) (dy.toInt?.getD 0)
+    s!"{l2} {l1}"
+  | ["linear_aa_cov", dist, fw, scale] =>
+    toString (ProGpuLean.Shaders.linearAaCoverage (dist.toInt?.getD 0) (fw.toNat?.getD 1) (scale.toNat?.getD 255))
+  | ["corner_clamp_safe", r, hw, hh] =>
+    toString (ProGpuLean.Shaders.safeCornerRadiusClamp (r.toInt?.getD 0) (hw.toInt?.getD 0) (hh.toInt?.getD 0))
+  | ["glyph_precull_exact", gx, gy, x0, y0, x1, y1, scX0, scY0, scX1, scY1] =>
+    if ProGpuLean.Shaders.glyphBoundsIntersectsScissor
+        (gx.toInt?.getD 0) (gy.toInt?.getD 0)
+        (x0.toInt?.getD 0) (y0.toInt?.getD 0) (x1.toInt?.getD 0) (y1.toInt?.getD 0)
+        (scX0.toInt?.getD 0) (scY0.toInt?.getD 0) (scX1.toInt?.getD 0) (scY1.toInt?.getD 0)
+    then "1" else "0"
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

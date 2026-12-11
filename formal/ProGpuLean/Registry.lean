@@ -1575,6 +1575,69 @@ private def lawsChunk26 : List LawEntry := [
     summary     := "Every one of ProGPU's 10 architectural domains is covered by the machine-checked codebase catalog." }
 ]
 
+private def lawsChunk27 : List LawEntry := [
+  { theoremName := "ProGpuLean.Shaders.euclid_fw_axis_x"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Backend/Shaders/Vector.wgsl"
+    sourceLines := "L1081-L1088"
+    summary     := "Horizontal axis-aligned Euclidean AA filter width reduces exactly to |dx| = Manhattan L1." },
+  { theoremName := "ProGpuLean.Shaders.euclid_fw_axis_y"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Backend/Shaders/Vector.wgsl"
+    sourceLines := "L1081-L1088"
+    summary     := "Vertical axis-aligned Euclidean AA filter width reduces exactly to |dy| = Manhattan L1." },
+  { theoremName := "ProGpuLean.Shaders.euclid_fw_sq_le_l1_sq"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Backend/Shaders/Vector.wgsl"
+    sourceLines := "L1694-L1698"
+    summary     := "Squared Euclidean AA filter width never exceeds squared Manhattan L1 width (L2 <= L1)." },
+  { theoremName := "ProGpuLean.Shaders.l1_sq_le_two_euclid_fw_sq"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Backend/Shaders/Vector.wgsl"
+    sourceLines := "L1694-L1698"
+    summary     := "Manhattan L1 width never exceeds sqrt(2) times Euclidean L2 width (L1^2 <= 2 * L2^2)." },
+  { theoremName := "ProGpuLean.Shaders.euclid_fw_clamped_pos"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl"
+    sourceLines := "L110-L130"
+    summary     := "Clamped positive AA filter width (>= 0.0001) eliminates division-by-zero and preserves smoothstep ordering." },
+  { theoremName := "ProGpuLean.Shaders.analytic_clip_interior_exact"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl"
+    sourceLines := "L50-L65"
+    summary     := "NativeAnalyticClipCommon linear AA saturates to exact interior 1.0 when dist <= -0.5*fw and stays in [0,1]." },
+  { theoremName := "ProGpuLean.Shaders.quad_abs_fold_vanishes_witness"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Native/Shaders/NativeStroke.wgsl"
+    sourceLines := "L90-L145"
+    summary     := "Counterexample witness proving dpdx/dpdy(abs(y)) collapses to 0 on odd-integer pixels and drops subpixel strokes." },
+  { theoremName := "ProGpuLean.Shaders.analytic_grad_preserves_fw"
+    subsystem   := "Shaders/EuclideanAA"
+    sourceFile  := "src/ProGPU.Native/Shaders/NativeStroke.wgsl"
+    sourceLines := "L90-L145"
+    summary     := "Hoisting dpdx/dpdy(localPos) before abs() and projecting the analytic unit SDF gradient preserves non-zero fw." },
+  { theoremName := "ProGpuLean.Shaders.wire_record_read_bounds_safe"
+    subsystem   := "Scene/Compiler"
+    sourceFile  := "src/ProGPU.Rust/src/native_scene/wire.rs"
+    sourceLines := "L119-L136"
+    summary     := "PGS1 wire record deserialization WIRE_SIZE prefix check guarantees all field reads remain in bounds." },
+  { theoremName := "ProGpuLean.Shaders.corner_radius_safe_clamp"
+    subsystem   := "Scene/Compiler"
+    sourceFile  := "src/ProGPU.Rust/src/native_scene/engine/compiler.rs"
+    sourceLines := "L2950-L2968"
+    summary     := "Guarded rounded-rectangle corner_radius clamp with max(0, min(hw, hh)) prevents panic on negative/NaN streams." },
+  { theoremName := "ProGpuLean.Shaders.opaque_rect_patch_margin_sound"
+    subsystem   := "Scene/Compiler"
+    sourceFile  := "src/ProGPU.Rust/src/native_scene/engine/compiler.rs"
+    sourceLines := "L2920-L2935"
+    summary     := "PixelBounds 1/16 px margin strictly dominates the 1e-3 px opaque axis-rect alignment tolerance." },
+  { theoremName := "ProGpuLean.Shaders.glyph_precull_exact_vs_256_witness"
+    subsystem   := "Scene/Compiler"
+    sourceFile  := "src/ProGPU.Rust/src/native_scene/engine/compiler.rs"
+    sourceLines := "L4154-L4210"
+    summary     := "Proves hardcoded 256px glyph pre-cull drops valid large atlas tiles while exact outline-bounds pre-cull is sound." }
+]
+
 def allLaws : List LawEntry :=
   lawsChunk0 ++
   lawsChunk1 ++
@@ -1602,6 +1665,7 @@ def allLaws : List LawEntry :=
   lawsChunk23 ++
   lawsChunk24 ++
   lawsChunk25 ++
-  lawsChunk26
+  lawsChunk26 ++
+  lawsChunk27
 
 end ProGpuLean.Registry
