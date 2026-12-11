@@ -176,6 +176,7 @@ def main() -> int:
     parser.add_argument("--shader-coverage", action="store_true", help="Run 100%% shader coverage & drift gate")
     parser.add_argument("--text-coverage", action="store_true", help="Run 100%% full text stack coverage & drift gate")
     parser.add_argument("--codebase-coverage", action="store_true", help="Run 100%% full codebase coverage & drift gate")
+    parser.add_argument("--proof-coverage", action="store_true", help="Run detailed proof coverage & file-hygiene gate (100%% submodules, <=300L, aligned)")
     parser.add_argument("--change-gate", action="store_true", help="Run shipped-code change-proof gate and gate unit tests")
     parser.add_argument("--base-ref", default=None, help="Git base ref for shipped-code change-proof diff gate")
     parser.add_argument("--head-ref", default="HEAD", help="Git head ref for shipped-code change-proof diff gate")
@@ -186,7 +187,7 @@ def main() -> int:
 
     formal_dir = Path(__file__).resolve().parent.parent
 
-    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.change_gate, args.oracle_test, args.clean, args.all]):
+    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.change_gate, args.oracle_test, args.clean, args.all]):
         args.all = True
 
     timings: list[tuple[str, float]] = []
@@ -217,6 +218,21 @@ def main() -> int:
             timings.append((
                 "100% codebase coverage",
                 run_step("100% codebase coverage", [sys.executable, str(formal_dir / "tools" / "check_codebase_coverage.py")], formal_dir),
+            ))
+        if args.all or args.proof_coverage or args.write_laws:
+            pc_cmd = [
+                sys.executable,
+                str(formal_dir / "tools" / "proof_coverage.py"),
+                "--summary",
+                "--check",
+                "--require-submodules-100",
+                "--require-aligned",
+            ]
+            if args.write_laws:
+                pc_cmd.append("--write")
+            timings.append((
+                "proof coverage & hygiene",
+                run_step("proof coverage & hygiene", pc_cmd, formal_dir),
             ))
         if args.all or args.change_gate:
             gate_cmd = [sys.executable, str(formal_dir / "tools" / "check_change_proof_gate.py")]

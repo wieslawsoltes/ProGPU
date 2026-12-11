@@ -1,0 +1,15 @@
+/-!
+  # ProGpuLean.Src.ProGPU.Text.Properties
+-/
+
+namespace ProGpuLean.ManagedText.Properties
+
+def textFriends : List String :=
+  ["ProGPU.Tests", "ProGPU.Scene", "ProGPU.WinUI", "Avalonia.ProGpu",
+   "UnicodeBidiConformance", "ProGPU.Scene.Native", "ProGPU.Native.Benchmarks"]
+
+theorem text_assembly_internals_visible_to_7_friends :
+    textFriends.length = 7 ∧ textFriends.Nodup ∧ ("UnicodeBidiConformance" ∈ textFriends) := by
+  decide
+
+end ProGpuLean.ManagedText.Properties

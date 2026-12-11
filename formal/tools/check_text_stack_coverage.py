@@ -132,7 +132,7 @@ def main() -> int:
 
     manifest = json.loads((formal_dir / "text_stack_manifest.json").read_text(encoding="utf-8"))
     laws_manifest = json.loads((formal_dir / "laws-manifest.json").read_text(encoding="utf-8"))
-    catalog_text = (formal_dir / "ProGpuLean" / "Text" / "TextStackCatalog.lean").read_text(encoding="utf-8")
+    catalog_text = (formal_dir / "ProGpuLean" / "Catalogs" / "TextStackCatalog.lean").read_text(encoding="utf-8")
 
     audited_laws = {entry["theorem"] for entry in laws_manifest.get("laws", [])}
     entries = manifest["units"]

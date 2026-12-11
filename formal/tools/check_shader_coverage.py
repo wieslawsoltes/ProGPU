@@ -48,11 +48,14 @@ def main() -> int:
 
     manifest_path = formal_dir / "shader_manifest.json"
     laws_path = formal_dir / "laws-manifest.json"
-    catalog_path = formal_dir / "ProGpuLean" / "Shaders" / "ShaderCatalog.lean"
+    catalog_dir = formal_dir / "ProGpuLean" / "Catalogs"
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     laws_manifest = json.loads(laws_path.read_text(encoding="utf-8"))
-    catalog_text = catalog_path.read_text(encoding="utf-8")
+    catalog_text = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted(catalog_dir.glob("ShaderCatalog*.lean"))
+    )
 
     audited_laws = {entry["theorem"] for entry in laws_manifest.get("laws", [])}
     shaders = manifest["shaders"]
