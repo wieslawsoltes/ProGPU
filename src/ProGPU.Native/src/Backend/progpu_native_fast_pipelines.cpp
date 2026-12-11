@@ -127,9 +127,9 @@ bool ensure_native_solid_box_variant(progpu_native_engine& engine, bool opaque) 
     const std::array<WGPUVertexAttribute, 6U> box_attrs{{
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 0U, 0U),
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 16U, 1U),
-        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32x2, 32U, 2U),
-        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32x2, 40U, 3U),
-        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x3, 48U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 32U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32x2, 48U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 56U, 4U),
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 60U, 5U),
     }};
     WGPUVertexBufferLayout box_layout{};

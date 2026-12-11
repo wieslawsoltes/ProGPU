@@ -282,43 +282,22 @@ struct gpu_glyph_uniforms {
         (static_cast<std::uint32_t>(pack_f16(hi)) << 16U);
 }
 
-[[nodiscard]] inline float unpack_f16(std::uint16_t h) noexcept {
-    const std::uint32_t sign = (static_cast<std::uint32_t>(h) & 0x8000U) << 16U;
-    const std::uint32_t exp = (static_cast<std::uint32_t>(h) >> 10U) & 0x1FU;
-    const std::uint32_t mant = static_cast<std::uint32_t>(h) & 0x03FFU;
-    if (exp == 0U) {
-        if (mant == 0U) {
-            return std::bit_cast<float>(sign);
-        }
-        float v = std::ldexp(static_cast<float>(mant), -24);
-        return sign != 0U ? -v : v;
-    }
-    if (exp == 31U) {
-        return std::bit_cast<float>(sign | 0x7F800000U | (mant << 13U));
-    }
-    const std::uint32_t f_exp = (exp + 112U) << 23U;
-    return std::bit_cast<float>(sign | f_exp | (mant << 13U));
-}
-
-[[nodiscard]] inline std::uint32_t pack_rgba8_from_f16(std::uint32_t rg, std::uint32_t ba) noexcept {
-    const auto to_u8 = [](std::uint16_t h) noexcept -> std::uint32_t {
-        const float v = std::clamp(unpack_f16(h), 0.0F, 1.0F);
-        return static_cast<std::uint32_t>(v * 255.0F + 0.5F);
+[[nodiscard]] inline std::uint32_t pack_rgba8_from_f32(
+    float r, float g, float b, float a) noexcept {
+    const auto to_u8 = [](float v) noexcept -> std::uint32_t {
+        const float clamped = std::clamp(v, 0.0F, 1.0F);
+        return static_cast<std::uint32_t>(clamped * 255.0F + 0.5F);
     };
-    return to_u8(static_cast<std::uint16_t>(rg & 0xFFFFU)) |
-        (to_u8(static_cast<std::uint16_t>(rg >> 16U)) << 8U) |
-        (to_u8(static_cast<std::uint16_t>(ba & 0xFFFFU)) << 16U) |
-        (to_u8(static_cast<std::uint16_t>(ba >> 16U)) << 24U);
+    return to_u8(r) | (to_u8(g) << 8U) | (to_u8(b) << 16U) | (to_u8(a) << 24U);
 }
 
 struct gpu_solid_box_instance {
     float center_half[4];
     float axes[4];
-    std::uint32_t color_rg;
-    std::uint32_t color_ba;
+    float color[4];
     std::uint32_t radii_tltr;
     std::uint32_t radii_brbl;
-    float params[3];
+    std::uint32_t params_packed;
     std::uint32_t clip_flags;
 };
 

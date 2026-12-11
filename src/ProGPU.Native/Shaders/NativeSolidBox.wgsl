@@ -1,6 +1,6 @@
 // Algorithm: Compact 64-byte instanced solid rectangle, 4-corner rounded-rectangle, ellipse, and shadow fill/stroke shader with inline storage-buffer analytic clipping.
 // Time complexity: O(1) per vertex and fragment (plus O(k) for k in 0..4 inline clips).
-// Space complexity: 64 bytes per instance (f16-packed color & 4-corner radii), zero index buffer.
+// Space complexity: 64 bytes per instance (full f32 color + f16-packed 4-corner radii & stroke/pad), zero index buffer.
 struct Uniforms {
     projection: mat4x4<f32>,
     mvp: mat4x4<f32>,
@@ -19,9 +19,9 @@ struct BoxInstance {
     @builtin(vertex_index) vertexIndex: u32,
     @location(0) centerHalf: vec4<f32>,
     @location(1) axes: vec4<f32>,
-    @location(2) colorPacked: vec2<u32>,
+    @location(2) color: vec4<f32>,
     @location(3) radiiPacked: vec2<u32>,
-    @location(4) params: vec3<f32>,
+    @location(4) paramsPacked: u32,
     @location(5) clipFlags: u32,
 };
 
@@ -31,7 +31,7 @@ struct BoxVertexOutput {
     @location(1) localCoord: vec2<f32>,
     @location(2) @interpolate(flat) halfSize: vec2<f32>,
     @location(3) @interpolate(flat) radii: vec4<f32>,
-    @location(4) @interpolate(flat) params: vec2<f32>,
+    @location(4) @interpolate(flat) strokeThickness: f32,
     @location(5) @interpolate(flat) clipFlags: u32,
 };
 
@@ -114,7 +114,8 @@ fn vs_main(input: BoxInstance) -> BoxVertexOutput {
     }
 
     let halfSize = input.centerHalf.zw;
-    let pad = input.params.y;
+    let params = unpack2x16float(input.paramsPacked);
+    let pad = params.y;
     let local = sign * (halfSize + vec2<f32>(pad));
     let axisX = input.axes.xy;
     let axisY = input.axes.zw;
@@ -125,11 +126,11 @@ fn vs_main(input: BoxInstance) -> BoxVertexOutput {
 
     var out: BoxVertexOutput;
     out.position = uniforms.projection * vec4<f32>(worldPos, 0.0, 1.0);
-    out.color = vec4<f32>(unpack2x16float(input.colorPacked.x), unpack2x16float(input.colorPacked.y));
+    out.color = input.color;
     out.localCoord = local;
     out.halfSize = halfSize;
     out.radii = vec4<f32>(unpack2x16float(input.radiiPacked.x), unpack2x16float(input.radiiPacked.y));
-    out.params = vec2<f32>(input.params.x, input.params.z);
+    out.strokeThickness = params.x;
     out.clipFlags = input.clipFlags;
     return out;
 }
@@ -138,7 +139,7 @@ fn vs_main(input: BoxInstance) -> BoxVertexOutput {
 fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
     let localDx = dpdx(input.localCoord);
     let localDy = dpdy(input.localCoord);
-    let strokeThickness = input.params.x;
+    let strokeThickness = input.strokeThickness;
     let aliasedEdge = (input.clipFlags & 0x10000000u) != 0u;
     let isEllipse = (input.clipFlags & 0x40000000u) != 0u;
     let isShadow = (input.clipFlags & 0x80000000u) != 0u;

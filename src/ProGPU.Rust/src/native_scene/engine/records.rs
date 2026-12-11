@@ -109,9 +109,9 @@ pub(crate) fn pack_2x16_float(a: f32, b: f32) -> u32 {
 pub(crate) struct GpuSolidBoxInstance {
     pub center_half: [f32; 4],
     pub axes: [f32; 4],
-    pub color_packed: [u32; 2],
+    pub color: [f32; 4],
     pub radii_packed: [u32; 2],
-    pub params: [f32; 3],
+    pub params_packed: u32,
     pub clip_flags: u32,
 }
 const _: () = assert!(size_of::<GpuSolidBoxInstance>() == 64);

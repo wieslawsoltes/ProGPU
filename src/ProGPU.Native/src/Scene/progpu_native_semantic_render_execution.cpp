@@ -3357,15 +3357,13 @@ progpu_native_status render_scene(
                                 inst.axes[1] = 0.0F;
                                 inst.axes[2] = 0.0F;
                                 inst.axes[3] = 1.0F;
-                                inst.color_rg = progpu::native::pack_2x16_float(
-                                    primitive.color.r, primitive.color.g);
-                                inst.color_ba = progpu::native::pack_2x16_float(
-                                    primitive.color.b, primitive.color.a * prepared.brush_opacity);
+                                inst.color[0] = primitive.color.r;
+                                inst.color[1] = primitive.color.g;
+                                inst.color[2] = primitive.color.b;
+                                inst.color[3] = primitive.color.a * prepared.brush_opacity;
                                 inst.radii_tltr = 0U;
                                 inst.radii_brbl = 0U;
-                                inst.params[0] = 0.0F;
-                                inst.params[1] = 0.0F;
-                                inst.params[2] = 0.0F;
+                                inst.params_packed = 0U;
                                 inst.clip_flags = 0U;
                                 bmin_x = std::min(bmin_x, left);
                                 bmin_y = std::min(bmin_y, top);
@@ -3406,16 +3404,14 @@ progpu_native_status render_scene(
                                 inst.axes[1] = t.m12;
                                 inst.axes[2] = t.m21;
                                 inst.axes[3] = t.m22;
-                                inst.color_rg = progpu::native::pack_2x16_float(
-                                    primitive.color.r, primitive.color.g);
-                                inst.color_ba = progpu::native::pack_2x16_float(
-                                    primitive.color.b, primitive.color.a * prepared.brush_opacity);
+                                inst.color[0] = primitive.color.r;
+                                inst.color[1] = primitive.color.g;
+                                inst.color[2] = primitive.color.b;
+                                inst.color[3] = primitive.color.a * prepared.brush_opacity;
                                 const std::uint32_t packed_cr = progpu::native::pack_2x16_float(cr, cr);
                                 inst.radii_tltr = packed_cr;
                                 inst.radii_brbl = packed_cr;
-                                inst.params[0] = stroke;
-                                inst.params[1] = pad;
-                                inst.params[2] = 0.0F;
+                                inst.params_packed = progpu::native::pack_2x16_float(stroke, pad);
                                 inst.clip_flags = inline_clip_packed |
                                     (aliased ? 0x10000000U : 0U) |
                                     (is_ellipse ? 0x40000000U : 0U) |
@@ -3644,19 +3640,17 @@ progpu_native_status render_scene(
                             inst.axes[1] = t.m12;
                             inst.axes[2] = t.m21;
                             inst.axes[3] = t.m22;
-                            inst.color_rg = progpu::native::pack_2x16_float(
-                                primitive.color.r, primitive.color.g);
-                            inst.color_ba = progpu::native::pack_2x16_float(
-                                primitive.color.b, primitive.color.a * brush_opacity);
+                            inst.color[0] = primitive.color.r;
+                            inst.color[1] = primitive.color.g;
+                            inst.color[2] = primitive.color.b;
+                            inst.color[3] = primitive.color.a * brush_opacity;
                             inst.radii_tltr = progpu::native::pack_2x16_float(
                                 std::clamp(primitive.p2.x, 0.0F, max_r),
                                 std::clamp(primitive.p2.y, 0.0F, max_r));
                             inst.radii_brbl = progpu::native::pack_2x16_float(
                                 std::clamp(primitive.p3.x, 0.0F, max_r),
                                 std::clamp(primitive.p3.y, 0.0F, max_r));
-                            inst.params[0] = stroke;
-                            inst.params[1] = pad;
-                            inst.params[2] = 0.0F;
+                            inst.params_packed = progpu::native::pack_2x16_float(stroke, pad);
                             inst.clip_flags = rrect4_clip_packed;
                             const float ex = (hw + pad) * std::abs(t.m11) + (hh + pad) * std::abs(t.m21);
                             const float ey = (hw + pad) * std::abs(t.m12) + (hh + pad) * std::abs(t.m22);
@@ -8264,11 +8258,10 @@ progpu_native_status render_scene(
                                         inst.a0[1] = b.center_half[1];
                                         inst.a0[2] = b.center_half[2];
                                         inst.a0[3] = b.center_half[3];
-                                        inst.u0 = progpu::native::pack_rgba8_from_f16(
-                                            b.color_rg, b.color_ba);
+                                        inst.u0 = progpu::native::pack_rgba8_from_f32(
+                                            b.color[0], b.color[1], b.color[2], b.color[3]);
                                         inst.u1 = (b.radii_tltr & 0xFFFFU) |
-                                            (static_cast<std::uint32_t>(
-                                                progpu::native::pack_f16(b.params[0])) << 16U);
+                                            ((b.params_packed & 0xFFFFU) << 16U);
                                         inst.clip_flags = b.clip_flags;
                                         inst.mode = 0U;
                                         *dst++ = inst;
