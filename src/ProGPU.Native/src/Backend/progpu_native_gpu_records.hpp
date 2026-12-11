@@ -2,6 +2,8 @@
 
 #include "progpu_native.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -242,13 +244,92 @@ struct gpu_glyph_uniforms {
     float pad2;
 };
 
+[[nodiscard]] inline std::uint16_t pack_f16(float value) noexcept {
+    if (!std::isfinite(value)) {
+        return 0U;
+    }
+    const float clamped = std::clamp(value, -65504.0F, 65504.0F);
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(clamped);
+    const std::uint32_t sign = (bits >> 16U) & 0x8000U;
+    const std::int32_t exp = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127;
+    std::uint32_t mant = bits & 0x007FFFFFU;
+    if (exp < -24) {
+        return static_cast<std::uint16_t>(sign);
+    }
+    if (exp < -14) {
+        // Subnormal binary16.
+        const std::uint32_t shift = static_cast<std::uint32_t>(-14 - exp);
+        mant |= 0x00800000U;
+        const std::uint32_t half_mant = mant >> (shift + 13U);
+        const std::uint32_t round_bit = (mant >> (shift + 12U)) & 1U;
+        return static_cast<std::uint16_t>(sign | (half_mant + round_bit));
+    }
+    const std::uint32_t h_exp = static_cast<std::uint32_t>(exp + 15);
+    // Round to nearest even.
+    const std::uint32_t round_bits = mant & 0x1FFFU;
+    std::uint32_t h_mant = mant >> 13U;
+    if (round_bits > 0x1000U || (round_bits == 0x1000U && (h_mant & 1U) != 0U)) {
+        ++h_mant;
+        if (h_mant == 0x0400U) {
+            return static_cast<std::uint16_t>(sign | ((h_exp + 1U) << 10U));
+        }
+    }
+    return static_cast<std::uint16_t>(sign | (h_exp << 10U) | h_mant);
+}
+
+[[nodiscard]] inline std::uint32_t pack_2x16_float(float lo, float hi) noexcept {
+    return static_cast<std::uint32_t>(pack_f16(lo)) |
+        (static_cast<std::uint32_t>(pack_f16(hi)) << 16U);
+}
+
+[[nodiscard]] inline float unpack_f16(std::uint16_t h) noexcept {
+    const std::uint32_t sign = (static_cast<std::uint32_t>(h) & 0x8000U) << 16U;
+    const std::uint32_t exp = (static_cast<std::uint32_t>(h) >> 10U) & 0x1FU;
+    const std::uint32_t mant = static_cast<std::uint32_t>(h) & 0x03FFU;
+    if (exp == 0U) {
+        if (mant == 0U) {
+            return std::bit_cast<float>(sign);
+        }
+        float v = std::ldexp(static_cast<float>(mant), -24);
+        return sign != 0U ? -v : v;
+    }
+    if (exp == 31U) {
+        return std::bit_cast<float>(sign | 0x7F800000U | (mant << 13U));
+    }
+    const std::uint32_t f_exp = (exp + 112U) << 23U;
+    return std::bit_cast<float>(sign | f_exp | (mant << 13U));
+}
+
+[[nodiscard]] inline std::uint32_t pack_rgba8_from_f16(std::uint32_t rg, std::uint32_t ba) noexcept {
+    const auto to_u8 = [](std::uint16_t h) noexcept -> std::uint32_t {
+        const float v = std::clamp(unpack_f16(h), 0.0F, 1.0F);
+        return static_cast<std::uint32_t>(v * 255.0F + 0.5F);
+    };
+    return to_u8(static_cast<std::uint16_t>(rg & 0xFFFFU)) |
+        (to_u8(static_cast<std::uint16_t>(rg >> 16U)) << 8U) |
+        (to_u8(static_cast<std::uint16_t>(ba & 0xFFFFU)) << 16U) |
+        (to_u8(static_cast<std::uint16_t>(ba >> 16U)) << 24U);
+}
+
 struct gpu_solid_box_instance {
     float center_half[4];
     float axes[4];
-    float color[4];
+    std::uint32_t color_rg;
+    std::uint32_t color_ba;
+    std::uint32_t radii_tltr;
+    std::uint32_t radii_brbl;
     float params[3];
     std::uint32_t clip_flags;
 };
+
+struct gpu_ui_batch_instance {
+    float a0[4];
+    std::uint32_t u0;
+    std::uint32_t u1;
+    std::uint32_t clip_flags;
+    std::uint32_t mode;
+};
+static_assert(sizeof(gpu_ui_batch_instance) == 32U);
 
 struct gpu_stroke_instance {
     float endpoints[4];

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "progpu_native_geometry_analytic.hpp"
 #include "progpu_native_geometry_base.hpp"
 
 namespace progpu::native {
@@ -690,13 +691,21 @@ inline bool is_valid_geometry_primitive(
         PROGPU_NATIVE_PRIMITIVE_END_CAP_MASK |
         PROGPU_NATIVE_PRIMITIVE_FLAG_CLIP_MITER_AT_LIMIT |
         PROGPU_NATIVE_PRIMITIVE_FLAG_WPF_JOIN_SEMANTICS;
-    if (primitive.kind > PROGPU_NATIVE_GEOMETRY_PATH_JOIN ||
+    if (primitive.kind > PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE ||
         !is_finite(primitive.p0) || !is_finite(primitive.p1) ||
         !is_finite(primitive.p2) || !is_finite(primitive.p3) ||
         !std::isfinite(primitive.stroke_thickness) ||
         !std::isfinite(primitive.reserved) || primitive.reserved != 0.0F ||
         !is_finite(primitive.color) || !is_finite(primitive.transform)) {
         return false;
+    }
+    if (primitive.kind == PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE) {
+        return (primitive.flags &
+                ~PROGPU_NATIVE_PRIMITIVE_FLAG_EDGE_ALIASED) == 0U &&
+            primitive.p1.x >= 0.0F && primitive.p1.y >= 0.0F &&
+            primitive.p2.x >= 0.0F && primitive.p2.y >= 0.0F &&
+            primitive.p3.x >= 0.0F && primitive.p3.y >= 0.0F &&
+            primitive.stroke_thickness >= 0.0F;
     }
     if (primitive.kind == PROGPU_NATIVE_GEOMETRY_DOT_GRID) {
         const bool shared_valid = (primitive.flags &
@@ -823,6 +832,11 @@ inline bool geometry_primitive_capacity(
             : 1U;
         vertex_count = sections * 4U;
         index_count = sections * 6U;
+        return true;
+    }
+    if (primitive.kind == PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE) {
+        vertex_count = 4U;
+        index_count = 6U;
         return true;
     }
     if (primitive.kind == PROGPU_NATIVE_GEOMETRY_QUADRILATERAL ||
@@ -964,6 +978,37 @@ inline bool append_geometry_primitive(
         vertex.shape_type = 7.0F + alias_offset;
         vertices.push_back(vertex);
     };
+
+    if (primitive.kind == PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE) {
+        if ((primitive.flags & ~PROGPU_NATIVE_PRIMITIVE_FLAG_EDGE_ALIASED) != 0U ||
+            primitive.p1.x < 0.0F || primitive.p1.y < 0.0F ||
+            primitive.stroke_thickness < 0.0F) {
+            return false;
+        }
+        progpu_native_analytic_primitive fallback{};
+        fallback.kind = PROGPU_NATIVE_PRIMITIVE_ROUNDED_RECTANGLE;
+        fallback.flags = primitive.flags;
+        fallback.x = primitive.p0.x;
+        fallback.y = primitive.p0.y;
+        fallback.width = primitive.p1.x;
+        fallback.height = primitive.p1.y;
+        fallback.corner_radius = std::max(
+            std::max(primitive.p2.x, primitive.p2.y),
+            std::max(primitive.p3.x, primitive.p3.y));
+        fallback.stroke_thickness = primitive.stroke_thickness;
+        fallback.color = primitive.color;
+        fallback.transform = primitive.transform;
+        float minimum_scale = 0.0F;
+        if (!try_get_minimum_scale(fallback.transform, minimum_scale)) {
+            return false;
+        }
+        return append_analytic_primitive(
+            fallback,
+            1.5F / minimum_scale,
+            vertices,
+            indices,
+            brush_index);
+    }
 
     if (primitive.kind == PROGPU_NATIVE_GEOMETRY_DOT_GRID) {
         const progpu_native_point points[4] = {

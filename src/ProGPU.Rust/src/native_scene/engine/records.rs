@@ -70,13 +70,47 @@ pub(crate) struct GpuMaskChainUniforms {
 }
 const _: () = assert!(size_of::<GpuMaskChainUniforms>() == 288);
 
-/// 64-byte instanced solid rectangle / rounded-rect / ellipse record for `NativeSolidBox.wgsl`.
+/// Converts a finite `f32` to IEEE-754 binary16 (round-to-nearest-even), matching `pack_f16` in
+/// `progpu_native_gpu_records.hpp` and WGSL `unpack2x16float`.
+#[inline]
+pub(crate) fn pack_f16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let abs_bits = bits & 0x7FFF_FFFF;
+    if abs_bits >= 0x4780_0000 {
+        return sign | 0x7BFF;
+    }
+    if abs_bits < 0x3880_0000 {
+        if abs_bits < 0x3300_0000 {
+            return sign;
+        }
+        let exp = (abs_bits >> 23) as i32;
+        let shift = 113 - exp;
+        let mant = (abs_bits & 0x007F_FFFF) | 0x0080_0000;
+        let round_bit = 1u32 << (shift + 12);
+        let rounded = mant + round_bit - 1 + ((mant >> (shift + 13)) & 1);
+        return sign | (rounded >> (shift + 13)) as u16;
+    }
+    let exp = ((abs_bits >> 23) - 112) << 10;
+    let mant = abs_bits & 0x007F_FFFF;
+    let rounded = mant + 0x0FFF + ((mant >> 13) & 1);
+    sign | (exp + (rounded >> 13)) as u16
+}
+
+#[inline]
+pub(crate) fn pack_2x16_float(a: f32, b: f32) -> u32 {
+    (pack_f16(a) as u32) | ((pack_f16(b) as u32) << 16)
+}
+
+/// 64-byte instanced solid rectangle / 4-corner rounded-rect / ellipse / shadow record for
+/// `NativeSolidBox.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct GpuSolidBoxInstance {
     pub center_half: [f32; 4],
     pub axes: [f32; 4],
-    pub color: [f32; 4],
+    pub color_packed: [u32; 2],
+    pub radii_packed: [u32; 2],
     pub params: [f32; 3],
     pub clip_flags: u32,
 }

@@ -7,6 +7,7 @@
 #include "NativeTextureRetainedClipWgsl.generated.hpp"
 #include "NativeTextClipWgsl.generated.hpp"
 #include "TextUprightWgsl.generated.hpp"
+#include "NativeUiBatchWgsl.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -123,12 +124,13 @@ bool ensure_native_solid_box_variant(progpu_native_engine& engine, bool opaque) 
         return false;
     }
 
-    const std::array<WGPUVertexAttribute, 5U> box_attrs{{
+    const std::array<WGPUVertexAttribute, 6U> box_attrs{{
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 0U, 0U),
         progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 16U, 1U),
-        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 32U, 2U),
-        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x3, 48U, 3U),
-        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 60U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32x2, 32U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32x2, 40U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x3, 48U, 4U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 60U, 5U),
     }};
     WGPUVertexBufferLayout box_layout{};
     box_layout.arrayStride = sizeof(gpu_solid_box_instance);
@@ -654,6 +656,93 @@ bool ensure_native_text_upright_pipeline(progpu_native_engine& engine) {
     return engine.native_text_upright_pipeline != nullptr;
 }
 
+bool ensure_native_ui_batch_pipeline(progpu_native_engine& engine) {
+    if (engine.native_ui_batch_pipeline != nullptr) {
+        return true;
+    }
+    if (engine.text_atlas_layout == nullptr ||
+        !ensure_native_text_clip_uniform_layout(engine)) {
+        return false;
+    }
+    if (engine.native_ui_batch_shader == nullptr) {
+        engine.native_ui_batch_shader = create_wgsl_module(
+            engine.device,
+            progpu::native::generated::native_ui_batch_wgsl,
+            progpu::native::generated::native_ui_batch_wgsl_size,
+            "ProGPU NativeUiBatch.wgsl");
+        if (engine.native_ui_batch_shader == nullptr) {
+            return false;
+        }
+    }
+    const std::array<WGPUBindGroupLayout, 2U> layouts{{
+        engine.native_text_clip_uniform_layout,
+        engine.text_atlas_layout,
+    }};
+    WGPUPipelineLayoutDescriptor layout_desc{};
+    layout_desc.label = progpu::native::webgpu::string_view(
+        "ProGPU native unified 2D UI batch pipeline layout");
+    layout_desc.bindGroupLayoutCount = layouts.size();
+    layout_desc.bindGroupLayouts = layouts.data();
+    WGPUPipelineLayout pipeline_layout =
+        wgpuDeviceCreatePipelineLayout(engine.device, &layout_desc);
+    if (pipeline_layout == nullptr) {
+        return false;
+    }
+
+    WGPUBlendState blend{};
+    blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+    blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.color.operation = WGPUBlendOperation_Add;
+    blend.alpha.srcFactor = WGPUBlendFactor_One;
+    blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.alpha.operation = WGPUBlendOperation_Add;
+
+    WGPUColorTargetState color_target{};
+    color_target.format = engine.target_format;
+    color_target.blend = &blend;
+    color_target.writeMask = WGPUColorWriteMask_All;
+
+    const std::array<WGPUVertexAttribute, 5U> batch_attrs{{
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Float32x4, 0U, 0U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 16U, 1U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 20U, 2U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 24U, 3U),
+        progpu::native::webgpu::vertex_attribute(WGPUVertexFormat_Uint32, 28U, 4U),
+    }};
+    WGPUVertexBufferLayout batch_layout{};
+    batch_layout.arrayStride = sizeof(progpu::native::gpu_ui_batch_instance);
+    batch_layout.stepMode = WGPUVertexStepMode_Instance;
+    batch_layout.attributeCount = batch_attrs.size();
+    batch_layout.attributes = batch_attrs.data();
+
+    WGPUVertexState batch_vs{};
+    batch_vs.module = engine.native_ui_batch_shader;
+    batch_vs.entryPoint = progpu::native::webgpu::string_view("vs_main");
+    batch_vs.bufferCount = 1U;
+    batch_vs.buffers = &batch_layout;
+
+    WGPUFragmentState batch_fs{};
+    batch_fs.module = engine.native_ui_batch_shader;
+    batch_fs.entryPoint = progpu::native::webgpu::string_view("fs_main");
+    batch_fs.targetCount = 1U;
+    batch_fs.targets = &color_target;
+
+    WGPURenderPipelineDescriptor batch_desc{};
+    batch_desc.label = progpu::native::webgpu::string_view("ProGPU unified 2D UI batch pipeline");
+    batch_desc.layout = pipeline_layout;
+    batch_desc.vertex = batch_vs;
+    batch_desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    batch_desc.primitive.frontFace = WGPUFrontFace_CCW;
+    batch_desc.primitive.cullMode = WGPUCullMode_None;
+    batch_desc.multisample.count = 1U;
+    batch_desc.multisample.mask = 0xFFFFFFFFU;
+    batch_desc.fragment = &batch_fs;
+    engine.native_ui_batch_pipeline = engine.pipelines.render(
+        engine.device, ::progpu::native::pipeline_family::native_fast_ui, batch_desc, 2U);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    return engine.native_ui_batch_pipeline != nullptr;
+}
+
 bool ensure_native_text_clip_pipeline(progpu_native_engine& engine) {
     return ensure_native_text_clip_only_pipeline(engine) &&
         ensure_native_text_upright_pipeline(engine);
@@ -703,6 +792,7 @@ bool ensure_inline_analytic_clip_buffer(
     }
     scene.inline_analytic_clip_buffer = replacement;
     scene.inline_analytic_clip_buffer_size = new_size;
+    scene.inline_analytic_clip_mirror.invalidate();
     scene.inline_analytic_clip_mirror.invalidate();
     return true;
 }

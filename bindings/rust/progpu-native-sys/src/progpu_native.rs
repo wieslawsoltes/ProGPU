@@ -1706,6 +1706,7 @@ pub const PROGPU_NATIVE_GEOMETRY_DOT_GRID: progpu_native_geometry_primitive_kind
 pub const PROGPU_NATIVE_GEOMETRY_ARC: progpu_native_geometry_primitive_kind = 6;
 pub const PROGPU_NATIVE_GEOMETRY_PATH_CAP: progpu_native_geometry_primitive_kind = 7;
 pub const PROGPU_NATIVE_GEOMETRY_PATH_JOIN: progpu_native_geometry_primitive_kind = 8;
+pub const PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE: progpu_native_geometry_primitive_kind = 9;
 pub type progpu_native_geometry_primitive_kind = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

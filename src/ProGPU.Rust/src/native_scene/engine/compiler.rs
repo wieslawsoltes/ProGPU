@@ -1324,7 +1324,11 @@ impl CompilerScratch {
                             self.solid_boxes.push(GpuSolidBoxInstance {
                                 center_half: [cx, cy, hw, hh],
                                 axes: [1.0, 0.0, 0.0, 1.0],
-                                color: premul,
+                                color_packed: [
+                                    pack_2x16_float(premul[0], premul[1]),
+                                    pack_2x16_float(premul[2], premul[3]),
+                                ],
+                                radii_packed: [0, 0],
                                 params: [0.0, 0.0, 0.0],
                                 clip_flags: clip_packed,
                             });
@@ -2976,11 +2980,16 @@ impl CompilerScratch {
             }
             acc.add(cx - span_x, cy - span_y);
             acc.add(cx + span_x, cy + span_y);
+            let r_packed = pack_2x16_float(cr, cr);
             self.solid_boxes.push(GpuSolidBoxInstance {
                 center_half: [cx, cy, hw, hh],
                 axes: [t.m11, t.m12, t.m21, t.m22],
-                color,
-                params: [cr, p.stroke_thickness, pad],
+                color_packed: [
+                    pack_2x16_float(color[0], color[1]),
+                    pack_2x16_float(color[2], color[3]),
+                ],
+                radii_packed: [r_packed, r_packed],
+                params: [p.stroke_thickness, pad, 0.0],
                 clip_flags: flags,
             });
         }
@@ -2990,9 +2999,13 @@ impl CompilerScratch {
                 // Any earlier primitive emitted with `pad == 0.0` before `all_opaque_rect` turned
                 // false needs AA padding when rendered through the blended pipeline.
                 for inst in &mut self.solid_boxes[first as usize..] {
-                    if inst.params[2] == 0.0 && inst.params[0] == 0.0 && inst.params[1] == 0.0 {
+                    if inst.params[1] == 0.0
+                        && inst.radii_packed[0] == 0
+                        && inst.radii_packed[1] == 0
+                        && inst.params[0] == 0.0
+                    {
                         let min_scale = (inst.axes[0].abs().min(inst.axes[3].abs())).max(1.0e-4);
-                        inst.params[2] = AA_PADDING_PX / min_scale;
+                        inst.params[1] = AA_PADDING_PX / min_scale;
                     }
                 }
             }

@@ -1403,19 +1403,24 @@ impl SharedPipelineCache {
                 shader_location: 1,
             },
             wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
+                format: wgpu::VertexFormat::Uint32x2,
                 offset: 32,
                 shader_location: 2,
             },
             wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32x2,
+                offset: 40,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x3,
                 offset: 48,
-                shader_location: 3,
+                shader_location: 4,
             },
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Uint32,
                 offset: 60,
-                shader_location: 4,
+                shader_location: 5,
             },
         ];
         let solid_box_layout = wgpu::VertexBufferLayout {
