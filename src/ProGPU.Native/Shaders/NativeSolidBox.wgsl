@@ -112,9 +112,14 @@ fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
     if (!isEllipse && cornerRadius <= 0.0 && strokeThickness <= 0.0) {
         let edgeDistance = abs(input.localCoord) - input.halfSize;
         let edgeWidth = max(
-            vec2<f32>(length(vec2<f32>(localDx.x, localDy.x)), length(vec2<f32>(localDx.y, localDy.y))),
+            vec2<f32>(
+                select(length(vec2<f32>(localDx.x, localDy.x)), abs(localDx.x), localDy.x == 0.0),
+                select(length(vec2<f32>(localDx.y, localDy.y)), abs(localDy.y), localDx.y == 0.0)),
             vec2<f32>(0.0001));
-        let aaCov = clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0));
+        let aaCov = select(
+            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
+            vec2<f32>(1.0),
+            edgeDistance <= -0.5 * edgeWidth);
         let aliasedCov = select(vec2<f32>(0.0), vec2<f32>(1.0), edgeDistance <= vec2<f32>(0.0));
         let cov = select(aaCov, aliasedCov, aliasedEdge);
         shapeAlpha = cov.x * cov.y;
@@ -127,8 +132,12 @@ fn fs_main(input: BoxVertexOutput) -> @location(0) vec4<f32> {
         let grad = dg.yz;
         let strokeDist = abs(d) - strokeThickness * 0.5;
         let shapeDist = select(d, strokeDist, strokeThickness > 0.0);
-        let fw = max(length(vec2<f32>(dot(grad, localDx), dot(grad, localDy))), 0.0001);
-        let aaAlpha = clamp(0.5 - shapeDist / fw, 0.0, 1.0);
+        let gdx = dot(grad, localDx);
+        let gdy = dot(grad, localDy);
+        let fw = max(
+            select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
+            0.0001);
+        let aaAlpha = select(clamp(0.5 - shapeDist / fw, 0.0, 1.0), 1.0, shapeDist <= -0.5 * fw);
         let aliasedAlpha = select(0.0, 1.0, shapeDist <= 0.0);
         shapeAlpha = select(aaAlpha, aliasedAlpha, aliasedEdge);
     }

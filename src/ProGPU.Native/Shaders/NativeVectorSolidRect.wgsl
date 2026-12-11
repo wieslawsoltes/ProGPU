@@ -76,21 +76,23 @@ fn fs_solid_rect_main_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
     let texDy = dpdy(input.texCoord);
     let edgeWidth = max(
         vec2<f32>(
-            length(vec2<f32>(texDx.x, texDy.x)),
-            length(vec2<f32>(texDx.y, texDy.y))),
+            select(length(vec2<f32>(texDx.x, texDy.x)), abs(texDx.x), texDy.x == 0.0),
+            select(length(vec2<f32>(texDx.y, texDy.y)), abs(texDy.y), texDx.y == 0.0)),
         vec2<f32>(0.0001));
     let distance = solid_rect_distance(input.texCoord, input.shapeSize);
     let strokeDistance = abs(distance) - input.strokeThickness * 0.5;
+    let sdx = dpdx(strokeDistance);
+    let sdy = dpdy(strokeDistance);
     let strokeFilterWidth = max(
-        length(vec2<f32>(dpdx(strokeDistance), dpdy(strokeDistance))),
+        select(select(length(vec2<f32>(sdx, sdy)), abs(sdx), sdy == 0.0), abs(sdy), sdx == 0.0),
         0.0001);
 
     var shapeAlpha = 1.0;
     if (input.strokeThickness <= 0.0) {
-        let antialiasedCoverage = clamp(
-            vec2<f32>(0.5) - edgeDistance / edgeWidth,
-            vec2<f32>(0.0),
-            vec2<f32>(1.0));
+        let antialiasedCoverage = select(
+            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
+            vec2<f32>(1.0),
+            edgeDistance <= -0.5 * edgeWidth);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -98,10 +100,10 @@ fn fs_solid_rect_main_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
         let coverage = select(antialiasedCoverage, aliasedCoverage, aliasedEdge);
         shapeAlpha = coverage.x * coverage.y;
     } else {
-        let antialiasedAlpha = clamp(
-            0.5 - strokeDistance / strokeFilterWidth,
-            0.0,
-            1.0);
+        let antialiasedAlpha = select(
+            clamp(0.5 - strokeDistance / strokeFilterWidth, 0.0, 1.0),
+            1.0,
+            strokeDistance <= -0.5 * strokeFilterWidth);
         let aliasedAlpha = select(0.0, 1.0, strokeDistance <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }

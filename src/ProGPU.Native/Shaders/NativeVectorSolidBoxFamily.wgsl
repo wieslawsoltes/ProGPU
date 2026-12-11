@@ -139,13 +139,13 @@ fn fs_solid_box_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
         let edgeDistance = abs(input.texCoord) - input.shapeSize * 0.5;
         let edgeWidth = max(
             vec2<f32>(
-                length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)),
-                length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y))),
+                select(length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)), abs(atlasCoordDx.x), atlasCoordDy.x == 0.0),
+                select(length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y)), abs(atlasCoordDy.y), atlasCoordDx.y == 0.0)),
             vec2<f32>(0.0001));
-        let antialiasedCoverage = clamp(
-            vec2<f32>(0.5) - edgeDistance / edgeWidth,
-            vec2<f32>(0.0),
-            vec2<f32>(1.0));
+        let antialiasedCoverage = select(
+            clamp(vec2<f32>(0.5) - edgeDistance / edgeWidth, vec2<f32>(0.0), vec2<f32>(1.0)),
+            vec2<f32>(1.0),
+            edgeDistance <= -0.5 * edgeWidth);
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -159,10 +159,12 @@ fn fs_solid_box_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
             input.cornerRadius);
         let d = distanceGradient.x;
         let gradient = distanceGradient.yz;
+        let gdx = dot(gradient, atlasCoordDx);
+        let gdy = dot(gradient, atlasCoordDy);
         let fw = max(
-            length(vec2<f32>(dot(gradient, atlasCoordDx), dot(gradient, atlasCoordDy))),
+            select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
             0.0001);
-        let antialiasedAlpha = clamp(0.5 - d / fw, 0.0, 1.0);
+        let antialiasedAlpha = select(clamp(0.5 - d / fw, 0.0, 1.0), 1.0, d <= -0.5 * fw);
         let aliasedAlpha = select(0.0, 1.0, d <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }

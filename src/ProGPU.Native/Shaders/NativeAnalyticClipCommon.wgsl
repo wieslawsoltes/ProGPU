@@ -20,10 +20,9 @@ fn native_rounded_mask_alpha_analytic(
     let edgeX = max(bounds.x - local.x, local.x - bounds.z);
     let edgeY = max(bounds.y - local.y, local.y - bounds.w);
     let edge = max(edgeX, edgeY);
-    let edgeFw = select(
-        length(vec2<f32>(dlocalDx.y, dlocalDy.y)),
-        length(vec2<f32>(dlocalDx.x, dlocalDy.x)),
-        edgeX >= edgeY);
+    let edgeFwX = select(length(vec2<f32>(dlocalDx.x, dlocalDy.x)), abs(dlocalDx.x), dlocalDy.x == 0.0);
+    let edgeFwY = select(length(vec2<f32>(dlocalDx.y, dlocalDy.y)), abs(dlocalDy.y), dlocalDx.y == 0.0);
+    let edgeFw = select(edgeFwY, edgeFwX, edgeX >= edgeY);
 
     var center = vec2<f32>(0.0);
     var radius = vec2<f32>(0.0);
@@ -55,7 +54,7 @@ fn native_rounded_mask_alpha_analytic(
 
     let implicit = select(edge, ellipse, usesCorner);
     let antialiasWidth = max(select(edgeFw, ellipseFw, usesCorner), 0.0001);
-    return clamp(0.5 - implicit / antialiasWidth, 0.0, 1.0);
+    return select(clamp(0.5 - implicit / antialiasWidth, 0.0, 1.0), 1.0, implicit <= -0.5 * antialiasWidth);
 }
 
 fn native_analytic_clip_alpha_for(position: vec2<f32>, sampling: NativeMaskSampling) -> f32 {
