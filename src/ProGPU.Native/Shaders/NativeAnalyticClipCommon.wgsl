@@ -21,8 +21,8 @@ fn native_rounded_mask_alpha_analytic(
     let edgeY = max(bounds.y - local.y, local.y - bounds.w);
     let edge = max(edgeX, edgeY);
     let edgeFw = select(
-        abs(dlocalDx.y) + abs(dlocalDy.y),
-        abs(dlocalDx.x) + abs(dlocalDy.x),
+        length(vec2<f32>(dlocalDx.y, dlocalDy.y)),
+        length(vec2<f32>(dlocalDx.x, dlocalDy.x)),
         edgeX >= edgeY);
 
     var center = vec2<f32>(0.0);
@@ -51,7 +51,7 @@ fn native_rounded_mask_alpha_analytic(
     let ellipsePoint = delta / safeRadius;
     let ellipse = dot(ellipsePoint, ellipsePoint) - 1.0;
     let ellipseGrad = 2.0 * delta / (safeRadius * safeRadius);
-    let ellipseFw = abs(dot(ellipseGrad, dlocalDx)) + abs(dot(ellipseGrad, dlocalDy));
+    let ellipseFw = length(vec2<f32>(dot(ellipseGrad, dlocalDx), dot(ellipseGrad, dlocalDy)));
 
     let implicit = select(edge, ellipse, usesCorner);
     let antialiasWidth = max(select(edgeFw, ellipseFw, usesCorner), 0.0001);

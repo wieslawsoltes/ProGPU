@@ -111,8 +111,8 @@ fn fs_main(input: StrokeVertexOutput) -> @location(0) vec4<f32> {
         dist = v - halfWidth;
     }
 
-    let invPixel = max(uniforms.dpiScale, 1.0);
-    let aaAlpha = clamp(0.5 - dist * invPixel, 0.0, 1.0);
+    let fw = max(length(vec2<f32>(dpdx(dist), dpdy(dist))), 0.0001);
+    let aaAlpha = clamp(0.5 - dist / fw, 0.0, 1.0);
     let aliasedAlpha = select(0.0, 1.0, dist <= 0.0);
     let shapeAlpha = select(aaAlpha, aliasedAlpha, aliasedEdge);
     let maskAlpha = sample_inline_analytic_clip_alpha(input.position.xy, uniforms.renderOrigin, input.clipPacked);

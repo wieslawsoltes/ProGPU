@@ -318,6 +318,9 @@ pub struct NativeEngine {
     _engine_flags: u64,
     owner_thread: ThreadId,
     pipelines: Arc<SharedPipelineCache>,
+    /// Thread-local cache of resolved render pipelines so hot span encoding never acquires
+    /// `SharedPipelineCache`'s global mutex after initial warm-up.
+    local_render_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     glyph_outlines: NativeGlyphOutlineRegistry,
 
     // Persistent atlases and caches
@@ -492,6 +495,7 @@ impl NativeEngine {
             _engine_flags: engine_flags,
             owner_thread: thread::current().id(),
             pipelines,
+            local_render_pipelines: HashMap::with_capacity(32),
             glyph_outlines: NativeGlyphOutlineRegistry::new(),
             glyph_atlas,
             path_atlas,
@@ -2401,6 +2405,16 @@ impl NativeEngine {
         }
     }
 
+    #[inline]
+    fn get_render_pipeline(&mut self, key: PipelineKey) -> wgpu::RenderPipeline {
+        if let Some(p) = self.local_render_pipelines.get(&key) {
+            return p.clone();
+        }
+        let p = self.pipelines.get_render(key, &mut self.counters);
+        self.local_render_pipelines.insert(key, p.clone());
+        p
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn encode_span_pass(
         &mut self,
@@ -2418,46 +2432,17 @@ impl NativeEngine {
             SpanTarget::Root | SpanTarget::GroupPage(_) => self.format,
         };
 
-        // Pre-fetch needed pipelines before borrowing render pass so we avoid
-        // redundant pipeline lookups inside the inner draw loop!
-        let p_solid_opaque = self
-            .pipelines
-            .get_render(PipelineKey::SolidBoxOpaque(pass_format), &mut self.counters);
-        let p_solid_alpha = self
-            .pipelines
-            .get_render(PipelineKey::SolidBoxAlpha(pass_format), &mut self.counters);
-        let p_stroke = if !self.scratch.batched_strokes.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::Stroke(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_monotone_area = if !self.scratch.batched_monotone_areas.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::MonotoneArea(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_upright = if !self.scratch.batched_upright_glyphs.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::TextUpright(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_clip_glyph = if !self.scratch.batched_clip_glyphs.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::TextClip(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
+        // Pre-fetch needed pipelines from thread-local cache (zero Mutex locks after warmup).
+        let p_solid_opaque = self.get_render_pipeline(PipelineKey::SolidBoxOpaque(pass_format));
+        let p_solid_alpha = self.get_render_pipeline(PipelineKey::SolidBoxAlpha(pass_format));
+        let p_stroke = (!self.scratch.batched_strokes.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::Stroke(pass_format)));
+        let p_monotone_area = (!self.scratch.batched_monotone_areas.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::MonotoneArea(pass_format)));
+        let p_upright = (!self.scratch.batched_upright_glyphs.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TextUpright(pass_format)));
+        let p_clip_glyph = (!self.scratch.batched_clip_glyphs.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TextClip(pass_format)));
 
         // Check if any draw in this span uses inline clips on Vector / Texture pipelines.
         let mut need_vec_masked = false;
@@ -2540,72 +2525,23 @@ impl NativeEngine {
             self.flush_mask_uniforms(mask_prev);
         }
 
-        let p_vector = if !self.scratch.batched_vector_indices.is_empty()
-            || !self.scratch.batched_path_indices.is_empty()
-        {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::VectorUnmasked(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_vector_masked = if need_vec_masked {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::VectorMasked(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_vector_chain = if need_vec_chain {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::VectorChain(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_image_ret = if !self.scratch.batched_image_indices.is_empty() {
-            Some(self.pipelines.get_render(
-                PipelineKey::TextureRetainedUnmasked(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_inline_clip = if need_tex_inline_clip {
-            Some(self.pipelines.get_render(
-                PipelineKey::TextureRetainedClip(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_premul = if !self.scratch.batched_image_indices.is_empty() {
-            Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulUnmasked(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_masked = if need_tex_masked {
-            Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulMasked(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_chain = if need_tex_chain {
-            Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulChain(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
+        let p_vector = (!self.scratch.batched_vector_indices.is_empty()
+            || !self.scratch.batched_path_indices.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
+        let p_vector_masked = need_vec_masked
+            .then(|| self.get_render_pipeline(PipelineKey::VectorMasked(pass_format)));
+        let p_vector_chain = need_vec_chain
+            .then(|| self.get_render_pipeline(PipelineKey::VectorChain(pass_format)));
+        let p_image_ret = (!self.scratch.batched_image_indices.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedUnmasked(pass_format)));
+        let p_image_inline_clip = need_tex_inline_clip
+            .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedClip(pass_format)));
+        let p_image_premul = (!self.scratch.batched_image_indices.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TexturePremulUnmasked(pass_format)));
+        let p_image_masked = need_tex_masked
+            .then(|| self.get_render_pipeline(PipelineKey::TexturePremulMasked(pass_format)));
+        let p_image_chain = need_tex_chain
+            .then(|| self.get_render_pipeline(PipelineKey::TexturePremulChain(pass_format)));
 
         let (view, target_w, target_h, fast_bg, text_bg, vec_bg, frame_bg) = match target {
             SpanTarget::Root => (

@@ -2849,9 +2849,13 @@ impl CompilerScratch {
             None
         };
 
-        // Check if every primitive in this draw qualifies for the 64-byte NativeSolidBox fast path!
+        // Speculative single-pass emit into the 64-byte NativeSolidBox fast path (truncating on
+        // the rare fallback to general vector draws) so wire records and brushes are decoded once.
+        let clip_packed = self.pack_inline_clips(&state);
+        let first = self.solid_boxes.len() as u32;
         let mut all_fast_box = true;
         let mut all_opaque_rect = state.inline_clip_count == 0;
+        let mut acc = BoundsAccumulator::default();
         for i in 0..prim_count {
             let p =
                 wire::AnalyticPrimitive::read(&payload[i * wire::AnalyticPrimitive::WIRE_SIZE..])
@@ -2861,10 +2865,9 @@ impl CompilerScratch {
                 && p.kind != PRIMITIVE_ELLIPSE
             {
                 all_fast_box = false;
-                all_opaque_rect = false;
                 break;
             }
-            let (is_solid, alpha) = if let Some(db) = draw_brushes {
+            let (is_solid, color) = if let Some(db) = draw_brushes {
                 let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
                 if let Some(b_slice) = brush_payload.get(b_off..b_off + 4) {
                     let local_b =
@@ -2875,26 +2878,43 @@ impl CompilerScratch {
                         local_b,
                         state.opacity,
                     )?;
-                    (br.kind == SCENE_BRUSH_SOLID, br.colors[0].a * br.opacity)
+                    (
+                        br.kind == SCENE_BRUSH_SOLID,
+                        [
+                            br.colors[0].r,
+                            br.colors[0].g,
+                            br.colors[0].b,
+                            br.colors[0].a * br.opacity,
+                        ],
+                    )
                 } else {
-                    (true, p.color.a * state.opacity)
+                    (
+                        true,
+                        [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity],
+                    )
                 }
             } else {
-                (true, p.color.a * state.opacity)
+                (
+                    true,
+                    [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity],
+                )
             };
             if !is_solid {
                 all_fast_box = false;
-                all_opaque_rect = false;
                 break;
             }
-            if p.kind != PRIMITIVE_RECTANGLE
-                || p.stroke_thickness > 0.0
-                || alpha < 1.0 - 1.0 / 510.0
-            {
-                all_opaque_rect = false;
-            } else {
-                let t = mul_affine(p.transform, state.transform);
-                if t.m12 != 0.0 || t.m21 != 0.0 || t.m11 <= 0.0 || t.m22 <= 0.0 {
+
+            let t = mul_affine(p.transform, state.transform);
+            let mut is_opaque_axis_rect = false;
+            if all_opaque_rect {
+                if p.kind != PRIMITIVE_RECTANGLE
+                    || p.stroke_thickness > 0.0
+                    || color[3] < 1.0 - 1.0 / 510.0
+                    || t.m12 != 0.0
+                    || t.m21 != 0.0
+                    || t.m11 <= 0.0
+                    || t.m22 <= 0.0
+                {
                     all_opaque_rect = false;
                 } else {
                     let l = (p.x * t.m11 + t.m31) * dpi_scale;
@@ -2907,119 +2927,72 @@ impl CompilerScratch {
                         || (b - b.round()).abs() > 1e-3
                     {
                         all_opaque_rect = false;
+                    } else {
+                        is_opaque_axis_rect = true;
                     }
                 }
             }
+
+            let hw = p.width * 0.5;
+            let hh = p.height * 0.5;
+            let lx = p.x + hw;
+            let ly = p.y + hh;
+            let cx = t.m11 * lx + t.m21 * ly + t.m31;
+            let cy = t.m12 * lx + t.m22 * ly + t.m32;
+
+            let min_scale = min_singular_scale(t).max(1.0e-4);
+            let pad = if is_opaque_axis_rect {
+                0.0
+            } else {
+                p.stroke_thickness * 0.5 + AA_PADDING_PX / min_scale
+            };
+            let is_ellipse = p.kind == PRIMITIVE_ELLIPSE;
+            let cr = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE {
+                p.corner_radius.clamp(0.0, hw.min(hh))
+            } else {
+                0.0
+            };
+            let aliased = (p.flags & PRIMITIVE_FLAG_EDGE_ALIASED) != 0;
+            let mut flags = clip_packed;
+            if aliased {
+                flags |= 0x1000_0000;
+            }
+            if is_ellipse {
+                flags |= 0x4000_0000;
+            }
+            let ex = hw + pad;
+            let ey = hh + pad;
+            let span_x = ex * t.m11.abs() + ey * t.m21.abs();
+            let span_y = ex * t.m12.abs() + ey * t.m22.abs();
+            if cull_to_scissor
+                && (((cx + span_x) * dpi_scale) <= state.scissor.x as f32
+                    || ((cx - span_x) * dpi_scale) >= (state.scissor.x + state.scissor.width) as f32
+                    || ((cy + span_y) * dpi_scale) <= state.scissor.y as f32
+                    || ((cy - span_y) * dpi_scale)
+                        >= (state.scissor.y + state.scissor.height) as f32)
+            {
+                continue;
+            }
+            acc.add(cx - span_x, cy - span_y);
+            acc.add(cx + span_x, cy + span_y);
+            self.solid_boxes.push(GpuSolidBoxInstance {
+                center_half: [cx, cy, hw, hh],
+                axes: [t.m11, t.m12, t.m21, t.m22],
+                color,
+                params: [cr, p.stroke_thickness, pad],
+                clip_flags: flags,
+            });
         }
 
         if all_fast_box {
-            let clip_packed = self.pack_inline_clips(&state);
-            let first = self.solid_boxes.len() as u32;
-            let mut acc = BoundsAccumulator::default();
-            for i in 0..prim_count {
-                let p = wire::AnalyticPrimitive::read(
-                    &payload[i * wire::AnalyticPrimitive::WIRE_SIZE..],
-                )
-                .ok_or(Error::InvalidInput)?;
-                let t = mul_affine(p.transform, state.transform);
-                let color = if let Some(db) = draw_brushes {
-                    let b_off = wire::DrawBrushes::WIRE_SIZE + i * 4;
-                    if let Some(b_slice) = brush_payload.get(b_off..b_off + 4) {
-                        let local_b =
-                            u32::from_le_bytes([b_slice[0], b_slice[1], b_slice[2], b_slice[3]]);
-                        let (_, br) = self.resolve_brush(
-                            stream,
-                            db.brush_resource_index,
-                            local_b,
-                            state.opacity,
-                        )?;
-                        [
-                            br.colors[0].r,
-                            br.colors[0].g,
-                            br.colors[0].b,
-                            br.colors[0].a * br.opacity,
-                        ]
-                    } else {
-                        [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity]
+            if !all_opaque_rect && state.inline_clip_count == 0 {
+                // Any earlier primitive emitted with `pad == 0.0` before `all_opaque_rect` turned
+                // false needs AA padding when rendered through the blended pipeline.
+                for inst in &mut self.solid_boxes[first as usize..] {
+                    if inst.params[2] == 0.0 && inst.params[0] == 0.0 && inst.params[1] == 0.0 {
+                        let min_scale = (inst.axes[0].abs().min(inst.axes[3].abs())).max(1.0e-4);
+                        inst.params[2] = AA_PADDING_PX / min_scale;
                     }
-                } else {
-                    [p.color.r, p.color.g, p.color.b, p.color.a * state.opacity]
-                };
-
-                let hw = p.width * 0.5;
-                let hh = p.height * 0.5;
-                let lx = p.x + hw;
-                let ly = p.y + hh;
-                let cx = t.m11 * lx + t.m21 * ly + t.m31;
-                let cy = t.m12 * lx + t.m22 * ly + t.m32;
-
-                if all_opaque_rect {
-                    let left = (p.x * t.m11 + t.m31).min((p.x + p.width) * t.m11 + t.m31);
-                    let right = (p.x * t.m11 + t.m31).max((p.x + p.width) * t.m11 + t.m31);
-                    let top = (p.y * t.m22 + t.m32).min((p.y + p.height) * t.m22 + t.m32);
-                    let bottom = (p.y * t.m22 + t.m32).max((p.y + p.height) * t.m22 + t.m32);
-                    if cull_to_scissor
-                        && ((right * dpi_scale) <= state.scissor.x as f32
-                            || (left * dpi_scale) >= (state.scissor.x + state.scissor.width) as f32
-                            || (bottom * dpi_scale) <= state.scissor.y as f32
-                            || (top * dpi_scale) >= (state.scissor.y + state.scissor.height) as f32)
-                    {
-                        continue;
-                    }
-                    acc.add(left, top);
-                    acc.add(right, bottom);
-                    self.solid_boxes.push(GpuSolidBoxInstance {
-                        center_half: [
-                            0.5 * (left + right),
-                            0.5 * (top + bottom),
-                            0.5 * (right - left),
-                            0.5 * (bottom - top),
-                        ],
-                        axes: [1.0, 0.0, 0.0, 1.0],
-                        color,
-                        params: [0.0, 0.0, 0.0],
-                        clip_flags: 0,
-                    });
-                } else {
-                    let min_scale = min_singular_scale(t).max(1.0e-4);
-                    let pad = p.stroke_thickness * 0.5 + AA_PADDING_PX / min_scale;
-                    let is_ellipse = p.kind == PRIMITIVE_ELLIPSE;
-                    let cr = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE {
-                        p.corner_radius.clamp(0.0, hw.min(hh))
-                    } else {
-                        0.0
-                    };
-                    let aliased = (p.flags & PRIMITIVE_FLAG_EDGE_ALIASED) != 0;
-                    let mut flags = clip_packed;
-                    if aliased {
-                        flags |= 0x1000_0000;
-                    }
-                    if is_ellipse {
-                        flags |= 0x4000_0000;
-                    }
-                    let ex = hw + pad;
-                    let ey = hh + pad;
-                    let span_x = ex * t.m11.abs() + ey * t.m21.abs();
-                    let span_y = ex * t.m12.abs() + ey * t.m22.abs();
-                    if cull_to_scissor
-                        && (((cx + span_x) * dpi_scale) <= state.scissor.x as f32
-                            || ((cx - span_x) * dpi_scale)
-                                >= (state.scissor.x + state.scissor.width) as f32
-                            || ((cy + span_y) * dpi_scale) <= state.scissor.y as f32
-                            || ((cy - span_y) * dpi_scale)
-                                >= (state.scissor.y + state.scissor.height) as f32)
-                    {
-                        continue;
-                    }
-                    acc.add(cx - span_x, cy - span_y);
-                    acc.add(cx + span_x, cy + span_y);
-                    self.solid_boxes.push(GpuSolidBoxInstance {
-                        center_half: [cx, cy, hw, hh],
-                        axes: [t.m11, t.m12, t.m21, t.m22],
-                        color,
-                        params: [cr, p.stroke_thickness, pad],
-                        clip_flags: flags,
-                    });
                 }
             }
             let count = (self.solid_boxes.len() as u32) - first;
@@ -3034,6 +3007,7 @@ impl CompilerScratch {
             }
             return Ok(());
         }
+        self.solid_boxes.truncate(first as usize);
 
         // General Vector.wgsl path (gradients, shadows, etc.)
         let first_index = self.vector_indices.len() as u32;
@@ -4164,6 +4138,20 @@ impl CompilerScratch {
                     }
                     (g.outline_index, g.position.x, g.position.y)
                 };
+                // Coarse pre-resolve scissor reject so multi-band workers do not rasterize and
+                // upload glyphs from distant bands into every worker's private glyph atlas.
+                if cull_to_scissor {
+                    let gx = (pos_x + state.transform.m31) * dpi_scale;
+                    let gy = (pos_y + state.transform.m32) * dpi_scale;
+                    let margin = 256.0 * dpi_scale;
+                    if gx + margin <= sc_x0
+                        || gx - margin >= sc_x1
+                        || gy + margin <= sc_y0
+                        || gy - margin >= sc_y1
+                    {
+                        continue;
+                    }
+                }
                 let Some(tile) = resolve_tile(outline_index, glyph_atlas, encoder) else {
                     continue;
                 };

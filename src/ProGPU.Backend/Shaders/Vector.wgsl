@@ -1078,30 +1078,29 @@ fn solid_rect_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
     // fill and stroke widths before selecting the interpolated primitive mode;
     // the branch below then only combines already evaluated scalar coverage.
     let edgeDistance = abs(input.texCoord) - input.shapeSize * 0.5;
+    let texDx = dpdx(input.texCoord);
+    let texDy = dpdy(input.texCoord);
     let edgeWidth = max(
-        abs(dpdx(input.texCoord)) + abs(dpdy(input.texCoord)),
+        vec2<f32>(
+            length(vec2<f32>(texDx.x, texDy.x)),
+            length(vec2<f32>(texDx.y, texDy.y))),
         vec2<f32>(0.0001));
     let distance = solid_rect_distance(input.texCoord, input.shapeSize);
-    let thinStrokeInset = select(
-        0.0,
-        0.0625,
-        !aliasedEdge && input.strokeThickness <= 1.0001);
-    let strokeDistance = abs(distance) -
-        max(input.strokeThickness * 0.5 - thinStrokeInset, 0.0);
+    let strokeDistance = abs(distance) - input.strokeThickness * 0.5;
     // dFdx/dFdy evaluate the exact analytic rectangle distance in screen
     // space, avoiding the general shader's four extra SDF evaluations.
     let strokeFilterWidth = max(
-        abs(dpdx(strokeDistance)) + abs(dpdy(strokeDistance)),
+        length(vec2<f32>(dpdx(strokeDistance), dpdy(strokeDistance))),
         0.0001);
 
     var shapeAlpha = 1.0;
     if (input.strokeThickness <= 0.0) {
         // Match the general fill-rectangle path exactly: separable derivative AA
         // keeps axis-aligned one-pixel edges crisp and remains affine-safe.
-        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
-            -0.5 * edgeWidth,
-            0.5 * edgeWidth,
-            edgeDistance);
+        let antialiasedCoverage = clamp(
+            vec2<f32>(0.5) - edgeDistance / edgeWidth,
+            vec2<f32>(0.0),
+            vec2<f32>(1.0));
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -1109,10 +1108,10 @@ fn solid_rect_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
         let coverage = select(antialiasedCoverage, aliasedCoverage, aliasedEdge);
         shapeAlpha = coverage.x * coverage.y;
     } else {
-        let antialiasedAlpha = 1.0 - smoothstep(
-            -0.5 * strokeFilterWidth,
-            0.5 * strokeFilterWidth,
-            strokeDistance);
+        let antialiasedAlpha = clamp(
+            0.5 - strokeDistance / strokeFilterWidth,
+            0.0,
+            1.0);
         let aliasedAlpha = select(0.0, 1.0, strokeDistance <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }
@@ -1632,12 +1631,14 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
     if (sType == 0u && input.strokeThickness <= 0.0) {
         let edgeDistance = abs(input.texCoord) - input.shapeSize * 0.5;
         let edgeWidth = max(
-            abs(atlasCoordDx) + abs(atlasCoordDy),
+            vec2<f32>(
+                length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)),
+                length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y))),
             vec2<f32>(0.0001));
-        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
-            -0.5 * edgeWidth,
-            0.5 * edgeWidth,
-            edgeDistance);
+        let antialiasedCoverage = clamp(
+            vec2<f32>(0.5) - edgeDistance / edgeWidth,
+            vec2<f32>(0.0),
+            vec2<f32>(1.0));
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -1691,7 +1692,7 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
         // non-uniform branching. Device hairlines use exactly one framebuffer
         // pixel of width expressed in these local-distance units.
         let fw = max(
-            abs(dot(gradient, atlasCoordDx)) + abs(dot(gradient, atlasCoordDy)),
+            length(vec2<f32>(dot(gradient, atlasCoordDx), dot(gradient, atlasCoordDy))),
             0.0001);
         let isHairline =
             input.localStrokeMode > 1.5 &&
@@ -1702,21 +1703,12 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
             if (aliasedEdge && sType == 1u) {
                 strokeDistance = strokeDistance + 0.08;
             }
-            let thinStrokeInset = select(
-                0.0,
-                0.0625 * select(
-                    1.0,
-                    fw,
-                    input.localStrokeMode > 2.5),
-                !aliasedEdge && input.strokeThickness <= 1.0001);
             let ordinaryHalfWidth = max(
                 input.strokeThickness *
                     select(1.0, fw, input.localStrokeMode > 2.5) *
-                    0.5 - thinStrokeInset,
+                    0.5,
                 0.0);
-            let hairlineHalfWidth = max(
-                fw * select(0.5, 0.4375, !aliasedEdge),
-                0.0);
+            let hairlineHalfWidth = max(fw * 0.5, 0.0);
             d_shape = abs(strokeDistance) - select(
                 ordinaryHalfWidth,
                 hairlineHalfWidth,
@@ -1724,7 +1716,7 @@ fn vector_fs_main(input: VertexOutput, maskAlpha: f32, targetBrushFrame: bool) -
         } else {
             d_shape = d;
         }
-        let antialiasedAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, d_shape);
+        let antialiasedAlpha = clamp(0.5 - d_shape / fw, 0.0, 1.0);
         let aliasedAlpha = select(0.0, 1.0, d_shape <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     } else if (sType == 28u) {
@@ -2427,12 +2419,14 @@ fn analytic_solid_box_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
     if (sType == 0u) {
         let edgeDistance = abs(input.texCoord) - input.shapeSize * 0.5;
         let edgeWidth = max(
-            abs(atlasCoordDx) + abs(atlasCoordDy),
+            vec2<f32>(
+                length(vec2<f32>(atlasCoordDx.x, atlasCoordDy.x)),
+                length(vec2<f32>(atlasCoordDx.y, atlasCoordDy.y))),
             vec2<f32>(0.0001));
-        let antialiasedCoverage = vec2<f32>(1.0) - smoothstep(
-            -0.5 * edgeWidth,
-            0.5 * edgeWidth,
-            edgeDistance);
+        let antialiasedCoverage = clamp(
+            vec2<f32>(0.5) - edgeDistance / edgeWidth,
+            vec2<f32>(0.0),
+            vec2<f32>(1.0));
         let aliasedCoverage = select(
             vec2<f32>(0.0),
             vec2<f32>(1.0),
@@ -2447,9 +2441,9 @@ fn analytic_solid_box_fs(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
         let d = distanceGradient.x;
         let gradient = distanceGradient.yz;
         let fw = max(
-            abs(dot(gradient, atlasCoordDx)) + abs(dot(gradient, atlasCoordDy)),
+            length(vec2<f32>(dot(gradient, atlasCoordDx), dot(gradient, atlasCoordDy))),
             0.0001);
-        let antialiasedAlpha = 1.0 - smoothstep(-0.5 * fw, 0.5 * fw, d);
+        let antialiasedAlpha = clamp(0.5 - d / fw, 0.0, 1.0);
         let aliasedAlpha = select(0.0, 1.0, d <= 0.0);
         shapeAlpha = select(antialiasedAlpha, aliasedAlpha, aliasedEdge);
     }
