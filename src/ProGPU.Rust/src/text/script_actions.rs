@@ -427,7 +427,8 @@ fn thai_lao(
             let end = index + 2;
             match level {
                 ManagedClusterLevel::MonotoneGraphemes | ManagedClusterLevel::Graphemes => {
-                    merge(glyphs, start as i32 - 1, end)?;
+                    // ProGPU-Lean: sara_am_merge_start_safe — saturating_sub prevents -1 on leading Sara Am.
+                    merge(glyphs, start.saturating_sub(1) as i32, end)?;
                 }
                 ManagedClusterLevel::MonotoneCharacters => {
                     merge(glyphs, start as i32, end)?;

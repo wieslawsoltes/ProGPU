@@ -10,5 +10,10 @@ import ProGpuLean.Shaders.ShaderCatalog
 import ProGpuLean.Text.PlacementAndCoverage
 import ProGpuLean.Text.AtlasPacking
 import ProGpuLean.Text.UnicodeAndShaping
+import ProGpuLean.Text.UnicodeBidiAndBreaking
+import ProGpuLean.Text.ShapingAndScripts
+import ProGpuLean.Text.ParagraphLayoutAndWinUI
+import ProGpuLean.Text.FontsHintingColorAndSubsetting
+import ProGpuLean.Text.TextStackCatalog
 import ProGpuLean.Vector.RasterAndBatching
 import ProGpuLean.Registry

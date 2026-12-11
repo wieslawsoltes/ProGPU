@@ -430,7 +430,10 @@ impl<'t> Executor<'t, '_, '_, '_> {
             return Ok(false);
         }
         let exit = self.word(s + 8 + first_index * 4);
-        require(exit != 0)?;
+        if exit == 0 {
+            // ProGPU-Lean: gpos_cursive_zero_exit_is_nomatch
+            return Ok(false);
+        }
         let entry = self.anchor(relative(s, u32::from(entry))?, p)?;
         let exit = self.anchor(relative(s, u32::from(exit))?, previous)?;
         let (mut first, mut current) = (self.glyphs[previous], self.glyphs[p]);
@@ -468,7 +471,8 @@ impl<'t> Executor<'t, '_, '_, '_> {
                 let delta = i64::from(exit[1]) + i64::from(first.offset_y);
                 first.advance_y = calc(i64::from(first.advance_y) - delta)?;
                 first.offset_y = calc(i64::from(first.offset_y) - delta)?;
-                current.advance_y = entry[1];
+                // ProGPU-Lean: gpos_cursive_btt_includes_offset
+                current.advance_y = calc(i64::from(entry[1]) + i64::from(current.offset_y))?;
             }
             GposDirection::Unspecified => return Err(FontError::InvalidFace),
         }

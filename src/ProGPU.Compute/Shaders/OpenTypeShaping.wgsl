@@ -4783,12 +4783,12 @@ fn space_fallback(codepoint: u32) -> u32 {
 @compute @workgroup_size(64)
 fn initialize_glyphs(@builtin(global_invocation_id) id: vec3<u32>) {
     let index = id.x;
-    if (index >= params.input_count) { return; }
     if (index == 0u) {
         run_state = RunState(
             params.input_count, 0u, 0u, params.input_count + 1u, 1u,
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     }
+    if (index >= params.input_count) { return; }
     let input = input_scalars[index];
     var glyph_id = nominal_glyph(input.codepoint);
     var fallback = 0u;

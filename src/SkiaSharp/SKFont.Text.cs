@@ -1182,7 +1182,11 @@ public partial class SKFont
 
     private bool ContainsEncodedGlyphs(ReadOnlySpan<byte> text, SKTextEncoding encoding)
     {
-        if (!TryCountEncodedGlyphs(text, encoding, out var count) || count == 0)
+        if (!TryCountEncodedGlyphs(text, encoding, out var count))
+        {
+            return false;
+        }
+        if (count == 0)
         {
             return true;
         }

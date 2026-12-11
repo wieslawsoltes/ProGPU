@@ -17,11 +17,12 @@ public static unsafe class NativeTextLineBreakInterop
             StructSize = (uint)Unsafe.SizeOf<NativeTextLineBreakRequirements>()
         };
         fixed (NativeTextScalar* inputData = input)
+        fixed (NativeTextLineBreakRequirements* requirementsPtr = &requirements)
         {
             return NativeMethods.GetTextLineBreakRequirements(
                 inputData,
                 checked((uint)input.Length),
-                (NativeTextLineBreakRequirements*)Unsafe.AsPointer(ref requirements));
+                requirementsPtr);
         }
     }
 
@@ -38,6 +39,7 @@ public static unsafe class NativeTextLineBreakInterop
         fixed (NativeTextScalar* inputData = input)
         fixed (NativeTextLineBreakKind* breakData = breaksAfter)
         fixed (byte* scratchData = scratch)
+        fixed (NativeTextLineBreakResult* resultPtr = &result)
         {
             return NativeMethods.ResolveTextLineBreaks(
                 inputData,
@@ -46,7 +48,7 @@ public static unsafe class NativeTextLineBreakInterop
                 checked((uint)breaksAfter.Length),
                 scratchData,
                 checked((nuint)scratch.Length),
-                (NativeTextLineBreakResult*)Unsafe.AsPointer(ref result));
+                resultPtr);
         }
     }
 }

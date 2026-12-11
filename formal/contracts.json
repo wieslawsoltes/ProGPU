@@ -50,6 +50,24 @@
     { "id": "shader.cosmic_waves_valid_smoothstep", "file": "src/ProGPU.Samples/Shaders/CosmicWaves.wgsl", "pattern": "let circle = 1\\.0 - smoothstep\\(58\\.0, 60\\.0, dist\\);" },
     { "id": "shader.native_tex_projective_sign", "file": "src/ProGPU.Native/Shaders/NativeTextureRetainedUnmasked.wgsl", "pattern": "let safeQ = select\\(min\\(input\\.projectiveQ, -0\\.000001\\), max\\(input\\.projectiveQ, 0\\.000001\\), input\\.projectiveQ >= 0\\.0\\);" },
     { "id": "shader.rt_bvh_safe_dir_sign", "file": "src/ProGPU.Backend/Shaders/RayTracingComputeBvh.wgsl", "pattern": "select\\(-1\\.0e-8, 1\\.0e-8, dir\\.x >= 0\\.0\\)" },
-    { "id": "shader.wpf_premul_wrapper_clamp", "file": "src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl", "pattern": "let shadedColor = vec4<f32>\\(min\\(clamped\\.rgb, vec3<f32>\\(clamped\\.a\\)\\), clamped\\.a\\);" }
+    { "id": "shader.wpf_premul_wrapper_clamp", "file": "src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl", "pattern": "let shadedColor = vec4<f32>\\(min\\(clamped\\.rgb, vec3<f32>\\(clamped\\.a\\)\\), clamped\\.a\\);" },
+    { "id": "text.cpp_hangul_flag_mask", "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_hangul.cpp", "pattern": "constexpr std::uint32_t hangul_feature_mask = (0x30000000U);", "expected": "0x30000000U" },
+    { "id": "text.cpp_hangul_flag_shift", "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_hangul.cpp", "pattern": "constexpr std::uint32_t hangul_feature_shift = (28U);", "expected": "28U" },
+    { "id": "text.rust_hangul_flag_bits", "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_input.rs", "pattern": "g\\.flags = \\(g\\.flags & !0x3000_0000\\) \\| \\(feature << 28\\);" },
+    { "id": "text.cpp_visual_order_level_126", "file": "src/ProGPU.Native/src/Text/Bidi/progpu_native_text_visual_order.cpp", "pattern": "return level >= 0 && level <= (126);", "expected": "126" },
+    { "id": "text.rust_visual_order_level_126", "file": "src/ProGPU.Rust/src/text/native_layout/visual.rs", "pattern": "!\\(0\\.\\.=(126)\\)\\.contains\\(&level\\)", "expected": "126" },
+    { "id": "text.cpp_gpos_cursive_zero_exit", "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_gpos.cpp", "pattern": "if \\(exit_relative == 0U\\) \\{[\\s\\S]{0,160}return apply_result::no_match;" },
+    { "id": "text.rust_gpos_cursive_zero_exit", "file": "src/ProGPU.Rust/src/font/layout/native_gpos/primitive.rs", "pattern": "if exit == 0 \\{[\\s\\S]{0,100}return Ok\\(false\\);" },
+    { "id": "text.rust_gpos_cursive_btt_offset", "file": "src/ProGPU.Rust/src/font/layout/native_gpos/primitive.rs", "pattern": "current\\.advance_y = calc\\(i64::from\\(entry\\[1\\]\\) \\+ i64::from\\(current\\.offset_y\\)\\)\\?;" },
+    { "id": "text.rust_ordinary_stages_refresh_digest", "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_stages.rs", "pattern": "run_digest_refreshed_on_any_mutation" },
+    { "id": "text.rust_sara_am_saturating_sub", "file": "src/ProGPU.Rust/src/text/script_actions.rs", "pattern": "merge\\(glyphs, start\\.saturating_sub\\(1\\) as i32, end\\)\\?;" },
+    { "id": "text.rust_selection_count_emit_parity", "file": "src/ProGPU.Rust/src/text/native_paragraph/interaction.rs", "pattern": "selection_count_eq_emit_length" },
+    { "id": "text.wgsl_initialize_glyphs_empty_reset", "file": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl", "pattern": "if \\(index == 0u\\) \\{\\s*run_state = RunState\\([\\s\\S]{0,200}\\}\\s*if \\(index >= params\\.input_count\\) \\{ return; \\}" },
+    { "id": "text.cs_gsub_ext7_guard", "file": "src/ProGPU.Text/OpenTypeTextShaper.cs", "pattern": "if \\(extensionType == 7 \\|\\| extensionOffset > int\\.MaxValue\\) return GsubApplyResult\\.NoMatch;" },
+    { "id": "text.cs_ivd_null_offset_guard", "file": "src/ProGPU.Compute/GpuOpenTypeShapingPlan.cs", "pattern": "if \\(dataRelative == 0 \\|\\| dataRelative > int\\.MaxValue\\) continue;" },
+    { "id": "text.cs_lookup_plan_required_guard", "file": "src/ProGPU.Compute/GpuOpenTypeLookupPlanCompiler.cs", "pattern": "else if \\(existing\\.Required && !requiredFeature\\)" },
+    { "id": "text.cs_avalonia_y_offset_negated", "file": "src/ProGPU.Avalonia.Rendering/ProGpuTextShaper.cs", "pattern": "-glyph\\.OffsetY \\* textScale" },
+    { "id": "text.cs_skfont_contains_encoded_false", "file": "src/SkiaSharp/SKFont.Text.cs", "pattern": "if \\(!TryCountEncodedGlyphs\\(text, encoding, out var count\\)\\)\\s*\\{\\s*return false;" },
+    { "id": "text.cs_interop_linebreak_pinned", "file": "src/ProGPU.Backend.Native/NativeTextLineBreakInterop.cs", "pattern": "fixed \\(NativeTextLineBreakRequirements\\* requirementsPtr = &requirements\\)" }
   ]
 }

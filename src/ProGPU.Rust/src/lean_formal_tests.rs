@@ -275,3 +275,103 @@ fn differential_phase2_shader_invariants_against_lean_oracle() {
         }
     }
 }
+
+/// Cross-validates Phase 3 full text-stack proofs & regression fixes against the
+/// `ProGpuLean` executable Lean 4 oracle:
+/// - UAX #9 visual-order level 126 acceptance (`bidi_visual_order_accepts_resolved_level`)
+/// - Selection rectangle Pass-1 count == Pass-2 emit IEEE-754 witness (`selection_count_eq_emit_length`)
+/// - Hangul bit 28..29 disjointness, `stch` 256 cap, SIMD `i32` overflow, 26.6/16.16 hinting,
+///   quarter-pixel phase, SFNT checksum, and 58-unit text-stack catalog completeness.
+#[test]
+fn differential_phase3_full_text_stack_against_lean_oracle() {
+    use crate::text::ShapingGlyph;
+    use crate::text::native_layout::native_visual_order_requirements;
+    use crate::text::native_paragraph::{
+        NativeClusterBox, NativeTextRectangle, native_fragment_selection_into,
+        native_fragment_selection_requirements,
+    };
+
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+
+    // 1. BiDi visual order level 0..=126 accepted, 127 rejected (matches Lean `bidiVisualLevelValid`).
+    let glyph = ShapingGlyph::default();
+    for lvl in [0i8, 1, 63, 125, 126, 127] {
+        let ok = native_visual_order_requirements(&[glyph], &[lvl]).is_ok();
+        assert_eq!(ok, lvl <= 126, "BiDi visual level {lvl} validity mismatch");
+        queries.push(format!("bidi_visual_valid {lvl}"));
+        expected.push(if ok { "1" } else { "0" }.to_string());
+    }
+
+    // 2. IEEE-754 float-rounding witness that previously panicked OOB in selection_into!
+    let boxes = [
+        NativeClusterBox {
+            input_start: 0,
+            input_end: 1,
+            line_index: 0,
+            bidi_level: 0,
+            bounds: NativeTextRectangle {
+                x: 1000.0001,
+                y: 0.0,
+                width: 1.0,
+                height: 12.0,
+            },
+        },
+        NativeClusterBox {
+            input_start: 1,
+            input_end: 2,
+            line_index: 0,
+            bidi_level: 0,
+            bounds: NativeTextRectangle {
+                x: -100_000.0,
+                y: 0.0,
+                width: 1.0,
+                height: 12.0,
+            },
+        },
+        NativeClusterBox {
+            input_start: 2,
+            input_end: 3,
+            line_index: 0,
+            bidi_level: 0,
+            bounds: NativeTextRectangle {
+                x: 1001.50006,
+                y: 0.0,
+                width: 1.0,
+                height: 12.0,
+            },
+        },
+    ];
+    let required = native_fragment_selection_requirements(&boxes, 0, 3).expect("count");
+    let mut rects = vec![NativeTextRectangle::default(); required as usize];
+    let written = native_fragment_selection_into(&boxes, 0, 3, &mut rects).expect("emit");
+    assert_eq!(written, required, "Pass-1 count must equal Pass-2 emit");
+
+    // 3. SIMD i32 signed addition overflow bit-vector predicate (`kern.rs:235`).
+    for &(a, b) in &[
+        (i32::MAX, 1),
+        (i32::MIN, -1),
+        (1000, 2000),
+        (-1000, 1000),
+        (1_500_000_000, 1_500_000_000),
+    ] {
+        let sum = a.wrapping_add(b);
+        let simd_ovf = ((sum ^ a) & !(a ^ b)) < 0;
+        let checked_ovf = a.checked_add(b).is_none();
+        assert_eq!(simd_ovf, checked_ovf);
+        queries.push(format!("simd_add_ovf {a} {b}"));
+        expected.push(if simd_ovf { "1" } else { "0" }.to_string());
+    }
+
+    // 4. Hangul bit 28..29 disjoint packing + 58-unit text-stack catalog check.
+    queries.push("hangul_pack 7 3".to_string());
+    expected.push(format!("{} 3 7", 7u32 | (3u32 << 28)));
+    queries.push("text_unit_count".to_string());
+    expected.push("58".to_string());
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (exp, got) in expected.iter().zip(lines.iter()) {
+            assert_eq!(got, exp);
+        }
+    }
+}

@@ -611,8 +611,11 @@ apply_result apply_cursive(
     std::int32_t entry_y = 0;
     std::int32_t exit_x = 0;
     std::int32_t exit_y = 0;
-    if (exit_relative == 0U ||
-        !try_add(subtable, entry_relative, entry_offset) ||
+    if (exit_relative == 0U) {
+        // ProGPU-Lean: gpos_cursive_zero_exit_is_nomatch (NULL exit anchor means non-joining glyph).
+        return apply_result::no_match;
+    }
+    if (!try_add(subtable, entry_relative, entry_offset) ||
         !try_add(subtable, exit_relative, exit_offset) ||
         !parse_anchor(table, entry_offset, options, position, glyphs[position].glyph_id, entry_x, entry_y) ||
         !parse_anchor(table, exit_offset, options, previous, glyphs[previous].glyph_id, exit_x, exit_y)) {
@@ -653,8 +656,8 @@ apply_result apply_cursive(
         case shaping_direction::bottom_to_top: {
             const auto delta = static_cast<std::int64_t>(exit_y) + first.offset_y;
             if (!add(first_candidate.advance_y, first.advance_y, -delta) ||
-                !add(first_candidate.offset_y, first.offset_y, -delta)) return apply_result::malformed;
-            current_candidate.advance_y = entry_y;
+                !add(first_candidate.offset_y, first.offset_y, -delta) ||
+                !add(current_candidate.advance_y, entry_y, current.offset_y)) return apply_result::malformed;
             break;
         }
         default: return apply_result::malformed;
@@ -693,7 +696,7 @@ apply_result apply_cursive(
             const std::int32_t delta = exit_y + first.offset_y;
             first.advance_y -= delta;
             first.offset_y -= delta;
-            current.advance_y = entry_y;
+            current.advance_y = entry_y + current.offset_y;
             break;
         }
         default:

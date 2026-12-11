@@ -840,6 +840,313 @@ private def lawsChunk16 : List LawEntry := [
     summary     := "All 135 ProGPU shaders partition cleanly across 6 proof families (13 + 21 + 26 + 14 + 29 + 32 = 135)." }
 ]
 
+private def lawsChunk17 : List LawEntry := [
+  { theoremName := "ProGpuLean.Text.bidi_visual_order_accepts_resolved_level"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_layout/visual.rs"
+    sourceLines := "L1-L40"
+    summary     := "Every UAX #9 implicit resolved level from explicit level <= 125 is valid (<= 126) for visual reordering." },
+  { theoremName := "ProGpuLean.Text.bidi_l2_sentinel_strictly_above_resolved"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/bidi/managed.rs"
+    sourceLines := "L208-L246"
+    summary     := "UAX #9 Rule L2 lowest_odd sentinel 128 strictly exceeds every valid resolved BiDi level <= 126." },
+  { theoremName := "ProGpuLean.Text.bidi_isolate_never_crosses_paragraph"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/bidi/resolve.rs"
+    sourceLines := "L92-L105"
+    summary     := "UAX #9 isolate pairing strictly rejects matching initiators and PDI across a ParagraphSeparator (B)." },
+  { theoremName := "ProGpuLean.Text.reverseRange_length"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Native/src/Text/Bidi/progpu_native_text_visual_order.cpp"
+    sourceLines := "L1-L120"
+    summary     := "UAX #9 Rule L2 subrange reversal preserves exact run length." },
+  { theoremName := "ProGpuLean.Text.bidi_n0_updates_open_and_close_nsms"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/bidi/resolve.rs"
+    sourceLines := "L307-L318"
+    summary     := "UAX #9 Rule N0 propagates resolved bracket direction to NSMs immediately after both opening and closing brackets." },
+  { theoremName := "ProGpuLean.Text.lb9_next_base_sound"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/line_break.rs"
+    sourceLines := "L294-L515"
+    summary     := "UAX #14 LB9 next-base lookahead always lands at EOF or a non-transparent base scalar (never CM/ZWJ)." },
+  { theoremName := "ProGpuLean.Text.grapheme_table_in_bounds"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/grapheme.rs"
+    sourceLines := "L1-L90"
+    summary     := "UAX #29 2-stage grapheme lookup is strictly in bounds of grapheme_properties_16.bin (28,672 bytes) for all Unicode scalars." },
+  { theoremName := "ProGpuLean.Text.nfc_compose_requires_starter_and_unblocked"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/normalization.rs"
+    sourceLines := "L325-L370"
+    summary     := "UAX #15 D117 canonical composition holds iff starter has ccc=0 and no intervening mark blocks markCcc." },
+  { theoremName := "ProGpuLean.Text.nfc_non_starter_blocks_composition"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/unicode/normalization.rs"
+    sourceLines := "L325-L370"
+    summary     := "Non-starter elements (ccc != 0) can never act as NFC composition starters." },
+  { theoremName := "ProGpuLean.Text.digit_subst_produces_valid_scalar"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_paragraph/prepare.rs"
+    sourceLines := "L155-L195"
+    summary     := "Contextual digit substitution from any validated zero base produces valid non-surrogate Unicode scalars for digits 0..9." },
+  { theoremName := "ProGpuLean.Text.utf16_surrogate_roundtrip"
+    subsystem   := "Text/Unicode"
+    sourceFile  := "src/ProGPU.Native/src/Text/progpu_native_unicode.cpp"
+    sourceLines := "L1-L180"
+    summary     := "UTF-16 astral scalar encoding maps [0x10000, 0x10FFFF] bijectively into [0xD800..0xDBFF] x [0xDC00..0xDFFF]." },
+  { theoremName := "ProGpuLean.Text.hangul_flags_disjoint_and_roundtrip"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_hangul.cpp"
+    sourceLines := "L16-L55"
+    summary     := "Hangul Jamo 2-bit feature flags at bit 28 (0x30000000) unpack losslessly without colliding with bits 0..27." },
+  { theoremName := "ProGpuLean.Text.hangul_clear_preserves_public_flags"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_stages.rs"
+    sourceLines := "L120-L140"
+    summary     := "Clearing bit 28..29 Hangul flags restores exact public glyph flags (<= 7) required by interop validation." },
+  { theoremName := "ProGpuLean.Text.quad_stack_minstd_parity"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/font/layout/gsub.rs"
+    sourceLines := "L655-L680"
+    summary     := "Schrage MINSTD yields exact 48271*s mod (2^31-1) without 32-bit overflow or zero-latch across Rust, C++, C#, and WGSL." },
+  { theoremName := "ProGpuLean.Text.mark_reorder_preserves_monotone"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/input.rs"
+    sourceLines := "L330-L355"
+    summary     := "Assigning merged cluster across the full closed range [dest..=idx] preserves MonotoneCharacters cluster monotonicity." }
+]
+
+private def lawsChunk18 : List LawEntry := [
+  { theoremName := "ProGpuLean.Text.mark_reorder_buggy_counterexample"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Text/OpenTypeTextShaper.cs"
+    sourceLines := "L5245-L5262"
+    summary     := "Counterexample witness proving updating only [dest+1..=idx] breaks MonotoneCharacters ([0, 2, 1])." },
+  { theoremName := "ProGpuLean.Text.gsub_extension_forbids_self_recursion"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Text/OpenTypeTextShaper.cs"
+    sourceLines := "L2650-L2665"
+    summary     := "GSUB Extension (Type 7) strictly forbids nested extensionLookupType == 7 to prevent stack overflow." },
+  { theoremName := "ProGpuLean.Text.gsub_mult_delete_no_skip_and_terminates"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/font/layout/gsub.rs"
+    sourceLines := "L150-L195"
+    summary     := "GSUB MultipleSubstitution deletion (replCount = 0) re-examines position while strictly decreasing remaining glyphs." },
+  { theoremName := "ProGpuLean.Text.run_digest_refreshed_on_any_mutation"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_stages.rs"
+    sourceLines := "L304-L355"
+    summary     := "Refreshing run_digest whenever any lookup applied preserves the GlyphSetDigest superset invariant." },
+  { theoremName := "ProGpuLean.Text.gpos_cursive_zero_exit_is_nomatch"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/font/layout/native_gpos/primitive.rs"
+    sourceLines := "L425-L445"
+    summary     := "OpenType GPOS CursivePos exitAnchorOffset == 0 yields noMatch (not invalidFace) for right-joining-only Arabic glyphs." },
+  { theoremName := "ProGpuLean.Text.gpos_cursive_btt_includes_offset"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_gpos.cpp"
+    sourceLines := "L650-L700"
+    summary     := "BottomToTop GPOS cursive advance_y includes current glyph offset_y matching OpenTypeShaping.wgsl." },
+  { theoremName := "ProGpuLean.Text.stch_clamped_within_256"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/stretch.rs"
+    sourceLines := "L85-L115"
+    summary     := "Clamping Arabic stch copies before overlap computation bounds total run glyphs to <= 256." },
+  { theoremName := "ProGpuLean.Text.stch_post_clamp_excess_conserved"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/stretch.rs"
+    sourceLines := "L85-L115"
+    summary     := "Post-clamp stch overlap and remainder exactly conserve excess width." },
+  { theoremName := "ProGpuLean.Text.sara_am_merge_start_safe"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/script_actions.rs"
+    sourceLines := "L425-L440"
+    summary     := "Thai/Lao Sara Am saturating merge start stays >= 0 even when Sara Am begins at index 0." },
+  { theoremName := "ProGpuLean.Text.use_leading_cgj_distinct_from_standard"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/script_actions/use_shaping.rs"
+    sourceLines := "L30-L65"
+    summary     := "Leading USE CGJ glyphs tagged USE_NON_CLUSTER (7) never collide with USE_STANDARD_CLUSTER (0)." },
+  { theoremName := "ProGpuLean.Text.simd_i32_add_overflow_exact"
+    subsystem   := "Text/Shaping"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/kern.rs"
+    sourceLines := "L230-L245"
+    summary     := "BitVec 32 proof that ((sum ^ a) & !(a ^ b)).msb detects signed 32-bit addition overflow iff a + b outside [-2^31, 2^31-1]." },
+  { theoremName := "ProGpuLean.Text.lookup_plan_preserves_required"
+    subsystem   := "Text/Compute"
+    sourceFile  := "src/ProGPU.Compute/GpuOpenTypeLookupPlanCompiler.cs"
+    sourceLines := "L233-L285"
+    summary     := "Merging shared lookup indices in GpuOpenTypeLookupPlanCompiler preserves LangSys required=true status." },
+  { theoremName := "ProGpuLean.Text.lookup_plan_preserves_global"
+    subsystem   := "Text/Compute"
+    sourceFile  := "src/ProGPU.Compute/GpuOpenTypeLookupPlanCompiler.cs"
+    sourceLines := "L270-L285"
+    summary     := "Merging shared lookup indices preserves global feature scope against ranged feature overwrites." },
+  { theoremName := "ProGpuLean.Text.layout_ellipsis_fits_capacity"
+    subsystem   := "Text/Layout"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_layout/scan.rs"
+    sourceLines := "L330-L345"
+    summary     := "Reserving glyph_capacity = glyphCount + 1 when trimming is enabled guarantees synthetic ellipsis never overflows output.glyphs." },
+  { theoremName := "ProGpuLean.Text.selection_count_eq_emit_length"
+    subsystem   := "Text/Paragraph"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_paragraph/interaction.rs"
+    sourceLines := "L395-L450"
+    summary     := "Shared selection merge predicate guarantees Pass-1 selection_count equals Pass-2 emitted rectangle count identically." }
+]
+
+private def lawsChunk19 : List LawEntry := [
+  { theoremName := "ProGpuLean.Text.flow_obstacle_subtract_valid"
+    subsystem   := "Text/Layout"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_layout/flow/intervals.rs"
+    sourceLines := "L1-L120"
+    summary     := "Subtracting a floating obstacle from a flow interval produces non-empty, contained, obstacle-disjoint sub-intervals." },
+  { theoremName := "ProGpuLean.Text.tab_advance_strict_progress_and_aligned"
+    subsystem   := "Text/Layout"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_layout/scan.rs"
+    sourceLines := "L135-L150"
+    summary     := "Positive tab-stop advance strictly progresses position and aligns to exact interval multiples." },
+  { theoremName := "ProGpuLean.Text.paginate_fit_eq_emit"
+    subsystem   := "Text/Document"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_document/paginate.rs"
+    sourceLines := "L85-L120"
+    summary     := "Sharing exact line-bottom calculation between binary-search fits() and emission prevents re-association rejection." },
+  { theoremName := "ProGpuLean.Text.tom_safe_shift_in_bounds"
+    subsystem   := "Text/WinUI"
+    sourceFile  := "src/ProGPU.WinUI/Text/RichEditTextRange.cs"
+    sourceLines := "L260-L405"
+    summary     := "Overflow-free TOM position shifting clamps MinUnitCount/MaxUnitCount safely to [0, storyLen]." },
+  { theoremName := "ProGpuLean.Text.tom_range_normalize_valid"
+    subsystem   := "Text/WinUI"
+    sourceFile  := "src/ProGPU.WinUI/Text/RichEditTextRange.cs"
+    sourceLines := "L50-L120"
+    summary     := "TOM range normalization guarantees 0 <= startPos <= endPos <= storyLen." },
+  { theoremName := "ProGpuLean.Text.tom_track_preserves_caret_and_bounds"
+    subsystem   := "Text/WinUI"
+    sourceFile  := "src/ProGPU.WinUI/Text/RichEditTextRange.cs"
+    sourceLines := "L188-L240"
+    summary     := "TOM edit boundary tracking honors RangeGravity and preserves [0, newStoryLen] bounds without expanding carets." },
+  { theoremName := "ProGpuLean.Text.avalonia_y_offset_negation_involution"
+    subsystem   := "Text/Avalonia"
+    sourceFile  := "src/ProGPU.Avalonia.Rendering/ProGpuTextShaper.cs"
+    sourceLines := "L75-L90"
+    summary     := "Mapping OpenType Y-up offsets to Avalonia Y-down coordinates via negation is an exact involution." },
+  { theoremName := "ProGpuLean.Text.closed_band_equal_edge_detects_boundary"
+    subsystem   := "Text/TextBlob"
+    sourceFile  := "src/ProGPU.Rust/src/text/text_blob/intercepts.rs"
+    sourceLines := "L70-L145"
+    summary     := "Closed intercept band containment detects boundary edges on equal-edge strips (lower == upper)." },
+  { theoremName := "ProGpuLean.Text.cmap12_probe_in_bounds"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Rust/src/font/managed_cmap.rs"
+    sourceLines := "L125-L155"
+    summary     := "Validated cmap Format 12 header (16 + groupCount*12 <= tableLen) keeps every binary-search probe strictly in bounds." },
+  { theoremName := "ProGpuLean.Text.avar_clamp_in_bounds"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Rust/src/font/variations.rs"
+    sourceLines := "L215-L245"
+    summary     := "Clamped avar variation outputs always lie within F2Dot14 [-16384, +16384]." },
+  { theoremName := "ProGpuLean.Text.avar_clamp_idempotent"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Native/src/Text/progpu_native_font_variations.cpp"
+    sourceLines := "L190-L220"
+    summary     := "F2Dot14 clamping is idempotent across repeated avar remapping stages." },
+  { theoremName := "ProGpuLean.Text.gvar_omitted_axis_zeroes_positive_peak"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Native/src/Text/progpu_native_gvar_tuples.cpp"
+    sourceLines := "L125-L150"
+    summary     := "Evaluating omitted trailing variation axes at 0.0 zeroes tuples with non-zero peaks outside 0." },
+  { theoremName := "ProGpuLean.Text.gvar_unvaried_base_accumulation_comm"
+    subsystem   := "Text/Fonts"
+    sourceFile  := "src/ProGPU.Rust/src/font/gvar/apply.rs"
+    sourceLines := "L190-L265"
+    summary     := "Computing gvar IUP deltas from unvaried base coordinates makes multi-tuple accumulation commutative and order-independent." },
+  { theoremName := "ProGpuLean.Text.ivd_null_offset_rejected"
+    subsystem   := "Text/Compute"
+    sourceFile  := "src/ProGPU.Compute/GpuOpenTypeShapingPlan.cs"
+    sourceLines := "L246-L268"
+    summary     := "ItemVariationStore NULL ItemVariationData offset (0) is rejected before reading inner delta rows." },
+  { theoremName := "ProGpuLean.Text.cpal_foreground_distinct"
+    subsystem   := "Text/Color"
+    sourceFile  := "src/ProGPU.Native/src/Text/progpu_native_cpal.cpp"
+    sourceLines := "L45-L65"
+    summary     := "CPAL foreground color sentinel 0xFFFF is strictly distinct from all valid palette indices." }
+]
+
+private def lawsChunk20 : List LawEntry := [
+  { theoremName := "ProGpuLean.Text.svg_use_budget_strict_descent"
+    subsystem   := "Text/Color"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_font_provider/svg/layers.rs"
+    sourceLines := "L350-L390"
+    summary     := "Global OT-SVG <use> expansion budget strictly descends on every expansion, preventing 2^64 DAG blowup." },
+  { theoremName := "ProGpuLean.Text.svg_extended_decimal_shift_safe"
+    subsystem   := "Text/Color"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_font_provider/svg/number/extended.rs"
+    sourceLines := "L1-L120"
+    summary     := "OT-SVG 80/128-bit decimal-to-f32 right-shift stays in [0, 64] without underflow or >= 64 bit shift UB." },
+  { theoremName := "ProGpuLean.Text.round_half_pos_inf_exact"
+    subsystem   := "Text/Hinting"
+    sourceFile  := "src/ProGPU.Rust/src/text/hinted_replay.rs"
+    sourceLines := "L300-L315"
+    summary     := "26.6 fixed-point half-toward-+inf rounding maps +32->1, +31->0, -32->0, -33->-1 exactly." },
+  { theoremName := "ProGpuLean.Text.round_half_pos_inf_monotone"
+    subsystem   := "Text/Hinting"
+    sourceFile  := "src/ProGPU.Rust/src/text/hinted_replay.rs"
+    sourceLines := "L300-L315"
+    summary     := "26.6 fixed-point half-toward-+inf rounding is order-preserving (monotone)." },
+  { theoremName := "ProGpuLean.Text.ft_mul_fix_identity"
+    subsystem   := "Text/Hinting"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device/binding.rs"
+    sourceLines := "L56-L88"
+    summary     := "FreeType FT_MulFix with unit 16.16 scale 65536 is the exact identity on design coordinates." },
+  { theoremName := "ProGpuLean.Text.ft_mul_fix_odd_symmetry"
+    subsystem   := "Text/Hinting"
+    sourceFile  := "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device/binding.rs"
+    sourceLines := "L56-L88"
+    summary     := "FreeType FT_MulFix symmetric rounding satisfies exact odd symmetry ftMulFix(-v, s) = -ftMulFix(v, s)." },
+  { theoremName := "ProGpuLean.Text.quarter_pixel_phase_exact"
+    subsystem   := "Text/Paint"
+    sourceFile  := "src/ProGPU.Rust/src/text/paint/placement.rs"
+    sourceLines := "L138-L155"
+    summary     := "Quarter-pixel atlas phase decomposition yields phase in 0..=3 with exact reconstruction 4*floor + phase = x4." },
+  { theoremName := "ProGpuLean.Text.sfnt_search_range_no_u16_wrap"
+    subsystem   := "Text/Subset"
+    sourceFile  := "src/ProGPU.Native/src/Text/Subset/progpu_native_sfnt_subset_tables.cpp"
+    sourceLines := "L11-L28"
+    summary     := "Restricting SFNT subset table count to < 4096 keeps searchRange strictly < 65536 (preventing u16 wrap to 0)." },
+  { theoremName := "ProGpuLean.Text.sfnt_head_checksum_magic"
+    subsystem   := "Text/Subset"
+    sourceFile  := "src/ProGPU.Rust/src/font/native_subset/tables.rs"
+    sourceLines := "L100-L125"
+    summary     := "Computing head.checkSumAdjustment with zeroed field restores exact OpenType checksum magic 0xB1B0AFBA mod 2^32." },
+  { theoremName := "ProGpuLean.Text.subset_preserves_notdef_at_zero"
+    subsystem   := "Text/Subset"
+    sourceFile  := "src/ProGPU.Native/src/Text/Subset/progpu_native_sfnt_subset_compact.cpp"
+    sourceLines := "L1-L40"
+    summary     := "GID compaction preserves .notdef at glyph index 0." },
+  { theoremName := "ProGpuLean.Text.progpu_text_catalog_count"
+    subsystem   := "Text/Catalog"
+    sourceFile  := "formal/ProGpuLean/Text/TextStackCatalog.lean"
+    sourceLines := "L1-L180"
+    summary     := "100% ProGPU text-stack catalog enumerates all 58 implementation units across all 14 implementations (706 files)." },
+  { theoremName := "ProGpuLean.Text.progpu_text_catalog_unique_paths"
+    subsystem   := "Text/Catalog"
+    sourceFile  := "formal/ProGpuLean/Text/TextStackCatalog.lean"
+    sourceLines := "L1-L180"
+    summary     := "All 58 ProGPU text-stack catalog entries have strictly unique paths (O(N) sorted proof)." },
+  { theoremName := "ProGpuLean.Text.progpu_text_catalog_all_valid"
+    subsystem   := "Text/Catalog"
+    sourceFile  := "formal/ProGpuLean/Text/TextStackCatalog.lean"
+    sourceLines := "L1-L180"
+    summary     := "Every ProGPU text-stack unit has non-empty path, positive live file count, and audited primary law." },
+  { theoremName := "ProGpuLean.Text.progpu_text_catalog_covers_all_implementations"
+    subsystem   := "Text/Catalog"
+    sourceFile  := "formal/ProGpuLean/Text/TextStackCatalog.lean"
+    sourceLines := "L1-L180"
+    summary     := "Every one of ProGPU's 14 text implementations is covered by the machine-checked text-stack catalog." }
+]
+
 def allLaws : List LawEntry :=
   lawsChunk0 ++
   lawsChunk1 ++
@@ -857,6 +1164,10 @@ def allLaws : List LawEntry :=
   lawsChunk13 ++
   lawsChunk14 ++
   lawsChunk15 ++
-  lawsChunk16
+  lawsChunk16 ++
+  lawsChunk17 ++
+  lawsChunk18 ++
+  lawsChunk19 ++
+  lawsChunk20
 
 end ProGpuLean.Registry

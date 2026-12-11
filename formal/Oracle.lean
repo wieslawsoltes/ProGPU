@@ -118,6 +118,48 @@ private def handleLine (line : String) : String :=
     toString (halfPlaneCross (a.toInt?.getD 0) (b.toInt?.getD 0) (y.toInt?.getD 0))
   | ["shader_count"] =>
     toString allProGpuShaders.length
+  | ["text_unit_count"] =>
+    toString allProGpuTextUnits.length
+  | ["bidi_visual_valid", lvl] =>
+    if bidiVisualLevelValid (lvl.toNat?.getD 255) then "1" else "0"
+  | ["grapheme_index", cp, s1] =>
+    let c := cp.toNat?.getD 0
+    let st := s1.toNat?.getD 0
+    s!"{graphemeStage1Index c} {graphemeStage2Index c st}"
+  | ["utf16_surrogate", cp] =>
+    let c := cp.toNat?.getD 65536
+    let hi := utf16HighSurrogate c
+    let lo := utf16LowSurrogate c
+    s!"{hi} {lo} {utf16DecodeSurrogate hi lo}"
+  | ["hangul_pack", low, feat] =>
+    let w := packHangulFlags (low.toNat?.getD 0) (feat.toNat?.getD 0)
+    s!"{w} {unpackHangulFeat w} {clearHangulFlags w}"
+  | ["stch_clamp", raw, base, rep] =>
+    toString (stchClampedCopies (raw.toNat?.getD 0) (base.toNat?.getD 0) (rep.toNat?.getD 1))
+  | ["simd_add_ovf", a, b] =>
+    let av := BitVec.ofInt 32 (a.toInt?.getD 0)
+    let bv := BitVec.ofInt 32 (b.toInt?.getD 0)
+    if simdI32AddOverflow av bv then "1" else "0"
+  | ["layout_cap", cnt, trim] =>
+    toString (layoutGlyphCapacity (cnt.toNat?.getD 0) (trim == "1"))
+  | ["tab_advance", pos, iv] =>
+    toString (tabAdvance (pos.toNat?.getD 0) (iv.toNat?.getD 1))
+  | ["tom_track", pos, es, oldL, newL, grav] =>
+    let g := if grav == "1" then RangeGravity.forward else RangeGravity.backward
+    toString (tomTrackBoundary (pos.toNat?.getD 0) (es.toNat?.getD 0) (oldL.toNat?.getD 0) (newL.toNat?.getD 0) g)
+  | ["cmap12_valid", groups, len] =>
+    if cmap12HeaderValid (groups.toNat?.getD 0) (len.toNat?.getD 0) then "1" else "0"
+  | ["avar_clamp", v] =>
+    toString (clampF2Dot14 (v.toInt?.getD 0))
+  | ["ft_mul_fix", v, s] =>
+    toString (ftMulFix (v.toInt?.getD 0) (s.toInt?.getD 65536))
+  | ["round_half_pos", x] =>
+    toString (roundHalfPosInf26_6 (x.toInt?.getD 0))
+  | ["quarter_phase", x4] =>
+    let (px, ph) := quarterPixelDecompose (x4.toInt?.getD 0)
+    s!"{px} {ph}"
+  | ["sfnt_checksum", sum] =>
+    toString (computeHeadCheckSumAdjustment (sum.toNat?.getD 0))
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do
