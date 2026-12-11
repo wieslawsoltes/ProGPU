@@ -4189,18 +4189,17 @@ impl CompilerScratch {
                                 )
                             })
                     };
-                    if let Some((bx0, by0, bx1, by1)) = exact_bounds {
-                        if bx0.is_finite()
-                            && by0.is_finite()
-                            && bx1.is_finite()
-                            && by1.is_finite()
-                            && (gx + bx1 <= sc_x0
-                                || gx + bx0 >= sc_x1
-                                || gy + by1 <= sc_y0
-                                || gy + by0 >= sc_y1)
-                        {
-                            continue;
-                        }
+                    if let Some((bx0, by0, bx1, by1)) = exact_bounds
+                        && bx0.is_finite()
+                        && by0.is_finite()
+                        && bx1.is_finite()
+                        && by1.is_finite()
+                        && (gx + bx1 <= sc_x0
+                            || gx + bx0 >= sc_x1
+                            || gy + by1 <= sc_y0
+                            || gy + by0 >= sc_y1)
+                    {
+                        continue;
                     }
                 }
                 let Some(tile) = resolve_tile(outline_index, glyph_atlas, encoder) else {
