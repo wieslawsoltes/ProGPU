@@ -2966,7 +2966,8 @@ impl CompilerScratch {
             let span_y = ex * t.m12.abs() + ey * t.m22.abs();
             if cull_to_scissor
                 && (((cx + span_x) * dpi_scale) <= state.scissor.x as f32
-                    || ((cx - span_x) * dpi_scale) >= (state.scissor.x + state.scissor.width) as f32
+                    || ((cx - span_x) * dpi_scale)
+                        >= (state.scissor.x + state.scissor.width) as f32
                     || ((cy + span_y) * dpi_scale) <= state.scissor.y as f32
                     || ((cy - span_y) * dpi_scale)
                         >= (state.scissor.y + state.scissor.height) as f32)

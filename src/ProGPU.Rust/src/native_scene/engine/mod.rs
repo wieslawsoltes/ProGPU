@@ -2527,11 +2527,11 @@ impl NativeEngine {
 
         let p_vector = (!self.scratch.batched_vector_indices.is_empty()
             || !self.scratch.batched_path_indices.is_empty())
-            .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
+        .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
         let p_vector_masked = need_vec_masked
             .then(|| self.get_render_pipeline(PipelineKey::VectorMasked(pass_format)));
-        let p_vector_chain = need_vec_chain
-            .then(|| self.get_render_pipeline(PipelineKey::VectorChain(pass_format)));
+        let p_vector_chain =
+            need_vec_chain.then(|| self.get_render_pipeline(PipelineKey::VectorChain(pass_format)));
         let p_image_ret = (!self.scratch.batched_image_indices.is_empty())
             .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedUnmasked(pass_format)));
         let p_image_inline_clip = need_tex_inline_clip
