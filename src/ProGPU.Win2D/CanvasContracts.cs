@@ -205,7 +205,8 @@ internal static class CanvasContract
             CanvasDpiRounding.Ceiling => MathF.Ceiling(scaled),
             _ => throw new ArgumentOutOfRangeException(nameof(rounding))
         };
-        if (rounded < int.MinValue || rounded > int.MaxValue)
+        // ProGPU-Lean: win2d_dips_rejects_two_pow_31 (int.MaxValue widens to 2^31 in float32).
+        if (rounded < int.MinValue || rounded >= 2147483648.0f)
         {
             throw new OverflowException(
                 "The DIP value cannot be represented as a pixel count.");

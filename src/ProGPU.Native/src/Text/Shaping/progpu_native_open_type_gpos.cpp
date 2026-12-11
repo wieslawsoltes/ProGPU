@@ -656,8 +656,8 @@ apply_result apply_cursive(
         case shaping_direction::bottom_to_top: {
             const auto delta = static_cast<std::int64_t>(exit_y) + first.offset_y;
             if (!add(first_candidate.advance_y, first.advance_y, -delta) ||
-                !add(first_candidate.offset_y, first.offset_y, -delta) ||
-                !add(current_candidate.advance_y, entry_y, current.offset_y)) return apply_result::malformed;
+                !add(first_candidate.offset_y, first.offset_y, -delta)) return apply_result::malformed;
+            current_candidate.advance_y = entry_y;
             break;
         }
         default: return apply_result::malformed;
@@ -696,7 +696,7 @@ apply_result apply_cursive(
             const std::int32_t delta = exit_y + first.offset_y;
             first.advance_y -= delta;
             first.offset_y -= delta;
-            current.advance_y = entry_y + current.offset_y;
+            current.advance_y = entry_y;
             break;
         }
         default:

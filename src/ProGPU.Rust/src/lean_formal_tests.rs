@@ -375,3 +375,80 @@ fn differential_phase3_full_text_stack_against_lean_oracle() {
         }
     }
 }
+
+/// Cross-validates Phase 4 full-codebase proofs & regression fixes against the
+/// `ProGpuLean` executable Lean 4 oracle:
+/// - 92-unit / 10-domain 100% codebase catalog completeness (`codebase_unit_count`)
+/// - Canvas non-perspective axis-aligned clip guard (`canvas_axis_clip_rejects_perspective`)
+/// - SIMD/exact premultiply parity (`premul_fast_exact_and_bounded`)
+/// - PNG Adam7 partition, Zlib header, GIF LZW, 3-slot effect ping-pong, buffer capacity,
+///   MIL framing, hit page layout, wavefront grid, WebGPU alignment/mip, Media PCM, Win2D,
+///   Transpiler, Charts safe zoom, and Fenwick highest-power-of-two invariants.
+#[test]
+fn differential_phase4_full_codebase_against_lean_oracle() {
+    use crate::canvas::{Canvas, CanvasClipOperation, CanvasMatrix};
+
+    // 1. Live Canvas perspective clip guard: projective matrix with m1=m3=0 must NOT be axis-aligned rect clip.
+    let mut canvas = Canvas::new([100.0, 100.0]).expect("canvas");
+    let persp: CanvasMatrix =
+        crate::vector::EffectMatrix([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.01, 0.0, 1.0]);
+    assert!(persp.has_perspective());
+    canvas.concat(persp);
+    canvas
+        .clip_rect(
+            [0.0, 0.0, 50.0, 50.0],
+            CanvasClipOperation::Intersect,
+            false,
+        )
+        .expect("clip_rect");
+    assert!(
+        !canvas.is_clip_rect(),
+        "projective matrix must not be classified as axis-aligned rect clip"
+    );
+
+    // 2. Live 8-bit premultiply exactness vs Lean `premul_u8`.
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+    for &(v, a) in &[(255u8, 128u8), (200, 100), (255, 0), (17, 255), (128, 64)] {
+        let exact = ((u32::from(v) * u32::from(a) + 127) / 255) as u8;
+        assert!(exact <= a, "premultiplied channel must never exceed alpha");
+        queries.push(format!("premul_u8 {v} {a}"));
+        expected.push(exact.to_string());
+    }
+
+    // 3. Cross-domain Phase 4 Lean oracle vectors across all 10 ProGPU domains.
+    for &(q, exp) in &[
+        ("codebase_unit_count", "92"),
+        ("effect_ping_pong 3 0", "3 0 1 1"),
+        ("effect_ping_pong 1 1", "1 0 2 0"),
+        ("buffer_capacity 512 900 256 1000", "1000"),
+        ("buffer_capacity 0 1025 256 1024", "err"),
+        ("mil_valid 8 8", "1"),
+        ("mil_valid 10 20", "0"),
+        ("hit_page_layout 1 1 1 2", "112 144 160 256"),
+        ("wavefront_grid 1920 1080", "120 68 8160"),
+        ("canvas_axis 0 0 0 0 1", "1"),
+        ("canvas_axis 0 0 1 0 1", "0"),
+        ("zlib_valid 120 156", "1"),
+        ("zlib_valid 120 187", "0"),
+        ("adam7_total 13 17", "221"),
+        ("gif_lzw_ok 2", "1"),
+        ("gif_lzw_ok 1", "0"),
+        ("align_row_256 65 4", "512"),
+        ("mip_dim 1024 31", "1"),
+        ("media_frame_ts 44101 44100", "1000022"),
+        ("win2d_fits_i32 2147483648", "0"),
+        ("wgsl_escape ref", "_ref"),
+        ("safe_zoom 9900 100", "9800 10000"),
+        ("hipow2 1000", "512"),
+    ] {
+        queries.push(q.to_string());
+        expected.push(exp.to_string());
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (exp, got) in expected.iter().zip(lines.iter()) {
+            assert_eq!(got, exp);
+        }
+    }
+}

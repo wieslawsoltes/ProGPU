@@ -471,8 +471,7 @@ impl<'t> Executor<'t, '_, '_, '_> {
                 let delta = i64::from(exit[1]) + i64::from(first.offset_y);
                 first.advance_y = calc(i64::from(first.advance_y) - delta)?;
                 first.offset_y = calc(i64::from(first.offset_y) - delta)?;
-                // ProGPU-Lean: gpos_cursive_btt_includes_offset
-                current.advance_y = calc(i64::from(entry[1]) + i64::from(current.offset_y))?;
+                current.advance_y = entry[1];
             }
             GposDirection::Unspecified => return Err(FontError::InvalidFace),
         }

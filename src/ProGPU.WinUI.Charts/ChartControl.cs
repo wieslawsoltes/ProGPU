@@ -226,8 +226,11 @@ namespace Microsoft.UI.Xaml.Controls
 
         public void SetZoomRange(double start, double end, object? sourceToken = null)
         {
-            _zoomStart = Math.Clamp(start, 0.0, end - 2.0);
-            _zoomEnd = Math.Clamp(end, start + 2.0, 100.0);
+            // ProGPU-Lean: charts_safe_zoom_range_invariant (prevents ArgumentException when end < 2 or start > 98).
+            double clampedStart = Math.Clamp(start, 0.0, 98.0);
+            double clampedEnd = Math.Clamp(end, clampedStart + 2.0, 100.0);
+            _zoomStart = Math.Clamp(clampedStart, 0.0, clampedEnd - 2.0);
+            _zoomEnd = clampedEnd;
             UpdateSliderHandleAreas();
             NotifyZoomChanged(sourceToken);
             Invalidate();

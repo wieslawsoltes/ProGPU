@@ -1,7 +1,7 @@
 {
   "suite": "ProGpuLean",
   "leanVersion": "4.14.0",
-  "lawCount": 215,
+  "lawCount": 297,
   "laws": [
   {
     "theorem": "ProGpuLean.Core.roundUp_ge",
@@ -1721,6 +1721,662 @@
     "sourceFile": "formal/ProGpuLean/Text/TextStackCatalog.lean",
     "sourceLines": "L1-L180",
     "summary": "Every one of ProGPU's 14 text implementations is covered by the machine-checked text-stack catalog.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scene_span_disjoint_iff",
+    "subsystem": "Scene/Wire",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/envelope.rs",
+    "sourceLines": "L1-L90",
+    "summary": "ByteSpan overlap check is exact iff half-open spans are mathematically disjoint.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scene_empty_span_never_overlaps",
+    "subsystem": "Scene/Wire",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/envelope.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Zero-length scene stream spans never overlap any other section.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scene_arena_slice_in_bounds",
+    "subsystem": "Scene/Wire",
+    "sourceFile": "src/ProGPU.Scene.Native/NativeBrushTableBuilder.cs",
+    "sourceLines": "L1-L80",
+    "summary": "Every valid arena sub-slice stays strictly within the total binary scene stream.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scene_builder_push_pop_layer_roundtrip",
+    "subsystem": "Scene/Builder",
+    "sourceFile": "src/ProGPU.Rust/src/scene/layer.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Pushing and popping a materialized layer restores exact builder stack and layer byte budget.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scene_builder_push_layer_preserves_bounds",
+    "subsystem": "Scene/Builder",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/builder/scopes.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Accepted materialized layer pushes preserve depth <= 64 and layer budget <= 256 MiB.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scene_residency_budget_conserves",
+    "subsystem": "Scene/Compositor",
+    "sourceFile": "src/ProGPU.Rust/src/composition/cached_picture.rs",
+    "sourceLines": "L1-L80",
+    "summary": "Residency budget reservation stays within limit and releases cleanly to prior usage.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.mil_packet_strict_progress",
+    "subsystem": "Scene/MIL",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/mil/protocol.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Every valid MIL packet strictly advances stream offset by >= 8 bytes on 4-byte alignment.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.effect_ping_pong_hazard_free",
+    "subsystem": "Scene/Effects",
+    "sourceFile": "src/ProGPU.Rust/src/effects.rs",
+    "sourceLines": "L1-L120",
+    "summary": "3-slot blur/drop-shadow ping-pong planner is universally free of read/write texture aliasing.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.buffer_capacity_encloses_required",
+    "subsystem": "Scene/Backend",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_buffer_capacity.hpp",
+    "sourceLines": "L11-L30",
+    "summary": "Checked GPU buffer capacity growth always satisfies required <= cap <= maximum.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.buffer_capacity_rejects_oversize",
+    "subsystem": "Scene/Backend",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/range_upload.rs",
+    "sourceLines": "L255-L345",
+    "summary": "Requests exceeding maximum buffer size are strictly rejected instead of under-allocating.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scissor_intersect_comm",
+    "subsystem": "Scene/Scissor",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/execution/scissor.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Physical scissor intersection is commutative.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.scissor_intersect_contained_left",
+    "subsystem": "Scene/Scissor",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/execution/scissor.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Non-empty scissor intersection is strictly contained in its input rectangle.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Scene.path_atlas_exact_f32_bound",
+    "subsystem": "Scene/Atlas",
+    "sourceFile": "src/ProGPU.Scene/PathAtlasPixelMapping.cs",
+    "sourceLines": "L1-L60",
+    "summary": "PathAtlasPixelMapping integer limit 8388608 equals exact binary32 precision bound 2^23.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Scene.avalonia_dirty_region_count_bounded",
+    "subsystem": "Scene/Avalonia",
+    "sourceFile": "src/ProGPU.Avalonia.Rendering/AvaloniaDirtyRegion.cs",
+    "sourceLines": "L1-L90",
+    "summary": "AvaloniaDirtyRegion collapse keeps independent rectangle count strictly in [1, 64].",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.path_bool_step_in_bounds",
+    "subsystem": "Geometry/PathBool",
+    "sourceFile": "src/ProGPU.Rust/src/path/program.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Validated Path Boolean RPN stack steps remain strictly within [1, 16] without underflow/overflow.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.path_bool_flag_pack_injective",
+    "subsystem": "Geometry/PathBool",
+    "sourceFile": "src/ProGPU.Native/src/Scene/progpu_native_path_boolean_validation.hpp",
+    "sourceLines": "L1-L90",
+    "summary": "Path Boolean descriptor bit-packing (PROGRAM|SIGNED|WINDING|index) is injective for index <= 63.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.align16_multiple_and_ge",
+    "subsystem": "Geometry/HitTest",
+    "sourceFile": "src/ProGPU.Rust/src/mask/clip.rs",
+    "sourceLines": "L1-L60",
+    "summary": "16-byte page alignment always rounds upward to a multiple of 16.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.hit_page_layout_non_overlapping",
+    "subsystem": "Geometry/HitTest",
+    "sourceFile": "src/ProGPU.Rust/src/hit_query.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Hit-testing GPU auxiliary page sections are 16-byte aligned and pairwise non-overlapping.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.hit_bvh_forward_child_acyclic",
+    "subsystem": "Geometry/HitTest",
+    "sourceFile": "src/ProGPU.Native/src/HitTesting/progpu_native_hit_testing_validation.hpp",
+    "sourceLines": "L1-L90",
+    "summary": "Strict forward-index BVH child ordering prevents parent/child cycles.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.rt_bvh_stack_accommodates_max_depth",
+    "subsystem": "Geometry/RayTracing",
+    "sourceFile": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Ray-tracing BVH traversal stack (32) strictly accommodates MAX_DEPTH (28) + 2.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab",
+    "subsystem": "Geometry/RayTracing",
+    "sourceFile": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
+    "sourceLines": "L850-L875",
+    "summary": "Sign-preserving inverse ray direction keeps hit slab positive for tiny negative components (matches WGSL).",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.rt_barycentric_valid",
+    "subsystem": "Geometry/RayTracing",
+    "sourceFile": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
+    "sourceLines": "L875-L920",
+    "summary": "Möller-Trumbore barycentric constraints 0 <= u, v and u + v <= 1 ensure w = 1 - u - v in [0, 1].",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.mesh3d_perspective_depth_endpoints",
+    "subsystem": "Geometry/Mesh3D",
+    "sourceFile": "src/ProGPU.Rust/src/mesh3d/camera.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Mesh3D right-handed perspective depth maps near -> 0 and far -> 1 with strictly positive denominators.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.mesh3d_perspective_depth_strict_mono",
+    "subsystem": "Geometry/Mesh3D",
+    "sourceFile": "src/ProGPU.Rust/src/mesh3d/camera.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Mesh3D perspective NDC depth is strictly monotonically increasing on [near, far].",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.wavefront_tile_grid_covers",
+    "subsystem": "Geometry/Compute",
+    "sourceFile": "src/ProGPU.Compute/WavefrontVectorEngine.cs",
+    "sourceLines": "L305-L320",
+    "summary": "WavefrontVectorEngine 16x16 tile grid always covers [0, extent) with < 16 pixels slack.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.wavefront_dispatch_covers",
+    "subsystem": "Geometry/Compute",
+    "sourceFile": "src/ProGPU.Compute/WavefrontVectorEngine.cs",
+    "sourceLines": "L305-L330",
+    "summary": "Compute dispatch ceiling division covers every item for any positive workgroup size.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.vector_fill_rule_encoding_involution",
+    "subsystem": "Geometry/Vector",
+    "sourceFile": "src/ProGPU.Vector/PathAtlas.cs",
+    "sourceLines": "L69-L86",
+    "summary": "GpuPathFillRuleEncoding bit inversion (EvenOdd <-> Nonzero) is an exact involution.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.canvas_save_restore_roundtrip",
+    "subsystem": "Geometry/Canvas",
+    "sourceFile": "src/ProGPU.Rust/src/canvas.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Canvas save/restore roundtrips depth and never underflows save_count below 1.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.canvas_restore_to_count_never_underflows",
+    "subsystem": "Geometry/Canvas",
+    "sourceFile": "src/ProGPU.Rust/src/canvas.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Canvas restore_to_count clamps target >= 1 and never increases stack depth.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.canvas_axis_clip_rejects_perspective",
+    "subsystem": "Geometry/Canvas",
+    "sourceFile": "src/ProGPU.Rust/src/canvas/clip.rs",
+    "sourceLines": "L175-L185",
+    "summary": "Canvas axis-aligned clip classification rejects every projective matrix with perspective terms.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.d2d_scope_rejects_mismatch",
+    "subsystem": "Geometry/Direct2D",
+    "sourceFile": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_render_target.cpp",
+    "sourceLines": "L1-L90",
+    "summary": "Direct2D typed scope stack strictly rejects mismatched PopClip vs PopLayer calls.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Geometry.dxf_sab_checked_advance_in_bounds",
+    "subsystem": "Geometry/DXF",
+    "sourceFile": "src/ProGPU.Dxf/AcisSabParser.cs",
+    "sourceLines": "L150-L170",
+    "summary": "Checked ACIS SAB long-string offset advance prevents int32 wraparound and stays <= total.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.zlib_standard_headers_valid",
+    "subsystem": "Imaging/Compression",
+    "sourceFile": "src/ProGPU.Native/src/Compression/progpu_native_zlib.cpp",
+    "sourceLines": "L1-L90",
+    "summary": "RFC 1950 Zlib header validator accepts standard 0x789C/0x7801 and rejects FDICT and CINFO > 7.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.adler32_step_in_bounds",
+    "subsystem": "Imaging/Compression",
+    "sourceFile": "src/ProGPU.Native/src/Compression/progpu_native_zlib.cpp",
+    "sourceLines": "L1-L90",
+    "summary": "Adler-32 update keeps both accumulators strictly below prime modulus 65521.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.deflate_empty_distance_admitted_for_literals",
+    "subsystem": "Imaging/Compression",
+    "sourceFile": "src/ProGPU.Rust/src/image/png/deflate.rs",
+    "sourceLines": "L80-L90",
+    "summary": "RFC 1951 §3.2.7 literal-only dynamic DEFLATE blocks with HDIST=0 (distance lengths [0]) are admitted.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.png_adam7_total_pixels_exact",
+    "subsystem": "Imaging/PNG",
+    "sourceFile": "src/ProGPU.Rust/src/image/png/layout.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Sum of pixels across all 7 PNG Adam7 interlacing passes equals w * h for every arbitrary (w, h).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.png_paeth_selects_input",
+    "subsystem": "Imaging/PNG",
+    "sourceFile": "src/ProGPU.Rust/src/image/png/filter.rs",
+    "sourceLines": "L1-L80",
+    "summary": "RFC 2083 PNG Paeth predictor always returns one of its three byte neighbors {a, b, c}.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.gif_lzw_min_code_size_invariant",
+    "subsystem": "Imaging/GIF",
+    "sourceFile": "src/ProGPU.Rust/src/image/native_codec/raster_decode/gif.rs",
+    "sourceLines": "L50-L185",
+    "summary": "GIF89a LZW min_code_size in [2, 8] guarantees next_code < 2^width on init; min_code_size=1 breaks growth.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.premul_fast_exact_and_bounded",
+    "subsystem": "Imaging/Raster",
+    "sourceFile": "src/ProGPU.Rust/src/image/raster/color.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Exhaustive 256x256 proof: SIMD premul equals exact (v*a + 127)/255 and always satisfies rgb <= alpha.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.premul_bicubic_clamp_preserves_invariant",
+    "subsystem": "Imaging/Raster",
+    "sourceFile": "src/ProGPU.Rust/src/image/raster/resize.rs",
+    "sourceLines": "L220-L250",
+    "summary": "Clamping bicubic premultiplied resize channels to [0, alpha] enforces rgb <= alpha.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.raster_byte_count_le_padded",
+    "subsystem": "Imaging/Raster",
+    "sourceFile": "src/ProGPU.Rust/src/image/raster/info.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Unpadded-last-row raster byte size never exceeds full h * row_bytes padded allocation.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.icc_parametric_type2_continuity",
+    "subsystem": "Imaging/ColorSpace",
+    "sourceFile": "src/ProGPU.Rust/src/image/color_space/icc.rs",
+    "sourceLines": "L215-L235",
+    "summary": "ICC v4 Parametric Curve Type 2 continuity at knot d = -b/a holds iff power-branch offset e = f.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.picture_archive_command_count_bounded",
+    "subsystem": "Imaging/Archive",
+    "sourceFile": "src/ProGPU.Rust/src/picture_archive.rs",
+    "sourceLines": "L1-L120",
+    "summary": "PictureArchive v10 pre-allocation guard count * 136 <= remaining blocks OOM command bombs.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.d3d9_reg_type_standard_vectors",
+    "subsystem": "Imaging/ShaderEffect",
+    "sourceFile": "src/ProGPU.Rust/src/shader_effect/bytecode.rs",
+    "sourceLines": "L1-L120",
+    "summary": "D3D9 pixel-shader register type bit decoding matches temp/const/texcoord/color-out/sampler tokens.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Imaging.d3d9_bytecode_len_valid",
+    "subsystem": "Imaging/ShaderEffect",
+    "sourceFile": "src/ProGPU.Rust/src/shader_effect/bytecode.rs",
+    "sourceLines": "L1-L90",
+    "summary": "Validated D3D9 bytecode length in [8, 65536] mod 4 yields [2, 16384] DWORD tokens.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.webgpu_align4_sound",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuBuffer.cs",
+    "sourceLines": "L1-L80",
+    "summary": "WebGPU 4-byte allocation alignment rounds upward to a multiple of 4 with < 4 bytes slack.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.webgpu_align256_sound",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
+    "sourceLines": "L35-L55",
+    "summary": "WebGPU 256-byte row-pitch alignment rounds upward to a multiple of 256 with < 256 bytes slack.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.webgpu_checked_write_bounds",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuBuffer.cs",
+    "sourceLines": "L65-L80",
+    "summary": "Checked WriteBytes guard offset <= size and dataLen <= size - offset prevents uint32 wraparound.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.webgpu_aligned_readback_encloses",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuBuffer.cs",
+    "sourceLines": "L340-L360",
+    "summary": "Aligned readback range is aligned to offsetAlignment and 4-byte size while strictly enclosing [off, off+sz).",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.webgpu_mip_dimension_exact",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
+    "sourceLines": "L285-L298",
+    "summary": "Guarding mip >= 31 makes GetMipDimension equal exact max(1, dim / 2^mip) without 5-bit shift wrap.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.webgpu_mip_dimension_positive",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
+    "sourceLines": "L285-L298",
+    "summary": "GetMipDimension always returns >= 1 for every dimension and mip level.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.upload_ring_no_double_write",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuMappedUploadBufferRing.cs",
+    "sourceLines": "L1-L90",
+    "summary": "Upload buffer ring slot FSM admits writes exclusively in the Mapped state.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.directx_binding_map_injective",
+    "subsystem": "Runtime/DirectX",
+    "sourceFile": "src/ProGPU.DirectX/ProGpuDirectXNativeBindingMap.cs",
+    "sourceLines": "L1-L60",
+    "summary": "DirectX native binding map stage*512 + kindBase + slot is injective across all valid stage/kind/slot bounds.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.pixel_swizzle_rb_involution",
+    "subsystem": "Runtime/Backend",
+    "sourceFile": "src/ProGPU.Backend/PixelChannelSwizzler.cs",
+    "sourceLines": "L1-L80",
+    "summary": "RGBA <-> BGRA channel swizzle is an exact self-inverse involution.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.dawn_present_mode_in_inventory",
+    "subsystem": "Runtime/Dawn",
+    "sourceFile": "src/ProGPU.Backend.Dawn/DawnSurfacePresentModePolicy.cs",
+    "sourceLines": "L1-L60",
+    "summary": "Dawn surface present mode selection always returns a mode advertised in the surface inventory.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.media_split_timestamp_exact",
+    "subsystem": "Runtime/Media",
+    "sourceFile": "src/ProGPU.Media/Audio/MediaPcmTimelineMath.cs",
+    "sourceLines": "L58-L81",
+    "summary": "Overflow-safe split frame-to-microsecond formula equals exact floor(frames * 10^6 / sampleRate).",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.media_boundary_frame_bounded",
+    "subsystem": "Runtime/Media",
+    "sourceFile": "src/ProGPU.Media/Audio/MediaPcmTimelineMath.cs",
+    "sourceLines": "L17-L56",
+    "summary": "Media boundary frame offset calculation never exceeds maximumFrames.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.media_pcm16_q15_no_int32_overflow",
+    "subsystem": "Runtime/Media",
+    "sourceFile": "src/ProGPU.Media/Audio/MediaPcm16WideAccumulator.cs",
+    "sourceLines": "L230-L250",
+    "summary": "Q15 audio scaling s * lvl stays strictly within signed Int32 for all s in [-32768, 32767], lvl in [0, 65536].",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.media_clip_trim_conservation",
+    "subsystem": "Runtime/Media",
+    "sourceFile": "src/ProGPU.Media.Editing/MediaEditing.cs",
+    "sourceLines": "L1-L90",
+    "summary": "Media clip trimStart + trimmedDuration + trimEnd equals exact originalDuration.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.media_splice_append_additive",
+    "subsystem": "Runtime/Media",
+    "sourceFile": "src/ProGPU.Media.Editing/MediaEditing.cs",
+    "sourceLines": "L1-L90",
+    "summary": "Contiguous clip splice duration is additive under composition concatenation.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.win2d_dips_rejects_two_pow_31",
+    "subsystem": "Runtime/Win2D",
+    "sourceFile": "src/ProGPU.Win2D/CanvasContracts.cs",
+    "sourceLines": "L205-L218",
+    "summary": "Win2D DIPs-to-pixels int32 guard strictly rejects 2^31 (2147483648) instead of wrapping to int.MinValue.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Runtime.transpiler_escape_never_reserved",
+    "subsystem": "Runtime/Transpiler",
+    "sourceFile": "src/ProGPU.Transpiler/ShaderToyTranspiler.cs",
+    "sourceLines": "L1-L90",
+    "summary": "ShaderToyTranspiler identifier escaping never emits any of the 10 reserved WGSL keywords.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_dp_animation_dominates",
+    "subsystem": "WinUI/Core",
+    "sourceFile": "src/ProGPU.WinUI/Core/DependencyObject.cs",
+    "sourceLines": "L950-L998",
+    "summary": "WinUI 5-tier DependencyObject precedence guarantees Animation(4) dominates all lower value layers.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_dp_set_clear_local_roundtrip",
+    "subsystem": "WinUI/Core",
+    "sourceFile": "src/ProGPU.WinUI/Core/DependencyObject.cs",
+    "sourceLines": "L950-L998",
+    "summary": "Setting and clearing a previously unset local value restores the exact prior effective value.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_dp_non_inheritable_ignores_parent",
+    "subsystem": "WinUI/Core",
+    "sourceFile": "src/ProGPU.WinUI/Core/DependencyObject.cs",
+    "sourceLines": "L980-L992",
+    "summary": "Non-inheritable DependencyProperties never leak parent values when cleared.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_vsm_failed_apply_restores_prev",
+    "subsystem": "WinUI/VisualState",
+    "sourceFile": "src/ProGPU.WinUI/Core/VisualStateManager.cs",
+    "sourceLines": "L1-L90",
+    "summary": "Failed VisualStateManager ApplyState rolls back atomically to the exact previous state.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_dispatcher_high_dominates",
+    "subsystem": "WinUI/Dispatching",
+    "sourceFile": "src/ProGPU.WinUI/Dispatching/DispatcherQueue.cs",
+    "sourceLines": "L1-L120",
+    "summary": "DispatcherQueue High priority strictly dominates Normal and Low in FIFO order.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_shutdown_tracker_completes_at_zero",
+    "subsystem": "WinUI/Dispatching",
+    "sourceFile": "src/ProGPU.WinUI/Dispatching/DispatcherQueue.cs",
+    "sourceLines": "L120-L220",
+    "summary": "ShutdownDeferralTracker marks shutdown complete as soon as active deferrals drop to 0 after sealing.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_shutdown_tracker_rejects_after_seal",
+    "subsystem": "WinUI/Dispatching",
+    "sourceFile": "src/ProGPU.WinUI/Dispatching/DispatcherQueue.cs",
+    "sourceLines": "L120-L220",
+    "summary": "Sealed ShutdownDeferralTracker rejects all subsequent deferral acquisitions.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_frame_back_forward_roundtrip",
+    "subsystem": "WinUI/Navigation",
+    "sourceFile": "src/ProGPU.WinUI/Controls/Frame.cs",
+    "sourceLines": "L80-L175",
+    "summary": "Frame GoBack followed by GoForward is an exact bijection on (back, current, forward) stacks.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_frame_navigate_clears_forward",
+    "subsystem": "WinUI/Navigation",
+    "sourceFile": "src/ProGPU.WinUI/Controls/Frame.cs",
+    "sourceLines": "L80-L175",
+    "summary": "Frame Navigate(page) always clears the forward navigation stack.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.winui_range_base_clamp_bounds",
+    "subsystem": "WinUI/Controls",
+    "sourceFile": "src/ProGPU.WinUI/Primitives/RangeBase.cs",
+    "sourceLines": "L1-L90",
+    "summary": "RangeBase clamping guarantees Minimum <= Value <= Maximum whenever Minimum <= Maximum.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.charts_linear_scale_endpoints",
+    "subsystem": "WinUI/Charts",
+    "sourceFile": "src/ProGPU.WinUI.Charts/ChartScales.cs",
+    "sourceLines": "L55-L95",
+    "summary": "LinearScale maps DomainMin -> RangeMin and DomainMax -> RangeMax exactly for non-degenerate domains.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.charts_safe_zoom_range_invariant",
+    "subsystem": "WinUI/Charts",
+    "sourceFile": "src/ProGPU.WinUI.Charts/ChartControl.cs",
+    "sourceLines": "L225-L238",
+    "summary": "Safe ChartControl SetZoomRange preserves 0 <= start, start + 2% <= end <= 100% without ArgumentException.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.charts_dpi_snapper_idempotent",
+    "subsystem": "WinUI/Charts",
+    "sourceFile": "src/ProGPU.WinUI.Charts/ChartScales.cs",
+    "sourceLines": "L110-L135",
+    "summary": "DpiSnapper quarter-pixel grid snapping is idempotent on snapped coordinates.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.virtualization_hipow2_examples",
+    "subsystem": "WinUI/Virtualization",
+    "sourceFile": "src/ProGPU.Virtualization/VariableSizeIndex.cs",
+    "sourceLines": "L180-L190",
+    "summary": "Fenwick tree HighestPowerOfTwoAtMost matches exact power-of-two bounds.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.virtualization_viewport_range_valid",
+    "subsystem": "WinUI/Virtualization",
+    "sourceFile": "src/ProGPU.Virtualization/VirtualizingScrollPanel.cs",
+    "sourceLines": "L85-L105",
+    "summary": "VirtualizingScrollPanel clamps realized [start, end] cleanly inside [0, itemsCount - 1].",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.WinUI.layout_grid_zero_star_safe",
+    "subsystem": "WinUI/Layout",
+    "sourceFile": "src/ProGPU.Layout/LayoutContainers.cs",
+    "sourceLines": "L200-L270",
+    "summary": "GridPanel zero-star weight guard yields 0 instead of 0/0 NaN and bounds positive shares <= remaining.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.progpu_codebase_catalog_count",
+    "subsystem": "Codebase/Catalog",
+    "sourceFile": "formal/ProGpuLean/CodebaseCatalog.lean",
+    "sourceLines": "L1-L260",
+    "summary": "100.0% ProGPU codebase catalog enumerates all 92 units (3,769 live source files) across all 10 domains.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.progpu_codebase_catalog_unique_paths",
+    "subsystem": "Codebase/Catalog",
+    "sourceFile": "formal/ProGpuLean/CodebaseCatalog.lean",
+    "sourceLines": "L1-L260",
+    "summary": "All 92 ProGPU codebase catalog entries have strictly unique paths (O(N) chunked sorted proof).",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.progpu_codebase_catalog_all_valid",
+    "subsystem": "Codebase/Catalog",
+    "sourceFile": "formal/ProGpuLean/CodebaseCatalog.lean",
+    "sourceLines": "L1-L260",
+    "summary": "Every ProGPU codebase unit has non-empty path, positive live file count, and kernel-audited primary law.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.progpu_codebase_catalog_covers_all_domains",
+    "subsystem": "Codebase/Catalog",
+    "sourceFile": "formal/ProGpuLean/CodebaseCatalog.lean",
+    "sourceLines": "L1-L260",
+    "summary": "Every one of ProGPU's 10 architectural domains is covered by the machine-checked codebase catalog.",
     "axioms": []
   }
   ]

@@ -449,7 +449,8 @@ public unsafe class WavefrontVectorEngine : IDisposable
     private void UpdateGpuBuffers(uint width, uint height, uint gridStride, uint cellCount, uint indexCount, TextureFormat destFormat)
     {
         _bvhBuffer?.Dispose();
-        _bvhBuffer = new GpuBuffer(_context, (uint)(_bvhNodes.Count * sizeof(GpuBvhNode)), BufferUsage.Storage | BufferUsage.CopyDst, "Wavefront BVH Nodes Buffer");
+        uint bvhBufferSize = Math.Max(1u, (uint)_bvhNodes.Count) * (uint)sizeof(GpuBvhNode);
+        _bvhBuffer = new GpuBuffer(_context, bvhBufferSize, BufferUsage.Storage | BufferUsage.CopyDst, "Wavefront BVH Nodes Buffer");
 
         _rawCurvesBuffer?.Dispose();
         uint curvesBufferSize = Math.Max(1u, (uint)_rawCurves.Count) * (uint)sizeof(GpuBezierCurve);

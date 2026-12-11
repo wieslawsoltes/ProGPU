@@ -160,6 +160,53 @@ private def handleLine (line : String) : String :=
     s!"{px} {ph}"
   | ["sfnt_checksum", sum] =>
     toString (computeHeadCheckSumAdjustment (sum.toNat?.getD 0))
+  | ["codebase_unit_count"] =>
+    toString ProGpuLean.allProGpuCodebaseUnits.length
+  | ["effect_ping_pong", src, isShadow] =>
+    let s := ProGpuLean.Scene.planEffectStep (src.toNat?.getD 3) (isShadow == "1")
+    s!"{s.source} {s.horizontal} {s.vertical} {s.output}"
+  | ["buffer_capacity", cur, req, init, maxB] =>
+    match ProGpuLean.Scene.calcBufferCapacity (cur.toNat?.getD 0) (req.toNat?.getD 0) (init.toNat?.getD 0) (maxB.toNat?.getD 0) with
+    | some c => toString c
+    | none   => "err"
+  | ["mil_valid", b, rem] =>
+    if ProGpuLean.Scene.milPacketValid (b.toNat?.getD 0) (rem.toNat?.getD 0) then "1" else "0"
+  | ["hit_page_layout", p, n, idx, seg] =>
+    let (nO, iO, sO, tot) := ProGpuLean.Geometry.hitPageLayout (p.toNat?.getD 0) (n.toNat?.getD 0) (idx.toNat?.getD 0) (seg.toNat?.getD 0)
+    s!"{nO} {iO} {sO} {tot}"
+  | ["wavefront_grid", w, h] =>
+    let c := ProGpuLean.Geometry.wavefrontGridDim (w.toNat?.getD 0)
+    let r := ProGpuLean.Geometry.wavefrontGridDim (h.toNat?.getD 0)
+    s!"{c} {r} {c * r}"
+  | ["canvas_axis", m1, m3, m6, m7, m8] =>
+    if ProGpuLean.Geometry.canvasMatrixIsAxisAligned (m1.toInt?.getD 0) (m3.toInt?.getD 0) (m6.toInt?.getD 0) (m7.toInt?.getD 0) (m8.toInt?.getD 1) then "1" else "0"
+  | ["zlib_valid", cmf, flg] =>
+    if ProGpuLean.Imaging.zlibHeaderValid (cmf.toNat?.getD 0) (flg.toNat?.getD 0) then "1" else "0"
+  | ["adam7_total", w, h] =>
+    toString (ProGpuLean.Imaging.adam7TotalPixels (w.toNat?.getD 0) (h.toNat?.getD 0))
+  | ["paeth", a, b, c] =>
+    toString (ProGpuLean.Imaging.paethPredictor (a.toInt?.getD 0) (b.toInt?.getD 0) (c.toInt?.getD 0))
+  | ["gif_lzw_ok", m] =>
+    if ProGpuLean.Imaging.gifLzwInitOk (m.toNat?.getD 0) then "1" else "0"
+  | ["premul_u8", v, a] =>
+    toString (ProGpuLean.Imaging.premulFast (v.toNat?.getD 0) (a.toNat?.getD 0))
+  | ["d3d9_reg_type", tok] =>
+    toString (ProGpuLean.Imaging.d3d9RegType (tok.toNat?.getD 0))
+  | ["align_row_256", w, bpp] =>
+    toString (ProGpuLean.Runtime.alignUp256 ((w.toNat?.getD 0) * (bpp.toNat?.getD 0)))
+  | ["mip_dim", d, m] =>
+    toString (ProGpuLean.Runtime.getMipDimension (d.toNat?.getD 0) (m.toNat?.getD 0))
+  | ["media_frame_ts", f, sr] =>
+    toString (ProGpuLean.Runtime.splitFrameTimestampUs (f.toNat?.getD 0) (sr.toNat?.getD 1))
+  | ["win2d_fits_i32", v] =>
+    if ProGpuLean.Runtime.win2dFitsInt32 (v.toInt?.getD 0) then "1" else "0"
+  | ["wgsl_escape", ident] =>
+    ProGpuLean.Runtime.escapeWgslIdentifier ident
+  | ["safe_zoom", s, e] =>
+    let (zs, ze) := ProGpuLean.WinUI.safeZoomRange (s.toInt?.getD 0) (e.toInt?.getD 10000)
+    s!"{zs} {ze}"
+  | ["hipow2", n] =>
+    toString (ProGpuLean.WinUI.highestPow2AtMost (n.toNat?.getD 0))
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do
