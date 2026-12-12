@@ -130,6 +130,10 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("dash_eff 3", "6"),
     ("wg16 17", "2"),
     ("rgb8_luma 100 200 255", "185"),
+    ("ui_batch_savings 4096", "131072"),
+    ("quad_batches 1025", "3"),
+    ("doubling_copies 10", "1023"),
+    ("pack_2x16 123 456", "29884539"),
 ]
 
 
@@ -177,6 +181,7 @@ def main() -> int:
     parser.add_argument("--text-coverage", action="store_true", help="Run 100%% full text stack coverage & drift gate")
     parser.add_argument("--codebase-coverage", action="store_true", help="Run 100%% full codebase coverage & drift gate")
     parser.add_argument("--proof-coverage", action="store_true", help="Run detailed proof coverage & file-hygiene gate (100%% submodules, <=300L, aligned)")
+    parser.add_argument("--api-coverage", action="store_true", help="Run 100%% public API surface proof coverage gate")
     parser.add_argument("--change-gate", action="store_true", help="Run shipped-code change-proof gate and gate unit tests")
     parser.add_argument("--base-ref", default=None, help="Git base ref for shipped-code change-proof diff gate")
     parser.add_argument("--head-ref", default="HEAD", help="Git head ref for shipped-code change-proof diff gate")
@@ -187,7 +192,7 @@ def main() -> int:
 
     formal_dir = Path(__file__).resolve().parent.parent
 
-    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.change_gate, args.oracle_test, args.clean, args.all]):
+    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.api_coverage, args.change_gate, args.oracle_test, args.clean, args.all]):
         args.all = True
 
     timings: list[tuple[str, float]] = []
@@ -235,6 +240,20 @@ def main() -> int:
             timings.append((
                 "proof coverage & hygiene",
                 run_step("proof coverage & hygiene", pc_cmd, formal_dir),
+            ))
+        if args.all or args.api_coverage or args.write_laws:
+            api_cmd = [
+                sys.executable,
+                str(formal_dir / "tools" / "api_coverage.py"),
+                "--summary",
+                "--check",
+                "--require-api-100",
+            ]
+            if args.write_laws:
+                api_cmd.append("--write")
+            timings.append((
+                "100% public API coverage",
+                run_step("100% public API coverage", api_cmd, formal_dir),
             ))
         if args.all or args.change_gate:
             gate_cmd = [sys.executable, str(formal_dir / "tools" / "check_change_proof_gate.py")]

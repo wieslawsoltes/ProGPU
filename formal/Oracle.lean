@@ -248,6 +248,17 @@ private def handleLine (line : String) : String :=
     toString (ProGpuLean.DirectNativeRust.effectsWorkgroups16 (sz.toNat?.getD 1))
   | ["rgb8_luma", r, g, b] =>
     toString (ProGpuLean.DirectNativeRust.rgb8Luma (r.toNat?.getD 0) (g.toNat?.getD 0) (b.toNat?.getD 0))
+  | ["ui_batch_savings", n] =>
+    let k := n.toNat?.getD 0
+    toString (k * ProGpuLean.Performance.BatchingAndBandwidth.solidBoxInstanceBytes -
+              k * ProGpuLean.Performance.BatchingAndBandwidth.uiBatchInstanceBytes)
+  | ["quad_batches", q] =>
+    toString (ProGpuLean.Performance.BatchingAndBandwidth.divCeil (q.toNat?.getD 0)
+      ProGpuLean.Performance.BatchingAndBandwidth.maxBatchedImageQuads)
+  | ["doubling_copies", k] =>
+    toString (ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.doublingCopySum (k.toNat?.getD 0))
+  | ["pack_2x16", lo, hi] =>
+    toString (ProGpuLean.Interconnected.AbiWireShaderBridge.pack2x16 (lo.toNat?.getD 0) (hi.toNat?.getD 0))
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

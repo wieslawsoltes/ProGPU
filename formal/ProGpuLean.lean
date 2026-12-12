@@ -12,3 +12,17 @@ import ProGpuLean.CodebaseCatalog
 import ProGpuLean.Registry
 import ProGpuLean.Src.CoverageP9
 import ProGpuLean.Src.CoverageP10
+import ProGpuLean.Api.NativeCoreCApi
+import ProGpuLean.Api.NativeMilAndDocumentCApi
+import ProGpuLean.Api.NativeTextCApi
+import ProGpuLean.Api.BrowserNpmApi
+import ProGpuLean.Api.RustBindingsApi
+import ProGpuLean.Api.ManagedNativeContractApi
+import ProGpuLean.Api.RustHitTestApi
+import ProGpuLean.Api.RustVectorHitTestApi
+import ProGpuLean.Interconnected.AbiWireShaderBridge
+import ProGpuLean.Interconnected.SceneReplayMaskHitPipeline
+import ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline
+import ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers
+import ProGpuLean.Performance.BatchingAndBandwidth
+import ProGpuLean.Performance.AllocationDispatchAndSpatialBounds

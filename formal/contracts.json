@@ -26623,6 +26623,125 @@
       "law": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_shadow_coverage_clamped",
       "pattern": "return\\ clamp\\(value,\\ 0\\.0,\\ 1\\.0\\);",
       "note": "L83: 4-tap Gaussian shadow coverage clamped to [0, 1]"
+    },
+    {
+      "id": "p11-managed-native-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_contract_bitflag_parity",
+      "pattern": "SceneLayerAliasedCompositeBounds\\s*=\\s*1024UL;",
+      "note": "Managed C# mirror of progpu_native.h bitflags"
+    },
+    {
+      "id": "p11-managed-native-direct2d-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeDirect2DContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_direct2d_contract_flag_disjoint",
+      "pattern": "Direct2DSceneStreamHasTargetDependentStrokes\\s*=\\s*2048UL;",
+      "note": "Managed C# mirror of progpu_native_direct2d.h"
+    },
+    {
+      "id": "p11-managed-native-docflow-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeDocumentFlowContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_document_flow_subtree_range",
+      "pattern": "public partial struct NativeDocumentBlock[\\s\\S]*?public uint ParentIndex;[\\s\\S]*?public uint SubtreeEnd;",
+      "note": "Managed C# sequential layout of NativeDocumentBlock"
+    },
+    {
+      "id": "p11-managed-native-textflow-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeTextFlowContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_flow_exclusion_rect_nonneg",
+      "pattern": "public partial struct NativeTextExclusionRectangle[\\s\\S]*?public float Left;",
+      "note": "Managed C# sequential layout of NativeTextExclusionRectangle"
+    },
+    {
+      "id": "p11-managed-native-texthinting-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeTextHintingContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_hinting_outline_modes_distinct",
+      "pattern": "FontOutlineNormal\\s*=\\s*0UL;[\\s\\S]*?FontOutlineMonochrome\\s*=\\s*1UL;",
+      "note": "Managed C# mirror of progpu_native_text_hinting.h outline modes"
+    },
+    {
+      "id": "p11-managed-native-textinteraction-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeTextInteractionContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_interaction_fragment_bounds",
+      "pattern": "public partial struct NativeTextFragmentPlacement[\\s\\S]*?public uint RowIndex;",
+      "note": "Managed C# mirror of progpu_native_text_interaction.h"
+    },
+    {
+      "id": "p11-managed-native-textsource-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeTextSourceContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_source_intrinsic_widths_ordered",
+      "pattern": "public partial struct NativeHintedSourceIntrinsicWidths[\\s\\S]*?public double Minimum;[\\s\\S]*?public double Maximum;",
+      "note": "Managed C# mirror of progpu_native_text_source.h"
+    },
+    {
+      "id": "p11-managed-native-textsource-resource-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeTextSourceResourceContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_source_resource_run_slice_safe",
+      "pattern": "public partial struct NativeHintedSourcePositioningRun[\\s\\S]*?public uint PreparedStart;[\\s\\S]*?public uint PreparedCount;",
+      "note": "Managed C# mirror of progpu_native_text_source_resource.h"
+    },
+    {
+      "id": "p11-managed-native-textstyles-contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeTextStylesContract.g.cs",
+      "law": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_styles_run_slice_safe",
+      "pattern": "public partial struct NativeTextStyleRun[\\s\\S]*?public uint ScalarStart;[\\s\\S]*?public uint ScalarCount;",
+      "note": "Managed C# mirror of progpu_native_text_styles.h"
+    },
+    {
+      "id": "p11-rust-renderer-hit-test",
+      "file": "src/ProGPU.Rust/src/native_scene/engine_gpu/renderer/hit_test.rs",
+      "law": "ProGpuLean.Api.RustHitTestApi.rust_renderer_hit_query_error_nonzero_and_distinct",
+      "pattern": "pub enum NativeHitQueryError[\\s\\S]*?pub fn status\\(&self\\) -> u32",
+      "note": "Native GPU renderer hit-test error status & UploadedIndex cache key"
+    },
+    {
+      "id": "p11-rust-vector-hit-test",
+      "file": "src/ProGPU.Rust/src/vector/hit_test.rs",
+      "law": "ProGpuLean.Api.RustVectorHitTestApi.rust_vector_hit_test_line_fill_empty_and_half_stroke_pos",
+      "pattern": "pub struct GeometryTolerance[\\s\\S]*?pub fn line_contains_fill\\(",
+      "note": "Vector geometric hit-test tolerance & line fill emptiness"
+    },
+    {
+      "id": "p11-ic-cpp-gpu-records-abi",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_gpu_records.hpp",
+      "law": "ProGpuLean.Interconnected.AbiWireShaderBridge.cpp_rust_wgsl_gpu_record_abi_exact_parity",
+      "pattern": "webgpu_copy_row_alignment = 256U;[\\s\\S]*?webgpu_copy_offset_alignment = 512U;[\\s\\S]*?sizeof\\(gpu_ui_batch_instance\\) == 32U[\\s\\S]*?sizeof\\(gpu_solid_box_instance\\) == 64U",
+      "note": "C++ GPU record static_assert parity with Rust records.rs & WGSL"
+    },
+    {
+      "id": "p11-ic-rust-gpu-records-abi",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+      "law": "ProGpuLean.Interconnected.AbiWireShaderBridge.cpp_rust_wgsl_gpu_record_abi_exact_parity",
+      "pattern": "size_of::<GpuUniforms>\\(\\) == 224[\\s\\S]*?size_of::<GpuSolidBoxInstance>\\(\\) == 64[\\s\\S]*?size_of::<GpuUprightGlyphInstance>\\(\\) == 32",
+      "note": "Rust GPU record compile-time size parity with C++ progpu_native_gpu_records.hpp"
+    },
+    {
+      "id": "p11-ic-browser-bridge-handles",
+      "file": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+      "law": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers.browser_bridge_flat_handle_table_conservation",
+      "pattern": "struct HandleSlot[\\s\\S]*?bool in_frame = false;[\\s\\S]*?std::vector<HandleSlot> slots;",
+      "note": "Browser bridge flat HandleSlot table & single-packet in_frame coalescing"
+    },
+    {
+      "id": "p11-perf-image-quad-512-batch",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_image_layer_resources.cpp",
+      "law": "ProGpuLean.Performance.BatchingAndBandwidth.image_quad_512_batching_draw_count_and_coverage",
+      "pattern": "max_batched_image_quads = 512U;[\\s\\S]*?512U \\* 6U",
+      "note": "512-quad image/layer batching with 3072 pre-baked indices"
+    },
+    {
+      "id": "p11-api-text-styles-digit-sub-mask",
+      "file": "src/ProGPU.Native/include/progpu_native_text_styles.h",
+      "law": "ProGpuLean.Api.NativeTextCApi.native_text_styles_digit_substitution_bitfield_disjoint",
+      "pattern": "PROGPU_NATIVE_TEXT_DIGIT_SUBSTITUTION_SCALAR_MASK\\s+0x001FFFFFu[\\s\\S]*?PROGPU_NATIVE_TEXT_DIGIT_SUBSTITUTION_CONTEXTUAL\\s+0x80000000u",
+      "note": "Disjoint digit-substitution Unicode scalar and flag bitmasks"
+    },
+    {
+      "id": "p11-api-progpu-native-abi-v5",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_core_abi_status_and_capabilities",
+      "pattern": "PROGPU_NATIVE_ABI_VERSION = 5U[\\s\\S]*?PROGPU_NATIVE_STATUS_SUCCESS = 0[\\s\\S]*?PROGPU_NATIVE_STATUS_INTERNAL_ERROR = 6",
+      "note": "ProGPU native C-ABI version 5 & 7-state status enum"
     }
   ]
 }

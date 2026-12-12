@@ -34,6 +34,7 @@ import ProGpuLean.Registry.Shaders
 import ProGpuLean.Registry.TextStackPart1
 import ProGpuLean.Registry.TextStackPart2
 import ProGpuLean.Registry.WinuiFramework
+import ProGpuLean.Registry.Phase11ApiInterconnectedPerf
 
 namespace ProGpuLean.Registry
 
@@ -73,7 +74,8 @@ def allLaws : List LawEntry := List.flatten [
   lawsShaders,
   lawsTextStackPart1,
   lawsTextStackPart2,
-  lawsWinuiFramework
+  lawsWinuiFramework,
+  lawsPhase11ApiInterconnectedPerf
 ]
 
 end ProGpuLean.Registry

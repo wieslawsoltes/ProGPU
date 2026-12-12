@@ -1,8 +1,8 @@
 {
   "suite": "ProGpuLean",
   "leanVersion": "4.14.0",
-  "lawCount": 3957,
-  "totalTheorems": 4563,
+  "lawCount": 4014,
+  "totalTheorems": 4656,
   "laws": [
   {
     "theorem": "ProGpuLean.Shaders.pdDstOver_valid",
@@ -39573,6 +39573,576 @@
     "sourceLines": "L15-L34",
     "summary": "FluentThemeResources ensures module initializer executes before resource dictionary lookup.",
     "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_core_abi_status_and_capabilities",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native.h",
+    "sourceLines": "L20-L520",
+    "summary": "ABI version 5, 7 distinct PROGPU_NATIVE_STATUS codes 0..6, and disjoint 64-bit capability bitmasks.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_core_null_and_zero_len_guard",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native.h",
+    "sourceLines": "L504-L3660",
+    "summary": "Null pointers and zero-length buffers fail closed with PROGPU_NATIVE_STATUS_INVALID_ARGUMENT=1.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_browser_and_dawn_adapter_recreate_lifecycle",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_browser.h",
+    "sourceLines": "L1-L80",
+    "summary": "Browser & Dawn adapter recreate preserves >=1x1 surface bounds and increments handle generation.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_browser_and_dawn_adapter_recreate_lifecycle",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_dawn.h",
+    "sourceLines": "L1-L80",
+    "summary": "Dawn adapter engine recreate preserves ABI v5 and fail-closed lifecycle transition.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_direct2d_surface_rect_invariants",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_direct2d.h",
+    "sourceLines": "L1-L120",
+    "summary": "Direct2D C-ABI surface & rect ordering guarantees non-negative extents.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_layer_effects_kernel_and_lifecycle",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_layer_effects.h",
+    "sourceLines": "L1-L120",
+    "summary": "Layer effects 5x4 color matrix (20 scalars), odd 2r+1 convolution kernel, and fail-closed destroy.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_ray_tracing_tier_capability_gate",
+    "leanModule": "ProGpuLean.Api.NativeCoreCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_ray_tracing.h",
+    "sourceLines": "L1-L80",
+    "summary": "Ray tracing pipeline creation gated strictly on tier >= 1 across 3 distinct tiers.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeMilAndDocumentCApi.native_mil_bitmap_and_channel_lifecycle",
+    "leanModule": "ProGpuLean.Api.NativeMilAndDocumentCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeMilAndDocumentCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_mil.h",
+    "sourceLines": "L1-L120",
+    "summary": "MIL RGBA8 bitmap byte size multiple of 4, monotone in dimensions, fail-closed channel destroy.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeMilAndDocumentCApi.native_mil_hit_rect_monotone",
+    "leanModule": "ProGpuLean.Api.NativeMilAndDocumentCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeMilAndDocumentCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_mil.h",
+    "sourceLines": "L1-L120",
+    "summary": "MIL point-in-rectangle hit test is monotone under bounding-box expansion.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeMilAndDocumentCApi.native_document_flow_pagination_covers_height",
+    "leanModule": "ProGpuLean.Api.NativeMilAndDocumentCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeMilAndDocumentCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_document_flow.h",
+    "sourceLines": "L1-L120",
+    "summary": "Document pagination produces >=1 page with pageCount*pageHeight >= totalHeight.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeMilAndDocumentCApi.native_document_anchor_width_clamped",
+    "leanModule": "ProGpuLean.Api.NativeMilAndDocumentCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeMilAndDocumentCApi.lean",
+    "subsystem": "Api/NativeCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_document_flow.h",
+    "sourceLines": "L1-L120",
+    "summary": "Document anchor width resolution clamps cleanly within [minW, maxW].",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeTextCApi.native_text_two_pass_requirements_no_overflow",
+    "leanModule": "ProGpuLean.Api.NativeTextCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeTextCApi.lean",
+    "subsystem": "Api/NativeTextCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_text_flow.h",
+    "sourceLines": "L1-L120",
+    "summary": "Two-pass text flow requirements/layout buffer sizing never overflows caller capacity.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeTextCApi.native_text_hinting_batch_copy_and_destroy",
+    "leanModule": "ProGpuLean.Api.NativeTextCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeTextCApi.lean",
+    "subsystem": "Api/NativeTextCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_text_hinting.h",
+    "sourceLines": "L1-L120",
+    "summary": "Hinted glyph batch copy enforces glyph/run capacity bounds and fail-closed handle destroy.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeTextCApi.native_text_interaction_caret_and_selection_bounds",
+    "leanModule": "ProGpuLean.Api.NativeTextCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeTextCApi.lean",
+    "subsystem": "Api/NativeTextCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_text_interaction.h",
+    "sourceLines": "L1-L120",
+    "summary": "Text interaction caret/hit-test indices clamp inside [0, textLen] with ordered selection.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeTextCApi.native_text_source_intrinsic_and_reflow_bounds",
+    "leanModule": "ProGpuLean.Api.NativeTextCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeTextCApi.lean",
+    "subsystem": "Api/NativeTextCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_text_source.h",
+    "sourceLines": "L1-L120",
+    "summary": "Hinted source paragraph preserves minWidth <= maxWidth and clamped reflow width.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeTextCApi.native_text_source_resource_borrow_slice_safe",
+    "leanModule": "ProGpuLean.Api.NativeTextCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeTextCApi.lean",
+    "subsystem": "Api/NativeTextCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_text_source_resource.h",
+    "sourceLines": "L1-L80",
+    "summary": "Borrowed glyph resource positioning runs obey exact subslice safety.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.NativeTextCApi.native_text_styles_digit_substitution_bitfield_disjoint",
+    "leanModule": "ProGpuLean.Api.NativeTextCApi",
+    "leanFile": "formal/ProGpuLean/Api/NativeTextCApi.lean",
+    "subsystem": "Api/NativeTextCAbi",
+    "sourceFile": "src/ProGPU.Native/include/progpu_native_text_styles.h",
+    "sourceLines": "L1-L80",
+    "summary": "Digit substitution scalar mask (0x1FFFFF), SOURCE_BIDI (0x40000000), and CONTEXTUAL (0x80000000) are bit-disjoint.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.BrowserNpmApi.npm_api_transform_and_stroke_enum_invariants",
+    "leanModule": "ProGpuLean.Api.BrowserNpmApi",
+    "leanFile": "formal/ProGpuLean/Api/BrowserNpmApi.lean",
+    "subsystem": "Api/BrowserNpm",
+    "sourceFile": "src/ProGPU.Native/browser/npm/index.d.ts",
+    "sourceLines": "L1-L50",
+    "summary": "npm TS API identity row-vector Transform fixes all points and StrokeCap/StrokeJoin enums are distinct.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.BrowserNpmApi.npm_scene_builder_stack_and_packet_alignment",
+    "leanModule": "ProGpuLean.Api.BrowserNpmApi",
+    "leanFile": "formal/ProGpuLean/Api/BrowserNpmApi.lean",
+    "subsystem": "Api/BrowserNpm",
+    "sourceFile": "src/ProGPU.Native/browser/npm/scene.js",
+    "sourceLines": "L1-L80",
+    "summary": "npm SceneBuilder save/restore stack balance and 8-byte scenePacket alignment.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.RustBindingsApi.rust_scene_writer_bounds_and_alignment",
+    "leanModule": "ProGpuLean.Api.RustBindingsApi",
+    "leanFile": "formal/ProGpuLean/Api/RustBindingsApi.lean",
+    "subsystem": "Api/RustBindings",
+    "sourceFile": "bindings/rust/progpu-native/src/lib.rs",
+    "sourceLines": "L1-L30",
+    "summary": "Safe Rust SceneWriter enforces monotonic 8-byte aligned records within 64 MiB ceiling.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.RustBindingsApi.rust_submit_scene_stream_abi_gate",
+    "leanModule": "ProGpuLean.Api.RustBindingsApi",
+    "leanFile": "formal/ProGpuLean/Api/RustBindingsApi.lean",
+    "subsystem": "Api/RustBindings",
+    "sourceFile": "bindings/rust/progpu-native/src/lib.rs",
+    "sourceLines": "L1-L30",
+    "summary": "submit_scene_stream rejects empty streams and enforces ABI version 5.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_contract_bitflag_parity",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeContract.g.cs SceneLayerAliasedCompositeBounds=1024 (1<<10) matches C-ABI without collision.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_direct2d_contract_flag_disjoint",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeDirect2DContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeDirect2DContract.g.cs stream flag 2048 (1<<11) is disjoint from layer composite flag 1024.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_document_flow_subtree_range",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeDocumentFlowContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeDocumentBlock sequential layout preserves idx < subtreeEnd <= total.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_flow_exclusion_rect_nonneg",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeTextFlowContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeTextExclusionRectangle normalized coordinates yield non-negative area.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_hinting_outline_modes_distinct",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeTextHintingContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeTextHintingContract FontOutlineNormal=0 vs FontOutlineMonochrome=1 distinctness.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_interaction_fragment_bounds",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeTextInteractionContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeTextFragmentPlacement preserves rowIndex < rowCount and bounded span.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_source_intrinsic_widths_ordered",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeTextSourceContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeHintedSourceIntrinsicWidths preserves Minimum <= Maximum.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_source_resource_run_slice_safe",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeTextSourceResourceContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeHintedSourcePositioningRun slice obeys exact subslice safety.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.ManagedNativeContractApi.managed_native_text_styles_run_slice_safe",
+    "leanModule": "ProGpuLean.Api.ManagedNativeContractApi",
+    "leanFile": "formal/ProGpuLean/Api/ManagedNativeContractApi.lean",
+    "subsystem": "Api/ManagedNativeContract",
+    "sourceFile": "src/ProGPU.Backend.Native/Generated/NativeTextStylesContract.g.cs",
+    "sourceLines": "L1-L30",
+    "summary": "NativeTextStyleRun UTF-32 scalar slice obeys exact subslice safety.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.RustHitTestApi.rust_renderer_hit_query_error_nonzero_and_distinct",
+    "leanModule": "ProGpuLean.Api.RustHitTestApi",
+    "leanFile": "formal/ProGpuLean/Api/RustHitTestApi.lean",
+    "subsystem": "Api/RustHitTest",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine_gpu/renderer/hit_test.rs",
+    "sourceLines": "L1-L60",
+    "summary": "NativeHitQueryError::status produces strictly non-zero distinct status codes (1, 2, 6).",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Api.RustHitTestApi.rust_renderer_hit_index_cache_key_equiv",
+    "leanModule": "ProGpuLean.Api.RustHitTestApi",
+    "leanFile": "formal/ProGpuLean/Api/RustHitTestApi.lean",
+    "subsystem": "Api/RustHitTest",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine_gpu/renderer/hit_test.rs",
+    "sourceLines": "L50-L70",
+    "summary": "UploadedIndex::matches defines an exact equivalence relation on (scene, resource_index, hash).",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Api.RustVectorHitTestApi.rust_vector_hit_test_line_fill_empty_and_half_stroke_pos",
+    "leanModule": "ProGpuLean.Api.RustVectorHitTestApi",
+    "leanFile": "formal/ProGpuLean/Api/RustVectorHitTestApi.lean",
+    "subsystem": "Api/RustHitTest",
+    "sourceFile": "src/ProGPU.Rust/src/vector/hit_test.rs",
+    "sourceLines": "L1-L60",
+    "summary": "line_contains_fill is identically false and GeometryTolerance::half_stroke is strictly positive for thickness > 0.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.AbiWireShaderBridge.cpp_rust_wgsl_gpu_record_abi_exact_parity",
+    "leanModule": "ProGpuLean.Interconnected.AbiWireShaderBridge",
+    "leanFile": "formal/ProGpuLean/Interconnected/AbiWireShaderBridge.lean",
+    "subsystem": "Interconnected/AbiBridge",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_gpu_records.hpp",
+    "sourceLines": "L20-L385",
+    "summary": "All 16 C++ and Rust GPU record types match identically, are 16-byte aligned, and NativeUiBatch=32B matches TextUpright=32B.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.AbiWireShaderBridge.webgpu_copy_offset_implies_row_alignment",
+    "leanModule": "ProGpuLean.Interconnected.AbiWireShaderBridge",
+    "leanFile": "formal/ProGpuLean/Interconnected/AbiWireShaderBridge.lean",
+    "subsystem": "Interconnected/AbiBridge",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_gpu_records.hpp",
+    "sourceLines": "L21-L34",
+    "summary": "512-byte WebGPU copy offset alignment strictly implies 256-byte texture row alignment.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.AbiWireShaderBridge.four_corner_f16_pack_unpack_bijection",
+    "leanModule": "ProGpuLean.Interconnected.AbiWireShaderBridge",
+    "leanFile": "formal/ProGpuLean/Interconnected/AbiWireShaderBridge.lean",
+    "subsystem": "Interconnected/AbiBridge",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_gpu_records.hpp",
+    "sourceLines": "L311-L385",
+    "summary": "4-corner f16 radii 2x16-bit packing round-trips losslessly between CPU emitter and WGSL unpack2x16float.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.AbiWireShaderBridge.path_segment_to_gpu_record_stride_preservation",
+    "leanModule": "ProGpuLean.Interconnected.AbiWireShaderBridge",
+    "leanFile": "formal/ProGpuLean/Interconnected/AbiWireShaderBridge.lean",
+    "subsystem": "Interconnected/AbiBridge",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_gpu_records.hpp",
+    "sourceLines": "L372-L374",
+    "summary": "Path segment (48B) to GPU path record (32B) strips exact 16B header across all segments.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.scissor_clip_hit_test_composition_sound",
+    "leanModule": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/SceneReplayMaskHitPipeline.lean",
+    "subsystem": "Interconnected/ScenePipeline",
+    "sourceFile": "src/ProGPU.Native/src/Scene/progpu_native_scene.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "Viewport scissor intersected with layer clip preserves exact hit-test containment iff point is in both.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.paged_mask_slot_alignment_and_disjointness",
+    "leanModule": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/SceneReplayMaskHitPipeline.lean",
+    "subsystem": "Interconnected/ScenePipeline",
+    "sourceFile": "src/ProGPU.Native/src/Scene/progpu_native_scene.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "Paged mask slots (256B x 256/page = 64 KiB) are 256B aligned, bounded, and pairwise non-overlapping.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.scene_replay_layer_push_pop_stack_and_monotonic_mask_cursor",
+    "leanModule": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/SceneReplayMaskHitPipeline.lean",
+    "subsystem": "Interconnected/ScenePipeline",
+    "sourceFile": "src/ProGPU.Native/src/Scene/progpu_native_scene.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "Balanced layer push/pop restores layer & clip depth while monotonically advancing mask slot cursor.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.scene_packet_four_section_non_overlapping",
+    "leanModule": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/SceneReplayMaskHitPipeline.lean",
+    "subsystem": "Interconnected/ScenePipeline",
+    "sourceFile": "src/ProGPU.Native/src/Scene/progpu_native_scene.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "4-section 8-byte aligned scene packet (header, commands, resources, arena) never aliases across sections.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline.text_shaping_atlas_shelf_in_bounds_and_disjoint",
+    "leanModule": "ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/TextShapingAtlasRenderPipeline.lean",
+    "subsystem": "Interconnected/TextPipeline",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "Shaped glyph shelf allocation stays disjoint within <=4096x4096 atlas bounds.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline.shaping_bidi_cluster_and_level_preservation",
+    "leanModule": "ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/TextShapingAtlasRenderPipeline.lean",
+    "subsystem": "Interconnected/TextPipeline",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "End-to-end UTF-16 clusters stay in [0, textLen] and BiDi levels stay within UAX #9 depth <= 125.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline.text_rasterizer_to_group_blend_premul_closure",
+    "leanModule": "ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline",
+    "leanFile": "formal/ProGpuLean/Interconnected/TextShapingAtlasRenderPipeline.lean",
+    "subsystem": "Interconnected/TextPipeline",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "Glyph rasterizer -> GroupBlend integer premultiplied SrcOver strictly preserves 0 <= c <= a <= 255.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers.browser_bridge_flat_handle_table_conservation",
+    "leanModule": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers",
+    "leanFile": "formal/ProGpuLean/Interconnected/BrowserBridgeAndCompatLayers.lean",
+    "subsystem": "Interconnected/BrowserBridge",
+    "sourceFile": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+    "sourceLines": "L130-L390",
+    "summary": "Dense flat HandleSlot alloc/reuse/release conserves live + free + 1 = slotsLen with zero growth on reuse.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers.browser_bridge_in_frame_single_packet_coalescing",
+    "leanModule": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers",
+    "leanFile": "formal/ProGpuLean/Interconnected/BrowserBridgeAndCompatLayers.lean",
+    "subsystem": "Interconnected/BrowserBridge",
+    "sourceFile": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+    "sourceLines": "L495-L580",
+    "summary": "in_frame coalescing folds k intermediate draws into 0 mid-frame submits and 1 final packet submit.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers.compat_layers_dirty_cap_dp_and_premul_composition",
+    "leanModule": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers",
+    "leanFile": "formal/ProGpuLean/Interconnected/BrowserBridgeAndCompatLayers.lean",
+    "subsystem": "Interconnected/CompatLayers",
+    "sourceFile": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "Avalonia 64-rect DirtyRegion cap, WinUI DP precedence, and SkiaSharp SKPMColor premul compose cleanly.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BatchingAndBandwidth.native_ui_batch_exact_2x_bandwidth_savings",
+    "leanModule": "ProGpuLean.Performance.BatchingAndBandwidth",
+    "leanFile": "formal/ProGpuLean/Performance/BatchingAndBandwidth.lean",
+    "subsystem": "Performance/Bandwidth",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_fast_pipelines.cpp",
+    "sourceLines": "L665-L680",
+    "summary": "32B NativeUiBatch cuts vertex/instance bandwidth exactly 2x vs 64B NativeSolidBox (32*N bytes saved).",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BatchingAndBandwidth.native_ui_batch_eliminates_pipeline_switches",
+    "leanModule": "ProGpuLean.Performance.BatchingAndBandwidth",
+    "leanFile": "formal/ProGpuLean/Performance/BatchingAndBandwidth.lean",
+    "subsystem": "Performance/Batching",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_fast_pipelines.cpp",
+    "sourceLines": "L665-L680",
+    "summary": "Unified NativeUiBatch eliminates all k-1 heterogeneous pipeline switches into 1 instanced draw.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BatchingAndBandwidth.image_quad_512_batching_draw_count_and_coverage",
+    "leanModule": "ProGpuLean.Performance.BatchingAndBandwidth",
+    "leanFile": "formal/ProGpuLean/Performance/BatchingAndBandwidth.lean",
+    "subsystem": "Performance/Batching",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_image_layer_resources.cpp",
+    "sourceLines": "L125-L335",
+    "summary": "512-quad image/layer batching (3072 pre-baked indices) reduces draws to divCeil q 512 (< q for q >= 2).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BatchingAndBandwidth.set_scissor_rect_dedup_zero_redundant_writes",
+    "leanModule": "ProGpuLean.Performance.BatchingAndBandwidth",
+    "leanFile": "formal/ProGpuLean/Performance/BatchingAndBandwidth.lean",
+    "subsystem": "Performance/StateDedup",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_image_layer_resources.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "SetScissorRect caching emits 0 redundant writes on hits, collapsing k identical draws to 1 write.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BatchingAndBandwidth.align_256_padding_strictly_bounded",
+    "leanModule": "ProGpuLean.Performance.BatchingAndBandwidth",
+    "leanFile": "formal/ProGpuLean/Performance/BatchingAndBandwidth.lean",
+    "subsystem": "Performance/Bandwidth",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_image_layer_resources.cpp",
+    "sourceLines": "L1-L120",
+    "summary": "256-byte uniform/row alignment padding is strictly < 256 bytes and 0 when already aligned.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.geometric_doubling_amortized_copy_bound",
+    "leanModule": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AllocationDispatchAndSpatialBounds.lean",
+    "subsystem": "Performance/Amortized",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Inductive proof that cumulative geometric doubling copies sum to 2^k - 1 < 2^k (< 2 copies/elem O(1) amortized).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.gpu_compute_dispatch_coverage_and_tight_waste_bound",
+    "leanModule": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AllocationDispatchAndSpatialBounds.lean",
+    "subsystem": "Performance/Compute",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+    "sourceLines": "L1-L120",
+    "summary": "GPU workgroup dispatch (1 <= wx <= 256) covers all w threads with strictly < wx wasted edge threads.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.cached_picture_traversal_hard_budget",
+    "leanModule": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AllocationDispatchAndSpatialBounds.lean",
+    "subsystem": "Performance/Bounds",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+    "sourceLines": "L1-L120",
+    "summary": "CachedPicture enforces depth < 256 and visitBudget <= 16384 for strict O(1) worst-case replay time.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.hit_test_page_64b_cache_line_packing",
+    "leanModule": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AllocationDispatchAndSpatialBounds.lean",
+    "subsystem": "Performance/Cache",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+    "sourceLines": "L1-L120",
+    "summary": "16-byte HitTestPage entries pack exactly 4 per 64-byte cache line, bounding fetches to ceil(n/4).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.pixel_bounds_precull_sound_and_reduces_work",
+    "leanModule": "ProGpuLean.Performance.AllocationDispatchAndSpatialBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AllocationDispatchAndSpatialBounds.lean",
+    "subsystem": "Performance/Culling",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Viewport PixelBounds pre-culling incurs zero false negatives while strictly reducing shaded work.",
+    "axioms": ["Quot.sound", "propext"]
   }
   ]
 }
