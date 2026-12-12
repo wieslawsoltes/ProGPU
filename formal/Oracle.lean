@@ -267,6 +267,28 @@ private def handleLine (line : String) : String :=
     let full := ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.rgba8Bytes (tw.toNat?.getD 1) (th.toNat?.getD 1)
     let used := ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.rgba8Bytes reqW reqH
     toString (full - used)
+  | ["draw_sort_key", lvl, fam] =>
+    toString (ProGpuLean.Performance.LevelGridAndRangeUploadPerf.drawSortKey
+      (lvl.toNat?.getD 0) (fam.toNat?.getD 0))
+  | ["pack_f16_normal", bits] =>
+    toString (ProGpuLean.Performance.LevelGridAndRangeUploadPerf.packF16NormalPayload
+      (bits.toNat?.getD 0) ProGpuLean.Performance.LevelGridAndRangeUploadPerf.f32PackF16SatThresh)
+  | ["align_up_sat", v, a, mx] =>
+    toString (ProGpuLean.Performance.LevelGridAndRangeUploadPerf.alignUpSat
+      (v.toNat?.getD 0) (a.toNat?.getD 1) (mx.toNat?.getD 0))
+  | ["atlas_height_class", v] =>
+    toString (ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.heightClass8 (v.toNat?.getD 0))
+  | ["subpixel_quarter", eighths] =>
+    let (ipx, ph) := ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.quantizeQuarterPx (eighths.toNat?.getD 0)
+    s!"{ipx} {ph}"
+  | ["clip_pixel_extent", px] =>
+    toString (ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.clipPixelExtentFixed (px.toInt?.getD 0))
+  | ["drop_shadow_taps", r] =>
+    toString (ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.dropShadowTapsFixed (r.toInt?.getD 0))
+  | ["readback_alloc_cap", cur, req] =>
+    let (cap, realloc) := ProGpuLean.Performance.BackendReadbackAndRingSafety.readbackEnsureAllocCap
+      (cur.toNat?.getD 0) (req.toNat?.getD 0)
+    s!"{cap} {if realloc then 1 else 0}"
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

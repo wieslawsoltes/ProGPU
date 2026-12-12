@@ -57,7 +57,7 @@
       "sharedHeaderLaws": [],
       "apiSuiteLaws": 33,
       "interconnectedLaws": 17,
-      "performanceLaws": 13
+      "performanceLaws": 28
     }
   },
   "cAbiHeaders": [

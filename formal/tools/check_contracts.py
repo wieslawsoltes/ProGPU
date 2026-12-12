@@ -27,6 +27,22 @@ def main() -> int:
     checked = 0
     file_cache: dict[str, str] = {}
 
+    def _is_comment_pattern(pat: str) -> bool:
+        s = pat.lstrip()
+        if s.startswith("^"):
+            s = s[1:].lstrip()
+        if s.startswith(r"\s*"):
+            s = s[3:].lstrip()
+        return s.startswith(("//", r"\/\/", "/*", r"\/\*", "* ", r"\*\ ", "*\t", r"\*\t"))
+
+    def _has_non_comment_code(src: str) -> bool:
+        for ln in src.splitlines():
+            t = ln.strip()
+            if not t or t.startswith(("//", "/*", "*/", "#!")) or t == "*" or t.startswith(("* ", "*\t")):
+                continue
+            return True
+        return False
+
     for item in data["contracts"]:
         cid = item["id"]
         rel_file = item["file"]
@@ -44,6 +60,10 @@ def main() -> int:
             text = src_path.read_text(encoding="utf-8", errors="ignore")
             file_cache[rel_file] = text
         pattern = item["pattern"]
+        if _is_comment_pattern(pattern) and _has_non_comment_code(text):
+            failures.append(
+                f"[{cid}] Comment-anchored contract forbidden in code file {rel_file}: {pattern!r}"
+            )
         flags = re.MULTILINE | (re.DOTALL if item.get("dotall") else 0)
         m = re.search(pattern, text, flags)
         checked += 1

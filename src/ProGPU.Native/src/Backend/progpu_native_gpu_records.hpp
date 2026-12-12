@@ -285,6 +285,9 @@ struct gpu_glyph_uniforms {
 [[nodiscard]] inline std::uint32_t pack_rgba8_from_f32(
     float r, float g, float b, float a) noexcept {
     const auto to_u8 = [](float v) noexcept -> std::uint32_t {
+        if (!std::isfinite(v)) {
+            return 0U;
+        }
         const float clamped = std::clamp(v, 0.0F, 1.0F);
         return static_cast<std::uint32_t>(clamped * 255.0F + 0.5F);
     };

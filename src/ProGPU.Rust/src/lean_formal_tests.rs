@@ -630,3 +630,56 @@ fn differential_phase12_complete_oracle_surface_against_lean_oracle() {
         }
     }
 }
+
+/// Phase 14 differential validation across all 8 new engine, atlas, text, WGSL shader,
+/// and backend readback Lean Oracle commands (closing 86/86 = 100% Oracle coverage) plus
+/// live Rust regression checks for `pack_f16` (+Inf threshold fix) and `align_up_u64`.
+#[test]
+fn differential_phase14_engine_atlas_sync_backend_against_lean_oracle() {
+    #[cfg(feature = "gpu")]
+    {
+        use crate::native_scene::engine::{align_up_u64, align_up_usize, pack_f16};
+        // Regression: 65520.0f32 (0x477F_F000) previously rounded to binary16 +Inf (0x7C00).
+        assert_eq!(pack_f16(65520.0), 0x7BFF);
+        assert_eq!(pack_f16(-65520.0), 0xFBFF);
+        assert_eq!(pack_f16(65504.0), 0x7BFF);
+        assert_eq!(pack_f16(1.0), 0x3C00);
+        assert_eq!(pack_f16(f32::NAN), 0);
+        assert_eq!(pack_f16(f32::INFINITY), 0x7BFF);
+        assert_eq!(pack_f16(f32::NEG_INFINITY), 0xFBFF);
+
+        // Regression: align_up_u64/usize previously wrapped near MAX or panicked on 0.
+        assert_eq!(align_up_u64(u64::MAX, 256), u64::MAX);
+        assert_eq!(align_up_u64(u64::MAX - 5, 256), u64::MAX);
+        assert_eq!(align_up_u64(257, 256), 512);
+        assert_eq!(align_up_u64(123, 0), 123);
+        assert_eq!(align_up_usize(usize::MAX, 256), usize::MAX);
+        assert_eq!(align_up_usize(123, 0), 123);
+    }
+
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+    for &(q, exp) in &[
+        ("draw_sort_key 5 3", "83"),
+        ("pack_f16_normal 1199566848", "31743"),
+        ("pack_f16_normal 1065353216", "15360"),
+        ("align_up_sat 255 16 255", "255"),
+        ("align_up_sat 17 16 1024", "32"),
+        ("atlas_height_class 0", "8"),
+        ("atlas_height_class 13", "16"),
+        ("subpixel_quarter 11", "1 2"),
+        ("clip_pixel_extent -5000", "5000"),
+        ("drop_shadow_taps 500", "66049"),
+        ("readback_alloc_cap 1024 512", "1024 0"),
+        ("readback_alloc_cap 1024 2048", "2048 1"),
+    ] {
+        queries.push(q.to_string());
+        expected.push(exp.to_string());
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (exp, got) in expected.iter().zip(lines.iter()) {
+            assert_eq!(got, exp);
+        }
+    }
+}

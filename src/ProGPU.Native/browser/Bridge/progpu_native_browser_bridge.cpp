@@ -151,11 +151,20 @@ struct PacketBuffer {
     }
 
     inline void ensure(size_t extra) {
+        if (extra > std::numeric_limits<size_t>::max() - len) {
+            return;
+        }
         const size_t needed = len + extra;
         if (needed > storage.size()) {
-            size_t next = storage.empty() ? 262144U : storage.size() * 2U;
+            size_t next = storage.empty() ? 262144U : (storage.size() <= std::numeric_limits<size_t>::max() / 2U ? storage.size() * 2U : needed);
             while (next < needed) {
-                next = next < (16U * 1024U * 1024U) ? (next * 2U) : (needed + 1048576U);
+                if (next < (16U * 1024U * 1024U)) {
+                    next *= 2U;
+                } else if (needed <= std::numeric_limits<size_t>::max() - 1048576U) {
+                    next = needed + 1048576U;
+                } else {
+                    next = needed;
+                }
             }
             storage.resize(next);
         }
@@ -377,7 +386,9 @@ uint32_t alloc_handle(uint8_t kind = 0U) {
 
 void add_ref_handle(uint32_t h) {
     if (HandleSlot* slot = find_slot(bridge(), h)) {
-        ++slot->ref_count;
+        if (slot->ref_count < std::numeric_limits<uint32_t>::max()) {
+            ++slot->ref_count;
+        }
     }
 }
 

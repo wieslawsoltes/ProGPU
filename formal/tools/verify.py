@@ -136,6 +136,16 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("pack_2x16 123 456", "29884539"),
     ("mipmap_total_pixels 1048576 10", "1398101"),
     ("scratch_vram_saved 256 256 1920 1080", "8032256"),
+    ("draw_sort_key 5 13", "93"),
+    ("pack_f16_normal 1199566848", "31743"),
+    ("align_up_sat 100 256 1000", "256"),
+    ("align_up_sat 999 256 1000", "1000"),
+    ("atlas_height_class 13", "16"),
+    ("subpixel_quarter 19", "2 2"),
+    ("clip_pixel_extent -10", "10"),
+    ("drop_shadow_taps 500", "66049"),
+    ("readback_alloc_cap 4096 1024", "4096 0"),
+    ("readback_alloc_cap 1024 4096", "4096 1"),
 ]
 
 

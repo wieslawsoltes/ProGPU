@@ -338,12 +338,18 @@ impl GrowBuffer {
 
 #[inline]
 pub(crate) const fn align_up_u64(value: u64, alignment: u64) -> u64 {
-    value.div_ceil(alignment) * alignment
+    if alignment == 0 {
+        return value;
+    }
+    value.div_ceil(alignment).saturating_mul(alignment)
 }
 
 #[inline]
 pub(crate) const fn align_up_usize(value: usize, alignment: usize) -> usize {
-    value.div_ceil(alignment) * alignment
+    if alignment == 0 {
+        return value;
+    }
+    value.div_ceil(alignment).saturating_mul(alignment)
 }
 
 #[cfg(test)]

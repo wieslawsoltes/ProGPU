@@ -5515,9 +5515,14 @@ fn map_stroke_cap(cap: u32) -> u32 {
 fn hash_wire_segments(segments: &[wire::PathSegment]) -> u64 {
     let mut h = 0x9E37_79B9_7F4A_7C15u64;
     for s in segments {
-        let w =
-            u64::from(s.p0.x.to_bits()) ^ (u64::from(s.p1.y.to_bits()) << 16) ^ u64::from(s.kind);
-        h = (h ^ w).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+        let w0 = u64::from(s.p0.x.to_bits()) | (u64::from(s.p0.y.to_bits()) << 32);
+        let w1 = u64::from(s.p1.x.to_bits()) | (u64::from(s.p1.y.to_bits()) << 32);
+        let w2 = u64::from(s.p2.x.to_bits()) | (u64::from(s.p2.y.to_bits()) << 32);
+        let w3 = u64::from(s.p3.x.to_bits()) | (u64::from(s.p3.y.to_bits()) << 32);
+        h = (h ^ w0 ^ u64::from(s.kind)).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+        h = (h ^ w1).wrapping_mul(0x94D0_49BB_1331_11EBu64);
+        h = (h ^ w2).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+        h = (h ^ w3).wrapping_mul(0x94D0_49BB_1331_11EBu64);
     }
     h ^ (segments.len() as u64)
 }
@@ -5563,7 +5568,11 @@ fn cmd_culled_by_scissor(cmd: wire::Command, state: &StateEntry, dpi_scale: f32)
             lx0 * t.m12 + ly1 * t.m22 + t.m32,
             lx1 * t.m12 + ly1 * t.m22 + t.m32,
         ];
-        for i in 0..4 {
+        min_x = cx[0];
+        max_x = cx[0];
+        min_y = cy[0];
+        max_y = cy[0];
+        for i in 1..4 {
             min_x = min_x.min(cx[i]);
             max_x = max_x.max(cx[i]);
             min_y = min_y.min(cy[i]);
@@ -5577,7 +5586,89 @@ fn cmd_culled_by_scissor(cmd: wire::Command, state: &StateEntry, dpi_scale: f32)
     let py1 = max_y * dpi_scale + MARGIN;
     let sx0 = state.scissor.x as f32;
     let sy0 = state.scissor.y as f32;
-    let sx1 = (state.scissor.x + state.scissor.width) as f32;
-    let sy1 = (state.scissor.y + state.scissor.height) as f32;
+    let sx1 = state.scissor.x.saturating_add(state.scissor.width) as f32;
+    let sy1 = state.scissor.y.saturating_add(state.scissor.height) as f32;
     px1 <= sx0 || px0 >= sx1 || py1 <= sy0 || py0 >= sy1
+}
+
+#[cfg(test)]
+mod phase14_compiler_tests {
+    use super::*;
+
+    #[test]
+    fn hash_wire_segments_depends_on_cubic_control_points_p2_p3() {
+        let mut s1 = wire::PathSegment::default();
+        s1.kind = 3;
+        s1.p0 = wire::Point { x: 0.0, y: 0.0 };
+        s1.p1 = wire::Point { x: 10.0, y: 0.0 };
+        s1.p2 = wire::Point { x: 20.0, y: 30.0 };
+        s1.p3 = wire::Point { x: 40.0, y: 50.0 };
+
+        let mut s2 = s1;
+        s2.p2.x = 25.0;
+        let mut s3 = s1;
+        s3.p3.y = 55.0;
+
+        let h1 = hash_wire_segments(&[s1]);
+        let h2 = hash_wire_segments(&[s2]);
+        let h3 = hash_wire_segments(&[s3]);
+        assert_ne!(h1, h2, "hash_wire_segments must include p2");
+        assert_ne!(h1, h3, "hash_wire_segments must include p3");
+    }
+
+    #[test]
+    fn cmd_culled_by_scissor_culls_translated_offscreen_and_saturates_scissor() {
+        let mut cmd = wire::Command::default();
+        cmd.bounds_x = 10.0;
+        cmd.bounds_y = 10.0;
+        cmd.bounds_width = 20.0;
+        cmd.bounds_height = 20.0;
+
+        // Translated far off-screen to the right: previously failed to cull because
+        // min_x/max_x were initialized from untransformed local bounds [10, 30].
+        let translated_offscreen = StateEntry {
+            transform: wire::Affine2d {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                m31: 500.0,
+                m32: 0.0,
+            },
+            opacity: 1.0,
+            scissor: ScissorRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+            inline_clips: [0; 4],
+            inline_clip_count: 0,
+            mask_res: 0,
+        };
+        assert!(cmd_culled_by_scissor(cmd, &translated_offscreen, 1.0));
+
+        // Scissor with x + width > u32::MAX must saturate instead of wrapping below px0.
+        let saturated_scissor = StateEntry {
+            transform: wire::Affine2d {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                m31: 0.0,
+                m32: 0.0,
+            },
+            opacity: 1.0,
+            scissor: ScissorRect {
+                x: 5,
+                y: 5,
+                width: u32::MAX,
+                height: u32::MAX,
+            },
+            inline_clips: [0; 4],
+            inline_clip_count: 0,
+            mask_res: 0,
+        };
+        assert!(!cmd_culled_by_scissor(cmd, &saturated_scissor, 1.0));
+    }
 }

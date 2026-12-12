@@ -15,22 +15,22 @@
 | **All Units Combined Files (Shipped + Dev)** | 3803 | 3803 | **100.0%** | `[##################]` |
 | **All Units Combined Public Symbols** | 18929 | 18929 | **100.0%** | `[##################]` |
 
-- **Kernel-Audited Laws**: `4020` registered (`4669` total Lean theorems, `0 sorry`, `0` forbidden axioms) | **Live Contracts**: `3868`
-- **Proof Module Hygiene**: `560` proof modules (`637` total `.lean` files), max `223` lines (budget `<= 300`), avg `67.8` lines, median `30.0` lines, oversized=`0`, unaligned=`0`, multi-unit-dumps=`0`.
+- **Kernel-Audited Laws**: `4035` registered (`4693` total Lean theorems, `0 sorry`, `0` forbidden axioms) | **Live Contracts**: `3879`
+- **Proof Module Hygiene**: `566` proof modules (`644` total `.lean` files), max `223` lines (budget `<= 300`), avg `67.9` lines, median `30.5` lines, oversized=`0`, unaligned=`0`, multi-unit-dumps=`0`.
 
 ## Domain Breakdown (Shipped Production Submodules)
 
 | Domain | Units | Submodules Proven | Submodule % | Prod Files Proven | Laws | Contracts |
 |---|---:|---:|---:|---:|---:|---:|
-| `backendsRuntime` | 19 | 40 / 40 | **100.0%** | 343 / 343 (100.0%) | 394 | 354 |
+| `backendsRuntime` | 19 | 40 / 40 | **100.0%** | 343 / 343 (100.0%) | 397 | 356 |
 | `coreAbi` | 2 | 2 / 2 | **100.0%** | 56 / 56 (100.0%) | 75 | 59 |
 | `geometryRayTracing` | 16 | 36 / 36 | **100.0%** | 249 / 249 (100.0%) | 274 | 253 |
 | `imagingArchive` | 10 | 24 / 24 | **100.0%** | 219 / 219 (100.0%) | 223 | 220 |
 | `mediaAudioVideo` | 7 | 15 / 15 | **100.0%** | 98 / 98 (100.0%) | 101 | 98 |
 | `samplesTestsBench` | 15 | 0 / 0 | **100.0%** | 0 / 0 (100.0%) | 980 | 980 |
-| `sceneCompositor` | 16 | 37 / 37 | **100.0%** | 772 / 772 (100.0%) | 830 | 813 |
-| `shaders` | 2 | 2 / 2 | **100.0%** | 23 / 23 (100.0%) | 33 | 25 |
-| `textStack` | 8 | 50 / 50 | **100.0%** | 571 / 571 (100.0%) | 593 | 573 |
+| `sceneCompositor` | 16 | 37 / 37 | **100.0%** | 772 / 772 (100.0%) | 837 | 819 |
+| `shaders` | 2 | 2 / 2 | **100.0%** | 23 / 23 (100.0%) | 34 | 27 |
+| `textStack` | 8 | 50 / 50 | **100.0%** | 571 / 571 (100.0%) | 597 | 574 |
 | `winuiFramework` | 7 | 31 / 31 | **100.0%** | 492 / 492 (100.0%) | 500 | 492 |
 
 ## Core Units Submodule Matrix
@@ -38,18 +38,18 @@
 | Core Unit | Submodules Proven | Submodule % | Prod Files Proven | Laws | Contracts | Lean Proof Modules |
 |---|---:|---:|---:|---:|---:|---|
 | `src/ProGPU.Rust/src` | 1 / 1 | **100.0%** | 30 / 30 | 32 | 31 | `ProGpuLean.Src.ProGpuRust.Root`, `ProGpuLean.Src.ProGpuRust.Root.RootP9Files` |
-| `src/ProGPU.Rust/src/native_scene` | 14 / 14 | **100.0%** | 312 / 312 | 343 | 340 | `ProGpuLean.Api.RustHitTestApi`, `ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent`, `ProGpuLean.Performance.AllocationDispatchAndSpatialBounds` (+35) |
-| `src/ProGPU.Rust/src/text` | 25 / 25 | **100.0%** | 217 / 217 | 237 | 217 | `ProGpuLean.Src.ProGpuRust.Text.CanvasFont`, `ProGpuLean.Src.ProGpuRust.Text.CanvasFontP9Files`, `ProGpuLean.Src.ProGpuRust.Text.FontManager` (+47) |
+| `src/ProGPU.Rust/src/native_scene` | 14 / 14 | **100.0%** | 312 / 312 | 348 | 345 | `ProGpuLean.Api.RustHitTestApi`, `ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent`, `ProGpuLean.Performance.AllocationDispatchAndSpatialBounds` (+36) |
+| `src/ProGPU.Rust/src/text` | 25 / 25 | **100.0%** | 217 / 217 | 241 | 218 | `ProGpuLean.Performance.AtlasPackingAndTextBidiBounds`, `ProGpuLean.Src.ProGpuRust.Text.CanvasFont`, `ProGpuLean.Src.ProGpuRust.Text.CanvasFontP9Files` (+48) |
 | `src/ProGPU.Rust/src/font` | 10 / 10 | **100.0%** | 85 / 85 | 86 | 86 | `ProGpuLean.Src.ProGpuRust.Font.Cff`, `ProGpuLean.Src.ProGpuRust.Font.CffP9Files`, `ProGpuLean.Src.ProGpuRust.Font.Composite` (+17) |
 | `src/ProGPU.Rust/src/renderer` | 7 / 7 | **100.0%** | 45 / 45 | 45 | 45 | `ProGpuLean.Src.ProGpuRust.Renderer`, `ProGpuLean.Src.ProGpuRust.Renderer.Advanced`, `ProGpuLean.Src.ProGpuRust.Renderer.ImageEffect` (+9) |
 | `src/ProGPU.Rust/src/image` | 9 / 9 | **100.0%** | 54 / 54 | 54 | 54 | `ProGpuLean.Src.ProGpuRust.Image.ColorFilter`, `ProGpuLean.Src.ProGpuRust.Image.ColorFilterP9Files`, `ProGpuLean.Src.ProGpuRust.Image.ColorSpace` (+14) |
 | `src/ProGPU.Rust/src/vector` | 9 / 9 | **100.0%** | 38 / 38 | 39 | 39 | `ProGpuLean.Api.RustVectorHitTestApi`, `ProGpuLean.Src.ProGpuRust.Vector`, `ProGpuLean.Src.ProGpuRust.Vector.LinearCoverage` (+11) |
-| `src/ProGPU.Backend` | 3 / 3 | **100.0%** | 145 / 145 | 174 | 150 | `ProGpuLean.Src.ProGPU.Backend.Native`, `ProGpuLean.Src.ProGPU.Backend.Root`, `ProGpuLean.Src.ProGPU.Backend.RootP9Files1` (+9) |
+| `src/ProGPU.Backend` | 3 / 3 | **100.0%** | 145 / 145 | 176 | 151 | `ProGpuLean.Performance.BackendReadbackAndRingSafety`, `ProGpuLean.Src.ProGPU.Backend.Native`, `ProGpuLean.Src.ProGPU.Backend.Root` (+10) |
 | `src/ProGPU.Scene` | 4 / 4 | **100.0%** | 107 / 107 | 108 | 107 | `ProGpuLean.Src.ProGPU.Scene.Extensions`, `ProGpuLean.Src.ProGPU.Scene.ExtensionsP9Files`, `ProGpuLean.Src.ProGPU.Scene.Properties` (+6) |
 | `src/ProGPU.Native/src/Scene` | 2 / 2 | **100.0%** | 82 / 82 | 86 | 83 | `ProGpuLean.Interconnected.SceneReplayMaskHitPipeline`, `ProGpuLean.Src.ProGpuNative.Scene.Builder`, `ProGpuLean.Src.ProGpuNative.Scene.BuilderP9Files` (+4) |
-| `src/ProGPU.Native/src/Backend` | 1 / 1 | **100.0%** | 79 / 79 | 92 | 82 | `ProGpuLean.Interconnected.AbiWireShaderBridge`, `ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline`, `ProGpuLean.Performance.BatchingAndBandwidth` (+4) |
+| `src/ProGPU.Native/src/Backend` | 1 / 1 | **100.0%** | 79 / 79 | 94 | 83 | `ProGpuLean.Interconnected.AbiWireShaderBridge`, `ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline`, `ProGpuLean.Performance.BatchingAndBandwidth` (+5) |
 | `src/ProGPU.Native/src/Text` | 8 / 8 | **100.0%** | 200 / 200 | 200 | 201 | `ProGpuLean.Src.ProGpuNative.Text.Bidi`, `ProGpuLean.Src.ProGpuNative.Text.BidiP9Files`, `ProGpuLean.Src.ProGpuNative.Text.Font` (+17) |
-| `src/ProGPU.Native/Shaders` | 1 / 1 | **100.0%** | 20 / 20 | 30 | 22 | `ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch`, `ProGpuLean.Src.ProGpuNative.Shaders.RootP9Files`, `ProGpuLean.Src.ProGpuNative.Shaders.RootPart1` (+1) |
+| `src/ProGPU.Native/Shaders` | 1 / 1 | **100.0%** | 20 / 20 | 31 | 24 | `ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds`, `ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch`, `ProGpuLean.Src.ProGpuNative.Shaders.RootP9Files` (+2) |
 | `src/ProGPU.WinUI` | 21 / 21 | **100.0%** | 443 / 443 | 450 | 443 | `ProGpuLean.Src.ProGPU.WinUI.Automation`, `ProGpuLean.Src.ProGPU.WinUI.AutomationP9Files`, `ProGpuLean.Src.ProGPU.WinUI.Composition` (+44) |
 
 ## All Codebase Units Coverage Table
@@ -67,7 +67,7 @@
 | `src/ProGPU.Avalonia.SilkNet` | `sceneCompositor` | yes | 1/1 (100%) | 19/19 | 19 | 19 | 2 |
 | `src/ProGPU.Avalonia.SilkNet.V11` | `sceneCompositor` | yes | 1/1 (100%) | 1/1 | 1 | 1 | 1 |
 | `src/ProGPU.Avalonia.Skia.BinaryCompatibility` | `imagingArchive` | dev | 1/1 (100%) | 1/1 | 1 | 1 | 1 |
-| `src/ProGPU.Backend` | `backendsRuntime` | yes | 3/3 (100%) | 145/145 | 174 | 150 | 12 |
+| `src/ProGPU.Backend` | `backendsRuntime` | yes | 3/3 (100%) | 145/145 | 176 | 151 | 13 |
 | `src/ProGPU.Backend.Dawn` | `backendsRuntime` | yes | 1/1 (100%) | 17/17 | 17 | 17 | 2 |
 | `src/ProGPU.Backend.Dx12` | `backendsRuntime` | yes | 2/2 (100%) | 2/2 | 2 | 2 | 2 |
 | `src/ProGPU.Backend.Native` | `sceneCompositor` | yes | 1/1 (100%) | 49/49 | 58 | 58 | 4 |
@@ -88,11 +88,11 @@
 | `src/ProGPU.Native.Benchmarks` | `samplesTestsBench` | dev | 1/1 (100%) | 20/20 | 20 | 20 | 2 |
 | `src/ProGPU.Native.ManagedSample` | `samplesTestsBench` | dev | 1/1 (100%) | 1/1 | 1 | 1 | 1 |
 | `src/ProGPU.Native.Sdk` | `backendsRuntime` | yes | 1/1 (100%) | 1/1 | 1 | 2 | 1 |
-| `src/ProGPU.Native/Shaders` | `shaders` | yes | 1/1 (100%) | 20/20 | 30 | 22 | 4 |
-| `src/ProGPU.Native/browser` | `backendsRuntime` | yes | 4/4 (100%) | 12/12 | 15 | 13 | 8 |
+| `src/ProGPU.Native/Shaders` | `shaders` | yes | 1/1 (100%) | 20/20 | 31 | 24 | 5 |
+| `src/ProGPU.Native/browser` | `backendsRuntime` | yes | 4/4 (100%) | 12/12 | 16 | 14 | 9 |
 | `src/ProGPU.Native/browser/npm` | `backendsRuntime` | yes | 1/1 (100%) | 6/6 | 10 | 7 | 3 |
 | `src/ProGPU.Native/include` | `coreAbi` | yes | 1/1 (100%) | 26/26 | 43 | 28 | 5 |
-| `src/ProGPU.Native/src/Backend` | `sceneCompositor` | yes | 1/1 (100%) | 79/79 | 92 | 82 | 7 |
+| `src/ProGPU.Native/src/Backend` | `sceneCompositor` | yes | 1/1 (100%) | 79/79 | 94 | 83 | 8 |
 | `src/ProGPU.Native/src/Compression` | `imagingArchive` | yes | 1/1 (100%) | 6/6 | 7 | 6 | 2 |
 | `src/ProGPU.Native/src/Direct2D` | `geometryRayTracing` | yes | 1/1 (100%) | 30/30 | 30 | 30 | 3 |
 | `src/ProGPU.Native/src/Geometry` | `geometryRayTracing` | yes | 1/1 (100%) | 11/11 | 11 | 11 | 2 |
@@ -117,7 +117,7 @@
 | `src/ProGPU.Rust/src/mask` | `geometryRayTracing` | yes | 1/1 (100%) | 3/3 | 3 | 3 | 2 |
 | `src/ProGPU.Rust/src/mesh3d` | `geometryRayTracing` | yes | 2/2 (100%) | 13/13 | 14 | 13 | 4 |
 | `src/ProGPU.Rust/src/native_geometry` | `geometryRayTracing` | yes | 4/4 (100%) | 34/34 | 34 | 34 | 8 |
-| `src/ProGPU.Rust/src/native_scene` | `sceneCompositor` | yes | 14/14 (100%) | 312/312 | 343 | 340 | 38 |
+| `src/ProGPU.Rust/src/native_scene` | `sceneCompositor` | yes | 14/14 (100%) | 312/312 | 348 | 345 | 39 |
 | `src/ProGPU.Rust/src/paint` | `geometryRayTracing` | yes | 2/2 (100%) | 5/5 | 6 | 5 | 4 |
 | `src/ProGPU.Rust/src/path` | `geometryRayTracing` | yes | 3/3 (100%) | 6/6 | 7 | 6 | 4 |
 | `src/ProGPU.Rust/src/picture_archive` | `imagingArchive` | yes | 7/7 (100%) | 44/44 | 44 | 44 | 13 |
@@ -128,7 +128,7 @@
 | `src/ProGPU.Rust/src/shader` | `shaders` | yes | 1/1 (100%) | 3/3 | 3 | 3 | 2 |
 | `src/ProGPU.Rust/src/shader_effect` | `imagingArchive` | yes | 1/1 (100%) | 7/7 | 8 | 7 | 2 |
 | `src/ProGPU.Rust/src/shader_toy` | `backendsRuntime` | yes | 1/1 (100%) | 1/1 | 1 | 1 | 1 |
-| `src/ProGPU.Rust/src/text` | `textStack` | yes | 25/25 (100%) | 217/217 | 237 | 217 | 50 |
+| `src/ProGPU.Rust/src/text` | `textStack` | yes | 25/25 (100%) | 217/217 | 241 | 218 | 51 |
 | `src/ProGPU.Rust/src/vector` | `geometryRayTracing` | yes | 9/9 (100%) | 38/38 | 39 | 39 | 14 |
 | `src/ProGPU.Rust/tests` | `samplesTestsBench` | dev | 2/2 (100%) | 149/149 | 149 | 149 | 7 |
 | `src/ProGPU.Rust/windows-path` | `backendsRuntime` | yes | 1/1 (100%) | 1/1 | 2 | 1 | 1 |

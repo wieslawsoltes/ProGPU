@@ -1,8 +1,8 @@
 {
   "suite": "ProGpuLean",
   "leanVersion": "4.14.0",
-  "lawCount": 4020,
-  "totalTheorems": 4669,
+  "lawCount": 4035,
+  "totalTheorems": 4693,
   "laws": [
   {
     "theorem": "ProGpuLean.Shaders.pdDstOver_valid",
@@ -40202,6 +40202,156 @@
     "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
     "sourceLines": "L1-L120",
     "summary": "Direct zero-copy mapped staging upload halves CPU memory traffic (exact 2x reduction vs bounce staging).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.level_grid_bailout_and_sort_key_order_preserving",
+    "leanModule": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf",
+    "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
+    "subsystem": "Performance/LevelGrid",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/draw_bounds.rs",
+    "sourceLines": "L1-L160",
+    "summary": "LevelGrid SEARCH_LIMIT bailout strictly exceeds cellHighest and (level<<4)|family preserves exact order.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.align_up_sat_bounded_and_exact",
+    "leanModule": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf",
+    "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
+    "subsystem": "Performance/RangeUpload",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/range_upload.rs",
+    "sourceLines": "L339-L355",
+    "summary": "align_up_u64 saturating multiplication prevents u64::MAX wraparound while preserving exact alignment.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.pack_f16_threshold_fix_eliminates_inf",
+    "leanModule": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf",
+    "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
+    "subsystem": "Performance/Records",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+    "sourceLines": "L75-L102",
+    "summary": "pack_f16 0x477F_F000 (65520.0) saturation eliminates +Inf (0x7C00) for all finite f32 inputs.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.transformed_aabb_encloses_corners_and_culls_translated",
+    "leanModule": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf",
+    "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
+    "subsystem": "Performance/Culling",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
+    "sourceLines": "L5528-L5590",
+    "summary": "cmd_culled_by_scissor transformed 4-corner AABB encloses all corners and accurately culls translated offscreen draws.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.atlas_height_class_ge_and_multiple_of_8",
+    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
+    "subsystem": "Performance/Atlas",
+    "sourceFile": "src/ProGPU.Rust/src/text/glyph/atlas/packing.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Atlas 8px height-class quantization produces multiples of 8 >= max(v, 8).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.atlas_evict_never_returns_colr_zero_origin",
+    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
+    "subsystem": "Performance/Atlas",
+    "sourceFile": "src/ProGPU.Rust/src/text/glyph/atlas/packing.rs",
+    "sourceLines": "L142-L175",
+    "summary": "GlyphAtlas::evict skips region=none COLR sentinels so [0,0] perimeter gutter and shelf-0 glyphs are never overwritten.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.atlas_empty_shelf_growth_preserves_max_tile_fit",
+    "leanModule": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf",
+    "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
+    "subsystem": "Performance/Atlas",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
+    "sourceLines": "L331-L345",
+    "summary": "Guarding row_height > 0 during atlas growth preserves shelf_y=2 so 4092px tiles fit in MAX_ATLAS_SIZE=4096.",
+    "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.subpixel_quarter_quantization_phase_and_eighth_error",
+    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
+    "subsystem": "Performance/Text",
+    "sourceFile": "src/ProGPU.Rust/src/text/paint/placement.rs",
+    "sourceLines": "L100-L120",
+    "summary": "Quarter-pixel glyph placement produces phase in [0,3] with exact rounding error <= 1/8 px.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.bidi_stack_in_bounds_and_line_wrap_terminates",
+    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
+    "subsystem": "Performance/Text",
+    "sourceFile": "src/ProGPU.Rust/src/text/unicode/bidi/resolve.rs",
+    "sourceLines": "L55-L120",
+    "summary": "BiDi explicit stack stays <= 126 < 127 (zero OOB) and ManagedTextLayout wrapping terminates in <= N lines.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint.mask_slot_table_three_state_conservation_and_anti_aba",
+    "leanModule": "ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint",
+    "leanFile": "formal/ProGpuLean/Performance/NativeMaskSlotsAndSyncFootprint.lean",
+    "subsystem": "Performance/MaskSlots",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_mask_uniform_slots.hpp",
+    "sourceLines": "L1-L120",
+    "summary": "MaskSlotTable conserves free+taken+given=pages*256 across take/give/recycle with in-flight anti-ABA safety.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint.webgpu_sync_recording_safe_and_inflight_bounded",
+    "leanModule": "ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint",
+    "leanFile": "formal/ProGpuLean/Performance/NativeMaskSlotsAndSyncFootprint.lean",
+    "subsystem": "Performance/Sync",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_webgpu_synchronization.hpp",
+    "sourceLines": "L1-L120",
+    "summary": "Active recording batches never retire early and throttling bounds in-flight GPU submissions <= 64.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.wgsl_mirrored_clip_positive_and_drop_shadow_bounded",
+    "leanModule": "ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds",
+    "leanFile": "formal/ProGpuLean/Performance/WgslAnalyticClipAndShadowBounds.lean",
+    "subsystem": "Performance/Shaders",
+    "sourceFile": "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl",
+    "sourceLines": "L60-L75",
+    "summary": "NativeAnalyticClipCommon abs(pixel) preserves mirrored clips and DropShadow radius <= 128 caps taps <= 66049.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BrowserBridgeRefCountSafety.bridge_add_ref_never_wraps_to_zero",
+    "leanModule": "ProGpuLean.Performance.BrowserBridgeRefCountSafety",
+    "leanFile": "formal/ProGpuLean/Performance/BrowserBridgeRefCountSafety.lean",
+    "subsystem": "Performance/Bridge",
+    "sourceFile": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+    "sourceLines": "L378-L396",
+    "summary": "Browser bridge add_ref_handle saturates at UINT32_MAX, preventing wraparound-to-0 premature release.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BackendReadbackAndRingSafety.readback_buffer_alloc_cap_monotone_no_spurious_realloc",
+    "leanModule": "ProGpuLean.Performance.BackendReadbackAndRingSafety",
+    "leanFile": "formal/ProGpuLean/Performance/BackendReadbackAndRingSafety.lean",
+    "subsystem": "Performance/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
+    "sourceLines": "L60-L100",
+    "summary": "Tracking _allocatedBufferSize separately prevents spurious GPU staging buffer reallocation on shrink-then-grow.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.BackendReadbackAndRingSafety.readback_64bit_row_copy_in_bounds",
+    "leanModule": "ProGpuLean.Performance.BackendReadbackAndRingSafety",
+    "leanFile": "formal/ProGpuLean/Performance/BackendReadbackAndRingSafety.lean",
+    "subsystem": "Performance/Backend",
+    "sourceFile": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
+    "sourceLines": "L345-L358",
+    "summary": "64-bit (nuint) multi-layer row copy offsets stay strictly within images*rowsPerImage*bytesPerRow without uint wrap.",
     "axioms": ["Quot.sound", "propext"]
   }
   ]
