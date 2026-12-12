@@ -182,7 +182,8 @@ fn build_browser(source: &Path) -> Result<(), String> {
         .include(&include)
         .include(&bridge_include)
         .include("native")
-        .flag("-fvisibility=hidden");
+        .flag("-fvisibility=hidden")
+        .flag("-Wno-unused-command-line-argument");
     if threads {
         abis.flag("-pthread");
     }
