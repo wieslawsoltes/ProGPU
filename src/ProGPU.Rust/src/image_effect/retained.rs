@@ -27,11 +27,21 @@ impl ResourceUse {
         // More than one unsubmitted recording cannot be assigned to a queue
         // submission without a command-buffer ticket. Retain those resources
         // permanently outside mutable reuse; never guess which buffer submitted.
-        let prior = self
-            .encoded
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
-                value.checked_add(1)
-            });
+        let mut current = self.encoded.load(Ordering::Acquire);
+        let prior = loop {
+            let Some(next) = current.checked_add(1) else {
+                break Err(current);
+            };
+            match self.encoded.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(prev) => break Ok(prev),
+                Err(actual) => current = actual,
+            }
+        };
         if prior.is_err()
             || prior.is_ok_and(|value| value != self.submitted.load(Ordering::Acquire))
         {
