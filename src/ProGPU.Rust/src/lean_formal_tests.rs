@@ -588,7 +588,10 @@ fn differential_phase12_complete_oracle_surface_against_lean_oracle() {
         ("rop3 102 0 170 85", "255"),
         ("rgb_fir5 200 200 200", "200"),
         ("round_class8 13 256", "16"),
-        ("script_range_pack 2304 2431 7", "30791423756544 2304 2431 7"),
+        (
+            "script_range_pack 2304 2431 7",
+            "30791423756544 2304 2431 7",
+        ),
         ("level_cell 3 1 1", "3"),
         ("level_cell 3 1 2", "4"),
         ("hmtx_index 50 10", "9"),
