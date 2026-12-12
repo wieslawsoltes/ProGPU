@@ -9486,13 +9486,16 @@ progpu_native_status render_scene(
                                 PROGPU_NATIVE_SCENE_STATE_GUIDELINE_SET) != 0U;
                         const auto mask_begin = trace_encode_checkpoints
                             ? cpu_clock::now() : cpu_clock::time_point{};
+                        semantic_layer_mask_failure_detail mask_failure;
+                        const auto& mask_target = operation.replace_axis_clip_background ||
+                            operation.axis_clip_composite ? source_extent : target_extent;
                         const bool mask_created = create_semantic_layer_mask_binding(
                                 *engine,
                                 bytes,
                                 resource,
                                 // New coverage resolves into source-local scratch,
                                 // not directly into the parent attachment.
-                                operation.replace_axis_clip_background || operation.axis_clip_composite ? source_extent : target_extent,
+                                mask_target,
                                 frame->dpi_scale,
                                 deform_mask_with_composite_guidelines
                                     ? &state_cursor
@@ -9502,14 +9505,31 @@ progpu_native_status render_scene(
                                     : nullptr,
                                 operation,
                                 mask_texture_upload_bytes,
-                                target_cursor.current_presentation());
+                                target_cursor.current_presentation(),
+                                &mask_failure);
                         if (trace_encode_checkpoints) {
                             record_mask_profile(resource, mask_begin, mask_created);
                         }
                         if (!mask_created) {
+                            char message[320]{};
+                            std::snprintf(message, sizeof(message),
+                                "A retained semantic layer-mask binding could not be prepared "
+                                "(stage: %s, kind: %u, mask raster: %ux%u px, "
+                                "layer: %ux%u px, target: %u,%u %ux%u px, DPI scale: %.3g).",
+                                mask_failure.stage,
+                                static_cast<unsigned>(mask_failure.kind),
+                                static_cast<unsigned>(mask_failure.raster_width),
+                                static_cast<unsigned>(mask_failure.raster_height),
+                                static_cast<unsigned>(source_extent.width),
+                                static_cast<unsigned>(source_extent.height),
+                                static_cast<unsigned>(mask_target.x),
+                                static_cast<unsigned>(mask_target.y),
+                                static_cast<unsigned>(mask_target.width),
+                                static_cast<unsigned>(mask_target.height),
+                                static_cast<double>(frame->dpi_scale));
                             return fail_bundle(engine->fail(
                                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
-                                "A retained semantic layer-mask binding could not be prepared."));
+                                message));
                         }
                         texture_upload_bytes += mask_texture_upload_bytes;
                         semantic_layer_mask_uniform_upload_bytes +=

@@ -134,6 +134,13 @@ void append_semantic_transformed_layer_quad(
     float source_dpi_x = 0.0F,
     float source_dpi_y = 0.0F);
 
+struct semantic_layer_mask_failure_detail {
+    const char* stage = "unknown";
+    std::uint32_t kind = 0U;
+    std::uint32_t raster_width = 0U;
+    std::uint32_t raster_height = 0U;
+};
+
 bool create_semantic_layer_mask_binding(
     progpu_native_engine& engine,
     const std::byte* bytes,
@@ -144,7 +151,8 @@ bool create_semantic_layer_mask_binding(
     const progpu_native_scene_state* composite_state,
     semantic_render_bundle_span& operation,
     std::uint64_t& texture_upload_bytes,
-    const progpu_native_scene_presentation& presentation);
+    const progpu_native_scene_presentation& presentation,
+    semantic_layer_mask_failure_detail* failure = nullptr);
 
 bool create_gaussian_effect_resources(progpu_native_engine& engine);
 bool create_drop_shadow_effect_resources(progpu_native_engine& engine);
