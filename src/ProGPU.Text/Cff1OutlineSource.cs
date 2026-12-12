@@ -5,7 +5,9 @@ using ProGPU.Vector;
 namespace ProGPU.Text;
 
 /// <summary>
-/// Reads CFF 1 INDEX/DICT data once and evaluates only requested Type 2 charstrings.
+/// Reads CFF 1 or CFF2 INDEX/DICT data once and evaluates only requested Type 2 charstrings.
+/// A CFF2 table (variable OpenType fonts such as Android's Noto Sans CJK) yields the default
+/// instance: blend deltas are dropped and the default values kept.
 /// Construction is O(G + R + F) time and storage for glyph, subroutine, and font-dictionary
 /// offsets. A glyph request is O(B + S) time and O(1) temporary storage for B executed
 /// charstring bytes and S emitted segments; no unrequested glyph program is decoded.
@@ -19,6 +21,9 @@ internal sealed class Cff1OutlineSource
     private readonly CffIndex _fontDictionaries;
     private readonly CffIndex?[]? _fontLocalSubroutines;
     private readonly FdSelect? _fdSelect;
+    private readonly bool _isCff2;
+    private readonly int[]? _regionCounts;
+    private readonly int[]? _fontVariationIndexes;
 
     private Cff1OutlineSource(
         ReadOnlyMemory<byte> data,
@@ -26,9 +31,13 @@ internal sealed class Cff1OutlineSource
         CffIndex globalSubroutines,
         CffIndex defaultLocalSubroutines,
         CffIndex fontDictionaries,
-        FdSelect? fdSelect)
+        FdSelect? fdSelect,
+        bool isCff2 = false,
+        int[]? regionCounts = null)
     {
         _data = data;
+        _isCff2 = isCff2;
+        _regionCounts = regionCounts;
         _charStrings = charStrings;
         _globalSubroutines = globalSubroutines;
         _defaultLocalSubroutines = defaultLocalSubroutines;
@@ -37,6 +46,9 @@ internal sealed class Cff1OutlineSource
         _fontLocalSubroutines = fontDictionaries.Count == 0
             ? null
             : new CffIndex?[fontDictionaries.Count];
+        _fontVariationIndexes = isCff2 && fontDictionaries.Count != 0
+            ? new int[fontDictionaries.Count]
+            : null;
     }
 
     public int GlyphCount => _charStrings.Count;
@@ -44,6 +56,10 @@ internal sealed class Cff1OutlineSource
     public static Cff1OutlineSource? TryCreate(ReadOnlyMemory<byte> data, int expectedGlyphCount)
     {
         ReadOnlySpan<byte> span = data.Span;
+        if (span.Length >= 5 && span[0] == 2)
+        {
+            return TryCreateCff2(data, expectedGlyphCount);
+        }
         if (span.Length < 4 || span[0] != 1)
         {
             return null;
@@ -93,6 +109,90 @@ internal sealed class Cff1OutlineSource
             fdSelect);
     }
 
+    // CFF2 (OpenType 1.8): a fixed header with an inline Top DICT, INDEX counts of 32 bits, and every
+    // glyph's Private DICT reached through FDArray (FDSelect is optional with a single Font DICT).
+    private static Cff1OutlineSource? TryCreateCff2(ReadOnlyMemory<byte> data, int expectedGlyphCount)
+    {
+        ReadOnlySpan<byte> span = data.Span;
+        int headerSize = span[2];
+        int topDictionaryLength = (span[3] << 8) | span[4];
+        if (headerSize < 5 || headerSize > span.Length - topDictionaryLength)
+        {
+            return null;
+        }
+
+        int cursor = headerSize + topDictionaryLength;
+        if (!TryReadTopDictionary(span.Slice(headerSize, topDictionaryLength), out TopDictionary top) ||
+            !CffIndex.TryRead(data, ref cursor, out CffIndex globalSubroutines, isCff2: true) ||
+            !CffIndex.TryReadAt(data, top.CharStringsOffset, out CffIndex charStrings, isCff2: true) ||
+            charStrings.Count == 0 ||
+            expectedGlyphCount != 0 && charStrings.Count != expectedGlyphCount ||
+            top.FontDictionaryOffset == 0 ||
+            !CffIndex.TryReadAt(data, top.FontDictionaryOffset, out CffIndex fontDictionaries, isCff2: true) ||
+            fontDictionaries.Count == 0)
+        {
+            return null;
+        }
+
+        FdSelect? fdSelect = null;
+        if (top.FdSelectOffset != 0 &&
+            !FdSelect.TryRead(span, top.FdSelectOffset, charStrings.Count, fontDictionaries.Count, out fdSelect))
+        {
+            return null;
+        }
+
+        int[] regionCounts = [];
+        if (top.VariationStoreOffset != 0 &&
+            !TryReadRegionCounts(span, top.VariationStoreOffset, out regionCounts))
+        {
+            return null;
+        }
+
+        return new Cff1OutlineSource(
+            data,
+            charStrings,
+            globalSubroutines,
+            default,
+            fontDictionaries,
+            fdSelect,
+            isCff2: true,
+            regionCounts);
+    }
+
+    // The region count of each ItemVariationData in the CFF2 VariationStore: a blend operator pops that
+    // many deltas for each of its default values.
+    private static bool TryReadRegionCounts(ReadOnlySpan<byte> data, int offset, out int[] regionCounts)
+    {
+        regionCounts = [];
+        // A 16-bit length precedes the ItemVariationStore (format, region list offset, data count, offsets).
+        int store = offset + 2;
+        if (offset < 0 || store > data.Length - 8 || ((data[store] << 8) | data[store + 1]) != 1)
+        {
+            return false;
+        }
+
+        int dataCount = (data[store + 6] << 8) | data[store + 7];
+        if (store + 8 > data.Length - dataCount * 4)
+        {
+            return false;
+        }
+
+        regionCounts = new int[dataCount];
+        for (var item = 0; item < dataCount; item++)
+        {
+            int entry = store + 8 + item * 4;
+            uint relative = (uint)data[entry] << 24 | (uint)data[entry + 1] << 16 |
+                            (uint)data[entry + 2] << 8 | data[entry + 3];
+            if (relative > int.MaxValue || store > data.Length - 6 - (int)relative)
+            {
+                return false;
+            }
+            int variationData = store + (int)relative;
+            regionCounts[item] = (data[variationData + 4] << 8) | data[variationData + 5];
+        }
+        return true;
+    }
+
     public bool TryGetOutline(ushort glyphIndex, out PathGeometry? geometry)
     {
         geometry = null;
@@ -102,13 +202,17 @@ internal sealed class Cff1OutlineSource
         }
 
         CffIndex localSubroutines = _defaultLocalSubroutines;
+        int fontDictionary = _isCff2 ? 0 : -1;
         if (_fdSelect is not null)
         {
-            int fontDictionary = _fdSelect.GetFontDictionary(glyphIndex);
+            fontDictionary = _fdSelect.GetFontDictionary(glyphIndex);
             if ((uint)fontDictionary >= _fontDictionaries.Count)
             {
                 return false;
             }
+        }
+        if (fontDictionary >= 0)
+        {
             localSubroutines = GetFontLocalSubroutines(fontDictionary);
         }
 
@@ -121,7 +225,9 @@ internal sealed class Cff1OutlineSource
             localSubroutines,
             operands,
             transient,
-            (uint)glyphIndex + 1u);
+            (uint)glyphIndex + 1u,
+            _isCff2 ? _regionCounts ?? [] : null,
+            _isCff2 ? _fontVariationIndexes![fontDictionary] : 0);
         if (!evaluator.TryEvaluate(_charStrings.GetItem(glyphIndex)))
         {
             return false;
@@ -147,7 +253,13 @@ internal sealed class Cff1OutlineSource
                 out int privateOffset) &&
             privateSize > 0)
         {
-            _ = TryReadLocalSubroutines(_data, privateOffset, privateSize, out result);
+            _ = TryReadLocalSubroutines(_data, privateOffset, privateSize, out result, _isCff2);
+            if (_fontVariationIndexes is not null &&
+                privateOffset <= _data.Length - privateSize)
+            {
+                _fontVariationIndexes[fontDictionary] =
+                    ReadPrivateVariationIndex(_data.Span.Slice(privateOffset, privateSize));
+            }
         }
         _fontLocalSubroutines[fontDictionary] = result;
         return result;
@@ -157,7 +269,8 @@ internal sealed class Cff1OutlineSource
         ReadOnlyMemory<byte> data,
         int privateOffset,
         int privateSize,
-        out CffIndex subroutines)
+        out CffIndex subroutines,
+        bool isCff2 = false)
     {
         subroutines = default;
         if (privateOffset < 0 || privateSize < 0 || privateOffset > data.Length - privateSize)
@@ -172,7 +285,35 @@ internal sealed class Cff1OutlineSource
         }
         return relativeOffset >= 0 &&
             relativeOffset <= data.Length - privateOffset &&
-            CffIndex.TryReadAt(data, privateOffset + relativeOffset, out subroutines);
+            CffIndex.TryReadAt(data, privateOffset + relativeOffset, out subroutines, isCff2);
+    }
+
+    // The CFF2 Private DICT's vsindex (operator 22): the ItemVariationData its glyphs blend with by default.
+    private static int ReadPrivateVariationIndex(ReadOnlySpan<byte> data)
+    {
+        double last = 0;
+        int count = 0;
+        int cursor = 0;
+        while (cursor < data.Length)
+        {
+            byte value = data[cursor++];
+            if (TryReadDictionaryNumber(data, ref cursor, value, out double number))
+            {
+                last = number;
+                count++;
+                continue;
+            }
+            if (value == 12)
+            {
+                cursor++;
+            }
+            else if (value == 22 && count >= 1)
+            {
+                return ToOffset(last) is var index && index >= 0 ? index : 0;
+            }
+            count = 0;
+        }
+        return 0;
     }
 
     private static bool TryReadTopDictionary(ReadOnlySpan<byte> data, out TopDictionary result)
@@ -211,6 +352,9 @@ internal sealed class Cff1OutlineSource
                     break;
                 case 0x0c25 when count >= 1:
                     result.FdSelectOffset = ToOffset(operands[count - 1]);
+                    break;
+                case 24 when count >= 1:
+                    result.VariationStoreOffset = ToOffset(operands[count - 1]);
                     break;
             }
             count = 0;
@@ -372,6 +516,7 @@ internal sealed class Cff1OutlineSource
         public int PrivateOffset;
         public int FontDictionaryOffset;
         public int FdSelectOffset;
+        public int VariationStoreOffset;
     }
 
     private readonly struct CffIndex
@@ -393,19 +538,27 @@ internal sealed class Cff1OutlineSource
             return _data.Span.Slice(offsets[index], offsets[index + 1] - offsets[index]);
         }
 
-        public static bool TryReadAt(ReadOnlyMemory<byte> data, int offset, out CffIndex index)
+        public static bool TryReadAt(ReadOnlyMemory<byte> data, int offset, out CffIndex index, bool isCff2 = false)
         {
             int cursor = offset;
-            return TryRead(data, ref cursor, out index);
+            return TryRead(data, ref cursor, out index, isCff2);
         }
 
-        public static bool TryRead(ReadOnlyMemory<byte> data, ref int cursor, out CffIndex index)
+        // A CFF2 INDEX counts its items in 32 bits; a CFF 1 INDEX in 16.
+        public static bool TryRead(ReadOnlyMemory<byte> data, ref int cursor, out CffIndex index, bool isCff2 = false)
         {
             index = default;
             ReadOnlySpan<byte> span = data.Span;
-            if (cursor < 0 || cursor > span.Length - 2) return false;
-            int count = (span[cursor] << 8) | span[cursor + 1];
-            cursor += 2;
+            int countSize = isCff2 ? 4 : 2;
+            if (cursor < 0 || cursor > span.Length - countSize) return false;
+            uint encodedCount = 0;
+            for (var component = 0; component < countSize; component++)
+            {
+                encodedCount = (encodedCount << 8) | span[cursor + component];
+            }
+            if (encodedCount >= int.MaxValue) return false;
+            int count = (int)encodedCount;
+            cursor += countSize;
             if (count == 0)
             {
                 index = new CffIndex(data, [cursor]);
@@ -413,8 +566,8 @@ internal sealed class Cff1OutlineSource
             }
             if (cursor >= span.Length) return false;
             int offsetSize = span[cursor++];
-            if (offsetSize is < 1 or > 4 || count == int.MaxValue ||
-                cursor > span.Length - (count + 1) * offsetSize)
+            if (offsetSize is < 1 or > 4 ||
+                (long)cursor + ((long)count + 1) * offsetSize > span.Length)
             {
                 return false;
             }
@@ -621,6 +774,8 @@ internal sealed class Cff1OutlineSource
         private double _x;
         private double _y;
         private uint _randomState;
+        private readonly int[]? _regionCounts;
+        private int _variationIndex;
 
         public Type2Evaluator(
             OutlineBuilder builder,
@@ -628,7 +783,9 @@ internal sealed class Cff1OutlineSource
             CffIndex localSubroutines,
             Span<double> operands,
             Span<double> transient,
-            uint randomSeed)
+            uint randomSeed,
+            int[]? regionCounts = null,
+            int variationIndex = 0)
         {
             _builder = builder;
             _globalSubroutines = globalSubroutines;
@@ -642,6 +799,10 @@ internal sealed class Cff1OutlineSource
             _y = 0;
             _randomState = randomSeed;
             _transient.Clear();
+            // CFF2 charstrings carry no advance width, so no operand is ever taken as one.
+            _regionCounts = regionCounts;
+            _variationIndex = variationIndex;
+            _widthSeen = regionCounts is not null;
         }
 
         public bool TryEvaluate(ReadOnlySpan<byte> charString) =>
@@ -727,6 +888,15 @@ internal sealed class Cff1OutlineSource
                         if (cursor >= program.Length || !ExecuteEscaped(program[cursor++]))
                             return ExecutionResult.Failed;
                         break;
+                    case 15 when _regionCounts is not null:
+                        if (!Pop(out double variationIndex) || (uint)(int)variationIndex >= (uint)_regionCounts.Length)
+                            return ExecutionResult.Failed;
+                        _variationIndex = (int)variationIndex;
+                        Clear();
+                        break;
+                    case 16 when _regionCounts is not null:
+                        if (!Blend()) return ExecutionResult.Failed;
+                        break;
                     case 14:
                         if (!ConsumeWidth(_operandCount is 1 or 5 ? _operandCount - 1 : _operandCount))
                             return ExecutionResult.Failed;
@@ -783,7 +953,22 @@ internal sealed class Cff1OutlineSource
                         return ExecutionResult.Failed;
                 }
             }
-            return isSubroutine ? ExecutionResult.Return : ExecutionResult.Failed;
+            // A CFF2 charstring has no endchar: its end is the end of the glyph.
+            return isSubroutine ? ExecutionResult.Return
+                : _regionCounts is not null ? ExecutionResult.EndGlyph
+                : ExecutionResult.Failed;
+        }
+
+        // blend: n default values, then n times k deltas, then n. The default instance keeps the n values.
+        private bool Blend()
+        {
+            if (!Pop(out double countValue)) return false;
+            int count = (int)countValue;
+            int regions = (uint)_variationIndex < (uint)_regionCounts!.Length ? _regionCounts[_variationIndex] : 0;
+            long consumed = (long)count * (regions + 1);
+            if (count < 0 || consumed > _operandCount) return false;
+            _operandCount -= (int)(consumed - count);
+            return true;
         }
 
         private bool ExecuteEscaped(byte op)
