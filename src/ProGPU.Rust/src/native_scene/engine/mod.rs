@@ -269,15 +269,20 @@ impl LayerSlot {
     }
 
     fn ensure_effect_scratch(&mut self, device: &wgpu::Device) {
-        if self.scratch_tex.is_some() {
-            return;
+        let req_w = self.width.max(1);
+        let req_h = self.height.max(1);
+        if let Some(t) = &self.scratch_tex {
+            let ext = t.size();
+            if ext.width == req_w && ext.height == req_h {
+                return;
+            }
         }
         let make = |label| {
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: self.width,
-                    height: self.height,
+                    width: req_w,
+                    height: req_h,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
