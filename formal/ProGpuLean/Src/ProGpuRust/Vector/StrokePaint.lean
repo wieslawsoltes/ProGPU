@@ -1,0 +1,11 @@
+/-!
+  # ProGpuLean.Src.ProGpuRust.Vector.StrokePaint
+-/
+
+namespace ProGpuLean.Vector.StrokePaint
+
+theorem bezier_ribbon_tessellation_indices_lt_50 (i : Nat) (hi : i < 24) :
+    2 * i < 50 ∧ 2 * i + 1 < 50 ∧ 2 * i + 2 < 50 ∧ 2 * i + 3 < 50 := by
+  omega
+
+end ProGpuLean.Vector.StrokePaint

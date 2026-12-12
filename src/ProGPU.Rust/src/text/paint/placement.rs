@@ -251,5 +251,12 @@ pub(super) fn flags(
             }
         }
     };
-    (if color { flag + 8.0 } else { flag }) + 16.0 * transfer.encoding() as f32
+    // Only Grayscale supports encoded coverage transfer in `TextGlyphGeometryCommon.wgsl`.
+    // Adding `16 * transfer` to negative `Aliased` flags (-1 / -2) collides with `colorGlyph = true`
+    // and `ClearType` (proven in `ProGpuLean.Text.flags_codec_aliased_transfer_collision`).
+    let transfer_encoding = match mode {
+        TextRenderingMode::Grayscale => transfer.encoding(),
+        TextRenderingMode::Aliased | TextRenderingMode::ClearType => 0,
+    };
+    (if color { flag + 8.0 } else { flag }) + 16.0 * transfer_encoding as f32
 }

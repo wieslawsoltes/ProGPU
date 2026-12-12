@@ -140,6 +140,8 @@ pub fn native_fragment_selection_requirements(
     }
     let mut count = 0;
     let mut previous_line = u32::MAX;
+    let mut previous_x = 0.0;
+    let mut previous_width = 0.0;
     let mut previous_right = 0.0;
     for &b in boxes {
         if !valid_box(b) {
@@ -151,9 +153,15 @@ pub fn native_fragment_selection_requirements(
         let r = b.bounds;
         if count == 0 || b.line_index != previous_line || r.x > previous_right + 0.5 {
             count += 1;
-            previous_right = r.x + r.width;
+            previous_x = r.x;
+            previous_width = r.width;
+            previous_right = previous_x + previous_width;
         } else {
-            previous_right = max(previous_right, r.x + r.width);
+            // ProGPU-Lean: selection_count_eq_emit_length — mirror Pass-2 IEEE-754 merge exactly.
+            let right = max(previous_x + previous_width, r.x + r.width);
+            previous_x = min(previous_x, r.x);
+            previous_width = right - previous_x;
+            previous_right = previous_x + previous_width;
         }
         previous_line = b.line_index;
     }

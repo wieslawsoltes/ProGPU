@@ -63,12 +63,13 @@ public static unsafe class NativeTextLayoutInterop
         };
         fixed (NativeTextShapingGlyph* glyphs = input.Glyphs)
         fixed (NativeTextLineBreakKind* breaksAfter = input.BreaksAfter)
+        fixed (NativeTextLayoutRequirements* requirementsPtr = &requirements)
         {
             NativeTextLayoutRequest request = CreateRequest(
                 in input, glyphs, (byte*)breaksAfter);
             return NativeMethods.GetTextLayoutRequirements(
                 &request,
-                (NativeTextLayoutRequirements*)Unsafe.AsPointer(ref requirements));
+                requirementsPtr);
         }
     }
 
@@ -88,6 +89,7 @@ public static unsafe class NativeTextLayoutInterop
         fixed (NativePositionedTextGlyph* outputGlyphs = glyphs)
         fixed (NativePositionedTextLine* outputLines = lines)
         fixed (byte* scratchData = scratch)
+        fixed (NativeTextLayoutResult* resultPtr = &result)
         {
             NativeTextLayoutRequest request = CreateRequest(
                 in input, inputGlyphs, (byte*)breaksAfter);
@@ -99,7 +101,7 @@ public static unsafe class NativeTextLayoutInterop
                 checked((uint)lines.Length),
                 scratchData,
                 checked((nuint)scratch.Length),
-                (NativeTextLayoutResult*)Unsafe.AsPointer(ref result));
+                resultPtr);
         }
     }
 
@@ -114,13 +116,13 @@ public static unsafe class NativeTextLayoutInterop
         };
         fixed (NativeTextShapingGlyph* glyphs = input.Glyphs)
         fixed (NativeTextLineBreakKind* breaksAfter = input.BreaksAfter)
+        fixed (NativeTextVerticalLayoutRequirements* requirementsPtr = &requirements)
         {
             NativeTextLayoutRequest request = CreateRequest(
                 in input, glyphs, (byte*)breaksAfter);
             return NativeMethods.GetTextVerticalLayoutRequirements(
                 &request,
-                (NativeTextVerticalLayoutRequirements*)Unsafe.AsPointer(
-                    ref requirements));
+                requirementsPtr);
         }
     }
 
@@ -140,6 +142,7 @@ public static unsafe class NativeTextLayoutInterop
         fixed (NativePositionedTextGlyph* outputGlyphs = glyphs)
         fixed (NativePositionedTextColumn* outputColumns = columns)
         fixed (byte* scratchData = scratch)
+        fixed (NativeTextVerticalLayoutResult* resultPtr = &result)
         {
             NativeTextLayoutRequest request = CreateRequest(
                 in input, inputGlyphs, (byte*)breaksAfter);
@@ -151,7 +154,7 @@ public static unsafe class NativeTextLayoutInterop
                 checked((uint)columns.Length),
                 scratchData,
                 checked((nuint)scratch.Length),
-                (NativeTextVerticalLayoutResult*)Unsafe.AsPointer(ref result));
+                resultPtr);
         }
     }
 

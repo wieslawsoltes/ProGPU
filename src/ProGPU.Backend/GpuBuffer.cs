@@ -68,7 +68,8 @@ public unsafe class GpuBuffer : IDisposable
         if (_isDisposed || BufferPtr == null) throw new ObjectDisposedException(nameof(GpuBuffer));
 
         var dataSize = checked((uint)data.Length);
-        if (offsetBytes + dataSize > Size)
+        // ProGPU-Lean: webgpu_checked_write_bounds (prevents uint32 offset + dataSize wraparound).
+        if (offsetBytes > Size || dataSize > Size - offsetBytes)
         {
             throw new ArgumentOutOfRangeException(nameof(data), $"Data size {dataSize} at offset {offsetBytes} exceeds buffer size {Size}.");
         }

@@ -15,7 +15,7 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
     let mouse = inputs.iMouse;
     if (mouse.z > 0.0) {
         let dist = distance(fragCoord, mouse.xy);
-        let circle = smoothstep(60.0, 58.0, dist);
+        let circle = 1.0 - smoothstep(58.0, 60.0, dist);
         col = mix(col, vec3<f32>(1.0, 1.0, 1.0), circle * 0.8);
     }
 

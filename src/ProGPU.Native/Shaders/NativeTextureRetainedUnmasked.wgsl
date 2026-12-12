@@ -238,7 +238,8 @@ fn blend_atlas_color(source: vec4<f32>, destinationPremultiplied: vec4<f32>, mod
 
 @fragment
 fn fs_retained_image_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
-    let textureCoord = input.texCoord / max(abs(input.projectiveQ), 0.000001);
+    let safeQ = select(min(input.projectiveQ, -0.000001), max(input.projectiveQ, 0.000001), input.projectiveQ >= 0.0);
+    let textureCoord = input.texCoord / safeQ;
     let textureCoordDx = dpdx(textureCoord);
     let textureCoordDy = dpdy(textureCoord);
     let addressModes = select(

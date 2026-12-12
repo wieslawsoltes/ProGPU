@@ -19,8 +19,9 @@ void set_error(font_error* error, font_error value) noexcept {
 }
 
 bool valid_levels(std::span<const std::int8_t> levels) noexcept {
+    // ProGPU-Lean: bidi_visual_order_accepts_resolved_level (UAX #9 I1/I2 produces levels 0..=126).
     return std::all_of(levels.begin(), levels.end(), [](std::int8_t level) {
-        return level >= 0 && level <= 125;
+        return level >= 0 && level <= 126;
     });
 }
 

@@ -335,7 +335,7 @@ impl Context<'_> {
                                 lookup_context_coverages: ctx_coverages,
                                 ..base_opts
                             };
-                            let before_count = b.count;
+                            let _before_count = b.count;
                             self.apply_lookup(
                                 lookup,
                                 if resolution.required {
@@ -346,11 +346,9 @@ impl Context<'_> {
                                 opts,
                                 b,
                             )?;
-                            // Recompute run digest after a lookup runs (conservative if glyphs changed).
-                            if b.count != before_count || accel.digest.is_some() {
-                                run_digest =
-                                    super::super::super::run_glyph_digest(&b.storage[..b.count]);
-                            }
+                            // ProGPU-Lean: run_digest_refreshed_on_any_mutation — refresh even for digest=None lookups.
+                            run_digest =
+                                super::super::super::run_glyph_digest(&b.storage[..b.count]);
                         }
                     } else {
                         let mut excluded = [Tag(0); 3];

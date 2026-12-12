@@ -849,7 +849,8 @@ fn vs_main(input: VertexInput, @builtin(vertex_index) vertexIndex: u32) -> Verte
             let dir2 = normalize(p1 - worldPos);
             let n1 = vec2<f32>(-dir1.y, dir1.x);
             let n2 = vec2<f32>(-dir2.y, dir2.x);
-            miterN = normalize(n1 + n2);
+            let rawMiter = n1 + n2;
+            miterN = select(n1, safe_normalize(rawMiter), length(rawMiter) > 0.0001);
             miterScale = clamp(1.0 / max(dot(miterN, n1), 0.0001), 0.5, 4.0);
         }
         let halfThickness = outputStrokeThickness * 0.5;
@@ -1265,7 +1266,7 @@ fn mesh_unpremultiply(color: vec4<f32>) -> vec4<f32> {
     if (color.a <= 0.0) {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(color.rgb / color.a, color.a);
+    return vec4<f32>(clamp(color.rgb / color.a, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
 }
 
 fn mesh_screen(backdrop: vec3<f32>, source: vec3<f32>) -> vec3<f32> {

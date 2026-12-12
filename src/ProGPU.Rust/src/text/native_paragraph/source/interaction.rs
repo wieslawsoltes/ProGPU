@@ -452,6 +452,8 @@ impl<'a> NativeSourceInteraction<'a> {
         }
         let mut count = 0;
         let mut previous = u32::MAX;
+        let mut cur_x = 0.0;
+        let mut cur_w = 0.0;
         let mut right = 0.0;
         for &b in self.boxes {
             if !valid_box(b) {
@@ -462,9 +464,15 @@ impl<'a> NativeSourceInteraction<'a> {
             }
             if count == 0 || b.line_index != previous || b.x > right + 0.5 {
                 count += 1;
-                right = b.x + b.width;
+                cur_x = b.x;
+                cur_w = b.width;
+                right = cur_x + cur_w;
             } else {
-                right = max(right, b.x + b.width);
+                // ProGPU-Lean: selection_count_eq_emit_length — mirror Pass-2 IEEE-754 merge exactly.
+                let far = max(cur_x + cur_w, b.x + b.width);
+                cur_x = min(cur_x, b.x);
+                cur_w = far - cur_x;
+                right = cur_x + cur_w;
             }
             previous = b.line_index;
         }

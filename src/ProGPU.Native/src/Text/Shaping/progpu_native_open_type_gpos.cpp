@@ -611,8 +611,11 @@ apply_result apply_cursive(
     std::int32_t entry_y = 0;
     std::int32_t exit_x = 0;
     std::int32_t exit_y = 0;
-    if (exit_relative == 0U ||
-        !try_add(subtable, entry_relative, entry_offset) ||
+    if (exit_relative == 0U) {
+        // ProGPU-Lean: gpos_cursive_zero_exit_is_nomatch (NULL exit anchor means non-joining glyph).
+        return apply_result::no_match;
+    }
+    if (!try_add(subtable, entry_relative, entry_offset) ||
         !try_add(subtable, exit_relative, exit_offset) ||
         !parse_anchor(table, entry_offset, options, position, glyphs[position].glyph_id, entry_x, entry_y) ||
         !parse_anchor(table, exit_offset, options, previous, glyphs[previous].glyph_id, exit_x, exit_y)) {

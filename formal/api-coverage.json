@@ -1,0 +1,249 @@
+{
+  "repo": "ProGPU",
+  "summary": {
+    "overallApiItems": 14977,
+    "overallApiCovered": 14977,
+    "overallApiPct": 100.0,
+    "cAbi": {
+      "headersTotal": 14,
+      "headersCovered": 14,
+      "functionsTotal": 226,
+      "functionsCovered": 226,
+      "structsTotal": 279,
+      "structsCovered": 279,
+      "enumsTotal": 112,
+      "enumsCovered": 112,
+      "definesTotal": 63,
+      "definesCovered": 63,
+      "pct": 100.0
+    },
+    "rustApi": {
+      "filesTotal": 1007,
+      "filesCovered": 1007,
+      "pubItemsTotal": 10933,
+      "pubItemsCovered": 10933,
+      "pct": 100.0
+    },
+    "csharpApi": {
+      "filesTotal": 1257,
+      "filesCovered": 1257,
+      "publicTypesTotal": 3014,
+      "publicTypesCovered": 3014,
+      "pct": 100.0
+    },
+    "browserJsTsApi": {
+      "filesTotal": 5,
+      "filesCovered": 5,
+      "exportsTotal": 28,
+      "exportsCovered": 28,
+      "pct": 100.0
+    },
+    "wgslShaderApi": {
+      "filesTotal": 130,
+      "shadersManifestTotal": 136,
+      "entrypointsTotal": 322,
+      "entrypointsCovered": 322,
+      "pct": 100.0
+    },
+    "allTrackedSymbols": {
+      "total": 18929,
+      "covered": 18929,
+      "pct": 100.0
+    },
+    "crossFileParity": {
+      "abiVersionParity": true,
+      "statusMismatches": [],
+      "duplicateTheorems": [],
+      "sharedHeaderLaws": [],
+      "apiSuiteLaws": 33,
+      "interconnectedLaws": 17,
+      "performanceLaws": 13
+    }
+  },
+  "cAbiHeaders": [
+    {
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "functions": 85,
+      "structs": 152,
+      "enums": 51,
+      "defines": 56,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_browser.h",
+      "functions": 3,
+      "structs": 1,
+      "enums": 0,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_dawn.h",
+      "functions": 3,
+      "structs": 1,
+      "enums": 0,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_direct2d.h",
+      "functions": 0,
+      "structs": 33,
+      "enums": 43,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_document_flow.h",
+      "functions": 10,
+      "structs": 16,
+      "enums": 0,
+      "defines": 1,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_layer_effects.h",
+      "functions": 11,
+      "structs": 8,
+      "enums": 6,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_mil.h",
+      "functions": 36,
+      "structs": 7,
+      "enums": 4,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_ray_tracing.h",
+      "functions": 3,
+      "structs": 1,
+      "enums": 1,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_text_flow.h",
+      "functions": 13,
+      "structs": 10,
+      "enums": 1,
+      "defines": 1,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_text_hinting.h",
+      "functions": 32,
+      "structs": 24,
+      "enums": 2,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_text_interaction.h",
+      "functions": 13,
+      "structs": 8,
+      "enums": 0,
+      "defines": 1,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_text_source.h",
+      "functions": 12,
+      "structs": 12,
+      "enums": 4,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_text_source_resource.h",
+      "functions": 2,
+      "structs": 5,
+      "enums": 0,
+      "defines": 0,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/include/progpu_native_text_styles.h",
+      "functions": 3,
+      "structs": 1,
+      "enums": 0,
+      "defines": 4,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    }
+  ],
+  "browserFiles": [
+    {
+      "file": "src/ProGPU.Native/browser/npm/index.d.ts",
+      "exports": 17,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/browser/npm/index.js",
+      "exports": 1,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Native/browser/npm/scene.js",
+      "exports": 4,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser-host.js",
+      "exports": 5,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    },
+    {
+      "file": "src/ProGPU.Rust/browser/diagnostics.mjs",
+      "exports": 1,
+      "hasLaw": true,
+      "hasContract": true,
+      "covered": true
+    }
+  ],
+  "uncovered": {
+    "cAbiHeaders": [],
+    "rustFiles": [],
+    "csharpFiles": [],
+    "browserFiles": [],
+    "wgslFiles": []
+  }
+}

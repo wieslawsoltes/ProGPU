@@ -133,7 +133,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let input = clamp(textureLoad(inputTex, pixelPosition, 0), vec4<f32>(0.0), vec4<f32>(1.0));
     var straight = vec4<f32>(0.0);
     if (input.a > 0.0) {
-        straight = vec4<f32>(input.rgb / input.a, input.a);
+        straight = vec4<f32>(clamp(input.rgb / input.a, vec3<f32>(0.0), vec3<f32>(1.0)), input.a);
     }
 
     var filtered: vec4<f32>;

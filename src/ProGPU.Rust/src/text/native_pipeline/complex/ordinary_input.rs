@@ -9,8 +9,8 @@ fn minimum(g: &[ShapingGlyph]) -> i32 {
     g.iter().map(|g| g.cluster).min().unwrap()
 }
 fn set_jamo(g: &mut ShapingGlyph, feature: u32) {
-    // Keep the original preprocessing bits, distinct from the native consumer.
-    g.flags = (g.flags & !0x1800) | (feature << 11);
+    // ProGPU-Lean: hangul_flags_disjoint_and_roundtrip — bits 28..29 match ordinary_stages.rs & C++.
+    g.flags = (g.flags & !0x3000_0000) | (feature << 28);
 }
 fn leading(cp: u32) -> bool {
     matches!(cp, 0x1100..=0x115f | 0xa960..=0xa97c)

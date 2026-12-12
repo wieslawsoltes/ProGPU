@@ -24,7 +24,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     var alphaSum: f32 = 0.0;
-    let radius = vec2<i32>(params.blurRadius);
+    let radius = max(vec2<i32>(params.blurRadius), vec2<i32>(0));
     var count: f32 = 0.0;
 
     for (var dy = -radius.y; dy <= radius.y; dy++) {

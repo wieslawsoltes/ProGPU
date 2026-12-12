@@ -1,0 +1,52 @@
+name: Lean Formal Verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'formal/**'
+      - 'src/**'
+      - 'bindings/rust/**'
+      - 'Cargo.toml'
+      - 'eng/progpu-package-list.sh'
+      - '.github/workflows/lean-formal-verification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/**'
+      - 'src/**'
+      - 'bindings/rust/**'
+      - 'Cargo.toml'
+      - 'eng/progpu-package-list.sh'
+      - '.github/workflows/lean-formal-verification.yml'
+
+concurrency:
+  group: lean-formal-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lean-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install Lean 4 toolchain (elan)
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Run ProGPU-Lean proofs, contracts, 100% coverage, shipped-code change-proof gate, and oracle tests
+        run: |
+          BASE_ARGS=()
+          if [ -n "${{ github.base_ref }}" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            BASE_ARGS=(--base-ref "origin/${{ github.base_ref }}")
+          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE_ARGS=(--base-ref "${{ github.event.before }}")
+          fi
+          python3 formal/tools/verify.py --all --write-laws "${BASE_ARGS[@]}"
+          git diff --exit-code -- formal/laws-manifest.json formal/LAWS.md

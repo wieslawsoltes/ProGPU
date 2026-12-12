@@ -1,0 +1,356 @@
+{
+  "schemaVersion": 1,
+  "unitCount": 58,
+  "implementationCount": 14,
+  "totalSourceFiles": 706,
+  "units": [
+    {
+      "path": "src/ProGPU.Avalonia.Rendering",
+      "implementation": "avaloniaBridge",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Text.avalonia_y_offset_negation_involution"
+    },
+    {
+      "path": "src/ProGPU.Backend.Native/Generated/NativeText",
+      "implementation": "nativeInterop",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Text.hangul_clear_preserves_public_flags"
+    },
+    {
+      "path": "src/ProGPU.Backend.Native/NativeText",
+      "implementation": "nativeInterop",
+      "fileCount": 22,
+      "primaryLaw": "ProGpuLean.Text.bidi_visual_order_accepts_resolved_level"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl",
+      "implementation": "computeWgsl",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Text.quad_stack_minstd_parity"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaping",
+      "implementation": "computeWgsl",
+      "fileCount": 5,
+      "primaryLaw": "ProGpuLean.Text.lookup_plan_preserves_required"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text",
+      "implementation": "cppNative",
+      "fileCount": 75,
+      "primaryLaw": "ProGpuLean.Text.cmap12_probe_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Bidi",
+      "implementation": "cppNative",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.bidi_visual_order_accepts_resolved_level"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Font",
+      "implementation": "cppNative",
+      "fileCount": 33,
+      "primaryLaw": "ProGpuLean.Text.ft_mul_fix_identity"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Interop",
+      "implementation": "cppNative",
+      "fileCount": 23,
+      "primaryLaw": "ProGpuLean.Text.hangul_clear_preserves_public_flags"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Metadata",
+      "implementation": "cppNative",
+      "fileCount": 4,
+      "primaryLaw": "ProGpuLean.Text.sfnt_head_checksum_magic"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Shaping",
+      "implementation": "cppNative",
+      "fileCount": 52,
+      "primaryLaw": "ProGpuLean.Text.hangul_flags_disjoint_and_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Subset",
+      "implementation": "cppNative",
+      "fileCount": 5,
+      "primaryLaw": "ProGpuLean.Text.sfnt_search_range_no_u16_wrap"
+    },
+    {
+      "path": "src/ProGPU.Native/src/Text/Unicode",
+      "implementation": "cppNative",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Text.grapheme_table_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Rust/freetype/src",
+      "implementation": "freetype",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.round_half_pos_inf_exact"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/canvas/text.rs",
+      "implementation": "rustCanvas",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Text.accumulatePen_shift"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font",
+      "implementation": "rustFont",
+      "fileCount": 23,
+      "primaryLaw": "ProGpuLean.Text.cmap12_probe_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/cff",
+      "implementation": "rustFont",
+      "fileCount": 9,
+      "primaryLaw": "ProGpuLean.Text.ft_mul_fix_odd_symmetry"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/composite",
+      "implementation": "rustFont",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Text.gvar_unvaried_base_accumulation_comm"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/data",
+      "implementation": "rustFont",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.utf16_surrogate_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/gvar",
+      "implementation": "rustFont",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.gvar_omitted_axis_zeroes_positive_peak"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/item_variation",
+      "implementation": "rustFont",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.ivd_null_offset_rejected"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/layout",
+      "implementation": "rustFont",
+      "fileCount": 31,
+      "primaryLaw": "ProGpuLean.Text.gpos_cursive_zero_exit_is_nomatch"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/managed_font",
+      "implementation": "rustFont",
+      "fileCount": 10,
+      "primaryLaw": "ProGpuLean.Text.cpal_foreground_distinct"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/managed_variations",
+      "implementation": "rustFont",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.avar_clamp_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/native_subset",
+      "implementation": "rustFont",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.sfnt_head_checksum_magic"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/font/resident",
+      "implementation": "rustFont",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.hmtxIndex_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text",
+      "implementation": "rustNative",
+      "fileCount": 28,
+      "primaryLaw": "ProGpuLean.Text.mark_reorder_preserves_monotone"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/canvas_font",
+      "implementation": "rustNative",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.accumulatePen_shift"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/font_manager",
+      "implementation": "rustNative",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Text.avar_clamp_idempotent"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/font_policy",
+      "implementation": "rustNative",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.round_half_pos_inf_monotone"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/glyph",
+      "implementation": "rustNative",
+      "fileCount": 9,
+      "primaryLaw": "ProGpuLean.Text.shelfRow_alloc_sound"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/hinted_replay",
+      "implementation": "rustNative",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.round_half_pos_inf_exact"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/hinted_source",
+      "implementation": "rustNative",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Text.ft_mul_fix_identity"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/hinting",
+      "implementation": "rustNative",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Text.ft_mul_fix_odd_symmetry"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/layout",
+      "implementation": "rustNative",
+      "fileCount": 6,
+      "primaryLaw": "ProGpuLean.Text.accumulatePen_shift"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/managed_pipeline",
+      "implementation": "rustNative",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Text.quad_stack_minstd_parity"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_atlas",
+      "implementation": "rustNative",
+      "fileCount": 4,
+      "primaryLaw": "ProGpuLean.Text.quarter_pixel_phase_exact"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_color",
+      "implementation": "rustNative",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.cpal_foreground_distinct"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_design_geometry",
+      "implementation": "rustNative",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.quarter_pixel_phase_exact"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_document",
+      "implementation": "rustNative",
+      "fileCount": 5,
+      "primaryLaw": "ProGpuLean.Text.paginate_fit_eq_emit"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_font_catalog",
+      "implementation": "rustNative",
+      "fileCount": 9,
+      "primaryLaw": "ProGpuLean.Text.utf16_surrogate_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_font_provider",
+      "implementation": "rustNative",
+      "fileCount": 14,
+      "primaryLaw": "ProGpuLean.Text.svg_use_budget_strict_descent"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_layout",
+      "implementation": "rustNative",
+      "fileCount": 12,
+      "primaryLaw": "ProGpuLean.Text.layout_ellipsis_fits_capacity"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_paragraph",
+      "implementation": "rustNative",
+      "fileCount": 26,
+      "primaryLaw": "ProGpuLean.Text.selection_count_eq_emit_length"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/native_pipeline",
+      "implementation": "rustNative",
+      "fileCount": 28,
+      "primaryLaw": "ProGpuLean.Text.run_digest_refreshed_on_any_mutation"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/paint",
+      "implementation": "rustNative",
+      "fileCount": 5,
+      "primaryLaw": "ProGpuLean.Text.flags_codec_aliased_transfer_collision"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/preparation",
+      "implementation": "rustNative",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.nfc_compose_requires_starter_and_unblocked"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/script_actions",
+      "implementation": "rustNative",
+      "fileCount": 17,
+      "primaryLaw": "ProGpuLean.Text.sara_am_merge_start_safe"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/text_blob",
+      "implementation": "rustNative",
+      "fileCount": 4,
+      "primaryLaw": "ProGpuLean.Text.closed_band_equal_edge_detects_boundary"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/typeface",
+      "implementation": "rustNative",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.avar_clamp_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/text/unicode",
+      "implementation": "rustNative",
+      "fileCount": 16,
+      "primaryLaw": "ProGpuLean.Text.lb9_next_base_sound"
+    },
+    {
+      "path": "src/ProGPU.Text",
+      "implementation": "csharpManaged",
+      "fileCount": 56,
+      "primaryLaw": "ProGpuLean.Text.gsub_extension_forbids_self_recursion"
+    },
+    {
+      "path": "src/ProGPU.Text.Shaping",
+      "implementation": "shapingContracts",
+      "fileCount": 3,
+      "primaryLaw": "ProGpuLean.Text.gpos_cursive_btt_includes_offset"
+    },
+    {
+      "path": "src/ProGPU.Text/Bidi",
+      "implementation": "csharpManaged",
+      "fileCount": 4,
+      "primaryLaw": "ProGpuLean.Text.bidi_n0_updates_open_and_close_nsms"
+    },
+    {
+      "path": "src/ProGPU.Win2D/CanvasDrawingSession.cs",
+      "implementation": "win2dCanvas",
+      "fileCount": 1,
+      "primaryLaw": "ProGpuLean.Text.accumulatePen_shift"
+    },
+    {
+      "path": "src/ProGPU.WinUI/Documents",
+      "implementation": "winuiDocuments",
+      "fileCount": 43,
+      "primaryLaw": "ProGpuLean.Text.tom_range_normalize_valid"
+    },
+    {
+      "path": "src/ProGPU.WinUI/Text",
+      "implementation": "winuiText",
+      "fileCount": 40,
+      "primaryLaw": "ProGpuLean.Text.tom_track_preserves_caret_and_bounds"
+    },
+    {
+      "path": "src/SkiaSharp/Text",
+      "implementation": "skiaSharp",
+      "fileCount": 11,
+      "primaryLaw": "ProGpuLean.Text.closed_band_equal_edge_detects_boundary"
+    }
+  ]
+}

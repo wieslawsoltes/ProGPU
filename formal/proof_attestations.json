@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "description": "Audited refactor attestations for non-semantic changes to shipped ProGPU packages already covered by existing kernel-audited Lean 4 laws. Every entry is strictly verified by formal/tools/check_change_proof_gate.py.",
+  "attestations": []
+}

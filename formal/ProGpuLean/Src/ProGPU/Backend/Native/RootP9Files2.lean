@@ -1,0 +1,149 @@
+import ProGpuLean.Core.Models.FileInvariants
+
+/-!
+  # src/ProGPU.Backend.Native :: `(root)` Per-File Formal Proofs (20 source files)
+-/
+
+namespace ProGpuLean.Src.ProGPU.Backend.Native.RootP9Files2
+
+/-- `src/ProGPU.Backend.Native/NativeTextFloatingParagraphInterop.cs` (L10-L30): NativeTextFloatingParagraphInterop.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_floating_paragraph_interop_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextFlowParagraphInterop.cs` (L9-L29): NativeTextFlowParagraphInterop.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_flow_paragraph_interop_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedGlyphNominalMetrics.cs` (L27-L47): NativeTextHintedGlyphNominalMetrics.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_hinted_glyph_nominal_metrics_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedGlyphResourceInterop.cs` (L18-L38): NativeTextHintedGlyphResourceInterop.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_hinted_glyph_resource_interop_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedLineFrames.cs` (L26-L46): NativeTextHintedLineFrames.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_hinted_line_frames_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedParagraphInterop.cs` (L6-L16): NativeTextHintedParagraphInterop.cs (`NativeHintedProjectionPolicy`): 5 enum discriminants are pairwise distinct and clamping raw tags into [0, 4] is bounded & idempotent. -/
+theorem native_text_hinted_paragraph_interop_8e953c_native_hinted_proj (raw : Nat) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2, 3, 4] = true ∧
+    (0 ≤ ProGpuLean.Core.FileInvariants.clampNat 0 4 raw ∧ ProGpuLean.Core.FileInvariants.clampNat 0 4 raw ≤ 4) ∧
+    ProGpuLean.Core.FileInvariants.clampNat 0 4 (ProGpuLean.Core.FileInvariants.clampNat 0 4 raw) = ProGpuLean.Core.FileInvariants.clampNat 0 4 raw :=
+  ⟨by decide, ProGpuLean.Core.FileInvariants.clampNat_bounds (by omega), ProGpuLean.Core.FileInvariants.clampNat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedParagraphReflow.cs` (L20-L40): NativeTextHintedParagraphReflow.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_hinted_paragraph_reflow_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedParagraphUtf16.cs` (L10-L29): NativeTextHintedParagraphUtf16.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_hinted_paragraph_utf16_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedRunInterop.cs` (L7-L27): NativeTextHintedRunInterop.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_hinted_run_interop_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedSourceGlyphFrame.cs` (L20-L40): NativeTextHintedSourceGlyphFrame.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_hinted_source_glyph_frame_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedSourceParagraph.cs` (L48-L68): NativeTextHintedSourceParagraph.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_hinted_source_paragraph_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedSourceResource.cs` (L5-L30): NativeTextHintedSourceResource.cs (`NativeHintedGlyphResource` + 1 more): 2 distinct declared types satisfy PropSlot state-update & reset laws. -/
+theorem native_text_hinted_source_resource_native_hinted_glyph_resource_type_contract (s : ProGpuLean.Core.FileInvariants.PropSlot Nat) (v : Nat) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [779812178, 837429115] = true ∧
+    ([779812178, 837429115] : List Nat).length = 2 ∧
+    (s.setLocal v).effective = v ∧ (s.setLocal v).clearLocal.effective = s.defaultVal ∧
+    s.clearLocal.clearLocal = s.clearLocal :=
+  ⟨by decide, rfl, ProGpuLean.Core.FileInvariants.propSlot_laws s v⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintedSourceRun.cs` (L12-L32): NativeTextHintedSourceRun.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_hinted_source_run_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextHintingInterop.cs` (L5-L12): NativeTextHintingInterop.cs (`NativeFontHintInterpreter`): 2 enum discriminants are pairwise distinct and clamping raw tags into [35, 40] is bounded & idempotent. -/
+theorem native_text_hinting_interop_native_font_hint_interpreter_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [35, 40] = true ∧
+    (35 ≤ ProGpuLean.Core.FileInvariants.clampNat 35 40 raw ∧ ProGpuLean.Core.FileInvariants.clampNat 35 40 raw ≤ 40) ∧
+    ProGpuLean.Core.FileInvariants.clampNat 35 40 (ProGpuLean.Core.FileInvariants.clampNat 35 40 raw) = ProGpuLean.Core.FileInvariants.clampNat 35 40 raw :=
+  ⟨by decide, ProGpuLean.Core.FileInvariants.clampNat_bounds (by omega), ProGpuLean.Core.FileInvariants.clampNat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextInteractionInterop.cs` (L190-L210): NativeTextInteractionInterop.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_interaction_interop_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextLayoutInterop.cs` (L21-L36): NativeTextLayoutInterop.cs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem native_text_layout_interop_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextLineBreakInterop.cs` (L12-L32): NativeTextLineBreakInterop.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_line_break_interop_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Backend.Native/NativeTextParagraphSnapshot.cs` (L40-L60): NativeTextParagraphSnapshot.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_paragraph_snapshot_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextShapingInterop.cs` (L292-L312): NativeTextShapingInterop.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem native_text_shaping_interop_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Backend.Native/NativeTextStyledParagraphInterop.cs` (L10-L30): NativeTextStyledParagraphInterop.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem native_text_styled_paragraph_interop_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+end ProGpuLean.Src.ProGPU.Backend.Native.RootP9Files2

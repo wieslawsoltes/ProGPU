@@ -381,7 +381,19 @@ impl TextBlobBuilder {
         snapshots
             .try_reserve_exact(self.runs.len())
             .map_err(|_| Error::Capacity)?;
-        for run in &self.runs {
+        for run in &mut self.runs {
+            if !run.glyphs_initialized {
+                run.glyphs_mut();
+            }
+            if matches!(
+                run.placement,
+                Placement::Positioned {
+                    initialized: false,
+                    ..
+                }
+            ) {
+                run.points_mut();
+            }
             snapshots.push(run.snapshot()?);
         }
         let blob = TextBlob::from_runs(snapshots)?;

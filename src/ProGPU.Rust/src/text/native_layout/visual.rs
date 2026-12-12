@@ -8,7 +8,7 @@ pub fn native_visual_order_requirements(
 ) -> Result<NativeVisualOrderRequirements, FontError> {
     if glyphs.len() != levels.len()
         || glyphs.len() > u32::MAX as usize
-        || levels.iter().any(|&level| !(0..=125).contains(&level))
+        || levels.iter().any(|&level| !(0..=126).contains(&level))
     {
         return Err(FontError::InvalidArgument);
     }

@@ -87,31 +87,60 @@ fn fs_main(input: StrokeVertexOutput) -> @location(0) vec4<f32> {
     let endCap = (input.capsFlags >> 2u) & 3u;
     let aliasedEdge = (input.capsFlags & 16u) != 0u;
 
+    // ProGPU-Lean: analytic_grad_preserves_fw — evaluate localPos derivatives in uniform
+    // control flow before folding across abs(localPos.y), preventing 2x2 quad cancellation.
+    let localDx = dpdx(input.localPos);
+    let localDy = dpdy(input.localPos);
+
     let u = input.localPos.x;
     let v = abs(input.localPos.y);
+    let signV = select(1.0, -1.0, input.localPos.y < 0.0);
     var dist: f32;
+    var grad: vec2<f32>;
     if (u < 0.0) {
         if (startCap == 2u) {
-            dist = length(vec2<f32>(u, v)) - halfWidth;
+            let p = vec2<f32>(u, input.localPos.y);
+            let r = length(p);
+            dist = r - halfWidth;
+            grad = select(vec2<f32>(-1.0, 0.0), p / max(r, 0.0001), r > 0.0001);
         } else if (startCap == 1u) {
-            dist = max(-u - halfWidth, v - halfWidth);
+            let du = -u - halfWidth;
+            let dv = v - halfWidth;
+            dist = max(du, dv);
+            grad = select(vec2<f32>(0.0, signV), vec2<f32>(-1.0, 0.0), du >= dv);
         } else {
-            dist = max(-u, v - halfWidth);
+            let du = -u;
+            let dv = v - halfWidth;
+            dist = max(du, dv);
+            grad = select(vec2<f32>(0.0, signV), vec2<f32>(-1.0, 0.0), du >= dv);
         }
     } else if (u > segLen) {
         let du = u - segLen;
         if (endCap == 2u) {
-            dist = length(vec2<f32>(du, v)) - halfWidth;
+            let p = vec2<f32>(du, input.localPos.y);
+            let r = length(p);
+            dist = r - halfWidth;
+            grad = select(vec2<f32>(1.0, 0.0), p / max(r, 0.0001), r > 0.0001);
         } else if (endCap == 1u) {
-            dist = max(du - halfWidth, v - halfWidth);
+            let dx = du - halfWidth;
+            let dv = v - halfWidth;
+            dist = max(dx, dv);
+            grad = select(vec2<f32>(0.0, signV), vec2<f32>(1.0, 0.0), dx >= dv);
         } else {
-            dist = max(du, v - halfWidth);
+            let dv = v - halfWidth;
+            dist = max(du, dv);
+            grad = select(vec2<f32>(0.0, signV), vec2<f32>(1.0, 0.0), du >= dv);
         }
     } else {
         dist = v - halfWidth;
+        grad = vec2<f32>(0.0, signV);
     }
 
-    let fw = max(length(vec2<f32>(dpdx(dist), dpdy(dist))), 0.0001);
+    let gdx = dot(grad, localDx);
+    let gdy = dot(grad, localDy);
+    let fw = max(
+        select(select(length(vec2<f32>(gdx, gdy)), abs(gdx), gdy == 0.0), abs(gdy), gdx == 0.0),
+        0.0001);
     let aaAlpha = clamp(0.5 - dist / fw, 0.0, 1.0);
     let aliasedAlpha = select(0.0, 1.0, dist <= 0.0);
     let shapeAlpha = select(aaAlpha, aliasedAlpha, aliasedEdge);

@@ -3249,7 +3249,13 @@ fn apply_alternate(subtable: u32, position: u32, feature_value: u32, feature_tag
     if (count == 0u) { return false; }
     var selected = min(max(feature_value, 1u), count) - 1u;
     if (feature_tag == 0x72616e64u && feature_value == 65535u) {
-        run_state.random_state = (run_state.random_state * 48271u) % 2147483647u;
+        // Exact 32-bit Schrage MINSTD (a = 48271, m = 2^31 - 1, q = 44488, r = 3399)
+        // proven overflow-free in `ProGpuLean.Shaders.minstdSchrage_exact`.
+        let s = max(run_state.random_state % 2147483647u, 1u);
+        let t1 = 48271u * (s % 44488u);
+        let t2 = 3399u * (s / 44488u);
+        let next_s = select(t1 + 2147483647u - t2, t1 - t2, t1 >= t2);
+        run_state.random_state = max(next_s, 1u);
         selected = run_state.random_state % count;
     }
     glyphs[position].glyph_id = table_u16(alternate_set + 2u + selected * 2u);
@@ -4557,7 +4563,7 @@ fn apply_cursive_position(subtable: u32, position: u32,
         let delta = exit.y + glyphs[previous].offset_y;
         glyphs[previous].advance_y -= delta;
         glyphs[previous].offset_y -= delta;
-        glyphs[position].advance_y = entry.y;
+        glyphs[position].advance_y = entry.y + glyphs[position].offset_y;
     }
     let rtl_lookup = (lookup_flags & 1u) != 0u;
     let child = select(position, previous, rtl_lookup);
@@ -4777,12 +4783,12 @@ fn space_fallback(codepoint: u32) -> u32 {
 @compute @workgroup_size(64)
 fn initialize_glyphs(@builtin(global_invocation_id) id: vec3<u32>) {
     let index = id.x;
-    if (index >= params.input_count) { return; }
     if (index == 0u) {
         run_state = RunState(
             params.input_count, 0u, 0u, params.input_count + 1u, 1u,
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     }
+    if (index >= params.input_count) { return; }
     let input = input_scalars[index];
     var glyph_id = nominal_glyph(input.codepoint);
     var fallback = 0u;

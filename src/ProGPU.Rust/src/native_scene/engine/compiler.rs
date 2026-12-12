@@ -2910,6 +2910,12 @@ impl CompilerScratch {
             if all_opaque_rect {
                 if p.kind != PRIMITIVE_RECTANGLE
                     || p.stroke_thickness > 0.0
+                    || !p.x.is_finite()
+                    || !p.y.is_finite()
+                    || !p.width.is_finite()
+                    || !p.height.is_finite()
+                    || p.width < 0.0
+                    || p.height < 0.0
                     || color[3] < 1.0 - 1.0 / 510.0
                     || t.m12 != 0.0
                     || t.m21 != 0.0
@@ -2948,8 +2954,14 @@ impl CompilerScratch {
                 p.stroke_thickness * 0.5 + AA_PADDING_PX / min_scale
             };
             let is_ellipse = p.kind == PRIMITIVE_ELLIPSE;
+            // ProGPU-Lean: corner_radius_safe_clamp — guard max bound >= 0 so malformed negative/NaN streams never panic.
             let cr = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE {
-                p.corner_radius.clamp(0.0, hw.min(hh))
+                let max_r = hw.min(hh).max(0.0);
+                if p.corner_radius.is_finite() && max_r.is_finite() {
+                    p.corner_radius.clamp(0.0, max_r)
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
@@ -4145,16 +4157,53 @@ impl CompilerScratch {
                     }
                     (g.outline_index, g.position.x, g.position.y)
                 };
-                // Coarse pre-resolve scissor reject so multi-band workers do not rasterize and
-                // upload glyphs from distant bands into every worker's private glyph atlas.
+                // ProGPU-Lean: glyph_precull_exact_vs_256_witness — exact outline-bounds pre-resolve
+                // scissor reject (avoids both distant band rasterization and false culling of >256px glyphs).
                 if cull_to_scissor {
                     let gx = (pos_x + state.transform.m31) * dpi_scale;
                     let gy = (pos_y + state.transform.m32) * dpi_scale;
-                    let margin = 256.0 * dpi_scale;
-                    if gx + margin <= sc_x0
-                        || gx - margin >= sc_x1
-                        || gy + margin <= sc_y0
-                        || gy - margin >= sc_y1
+                    let exact_bounds = if keyed {
+                        let koff = (outline_index as usize) * wire::GlyphKey::WIRE_SIZE;
+                        res_payload
+                            .get(koff..)
+                            .and_then(wire::GlyphKey::read)
+                            .and_then(|gk| {
+                                outline_registry.lookup(gk.outline).map(|entry| {
+                                    let s = gk.raster_scale;
+                                    let pad = 4.0f32;
+                                    (
+                                        (entry.bounds[0] * s + gk.subpixel_x).floor() - pad,
+                                        (-entry.bounds[3] * s).floor() - pad,
+                                        (entry.bounds[2] * s + gk.subpixel_x).ceil() + pad,
+                                        (-entry.bounds[1] * s).ceil() + pad,
+                                    )
+                                })
+                            })
+                    } else {
+                        let ooff = (outline_index as usize) * wire::GlyphOutline::WIRE_SIZE;
+                        res_payload
+                            .get(ooff..)
+                            .and_then(wire::GlyphOutline::read)
+                            .map(|go| {
+                                let s = go.raster_scale;
+                                let pad = 4.0f32;
+                                (
+                                    (go.min_x * s + go.subpixel_x).floor() - pad,
+                                    (-go.max_y * s).floor() - pad,
+                                    (go.max_x * s + go.subpixel_x).ceil() + pad,
+                                    (-go.min_y * s).ceil() + pad,
+                                )
+                            })
+                    };
+                    if let Some((bx0, by0, bx1, by1)) = exact_bounds
+                        && bx0.is_finite()
+                        && by0.is_finite()
+                        && bx1.is_finite()
+                        && by1.is_finite()
+                        && (gx + bx1 <= sc_x0
+                            || gx + bx0 >= sc_x1
+                            || gy + by1 <= sc_y0
+                            || gy + by0 >= sc_y1)
                     {
                         continue;
                     }
@@ -5238,7 +5287,12 @@ fn emit_general_analytic_quad(
         shape_type_base
     };
     let corner_radius = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE || p.kind == PRIMITIVE_SHADOW {
-        p.corner_radius.clamp(0.0, hw.min(hh))
+        let max_r = hw.min(hh).max(0.0);
+        if p.corner_radius.is_finite() && max_r.is_finite() {
+            p.corner_radius.clamp(0.0, max_r)
+        } else {
+            0.0
+        }
     } else {
         p.corner_radius
     };

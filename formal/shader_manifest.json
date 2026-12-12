@@ -1,0 +1,3059 @@
+{
+  "suite": "ProGpuLean",
+  "totalShaders": 136,
+  "fileShaders": 134,
+  "inlineShaders": 2,
+  "shaders": [
+    {
+      "path": "eng/fixtures/drawing-extension-package-consumer/Shaders/Consumer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Android.Media/Shaders/AndroidHardwareBufferBlitFragment.glsl",
+      "kind": "file",
+      "language": "glsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+    },
+    {
+      "path": "src/ProGPU.Android.Media/Shaders/AndroidHardwareBufferBlitVertex.glsl",
+      "kind": "file",
+      "language": "glsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+    },
+    {
+      "path": "src/ProGPU.Android.Media/Shaders/AndroidMediaCompositionFragment.glsl",
+      "kind": "file",
+      "language": "glsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+    },
+    {
+      "path": "src/ProGPU.Android.Media/Shaders/AndroidMediaCompositionVertex.glsl",
+      "kind": "file",
+      "language": "glsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/AdvancedBlend.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.rop3_standard_opcodes_exact"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/BinaryGlyphRasterizer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.binaryGlyph_dual_load_covers_512"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/ChartLine.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/ChartScatter.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/ClipCompose.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 5,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeWord_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Text.rgbTransfer_no_underflow"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.glyph8x8Quantize_monotone"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/GlyphRgbComposite.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 10,
+      "primaryLaw": "ProGpuLean.Shaders.rgbSubpixelBlend_bounded"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.glyphRgbFir5_preserves_constant"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/GroupBlend.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/HintedGlyphPaint.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 10,
+      "primaryLaw": "ProGpuLean.Shaders.text_fs_main_chain_fixed_uniform"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/LayerEffects.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 7,
+      "primaryLaw": "ProGpuLean.Shaders.layerEffect_clamped_lights_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/MipGenerator.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.mipTargetSize_pos"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/Nv12GpuProcessor.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 6,
+      "primaryLaw": "ProGpuLean.Shaders.bt709_luma_weights_sum_unity"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathAtlasSampling.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathOpGeometry.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.fillRules_orientation_invariant"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathOpRecordFinalizer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 1,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.evenOdd_implies_nonZero"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathRasterizer.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 11,
+      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathSignedWindingCoverage.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.fillRules_orientation_invariant"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathSignedWindingEvaluate.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.fillRules_orientation_invariant"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/PathSignedWindingLeaf.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/RayTracingComputeBvh.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.rtSafeDir_fixed_nonzero_and_sign_preserving"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/RayTracingPipeline.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/RayTracingPipelineReorder.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/RayTracingQuery.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/RayTracingQueryVertexReturn.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/RegisteredMaterialCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.gdiHatchCoord_lt8"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/SampledMaskCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/SharedWgpuMath.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.retainedGlyph_branched_cbrt_always_safe"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TargetClear.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/Text.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 8,
+      "primaryLaw": "ProGpuLean.Shaders.text_fs_main_chain_fixed_uniform"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Text.rgbTransfer_no_underflow"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextGlyphGeometryCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Text.flags_codec_guarded_always_safe"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextMaskCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/Texture.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 18,
+      "primaryLaw": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextureBlitter.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextureGaussianBlur.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextureGaussianBlurUnfilterable.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/TextureLayerCompositor.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Backend/Shaders/Vector.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 25,
+      "primaryLaw": "ProGpuLean.Shaders.gradientSpread_in_unit"
+    },
+    {
+      "path": "src/ProGPU.Browser/Shaders/BrowserMediaComposition.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+    },
+    {
+      "path": "src/ProGPU.Browser/Shaders/BrowserSmoke.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/ArithmeticComposite.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.arithmeticComposite_enforces_premul"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/ColorTable.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.colorTableIndex_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/CombinedBlurHorizontal.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/CombinedBlurVertical.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/DisplacementMap.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dispOffset_neutral"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/DropShadow.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dropShadow_fixed_always_positive"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.gaussianBlur_recurrence_exact"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/GaussianBlurVertical.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.gaussianBlur_recurrence_exact"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.pdSrcOver_valid"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/ImageBlend.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.pdSrcOver_valid"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/ImageLighting.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.imageLighting_fixed_always_safe"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/Magnifier.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/MatrixConvolution.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.tileAddress_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/Morphology.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.morphDilate_valid"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/NonlinearColorFilter.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          11
+        ],
+        [
+          0,
+          12
+        ],
+        [
+          0,
+          13
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 18,
+      "primaryLaw": "ProGpuLean.Shaders.minstdSchrage_exact"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.overdrawBucket_in_palette"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/ShadowBlurHorizontal.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.shadowPack_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/ShadowBlurVertical.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.shadowPack_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Compute/Shaders/Wavefront.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          11
+        ],
+        [
+          0,
+          12
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.segLenSq_zero_iff"
+    },
+    {
+      "path": "src/ProGPU.DirectX/ProGpuDirectXHlslTranslator.cs",
+      "kind": "inline",
+      "language": "inline_hlsl_translator",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/BatchedTexturePixel.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          576
+        ],
+        [
+          0,
+          768
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/BatchedTextureVertex.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/HeightTextureContourPixel.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          512
+        ],
+        [
+          0,
+          576
+        ],
+        [
+          0,
+          577
+        ],
+        [
+          0,
+          768
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/InstancedSpriteVertex.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/LinePixel.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/LineVertex.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/SciChart3DPixel.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/SciChart3DVertex.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/ShapedHeatmapPixel.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          512
+        ],
+        [
+          0,
+          576
+        ],
+        [
+          0,
+          577
+        ],
+        [
+          0,
+          768
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/TexturePixel.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          576
+        ],
+        [
+          0,
+          768
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.DirectX/Shaders/TextureVertex.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/HitTestReadback.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.hitTestReadback_bounds"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectColorMatrix.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectCommon.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectComposite.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.arithmeticComposite_enforces_premul"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectConvolution.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.convBlockIndex_344_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectFactorMultiply.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectLighting.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.layerEffect_clamped_lights_in_bounds"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeLayerEffectMaterialNoise.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeMonotoneArea.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.intervalOverlapCov_le_min"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativePathScatter.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.scatter_byte_bijection"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Core.solidBoxClipFlags_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeStroke.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Core.strokeCapsFlags_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeTextClip.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeTextureRetainedClip.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeTextureRetainedUnmasked.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.projectiveQ_fixed_exact"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Core.solidBoxClipFlags_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/TextUpright.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Core.uprightStyle_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Rust/src/renderer/bounded_mask/pipeline.rs",
+      "kind": "inline",
+      "language": "inline_wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.r8unorm_dstAlpha_breaks_all_6_modes"
+    },
+    {
+      "path": "src/ProGPU.Samples/Shaders/CosmicWaves.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.cosmicWaves_smoothstep_bug_and_fix"
+    },
+    {
+      "path": "src/ProGPU.Samples/Shaders/RaymarchedTorus.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.raymarch_bounded_steps"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/AcisSolid.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.mesh3d_dash_divisor_pos"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          1
+        ],
+        [
+          3,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.backdropMaterial_13tap_weights_unity"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/CustomGrid.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/GpuLineSeries.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/GpuScatterSeries.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/Hatch.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.gdiHatchCoord_lt8"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/ImageEffect.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          1
+        ],
+        [
+          3,
+          2
+        ],
+        [
+          3,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/Line3D.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.native3d_shading_mode_bounded"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/Mesh3DEdges.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.mesh3d_dash_divisor_pos"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/Mesh3DSolid.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          1,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.specular_zero_on_backface"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/Mesh3DWireframe.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.specular_zero_on_backface"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/Native3D.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 7,
+      "primaryLaw": "ProGpuLean.Shaders.native3d_shading_mode_bounded"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/RetainedGlyph.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "text_glyph",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.retainedGlyph_branched_cbrt_always_safe"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/ShaderToyHeader.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/ShaderToyPremultipliedWrapper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.wrapperPremul_fixed_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/ShaderToyStraightWrapper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.wpf_sample_clamp_valid_iff"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.wpf_constant_index_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfBytecodeSampleEffect.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.wpf_sample_clamp_valid_iff"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectHeader.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.wpf_constant_index_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectMaskDeclarations.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          1
+        ],
+        [
+          3,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectMaskHelper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectNoMaskHelper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectPassThrough.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 0,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.wrapperPremul_fixed_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectStraightToPremultipliedWrapper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.wpfStraightToPremul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Scene/Shaders/WpfEffectStraightWrapper.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+    },
+    {
+      "path": "src/ProGPU.Tests/Shaders/BinaryGlyphVisitTrace.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 1,
+      "primaryLaw": "ProGpuLean.Shaders.binaryGlyphVisitTrace_lane_bounds"
+    },
+    {
+      "path": "src/ProGPU.Tests/Shaders/HitGeometryLanes.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          6
+        ]
+      ],
+      "maxWorkgroupInvocations": 1,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Shaders.hitTestReadback_bounds"
+    },
+    {
+      "path": "src/ProGPU.Tests/TestData/RasterCrossingReference/Glyph.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 3,
+      "primaryLaw": "ProGpuLean.Shaders.glyph8x8Quantize_monotone"
+    },
+    {
+      "path": "src/ProGPU.Tests/TestData/RasterCrossingReference/Path.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "scene3d_rt_effects",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "maxWorkgroupInvocations": 256,
+      "entryPoints": 7,
+      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+    },
+    {
+      "path": "src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          7
+        ]
+      ],
+      "maxWorkgroupInvocations": 64,
+      "entryPoints": 36,
+      "primaryLaw": "ProGpuLean.Shaders.gpuHitTesting_ellipses_may_intersect_false_negative"
+    }
+  ]
+}
