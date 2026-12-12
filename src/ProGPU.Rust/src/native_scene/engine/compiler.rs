@@ -5597,12 +5597,14 @@ mod phase14_compiler_tests {
 
     #[test]
     fn hash_wire_segments_depends_on_cubic_control_points_p2_p3() {
-        let mut s1 = wire::PathSegment::default();
-        s1.kind = 3;
-        s1.p0 = wire::Point { x: 0.0, y: 0.0 };
-        s1.p1 = wire::Point { x: 10.0, y: 0.0 };
-        s1.p2 = wire::Point { x: 20.0, y: 30.0 };
-        s1.p3 = wire::Point { x: 40.0, y: 50.0 };
+        let s1 = wire::PathSegment {
+            kind: 3,
+            p0: wire::Point { x: 0.0, y: 0.0 },
+            p1: wire::Point { x: 10.0, y: 0.0 },
+            p2: wire::Point { x: 20.0, y: 30.0 },
+            p3: wire::Point { x: 40.0, y: 50.0 },
+            ..Default::default()
+        };
 
         let mut s2 = s1;
         s2.p2.x = 25.0;
@@ -5618,11 +5620,13 @@ mod phase14_compiler_tests {
 
     #[test]
     fn cmd_culled_by_scissor_culls_translated_offscreen_and_saturates_scissor() {
-        let mut cmd = wire::Command::default();
-        cmd.bounds_x = 10.0;
-        cmd.bounds_y = 10.0;
-        cmd.bounds_width = 20.0;
-        cmd.bounds_height = 20.0;
+        let cmd = wire::Command {
+            bounds_x: 10.0,
+            bounds_y: 10.0,
+            bounds_width: 20.0,
+            bounds_height: 20.0,
+            ..Default::default()
+        };
 
         // Translated far off-screen to the right: previously failed to cull because
         // min_x/max_x were initialized from untransformed local bounds [10, 30].
