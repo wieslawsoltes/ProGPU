@@ -1,5 +1,5 @@
 .lake/
-build/
+/build/
 *.olean
 *.ilean
 *.trace

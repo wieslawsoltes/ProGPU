@@ -3728,9 +3728,9 @@
       "primaryLaw": "ProGpuLean.Geometry.mesh3d_perspective_depth_strict_mono",
       "leanModules": [
         "ProGpuLean.Src.ProGpuRust.Mesh3D.Gpu",
-        "ProGpuLean.Src.ProGpuRust.Mesh3d",
-        "ProGpuLean.Src.ProGpuRust.Mesh3d.GpuP9Files",
-        "ProGpuLean.Src.ProGpuRust.Mesh3d.RootP9Files"
+        "ProGpuLean.Src.ProGpuRust.Mesh3D.GpuP9Files",
+        "ProGpuLean.Src.ProGpuRust.Mesh3D.RootP9Files",
+        "ProGpuLean.Src.ProGpuRust.Mesh3d"
       ],
       "submodules": [
         {
@@ -3745,8 +3745,8 @@
           "symbolsTotal": 151,
           "symbolsInProvenFiles": 151,
           "leanModules": [
-            "ProGpuLean.Src.ProGpuRust.Mesh3d",
-            "ProGpuLean.Src.ProGpuRust.Mesh3d.RootP9Files"
+            "ProGpuLean.Src.ProGpuRust.Mesh3D.RootP9Files",
+            "ProGpuLean.Src.ProGpuRust.Mesh3d"
           ],
           "status": "covered"
         },
@@ -3763,7 +3763,7 @@
           "symbolsInProvenFiles": 31,
           "leanModules": [
             "ProGpuLean.Src.ProGpuRust.Mesh3D.Gpu",
-            "ProGpuLean.Src.ProGpuRust.Mesh3d.GpuP9Files"
+            "ProGpuLean.Src.ProGpuRust.Mesh3D.GpuP9Files"
           ],
           "status": "covered"
         }
@@ -12274,8 +12274,10 @@
         "kind": "proof",
         "lines": 30,
         "theorems": 3,
-        "registeredLaws": 0,
-        "anchoredUnits": [],
+        "registeredLaws": 3,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/src/mesh3d"
+        ],
         "codebaseAligned": true
       },
       {
@@ -12284,8 +12286,10 @@
         "kind": "proof",
         "lines": 65,
         "theorems": 8,
-        "registeredLaws": 0,
-        "anchoredUnits": [],
+        "registeredLaws": 8,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/src/mesh3d"
+        ],
         "codebaseAligned": true
       },
       {

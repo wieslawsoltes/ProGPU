@@ -19,8 +19,8 @@ import ProGpuLean.Src.ProGpuRust.Image.TextureP9Files
 import ProGpuLean.Src.ProGpuRust.ImageEffect.RootP9Files
 import ProGpuLean.Src.ProGpuRust.ImageFilter.RootP9Files
 import ProGpuLean.Src.ProGpuRust.Mask.RootP9Files
-import ProGpuLean.Src.ProGpuRust.Mesh3d.GpuP9Files
-import ProGpuLean.Src.ProGpuRust.Mesh3d.RootP9Files
+import ProGpuLean.Src.ProGpuRust.Mesh3D.GpuP9Files
+import ProGpuLean.Src.ProGpuRust.Mesh3D.RootP9Files
 import ProGpuLean.Src.ProGpuRust.NativeGeometry.MeasureP9Files
 import ProGpuLean.Src.ProGpuRust.NativeGeometry.QueryP9Files
 import ProGpuLean.Src.ProGpuRust.NativeGeometry.RootP9Files
