@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <unordered_map>
 #include <vector>
 
 #if defined(__EMSCRIPTEN__) && !defined(PROGPU_NATIVE_BROWSER_BRIDGE_EXTERNAL_JS)
@@ -20,6 +19,14 @@ EM_JS(int, progpu_browser_submit_packet, (uint32_t target_id, const uint8_t* dat
         return 0;
     }
     return bridge.submitPacket(target_id >>> 0, data >>> 0, length >>> 0, HEAPU8) ? 1 : 0;
+});
+EM_JS(int, progpu_browser_write_buffer, (uint32_t handle, uint32_t offset_lo, uint32_t offset_hi, const uint8_t* data, size_t size), {
+    var bridge = globalThis.__ferrouiProGpuBridge;
+    if (!bridge || typeof bridge.writeBuffer !== 'function') {
+        return 0;
+    }
+    var offset = (offset_lo >>> 0) + (offset_hi >>> 0) * 0x100000000;
+    return bridge.writeBuffer(handle >>> 0, offset, data >>> 0, size >>> 0, HEAPU8) ? 1 : 0;
 });
 EM_JS(int, progpu_browser_js_is_ready, (), {
     var bridge = globalThis.__ferrouiProGpuBridge;
@@ -55,6 +62,12 @@ EM_JS(uint32_t, progpu_browser_js_max_bind_groups, (), {
 #elif defined(__EMSCRIPTEN__)
 extern "C" {
 int progpu_browser_submit_packet(uint32_t target_id, const uint8_t* data, size_t length);
+int progpu_browser_write_buffer(
+    uint32_t handle,
+    uint32_t offset_lo,
+    uint32_t offset_hi,
+    const uint8_t* data,
+    size_t size);
 int progpu_browser_js_is_ready(void);
 uint32_t progpu_browser_js_preferred_format(void);
 uint32_t progpu_browser_js_max_texture_dim_2d(void);
@@ -68,6 +81,14 @@ static int progpu_browser_submit_packet(
     const uint8_t* /*data*/,
     size_t /*length*/) {
     return 1;
+}
+static int progpu_browser_write_buffer(
+    uint32_t /*handle*/,
+    uint32_t /*offset_lo*/,
+    uint32_t /*offset_hi*/,
+    const uint8_t* /*data*/,
+    size_t /*size*/) {
+    return 0;
 }
 static int progpu_browser_js_is_ready(void) { return 0; }
 static uint32_t progpu_browser_js_preferred_format(void) {
@@ -87,6 +108,7 @@ constexpr uint16_t kPgpuFlagAsyncPipelines = 1U;
 constexpr size_t kPacketHeaderSize = 16U;
 constexpr size_t kCommandHeaderSize = 8U;
 constexpr uint32_t kRenderPipelineFullMagic = 0x4C4C5546U; // "FULL"
+constexpr size_t kDirectWriteBufferMinBytes = 256U;
 
 constexpr uint32_t kInstanceHandle = 1U;
 constexpr uint32_t kDeviceHandle = 2U;
@@ -108,21 +130,68 @@ struct TextureMeta {
     WGPUTextureFormat format = WGPUTextureFormat_Undefined;
 };
 
-struct HandleEntry {
-    uint32_t ref_count = 1U;
+struct HandleSlot {
+    uint32_t ref_count = 0U;
+    uint32_t queued_write_seq = 0U;
     uint8_t kind = 0U; // 0=generic, 1=buffer, 2=texture
+    bool alive = false;
+    bool committed_to_js = false;
+    BufferMeta buffer{};
+    TextureMeta texture{};
+};
+
+struct PacketBuffer {
+    std::vector<uint8_t> storage;
+    size_t len = 0U;
+
+    void reserve_initial(size_t cap) {
+        if (storage.size() < cap) {
+            storage.resize(cap);
+        }
+    }
+
+    inline void ensure(size_t extra) {
+        const size_t needed = len + extra;
+        if (needed > storage.size()) {
+            size_t next = storage.empty() ? 262144U : storage.size() * 2U;
+            while (next < needed) {
+                next = next < (16U * 1024U * 1024U) ? (next * 2U) : (needed + 1048576U);
+            }
+            storage.resize(next);
+        }
+    }
+
+    inline uint8_t* data() noexcept { return storage.data(); }
+    inline const uint8_t* data() const noexcept { return storage.data(); }
+    inline size_t size() const noexcept { return len; }
+    inline void set_size(size_t new_len) {
+        if (new_len > storage.size()) {
+            ensure(new_len - len);
+        }
+        len = new_len;
+    }
+    inline void append_zeroes(size_t count) {
+        if (count == 0U) {
+            return;
+        }
+        ensure(count);
+        std::memset(storage.data() + len, 0, count);
+        len += count;
+    }
 };
 
 struct BridgeState {
-    uint32_t next_handle = kFirstDynamicHandle;
     uint32_t active_target_id = 0U;
     uint32_t command_count = 0U;
+    uint32_t packet_seq = 1U;
     bool async_pipelines = false;
+    bool in_frame = false;
+    bool packet_has_submit = false;
     progpu_browser_submit_packet_fn custom_sink = nullptr;
-    std::vector<uint8_t> packet;
-    std::unordered_map<uint32_t, HandleEntry> handles;
-    std::unordered_map<uint32_t, BufferMeta> buffers;
-    std::unordered_map<uint32_t, TextureMeta> textures;
+    PacketBuffer packet;
+    std::vector<HandleSlot> slots;
+    std::vector<uint32_t> free_handles;
+    std::vector<uint32_t> pending_commit_handles;
 
     uint32_t max_texture_dimension_2d = 8192U;
     uint64_t max_buffer_size = 256ULL * 1024ULL * 1024ULL;
@@ -130,14 +199,25 @@ struct BridgeState {
     uint32_t max_bind_groups = 4U;
 
     BridgeState() {
-        packet.reserve(256U * 1024U);
+        packet.reserve_initial(256U * 1024U);
+        slots.resize(kFirstDynamicHandle);
+        free_handles.reserve(256U);
+        pending_commit_handles.reserve(256U);
         reset_packet();
     }
 
     void reset_packet() {
-        packet.resize(kPacketHeaderSize);
+        packet.set_size(kPacketHeaderSize);
         std::memset(packet.data(), 0, kPacketHeaderSize);
         command_count = 0U;
+        packet_has_submit = false;
+        ++packet_seq;
+        if (packet_seq == 0U) {
+            packet_seq = 1U;
+            for (auto& slot : slots) {
+                slot.queued_write_seq = 0U;
+            }
+        }
     }
 };
 
@@ -178,61 +258,61 @@ inline size_t string_view_len(WGPUStringView sv) noexcept {
     return sv.length;
 }
 
-inline void write_u16_at(std::vector<uint8_t>& buf, size_t off, uint16_t v) noexcept {
+inline void write_u16_at(PacketBuffer& buf, size_t off, uint16_t v) noexcept {
     std::memcpy(buf.data() + off, &v, sizeof(v));
 }
 
-inline void write_u32_at(std::vector<uint8_t>& buf, size_t off, uint32_t v) noexcept {
+inline void write_u32_at(PacketBuffer& buf, size_t off, uint32_t v) noexcept {
     std::memcpy(buf.data() + off, &v, sizeof(v));
 }
 
-inline void append_u32(std::vector<uint8_t>& buf, uint32_t v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_u32(PacketBuffer& buf, uint32_t v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_i32(std::vector<uint8_t>& buf, int32_t v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_i32(PacketBuffer& buf, int32_t v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_u64(std::vector<uint8_t>& buf, uint64_t v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_u64(PacketBuffer& buf, uint64_t v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_f32(std::vector<uint8_t>& buf, float v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_f32(PacketBuffer& buf, float v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_f64(std::vector<uint8_t>& buf, double v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_f64(PacketBuffer& buf, double v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_bytes(std::vector<uint8_t>& buf, const void* data, size_t len) {
+inline void append_bytes(PacketBuffer& buf, const void* data, size_t len) {
     if (len == 0U || data == nullptr) {
         return;
     }
-    const size_t off = buf.size();
-    buf.resize(off + len);
-    std::memcpy(buf.data() + off, data, len);
+    buf.ensure(len);
+    std::memcpy(buf.data() + buf.len, data, len);
+    buf.len += len;
 }
 
-inline void append_string_padded4(std::vector<uint8_t>& buf, WGPUStringView sv) {
+inline void append_string_padded4(PacketBuffer& buf, WGPUStringView sv) {
     const size_t len = string_view_len(sv);
     append_u32(buf, static_cast<uint32_t>(len));
     if (len != 0U) {
         append_bytes(buf, sv.data, len);
         const size_t padded = align4(len);
         if (padded > len) {
-            buf.resize(buf.size() + (padded - len), 0U);
+            buf.append_zeroes(padded - len);
         }
     }
 }
@@ -241,7 +321,9 @@ class CommandWriter final {
 public:
     explicit CommandWriter(uint16_t opcode, uint16_t flags = 0U)
         : buf_(bridge().packet), start_(buf_.size()) {
-        buf_.resize(start_ + kCommandHeaderSize, 0U);
+        buf_.ensure(kCommandHeaderSize);
+        std::memset(buf_.data() + start_, 0, kCommandHeaderSize);
+        buf_.len += kCommandHeaderSize;
         write_u16_at(buf_, start_, opcode);
         write_u16_at(buf_, start_ + 2U, flags);
     }
@@ -251,65 +333,74 @@ public:
         write_u32_at(buf_, start_ + 4U, static_cast<uint32_t>(cmd_len));
         const size_t aligned = align8(buf_.size());
         if (aligned > buf_.size()) {
-            buf_.resize(aligned, 0U);
+            buf_.append_zeroes(aligned - buf_.size());
         }
         ++bridge().command_count;
     }
 
-    std::vector<uint8_t>& buf() noexcept { return buf_; }
+    PacketBuffer& buf() noexcept { return buf_; }
 
 private:
-    std::vector<uint8_t>& buf_;
+    PacketBuffer& buf_;
     size_t start_;
 };
 
+inline HandleSlot* find_slot(BridgeState& st, uint32_t h) noexcept {
+    if (h < kFirstDynamicHandle || h >= st.slots.size()) {
+        return nullptr;
+    }
+    HandleSlot& slot = st.slots[h];
+    return slot.alive ? &slot : nullptr;
+}
+
 uint32_t alloc_handle(uint8_t kind = 0U) {
     auto& st = bridge();
-    uint32_t h = st.next_handle++;
-    if (h < kFirstDynamicHandle) {
-        h = kFirstDynamicHandle;
-        st.next_handle = kFirstDynamicHandle + 1U;
+    uint32_t h = 0U;
+    if (!st.free_handles.empty()) {
+        h = st.free_handles.back();
+        st.free_handles.pop_back();
+    } else {
+        h = static_cast<uint32_t>(st.slots.size());
+        st.slots.emplace_back();
     }
-    st.handles[h] = HandleEntry{1U, kind};
+    HandleSlot& slot = st.slots[h];
+    slot.ref_count = 1U;
+    slot.queued_write_seq = 0U;
+    slot.kind = kind;
+    slot.alive = true;
+    slot.committed_to_js = false;
+    slot.buffer = BufferMeta{};
+    slot.texture = TextureMeta{};
+    st.pending_commit_handles.push_back(h);
     return h;
 }
 
 void add_ref_handle(uint32_t h) {
-    if (h < kFirstDynamicHandle) {
-        return;
-    }
-    auto& st = bridge();
-    const auto it = st.handles.find(h);
-    if (it != st.handles.end()) {
-        ++it->second.ref_count;
+    if (HandleSlot* slot = find_slot(bridge(), h)) {
+        ++slot->ref_count;
     }
 }
 
 void release_handle(uint32_t h) {
-    if (h < kFirstDynamicHandle) {
-        return;
-    }
     auto& st = bridge();
-    const auto it = st.handles.find(h);
-    if (it == st.handles.end()) {
+    HandleSlot* slot = find_slot(st, h);
+    if (slot == nullptr) {
         return;
     }
-    if (it->second.ref_count > 1U) {
-        --it->second.ref_count;
+    if (slot->ref_count > 1U) {
+        --slot->ref_count;
         return;
     }
-    const uint8_t kind = it->second.kind;
-    st.handles.erase(it);
-    if (kind == 1U) {
-        st.buffers.erase(h);
-    } else if (kind == 2U) {
-        st.textures.erase(h);
-    }
+    slot->ref_count = 0U;
+    slot->alive = false;
+    slot->committed_to_js = false;
+    slot->kind = 0U;
+    st.free_handles.push_back(h);
     CommandWriter cmd(20U); // ReleaseResource
     append_u32(cmd.buf(), h);
 }
 
-void append_texel_copy_texture(std::vector<uint8_t>& buf, const WGPUTexelCopyTextureInfo& info) {
+void append_texel_copy_texture(PacketBuffer& buf, const WGPUTexelCopyTextureInfo& info) {
     append_u32(buf, from_handle_ptr(info.texture));
     append_u32(buf, info.mipLevel);
     append_u32(buf, info.origin.x);
@@ -318,7 +409,7 @@ void append_texel_copy_texture(std::vector<uint8_t>& buf, const WGPUTexelCopyTex
     append_u32(buf, static_cast<uint32_t>(info.aspect));
 }
 
-void append_texel_copy_buffer(std::vector<uint8_t>& buf, const WGPUTexelCopyBufferInfo& info) {
+void append_texel_copy_buffer(PacketBuffer& buf, const WGPUTexelCopyBufferInfo& info) {
     append_u32(buf, from_handle_ptr(info.buffer));
     append_u32(buf, 0U);
     append_u64(buf, info.layout.offset);
@@ -326,7 +417,7 @@ void append_texel_copy_buffer(std::vector<uint8_t>& buf, const WGPUTexelCopyBuff
     append_u32(buf, info.layout.rowsPerImage);
 }
 
-void append_extent3d(std::vector<uint8_t>& buf, const WGPUExtent3D& e) {
+void append_extent3d(PacketBuffer& buf, const WGPUExtent3D& e) {
     append_u32(buf, e.width);
     append_u32(buf, e.height);
     append_u32(buf, e.depthOrArrayLayers);
@@ -347,6 +438,14 @@ int flush_packet(uint32_t target_id) {
     const int ok = st.custom_sink != nullptr
         ? st.custom_sink(effective_target, st.packet.data(), st.packet.size())
         : progpu_browser_submit_packet(effective_target, st.packet.data(), st.packet.size());
+    if (ok != 0) {
+        for (const uint32_t h : st.pending_commit_handles) {
+            if (h < st.slots.size() && st.slots[h].alive) {
+                st.slots[h].committed_to_js = true;
+            }
+        }
+    }
+    st.pending_commit_handles.clear();
     st.reset_packet();
     return ok;
 }
@@ -407,11 +506,12 @@ int progpu_native_browser_bridge_begin_frame(
     }
     auto& st = bridge();
     st.active_target_id = target_id;
+    st.in_frame = true;
     const WGPUTextureFormat fmt = native_format == PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM
         ? WGPUTextureFormat_BGRA8Unorm
         : WGPUTextureFormat_RGBA8Unorm;
     const uint32_t tex_h = alloc_handle(2U);
-    st.textures[tex_h] = TextureMeta{width, height, 1U, 1U, 1U, WGPUTextureDimension_2D, fmt};
+    st.slots[tex_h].texture = TextureMeta{width, height, 1U, 1U, 1U, WGPUTextureDimension_2D, fmt};
     {
         CommandWriter cmd(26U); // CreateSurfaceTexture
         append_u32(cmd.buf(), tex_h);
@@ -447,6 +547,7 @@ void progpu_native_browser_bridge_end_frame(
     if (texture != 0U) {
         release_handle(static_cast<uint32_t>(texture));
     }
+    bridge().in_frame = false;
     (void)flush_packet(target_id);
 }
 
@@ -468,11 +569,12 @@ void progpu_native_browser_bridge_set_async_pipelines(int enabled) {
 
 void progpu_native_browser_bridge_reset(void) {
     auto& st = bridge();
-    st.next_handle = kFirstDynamicHandle;
     st.async_pipelines = false;
-    st.handles.clear();
-    st.buffers.clear();
-    st.textures.clear();
+    st.in_frame = false;
+    st.slots.clear();
+    st.slots.resize(kFirstDynamicHandle);
+    st.free_handles.clear();
+    st.pending_commit_handles.clear();
     st.reset_packet();
 }
 
@@ -620,8 +722,27 @@ void wgpuQueueWriteBuffer(
     if (buffer == nullptr || size == 0U || data == nullptr) {
         return;
     }
+    const uint32_t h = from_handle_ptr(buffer);
+    auto& st = bridge();
+    HandleSlot* slot = find_slot(st, h);
+    if (st.custom_sink == nullptr &&
+        !st.packet_has_submit &&
+        size >= kDirectWriteBufferMinBytes &&
+        slot != nullptr &&
+        slot->committed_to_js &&
+        slot->queued_write_seq != st.packet_seq) {
+        const uint32_t off_lo = static_cast<uint32_t>(bufferOffset & 0xFFFFFFFFULL);
+        const uint32_t off_hi = static_cast<uint32_t>(bufferOffset >> 32U);
+        if (progpu_browser_write_buffer(
+                h, off_lo, off_hi, static_cast<const uint8_t*>(data), size) != 0) {
+            return;
+        }
+    }
+    if (slot != nullptr) {
+        slot->queued_write_seq = st.packet_seq;
+    }
     CommandWriter cmd(71U); // QueueWriteBuffer
-    append_u32(cmd.buf(), from_handle_ptr(buffer));
+    append_u32(cmd.buf(), h);
     append_u32(cmd.buf(), 0U);
     append_u64(cmd.buf(), bufferOffset);
     append_u32(cmd.buf(), static_cast<uint32_t>(size));
@@ -661,7 +782,11 @@ void wgpuQueueSubmit(
             append_u32(cmd.buf(), from_handle_ptr(commands[i]));
         }
     }
-    (void)flush_packet(0U);
+    auto& st = bridge();
+    st.packet_has_submit = true;
+    if (!st.in_frame) {
+        (void)flush_packet(0U);
+    }
 }
 
 WGPUBuffer wgpuDeviceCreateBuffer(
@@ -671,7 +796,7 @@ WGPUBuffer wgpuDeviceCreateBuffer(
         return nullptr;
     }
     const uint32_t h = alloc_handle(1U);
-    bridge().buffers[h] = BufferMeta{descriptor->size, descriptor->usage};
+    bridge().slots[h].buffer = BufferMeta{descriptor->size, descriptor->usage};
     CommandWriter cmd(10U); // CreateBuffer
     append_u32(cmd.buf(), h);
     append_u32(cmd.buf(), 0U);
@@ -694,8 +819,8 @@ void wgpuBufferDestroy(WGPUBuffer buffer) {
 }
 
 uint64_t wgpuBufferGetSize(WGPUBuffer buffer) {
-    const auto it = bridge().buffers.find(from_handle_ptr(buffer));
-    return it != bridge().buffers.end() ? it->second.size : 0U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(buffer));
+    return (slot != nullptr && slot->kind == 1U) ? slot->buffer.size : 0U;
 }
 
 WGPUBufferMapState wgpuBufferGetMapState(WGPUBuffer /*buffer*/) {
@@ -747,7 +872,7 @@ WGPUTexture wgpuDeviceCreateTexture(
     const uint32_t mips = descriptor->mipLevelCount == 0U ? 1U : descriptor->mipLevelCount;
     const uint32_t samples = descriptor->sampleCount == 0U ? 1U : descriptor->sampleCount;
     const uint32_t depth = descriptor->size.depthOrArrayLayers == 0U ? 1U : descriptor->size.depthOrArrayLayers;
-    bridge().textures[h] = TextureMeta{
+    bridge().slots[h].texture = TextureMeta{
         descriptor->size.width,
         descriptor->size.height,
         depth,
@@ -786,38 +911,38 @@ void wgpuTextureDestroy(WGPUTexture texture) {
 }
 
 uint32_t wgpuTextureGetWidth(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.width : 0U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.width : 0U;
 }
 
 uint32_t wgpuTextureGetHeight(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.height : 0U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.height : 0U;
 }
 
 uint32_t wgpuTextureGetDepthOrArrayLayers(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.depth_or_array_layers : 1U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.depth_or_array_layers : 1U;
 }
 
 uint32_t wgpuTextureGetMipLevelCount(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.mip_level_count : 1U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.mip_level_count : 1U;
 }
 
 uint32_t wgpuTextureGetSampleCount(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.sample_count : 1U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.sample_count : 1U;
 }
 
 WGPUTextureDimension wgpuTextureGetDimension(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.dimension : WGPUTextureDimension_2D;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.dimension : WGPUTextureDimension_2D;
 }
 
 WGPUTextureFormat wgpuTextureGetFormat(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.format : WGPUTextureFormat_Undefined;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.format : WGPUTextureFormat_Undefined;
 }
 
 WGPUTextureView wgpuTextureCreateView(

@@ -71,6 +71,7 @@ inline void collect_memory(gpu_memory_inventory& inventory, const semantic_compi
     inventory.buffer(value.inline_analytic_clip_buffer);
     inventory.buffer(value.solid_box_buffer);
     inventory.buffer(value.batched_solid_box_buffer);
+    inventory.buffer(value.batched_ui_batch_buffer);
     inventory.buffer(value.stroke_buffer);
     inventory.buffer(value.batched_stroke_buffer);
     inventory.buffer(value.monotone_area_buffer);
@@ -79,6 +80,7 @@ inline void collect_memory(gpu_memory_inventory& inventory, const semantic_compi
     inventory.buffer(value.analytic_cache.vertex_buffer);
     inventory.buffer(value.analytic_cache.index_buffer);
     inventory.buffer(value.image_cache.vertex_buffer);
+    inventory.buffer(value.image_cache.batched_vertex_buffer);
     inventory.buffer(value.scene_3d_cache.camera_buffer);
     inventory.buffer(value.scene_3d_cache.line_buffer);
     inventory.buffer(value.scene_3d_cache.mesh_buffer);
@@ -284,6 +286,7 @@ inline std::uint64_t compiled_scene_cpu_bytes(const semantic_compiled_scene& val
         vector_bytes(value.inline_analytic_clips) +
         vector_bytes(value.solid_box_instances) +
         vector_bytes(value.batched_solid_box_instances) +
+        vector_bytes(value.batched_ui_batch_instances) +
         vector_bytes(value.stroke_instances) +
         vector_bytes(value.batched_stroke_instances);
     return total;
@@ -296,6 +299,7 @@ inline std::uint64_t compiled_scene_mirror_bytes(const semantic_compiled_scene& 
         value.batched_upright_glyph_mirror.memory_bytes() +
         value.inline_analytic_clip_mirror.memory_bytes() +
         value.batched_solid_box_mirror.memory_bytes() +
+        value.batched_ui_batch_mirror.memory_bytes() +
         value.batched_stroke_mirror.memory_bytes();
 }
 

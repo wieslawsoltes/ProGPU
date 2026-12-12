@@ -112,6 +112,7 @@ struct semantic_solid_box_draw {
     bool opaque = false;
     float bounds_min[2]{};
     float bounds_max[2]{};
+    bool ui_batch = false;
 
     bool operator==(const semantic_solid_box_draw&) const = default;
 };

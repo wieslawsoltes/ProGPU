@@ -873,7 +873,7 @@ progpu_native_status render_paths(
         return engine->acquire_raster_staging(temporary, label, size, usage);
     };
     if (rasterizes) {
-        path_uniform_buffer = create_buffer(
+        path_uniform_buffer = staging_buffer(
             "ProGPU native path uniforms",
             std::max<std::uint64_t>(uniform_bytes, sizeof(gpu_path_uniforms)),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
@@ -884,7 +884,7 @@ progpu_native_status render_paths(
              phase_index < split_leaf_uniforms.size();
              ++phase_index) {
             if (!split_leaf_uniforms[phase_index].empty()) {
-                split_leaf_uniform_buffers[phase_index] = create_buffer(
+                split_leaf_uniform_buffers[phase_index] = staging_buffer(
                     "ProGPU native split boolean leaf uniforms",
                     split_leaf_uniforms[phase_index].size() *
                         sizeof(gpu_path_uniforms),
@@ -899,7 +899,7 @@ progpu_native_status render_paths(
              ++phase_index) {
             if (!split_signed_leaf_uniforms[phase_index].empty()) {
                 split_signed_leaf_uniform_buffers[phase_index] =
-                    create_buffer(
+                    staging_buffer(
                         "ProGPU native split signed-winding leaf uniforms",
                         split_signed_leaf_uniforms[phase_index].size() *
                             sizeof(gpu_path_uniforms),
@@ -920,13 +920,13 @@ progpu_native_status render_paths(
             "ProGPU native path coverage staging",
             coverage_alloc_bytes,
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-        coverage_combine_uniform_buffer = create_buffer(
+        coverage_combine_uniform_buffer = staging_buffer(
             "ProGPU native path coverage combine uniforms",
             std::max<std::size_t>(
                 coverage_combine_uniforms.size(),
                 1U) * sizeof(gpu_path_coverage_combine_uniforms),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        signed_coverage_combine_uniform_buffer = create_buffer(
+        signed_coverage_combine_uniform_buffer = staging_buffer(
             "ProGPU native signed-winding combine uniforms",
             std::max<std::size_t>(
                 signed_coverage_combine_uniforms.size(),
