@@ -6165,8 +6165,8 @@
       "id": "p9-src_pro_gpu_rust_src_image_effect_retained_rs-eee03f",
       "file": "src/ProGPU.Rust/src/image_effect/retained.rs",
       "law": "ProGpuLean.Src.ProGpuRust.ImageEffect.RootP9Files.retained_bounded_clamp_order_safe",
-      "pattern": "value\\.checked_add\\(1\\)",
-      "note": "L33: retained.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all l"
+      "pattern": "current\\.checked_add\\(1\\)",
+      "note": "L32: retained.rs: checked_add(1) CAS prevents u64 overflow in ResourceUse::encode"
     },
     {
       "id": "p9-src_pro_gpu_rust_src_image_filter_color_space_rs-72273a",
