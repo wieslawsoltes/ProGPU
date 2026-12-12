@@ -68,13 +68,49 @@ private:
 
 // The layer flags a group on a page may have.
 constexpr std::uint32_t plain_layer_flags =
-    PROGPU_NATIVE_SCENE_LAYER_BOUNDS | PROGPU_NATIVE_SCENE_LAYER_FORCE_ISOLATION;
+    PROGPU_NATIVE_SCENE_LAYER_BOUNDS |
+    PROGPU_NATIVE_SCENE_LAYER_FORCE_ISOLATION |
+    PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE;
 
-bool plain_layer(const progpu_native_scene_layer& layer) noexcept {
+bool is_pure_composite_state(
+    const std::byte* bytes,
+    const progpu_native_scene_header& header,
+    const progpu_native_scene_layer& layer) noexcept {
+    if ((layer.flags & PROGPU_NATIVE_SCENE_LAYER_COMPOSITE_STATE) == 0U) {
+        return true;
+    }
+    if (layer.reserved0 >= header.resource_count) {
+        return false;
+    }
+    progpu_native_scene_resource resource{};
+    std::memcpy(
+        &resource,
+        bytes + header.resource_offset +
+            static_cast<std::size_t>(layer.reserved0) * header.resource_stride,
+        sizeof(resource));
+    if (resource.kind != PROGPU_NATIVE_SCENE_RESOURCE_STATE ||
+        resource.payload_size < sizeof(progpu_native_scene_state)) {
+        return false;
+    }
+    progpu_native_scene_state state{};
+    std::memcpy(&state, bytes + resource.payload_offset, sizeof(state));
+    const auto& m = state.transform;
+    return (state.flags & ~PROGPU_NATIVE_SCENE_STATE_CLIP_RECT) == 0U &&
+        state.opacity == 1.0F &&
+        m.m11 == 1.0F && m.m12 == 0.0F &&
+        m.m21 == 0.0F && m.m22 == 1.0F &&
+        m.m31 == 0.0F && m.m32 == 0.0F;
+}
+
+bool plain_layer(
+    const std::byte* bytes,
+    const progpu_native_scene_header& header,
+    const progpu_native_scene_layer& layer) noexcept {
     return (layer.flags & ~plain_layer_flags) == 0U &&
         layer.blend_mode == PROGPU_NATIVE_BLEND_SRC_OVER &&
         layer.mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
-        layer.effect_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX;
+        layer.effect_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+        is_pure_composite_state(bytes, header, layer);
 }
 
 // What may be drawn inside a group on a page: draws of the shared families, which depend on
@@ -171,7 +207,7 @@ void build_group_page_plan(
                 group_node node{};
                 node.rect = extent;
                 node.parent = open_depth == 0U ? -1 : open[open_depth - 1U];
-                node.pure = plain_layer(layer) && extent.drawable && extent.width != 0U && extent.height != 0U &&
+                node.pure = plain_layer(bytes, header, layer) && extent.drawable && extent.width != 0U && extent.height != 0U &&
                     is_pure_state_mask(bytes, header, state);
                 open[open_depth++] = static_cast<std::int32_t>(nodes.size());
                 nodes.push_back(node);

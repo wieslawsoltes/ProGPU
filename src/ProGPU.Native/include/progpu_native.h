@@ -1214,7 +1214,16 @@ typedef enum progpu_native_geometry_primitive_kind {
      * limit, and the join kind uses START_CAP_MASK (the enum values coincide).
      */
     PROGPU_NATIVE_GEOMETRY_PATH_CAP = 7,
-    PROGPU_NATIVE_GEOMETRY_PATH_JOIN = 8
+    PROGPU_NATIVE_GEOMETRY_PATH_JOIN = 8,
+    /*
+     * A filled or centered-stroked rectangle with four independent circular
+     * corner radii. p0 is {x, y}, p1 is {width, height}, p2 is
+     * {radius_top_left, radius_top_right}, and p3 is
+     * {radius_bottom_right, radius_bottom_left}. A zero stroke_thickness
+     * selects a fill; a positive value selects a centered local stroke. Only
+     * PROGPU_NATIVE_PRIMITIVE_FLAG_EDGE_ALIASED is permitted in flags.
+     */
+    PROGPU_NATIVE_GEOMETRY_ROUNDED_RECTANGLE = 9
 } progpu_native_geometry_primitive_kind;
 
 typedef struct progpu_native_point {

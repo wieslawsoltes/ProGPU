@@ -210,6 +210,8 @@ struct semantic_image_draw {
     bool has_live_blur = false;
     bool blur_unfilterable_source = false;
     bool uses_inline_clip = false;
+    std::uint32_t batch_group_id = 0U;
+    bool batched_quads = false;
 };
 
 struct semantic_image_page {
@@ -218,6 +220,11 @@ struct semantic_image_page {
     // What the buffer holds, so that a new page writes what changed.
     progpu::native::range_upload_mirror vertex_mirror;
     std::uint64_t vertex_bytes = 0U;
+    std::vector<progpu::native::vector_vertex> cpu_vertices;
+    std::vector<progpu::native::vector_vertex> batched_vertices;
+    WGPUBuffer batched_vertex_buffer = nullptr;
+    std::uint64_t batched_vertex_buffer_capacity = 0U;
+    progpu::native::range_upload_mirror batched_vertex_mirror;
     std::uint64_t scene_hash = 0U;
     float dpi_scale = 0.0F;
     std::uint32_t target_width = 0U;

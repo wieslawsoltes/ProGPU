@@ -602,24 +602,35 @@ progpu_native_status encode_semantic_image_draw(
     const semantic_image_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_vertex_buffer = nullptr) {
     auto& page = engine.compiled->image_cache;
     WGPUBindGroup texture_group = draw.texture_bind_group;
     WGPUBindGroup uniform_group =
         select_semantic_image_uniform_bind_group(
             engine,
             target_layer);
-    if (!page.cache_valid || page.vertex_buffer == nullptr ||
-        page.vertex_bytes == 0U || texture_group == nullptr ||
+    const bool use_batched = draw.batched_quads && batched_vertex_buffer != nullptr;
+    const WGPUBuffer active_vertex_buffer = use_batched ? batched_vertex_buffer : page.vertex_buffer;
+    const std::uint64_t active_vertex_bytes = use_batched
+        ? page.batched_vertex_buffer_capacity
+        : page.vertex_bytes;
+    constexpr std::uint32_t max_batched_image_quads = 512U;
+    const bool valid_count = use_batched
+        ? (draw.vertex_count >= 4U && draw.vertex_count % 4U == 0U &&
+            draw.vertex_count / 4U <= max_batched_image_quads)
+        : (draw.vertex_count == 4U ||
+            (draw.vertex_count != 0U && draw.vertex_count % 6U == 0U));
+    if (!page.cache_valid || active_vertex_buffer == nullptr ||
+        active_vertex_bytes == 0U || texture_group == nullptr ||
         engine.image_index_buffer == nullptr || uniform_group == nullptr ||
         encoder == nullptr ||
-        (draw.vertex_count != 4U &&
-            (draw.vertex_count == 0U || draw.vertex_count % 6U != 0U)) ||
+        !valid_count ||
         draw.first_vertex >
             std::numeric_limits<std::uint32_t>::max() - draw.vertex_count ||
         static_cast<std::uint64_t>(draw.first_vertex + draw.vertex_count) *
                 sizeof(progpu::native::vector_vertex) >
-            page.vertex_bytes) {
+            active_vertex_bytes) {
         return engine.fail(
             PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
             "The semantic image packed page is incomplete.");
@@ -630,8 +641,16 @@ progpu_native_status encode_semantic_image_draw(
         mask_chain_bind_group != nullptr;
     const auto encode_vertices = [&]() noexcept {
         Commands::set_vertex_buffer(
-            encoder, page.vertex_buffer, page.vertex_bytes);
-        if (draw.vertex_count == 4U) {
+            encoder, active_vertex_buffer, active_vertex_bytes);
+        if (use_batched) {
+            const std::uint32_t quad_count = draw.vertex_count / 4U;
+            Commands::set_index_buffer(
+                encoder, engine.image_index_buffer,
+                static_cast<std::uint64_t>(max_batched_image_quads) * 6U * sizeof(std::uint32_t));
+            Commands::draw_indexed(
+                encoder, quad_count * 6U, 0U,
+                static_cast<std::int32_t>(draw.first_vertex));
+        } else if (draw.vertex_count == 4U) {
             Commands::set_index_buffer(
                 encoder, engine.image_index_buffer,
                 6U * sizeof(std::uint32_t));
@@ -843,10 +862,11 @@ progpu_native_status record_semantic_image_draw(
     const semantic_image_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group) {
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_vertex_buffer) {
     return encode_semantic_image_draw<semantic_span_record_commands>(
         engine, &store, draw, target_layer, mask_bind_group,
-        mask_chain_bind_group);
+        mask_chain_bind_group, batched_vertex_buffer);
 }
 
 progpu_native_status record_semantic_layer_composite_draw(
@@ -1011,6 +1031,40 @@ progpu_native_status record_semantic_solid_box_draw(
     WGPUBuffer batched_instance_buffer) {
     return encode_semantic_solid_box_draw<semantic_span_record_commands>(
         engine, &store, draw, target_layer, batched_instance_buffer);
+}
+
+progpu_native_status record_semantic_ui_batch_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    std::uint32_t first_instance,
+    std::uint32_t instance_count,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer) {
+    if (instance_count == 0U) {
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (!ensure_native_text_clip_uniform_bind_group(engine) ||
+        !ensure_native_ui_batch_pipeline(engine)) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native unified 2D UI batch pipeline could not be prepared.");
+    }
+    WGPUBindGroup uniform_group =
+        select_semantic_native_text_clip_uniform_bind_group(engine, target_layer);
+    if (uniform_group == nullptr ||
+        engine.text_atlas_bind_group == nullptr ||
+        batched_instance_buffer == nullptr) {
+        return engine.fail(
+            PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+            "The native unified 2D UI batch draw binding is incomplete.");
+    }
+    semantic_span_record_commands::set_pipeline(&store, engine.native_ui_batch_pipeline);
+    semantic_span_record_commands::set_bind_group(&store, 0U, uniform_group);
+    semantic_span_record_commands::set_bind_group(&store, 1U, engine.text_atlas_bind_group);
+    semantic_span_record_commands::set_vertex_buffer(
+        &store, batched_instance_buffer, engine.compiled->batched_ui_batch_capacity);
+    semantic_span_record_commands::draw(&store, 6U, instance_count, 0U, first_instance);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 progpu_native_status encode_semantic_solid_box_bundle_draw(
