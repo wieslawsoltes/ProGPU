@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import statistics
+import subprocess
 import sys
 from collections import defaultdict
 
@@ -167,6 +169,59 @@ def collect_unit_prod_files(
     return res
 
 
+LEAN_IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z0-9_.]+)", re.M)
+
+
+def check_linux_import_and_gitignore_parity(repo_root: pathlib.Path, suite_dir: pathlib.Path) -> list[str]:
+    """Verify every `import <Suite>.*` matches exact on-disk directory casing (macOS->Linux parity)
+    and no `.lean` file under `formal/<Suite>/` is silently ignored by `.gitignore`."""
+    errors: list[str] = []
+    formal_dir = suite_dir.parent
+    # Build exact case-sensitive relative path set using os.walk (os.listdir preserves exact APFS/POSIX casing)
+    exact_rel_files: set[str] = set()
+    lean_repo_paths: list[str] = []
+    for dirpath, _dirnames, filenames in os.walk(suite_dir):
+        dp = pathlib.Path(dirpath)
+        for fn in filenames:
+            if not fn.endswith(".lean"):
+                continue
+            full = dp / fn
+            rel_formal = full.relative_to(formal_dir).as_posix()
+            exact_rel_files.add(rel_formal)
+            lean_repo_paths.append(f"formal/{rel_formal}")
+
+    # Check exact case-sensitive imports in all formal/<Suite>/**/*.lean + formal/<Suite>.lean
+    check_files = [formal_dir / f"{SUITE}.lean"] + [formal_dir / r for r in sorted(exact_rel_files)]
+    for lf in check_files:
+        if not lf.is_file():
+            continue
+        content = lf.read_text(encoding="utf-8", errors="ignore")
+        for m in LEAN_IMPORT_RE.finditer(content):
+            mod = m.group(1)
+            if not mod.startswith(f"{SUITE}."):
+                continue
+            expected = mod.replace(".", "/") + ".lean"
+            if expected not in exact_rel_files:
+                errors.append(
+                    f"Case/path mismatch for Linux CI in {lf.relative_to(repo_root).as_posix()}: "
+                    f"import `{mod}` expects exact path `formal/{expected}`"
+                )
+
+    # Check none of the .lean files are silently swallowed by .gitignore
+    if (repo_root / ".git").exists() and lean_repo_paths:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "check-ignore", "--stdin"],
+            input="\n".join(lean_repo_paths) + "\n",
+            text=True,
+            capture_output=True,
+        )
+        for ignored in proc.stdout.splitlines():
+            ig = ignored.strip()
+            if ig:
+                errors.append(f"Lean proof file silently ignored by .gitignore: {ig}")
+    return errors
+
+
 def compute_report(
     repo_root: pathlib.Path,
     max_proof_lines: int = 300,
@@ -274,6 +329,13 @@ def compute_report(
     covered_prod_files = 0
     total_symbols = 0
     proven_symbols = 0
+    all_sub_total = 0
+    all_sub_proven = 0
+    all_files_total = 0
+    all_files_proven = 0
+    all_files_contracted = 0
+    all_symbols_total = 0
+    all_symbols_proven = 0
     uncovered_shipped_submodules = []
 
     for u in sorted(units, key=lambda x: norm(x["path"])):
@@ -414,6 +476,13 @@ def compute_report(
             covered_prod_files += u_covered_files
             total_symbols += u_syms
             proven_symbols += u_proven_syms
+        all_sub_total += len(sub_reports)
+        all_sub_proven += sub_cov_cnt
+        all_files_total += u_prod_files
+        all_files_proven += u_proven_files
+        all_files_contracted += u_contract_files
+        all_symbols_total += u_syms
+        all_symbols_proven += u_proven_syms
         d["laws"] += len(all_u_laws)
         d["contracts"] += len(all_u_contracts)
 
@@ -447,6 +516,16 @@ def compute_report(
         "symbolsTotal": total_symbols,
         "symbolsInProvenFiles": proven_symbols,
         "symbolFileDensityPct": round(100.0 * proven_symbols / total_symbols, 2) if total_symbols else 100.0,
+        "allUnitsSubmodulesTotal": all_sub_total,
+        "allUnitsSubmodulesProven": all_sub_proven,
+        "allUnitsSubmoduleCoveragePct": round(100.0 * all_sub_proven / all_sub_total, 2) if all_sub_total else 100.0,
+        "allUnitsProdFilesTotal": all_files_total,
+        "allUnitsProdFilesProven": all_files_proven,
+        "allUnitsProdFilesContracted": all_files_contracted,
+        "allUnitsFileCoveragePct": round(100.0 * all_files_proven / all_files_total, 2) if all_files_total else 100.0,
+        "allUnitsSymbolsTotal": all_symbols_total,
+        "allUnitsSymbolsInProvenFiles": all_symbols_proven,
+        "allUnitsSymbolCoveragePct": round(100.0 * all_symbols_proven / all_symbols_total, 2) if all_symbols_total else 100.0,
         "registeredLaws": len(laws),
         "totalKernelTheorems": laws_data.get("totalTheorems", 0),
         "liveContracts": len(contracts),
@@ -496,6 +575,9 @@ def render_markdown(report: dict) -> str:
         f"| **Shipped Production Submodules (Proven)** | {s['shippedSubmodulesProven']} | {s['shippedSubmodulesTotal']} | **{s['shippedSubmoduleCoveragePct']:.1f}%** | `{bar(s['shippedSubmoduleCoveragePct'])}` |",
         f"| **Shipped Production Source Files (Proven)** | {s['shippedProdFilesProven']} | {s['shippedProdFilesTotal']} | **{s['shippedFileCoveragePct']:.1f}%** | `{bar(s['shippedFileCoveragePct'])}` |",
         f"| **Public Symbols in Proven Files** | {s['symbolsInProvenFiles']} | {s['symbolsTotal']} | **{s['symbolFileDensityPct']:.1f}%** | `{bar(s['symbolFileDensityPct'])}` |",
+        f"| **All Units Combined Submodules (Shipped + Dev)** | {s['allUnitsSubmodulesProven']} | {s['allUnitsSubmodulesTotal']} | **{s['allUnitsSubmoduleCoveragePct']:.1f}%** | `{bar(s['allUnitsSubmoduleCoveragePct'])}` |",
+        f"| **All Units Combined Files (Shipped + Dev)** | {s['allUnitsProdFilesProven']} | {s['allUnitsProdFilesTotal']} | **{s['allUnitsFileCoveragePct']:.1f}%** | `{bar(s['allUnitsFileCoveragePct'])}` |",
+        f"| **All Units Combined Public Symbols** | {s['allUnitsSymbolsInProvenFiles']} | {s['allUnitsSymbolsTotal']} | **{s['allUnitsSymbolCoveragePct']:.1f}%** | `{bar(s['allUnitsSymbolCoveragePct'])}` |",
         "",
         f"- **Kernel-Audited Laws**: `{s['registeredLaws']}` registered (`{s['totalKernelTheorems']}` total Lean theorems, `0 sorry`, `0` forbidden axioms) | **Live Contracts**: `{s['liveContracts']}`",
         f"- **Proof Module Hygiene**: `{h['proofFiles']}` proof modules (`{h['totalLeanFiles']}` total `.lean` files), max `{h['maxProofFileLines']}` lines (budget `<= {h['maxProofLinesBudget']}`), avg `{h['avgProofFileLines']}` lines, median `{h['medianProofFileLines']}` lines, oversized=`{h['oversizedProofFilesCount']}`, unaligned=`{h['unalignedProofFilesCount']}`, multi-unit-dumps=`{h['multiUnitDumpFilesCount']}`.",
@@ -568,6 +650,7 @@ def print_summary(report: dict) -> None:
     print(f"  Shipped submodules       : {s['shippedSubmodulesProven']:4d} / {s['shippedSubmodulesTotal']:4d}  ({s['shippedSubmoduleCoveragePct']:5.1f}%) {bar(s['shippedSubmoduleCoveragePct'])}")
     print(f"  Shipped prod files       : {s['shippedProdFilesProven']:4d} / {s['shippedProdFilesTotal']:4d}  ({s['shippedFileCoveragePct']:5.1f}%) {bar(s['shippedFileCoveragePct'])}")
     print(f"  Public symbols (proven)  : {s['symbolsInProvenFiles']:4d} / {s['symbolsTotal']:4d}  ({s['symbolFileDensityPct']:5.1f}%) {bar(s['symbolFileDensityPct'])}")
+    print(f"  All units (sub/file/sym) : {s['allUnitsSubmodulesProven']}/{s['allUnitsSubmodulesTotal']} ({s['allUnitsSubmoduleCoveragePct']:.1f}%) | {s['allUnitsProdFilesProven']}/{s['allUnitsProdFilesTotal']} ({s['allUnitsFileCoveragePct']:.1f}%) | {s['allUnitsSymbolsInProvenFiles']}/{s['allUnitsSymbolsTotal']} ({s['allUnitsSymbolCoveragePct']:.1f}%)")
     print(f"  Laws / Theorems / Contr. : {s['registeredLaws']} laws / {s['totalKernelTheorems']} theorems / {s['liveContracts']} contracts")
     print(f"  Proof module hygiene     : {h['proofFiles']} proof files, max={h['maxProofFileLines']}L (budget {h['maxProofLinesBudget']}L), avg={h['avgProofFileLines']}L, oversized={h['oversizedProofFilesCount']}, unaligned={h['unalignedProofFilesCount']}, dumps={h['multiUnitDumpFilesCount']}")
 
@@ -581,6 +664,7 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="Enforce proof coverage and architecture hygiene gates")
     ap.add_argument("--require-submodules-100", action="store_true", help="Fail unless 100.0%% of shipped production submodules have Lean proofs")
     ap.add_argument("--require-files-100", action="store_true", help="Fail unless 100.0%% of shipped production source files and public symbols have Lean proofs")
+    ap.add_argument("--require-all-units-100", action="store_true", help="Fail unless 100.0%% of ALL units (shipped + dev/samples/tests) submodules, files, and symbols have Lean proofs")
     ap.add_argument("--require-aligned", action="store_true", help="Fail if any proof file is unaligned, oversized, or a multi-unit dump")
     ap.add_argument("--max-proof-lines", type=int, default=300, help="Max allowed lines per proof .lean file (default 300)")
     args = ap.parse_args()
@@ -641,6 +725,22 @@ def main() -> int:
                 f"Public symbol proof coverage {s['symbolsInProvenFiles']}/{s['symbolsTotal']} "
                 f"({s['symbolFileDensityPct']}%) < 100.0%"
             )
+        if args.require_all_units_100:
+            if s["allUnitsSubmodulesProven"] != s["allUnitsSubmodulesTotal"]:
+                failures.append(
+                    f"All-units submodule proof coverage {s['allUnitsSubmodulesProven']}/{s['allUnitsSubmodulesTotal']} "
+                    f"({s['allUnitsSubmoduleCoveragePct']}%) < 100.0%"
+                )
+            if s["allUnitsProdFilesProven"] != s["allUnitsProdFilesTotal"]:
+                failures.append(
+                    f"All-units file proof coverage {s['allUnitsProdFilesProven']}/{s['allUnitsProdFilesTotal']} "
+                    f"({s['allUnitsFileCoveragePct']}%) < 100.0%"
+                )
+            if s["allUnitsSymbolsInProvenFiles"] != s["allUnitsSymbolsTotal"]:
+                failures.append(
+                    f"All-units symbol proof coverage {s['allUnitsSymbolsInProvenFiles']}/{s['allUnitsSymbolsTotal']} "
+                    f"({s['allUnitsSymbolCoveragePct']}%) < 100.0%"
+                )
         if args.require_aligned:
             for e in hyg["oversizedProofFiles"]:
                 failures.append(f"Oversized proof file ({e['lines']} > {args.max_proof_lines} lines): {e['file']}")
@@ -648,6 +748,7 @@ def main() -> int:
                 failures.append(f"Oversized registry/catalog file ({e['lines']} lines): {e['file']}")
             for e in hyg["unalignedProofFiles"]:
                 failures.append(f"Unaligned proof file (outside codebase mirror): {e['file']}")
+            failures.extend(check_linux_import_and_gitignore_parity(repo_root, formal_dir / SUITE))
             for e in hyg["multiUnitDumpFiles"]:
                 failures.append(f"Multi-unit catch-all dump file ({len(e['anchoredUnits'])} units): {e['file']}")
         if failures:

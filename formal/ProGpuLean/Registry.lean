@@ -13,6 +13,10 @@ import ProGpuLean.Registry.Phase8GeometryRayTracing
 import ProGpuLean.Registry.Phase8SceneCompositor
 import ProGpuLean.Registry.Phase8TextStack
 import ProGpuLean.Registry.Phase8WinuiFramework
+import ProGpuLean.Registry.Phase9P10Part01
+import ProGpuLean.Registry.Phase9P10Part02
+import ProGpuLean.Registry.Phase9P10Part03
+import ProGpuLean.Registry.Phase9P10Part04
 import ProGpuLean.Registry.Phase9P9Part01
 import ProGpuLean.Registry.Phase9P9Part02
 import ProGpuLean.Registry.Phase9P9Part03
@@ -49,6 +53,10 @@ def allLaws : List LawEntry := List.flatten [
   lawsPhase8SceneCompositor,
   lawsPhase8TextStack,
   lawsPhase8WinuiFramework,
+  lawsPhase9P10Part01,
+  lawsPhase9P10Part02,
+  lawsPhase9P10Part03,
+  lawsPhase9P10Part04,
   lawsPhase9P9Part01,
   lawsPhase9P9Part02,
   lawsPhase9P9Part03,

@@ -227,6 +227,7 @@ def main() -> int:
                 "--check",
                 "--require-submodules-100",
                 "--require-files-100",
+                "--require-all-units-100",
                 "--require-aligned",
             ]
             if args.write_laws:

@@ -18,16 +18,26 @@
     "symbolsTotal": 17776,
     "symbolsInProvenFiles": 17776,
     "symbolFileDensityPct": 100.0,
-    "registeredLaws": 2990,
-    "totalKernelTheorems": 3596,
-    "liveContracts": 2880,
+    "allUnitsSubmodulesTotal": 269,
+    "allUnitsSubmodulesProven": 269,
+    "allUnitsSubmoduleCoveragePct": 100.0,
+    "allUnitsProdFilesTotal": 3802,
+    "allUnitsProdFilesProven": 3802,
+    "allUnitsProdFilesContracted": 3802,
+    "allUnitsFileCoveragePct": 100.0,
+    "allUnitsSymbolsTotal": 18912,
+    "allUnitsSymbolsInProvenFiles": 18912,
+    "allUnitsSymbolCoveragePct": 100.0,
+    "registeredLaws": 3954,
+    "totalKernelTheorems": 4560,
+    "liveContracts": 3845,
     "hygiene": {
-      "totalLeanFiles": 557,
-      "proofFiles": 487,
+      "totalLeanFiles": 619,
+      "proofFiles": 543,
       "maxProofLinesBudget": 300,
       "maxProofFileLines": 223,
-      "avgProofFileLines": 60.2,
-      "medianProofFileLines": 29.0,
+      "avgProofFileLines": 67.4,
+      "medianProofFileLines": 30.0,
       "oversizedProofFilesCount": 0,
       "oversizedOtherFilesCount": 0,
       "unalignedProofFilesCount": 0,
@@ -130,8 +140,8 @@
       "provenFiles": 0,
       "contractedFiles": 0,
       "coveredFiles": 0,
-      "laws": 16,
-      "contracts": 15,
+      "laws": 980,
+      "contracts": 980,
       "symbolsTotal": 0,
       "symbolsInProvenFiles": 0,
       "submoduleCoveragePct": 100.0,
@@ -978,35 +988,37 @@
       "shipped": false,
       "liveFiles": 2,
       "prodFiles": 2,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 50.0,
+      "provenFiles": 2,
+      "contractedFiles": 2,
+      "coveredFiles": 2,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 2,
+      "totalContracts": 2,
       "symbolsTotal": 2,
-      "symbolsInProvenFiles": 1,
+      "symbolsInProvenFiles": 2,
       "primaryLaw": "ProGpuLean.DirectManaged.backend_tests_frame_insets_valid_nonneg_sums",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Backend.Tests.RootP10Files",
         "ProGpuLean.Src.ProGPU.BackendTests"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 2,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 50.0,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 2,
+          "contractedFiles": 2,
+          "coveredFiles": 2,
+          "fileCoveragePct": 100.0,
+          "laws": 2,
+          "contracts": 2,
           "symbolsTotal": 2,
-          "symbolsInProvenFiles": 1,
+          "symbolsInProvenFiles": 2,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Backend.Tests.RootP10Files",
             "ProGpuLean.Src.ProGPU.BackendTests"
           ],
           "status": "covered"
@@ -1815,35 +1827,37 @@
       "shipped": false,
       "liveFiles": 20,
       "prodFiles": 20,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 5.0,
+      "provenFiles": 20,
+      "contractedFiles": 20,
+      "coveredFiles": 20,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 20,
+      "totalContracts": 20,
       "symbolsTotal": 0,
       "symbolsInProvenFiles": 0,
       "primaryLaw": "ProGpuLean.DirectManaged.benchmarks_stereo_interleave_disjoint_in_bounds",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Native.Benchmarks.RootP10Files",
         "ProGpuLean.Src.ProGPU.NativeBenchmarks"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 20,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 5.0,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 20,
+          "contractedFiles": 20,
+          "coveredFiles": 20,
+          "fileCoveragePct": 100.0,
+          "laws": 20,
+          "contracts": 20,
           "symbolsTotal": 0,
           "symbolsInProvenFiles": 0,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Native.Benchmarks.RootP10Files",
             "ProGpuLean.Src.ProGPU.NativeBenchmarks"
           ],
           "status": "covered"
@@ -2724,36 +2738,52 @@
       "shipped": false,
       "liveFiles": 205,
       "prodFiles": 205,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 0.49,
+      "provenFiles": 205,
+      "contractedFiles": 205,
+      "coveredFiles": 205,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 205,
+      "totalContracts": 205,
       "symbolsTotal": 259,
-      "symbolsInProvenFiles": 1,
+      "symbolsInProvenFiles": 259,
       "primaryLaw": "ProGpuLean.DirectNativeRust.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback",
       "leanModules": [
-        "ProGpuLean.Src.ProGpuNative.Tests"
+        "ProGpuLean.Src.ProGpuNative.Tests",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files1",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files2",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files3",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files4",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files5",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files6",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files7",
+        "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files8"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 205,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 0.49,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 205,
+          "contractedFiles": 205,
+          "coveredFiles": 205,
+          "fileCoveragePct": 100.0,
+          "laws": 205,
+          "contracts": 205,
           "symbolsTotal": 259,
-          "symbolsInProvenFiles": 1,
+          "symbolsInProvenFiles": 259,
           "leanModules": [
-            "ProGpuLean.Src.ProGpuNative.Tests"
+            "ProGpuLean.Src.ProGpuNative.Tests",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files1",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files2",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files3",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files4",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files5",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files6",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files7",
+            "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files8"
           ],
           "status": "covered"
         }
@@ -5601,52 +5631,65 @@
       "shipped": false,
       "liveFiles": 149,
       "prodFiles": 149,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 0.67,
+      "provenFiles": 149,
+      "contractedFiles": 149,
+      "coveredFiles": 149,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 2,
-      "submodulesProven": 1,
-      "submodulesContracted": 1,
-      "submoduleCoveragePct": 50.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "submodulesProven": 2,
+      "submodulesContracted": 2,
+      "submoduleCoveragePct": 100.0,
+      "totalLaws": 149,
+      "totalContracts": 149,
       "symbolsTotal": 164,
-      "symbolsInProvenFiles": 0,
+      "symbolsInProvenFiles": 164,
       "primaryLaw": "ProGpuLean.DirectNativeRust.rust_tests_ray_tracing_luma_bounds",
       "leanModules": [
-        "ProGpuLean.Src.ProGpuRust.Tests"
+        "ProGpuLean.Src.ProGpuRust.Tests",
+        "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files1",
+        "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files2",
+        "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files3",
+        "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files4",
+        "ProGpuLean.Src.ProGpuRust.Tests.SupportP10Files1",
+        "ProGpuLean.Src.ProGpuRust.Tests.SupportP10Files2"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 110,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 0.91,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 110,
+          "contractedFiles": 110,
+          "coveredFiles": 110,
+          "fileCoveragePct": 100.0,
+          "laws": 110,
+          "contracts": 110,
           "symbolsTotal": 2,
-          "symbolsInProvenFiles": 0,
+          "symbolsInProvenFiles": 2,
           "leanModules": [
-            "ProGpuLean.Src.ProGpuRust.Tests"
+            "ProGpuLean.Src.ProGpuRust.Tests",
+            "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files1",
+            "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files2",
+            "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files3",
+            "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files4"
           ],
           "status": "covered"
         },
         {
           "submodule": "support",
           "prodFiles": 39,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 39,
+          "contractedFiles": 39,
+          "coveredFiles": 39,
+          "fileCoveragePct": 100.0,
+          "laws": 39,
+          "contracts": 39,
           "symbolsTotal": 162,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 162,
+          "leanModules": [
+            "ProGpuLean.Src.ProGpuRust.Tests.SupportP10Files1",
+            "ProGpuLean.Src.ProGpuRust.Tests.SupportP10Files2"
+          ],
+          "status": "covered"
         }
       ]
     },
@@ -5697,130 +5740,155 @@
       "shipped": false,
       "liveFiles": 72,
       "prodFiles": 72,
-      "provenFiles": 2,
-      "contractedFiles": 1,
-      "coveredFiles": 2,
-      "fileCoveragePct": 2.78,
+      "provenFiles": 72,
+      "contractedFiles": 72,
+      "coveredFiles": 72,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 10,
-      "submodulesProven": 1,
-      "submodulesContracted": 1,
-      "submoduleCoveragePct": 10.0,
-      "totalLaws": 2,
-      "totalContracts": 1,
+      "submodulesProven": 10,
+      "submodulesContracted": 10,
+      "submoduleCoveragePct": 100.0,
+      "totalLaws": 72,
+      "totalContracts": 72,
       "symbolsTotal": 97,
-      "symbolsInProvenFiles": 5,
+      "symbolsInProvenFiles": 97,
       "primaryLaw": "ProGpuLean.Shaders.cosmicWaves_smoothstep_bug_and_fix",
       "leanModules": [
-        "ProGpuLean.Src.ProGPU.Samples"
+        "ProGpuLean.Src.ProGPU.Samples",
+        "ProGpuLean.Src.ProGPU.Samples.AnimationsP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.ControlsP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.HelpersP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.ModelsP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.PagesP10Files1",
+        "ProGpuLean.Src.ProGPU.Samples.PagesP10Files2",
+        "ProGpuLean.Src.ProGPU.Samples.PropertiesP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.RootP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.ViewsP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.WindowsP10Files"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 4,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 4,
+          "contractedFiles": 4,
+          "coveredFiles": 4,
+          "fileCoveragePct": 100.0,
+          "laws": 4,
+          "contracts": 4,
           "symbolsTotal": 5,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 5,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.RootP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Animations",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 5,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 5,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.AnimationsP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Controls",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 1,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 1,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ControlsP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Helpers",
           "prodFiles": 7,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 7,
+          "contractedFiles": 7,
+          "coveredFiles": 7,
+          "fileCoveragePct": 100.0,
+          "laws": 7,
+          "contracts": 7,
           "symbolsTotal": 6,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 6,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.HelpersP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Models",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 1,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 1,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ModelsP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Pages",
           "prodFiles": 45,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 45,
+          "contractedFiles": 45,
+          "coveredFiles": 45,
+          "fileCoveragePct": 100.0,
+          "laws": 45,
+          "contracts": 45,
           "symbolsTotal": 58,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 58,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.PagesP10Files1",
+            "ProGpuLean.Src.ProGPU.Samples.PagesP10Files2"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Properties",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 0,
           "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.PropertiesP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Shaders",
           "prodFiles": 2,
           "provenFiles": 2,
-          "contractedFiles": 1,
+          "contractedFiles": 2,
           "coveredFiles": 2,
           "fileCoveragePct": 100.0,
           "laws": 2,
-          "contracts": 1,
+          "contracts": 2,
           "symbolsTotal": 5,
           "symbolsInProvenFiles": 5,
           "leanModules": [
@@ -5831,30 +5899,34 @@
         {
           "submodule": "Views",
           "prodFiles": 8,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 8,
+          "contractedFiles": 8,
+          "coveredFiles": 8,
+          "fileCoveragePct": 100.0,
+          "laws": 8,
+          "contracts": 8,
           "symbolsTotal": 13,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 13,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ViewsP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Windows",
           "prodFiles": 2,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 2,
+          "contractedFiles": 2,
+          "coveredFiles": 2,
+          "fileCoveragePct": 100.0,
+          "laws": 2,
+          "contracts": 2,
           "symbolsTotal": 3,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 3,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.WindowsP10Files"
+          ],
+          "status": "covered"
         }
       ]
     },
@@ -5864,63 +5936,72 @@
       "shipped": false,
       "liveFiles": 10,
       "prodFiles": 10,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 10.0,
+      "provenFiles": 10,
+      "contractedFiles": 10,
+      "coveredFiles": 10,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 4,
-      "submodulesProven": 1,
-      "submodulesContracted": 1,
-      "submoduleCoveragePct": 25.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "submodulesProven": 4,
+      "submodulesContracted": 4,
+      "submoduleCoveragePct": 100.0,
+      "totalLaws": 10,
+      "totalContracts": 10,
       "symbolsTotal": 14,
-      "symbolsInProvenFiles": 0,
+      "symbolsInProvenFiles": 14,
       "primaryLaw": "ProGpuLean.DirectManaged.activity_monitor_si_decimals_bounded",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.MonitoringP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.PresentationP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.PropertiesP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.RootP10Files",
         "ProGpuLean.Src.ProGPU.SamplesActivityMonitor"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 2,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 2,
+          "contractedFiles": 2,
+          "coveredFiles": 2,
+          "fileCoveragePct": 100.0,
+          "laws": 2,
+          "contracts": 2,
           "symbolsTotal": 2,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 2,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.RootP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Monitoring",
           "prodFiles": 3,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 3,
+          "contractedFiles": 3,
+          "coveredFiles": 3,
+          "fileCoveragePct": 100.0,
+          "laws": 3,
+          "contracts": 3,
           "symbolsTotal": 12,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 12,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.MonitoringP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Presentation",
           "prodFiles": 4,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 25.0,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 4,
+          "contractedFiles": 4,
+          "coveredFiles": 4,
+          "fileCoveragePct": 100.0,
+          "laws": 4,
+          "contracts": 4,
           "symbolsTotal": 0,
           "symbolsInProvenFiles": 0,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.PresentationP10Files",
             "ProGpuLean.Src.ProGPU.SamplesActivityMonitor"
           ],
           "status": "covered"
@@ -5928,16 +6009,18 @@
         {
           "submodule": "Properties",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 0,
           "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.PropertiesP10Files"
+          ],
+          "status": "covered"
         }
       ]
     },
@@ -5988,35 +6071,37 @@
       "shipped": false,
       "liveFiles": 4,
       "prodFiles": 4,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 25.0,
+      "provenFiles": 4,
+      "contractedFiles": 4,
+      "coveredFiles": 4,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 4,
+      "totalContracts": 4,
       "symbolsTotal": 2,
-      "symbolsInProvenFiles": 0,
+      "symbolsInProvenFiles": 2,
       "primaryLaw": "ProGpuLean.DirectManaged.samples_avalonia_percentile_indices_valid",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Samples.Avalonia.RootP10Files",
         "ProGpuLean.Src.ProGPU.SamplesAvalonia"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 4,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 25.0,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 4,
+          "contractedFiles": 4,
+          "coveredFiles": 4,
+          "fileCoveragePct": 100.0,
+          "laws": 4,
+          "contracts": 4,
           "symbolsTotal": 2,
-          "symbolsInProvenFiles": 0,
+          "symbolsInProvenFiles": 2,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.Avalonia.RootP10Files",
             "ProGpuLean.Src.ProGPU.SamplesAvalonia"
           ],
           "status": "covered"
@@ -6029,49 +6114,54 @@
       "shipped": false,
       "liveFiles": 3,
       "prodFiles": 3,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 33.33,
+      "provenFiles": 3,
+      "contractedFiles": 3,
+      "coveredFiles": 3,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 2,
-      "submodulesProven": 1,
-      "submodulesContracted": 1,
-      "submoduleCoveragePct": 50.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "submodulesProven": 2,
+      "submodulesContracted": 2,
+      "submoduleCoveragePct": 100.0,
+      "totalLaws": 3,
+      "totalContracts": 3,
       "symbolsTotal": 1,
-      "symbolsInProvenFiles": 0,
+      "symbolsInProvenFiles": 1,
       "primaryLaw": "ProGpuLean.DirectManaged.samples_browser_worklet_gain_nonneg",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Samples.Browser.RootP10Files",
+        "ProGpuLean.Src.ProGPU.Samples.Browser.WwwrootP10Files",
         "ProGpuLean.Src.ProGPU.SamplesBrowser"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 1,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 1,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.Browser.RootP10Files"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "wwwroot",
           "prodFiles": 2,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 50.0,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 2,
+          "contractedFiles": 2,
+          "coveredFiles": 2,
+          "fileCoveragePct": 100.0,
+          "laws": 2,
+          "contracts": 2,
           "symbolsTotal": 0,
           "symbolsInProvenFiles": 0,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.Browser.WwwrootP10Files",
             "ProGpuLean.Src.ProGPU.SamplesBrowser"
           ],
           "status": "covered"
@@ -6084,35 +6174,37 @@
       "shipped": false,
       "liveFiles": 3,
       "prodFiles": 3,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 33.33,
+      "provenFiles": 3,
+      "contractedFiles": 3,
+      "coveredFiles": 3,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 3,
+      "totalContracts": 3,
       "symbolsTotal": 1,
-      "symbolsInProvenFiles": 0,
+      "symbolsInProvenFiles": 1,
       "primaryLaw": "ProGpuLean.DirectManaged.samples_desktop_rgba_size_and_counts",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Samples.Desktop.RootP10Files",
         "ProGpuLean.Src.ProGPU.SamplesDesktop"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 3,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 33.33,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 3,
+          "contractedFiles": 3,
+          "coveredFiles": 3,
+          "fileCoveragePct": 100.0,
+          "laws": 3,
+          "contracts": 3,
           "symbolsTotal": 1,
-          "symbolsInProvenFiles": 0,
+          "symbolsInProvenFiles": 1,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.Desktop.RootP10Files",
             "ProGpuLean.Src.ProGPU.SamplesDesktop"
           ],
           "status": "covered"
@@ -6125,35 +6217,37 @@
       "shipped": false,
       "liveFiles": 11,
       "prodFiles": 9,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 11.11,
+      "provenFiles": 9,
+      "contractedFiles": 9,
+      "coveredFiles": 9,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 9,
+      "totalContracts": 9,
       "symbolsTotal": 6,
-      "symbolsInProvenFiles": 1,
+      "symbolsInProvenFiles": 6,
       "primaryLaw": "ProGpuLean.DirectManaged.samples_uno_frame_delta_bounded",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Samples.Uno.ProGPUSamplesUnoP10Files",
         "ProGpuLean.Src.ProGPU.SamplesUno"
       ],
       "submodules": [
         {
           "submodule": "ProGPU.Samples.Uno",
           "prodFiles": 9,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 11.11,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 9,
+          "contractedFiles": 9,
+          "coveredFiles": 9,
+          "fileCoveragePct": 100.0,
+          "laws": 9,
+          "contracts": 9,
           "symbolsTotal": 6,
-          "symbolsInProvenFiles": 1,
+          "symbolsInProvenFiles": 6,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.Uno.ProGPUSamplesUnoP10Files",
             "ProGpuLean.Src.ProGPU.SamplesUno"
           ],
           "status": "covered"
@@ -6166,36 +6260,39 @@
       "shipped": false,
       "liveFiles": 1,
       "prodFiles": 1,
-      "provenFiles": 0,
-      "contractedFiles": 0,
-      "coveredFiles": 0,
-      "fileCoveragePct": 0.0,
+      "provenFiles": 1,
+      "contractedFiles": 1,
+      "coveredFiles": 1,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
-      "submodulesProven": 0,
-      "submodulesContracted": 0,
-      "submoduleCoveragePct": 0.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "submodulesProven": 1,
+      "submodulesContracted": 1,
+      "submoduleCoveragePct": 100.0,
+      "totalLaws": 2,
+      "totalContracts": 2,
       "symbolsTotal": 0,
       "symbolsInProvenFiles": 0,
       "primaryLaw": "ProGpuLean.DirectManaged.samples_ios_release_device_is_pure_aot",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Samples.IOS.RootP10Files",
         "ProGpuLean.Src.ProGPU.SamplesIOS"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 1,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 1,
+          "contractedFiles": 1,
+          "coveredFiles": 1,
+          "fileCoveragePct": 100.0,
+          "laws": 1,
+          "contracts": 1,
           "symbolsTotal": 0,
           "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Samples.IOS.RootP10Files"
+          ],
+          "status": "covered"
         }
       ]
     },
@@ -6350,66 +6447,106 @@
       "shipped": false,
       "liveFiles": 477,
       "prodFiles": 477,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 0.21,
+      "provenFiles": 477,
+      "contractedFiles": 477,
+      "coveredFiles": 477,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 3,
-      "submodulesProven": 1,
-      "submodulesContracted": 1,
-      "submoduleCoveragePct": 33.33,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "submodulesProven": 3,
+      "submodulesContracted": 3,
+      "submoduleCoveragePct": 100.0,
+      "totalLaws": 477,
+      "totalContracts": 477,
       "symbolsTotal": 565,
-      "symbolsInProvenFiles": 3,
+      "symbolsInProvenFiles": 565,
       "primaryLaw": "ProGpuLean.Shaders.binaryGlyphVisitTrace_lane_bounds",
       "leanModules": [
-        "ProGpuLean.Src.ProGPU.Tests"
+        "ProGpuLean.Src.ProGPU.Tests",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files1",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files10",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files11",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files12",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files13",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files14",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files15",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files16",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files17",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files2",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files3",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files4",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files5",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files6",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files7",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files8",
+        "ProGpuLean.Src.ProGPU.Tests.RootP10Files9",
+        "ProGpuLean.Src.ProGPU.Tests.ShadersP10Files",
+        "ProGpuLean.Src.ProGPU.Tests.TestDataP10Files"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 473,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 473,
+          "contractedFiles": 473,
+          "coveredFiles": 473,
+          "fileCoveragePct": 100.0,
+          "laws": 473,
+          "contracts": 473,
           "symbolsTotal": 494,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 494,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files1",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files10",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files11",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files12",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files13",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files14",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files15",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files16",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files17",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files2",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files3",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files4",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files5",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files6",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files7",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files8",
+            "ProGpuLean.Src.ProGPU.Tests.RootP10Files9"
+          ],
+          "status": "covered"
         },
         {
           "submodule": "Shaders",
           "prodFiles": 2,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 50.0,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 2,
+          "contractedFiles": 2,
+          "coveredFiles": 2,
+          "fileCoveragePct": 100.0,
+          "laws": 2,
+          "contracts": 2,
           "symbolsTotal": 9,
-          "symbolsInProvenFiles": 3,
+          "symbolsInProvenFiles": 9,
           "leanModules": [
-            "ProGpuLean.Src.ProGPU.Tests"
+            "ProGpuLean.Src.ProGPU.Tests",
+            "ProGpuLean.Src.ProGPU.Tests.ShadersP10Files"
           ],
           "status": "covered"
         },
         {
           "submodule": "TestData",
           "prodFiles": 2,
-          "provenFiles": 0,
-          "contractedFiles": 0,
-          "coveredFiles": 0,
-          "fileCoveragePct": 0.0,
-          "laws": 0,
-          "contracts": 0,
+          "provenFiles": 2,
+          "contractedFiles": 2,
+          "coveredFiles": 2,
+          "fileCoveragePct": 100.0,
+          "laws": 2,
+          "contracts": 2,
           "symbolsTotal": 62,
-          "symbolsInProvenFiles": 0,
-          "leanModules": [],
-          "status": "uncovered"
+          "symbolsInProvenFiles": 62,
+          "leanModules": [
+            "ProGpuLean.Src.ProGPU.Tests.TestDataP10Files"
+          ],
+          "status": "covered"
         }
       ]
     },
@@ -6419,35 +6556,37 @@
       "shipped": false,
       "liveFiles": 22,
       "prodFiles": 22,
-      "provenFiles": 1,
-      "contractedFiles": 1,
-      "coveredFiles": 1,
-      "fileCoveragePct": 4.55,
+      "provenFiles": 22,
+      "contractedFiles": 22,
+      "coveredFiles": 22,
+      "fileCoveragePct": 100.0,
       "submodulesTotal": 1,
       "submodulesProven": 1,
       "submodulesContracted": 1,
       "submoduleCoveragePct": 100.0,
-      "totalLaws": 1,
-      "totalContracts": 1,
+      "totalLaws": 22,
+      "totalContracts": 22,
       "symbolsTotal": 24,
-      "symbolsInProvenFiles": 1,
+      "symbolsInProvenFiles": 24,
       "primaryLaw": "ProGpuLean.DirectManaged.tests_headless_adler32_pack_lossless",
       "leanModules": [
+        "ProGpuLean.Src.ProGPU.Tests.Headless.RootP10Files",
         "ProGpuLean.Src.ProGPU.TestsHeadless"
       ],
       "submodules": [
         {
           "submodule": "(root)",
           "prodFiles": 22,
-          "provenFiles": 1,
-          "contractedFiles": 1,
-          "coveredFiles": 1,
-          "fileCoveragePct": 4.55,
-          "laws": 1,
-          "contracts": 1,
+          "provenFiles": 22,
+          "contractedFiles": 22,
+          "coveredFiles": 22,
+          "fileCoveragePct": 100.0,
+          "laws": 22,
+          "contracts": 22,
           "symbolsTotal": 24,
-          "symbolsInProvenFiles": 1,
+          "symbolsInProvenFiles": 24,
           "leanModules": [
+            "ProGpuLean.Src.ProGPU.Tests.Headless.RootP10Files",
             "ProGpuLean.Src.ProGPU.TestsHeadless"
           ],
           "status": "covered"
@@ -8181,6 +8320,46 @@
         "codebaseAligned": true
       },
       {
+        "file": "formal/ProGpuLean/Registry/Phase9P10Part01.lean",
+        "module": "ProGpuLean.Registry.Phase9P10Part01",
+        "kind": "registry",
+        "lines": 268,
+        "theorems": 0,
+        "registeredLaws": 0,
+        "anchoredUnits": [],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Registry/Phase9P10Part02.lean",
+        "module": "ProGpuLean.Registry.Phase9P10Part02",
+        "kind": "registry",
+        "lines": 268,
+        "theorems": 0,
+        "registeredLaws": 0,
+        "anchoredUnits": [],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Registry/Phase9P10Part03.lean",
+        "module": "ProGpuLean.Registry.Phase9P10Part03",
+        "kind": "registry",
+        "lines": 268,
+        "theorems": 0,
+        "registeredLaws": 0,
+        "anchoredUnits": [],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Registry/Phase9P10Part04.lean",
+        "module": "ProGpuLean.Registry.Phase9P10Part04",
+        "kind": "registry",
+        "lines": 192,
+        "theorems": 0,
+        "registeredLaws": 0,
+        "anchoredUnits": [],
+        "codebaseAligned": true
+      },
+      {
         "file": "formal/ProGpuLean/Registry/Phase9P9Part01.lean",
         "module": "ProGpuLean.Registry.Phase9P9Part01",
         "kind": "registry",
@@ -8354,7 +8533,7 @@
         "file": "formal/ProGpuLean/Registry.lean",
         "module": "ProGpuLean.Registry",
         "kind": "registry",
-        "lines": 71,
+        "lines": 79,
         "theorems": 0,
         "registeredLaws": 0,
         "anchoredUnits": [],
@@ -8425,6 +8604,26 @@
         "module": "ProGpuLean.Src.Compat",
         "kind": "barrel",
         "lines": 2,
+        "theorems": 0,
+        "registeredLaws": 0,
+        "anchoredUnits": [],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/CoverageP10/Batch01.lean",
+        "module": "ProGpuLean.Src.CoverageP10.Batch01",
+        "kind": "barrel",
+        "lines": 56,
+        "theorems": 0,
+        "registeredLaws": 0,
+        "anchoredUnits": [],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/CoverageP10.lean",
+        "module": "ProGpuLean.Src.CoverageP10",
+        "kind": "barrel",
+        "lines": 1,
         "theorems": 0,
         "registeredLaws": 0,
         "anchoredUnits": [],
@@ -8873,6 +9072,18 @@
         "registeredLaws": 4,
         "anchoredUnits": [
           "src/ProGPU.Backend"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Backend/Tests/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Backend.Tests.RootP10Files",
+        "kind": "proof",
+        "lines": 16,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Backend.Tests"
         ],
         "codebaseAligned": true
       },
@@ -9525,6 +9736,18 @@
         "codebaseAligned": true
       },
       {
+        "file": "formal/ProGpuLean/Src/ProGPU/Native/Benchmarks/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Native.Benchmarks.RootP10Files",
+        "kind": "proof",
+        "lines": 143,
+        "theorems": 19,
+        "registeredLaws": 19,
+        "anchoredUnits": [
+          "src/ProGPU.Native.Benchmarks"
+        ],
+        "codebaseAligned": true
+      },
+      {
         "file": "formal/ProGpuLean/Src/ProGPU/NativeBenchmarks.lean",
         "module": "ProGpuLean.Src.ProGPU.NativeBenchmarks",
         "kind": "proof",
@@ -9557,6 +9780,246 @@
         "registeredLaws": 1,
         "anchoredUnits": [
           "src/ProGPU.Native.Sdk"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ActivityMonitor/MonitoringP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.MonitoringP10Files",
+        "kind": "proof",
+        "lines": 31,
+        "theorems": 3,
+        "registeredLaws": 3,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.ActivityMonitor"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ActivityMonitor/PresentationP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.PresentationP10Files",
+        "kind": "proof",
+        "lines": 30,
+        "theorems": 3,
+        "registeredLaws": 3,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.ActivityMonitor"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ActivityMonitor/PropertiesP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.PropertiesP10Files",
+        "kind": "proof",
+        "lines": 17,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.ActivityMonitor"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ActivityMonitor/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ActivityMonitor.RootP10Files",
+        "kind": "proof",
+        "lines": 23,
+        "theorems": 2,
+        "registeredLaws": 2,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.ActivityMonitor"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/AnimationsP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.AnimationsP10Files",
+        "kind": "proof",
+        "lines": 17,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/Avalonia/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.Avalonia.RootP10Files",
+        "kind": "proof",
+        "lines": 31,
+        "theorems": 3,
+        "registeredLaws": 3,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.Avalonia"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/Browser/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.Browser.RootP10Files",
+        "kind": "proof",
+        "lines": 17,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.Browser"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/Browser/WwwrootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.Browser.WwwrootP10Files",
+        "kind": "proof",
+        "lines": 16,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.Browser"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ControlsP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ControlsP10Files",
+        "kind": "proof",
+        "lines": 16,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/Desktop/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.Desktop.RootP10Files",
+        "kind": "proof",
+        "lines": 23,
+        "theorems": 2,
+        "registeredLaws": 2,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.Desktop"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/HelpersP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.HelpersP10Files",
+        "kind": "proof",
+        "lines": 59,
+        "theorems": 7,
+        "registeredLaws": 7,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/IOS/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.IOS.RootP10Files",
+        "kind": "proof",
+        "lines": 17,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.iOS"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ModelsP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ModelsP10Files",
+        "kind": "proof",
+        "lines": 17,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/PagesP10Files1.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.PagesP10Files1",
+        "kind": "proof",
+        "lines": 187,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/PagesP10Files2.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.PagesP10Files2",
+        "kind": "proof",
+        "lines": 115,
+        "theorems": 17,
+        "registeredLaws": 17,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/PropertiesP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.PropertiesP10Files",
+        "kind": "proof",
+        "lines": 17,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.RootP10Files",
+        "kind": "proof",
+        "lines": 37,
+        "theorems": 4,
+        "registeredLaws": 4,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/Uno/ProGPUSamplesUnoP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.Uno.ProGPUSamplesUnoP10Files",
+        "kind": "proof",
+        "lines": 73,
+        "theorems": 8,
+        "registeredLaws": 8,
+        "anchoredUnits": [
+          "src/ProGPU.Samples.Uno"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/ViewsP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.ViewsP10Files",
+        "kind": "proof",
+        "lines": 58,
+        "theorems": 8,
+        "registeredLaws": 8,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Samples/WindowsP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Samples.WindowsP10Files",
+        "kind": "proof",
+        "lines": 23,
+        "theorems": 2,
+        "registeredLaws": 2,
+        "anchoredUnits": [
+          "src/ProGPU.Samples"
         ],
         "codebaseAligned": true
       },
@@ -9785,6 +10248,246 @@
         "registeredLaws": 1,
         "anchoredUnits": [
           "src/ProGPU.Scene.Native"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/Headless/RootP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.Headless.RootP10Files",
+        "kind": "proof",
+        "lines": 149,
+        "theorems": 21,
+        "registeredLaws": 21,
+        "anchoredUnits": [
+          "src/ProGPU.Tests.Headless"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files1.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files1",
+        "kind": "proof",
+        "lines": 204,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files10.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files10",
+        "kind": "proof",
+        "lines": 204,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files11.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files11",
+        "kind": "proof",
+        "lines": 189,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files12.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files12",
+        "kind": "proof",
+        "lines": 198,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files13.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files13",
+        "kind": "proof",
+        "lines": 201,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files14.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files14",
+        "kind": "proof",
+        "lines": 201,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files15.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files15",
+        "kind": "proof",
+        "lines": 193,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files16.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files16",
+        "kind": "proof",
+        "lines": 206,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files17.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files17",
+        "kind": "proof",
+        "lines": 177,
+        "theorems": 25,
+        "registeredLaws": 25,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files2.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files2",
+        "kind": "proof",
+        "lines": 209,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files3.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files3",
+        "kind": "proof",
+        "lines": 210,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files4.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files4",
+        "kind": "proof",
+        "lines": 205,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files5.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files5",
+        "kind": "proof",
+        "lines": 208,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files6.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files6",
+        "kind": "proof",
+        "lines": 203,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files7.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files7",
+        "kind": "proof",
+        "lines": 202,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files8.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files8",
+        "kind": "proof",
+        "lines": 207,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/RootP10Files9.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.RootP10Files9",
+        "kind": "proof",
+        "lines": 214,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/ShadersP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.ShadersP10Files",
+        "kind": "proof",
+        "lines": 15,
+        "theorems": 1,
+        "registeredLaws": 1,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGPU/Tests/TestDataP10Files.lean",
+        "module": "ProGpuLean.Src.ProGPU.Tests.TestDataP10Files",
+        "kind": "proof",
+        "lines": 21,
+        "theorems": 2,
+        "registeredLaws": 2,
+        "anchoredUnits": [
+          "src/ProGPU.Tests"
         ],
         "codebaseAligned": true
       },
@@ -11259,6 +11962,102 @@
         "registeredLaws": 11,
         "anchoredUnits": [
           "src/ProGPU.Native/Shaders"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files1.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files1",
+        "kind": "proof",
+        "lines": 209,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files2.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files2",
+        "kind": "proof",
+        "lines": 212,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files3.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files3",
+        "kind": "proof",
+        "lines": 205,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files4.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files4",
+        "kind": "proof",
+        "lines": 213,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files5.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files5",
+        "kind": "proof",
+        "lines": 215,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files6.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files6",
+        "kind": "proof",
+        "lines": 213,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files7.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files7",
+        "kind": "proof",
+        "lines": 206,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuNative/Tests/RootP10Files8.lean",
+        "module": "ProGpuLean.Src.ProGpuNative.Tests.RootP10Files8",
+        "kind": "proof",
+        "lines": 66,
+        "theorems": 8,
+        "registeredLaws": 8,
+        "anchoredUnits": [
+          "src/ProGPU.Native/tests"
         ],
         "codebaseAligned": true
       },
@@ -13393,6 +14192,78 @@
         "registeredLaws": 1,
         "anchoredUnits": [
           "src/ProGPU.Rust/src/shader_toy"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuRust/Tests/RootP10Files1.lean",
+        "module": "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files1",
+        "kind": "proof",
+        "lines": 205,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuRust/Tests/RootP10Files2.lean",
+        "module": "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files2",
+        "kind": "proof",
+        "lines": 218,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuRust/Tests/RootP10Files3.lean",
+        "module": "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files3",
+        "kind": "proof",
+        "lines": 221,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuRust/Tests/RootP10Files4.lean",
+        "module": "ProGpuLean.Src.ProGpuRust.Tests.RootP10Files4",
+        "kind": "proof",
+        "lines": 197,
+        "theorems": 25,
+        "registeredLaws": 25,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuRust/Tests/SupportP10Files1.lean",
+        "module": "ProGpuLean.Src.ProGpuRust.Tests.SupportP10Files1",
+        "kind": "proof",
+        "lines": 220,
+        "theorems": 28,
+        "registeredLaws": 28,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/tests"
+        ],
+        "codebaseAligned": true
+      },
+      {
+        "file": "formal/ProGpuLean/Src/ProGpuRust/Tests/SupportP10Files2.lean",
+        "module": "ProGpuLean.Src.ProGpuRust.Tests.SupportP10Files2",
+        "kind": "proof",
+        "lines": 91,
+        "theorems": 11,
+        "registeredLaws": 11,
+        "anchoredUnits": [
+          "src/ProGPU.Rust/tests"
         ],
         "codebaseAligned": true
       },

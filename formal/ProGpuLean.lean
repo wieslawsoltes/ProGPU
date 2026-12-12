@@ -11,3 +11,4 @@ import ProGpuLean.Catalogs.TextStackCatalog
 import ProGpuLean.CodebaseCatalog
 import ProGpuLean.Registry
 import ProGpuLean.Src.CoverageP9
+import ProGpuLean.Src.CoverageP10
