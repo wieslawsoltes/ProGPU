@@ -18,7 +18,10 @@ def main() -> int:
     formal_dir = Path(__file__).resolve().parent.parent
     repo_root = formal_dir.parent
     contracts_path = formal_dir / "contracts.json"
+    laws_path = formal_dir / "laws-manifest.json"
     data = json.loads(contracts_path.read_text(encoding="utf-8"))
+    laws_data = json.loads(laws_path.read_text(encoding="utf-8"))
+    audited_laws = {l["theorem"] for l in laws_data.get("laws", []) if l.get("theorem")}
 
     failures: list[str] = []
     checked = 0
@@ -27,6 +30,11 @@ def main() -> int:
     for item in data["contracts"]:
         cid = item["id"]
         rel_file = item["file"]
+        law = (item.get("law") or "").strip()
+        if not law:
+            failures.append(f"[{cid}] Missing required 'law' link to an audited Lean theorem in {rel_file}")
+        elif law not in audited_laws:
+            failures.append(f"[{cid}] Dangling 'law' reference not in laws-manifest.json: {law}")
         text = file_cache.get(rel_file)
         if text is None:
             src_path = repo_root / rel_file

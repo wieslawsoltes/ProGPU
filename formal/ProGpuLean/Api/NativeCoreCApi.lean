@@ -46,15 +46,35 @@ theorem native_core_null_and_zero_len_guard (isNull : Bool) (byteLen : Nat) :
   · unfold validateBufferArg
     cases isNull <;> by_cases hz : byteLen = 0 <;> simp [hz] <;> omega
 
-/-- `progpu_native_browser.h` & `progpu_native_dawn.h`: adapter engine recreate always
-    preserves positive surface dimensions and increments handle generation fail-closed. -/
-theorem native_browser_and_dawn_adapter_recreate_lifecycle
+/-- `progpu_native_browser.h`: browser adapter engine recreate preserves ABI v5,
+    positive >=1x1 canvas surface dimensions, and fail-closed handle generation increment. -/
+theorem native_browser_adapter_recreate_lifecycle
     (s : ProGpuLean.Core.FileInvariants.LifecycleState) (w h : Nat) :
     progpuNativeAbiVersion = 5 ∧
     (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
     s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
     1 ≤ max 1 w ∧ 1 ≤ max 1 h := by
   refine ⟨rfl, (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1,
+    (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).2.1, ?_, ?_⟩
+  · omega
+  · omega
+
+def dawnAdapterAbiVersion : Nat := 1
+def dawnRequiredProviderAbiVersion : Nat := 2
+
+/-- `progpu_native_dawn.h`: Dawn adapter recreate preserves distinct ABI versions
+    (`adapter = 1`, `provider = 2`, `native = 5`), >=1x1 extent clamps, and fail-closed close. -/
+theorem native_dawn_adapter_recreate_lifecycle
+    (s : ProGpuLean.Core.FileInvariants.LifecycleState) (w h : Nat) :
+    progpuNativeAbiVersion = 5 ∧
+    dawnAdapterAbiVersion = 1 ∧
+    dawnRequiredProviderAbiVersion = 2 ∧
+    ProGpuLean.Core.FileInvariants.allDistinctNat [dawnAdapterAbiVersion, dawnRequiredProviderAbiVersion, progpuNativeAbiVersion] = true ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    1 ≤ max 1 w ∧ 1 ≤ max 1 h := by
+  refine ⟨rfl, rfl, rfl, by decide,
+    (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1,
     (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).2.1, ?_, ?_⟩
   · omega
   · omega

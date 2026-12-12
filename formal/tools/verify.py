@@ -134,6 +134,8 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("quad_batches 1025", "3"),
     ("doubling_copies 10", "1023"),
     ("pack_2x16 123 456", "29884539"),
+    ("mipmap_total_pixels 1048576 10", "1398101"),
+    ("scratch_vram_saved 256 256 1920 1080", "8032256"),
 ]
 
 

@@ -267,7 +267,7 @@ fn differential_phase2_shader_invariants_against_lean_oracle() {
     }
 
     queries.push("shader_count".to_string());
-    expected.push("135".to_string());
+    expected.push("136".to_string());
 
     if let Some(lines) = query_lean_oracle(&queries) {
         for (exp, got) in expected.iter().zip(lines.iter()) {
@@ -498,6 +498,124 @@ fn differential_phase5_euclidean_aa_compiler_and_live_abi_against_lean_oracle() 
         ("corner_clamp_safe 12 20 8", "8"),
         ("glyph_precull_exact -280 50 0 -20 300 40 0 0 100 100", "1"),
         ("glyph_precull_exact -400 50 0 -20 300 40 0 0 100 100", "0"),
+    ] {
+        queries.push(q.to_string());
+        expected.push(exp.to_string());
+    }
+
+    if let Some(lines) = query_lean_oracle(&queries) {
+        for (exp, got) in expected.iter().zip(lines.iter()) {
+            assert_eq!(got, exp);
+        }
+    }
+}
+
+/// Phase 11–12 complete differential coverage across EVERY remaining `ProGpuLean` executable
+/// Oracle command (closing 100% of all 78 Oracle commands):
+/// - GPU bit-packers (`pack_solid_box`, `pack_stroke`, `pack_upright_style`, `pack_2x16`)
+/// - Compositing & imaging (`pd_src_over`, `unpremul_clamped`, `rop3`, `rgb_fir5`, `d3d9_reg_type`)
+/// - Shaders & vector (`round_class8`, `script_range_pack`, `level_cell`, `hmtx_index`, `dx_binding`,
+///   `tile_addr`, `shadow_pack`, `halfplane_cross`, `dash_eff`, `wg16`, `rgb8_luma`)
+/// - Text & fonts (`grapheme_index`, `utf16_surrogate`, `stch_clamp`, `layout_cap`, `tab_advance`,
+///   `tom_track`, `cmap12_valid`, `avar_clamp`, `ft_mul_fix`, `round_half_pos`, `quarter_phase`, `sfnt_checksum`)
+/// - Managed/Performance/Interconnected (`adler32_step`, `hex_nibble`, `ui_batch_savings`,
+///   `quad_batches`, `doubling_copies`, `mipmap_total_pixels`, `scratch_vram_saved`).
+#[test]
+fn differential_phase12_complete_oracle_surface_against_lean_oracle() {
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+
+    // 1. Live Rust cross-checks for Phase 11–12 Interconnected & Performance models.
+    // 2x16 f16 corner-radii packing bijection (`pack_2x16`).
+    let (lo, hi) = (123u32, 456u32);
+    let packed_2x16 = lo | (hi << 16);
+    assert_eq!(packed_2x16 & 0xFFFF, lo);
+    assert_eq!(packed_2x16 >> 16, hi);
+    queries.push(format!("pack_2x16 {lo} {hi}"));
+    expected.push(packed_2x16.to_string());
+
+    // 32B NativeUiBatch vs 64B NativeSolidBox exact 2x bandwidth savings.
+    let n_boxes = 4096u64;
+    let saved_bytes = n_boxes * 64 - n_boxes * 32;
+    assert_eq!(saved_bytes, 131_072);
+    queries.push(format!("ui_batch_savings {n_boxes}"));
+    expected.push(saved_bytes.to_string());
+
+    // 512-quad image batching (`divCeil q 512`) and geometric doubling copy sum (`2^k - 1`).
+    let quad_batches = 1025u64.div_ceil(512);
+    let doubling_copies = (1u64 << 10) - 1;
+    queries.push("quad_batches 1025".to_string());
+    expected.push(quad_batches.to_string());
+    queries.push("doubling_copies 10".to_string());
+    expected.push(doubling_copies.to_string());
+
+    // Inductive 2D mipmap pyramid <= 4/3 VRAM ceiling (`3 * total <= 4 * base`).
+    let base_px = 1_048_576u64;
+    let mut mip_total = 0u64;
+    let mut cur = base_px;
+    for _ in 0..=10 {
+        mip_total += cur;
+        cur /= 4;
+    }
+    assert!(3 * mip_total <= 4 * base_px);
+    queries.push(format!("mipmap_total_pixels {base_px} 10"));
+    expected.push(mip_total.to_string());
+
+    // Active-extent effect scratch VRAM savings (PR #561 `LayerSlot::ensure_effect_scratch`).
+    let (lw, lh, tw, th) = (256u64, 256u64, 1920u64, 1080u64);
+    let vram_saved = tw * th * 4 - lw.max(1) * lh.max(1) * 4;
+    queries.push(format!("scratch_vram_saved {lw} {lh} {tw} {th}"));
+    expected.push(vram_saved.to_string());
+
+    // Live UTF-16 surrogate pair encode/decode (`utf16_surrogate`).
+    let cp = 0x1F600u32;
+    let mut u16_buf = [0u16; 2];
+    let enc = char::from_u32(cp).unwrap().encode_utf16(&mut u16_buf);
+    queries.push(format!("utf16_surrogate {cp}"));
+    expected.push(format!("{} {} {}", enc[0], enc[1], cp));
+
+    // 2. Every remaining ProGpuLean Oracle command for 100% command coverage.
+    for &(q, exp) in &[
+        ("ping", "pong"),
+        ("pack_solid_box 12345 7 1 0 1", "1459630137 12345 7 1 0 1"),
+        ("pack_stroke 2 3 1 1", "62 2 3 1 1"),
+        ("pack_upright_style 500 42", "44040692 500 42"),
+        ("pd_src_over 0 0 120 200", "120 200"),
+        ("pd_src_over 100 255 120 200", "100 255"),
+        ("unpremul_clamped 200 100", "255"),
+        ("unpremul_clamped 100 200", "127"),
+        ("rop3 204 17 170 85", "170"),
+        ("rop3 102 0 170 85", "255"),
+        ("rgb_fir5 200 200 200", "200"),
+        ("round_class8 13 256", "16"),
+        ("script_range_pack 2304 2431 7", "30791423756544 2304 2431 7"),
+        ("level_cell 3 1 1", "3"),
+        ("level_cell 3 1 2", "4"),
+        ("hmtx_index 50 10", "9"),
+        ("dx_binding ps cbv 0", "512"),
+        ("dx_binding ps srv 1", "577"),
+        ("tile_addr 1 -1 4", "3"),
+        ("tile_addr 3 5 4", "none"),
+        ("shadow_pack 15", "3 3"),
+        ("halfplane_cross -16383 16383 16383", "1073610756"),
+        ("grapheme_index 1114111 155", "8703 28671"),
+        ("stch_clamp 500 10 2", "123"),
+        ("layout_cap 12 1", "13"),
+        ("tab_advance 40 40", "40"),
+        ("tom_track 5 3 4 2 0", "3"),
+        ("tom_track 5 3 4 2 1", "5"),
+        ("cmap12_valid 10 136", "1"),
+        ("avar_clamp 20000", "16384"),
+        ("ft_mul_fix -100 65536", "-100"),
+        ("round_half_pos -32", "0"),
+        ("quarter_phase -1", "-1 3"),
+        ("sfnt_checksum 0", "2981146554"),
+        ("d3d9_reg_type 2684356608", "10"),
+        ("adler32_step 1 0 65", "4325442"),
+        ("hex_nibble 15", "255"),
+        ("dash_eff 3", "6"),
+        ("wg16 17", "2"),
+        ("rgb8_luma 100 200 255", "185"),
     ] {
         queries.push(q.to_string());
         expected.push(exp.to_string());

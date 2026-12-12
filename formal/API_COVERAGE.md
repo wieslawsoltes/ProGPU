@@ -7,7 +7,7 @@
 | **Managed .NET / C# Public API** | `3,014/3,014` types (`1257/1257` files) | **100.00%** | `[##################]` |
 | **Browser / npm JS & TS Public API** | `28/28` exports (`5/5` files) | **100.00%** | `[##################]` |
 | **WGSL GPU Shader Entrypoints** | `322/322` entrypoints (`136` shaders) | **100.00%** | `[##################]` |
-| **All Tracked Public Symbols (102 units)** | `18,928/18,928` | **100.00%** | `[##################]` |
+| **All Tracked Public Symbols (102 units)** | `18,929/18,929` | **100.00%** | `[##################]` |
 | **OVERALL PUBLIC API SURFACE** | `14,977/14,977` | **100.00%** | `[##################]` |
 
 ## Native C-ABI Header Breakdown (`src/ProGPU.Native/include/*.h`)

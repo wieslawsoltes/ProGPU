@@ -24,5 +24,7 @@ import ProGpuLean.Interconnected.AbiWireShaderBridge
 import ProGpuLean.Interconnected.SceneReplayMaskHitPipeline
 import ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline
 import ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers
+import ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent
 import ProGpuLean.Performance.BatchingAndBandwidth
 import ProGpuLean.Performance.AllocationDispatchAndSpatialBounds
+import ProGpuLean.Performance.MemoryAndPipelineComplexity

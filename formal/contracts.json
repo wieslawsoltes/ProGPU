@@ -6,1045 +6,1239 @@
       "id": "abi.GpuUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "224"
+      "expected": "224",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuMaskSamplingUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuMaskSamplingUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "96"
+      "expected": "96",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuMaskChainUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuMaskChainUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "288"
+      "expected": "288",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuSolidBoxInstance",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuSolidBoxInstance>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "64"
+      "expected": "64",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuStrokeInstance",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuStrokeInstance>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuMonotoneAreaInstance",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuMonotoneAreaInstance>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "48"
+      "expected": "48",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuGlyphInstance",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuGlyphInstance>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "96"
+      "expected": "96",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuUprightGlyphInstance",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuUprightGlyphInstance>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuTextStyle",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuTextStyle>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuScatterRaster",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuScatterRaster>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuPathRecord",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuPathRecord>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuPathUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuPathUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "48"
+      "expected": "48",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuSegment",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuSegment>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "48"
+      "expected": "48",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuGlyphRecord",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuGlyphRecord>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuGlyphUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuGlyphUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "48"
+      "expected": "48",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuGroupBlendUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuGroupBlendUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuAdvancedBlendUniforms",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuAdvancedBlendUniforms>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "96"
+      "expected": "96",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuGaussianBlurParams",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuGaussianBlurParams>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "16"
+      "expected": "16",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "abi.GpuDropShadowParams",
       "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
       "pattern": "size_of::<GpuDropShadowParams>\\(\\)\\s*==\\s*(\\d+)",
-      "expected": "32"
+      "expected": "32",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
     },
     {
       "id": "atlas.max_size",
       "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
       "pattern": "const\\s+MAX_ATLAS_SIZE:\\s*u32\\s*=\\s*(\\d+);",
-      "expected": "4096"
+      "expected": "4096",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.EngineP9Files.engine_atlas_clamp_bounds_and_mono"
     },
     {
       "id": "atlas.gutter",
       "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
       "pattern": "const\\s+ATLAS_GUTTER:\\s*u32\\s*=\\s*(\\d+);",
-      "expected": "2"
+      "expected": "2",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.EngineP9Files.engine_atlas_clamp_bounds_and_mono"
     },
     {
       "id": "atlas.copy_row_align",
       "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
       "pattern": "const\\s+COPY_ROW_ALIGN:\\s*u32\\s*=\\s*(\\d+);",
-      "expected": "256"
+      "expected": "256",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.EngineP9Files.engine_atlas_clamp_bounds_and_mono"
     },
     {
       "id": "atlas.copy_offset_align",
       "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
       "pattern": "const\\s+COPY_OFFSET_ALIGN:\\s*u32\\s*=\\s*(\\d+);",
-      "expected": "512"
+      "expected": "512",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.EngineP9Files.engine_atlas_clamp_bounds_and_mono"
     },
     {
       "id": "batching.mixed_key",
       "file": "src/ProGPU.Rust/src/native_scene/engine/draw_bounds.rs",
-      "pattern": "const\\s+MIXED_KEY:\\s*u32\\s*=\\s*(u32::MAX);"
+      "pattern": "const\\s+MIXED_KEY:\\s*u32\\s*=\\s*(u32::MAX);",
+      "law": "ProGpuLean.Vector.levelGrid_mixed_key_collision_witness"
     },
     {
       "id": "shader.halfplane_bound",
       "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
       "pattern": "vec2<f32>\\((16383\\.0)\\)",
-      "expected": "16383.0"
+      "expected": "16383.0",
+      "law": "ProGpuLean.Vector.halfplane_i32_no_overflow"
     },
     {
       "id": "shader.rgb_fir5",
       "file": "src/ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl",
-      "pattern": "208u\\s*\\*\\s*center\\s*\\+\\s*24u\\s*\\*\\s*before\\s*\\+\\s*24u\\s*\\*\\s*after\\s*\\+\\s*128u"
+      "pattern": "208u\\s*\\*\\s*center\\s*\\+\\s*24u\\s*\\*\\s*before\\s*\\+\\s*24u\\s*\\*\\s*after\\s*\\+\\s*128u",
+      "law": "ProGpuLean.Shaders.glyphRgbFir5_preserves_constant"
     },
     {
       "id": "shader.rop3_fn",
       "file": "src/ProGPU.Backend/Shaders/AdvancedBlend.wgsl",
-      "pattern": "fn\\s+evaluate_rop3\\("
+      "pattern": "fn\\s+evaluate_rop3\\(",
+      "law": "ProGpuLean.Shaders.rop3_standard_opcodes_exact"
     },
     {
       "id": "shader.image_blend_unpremul_clamp",
       "file": "src/ProGPU.Compute/Shaders/ImageBlend.wgsl",
-      "pattern": "clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\)"
+      "pattern": "clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\)",
+      "law": "ProGpuLean.Shaders.w3c_separable_bounds"
     },
     {
       "id": "shader.advanced_blend_unpremul_clamp",
       "file": "src/ProGPU.Backend/Shaders/AdvancedBlend.wgsl",
-      "pattern": "return clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\);"
+      "pattern": "return clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\);",
+      "law": "ProGpuLean.Shaders.unpremultiplyUnclamped_exceeds_unit_on_overbright"
     },
     {
       "id": "shader.group_blend_unpremul_clamp",
       "file": "src/ProGPU.Backend/Shaders/GroupBlend.wgsl",
-      "pattern": "clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\)"
+      "pattern": "clamp\\(color\\s*/\\s*alpha,\\s*vec3<f32>\\(0\\.0\\),\\s*vec3<f32>\\(1\\.0\\)\\)",
+      "law": "ProGpuLean.Shaders.unpremultiply_agree_when_valid"
     },
     {
       "id": "text.placement_flags_grayscale_guard",
       "file": "src/ProGPU.Rust/src/text/paint/placement.rs",
-      "pattern": "TextRenderingMode::Grayscale => transfer\\.encoding\\(\\),"
+      "pattern": "TextRenderingMode::Grayscale => transfer\\.encoding\\(\\),",
+      "law": "ProGpuLean.Text.flags_codec_roundtrip_valid_domain"
     },
     {
       "id": "shader.layer_effects_light_count_clamp",
       "file": "src/ProGPU.Backend/Shaders/LayerEffects.wgsl",
-      "pattern": "let count = min\\(u32\\(max\\(block\\[0\\]\\.w, 0\\.0\\)\\), 8u\\);"
+      "pattern": "let count = min\\(u32\\(max\\(block\\[0\\]\\.w, 0\\.0\\)\\), 8u\\);",
+      "law": "ProGpuLean.Shaders.layerEffect_clamped_lights_in_bounds"
     },
     {
       "id": "shader.native_layer_lighting_count_clamp",
       "file": "src/ProGPU.Native/Shaders/NativeLayerEffectLighting.wgsl",
-      "pattern": "let count = min\\(u32\\(max\\(block\\[0\\]\\.w, 0\\.0\\)\\), 8u\\);"
+      "pattern": "let count = min\\(u32\\(max\\(block\\[0\\]\\.w, 0\\.0\\)\\), 8u\\);",
+      "law": "ProGpuLean.Src.ProGpuNative.Shaders.RootP9Files.native_layer_effect_lighting_shader_channel_clamp_bounds"
     },
     {
       "id": "shader.layer_effects_unpremul_clamp",
       "file": "src/ProGPU.Backend/Shaders/LayerEffects.wgsl",
-      "pattern": "return clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\);"
+      "pattern": "return clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\);",
+      "law": "ProGpuLean.Shaders.layerEffect_clamped_lights_in_bounds"
     },
     {
       "id": "shader.vector_mesh_unpremul_clamp",
       "file": "src/ProGPU.Backend/Shaders/Vector.wgsl",
-      "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);"
+      "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);",
+      "law": "ProGpuLean.Shaders.euclid_fw_axis_x"
     },
     {
       "id": "shader.vector_safe_miter_normalize",
       "file": "src/ProGPU.Backend/Shaders/Vector.wgsl",
-      "pattern": "miterN = select\\(n1, safe_normalize\\(rawMiter\\), length\\(rawMiter\\) > 0\\.0001\\);"
+      "pattern": "miterN = select\\(n1, safe_normalize\\(rawMiter\\), length\\(rawMiter\\) > 0\\.0001\\);",
+      "law": "ProGpuLean.Shaders.euclid_fw_axis_x"
     },
     {
       "id": "shader.texture_atlas_unpremul_clamp",
       "file": "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl",
-      "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);"
+      "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);",
+      "law": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
     },
     {
       "id": "shader.text_chain_uniform_derivatives",
       "file": "src/ProGPU.Backend/Shaders/Text.wgsl",
-      "pattern": "let color = text_fs_main_with_mask_alpha\\(input, maskAlpha\\);\\s*if \\(maskAlpha <= 0\\.0\\)"
+      "pattern": "let color = text_fs_main_with_mask_alpha\\(input, maskAlpha\\);\\s*if \\(maskAlpha <= 0\\.0\\)",
+      "law": "ProGpuLean.Shaders.text_fs_main_chain_fixed_uniform"
     },
     {
       "id": "shader.chart_scatter_smoothstep_guard",
       "file": "src/ProGPU.Backend/Shaders/ChartScatter.wgsl",
-      "pattern": "let w = max\\(fwidth\\(dist\\), 1\\.0e-6\\);"
+      "pattern": "let w = max\\(fwidth\\(dist\\), 1\\.0e-6\\);",
+      "law": "ProGpuLean.Shaders.chartScatter_buggy_smoothstep_ub_on_zero_fwidth"
     },
     {
       "id": "shader.nonlinear_filter_unpremul_clamp",
       "file": "src/ProGPU.Compute/Shaders/NonlinearColorFilter.wgsl",
-      "pattern": "straight = vec4<f32>\\(clamp\\(input\\.rgb / input\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), input\\.a\\);"
+      "pattern": "straight = vec4<f32>\\(clamp\\(input\\.rgb / input\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), input\\.a\\);",
+      "law": "ProGpuLean.Src.ProGPU.Compute.ShadersP9Files.shaders_nonlinear_color_filter_workgroup_dispatch_bounds"
     },
     {
       "id": "shader.image_lighting_no_eager_pow_zero",
       "file": "src/ProGPU.Compute/Shaders/ImageLighting.wgsl",
-      "pattern": "if \\(coneCosine >= cutoffCosine && coneCosine > 0\\.0\\)"
+      "pattern": "if \\(coneCosine >= cutoffCosine && coneCosine > 0\\.0\\)",
+      "law": "ProGpuLean.Shaders.imageLighting_buggy_pow_zero_zero"
     },
     {
       "id": "shader.drop_shadow_nonneg_radius",
       "file": "src/ProGPU.Compute/Shaders/DropShadow.wgsl",
-      "pattern": "let radius = max\\(vec2<i32>\\(params\\.blurRadius\\), vec2<i32>\\(0\\)\\);"
+      "pattern": "let radius = max\\(vec2<i32>\\(params\\.blurRadius\\), vec2<i32>\\(0\\)\\);",
+      "law": "ProGpuLean.Shaders.dropShadow_buggy_div_zero_on_negative_radius"
     },
     {
       "id": "shader.opentype_schrage_minstd",
       "file": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl",
-      "pattern": "let t1 = 48271u \\* \\(s % 44488u\\);\\s*let t2 = 3399u \\* \\(s / 44488u\\);"
+      "pattern": "let t1 = 48271u \\* \\(s % 44488u\\);\\s*let t2 = 3399u \\* \\(s / 44488u\\);",
+      "law": "ProGpuLean.Shaders.opentype_minstd_u32_overflow_bug"
     },
     {
       "id": "shader.opentype_btt_cursive_offset",
       "file": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl",
-      "pattern": "glyphs\\[position\\]\\.advance_y = entry\\.y \\+ glyphs\\[position\\]\\.offset_y;"
+      "pattern": "glyphs\\[position\\]\\.advance_y = entry\\.y \\+ glyphs\\[position\\]\\.offset_y;",
+      "law": "ProGpuLean.Shaders.opentype_glyphState_pack_roundtrip"
     },
     {
       "id": "shader.retained_glyph_branched_cbrt",
       "file": "src/ProGPU.Scene/Shaders/RetainedGlyph.wgsl",
-      "pattern": "fn signed_cbrt\\(value: f32\\) -> f32 \\{\\s*if \\(value == 0\\.0\\)"
+      "pattern": "fn signed_cbrt\\(value: f32\\) -> f32 \\{\\s*if \\(value == 0\\.0\\)",
+      "law": "ProGpuLean.Shaders.retainedGlyph_branched_cbrt_always_safe"
     },
     {
       "id": "shader.cosmic_waves_valid_smoothstep",
       "file": "src/ProGPU.Samples/Shaders/CosmicWaves.wgsl",
-      "pattern": "let circle = 1\\.0 - smoothstep\\(58\\.0, 60\\.0, dist\\);"
+      "pattern": "let circle = 1\\.0 - smoothstep\\(58\\.0, 60\\.0, dist\\);",
+      "law": "ProGpuLean.Shaders.cosmicWaves_smoothstep_bug_and_fix"
     },
     {
       "id": "shader.native_tex_projective_sign",
       "file": "src/ProGPU.Native/Shaders/NativeTextureRetainedUnmasked.wgsl",
-      "pattern": "let safeQ = select\\(min\\(input\\.projectiveQ, -0\\.000001\\), max\\(input\\.projectiveQ, 0\\.000001\\), input\\.projectiveQ >= 0\\.0\\);"
+      "pattern": "let safeQ = select\\(min\\(input\\.projectiveQ, -0\\.000001\\), max\\(input\\.projectiveQ, 0\\.000001\\), input\\.projectiveQ >= 0\\.0\\);",
+      "law": "ProGpuLean.Shaders.projectiveQ_fixed_exact"
     },
     {
       "id": "shader.rt_bvh_safe_dir_sign",
       "file": "src/ProGPU.Backend/Shaders/RayTracingComputeBvh.wgsl",
-      "pattern": "select\\(-1\\.0e-8, 1\\.0e-8, dir\\.x >= 0\\.0\\)"
+      "pattern": "select\\(-1\\.0e-8, 1\\.0e-8, dir\\.x >= 0\\.0\\)",
+      "law": "ProGpuLean.Shaders.rtSafeDir_buggy_flips_negative_sign"
     },
     {
       "id": "shader.wpf_premul_wrapper_clamp",
       "file": "src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl",
-      "pattern": "let shadedColor = vec4<f32>\\(min\\(clamped\\.rgb, vec3<f32>\\(clamped\\.a\\)\\), clamped\\.a\\);"
+      "pattern": "let shadedColor = vec4<f32>\\(min\\(clamped\\.rgb, vec3<f32>\\(clamped\\.a\\)\\), clamped\\.a\\);",
+      "law": "ProGpuLean.Shaders.wrapperPremul_buggy_violates_invariant"
     },
     {
       "id": "text.cpp_hangul_flag_mask",
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_hangul.cpp",
       "pattern": "constexpr std::uint32_t hangul_feature_mask = (0x30000000U);",
-      "expected": "0x30000000U"
+      "expected": "0x30000000U",
+      "law": "ProGpuLean.Text.hangul_flags_disjoint_and_roundtrip"
     },
     {
       "id": "text.cpp_hangul_flag_shift",
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_hangul.cpp",
       "pattern": "constexpr std::uint32_t hangul_feature_shift = (28U);",
-      "expected": "28U"
+      "expected": "28U",
+      "law": "ProGpuLean.Text.hangul_flags_disjoint_and_roundtrip"
     },
     {
       "id": "text.rust_hangul_flag_bits",
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_input.rs",
-      "pattern": "g\\.flags = \\(g\\.flags & !0x3000_0000\\) \\| \\(feature << 28\\);"
+      "pattern": "g\\.flags = \\(g\\.flags & !0x3000_0000\\) \\| \\(feature << 28\\);",
+      "law": "ProGpuLean.Src.ProGpuRust.Text.NativePipelineP9Files.native_pipeline_complex_ordinary_input_bounded_clamp_order_safe"
     },
     {
       "id": "text.cpp_visual_order_level_126",
       "file": "src/ProGPU.Native/src/Text/Bidi/progpu_native_text_visual_order.cpp",
       "pattern": "return level >= 0 && level <= (126);",
-      "expected": "126"
+      "expected": "126",
+      "law": "ProGpuLean.Text.reverseRange_length"
     },
     {
       "id": "text.rust_visual_order_level_126",
       "file": "src/ProGPU.Rust/src/text/native_layout/visual.rs",
       "pattern": "!\\(0\\.\\.=(126)\\)\\.contains\\(&level\\)",
-      "expected": "126"
+      "expected": "126",
+      "law": "ProGpuLean.Text.bidi_visual_order_accepts_resolved_level"
     },
     {
       "id": "text.cpp_gpos_cursive_zero_exit",
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_gpos.cpp",
-      "pattern": "if \\(exit_relative == 0U\\) \\{[\\s\\S]{0,160}return apply_result::no_match;"
+      "pattern": "if \\(exit_relative == 0U\\) \\{[\\s\\S]{0,160}return apply_result::no_match;",
+      "law": "ProGpuLean.Text.gpos_cursive_btt_includes_offset"
     },
     {
       "id": "text.rust_gpos_cursive_zero_exit",
       "file": "src/ProGPU.Rust/src/font/layout/native_gpos/primitive.rs",
-      "pattern": "if exit == 0 \\{[\\s\\S]{0,100}return Ok\\(false\\);"
+      "pattern": "if exit == 0 \\{[\\s\\S]{0,100}return Ok\\(false\\);",
+      "law": "ProGpuLean.Text.gpos_cursive_zero_exit_is_nomatch"
     },
     {
       "id": "text.rust_gpos_cursive_btt_parity",
       "file": "src/ProGPU.Rust/src/font/layout/native_gpos/primitive.rs",
-      "pattern": "current\\.advance_y = entry\\[1\\];"
+      "pattern": "current\\.advance_y = entry\\[1\\];",
+      "law": "ProGpuLean.Text.gpos_cursive_zero_exit_is_nomatch"
     },
     {
       "id": "text.rust_ordinary_stages_refresh_digest",
       "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_stages.rs",
-      "pattern": "run_digest_refreshed_on_any_mutation"
+      "pattern": "run_digest_refreshed_on_any_mutation",
+      "law": "ProGpuLean.Text.run_digest_refreshed_on_any_mutation"
     },
     {
       "id": "text.rust_sara_am_merge_checked_start",
       "file": "src/ProGPU.Rust/src/text/script_actions.rs",
-      "pattern": "usize::try_from\\(start\\)\\.map_err\\(\\|_\\| FontError::InvalidGlyph\\)\\?"
+      "pattern": "usize::try_from\\(start\\)\\.map_err\\(\\|_\\| FontError::InvalidGlyph\\)\\?",
+      "law": "ProGpuLean.Text.sara_am_merge_start_safe"
     },
     {
       "id": "text.rust_selection_count_emit_parity",
       "file": "src/ProGPU.Rust/src/text/native_paragraph/interaction.rs",
-      "pattern": "selection_count_eq_emit_length"
+      "pattern": "selection_count_eq_emit_length",
+      "law": "ProGpuLean.Text.selection_count_eq_emit_length"
     },
     {
       "id": "text.wgsl_initialize_glyphs_empty_reset",
       "file": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl",
-      "pattern": "if \\(index == 0u\\) \\{\\s*run_state = RunState\\([\\s\\S]{0,200}\\}\\s*if \\(index >= params\\.input_count\\) \\{ return; \\}"
+      "pattern": "if \\(index == 0u\\) \\{\\s*run_state = RunState\\([\\s\\S]{0,200}\\}\\s*if \\(index >= params\\.input_count\\) \\{ return; \\}",
+      "law": "ProGpuLean.Shaders.opentype_glyphState_pack_roundtrip"
     },
     {
       "id": "text.cs_gsub_ext7_guard",
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
-      "pattern": "if \\(extensionType == 7 \\|\\| extensionOffset > int\\.MaxValue\\) return GsubApplyResult\\.NoMatch;"
+      "pattern": "if \\(extensionType == 7 \\|\\| extensionOffset > int\\.MaxValue\\) return GsubApplyResult\\.NoMatch;",
+      "law": "ProGpuLean.Text.gsub_extension_forbids_self_recursion"
     },
     {
       "id": "text.cs_ivd_null_offset_guard",
       "file": "src/ProGPU.Compute/GpuOpenTypeShapingPlan.cs",
-      "pattern": "if \\(dataRelative == 0 \\|\\| dataRelative > int\\.MaxValue\\) continue;"
+      "pattern": "if \\(dataRelative == 0 \\|\\| dataRelative > int\\.MaxValue\\) continue;",
+      "law": "ProGpuLean.Text.ivd_null_offset_rejected"
     },
     {
       "id": "text.cs_lookup_plan_required_guard",
       "file": "src/ProGPU.Compute/GpuOpenTypeLookupPlanCompiler.cs",
-      "pattern": "else if \\(existing\\.Required && !requiredFeature\\)"
+      "pattern": "else if \\(existing\\.Required && !requiredFeature\\)",
+      "law": "ProGpuLean.Text.lookup_plan_preserves_required"
     },
     {
       "id": "text.cs_avalonia_y_offset_negated",
       "file": "src/ProGPU.Avalonia.Rendering/ProGpuTextShaper.cs",
-      "pattern": "-glyph\\.OffsetY \\* textScale"
+      "pattern": "-glyph\\.OffsetY \\* textScale",
+      "law": "ProGpuLean.Text.avalonia_y_offset_negation_involution"
     },
     {
       "id": "text.cs_skfont_contains_encoded_parity",
       "file": "src/SkiaSharp/SKFont.Text.cs",
-      "pattern": "if \\(!TryCountEncodedGlyphs\\(text, encoding, out var count\\) \\|\\| count == 0\\)"
+      "pattern": "if \\(!TryCountEncodedGlyphs\\(text, encoding, out var count\\) \\|\\| count == 0\\)",
+      "law": "ProGpuLean.Src.Compat.SkiaSharp.RootP9Files1.skfont_text_lifecycle_close_fail_closed"
     },
     {
       "id": "text.cs_interop_linebreak_pinned",
       "file": "src/ProGPU.Backend.Native/NativeTextLineBreakInterop.cs",
-      "pattern": "fixed \\(NativeTextLineBreakRequirements\\* requirementsPtr = &requirements\\)"
+      "pattern": "fixed \\(NativeTextLineBreakRequirements\\* requirementsPtr = &requirements\\)",
+      "law": "ProGpuLean.Src.ProGPU.Backend.Native.RootP9Files2.native_text_line_break_interop_buffer_capacity_and_subslice_safe"
     },
     {
       "id": "phase4.rt_cpu_bvh_sign_preserving_inv_dir",
       "file": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
-      "pattern": "if dir\\[0\\] < 0\\.0 \\{ -1\\.0e8 \\} else \\{ 1\\.0e8 \\}"
+      "pattern": "if dir\\[0\\] < 0\\.0 \\{ -1\\.0e8 \\} else \\{ 1\\.0e8 \\}",
+      "law": "ProGpuLean.Geometry.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab"
     },
     {
       "id": "phase4.icc_type2_continuity_offset",
       "file": "src/ProGPU.Rust/src/image/color_space/icc.rs",
-      "pattern": "2 => Transfer\\(\\[g, a, b, 0\\.0, -b / a, p\\[3\\], p\\[3\\]\\]\\),"
+      "pattern": "2 => Transfer\\(\\[g, a, b, 0\\.0, -b / a, p\\[3\\], p\\[3\\]\\]\\),",
+      "law": "ProGpuLean.Imaging.icc_parametric_type2_continuity"
     },
     {
       "id": "phase4.canvas_axis_rejects_perspective",
       "file": "src/ProGPU.Rust/src/canvas/clip.rs",
-      "pattern": "!matrix\\.has_perspective\\(\\) && matrix\\.0\\[3\\]\\.abs\\(\\) <= 0\\.0001"
+      "pattern": "!matrix\\.has_perspective\\(\\) && matrix\\.0\\[3\\]\\.abs\\(\\) <= 0\\.0001",
+      "law": "ProGpuLean.Geometry.canvas_axis_clip_rejects_perspective"
     },
     {
       "id": "phase4.resize_premul_rgb_le_alpha",
       "file": "src/ProGPU.Rust/src/image/raster/resize.rs",
-      "pattern": "premul_bicubic_clamp_preserves_invariant"
+      "pattern": "premul_bicubic_clamp_preserves_invariant",
+      "law": "ProGpuLean.Imaging.premul_bicubic_clamp_preserves_invariant"
     },
     {
       "id": "phase4.backend_gpu_buffer_checked_write",
       "file": "src/ProGPU.Backend/GpuBuffer.cs",
-      "pattern": "if \\(offsetBytes > Size \\|\\| dataSize > Size - offsetBytes\\)"
+      "pattern": "if \\(offsetBytes > Size \\|\\| dataSize > Size - offsetBytes\\)",
+      "law": "ProGpuLean.Runtime.webgpu_checked_write_bounds"
     },
     {
       "id": "phase4.compute_blur_float_clamp",
       "file": "src/ProGPU.Compute/ComputeAccelerator.cs",
-      "pattern": "Math\\.Clamp\\(MathF\\.Ceiling\\(Sigma \\* 3f\\), 0f, 128f\\)"
+      "pattern": "Math\\.Clamp\\(MathF\\.Ceiling\\(Sigma \\* 3f\\), 0f, 128f\\)",
+      "law": "ProGpuLean.Src.ProGPU.Compute.RootP9Files.compute_accelerator_clamp_bounds_and_mono"
     },
     {
       "id": "phase4.compute_wavefront_nonzero_bvh_buf",
       "file": "src/ProGPU.Compute/WavefrontVectorEngine.cs",
-      "pattern": "uint bvhBufferSize = Math\\.Max\\(1u, \\(uint\\)_bvhNodes\\.Count\\)"
+      "pattern": "uint bvhBufferSize = Math\\.Max\\(1u, \\(uint\\)_bvhNodes\\.Count\\)",
+      "law": "ProGpuLean.Geometry.wavefront_dispatch_covers"
     },
     {
       "id": "phase4.win2d_dips_rejects_2pow31",
       "file": "src/ProGPU.Win2D/CanvasContracts.cs",
-      "pattern": "rounded >= 2147483648\\.0f"
+      "pattern": "rounded >= 2147483648\\.0f",
+      "law": "ProGpuLean.Runtime.win2d_dips_rejects_two_pow_31"
     },
     {
       "id": "phase4.charts_safe_zoom_clamp",
       "file": "src/ProGPU.WinUI.Charts/ChartControl.cs",
-      "pattern": "double clampedStart = Math\\.Clamp\\(start, 0\\.0, 98\\.0\\);"
+      "pattern": "double clampedStart = Math\\.Clamp\\(start, 0\\.0, 98\\.0\\);",
+      "law": "ProGpuLean.WinUI.charts_safe_zoom_range_invariant"
     },
     {
       "id": "phase4.dxf_sab_checked_advance",
       "file": "src/ProGPU.Dxf/AcisSabParser.cs",
-      "pattern": "safeLen <= dataEnd - \\(pos \\+ 5\\)"
+      "pattern": "safeLen <= dataEnd - \\(pos \\+ 5\\)",
+      "law": "ProGpuLean.Geometry.dxf_sab_checked_advance_in_bounds"
     },
     {
       "id": "compression.cpp_deflate_max_dist",
       "file": "src/ProGPU.Native/src/Compression/progpu_native_deflate.cpp",
       "pattern": "copy_distance > (32768)U",
-      "expected": "32768"
+      "expected": "32768",
+      "law": "ProGpuLean.Src.ProGpuNative.Compression.RootP9Files.progpu_native_deflate_module_exports_contract"
     },
     {
       "id": "compression.cpp_adler32_mod",
       "file": "src/ProGPU.Native/src/Compression/progpu_native_zlib.cpp",
       "pattern": "constexpr std::uint32_t modulus = (65521)U;",
-      "expected": "65521"
+      "expected": "65521",
+      "law": "ProGpuLean.Imaging.adler32_step_in_bounds"
     },
     {
       "id": "compression.cpp_gzip_min_size",
       "file": "src/ProGPU.Native/src/Compression/progpu_native_gzip.cpp",
       "pattern": "if \\(input\\.size\\(\\) < (18)U\\)",
-      "expected": "18"
+      "expected": "18",
+      "law": "ProGpuLean.Src.ProGpuNative.Compression.RootP9Files.progpu_native_gzip_buffer_capacity_and_subslice_safe"
     },
     {
       "id": "image.png_adam7_passes",
       "file": "src/ProGPU.Rust/src/image/png/layout.rs",
       "pattern": "pub passes: \\[Pass; (7)\\]",
-      "expected": "7"
+      "expected": "7",
+      "law": "ProGpuLean.Imaging.png_adam7_total_pixels_exact"
     },
     {
       "id": "image.premul_exact_div255",
       "file": "src/ProGPU.Rust/src/image/raster/color.rs",
-      "pattern": "\\(\\(u32::from\\(v\\) \\* u32::from\\(alpha\\) \\+ 127\\) / 255\\)"
+      "pattern": "\\(\\(u32::from\\(v\\) \\* u32::from\\(alpha\\) \\+ 127\\) / 255\\)",
+      "law": "ProGpuLean.Imaging.premul_fast_exact_and_bounded"
     },
     {
       "id": "archive.current_version",
       "file": "src/ProGPU.Rust/src/picture_archive.rs",
       "pattern": "pub const CURRENT_VERSION: i32 = (10);",
-      "expected": "10"
+      "expected": "10",
+      "law": "ProGpuLean.Imaging.picture_archive_command_count_bounded"
     },
     {
       "id": "archive.max_depth",
       "file": "src/ProGPU.Rust/src/picture_archive.rs",
       "pattern": "const MAX_DEPTH: u32 = (64);",
-      "expected": "64"
+      "expected": "64",
+      "law": "ProGpuLean.Imaging.picture_archive_command_count_bounded"
     },
     {
       "id": "scene_wire.magic",
       "file": "src/ProGPU.Rust/src/native_scene/wire/constants.rs",
       "pattern": "pub const SCENE_STREAM_MAGIC: u32 = (827541328);",
-      "expected": "827541328"
+      "expected": "827541328",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.WireP9Files.wire_constants_bounded_clamp_order_safe"
     },
     {
       "id": "scene_wire.max_stack_depth",
       "file": "src/ProGPU.Rust/src/native_scene/wire/constants.rs",
       "pattern": "pub const SCENE_MAX_STACK_DEPTH: u32 = (64);",
-      "expected": "64"
+      "expected": "64",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.WireP9Files.wire_constants_bounded_clamp_order_safe"
     },
     {
       "id": "scene_wire.max_materialized_layers",
       "file": "src/ProGPU.Rust/src/native_scene/wire/constants.rs",
       "pattern": "pub const SCENE_MAX_MATERIALIZED_LAYERS: u32 = (16);",
-      "expected": "16"
+      "expected": "16",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.WireP9Files.wire_constants_bounded_clamp_order_safe"
     },
     {
       "id": "mil.packet_framing_guard",
       "file": "src/ProGPU.Rust/src/native_scene/mil/protocol.rs",
-      "pattern": "if bytes < 8 \\|\\| bytes & 3 != 0 \\|\\| bytes as usize > remaining\\.len\\(\\)"
+      "pattern": "if bytes < 8 \\|\\| bytes & 3 != 0 \\|\\| bytes as usize > remaining\\.len\\(\\)",
+      "law": "ProGpuLean.Scene.mil_packet_strict_progress"
     },
     {
       "id": "backend.buffer_cap_halving_guard",
       "file": "src/ProGPU.Native/src/Backend/progpu_native_buffer_capacity.hpp",
-      "pattern": "capacity = capacity > maximum / 2U"
+      "pattern": "capacity = capacity > maximum / 2U",
+      "law": "ProGpuLean.Scene.buffer_capacity_encloses_required"
     },
     {
       "id": "path_bool.cpp_max_instr",
       "file": "src/ProGPU.Native/src/Scene/progpu_native_path_boolean_validation.hpp",
       "pattern": "maximum_instruction_count = (63)U;",
-      "expected": "63"
+      "expected": "63",
+      "law": "ProGpuLean.Geometry.path_bool_flag_pack_injective"
     },
     {
       "id": "path_bool.cpp_max_stack",
       "file": "src/ProGPU.Native/src/Scene/progpu_native_path_boolean_validation.hpp",
       "pattern": "maximum_stack_depth = (16)U;",
-      "expected": "16"
+      "expected": "16",
+      "law": "ProGpuLean.Geometry.path_bool_flag_pack_injective"
     },
     {
       "id": "rt.bvh_max_depth",
       "file": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
       "pattern": "const MAX_DEPTH: u32 = (28);",
-      "expected": "28"
+      "expected": "28",
+      "law": "ProGpuLean.Geometry.rt_bvh_stack_accommodates_max_depth"
     },
     {
       "id": "effects.max_effects",
       "file": "src/ProGPU.Rust/src/effects.rs",
       "pattern": "pub const MAX_EFFECTS: usize = (8);",
-      "expected": "8"
+      "expected": "8",
+      "law": "ProGpuLean.Scene.effect_ping_pong_hazard_free"
     },
     {
       "id": "hit_query.max_results",
       "file": "src/ProGPU.Rust/src/hit_query.rs",
       "pattern": "pub const MAX_HIT_RESULTS: usize = (256);",
-      "expected": "256"
+      "expected": "256",
+      "law": "ProGpuLean.Geometry.hit_page_layout_non_overlapping"
     },
     {
       "id": "shader_effect.d3d9_len_bounds",
       "file": "src/ProGPU.Rust/src/shader_effect/bytecode.rs",
-      "pattern": "if !\\(8\\.\\.=65536\\)\\.contains\\(&bytecode\\.len\\(\\)\\)"
+      "pattern": "if !\\(8\\.\\.=65536\\)\\.contains\\(&bytecode\\.len\\(\\)\\)",
+      "law": "ProGpuLean.Imaging.d3d9_reg_type_standard_vectors"
     },
     {
       "id": "winui.dp_source_animation",
       "file": "src/ProGPU.WinUI/Core/DependencyObject.cs",
       "pattern": "public const byte SourceAnimation = (\\d+);",
-      "expected": "4"
+      "expected": "4",
+      "law": "ProGpuLean.WinUI.winui_dp_animation_dominates"
     },
     {
       "id": "winui.dispatcher_pool_cap",
       "file": "src/ProGPU.WinUI/Dispatching/DispatcherQueue.cs",
       "pattern": "private const int MaximumRetainedWorkItems = (\\d+);",
-      "expected": "256"
+      "expected": "256",
+      "law": "ProGpuLean.WinUI.winui_dispatcher_high_dominates"
     },
     {
       "id": "winui.frame_default_cache",
       "file": "src/ProGPU.WinUI/Controls/Frame.cs",
       "pattern": "private int _cacheSize = (\\d+);",
-      "expected": "10"
+      "expected": "10",
+      "law": "ProGpuLean.WinUI.winui_frame_back_forward_roundtrip"
     },
     {
       "id": "backend.readback_row_align",
       "file": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
       "pattern": "\\(unaligned \\+ (255UL)\\) & ~255UL;",
-      "expected": "255UL"
+      "expected": "255UL",
+      "law": "ProGpuLean.Runtime.webgpu_align256_sound"
     },
     {
       "id": "backend.mip_shift_guard",
       "file": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
       "pattern": "if \\(mipLevel >= (\\d+)\\)",
-      "expected": "31"
+      "expected": "31",
+      "law": "ProGpuLean.Runtime.webgpu_mip_dimension_exact"
     },
     {
       "id": "directx.stage_stride",
       "file": "src/ProGPU.DirectX/ProGpuDirectXNativeBindingMap.cs",
       "pattern": "private const uint StageStride = (\\d+);",
-      "expected": "512"
+      "expected": "512",
+      "law": "ProGpuLean.Runtime.directx_binding_map_injective"
     },
     {
       "id": "media.us_per_sec",
       "file": "src/ProGPU.Media/Audio/MediaPcmTimelineMath.cs",
       "pattern": "MicrosecondsPerSecond =\\s*(1_000_000L);",
-      "expected": "1_000_000L"
+      "expected": "1_000_000L",
+      "law": "ProGpuLean.Runtime.media_split_timestamp_exact"
     },
     {
       "id": "media.pcm16_max_level",
       "file": "src/ProGPU.Media/Audio/MediaPcm16StereoProcessor.cs",
       "pattern": "internal const double MaximumLevel = (2d);",
-      "expected": "2d"
+      "expected": "2d",
+      "law": "ProGpuLean.Src.ProGPU.Media.AudioP9Files.audio_media_pcm16_stereo_processor_bounded_clamp_order_safe"
     },
     {
       "id": "compute.bvh_leaf_max",
       "file": "src/ProGPU.Compute/BvhBuilder.cs",
       "pattern": "const int MaxPrimitivesPerLeaf = (\\d+);",
-      "expected": "4"
+      "expected": "4",
+      "law": "ProGpuLean.Src.ProGPU.Compute.RootP9Files.bvh_builder_max_primitives_per_leaf_const_bound"
     },
     {
       "id": "vector.fill_rule_nonzero",
       "file": "src/ProGPU.Vector/PathAtlas.cs",
       "pattern": "FillRule\\.Nonzero => (0u),",
-      "expected": "0u"
+      "expected": "0u",
+      "law": "ProGpuLean.Geometry.vector_fill_rule_encoding_involution"
     },
     {
       "id": "avalonia.dirty_region_cap",
       "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDirtyRegion.cs",
       "pattern": "MaximumIndependentRectangles = (\\d+);",
-      "expected": "64"
+      "expected": "64",
+      "law": "ProGpuLean.Scene.avalonia_dirty_region_count_bounded"
     },
     {
       "id": "transpiler.reserved_kw",
       "file": "src/ProGPU.Transpiler/ShaderToyTranspiler.cs",
       "pattern": "\"(ref)\", \"let\", \"var\", \"fn\", \"ptr\"",
-      "expected": "ref"
+      "expected": "ref",
+      "law": "ProGpuLean.Runtime.transpiler_escape_never_reserved"
     },
     {
       "id": "shaders.vector_euclid_aa_filter_width",
       "file": "src/ProGPU.Backend/Shaders/Vector.wgsl",
       "pattern": "select\\(select\\((length\\(vec2<f32>\\(gdx, gdy\\)\\)), abs\\(gdx\\), gdy == 0\\.0\\), abs\\(gdy\\), gdx == 0\\.0\\)",
-      "expected": "length(vec2<f32>(gdx, gdy))"
+      "expected": "length(vec2<f32>(gdx, gdy))",
+      "law": "ProGpuLean.Shaders.euclid_fw_axis_x"
     },
     {
       "id": "shaders.native_stroke_hoisted_local_derivs",
       "file": "src/ProGPU.Native/Shaders/NativeStroke.wgsl",
       "pattern": "let localDx = (dpdx\\(input\\.localPos\\));\\s*let localDy = dpdy\\(input\\.localPos\\);",
-      "expected": "dpdx(input.localPos)"
+      "expected": "dpdx(input.localPos)",
+      "law": "ProGpuLean.Shaders.quad_abs_fold_vanishes_witness"
     },
     {
       "id": "shaders.native_analytic_clip_euclid",
       "file": "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl",
       "pattern": "clamp\\((0\\.5 - implicit / antialiasWidth), 0\\.0, 1\\.0\\)",
-      "expected": "0.5 - implicit / antialiasWidth"
+      "expected": "0.5 - implicit / antialiasWidth",
+      "law": "ProGpuLean.Shaders.analytic_clip_interior_exact"
     },
     {
       "id": "compiler.safe_corner_radius_clamp",
       "file": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
       "pattern": "let max_r = (hw\\.min\\(hh\\)\\.max\\(0\\.0\\));",
-      "expected": "hw.min(hh).max(0.0)"
+      "expected": "hw.min(hh).max(0.0)",
+      "law": "ProGpuLean.Shaders.corner_radius_safe_clamp"
     },
     {
       "id": "compiler.exact_glyph_bounds_precull",
       "file": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
       "pattern": "(glyph_precull_exact_vs_256_witness)",
-      "expected": "glyph_precull_exact_vs_256_witness"
+      "expected": "glyph_precull_exact_vs_256_witness",
+      "law": "ProGpuLean.Shaders.glyph_precull_exact_vs_256_witness"
     },
     {
       "id": "wire.record_size_bounds_guard",
       "file": "src/ProGPU.Rust/src/native_scene/wire.rs",
       "pattern": "if bytes\\.len\\(\\) < (Self::WIRE_SIZE) \\{\\s*return None;\\s*\\}",
-      "expected": "Self::WIRE_SIZE"
+      "expected": "Self::WIRE_SIZE",
+      "law": "ProGpuLean.Shaders.wire_record_read_bounds_safe"
     },
     {
       "id": "bindings.progpu_native_align8",
       "file": "bindings/rust/progpu-native/src/scene_writer.rs",
       "pattern": "const fn align8\\(value: u64\\) -> u64 \\{\\s*\\((value \\+ 7\\) & !7)",
-      "expected": "value + 7) & !7"
+      "expected": "value + 7) & !7",
+      "law": "ProGpuLean.Runtime.align8_ge"
     },
     {
       "id": "bindings.progpu_native_unbalanced_stack",
       "file": "bindings/rust/progpu-native/src/scene_writer.rs",
       "pattern": "pub enum SceneWriteError \\{[^}]*(UnbalancedStack)",
-      "expected": "UnbalancedStack"
+      "expected": "UnbalancedStack",
+      "law": "ProGpuLean.Runtime.scope_save_restore_roundtrip"
     },
     {
       "id": "bindings.progpu_native_sys_sdk_libraries_9",
       "file": "bindings/rust/progpu-native-sys/build.rs",
       "pattern": "const SDK_LIBRARIES: \\[&str; (9)\\]",
-      "expected": "9"
+      "expected": "9",
+      "law": "ProGpuLean.Runtime.sdk_and_browser_libraries_valid"
     },
     {
       "id": "bindings.progpu_native_sys_browser_libraries_7",
       "file": "bindings/rust/progpu-native-sys/build.rs",
       "pattern": "const BROWSER_LIBRARIES: \\[&str; (7)\\]",
-      "expected": "7"
+      "expected": "7",
+      "law": "ProGpuLean.Runtime.sdk_and_browser_libraries_valid"
     },
     {
       "id": "bindings.progpu_native_sys_webgpu_sha256",
       "file": "bindings/rust/progpu-native-sys/build.rs",
       "pattern": "sha256: \"(a483031c3fed05ea5dd1c74082a71676c46c5b2b820ccca10da515c033efc997)\"",
-      "expected": "a483031c3fed05ea5dd1c74082a71676c46c5b2b820ccca10da515c033efc997"
+      "expected": "a483031c3fed05ea5dd1c74082a71676c46c5b2b820ccca10da515c033efc997",
+      "law": "ProGpuLean.Runtime.webgpu_header_pin_sha256_valid"
     },
     {
       "id": "windows_path.dupenv_length_guard",
       "file": "src/ProGPU.Rust/windows-path/src/lib.rs",
       "pattern": "if status != 0 \\|\\| buffer\\.0\\.is_null\\(\\) \\|\\| (length < 2)",
-      "expected": "length < 2"
+      "expected": "length < 2",
+      "law": "ProGpuLean.Runtime.dupenv_slice_nonempty_and_bounded"
     },
     {
       "id": "browser_npm.transport_64mib_limit",
       "file": "src/ProGPU.Native/browser/npm/scene.js",
       "pattern": "const limit = (64 \\* 1024 \\* 1024);",
-      "expected": "64 * 1024 * 1024"
+      "expected": "64 * 1024 * 1024",
+      "law": "ProGpuLean.Runtime.browser_writer_grow_rejects_over_64mib"
     },
     {
       "id": "browser_npm.gradient_stop_bounds",
       "file": "src/ProGPU.Native/browser/npm/scene.js",
       "pattern": "value\\.stops\\.length < (2) \\|\\| value\\.stops\\.length > 65536",
-      "expected": "2"
+      "expected": "2",
+      "law": "ProGpuLean.Runtime.gradient_stops_valid_bounds"
     },
     {
       "id": "browser_npm.pack_wasm_magic",
       "file": "eng/progpu-pack-npm.mjs",
       "pattern": "Buffer\\.from\\(\\[(0,97,115,109,1,0,0,0)\\]\\)",
-      "expected": "0,97,115,109,1,0,0,0"
+      "expected": "0,97,115,109,1,0,0,0",
+      "law": "ProGpuLean.Runtime.npm_wasm_magic_and_flat_name_valid"
     },
     {
       "id": "nuget.dx12_rid_windows_only",
       "file": "src/ProGPU.Backend.Dx12/buildTransitive/ProGPU.Backend.Dx12.targets",
       "pattern": "'\\$\\(RuntimeIdentifier\\)' == '(win-x64)' Or '\\$\\(RuntimeIdentifier\\)' == 'win-arm64'",
-      "expected": "win-x64"
+      "expected": "win-x64",
+      "law": "ProGpuLean.Runtime.dx12_rid_windows_only"
     },
     {
       "id": "nuget.binary_compat_payload_check",
       "file": "src/ProGPU.BinaryCompatibility/build/ProGPU.BinaryCompatibility.targets",
       "pattern": "!Exists\\('\\$\\(_ProGpuBinaryCompatibilityPayload\\)\\\\(SkiaSharp\\.dll)'\\)",
-      "expected": "SkiaSharp.dll"
+      "expected": "SkiaSharp.dll",
+      "law": "ProGpuLean.Runtime.binary_compat_opt_in_requires_payload"
     },
     {
       "id": "nuget.native_sdk_packable",
       "file": "src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj",
       "pattern": "<IsPackable>(true)</IsPackable>",
-      "expected": "true"
+      "expected": "true",
+      "law": "ProGpuLean.DirectManaged.native_sdk_archive_only_policy"
     },
     {
       "id": "direct.android.scroll_precise",
       "file": "src/ProGPU.Android/AndroidScrollDeltaPolicy.cs",
-      "pattern": "return new AndroidScrollDelta\\(x, y, IsPrecise: x != 0f \\|\\| y != 0f\\);"
+      "pattern": "return new AndroidScrollDelta\\(x, y, IsPrecise: x != 0f \\|\\| y != 0f\\);",
+      "law": "ProGpuLean.DirectManaged.android_scroll_density_pos_and_precise_iff"
     },
     {
       "id": "direct.android_media.pcm_channels",
       "file": "src/ProGPU.Android.Media/AndroidPcm16Mixer.cs",
-      "pattern": "if \\(channelCount is not \\(1u or 2u\\)\\)"
+      "pattern": "if \\(channelCount is not \\(1u or 2u\\)\\)",
+      "law": "ProGpuLean.DirectManaged.android_pcm16_mix_slice_in_bounds"
     },
     {
       "id": "direct.apple_media.tap_channels",
       "file": "src/ProGPU.Apple.Media/AppleAudioEffectGraph.cs",
-      "pattern": "value\\.ChannelsPerFrame is >= 1 and <= 64;"
+      "pattern": "value\\.ChannelsPerFrame is >= 1 and <= 64;",
+      "law": "ProGpuLean.DirectManaged.apple_audio_tap_frame_stride_bounded"
     },
     {
       "id": "direct.avalonia.iosurface_pitch",
       "file": "src/ProGPU.Avalonia/GpuSharingInterop.cs",
-      "pattern": "uint bytesPerRow = \\(width \\* 4 \\+ 255\\) & ~255u;"
+      "pattern": "uint bytesPerRow = \\(width \\* 4 \\+ 255\\) & ~255u;",
+      "law": "ProGpuLean.DirectManaged.avalonia_iosurface_pitch_256_aligned"
     },
     {
       "id": "direct.avalonia_rendering_v11.define",
       "file": "src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj",
-      "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>"
+      "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>",
+      "law": "ProGpuLean.DirectManaged.avalonia_rendering_v11_contract_valid"
     },
     {
       "id": "direct.avalonia_silknet.fb_growth",
       "file": "src/ProGPU.Avalonia.SilkNet/FramebufferStorage.cs",
-      "pattern": ": _capacity <= int\\.MaxValue / 2"
+      "pattern": ": _capacity <= int\\.MaxValue / 2",
+      "law": "ProGpuLean.DirectManaged.silknet_fb_growth_ge_req_and_no_overflow"
     },
     {
       "id": "direct.avalonia_silknet_v11.define",
       "file": "src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj",
-      "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>"
+      "pattern": "<DefineConstants>\\$\\(DefineConstants\\);AVALONIA11</DefineConstants>",
+      "law": "ProGpuLean.DirectManaged.avalonia_silknet_v11_contract_valid"
     },
     {
       "id": "direct.avalonia_skia_compat.forward",
       "file": "src/ProGPU.Avalonia.Skia.BinaryCompatibility/TypeForwards.cs",
-      "pattern": "\\[assembly: TypeForwardedTo\\(typeof\\(Avalonia\\.Skia\\.ISkiaSharpApiLeaseFeature\\)\\)\\]"
+      "pattern": "\\[assembly: TypeForwardedTo\\(typeof\\(Avalonia\\.Skia\\.ISkiaSharpApiLeaseFeature\\)\\)\\]",
+      "law": "ProGpuLean.DirectManaged.avalonia_skia_compat_forwards_complete_and_unique"
     },
     {
       "id": "direct.backend_native.tile_composite",
       "file": "src/ProGPU.Backend.Native/NativeSceneTileComposite.cs",
-      "pattern": "AddressU <= 2 && AddressV <= 2 && Reserved == 0 && Reserved0 == 0 && Reserved1 == 0 &&"
+      "pattern": "AddressU <= 2 && AddressV <= 2 && Reserved == 0 && Reserved0 == 0 && Reserved1 == 0 &&",
+      "law": "ProGpuLean.DirectManaged.backend_native_tile_composite_valid_iff"
     },
     {
       "id": "direct.backend_tests.frame_insets",
       "file": "src/ProGPU.Backend.Tests/PortableWindowFrameInsetsTests.cs",
-      "pattern": "Assert\\.False\\(new PortableWindowFrameInsets\\(left, top, right, bottom\\)\\.IsValid\\);"
+      "pattern": "Assert\\.False\\(new PortableWindowFrameInsets\\(left, top, right, bottom\\)\\.IsValid\\);",
+      "law": "ProGpuLean.DirectManaged.backend_tests_frame_insets_valid_nonneg_sums"
     },
     {
       "id": "direct.direct2d.recorder_dpi",
       "file": "src/ProGPU.Direct2D/ProGpuDirect2DSceneRecorder.cs",
-      "pattern": "!float\\.IsFinite\\(DpiX\\) \\|\\| !float\\.IsFinite\\(DpiY\\) \\|\\| DpiX <= 0f \\|\\| DpiY <= 0f\\)"
+      "pattern": "!float\\.IsFinite\\(DpiX\\) \\|\\| !float\\.IsFinite\\(DpiY\\) \\|\\| DpiX <= 0f \\|\\| DpiY <= 0f\\)",
+      "law": "ProGpuLean.DirectManaged.direct2d_recorder_target_positive_area"
     },
     {
       "id": "direct.fonts_inter.slant_penalty",
       "file": "src/ProGPU.Fonts.Inter/InterFontFamily.cs",
-      "pattern": "\\(candidate\\.Style\\.Slant == slant \\? 0 : 10_000\\);"
+      "pattern": "\\(candidate\\.Style\\.Slant == slant \\? 0 : 10_000\\);",
+      "law": "ProGpuLean.DirectManaged.fonts_inter_slant_match_strictly_dominates_weight"
     },
     {
       "id": "direct.fonts_noto.symbols_fallback",
       "file": "src/ProGPU.Fonts.Noto/NotoFontFamily.cs",
-      "pattern": "manager\\.RegisterFont\\(SymbolsFamilyName, s_symbols, FontStyleRequest\\.Normal, isFallback: true\\);"
+      "pattern": "manager\\.RegisterFont\\(SymbolsFamilyName, s_symbols, FontStyleRequest\\.Normal, isFallback: true\\);",
+      "law": "ProGpuLean.DirectManaged.fonts_noto_symbols_precedes_cjk"
     },
     {
       "id": "direct.linux_media.nal_quarter_cap",
       "file": "src/ProGPU.Linux.Media/IsoBmffNalAccessUnitReader.cs",
-      "pattern": "if \\(largestSample > MaximumAccessUnitBytes / 4\\)"
+      "pattern": "if \\(largestSample > MaximumAccessUnitBytes / 4\\)",
+      "law": "ProGpuLean.DirectManaged.linux_media_largest_sample_quarter_cap"
     },
     {
       "id": "direct.media_scene.clamp_norm_rect",
       "file": "src/ProGPU.Media.Scene/MediaVideoPresentation.cs",
-      "pattern": "float width = Math\\.Clamp\\(value\\.Z, 0f, 1f - x\\);"
+      "pattern": "float width = Math\\.Clamp\\(value\\.Z, 0f, 1f - x\\);",
+      "law": "ProGpuLean.DirectManaged.media_scene_norm_rect_contained_in_unit"
     },
     {
       "id": "direct.native_benchmarks.stereo_even",
       "file": "src/ProGPU.Native.Benchmarks/Pcm16SimdBenchmark.cs",
-      "pattern": "destination\\[frame \\* 2\\] = left\\[frame\\];"
+      "pattern": "destination\\[frame \\* 2\\] = left\\[frame\\];",
+      "law": "ProGpuLean.DirectManaged.benchmarks_stereo_interleave_disjoint_in_bounds"
     },
     {
       "id": "direct.native_managed_sample.half_w",
       "file": "src/ProGPU.Native.ManagedSample/Program.cs",
-      "pattern": "uint width = softwareAdapterQualification \\? fullWidth / 2U : fullWidth;"
+      "pattern": "uint width = softwareAdapterQualification \\? fullWidth / 2U : fullWidth;",
+      "law": "ProGpuLean.DirectManaged.managed_sample_dims_positive_and_exact_half"
     },
     {
       "id": "direct.native_sdk.no_build_output",
       "file": "src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj",
-      "pattern": "<IncludeBuildOutput>false</IncludeBuildOutput>"
+      "pattern": "<IncludeBuildOutput>false</IncludeBuildOutput>",
+      "law": "ProGpuLean.DirectManaged.native_sdk_archive_only_policy"
     },
     {
       "id": "direct.samples_activity.si_decimals",
       "file": "src/ProGPU.Samples.ActivityMonitor/Presentation/ActivityMetricFormatter.cs",
-      "pattern": "int decimals = suffix == 0 \\? 0 : value >= 100 \\? 0 : value >= 10 \\? 1 : 2;"
+      "pattern": "int decimals = suffix == 0 \\? 0 : value >= 100 \\? 0 : value >= 10 \\? 1 : 2;",
+      "law": "ProGpuLean.DirectManaged.activity_monitor_si_decimals_bounded"
     },
     {
       "id": "direct.samples_android.dispose_reg",
       "file": "src/ProGPU.Samples.Android/Program.cs",
-      "pattern": "_mediaRegistration\\?\\.Dispose\\(\\);"
+      "pattern": "_mediaRegistration\\?\\.Dispose\\(\\);",
+      "law": "ProGpuLean.DirectManaged.samples_android_media_lifecycle_balanced"
     },
     {
       "id": "direct.samples_avalonia.percentile",
       "file": "src/ProGPU.Samples.Avalonia/AvaloniaSampleBenchmark.cs",
-      "pattern": "int upperIndex = Math\\.Min\\(count - 1, lowerIndex \\+ 1\\);"
+      "pattern": "int upperIndex = Math\\.Min\\(count - 1, lowerIndex \\+ 1\\);",
+      "law": "ProGpuLean.DirectManaged.samples_avalonia_percentile_indices_valid"
     },
     {
       "id": "direct.samples_browser.worklet_gain",
       "file": "src/ProGPU.Samples.Browser/wwwroot/progpu-audio-worklet-smoke.js",
-      "pattern": "target\\[frame\\] = source\\[frame\\] \\* this\\.gain;"
+      "pattern": "target\\[frame\\] = source\\[frame\\] \\* this\\.gain;",
+      "law": "ProGpuLean.DirectManaged.samples_browser_worklet_gain_nonneg"
     },
     {
       "id": "direct.samples_desktop.rgba_len",
       "file": "src/ProGPU.Samples.Desktop/NativeRepresentativeSceneSample.cs",
-      "pattern": "if \\(imagePixels\\.Length != ImageWidth \\* ImageHeight \\* 4\\)"
+      "pattern": "if \\(imagePixels\\.Length != ImageWidth \\* ImageHeight \\* 4\\)",
+      "law": "ProGpuLean.DirectManaged.samples_desktop_rgba_size_and_counts"
     },
     {
       "id": "direct.samples_uno.delta_clamp",
       "file": "src/ProGPU.Samples.Uno/ProGPU.Samples.Uno/MainPage.xaml.cs",
-      "pattern": "if \\(delta > 0\\.1\\) delta = 0\\.016;"
+      "pattern": "if \\(delta > 0\\.1\\) delta = 0\\.016;",
+      "law": "ProGpuLean.DirectManaged.samples_uno_frame_delta_bounded"
     },
     {
       "id": "direct.samples_ios.aot_interpreter",
       "file": "src/ProGPU.Samples.iOS/ProGPU.Samples.iOS.csproj",
-      "pattern": "<UseInterpreter Condition=\\\"'\\$\\(Configuration\\)' == 'Debug' or '\\$\\(RuntimeIdentifier\\)' == 'iossimulator-arm64'\\\">true</UseInterpreter>"
+      "pattern": "<UseInterpreter Condition=\\\"'\\$\\(Configuration\\)' == 'Debug' or '\\$\\(RuntimeIdentifier\\)' == 'iossimulator-arm64'\\\">true</UseInterpreter>",
+      "law": "ProGpuLean.DirectManaged.samples_ios_release_device_is_pure_aot"
     },
     {
       "id": "direct.tests_headless.adler32_mod",
       "file": "src/ProGPU.Tests.Headless/PngEncoder.cs",
-      "pattern": "s1 = \\(s1 \\+ data\\[i\\]\\) % 65521;"
+      "pattern": "s1 = \\(s1 \\+ data\\[i\\]\\) % 65521;",
+      "law": "ProGpuLean.DirectManaged.tests_headless_adler32_pack_lossless"
     },
     {
       "id": "direct.text_shaping.buffer_grow",
       "file": "src/ProGPU.Text.Shaping/ShapingBuffer.cs",
-      "pattern": "Math\\.Max\\(capacity, Math\\.Max\\(32, checked\\(current\\.Length \\* 2\\)\\)\\)\\);"
+      "pattern": "Math\\.Max\\(capacity, Math\\.Max\\(32, checked\\(current\\.Length \\* 2\\)\\)\\)\\);",
+      "law": "ProGpuLean.DirectManaged.text_shaping_buffer_growth_bounded"
     },
     {
       "id": "direct.uno.staging_pitch",
       "file": "src/ProGPU.Uno/ProGpuHostControl.cs",
-      "pattern": "_bytesPerRow = \\(unalignedBytesPerRow \\+ 255\\) & ~255u;"
+      "pattern": "_bytesPerRow = \\(unalignedBytesPerRow \\+ 255\\) & ~255u;",
+      "law": "ProGpuLean.DirectManaged.uno_staging_pitch_aligned_and_covers"
     },
     {
       "id": "direct.winrt.software_bitmap_width",
       "file": "src/ProGPU.WinRT/Windows/Graphics/Imaging/SoftwareBitmap.cs",
-      "pattern": "if \\(width <= 0\\)"
+      "pattern": "if \\(width <= 0\\)",
+      "law": "ProGpuLean.DirectManaged.winrt_software_bitmap_valid_and_monotone_dispose"
     },
     {
       "id": "direct.winui_fluent.module_ctor",
       "file": "src/ProGPU.WinUI.Themes.Fluent/FluentThemeResources.cs",
-      "pattern": "RuntimeHelpers\\.RunModuleConstructor\\(typeof\\(FluentThemeResources\\)\\.Module\\.ModuleHandle\\);"
+      "pattern": "RuntimeHelpers\\.RunModuleConstructor\\(typeof\\(FluentThemeResources\\)\\.Module\\.ModuleHandle\\);",
+      "law": "ProGpuLean.DirectManaged.winui_fluent_theme_init_always_reaches_ready"
     },
     {
       "id": "direct.windows_media.blur_positive",
       "file": "src/ProGPU.Windows.Media/WindowsGpuVideoEffectPlan.cs",
-      "pattern": "BlurStandardDeviation > 0f;"
+      "pattern": "BlurStandardDeviation > 0f;",
+      "law": "ProGpuLean.DirectManaged.windows_media_effect_plan_identity_iff"
     },
     {
       "id": "direct.ios.scroll_copysign",
       "file": "src/ProGPU.iOS/IosIndirectScrollPolicy.cs",
-      "pattern": "precise \\|\\| value == 0f \\? value : MathF\\.CopySign\\(1f, value\\);"
+      "pattern": "precise \\|\\| value == 0f \\? value : MathF\\.CopySign\\(1f, value\\);",
+      "law": "ProGpuLean.DirectManaged.ios_scroll_norm_unit_when_imprecise"
     },
     {
       "id": "direct.skiasharp.nibble_or_neg",
       "file": "src/SkiaSharp/SKColor.cs",
-      "pattern": "if \\(\\(alpha \\| red \\| green \\| blue\\) < 0\\)"
+      "pattern": "if \\(\\(alpha \\| red \\| green \\| blue\\) < 0\\)",
+      "law": "ProGpuLean.DirectManaged.skiasharp_nibble_sign_guard_iff"
     },
     {
       "id": "direct.native_browser.row_256",
       "file": "src/ProGPU.Native/browser/progpu_native_browser_evidence.cpp",
-      "pattern": "const std::uint32_t row_bytes = \\(width \\* 4U \\+ 255U\\) & ~255U;"
+      "pattern": "const std::uint32_t row_bytes = \\(width \\* 4U \\+ 255U\\) & ~255U;",
+      "law": "ProGpuLean.DirectNativeRust.native_browser_readback_row_256_aligned"
     },
     {
       "id": "direct.native_include.max_kernel_25",
       "file": "src/ProGPU.Native/include/progpu_native_layer_effects.h",
-      "pattern": "PROGPU_NATIVE_LAYER_EFFECT_MAX_KERNEL_ELEMENTS = 25,"
+      "pattern": "PROGPU_NATIVE_LAYER_EFFECT_MAX_KERNEL_ELEMENTS = 25,",
+      "law": "ProGpuLean.DirectNativeRust.native_include_conv_kernel_indices_in_bounds"
     },
     {
       "id": "direct.native_geometry.dash_even",
       "file": "src/ProGPU.Native/src/Geometry/progpu_native_curve_dash.hpp",
-      "pattern": "\\(source\\.size\\(\\) & 1U\\) == 0U \\? source\\.size\\(\\) : source\\.size\\(\\) \\* 2U;"
+      "pattern": "\\(source\\.size\\(\\) & 1U\\) == 0U \\? source\\.size\\(\\) : source\\.size\\(\\) \\* 2U;",
+      "law": "ProGpuLean.DirectNativeRust.native_geometry_dash_effective_count_even"
     },
     {
       "id": "direct.native_image.png_paeth",
       "file": "src/ProGPU.Native/src/Image/progpu_native_png_filter.cpp",
-      "pattern": "const auto prediction = a \\+ b - c;"
+      "pattern": "const auto prediction = a \\+ b - c;",
+      "law": "ProGpuLean.DirectNativeRust.native_image_png_paeth_range_and_roundtrip"
     },
     {
       "id": "direct.native_mil.cache_u32_guard",
       "file": "src/ProGPU.Native/src/Mil/progpu_native_cache_raster_frame.hpp",
-      "pattern": "if \\(increment && integer == UINT32_MAX\\) return false;"
+      "pattern": "if \\(increment && integer == UINT32_MAX\\) return false;",
+      "law": "ProGpuLean.DirectNativeRust.native_mil_cache_raster_axis_bounded"
     },
     {
       "id": "direct.native_tests.dawn_high_bit",
       "file": "src/ProGPU.Native/tests/progpu_native_dawn_contract_tests.cpp",
-      "pattern": "options\\.flags = 1ULL << 63U;"
+      "pattern": "options\\.flags = 1ULL << 63U;",
+      "law": "ProGpuLean.DirectNativeRust.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {
       "id": "direct.rust_browser.queue_diag",
       "file": "src/ProGPU.Rust/browser/diagnostics.mjs",
-      "pattern": "const newlyCompleted=sequence-state\\.completed;if\\(newlyCompleted>0\\)"
+      "pattern": "const newlyCompleted=sequence-state\\.completed;if\\(newlyCompleted>0\\)",
+      "law": "ProGpuLean.DirectNativeRust.rust_browser_queue_diag_conservation"
     },
     {
       "id": "direct.rust_freetype.common_flags",
       "file": "src/ProGPU.Rust/freetype/src/lib.rs",
-      "pattern": "let common = \\(1 << 3\\) \\| \\(1 << 15\\) \\| \\(1 << 7\\);"
+      "pattern": "let common = \\(1 << 3\\) \\| \\(1 << 15\\) \\| \\(1 << 7\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_freetype_load_flags_injective_and_contains_common"
     },
     {
       "id": "direct.rust_backdrop.extent_min1",
       "file": "src/ProGPU.Rust/src/backdrop/vertices.rs",
-      "pattern": "let size = image\\.size\\(\\)\\.map\\(\\|v\\| \\(v as f32\\)\\.max\\(1\\.0\\)\\);"
+      "pattern": "let size = image\\.size\\(\\)\\.map\\(\\|v\\| \\(v as f32\\)\\.max\\(1\\.0\\)\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_backdrop_extent_positive_and_subrect_in_unit"
     },
     {
       "id": "direct.rust_effects.wg16_div_ceil",
       "file": "src/ProGPU.Rust/src/effects/gpu.rs",
-      "pattern": "let workgroups = size\\.map\\(\\|v\\| v\\.div_ceil\\(16\\)\\);"
+      "pattern": "let workgroups = size\\.map\\(\\|v\\| v\\.div_ceil\\(16\\)\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_effects_workgroup16_exact_cover"
     },
     {
       "id": "direct.rust_hit_query.summary_slot",
       "file": "src/ProGPU.Rust/src/hit_query/gpu/readback.rs",
-      "pattern": "let count = self\\.capacity\\.map_or\\(1, \\|n\\| n \\+ 1\\);"
+      "pattern": "let count = self\\.capacity\\.map_or\\(1, \\|n\\| n \\+ 1\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_hit_query_summary_slot_always_in_bounds"
     },
     {
       "id": "direct.rust_image_effect.quat_row0",
       "file": "src/ProGPU.Rust/src/image_effect/managed.rs",
-      "pattern": "\\[1\\.0 - 2\\.0 \\* \\(yy \\+ zz\\), 2\\.0 \\* \\(xy \\+ wz\\), 2\\.0 \\* \\(xz - wy\\), 0\\.0\\],"
+      "pattern": "\\[1\\.0 - 2\\.0 \\* \\(yy \\+ zz\\), 2\\.0 \\* \\(xy \\+ wz\\), 2\\.0 \\* \\(xz - wy\\), 0\\.0\\],",
+      "law": "ProGpuLean.DirectNativeRust.rust_image_effect_quat_row0_norm_sq"
     },
     {
       "id": "direct.rust_image_filter.morph_guard",
       "file": "src/ProGPU.Rust/src/image_filter/parameters.rs",
-      "pattern": "if !matches!\\(self\\.direction, \\[1, 0\\] \\| \\[0, 1\\]\\) \\|\\| self\\.radius > 128 \\|\\| self\\.dilate > 1 \\{"
+      "pattern": "if !matches!\\(self\\.direction, \\[1, 0\\] \\| \\[0, 1\\]\\) \\|\\| self\\.radius > 128 \\|\\| self\\.dilate > 1 \\{",
+      "law": "ProGpuLean.DirectNativeRust.rust_image_filter_morphology_taps_bounded"
     },
     {
       "id": "direct.rust_native_geom.grid_36",
       "file": "src/ProGPU.Rust/src/native_geometry/query/compat/rectangle_boolean.rs",
-      "pattern": "let mut edges = \\[GridEdge::default\\(\\); 36\\];"
+      "pattern": "let mut edges = \\[GridEdge::default\\(\\); 36\\];",
+      "law": "ProGpuLean.DirectNativeRust.rust_native_geometry_two_rect_grid_bounds"
     },
     {
       "id": "direct.rust_paint.shoelace_twice",
       "file": "src/ProGPU.Rust/src/paint/fill_path/winding.rs",
-      "pattern": "twice \\+= previous\\[0\\] \\* current\\[1\\] - current\\[0\\] \\* previous\\[1\\];"
+      "pattern": "twice \\+= previous\\[0\\] \\* current\\[1\\] - current\\[0\\] \\* previous\\[1\\];",
+      "law": "ProGpuLean.DirectNativeRust.rust_paint_shoelace_edge_antisymmetric"
     },
     {
       "id": "direct.rust_pic_archive.max_array",
       "file": "src/ProGPU.Rust/src/picture_archive/io.rs",
-      "pattern": "if count < 0 \\|\\| count as usize > MAX_ARRAY_ELEMENTS \\{"
+      "pattern": "if count < 0 \\|\\| count as usize > MAX_ARRAY_ELEMENTS \\{",
+      "law": "ProGpuLean.DirectNativeRust.rust_picture_archive_nullable_count_roundtrip"
     },
     {
       "id": "direct.rust_runtime_eff.i32_max",
       "file": "src/ProGPU.Rust/src/runtime_effect/bindings.rs",
-      "pattern": "\\.filter\\(\\|&v\\| v <= i32::MAX as usize\\)"
+      "pattern": "\\.filter\\(\\|&v\\| v <= i32::MAX as usize\\)",
+      "law": "ProGpuLean.DirectNativeRust.rust_runtime_effect_uniform_size_aligned4_and_bounded"
     },
     {
       "id": "direct.rust_shader.grad_clamp",
       "file": "src/ProGPU.Rust/src/shader/gradient.rs",
-      "pattern": "let offset = clamp\\(pair\\[1\\]\\.offset, previous, 1\\.0\\);"
+      "pattern": "let offset = clamp\\(pair\\[1\\]\\.offset, previous, 1\\.0\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_shader_gradient_weights_partition_of_unity"
     },
     {
       "id": "direct.rust_shader_toy.space_repeat",
       "file": "src/ProGPU.Rust/src/shader_toy/glsl.rs",
-      "pattern": "normalized\\.push_str\\(&\\\" \\\"\\.repeat\\(remove\\.len\\(\\)\\)\\);"
+      "pattern": "normalized\\.push_str\\(&\\\" \\\"\\.repeat\\(remove\\.len\\(\\)\\)\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_shader_toy_redaction_preserves_byte_length"
     },
     {
       "id": "direct.rust_vector.round_rect_scale",
       "file": "src/ProGPU.Rust/src/vector/round_rect.rs",
-      "pattern": "scale = minimum\\(scale, self\\.height\\(\\) / \\(t \\+ b\\)\\);"
+      "pattern": "scale = minimum\\(scale, self\\.height\\(\\) / \\(t \\+ b\\)\\);",
+      "law": "ProGpuLean.DirectNativeRust.rust_vector_round_rect_scaled_radii_non_overlap"
     },
     {
       "id": "direct.rust_tests.ray_luma",
       "file": "src/ProGPU.Rust/tests/ray_tracing.rs",
-      "pattern": "let luma = \\(\\(u16::from\\(px\\[0\\]\\) \\+ u16::from\\(px\\[1\\]\\) \\+ u16::from\\(px\\[2\\]\\)\\) / 3\\) as u8;"
+      "pattern": "let luma = \\(\\(u16::from\\(px\\[0\\]\\) \\+ u16::from\\(px\\[1\\]\\) \\+ u16::from\\(px\\[2\\]\\)\\) / 3\\) as u8;",
+      "law": "ProGpuLean.DirectNativeRust.rust_tests_ray_tracing_luma_bounds"
     },
     {
       "id": "direct.backend_dawn.present_policy",
       "file": "src/ProGPU.Backend.Dawn/DawnSurfacePresentModePolicy.cs",
-      "pattern": "internal static W\\.PresentMode Select\\(bool vsync, ReadOnlySpan<W\\.PresentMode> modes\\)"
+      "pattern": "internal static W\\.PresentMode Select\\(bool vsync, ReadOnlySpan<W\\.PresentMode> modes\\)",
+      "law": "ProGpuLean.Runtime.dawn_present_mode_in_inventory"
     },
     {
       "id": "direct.browser.media_comp_wgsl",
       "file": "src/ProGPU.Browser/Shaders/BrowserMediaComposition.wgsl",
-      "pattern": "fn fs_main\\(input: VertexOutput\\) -> @location\\(0\\) vec4<f32> \\{"
+      "pattern": "fn fs_main\\(input: VertexOutput\\) -> @location\\(0\\) vec4<f32> \\{",
+      "law": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
     },
     {
       "id": "direct.layout.grid_length_star",
       "file": "src/ProGPU.Layout/LayoutContainers.cs",
-      "pattern": "public static GridLength Star\\(float weight = 1f\\) => new\\(weight, GridUnitType\\.Star\\);"
+      "pattern": "public static GridLength Star\\(float weight = 1f\\) => new\\(weight, GridUnitType\\.Star\\);",
+      "law": "ProGpuLean.WinUI.layout_grid_zero_star_safe"
     },
     {
       "id": "direct.media_editing.media_clip",
       "file": "src/ProGPU.Media.Editing/MediaEditing.cs",
-      "pattern": "public sealed class MediaClip"
+      "pattern": "public sealed class MediaClip",
+      "law": "ProGpuLean.Runtime.media_clip_trim_conservation"
     },
     {
       "id": "direct.native_d2d.valid_color",
       "file": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_render_target.cpp",
-      "pattern": "\\[\\[nodiscard\\]\\] bool valid_color\\(const color_f& value\\) noexcept"
+      "pattern": "\\[\\[nodiscard\\]\\] bool valid_color\\(const color_f& value\\) noexcept",
+      "law": "ProGpuLean.Geometry.d2d_scope_rejects_mismatch"
     },
     {
       "id": "direct.native_hit.page_layout",
       "file": "src/ProGPU.Native/src/HitTesting/progpu_native_hit_testing_validation.hpp",
-      "pattern": "struct hit_test_page_layout final \\{"
+      "pattern": "struct hit_test_page_layout final \\{",
+      "law": "ProGpuLean.Geometry.hit_bvh_forward_child_acyclic"
     },
     {
       "id": "direct.rust_comp.cached_picture",
       "file": "src/ProGPU.Rust/src/composition/cached_picture.rs",
-      "pattern": "pub struct CachedPictureSnapshot \\{"
+      "pattern": "pub struct CachedPictureSnapshot \\{",
+      "law": "ProGpuLean.Scene.scene_residency_budget_conserves"
     },
     {
       "id": "direct.rust_mask.clip_path",
       "file": "src/ProGPU.Rust/src/mask/clip.rs",
-      "pattern": "pub struct ClipPath \\{"
+      "pattern": "pub struct ClipPath \\{",
+      "law": "ProGpuLean.Geometry.align16_multiple_and_ge"
     },
     {
       "id": "direct.rust_mesh3d.proj_camera",
       "file": "src/ProGPU.Rust/src/mesh3d/camera.rs",
-      "pattern": "pub struct ProjectionCamera \\{"
+      "pattern": "pub struct ProjectionCamera \\{",
+      "law": "ProGpuLean.Geometry.mesh3d_perspective_depth_endpoints"
     },
     {
       "id": "direct.rust_path.atlas_border2",
       "file": "src/ProGPU.Rust/src/path/managed_atlas/packing.rs",
       "pattern": "const BORDER: u32 = (2);",
-      "expected": "2"
+      "expected": "2",
+      "law": "ProGpuLean.Text.maxRectsSplit_sound"
     },
     {
       "id": "direct.rust_renderer.bounded_mask",
       "file": "src/ProGPU.Rust/src/renderer/bounded_mask/pipeline.rs",
-      "pattern": "pub\\(in crate::renderer\\) struct BoundedMaskPipelines \\{"
+      "pattern": "pub\\(in crate::renderer\\) struct BoundedMaskPipelines \\{",
+      "law": "ProGpuLean.Shaders.r8unorm_dstAlpha_breaks_all_6_modes"
     },
     {
       "id": "direct.rust_scene.layer_blend",
       "file": "src/ProGPU.Rust/src/scene/layer.rs",
-      "pattern": "pub enum LayerBlend \\{"
+      "pattern": "pub enum LayerBlend \\{",
+      "law": "ProGpuLean.Scene.scene_builder_push_pop_layer_roundtrip"
     },
     {
       "id": "direct.scene_native.brush_table",
       "file": "src/ProGPU.Scene.Native/NativeBrushTableBuilder.cs",
       "pattern": "const int recordsPerFamily = (4);",
-      "expected": "4"
+      "expected": "4",
+      "law": "ProGpuLean.Scene.scene_arena_slice_in_bounds"
     },
     {
       "id": "direct.tests.binary_glyph_trace",
       "file": "src/ProGPU.Tests/Shaders/BinaryGlyphVisitTrace.wgsl",
-      "pattern": "fn cs_trace\\(@builtin\\(workgroup_id\\) group: vec3<u32>, @builtin\\(local_invocation_index\\) lane: u32\\) \\{"
+      "pattern": "fn cs_trace\\(@builtin\\(workgroup_id\\) group: vec3<u32>, @builtin\\(local_invocation_index\\) lane: u32\\) \\{",
+      "law": "ProGpuLean.Shaders.binaryGlyphVisitTrace_lane_bounds"
     },
     {
       "id": "direct.virtualization.hipow2",
       "file": "src/ProGPU.Virtualization/VariableSizeIndex.cs",
-      "pattern": "private static int HighestPowerOfTwoAtMost\\(int value\\)"
+      "pattern": "private static int HighestPowerOfTwoAtMost\\(int value\\)",
+      "law": "ProGpuLean.WinUI.virtualization_hipow2_examples"
     },
     {
       "id": "p8_shelf_atlas_place_bounds_and_border",
@@ -26742,6 +26936,24 @@
       "law": "ProGpuLean.Api.NativeCoreCApi.native_core_abi_status_and_capabilities",
       "pattern": "PROGPU_NATIVE_ABI_VERSION = 5U[\\s\\S]*?PROGPU_NATIVE_STATUS_SUCCESS = 0[\\s\\S]*?PROGPU_NATIVE_STATUS_INTERNAL_ERROR = 6",
       "note": "ProGPU native C-ABI version 5 & 7-state status enum"
+    },
+    {
+      "id": "p12.mask_failure_detail",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_replay_execution.hpp",
+      "pattern": "struct\\s+semantic_layer_mask_failure_detail",
+      "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.retained_layer_mask_failure_fail_closed_detail"
+    },
+    {
+      "id": "p12.scratch_active_extent",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+      "pattern": "let\\s+req_w\\s*=\\s*self\\.width\\.max\\(1\\);",
+      "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.layer_effect_scratch_extent_clamped_and_vram_bounded"
+    },
+    {
+      "id": "p12.scratch_recreate_check",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+      "pattern": "ext\\.width\\s*==\\s*req_w\\s*&&\\s*ext\\.height\\s*==\\s*req_h",
+      "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.recreate_effect_scratch_on_extent_change_no_stale_clip"
     }
   ]
 }

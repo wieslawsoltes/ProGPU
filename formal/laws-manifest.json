@@ -1,8 +1,8 @@
 {
   "suite": "ProGpuLean",
   "leanVersion": "4.14.0",
-  "lawCount": 4014,
-  "totalTheorems": 4656,
+  "lawCount": 4020,
+  "totalTheorems": 4669,
   "laws": [
   {
     "theorem": "ProGpuLean.Shaders.pdDstOver_valid",
@@ -39595,23 +39595,23 @@
     "axioms": ["Quot.sound", "propext"]
   },
   {
-    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_browser_and_dawn_adapter_recreate_lifecycle",
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_browser_adapter_recreate_lifecycle",
     "leanModule": "ProGpuLean.Api.NativeCoreCApi",
     "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
     "subsystem": "Api/NativeCAbi",
     "sourceFile": "src/ProGPU.Native/include/progpu_native_browser.h",
     "sourceLines": "L1-L80",
-    "summary": "Browser & Dawn adapter recreate preserves >=1x1 surface bounds and increments handle generation.",
+    "summary": "Browser adapter recreate preserves ABI v5, >=1x1 surface bounds, and fail-closed handle generation.",
     "axioms": ["Quot.sound", "propext"]
   },
   {
-    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_browser_and_dawn_adapter_recreate_lifecycle",
+    "theorem": "ProGpuLean.Api.NativeCoreCApi.native_dawn_adapter_recreate_lifecycle",
     "leanModule": "ProGpuLean.Api.NativeCoreCApi",
     "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
     "subsystem": "Api/NativeCAbi",
     "sourceFile": "src/ProGPU.Native/include/progpu_native_dawn.h",
     "sourceLines": "L1-L80",
-    "summary": "Dawn adapter engine recreate preserves ABI v5 and fail-closed lifecycle transition.",
+    "summary": "Dawn adapter engine recreate preserves distinct ABI versions (1, 2, 5), >=1x1 bounds, and fail-closed lifecycle.",
     "axioms": ["Quot.sound", "propext"]
   },
   {
@@ -40142,6 +40142,66 @@
     "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
     "sourceLines": "L1-L120",
     "summary": "Viewport PixelBounds pre-culling incurs zero false negatives while strictly reducing shaded work.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.retained_layer_mask_failure_fail_closed_detail",
+    "leanModule": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent",
+    "leanFile": "formal/ProGpuLean/Interconnected/RetainedLayerMaskAndScratchExtent.lean",
+    "subsystem": "Interconnected/LayerMask",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+    "sourceLines": "L260-L310",
+    "summary": "Retained layer mask preparation fails closed on zero dimensions or stage errors while preserving failure diagnostics.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.layer_effect_scratch_extent_clamped_and_vram_bounded",
+    "leanModule": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent",
+    "leanFile": "formal/ProGpuLean/Interconnected/RetainedLayerMaskAndScratchExtent.lean",
+    "subsystem": "Interconnected/LayerScratch",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+    "sourceLines": "L270-L300",
+    "summary": "LayerSlot::ensure_effect_scratch clamps active extent to >=1x1 and never exceeds full-target RGBA8 VRAM.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.recreate_effect_scratch_on_extent_change_no_stale_clip",
+    "leanModule": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent",
+    "leanFile": "formal/ProGpuLean/Interconnected/RetainedLayerMaskAndScratchExtent.lean",
+    "subsystem": "Interconnected/LayerScratch",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+    "sourceLines": "L270-L300",
+    "summary": "Effect scratch texture reuses iff extent matches exact (max(w,1), max(h,1)), reallocating cleanly on resize.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.MemoryAndPipelineComplexity.mipmap_pyramid_total_pixels_four_thirds_bound",
+    "leanModule": "ProGpuLean.Performance.MemoryAndPipelineComplexity",
+    "leanFile": "formal/ProGpuLean/Performance/MemoryAndPipelineComplexity.lean",
+    "subsystem": "Performance/Memory",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Inductive proof that any 2D mipmap pyramid satisfies 3 * totalPixels <= 4 * basePixels (<= 4/3x VRAM ceiling).",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.MemoryAndPipelineComplexity.power_of_two_cache_mask_in_bounds",
+    "leanModule": "ProGpuLean.Performance.MemoryAndPipelineComplexity",
+    "leanFile": "formal/ProGpuLean/Performance/MemoryAndPipelineComplexity.lean",
+    "subsystem": "Performance/Cache",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Power-of-two hash-cache masking (h &&& (2^k - 1)) < 2^k guarantees O(1) branchless in-bounds slot indexing.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.MemoryAndPipelineComplexity.zero_copy_staging_upload_byte_conservation",
+    "leanModule": "ProGpuLean.Performance.MemoryAndPipelineComplexity",
+    "leanFile": "formal/ProGpuLean/Performance/MemoryAndPipelineComplexity.lean",
+    "subsystem": "Performance/Bandwidth",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+    "sourceLines": "L1-L120",
+    "summary": "Direct zero-copy mapped staging upload halves CPU memory traffic (exact 2x reduction vs bounce staging).",
     "axioms": ["Quot.sound", "propext"]
   }
   ]

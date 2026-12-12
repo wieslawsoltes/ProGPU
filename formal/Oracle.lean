@@ -259,6 +259,14 @@ private def handleLine (line : String) : String :=
     toString (ProGpuLean.Performance.AllocationDispatchAndSpatialBounds.doublingCopySum (k.toNat?.getD 0))
   | ["pack_2x16", lo, hi] =>
     toString (ProGpuLean.Interconnected.AbiWireShaderBridge.pack2x16 (lo.toNat?.getD 0) (hi.toNat?.getD 0))
+  | ["mipmap_total_pixels", base, levels] =>
+    toString (ProGpuLean.Performance.MemoryAndPipelineComplexity.mipPyramidPixels (base.toNat?.getD 0) (levels.toNat?.getD 0))
+  | ["scratch_vram_saved", lw, lh, tw, th] =>
+    let reqW := ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.scratchReqDim (lw.toNat?.getD 0)
+    let reqH := ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.scratchReqDim (lh.toNat?.getD 0)
+    let full := ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.rgba8Bytes (tw.toNat?.getD 1) (th.toNat?.getD 1)
+    let used := ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.rgba8Bytes reqW reqH
+    toString (full - used)
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

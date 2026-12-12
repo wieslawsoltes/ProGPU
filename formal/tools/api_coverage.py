@@ -79,8 +79,49 @@ def build_report(repo_root: Path) -> dict:
     shader_manifest = json.loads((formal / "shader_manifest.json").read_text(encoding="utf-8"))
     proof_cov = json.loads((formal / "proof-coverage.json").read_text(encoding="utf-8"))
 
-    law_files = {norm(l.get("sourceFile", "")) for l in laws_data.get("laws", []) if l.get("sourceFile")}
+    law_entries = laws_data.get("laws", [])
+    law_files = {norm(l.get("sourceFile", "")) for l in law_entries if l.get("sourceFile")}
+    law_names_list = [l.get("theorem", "") for l in law_entries if l.get("theorem")]
+    law_names = set(law_names_list)
+    seen_theorems: set[str] = set()
+    duplicate_theorems: list[str] = []
+    for t in law_names_list:
+        if t in seen_theorems:
+            duplicate_theorems.append(t)
+        seen_theorems.add(t)
+    header_api_laws: dict[str, list[str]] = {}
+    for l in law_entries:
+        sf = norm(l.get("sourceFile", ""))
+        thm = l.get("theorem", "")
+        if sf.startswith("src/ProGPU.Native/include/") and ".Api." in thm:
+            header_api_laws.setdefault(sf, []).append(thm)
     contract_files = {norm(c.get("file", "")) for c in contracts_data.get("contracts", []) if c.get("file")}
+
+    # Cross-file C-ABI <-> Managed C# parity check (ABI version + all 7 status codes 0..6)
+    c_header_txt = (repo_root / "src/ProGPU.Native/include/progpu_native.h").read_text(encoding="utf-8", errors="ignore")
+    cs_methods_txt = (repo_root / "src/ProGPU.Backend.Native/NativeMethods.cs").read_text(encoding="utf-8", errors="ignore")
+    cs_types_txt = (repo_root / "src/ProGPU.Backend.Native/NativeRendererTypes.cs").read_text(encoding="utf-8", errors="ignore")
+    m_c_abi = re.search(r"PROGPU_NATIVE_ABI_VERSION\s*=\s*(\d+)U?", c_header_txt)
+    m_cs_abi = re.search(r"const\s+uint\s+AbiVersion\s*=\s*(\d+)\s*;", cs_methods_txt)
+    abi_version_parity = bool(m_c_abi and m_cs_abi and m_c_abi.group(1) == m_cs_abi.group(1) == "5")
+    expected_statuses = [
+        ("PROGPU_NATIVE_STATUS_SUCCESS", "Success", "0"),
+        ("PROGPU_NATIVE_STATUS_INVALID_ARGUMENT", "InvalidArgument", "1"),
+        ("PROGPU_NATIVE_STATUS_UNSUPPORTED", "Unsupported", "2"),
+        ("PROGPU_NATIVE_STATUS_OUT_OF_MEMORY", "OutOfMemory", "3"),
+        ("PROGPU_NATIVE_STATUS_WRONG_THREAD", "WrongThread", "4"),
+        ("PROGPU_NATIVE_STATUS_DEVICE_LOST", "DeviceLost", "5"),
+        ("PROGPU_NATIVE_STATUS_INTERNAL_ERROR", "InternalError", "6"),
+    ]
+    status_mismatches = []
+    for c_name, cs_name, val in expected_statuses:
+        if not re.search(rf"\b{c_name}\s*=\s*{val}\b", c_header_txt):
+            status_mismatches.append(f"C header missing {c_name}={val}")
+        if not re.search(rf"\b{cs_name}\s*=\s*{val}\b", cs_types_txt):
+            status_mismatches.append(f"C# enum missing {cs_name}={val}")
+    interconnected_laws = sum(1 for t in law_names if ".Interconnected." in t)
+    performance_laws = sum(1 for t in law_names if ".Performance." in t)
+    api_suite_laws = sum(1 for t in law_names if ".Api." in t)
 
     # 1. C-ABI Headers
     header_rows = []
@@ -89,6 +130,8 @@ def build_report(repo_root: Path) -> dict:
     c_enums_total = c_enums_cov = 0
     c_defines_total = c_defines_cov = 0
     uncovered_headers = []
+    shared_header_laws: list[str] = []
+    used_header_law_set: set[str] = set()
 
     for h in sorted((repo_root / "src/ProGPU.Native/include").glob("*.h")):
         rel = h.relative_to(repo_root).as_posix()
@@ -97,7 +140,12 @@ def build_report(repo_root: Path) -> dict:
         sts = C_STRUCT_RE.findall(txt)
         ens = C_ENUM_RE.findall(txt)
         dfs = C_DEFINE_RE.findall(txt)
-        has_law = rel in law_files
+        dedicated = header_api_laws.get(rel, [])
+        has_law = rel in law_files and len(dedicated) > 0
+        for thm in dedicated:
+            if thm in used_header_law_set:
+                shared_header_laws.append(thm)
+            used_header_law_set.add(thm)
         has_contract = rel in contract_files
         covered = has_law and has_contract
         c_funcs_total += len(fns)
@@ -273,6 +321,15 @@ def build_report(repo_root: Path) -> dict:
                 "covered": tracked_sym_cov,
                 "pct": pct(tracked_sym_cov, tracked_sym_total),
             },
+            "crossFileParity": {
+                "abiVersionParity": abi_version_parity,
+                "statusMismatches": status_mismatches,
+                "duplicateTheorems": duplicate_theorems,
+                "sharedHeaderLaws": shared_header_laws,
+                "apiSuiteLaws": api_suite_laws,
+                "interconnectedLaws": interconnected_laws,
+                "performanceLaws": performance_laws,
+            },
         },
         "cAbiHeaders": header_rows,
         "browserFiles": browser_rows,
@@ -357,6 +414,17 @@ def main() -> int:
                 issues.append(f"WGSL files uncovered: {rep['uncovered']['wgslFiles'][:5]}")
             if s["overallApiCovered"] < s["overallApiItems"]:
                 issues.append(f"Overall API coverage {s['overallApiCovered']}/{s['overallApiItems']} < 100.0%")
+            parity = s["crossFileParity"]
+            if not parity["abiVersionParity"]:
+                issues.append("ABI version mismatch between progpu_native.h and NativeMethods.cs (expected 5)")
+            if parity["statusMismatches"]:
+                issues.append(f"C-ABI <-> C# status enum parity failures: {parity['statusMismatches']}")
+            if parity["duplicateTheorems"]:
+                issues.append(f"Duplicate theorem registrations in laws-manifest.json: {parity['duplicateTheorems'][:5]}")
+            if parity["sharedHeaderLaws"]:
+                issues.append(f"Shared API theorems across multiple C-ABI headers: {parity['sharedHeaderLaws']}")
+            if parity["apiSuiteLaws"] == 0 or parity["interconnectedLaws"] == 0 or parity["performanceLaws"] == 0:
+                issues.append("Missing audited Api/, Interconnected/, or Performance/ theorem suites")
         if issues:
             print(f"[progpu-api-cov] FAIL ({len(issues)} issues):", file=sys.stderr)
             for i in issues:
