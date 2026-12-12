@@ -709,7 +709,17 @@ fn cs_main(@builtin(global_invocation_id) global_id: vec3<u32>) {
             }
             let destIdx = atomicAdd(&destSegments.count, 1u);
             if (destIdx < uniforms.maxDestSegments) {
-                destSegments.segments[destIdx] = finalSeg;
+                // Store member by member: this buffer holds an atomic, so SPIRV-Cross marks it volatile in MSL, and
+                // Metal has no volatile copy-assignment for a struct (MoltenVK, e.g. the Android emulator on a Mac,
+                // then fails to build the pipeline and the device is lost).
+                destSegments.segments[destIdx].p0 = finalSeg.p0;
+                destSegments.segments[destIdx].p1 = finalSeg.p1;
+                destSegments.segments[destIdx].p2 = finalSeg.p2;
+                destSegments.segments[destIdx].p3 = finalSeg.p3;
+                destSegments.segments[destIdx].segmentType = finalSeg.segmentType;
+                destSegments.segments[destIdx]._pad0 = finalSeg._pad0;
+                destSegments.segments[destIdx]._pad1 = finalSeg._pad1;
+                destSegments.segments[destIdx]._pad2 = finalSeg._pad2;
             }
         }
     }
