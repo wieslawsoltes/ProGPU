@@ -165,6 +165,29 @@ if [[ "${actual_commit}" != "${expected_commit}" ]]; then
   exit 1
 fi
 
+# ProGPU's fixes to the pinned Dawn, applied for this build and reverted on
+# exit, so the shared checkout stays clean for the other Dawn scripts.
+# 0001: SwiftShader (the Android emulator's guest Vulkan) force-sets
+# VulkanUseExtendedDynamicState twice and aborts in wgpuAdapterRequestDevice.
+patch_dir="${wrapper_dir}/patches"
+applied_patches=()
+revert_dawn_patches() {
+  local index
+  for ((index = ${#applied_patches[@]} - 1; index >= 0; index--)); do
+    git -C "${source_dir}" apply --reverse "${applied_patches[index]}" || true
+  done
+}
+trap revert_dawn_patches EXIT
+for dawn_patch in "${patch_dir}"/*.patch; do
+  [[ -f "${dawn_patch}" ]] || continue
+  git -C "${source_dir}" apply --check "${dawn_patch}" || {
+    echo "Dawn patch does not apply to ${expected_commit}: ${dawn_patch}" >&2
+    exit 1
+  }
+  git -C "${source_dir}" apply "${dawn_patch}"
+  applied_patches+=("${dawn_patch}")
+done
+
 verify_webgpusharp_abi_header() {
   local header="$1"
   local declaration
@@ -356,6 +379,7 @@ done
   printf 'webgpusharp-abi=0.5.5\n'
   printf 'android-api-level=%s\n' "${android_api_level}"
   printf 'android-abis=%s\n' "$(IFS=,; printf '%s' "${built_abis[*]}")"
+  printf 'dawn-patches=%s\n' "$(cd "${patch_dir}" && ls *.patch 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
   printf 'runtime-backend=vulkan\n'
   printf 'shared-texture-memory=AHardwareBuffer\n'
   printf 'shared-fence=SyncFD\n'
