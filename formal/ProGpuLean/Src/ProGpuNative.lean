@@ -24,3 +24,4 @@ import ProGpuLean.Src.ProGpuNative.Text.Root
 import ProGpuLean.Src.ProGpuNative.Text.Shaping
 import ProGpuLean.Src.ProGpuNative.Text.Subset
 import ProGpuLean.Src.ProGpuNative.Text.Unicode
+import ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch

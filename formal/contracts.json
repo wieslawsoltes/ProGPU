@@ -9093,8 +9093,8 @@
       "id": "p9-src_pro_gpu_native_src_scene_progpu_native_seman-ddda37",
       "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
       "law": "ProGpuLean.Src.ProGpuNative.Scene.RootP9Files2.progpu_native_semantic_render_execution_bounded_clamp_order_safe",
-      "pattern": "\\?\\ std::clamp\\(primitive\\.corner_radius,\\ 0\\.0F,\\ std::min\\(hw,\\ hh\\)\\)",
-      "note": "L3389: progpu_native_semantic_render_execution.cpp: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, "
+      "pattern": "\\?\\ std::clamp\\(std::abs\\(primitive\\.corner_radius\\),\\ 0\\.0F,\\ std::min\\(hw,\\ hh\\)\\)",
+      "note": "L3395: PR #560 guarded abs corner_radius clamp in [0, min(hw, hh)]"
     },
     {
       "id": "p9-src_pro_gpu_native_src_scene_progpu_native_seman-6f31a1",
@@ -19383,8 +19383,8 @@
       "id": "p9c-src_pro_gpu_native_shaders_native_solid_box_wg-18c7b2",
       "file": "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl",
       "law": "ProGpuLean.Core.gpuSolidBox_clipFlags_offset_60",
-      "pattern": "//\\ Algorithm:\\ Compact\\ 64\\-byte\\ instanced\\ solid\\ rectangle\\ and\\ uniform\\ circular\\ rounded\\-rectangle\\ fill/stroke\\ sha",
-      "note": "L1: Live source contract anchor for audited law ProGpuLean.Core.gpuSolidBox_clipFlags_offset_60"
+      "pattern": "struct\\ BoxInstance\\ \\{",
+      "note": "L18: 64-byte BoxInstance with 4-corner f16 radii and clipFlags"
     },
     {
       "id": "p9c-src_pro_gpu_native_shaders_text_upright_wgsl-452854",
@@ -26602,6 +26602,27 @@
       "law": "ProGpuLean.Shaders.raymarch_bounded_steps",
       "pattern": "//\\ Algorithm:\\ Sphere\\-trace\\ a\\ rotating\\ torus\\ signed\\-distance\\ field\\ and\\ estimate\\ normals\\ with\\ central\\ difference",
       "note": "L1: Live source contract anchor for audited law ProGpuLean.Shaders.raymarch_bounded_steps"
+    },
+    {
+      "id": "p10-native-ui-batch-instance-struct",
+      "file": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+      "law": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition",
+      "pattern": "struct\\ UiBatchInstance\\ \\{",
+      "note": "L33: 32-byte unified UiBatchInstance struct layout"
+    },
+    {
+      "id": "p10-native-ui-batch-clip-packed-mask",
+      "file": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+      "law": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_glyph_pack_and_mode_separation",
+      "pattern": "let\\ clipPacked\\ =\\ input\\.clipFlags\\ \\&\\ 0x0FFFFFFFu;",
+      "note": "L200: 28-bit clipPacked mask disjoint from top 4 shape/mode flags"
+    },
+    {
+      "id": "p10-native-ui-batch-shadow-clamp",
+      "file": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+      "law": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_shadow_coverage_clamped",
+      "pattern": "return\\ clamp\\(value,\\ 0\\.0,\\ 1\\.0\\);",
+      "note": "L83: 4-tap Gaussian shadow coverage clamped to [0, 1]"
     }
   ]
 }

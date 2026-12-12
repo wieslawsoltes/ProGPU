@@ -9,14 +9,14 @@
 | **Codebase Units (Direct Self-Anchored Laws)** | 102 | 102 | **100.0%** | `[##################]` |
 | **Codebase Units (Direct Live Contracts)** | 102 | 102 | **100.0%** | `[##################]` |
 | **Shipped Production Submodules (Proven)** | 237 | 237 | **100.0%** | `[##################]` |
-| **Shipped Production Source Files (Proven)** | 2822 | 2822 | **100.0%** | `[##################]` |
-| **Public Symbols in Proven Files** | 17776 | 17776 | **100.0%** | `[##################]` |
+| **Shipped Production Source Files (Proven)** | 2823 | 2823 | **100.0%** | `[##################]` |
+| **Public Symbols in Proven Files** | 17792 | 17792 | **100.0%** | `[##################]` |
 | **All Units Combined Submodules (Shipped + Dev)** | 269 | 269 | **100.0%** | `[##################]` |
-| **All Units Combined Files (Shipped + Dev)** | 3802 | 3802 | **100.0%** | `[##################]` |
-| **All Units Combined Public Symbols** | 18912 | 18912 | **100.0%** | `[##################]` |
+| **All Units Combined Files (Shipped + Dev)** | 3803 | 3803 | **100.0%** | `[##################]` |
+| **All Units Combined Public Symbols** | 18928 | 18928 | **100.0%** | `[##################]` |
 
-- **Kernel-Audited Laws**: `3954` registered (`4560` total Lean theorems, `0 sorry`, `0` forbidden axioms) | **Live Contracts**: `3845`
-- **Proof Module Hygiene**: `543` proof modules (`619` total `.lean` files), max `223` lines (budget `<= 300`), avg `67.4` lines, median `30.0` lines, oversized=`0`, unaligned=`0`, multi-unit-dumps=`0`.
+- **Kernel-Audited Laws**: `3957` registered (`4563` total Lean theorems, `0 sorry`, `0` forbidden axioms) | **Live Contracts**: `3848`
+- **Proof Module Hygiene**: `544` proof modules (`620` total `.lean` files), max `223` lines (budget `<= 300`), avg `67.4` lines, median `30.0` lines, oversized=`0`, unaligned=`0`, multi-unit-dumps=`0`.
 
 ## Domain Breakdown (Shipped Production Submodules)
 
@@ -29,7 +29,7 @@
 | `mediaAudioVideo` | 7 | 15 / 15 | **100.0%** | 98 / 98 (100.0%) | 101 | 98 |
 | `samplesTestsBench` | 15 | 0 / 0 | **100.0%** | 0 / 0 (100.0%) | 980 | 980 |
 | `sceneCompositor` | 16 | 37 / 37 | **100.0%** | 772 / 772 (100.0%) | 792 | 797 |
-| `shaders` | 2 | 2 / 2 | **100.0%** | 22 / 22 (100.0%) | 30 | 22 |
+| `shaders` | 2 | 2 / 2 | **100.0%** | 23 / 23 (100.0%) | 33 | 25 |
 | `textStack` | 8 | 50 / 50 | **100.0%** | 571 / 571 (100.0%) | 593 | 573 |
 | `winuiFramework` | 7 | 31 / 31 | **100.0%** | 492 / 492 (100.0%) | 500 | 492 |
 
@@ -49,7 +49,7 @@
 | `src/ProGPU.Native/src/Scene` | 2 / 2 | **100.0%** | 82 / 82 | 82 | 83 | `ProGpuLean.Src.ProGpuNative.Scene.Builder`, `ProGpuLean.Src.ProGpuNative.Scene.BuilderP9Files`, `ProGpuLean.Src.ProGpuNative.Scene.Root` (+3) |
 | `src/ProGPU.Native/src/Backend` | 1 / 1 | **100.0%** | 79 / 79 | 80 | 79 | `ProGpuLean.Src.ProGpuNative.Backend`, `ProGpuLean.Src.ProGpuNative.Backend.RootP9Files1`, `ProGpuLean.Src.ProGpuNative.Backend.RootP9Files2` (+1) |
 | `src/ProGPU.Native/src/Text` | 8 / 8 | **100.0%** | 200 / 200 | 200 | 201 | `ProGpuLean.Src.ProGpuNative.Text.Bidi`, `ProGpuLean.Src.ProGpuNative.Text.BidiP9Files`, `ProGpuLean.Src.ProGpuNative.Text.Font` (+17) |
-| `src/ProGPU.Native/Shaders` | 1 / 1 | **100.0%** | 19 / 19 | 27 | 19 | `ProGpuLean.Src.ProGpuNative.Shaders.RootP9Files`, `ProGpuLean.Src.ProGpuNative.Shaders.RootPart1`, `ProGpuLean.Src.ProGpuNative.Shaders.RootPart2` |
+| `src/ProGPU.Native/Shaders` | 1 / 1 | **100.0%** | 20 / 20 | 30 | 22 | `ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch`, `ProGpuLean.Src.ProGpuNative.Shaders.RootP9Files`, `ProGpuLean.Src.ProGpuNative.Shaders.RootPart1` (+1) |
 | `src/ProGPU.WinUI` | 21 / 21 | **100.0%** | 443 / 443 | 450 | 443 | `ProGpuLean.Src.ProGPU.WinUI.Automation`, `ProGpuLean.Src.ProGPU.WinUI.AutomationP9Files`, `ProGpuLean.Src.ProGPU.WinUI.Composition` (+44) |
 
 ## All Codebase Units Coverage Table
@@ -88,7 +88,7 @@
 | `src/ProGPU.Native.Benchmarks` | `samplesTestsBench` | dev | 1/1 (100%) | 20/20 | 20 | 20 | 2 |
 | `src/ProGPU.Native.ManagedSample` | `samplesTestsBench` | dev | 1/1 (100%) | 1/1 | 1 | 1 | 1 |
 | `src/ProGPU.Native.Sdk` | `backendsRuntime` | yes | 1/1 (100%) | 1/1 | 1 | 2 | 1 |
-| `src/ProGPU.Native/Shaders` | `shaders` | yes | 1/1 (100%) | 19/19 | 27 | 19 | 3 |
+| `src/ProGPU.Native/Shaders` | `shaders` | yes | 1/1 (100%) | 20/20 | 30 | 22 | 4 |
 | `src/ProGPU.Native/browser` | `backendsRuntime` | yes | 4/4 (100%) | 12/12 | 12 | 12 | 7 |
 | `src/ProGPU.Native/browser/npm` | `backendsRuntime` | yes | 1/1 (100%) | 6/6 | 8 | 7 | 2 |
 | `src/ProGPU.Native/include` | `coreAbi` | yes | 1/1 (100%) | 26/26 | 26 | 26 | 2 |

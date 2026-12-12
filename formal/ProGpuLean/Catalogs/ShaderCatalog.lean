@@ -87,14 +87,14 @@ private theorem chunk5_props :
     countFamily .scene3dRtEffects shaderChunk5 = 0 := by decide
 
 private theorem chunk6_props :
-    shaderChunk6.length = 15 ∧
-    (shaderChunk6.filter (fun s => !s.isInline)).length = 14 ∧
+    shaderChunk6.length = 16 ∧
+    (shaderChunk6.filter (fun s => !s.isInline)).length = 15 ∧
     (shaderChunk6.filter (fun s => s.isInline)).length = 1 ∧
     shaderChunk6.all ShaderCatalogEntry.satisfiesWgpuLimits = true ∧
     strictlySorted (shaderChunk6.map (·.path)) = true ∧
     countFamily .blendColor shaderChunk6 = 0 ∧
     countFamily .effectsFilters shaderChunk6 = 1 ∧
-    countFamily .vectorPath shaderChunk6 = 7 ∧
+    countFamily .vectorPath shaderChunk6 = 8 ∧
     countFamily .textGlyph shaderChunk6 = 2 ∧
     countFamily .textureMediaCharts shaderChunk6 = 2 ∧
     countFamily .scene3dRtEffects shaderChunk6 = 3 := by decide
@@ -138,10 +138,10 @@ private theorem countFamily_append (f : ShaderFamily) (xs ys : List ShaderCatalo
     countFamily f (xs ++ ys) = countFamily f xs + countFamily f ys := by
   simp [countFamily, List.filter_append, List.length_append]
 
-/-- **100% ProGPU Shader Catalog Cardinality**: 133 shader files + 2 inline generators = 135 shaders. -/
+/-- **100% ProGPU Shader Catalog Cardinality**: 134 shader files + 2 inline generators = 136 shaders. -/
 theorem progpu_shader_catalog_count :
-    allProGpuShaders.length = 135 ∧
-    (allProGpuShaders.filter (fun s => !s.isInline)).length = 133 ∧
+    allProGpuShaders.length = 136 ∧
+    (allProGpuShaders.filter (fun s => !s.isInline)).length = 134 ∧
     (allProGpuShaders.filter (fun s => s.isInline)).length = 2 := by
   simp only [allProGpuShaders, List.filter_append, List.length_append,
     chunk0_props.1, chunk1_props.1, chunk2_props.1, chunk3_props.1, chunk4_props.1,
@@ -161,11 +161,11 @@ theorem progpu_shader_catalog_wgpu_limits :
     chunk4_props.2.2.2.1, chunk5_props.2.2.2.1, chunk6_props.2.2.2.1, chunk7_props.2.2.2.1,
     chunk8_props.2.2.2.1, Bool.and_self]
 
-/-- **Complete 6-Family Partition**: Exact shader counts per proof family sum to 135. -/
+/-- **Complete 6-Family Partition**: Exact shader counts per proof family sum to 136. -/
 theorem progpu_shader_catalog_family_partition :
     countFamily .blendColor allProGpuShaders = 13 ∧
     countFamily .effectsFilters allProGpuShaders = 21 ∧
-    countFamily .vectorPath allProGpuShaders = 26 ∧
+    countFamily .vectorPath allProGpuShaders = 27 ∧
     countFamily .textGlyph allProGpuShaders = 14 ∧
     countFamily .textureMediaCharts allProGpuShaders = 29 ∧
     countFamily .scene3dRtEffects allProGpuShaders = 32 := by

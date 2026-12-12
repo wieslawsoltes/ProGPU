@@ -1,8 +1,8 @@
 {
   "suite": "ProGpuLean",
   "leanVersion": "4.14.0",
-  "lawCount": 3954,
-  "totalTheorems": 4560,
+  "lawCount": 3957,
+  "totalTheorems": 4563,
   "laws": [
   {
     "theorem": "ProGpuLean.Shaders.pdDstOver_valid",
@@ -12852,6 +12852,36 @@
     "sourceFile": "src/ProGPU.Tests.Headless/WavefrontFallbackRenderTests.cs",
     "sourceLines": "L153-L173",
     "summary": "WavefrontFallbackRenderTests.cs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition",
+    "leanModule": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch",
+    "leanFile": "formal/ProGpuLean/Src/ProGpuNative/Shaders/NativeUiBatch.lean",
+    "subsystem": "shaders",
+    "sourceFile": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+    "sourceLines": "L6-L40",
+    "summary": "NativeUiBatch.wgsl: 32B UiBatchInstance/TextStyle and 224B Uniforms are 16B-aligned; clipFlags 5 masks form an exact pairwise-disjoint 32-bit partition.",
+    "axioms": ["propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_glyph_pack_and_mode_separation",
+    "leanModule": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch",
+    "leanFile": "formal/ProGpuLean/Src/ProGpuNative/Shaders/NativeUiBatch.lean",
+    "subsystem": "shaders",
+    "sourceFile": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+    "sourceLines": "L121-L223",
+    "summary": "NativeUiBatch.wgsl: upright glyph u0/u1 bitfield packs roundtrip losslessly and modeFlags parity strictly separates solid-box (0) from upright-glyph (1|2c).",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_shadow_coverage_clamped",
+    "leanModule": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch",
+    "leanFile": "formal/ProGpuLean/Src/ProGpuNative/Shaders/NativeUiBatch.lean",
+    "subsystem": "shaders",
+    "sourceFile": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+    "sourceLines": "L69-L84",
+    "summary": "NativeUiBatch.wgsl: 4-tap Gaussian blurred rounded-box shadow coverage stays clamped in [0,1] (scaled [0,10000]) with idempotence and monotonicity.",
     "axioms": ["Classical.choice", "Quot.sound", "propext"]
   },
   {

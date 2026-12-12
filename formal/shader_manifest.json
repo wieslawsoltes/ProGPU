@@ -1,7 +1,7 @@
 {
   "suite": "ProGpuLean",
-  "totalShaders": 135,
-  "fileShaders": 133,
+  "totalShaders": 136,
+  "fileShaders": 134,
   "inlineShaders": 2,
   "shaders": [
     {
@@ -2169,6 +2169,41 @@
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
       "primaryLaw": "ProGpuLean.Shaders.projectiveQ_fixed_exact"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl",

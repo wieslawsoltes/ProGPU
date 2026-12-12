@@ -46,6 +46,7 @@ def shaderChunk6 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Native/Shaders/NativeTextClip.wgsl", false, .textGlyph, 1, 0, 3, "ProGpuLean.Shaders.clipRange_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeTextureRetainedClip.wgsl", false, .textureMediaCharts, 1, 0, 2, "ProGpuLean.Shaders.clipRange_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeTextureRetainedUnmasked.wgsl", false, .textureMediaCharts, 1, 0, 2, "ProGpuLean.Shaders.projectiveQ_fixed_exact"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeUiBatch.wgsl", false, .vectorPath, 1, 0, 2, "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl", false, .vectorPath, 0, 0, 3, "ProGpuLean.Core.solidBoxClipFlags_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl", false, .vectorPath, 0, 0, 2, "ProGpuLean.Shaders.clipRange_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/TextUpright.wgsl", false, .textGlyph, 1, 0, 2, "ProGpuLean.Core.uprightStyle_roundtrip"⟩,
