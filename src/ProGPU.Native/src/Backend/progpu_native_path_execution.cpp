@@ -321,10 +321,23 @@ progpu_native_status render_paths(
                 // physical pixels. Rasterize at the complete device scale so
                 // a one-pixel fill is not reduced to a half-pixel source tile
                 // before the final DPI projection enlarges its quad again.
-                const float raster_scale = source_frame.physical ? 1.F : maximum_scale * frame->dpi_scale;
-                if (!std::isfinite(raster_scale) || raster_scale <= 0.0F) {
+                const float raw_raster_scale = source_frame.physical ? 1.F : maximum_scale * frame->dpi_scale;
+                if (!std::isfinite(raw_raster_scale) || raw_raster_scale <= 0.0F) {
                     return engine->fail(PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
                         "A path physical raster scale is invalid.");
+                }
+                float raster_scale = raw_raster_scale;
+                if (!source_frame.physical) {
+                    const float nearest_16 = std::round(raw_raster_scale * 16.0F) * (1.0F / 16.0F);
+                    if (nearest_16 > 0.0F && std::fabs(raw_raster_scale - nearest_16) <= 1.0e-4F) {
+                        raster_scale = nearest_16;
+                    } else if ((engine->engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U) {
+                        const float step = std::ceil(std::log2(raw_raster_scale) * 8.0F) * 0.125F;
+                        const float quantized = std::exp2(step);
+                        if (std::isfinite(quantized) && quantized >= raw_raster_scale) {
+                            raster_scale = quantized;
+                        }
+                    }
                 }
                 const float subpixel_x = source_frame.physical ? 0.F : quantize_subpixel_phase(
                     path.transform.m31 * frame->dpi_scale);
@@ -383,9 +396,14 @@ progpu_native_status render_paths(
                     std::uint32_t atlas_x = atlas_cache.x();
                     std::uint32_t atlas_y = atlas_cache.y();
                     std::uint32_t row_height = atlas_cache.row_height();
+                    const std::uint32_t effective_max_path_atlas_size =
+                        (attempt == 0U &&
+                         (engine->engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U)
+                            ? std::min<std::uint32_t>(native_max_path_atlas_size, 2048U)
+                            : native_max_path_atlas_size;
                     std::uint32_t atlas_size = required_atlas_size;
                     while (width + 4U > atlas_size &&
-                           atlas_size < native_max_path_atlas_size) {
+                           atlas_size < effective_max_path_atlas_size) {
                         atlas_size *= 2U;
                     }
                     if (atlas_x + width + 2U > atlas_size) {
@@ -394,7 +412,7 @@ progpu_native_status render_paths(
                         row_height = 0U;
                     }
                     while (atlas_y + height + 2U > atlas_size &&
-                           atlas_size < native_max_path_atlas_size) {
+                           atlas_size < effective_max_path_atlas_size) {
                         atlas_size *= 2U;
                     }
                     // A tile that does not fit the atlas at its largest, or that
