@@ -31,16 +31,26 @@ permissions:
 jobs:
   lean-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install Rust MSRV (1.90.0) for live Rust <-> Lean Oracle differential tests
+        run: rustup toolchain install 1.90.0 --profile minimal && rustup override set 1.90.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lean-verify
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Install Lean 4 toolchain (elan)
         run: |
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Run ProGPU-Lean proofs, contracts, 100% coverage, shipped-code change-proof gate, and oracle tests
+      - name: Run ProGPU-Lean proofs, contracts, 100% coverage, AST parity, cross-lang & oracle tests
         env:
           GH_BASE_REF: ${{ github.base_ref }}
           GH_EVENT_NAME: ${{ github.event_name }}
@@ -59,3 +69,7 @@ jobs:
             echo "" >> "$GITHUB_STEP_SUMMARY"
             head -n 35 formal/build/PROOF_COVERAGE.md >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Run live Rust <-> Lean 4 Oracle differential tests
+        env:
+          PROGPU_REQUIRE_LEAN_ORACLE: '1'
+        run: cargo test --locked --features gpu --lib lean_formal_tests -- --nocapture

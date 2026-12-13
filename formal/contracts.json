@@ -15089,8 +15089,8 @@
       "id": "p9-src_pro_gpu_rust_src_text_native_font_provider_s-dfdf5d",
       "file": "src/ProGPU.Rust/src/text/native_font_provider/svg/number.rs",
       "law": "ProGpuLean.Src.ProGpuRust.Text.NativeFontProviderP9Files.native_font_provider_svg_number_buffer_capacity_and_subslice_safe",
-      "pattern": "Err\\(FontError::Capacity\\)",
-      "note": "L203: number.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds."
+      "pattern": "if\\ significant\\ &&\\ collected\\ <\\ 19",
+      "note": "L61: number.rs: bounded 19-digit decimal significand scanner and exponent bounds prevent u64 overflow."
     },
     {
       "id": "p9-src_pro_gpu_rust_src_text_native_font_provider_s-8ce096",
@@ -27043,6 +27043,48 @@
       "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
       "pattern": "progpu::native::try_calculate_buffer_capacity\\([\\s\\S]*?const\\s+auto\\s+box_is_compact_ui\\s*=",
       "law": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.scene_packet_four_section_non_overlapping"
+    },
+    {
+      "id": "ieee754.records_pack_f16_subnormal_and_sat_thresholds",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
+      "pattern": "abs_bits >= 0x477F_F000[\\s\\S]*?abs_bits < 0x3880_0000[\\s\\S]*?abs_bits < 0x3300_0000",
+      "law": "ProGpuLean.Src.ProGpuRust.NativeScene.Ieee754RecordsDeep.records_pack_f16_never_inf_or_nan"
+    },
+    {
+      "id": "compute.path_signed_winding_clamp_and_popcount",
+      "file": "src/ProGPU.Backend/Shaders/PathSignedWindingCoverage.wgsl",
+      "pattern": "clamp\\(uniforms\\.sampleGrid,\\s*1u,\\s*8u\\)[\\s\\S]*?countOneBits\\(",
+      "law": "ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.path_signed_winding_sample_grid_nonzero_and_bounded"
+    },
+    {
+      "id": "compute.ray_tracing_pcg_and_aabb_slab",
+      "file": "src/ProGPU.Backend/Shaders/RayTracingComputeBvh.wgsl",
+      "pattern": "747796405u \\+ 2891336453u[\\s\\S]*?if \\(t_near <= t_far\\)",
+      "law": "ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.ray_tracing_pcg_and_slab_sound"
+    },
+    {
+      "id": "compute.gaussian_blur_radius_128_and_bounds",
+      "file": "src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl",
+      "pattern": "min\\(blurParams\\.radius,\\s*128u\\)",
+      "law": "ProGpuLean.Src.ProGPU.Compute.BlurKernelsDeep.gaussian_blur_radius_and_taps_bounded"
+    },
+    {
+      "id": "bridge.browser_npm_scene_transport_limit_and_stops",
+      "file": "src/ProGPU.Native/browser/npm/scene.js",
+      "pattern": "const limit = 64 \\* 1024 \\* 1024;[\\s\\S]*?value\\.stops\\.length < 2 \\|\\| value\\.stops\\.length > 65536",
+      "law": "ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.scene_packet_header_and_gradient_bounds"
+    },
+    {
+      "id": "bridge.native_h_abi_version_and_magic",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "PROGPU_NATIVE_ABI_VERSION = 5U[\\s\\S]*?PROGPU_NATIVE_SCENE_STREAM_MAGIC = 0x31534750U",
+      "law": "ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.native_abi_constants_verified"
+    },
+    {
+      "id": "bridge.managed_native_contract_structs_and_flags",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
+      "pattern": "EngineMemoryProfileBrowser = 256UL;[\\s\\S]*?public partial struct NativeTextScalar[\\s\\S]*?public partial struct NativeTextShapingGlyph",
+      "law": "ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.managed_contract_struct_sizes_match_cpp_abi"
     }
   ]
 }

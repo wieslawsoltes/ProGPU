@@ -320,6 +320,42 @@ class ProGpuChangeProofGateTests(unittest.TestCase):
         self.assertTrue(gate.is_test_or_non_prod_file("src/ProGPU.Rust/src/foo_test.rs"))
         self.assertTrue(gate.is_test_or_non_prod_file("src/ProGPU.Rust/src/lean_formal_tests.rs"))
 
+    def test_14_cargo_declared_test_target_is_not_shipped_but_bin_target_is(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ = _make_fixture_repo(pathlib.Path(td))
+            crate = repo / "src" / "ProGPU.Alpha"
+            _write(
+                crate / "Cargo.toml",
+                '[package]\nname = "progpu-alpha"\nversion = "0.1.0"\n\n'
+                '[[test]]\nname = "scenarios"\npath = "scenario_runs/main.rs"\nharness = false\n\n'
+                '[[bin]]\nname = "alpha-tool"\npath = "tool/main.rs"\n',
+            )
+            base2 = _commit_all(repo, "declare a test and a bin target")
+            _write(crate / "scenario_runs" / "main.rs", "fn main() { assert_eq!(1, 1); }\n")
+            _commit_all(repo, "test binary only")
+            code, report = gate.check_gate(repo, base_ref=base2, head_ref="HEAD")
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["diffGate"]["shippedFilesAffected"], 0, report)
+            self.assertTrue(gate.is_test_or_non_prod_file("src/ProGPU.Alpha/scenario_runs/main.rs", repo))
+            _write(crate / "tool" / "main.rs", "fn main() { println!(\"tool\"); }\n")
+            _commit_all(repo, "shipped bin change without proof")
+            code, report = gate.check_gate(repo, base_ref=base2, head_ref="HEAD")
+            self.assertEqual(code, 1, report)
+            self.assertFalse(gate.is_test_or_non_prod_file("src/ProGPU.Alpha/tool/main.rs", repo))
+
+    def test_15_cosmetic_contract_note_edit_fails_antigaming(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, base = _make_fixture_repo(pathlib.Path(td))
+            _write(repo / "src" / "ProGPU.Alpha" / "Core.cs", "public static class Alpha { public const int Limit = 128; }\n")
+            cpath = repo / "formal" / "contracts.json"
+            contracts = json.loads(cpath.read_text())
+            contracts["contracts"][0]["note"] = "cosmetic note edit only"
+            _write(cpath, json.dumps(contracts, indent=2))
+            _commit_all(repo, "cosmetic note edit on contract")
+            code, report = gate.check_gate(repo, base_ref=base, head_ref="HEAD")
+            self.assertEqual(code, 1, report)
+            self.assertTrue(any("src/ProGPU.Alpha" in f for f in report["failures"]), report)
+
 
 if __name__ == "__main__":
     unittest.main()

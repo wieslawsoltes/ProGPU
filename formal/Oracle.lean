@@ -295,6 +295,49 @@ private def handleLine (line : String) : String :=
     let (cap, realloc) := ProGpuLean.Performance.BackendReadbackAndRingSafety.readbackEnsureAllocCap
       (cur.toNat?.getD 0) (req.toNat?.getD 0)
     s!"{cap} {if realloc then 1 else 0}"
+  | ["ieee_f32_class", bits] =>
+    match ProGpuLean.Core.Models.Ieee754GpuMath.f32Classify (bits.toNat?.getD 0) with
+    | .zero => "zero"
+    | .subnormal => "subnormal"
+    | .normal => "normal"
+    | .inf => "inf"
+    | .nan => "nan"
+  | ["ieee_pack_f16", bits] =>
+    toString (ProGpuLean.Core.Models.Ieee754GpuMath.packF16Exact (bits.toNat?.getD 0))
+  | ["ieee_ulp_dist", a, b] =>
+    toString (ProGpuLean.Core.Models.Ieee754GpuMath.ulpDistance (a.toNat?.getD 0) (b.toNat?.getD 0))
+  | ["wgsl_winding_cov", w0, w1, g] =>
+    toString (ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.signedWindingCoverageByte
+      (w0.toNat?.getD 0) (w1.toNat?.getD 0) (g.toNat?.getD 1))
+  | ["wgsl_pcg_next", st] =>
+    let s := ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.pcgNextState (st.toNat?.getD 0)
+    let w := ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.pcgOutputWord s
+    s!"{s} {w}"
+  | ["wgsl_blur_taps", r] =>
+    toString (ProGpuLean.Src.ProGPU.Compute.BlurKernelsDeep.blurTapCount (r.toNat?.getD 0))
+  | ["scene_scope_check", ops] =>
+    let parsed := (ops.splitOn ",").filter (!·.isEmpty) |>.filterMap fun tok =>
+      match tok with
+      | "save" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.pushSave
+      | "restore" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.popSave
+      | "push_layer" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.pushLayer
+      | "pop_layer" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.popLayer
+      | _ => none
+    match ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.runScopeOps [] parsed with
+    | none => "err"
+    | some [] => "ok"
+    | some _ => "unclosed"
+  | ["native_abi_const", key] =>
+    match key with
+    | "abi_version" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.abiVersion
+    | "stream_magic" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.sceneStreamMagic
+    | "max_stack" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.maxStackDepth
+    | "max_layers" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.maxMaterializedLayers
+    | "text_scalar_size" => toString ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.nativeTextScalarSize
+    | "text_feature_size" => toString ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.nativeTextFeatureSize
+    | "text_glyph_size" => toString ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.nativeTextShapingGlyphSize
+    | "engine_flags_mask" => toString (ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.engineFlagBits.foldl Nat.lor 0)
+    | _ => "err"
   | _ => s!"ERR unknown_command:{line.trim}"
 
 def main : IO Unit := do

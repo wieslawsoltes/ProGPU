@@ -36,6 +36,7 @@ import ProGpuLean.Registry.TextStackPart2
 import ProGpuLean.Registry.WinuiFramework
 import ProGpuLean.Registry.Phase11ApiInterconnectedPerf
 import ProGpuLean.Registry.Phase14EngineAtlasSyncBackend
+import ProGpuLean.Registry.Phase17Ieee754KernelsBridges
 
 namespace ProGpuLean.Registry
 
@@ -77,7 +78,8 @@ def allLaws : List LawEntry := List.flatten [
   lawsTextStackPart2,
   lawsWinuiFramework,
   lawsPhase11ApiInterconnectedPerf,
-  lawsPhase14EngineAtlasSyncBackend
+  lawsPhase14EngineAtlasSyncBackend,
+  lawsPhase17Ieee754KernelsBridges
 ]
 
 end ProGpuLean.Registry

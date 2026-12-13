@@ -23,15 +23,16 @@ Generated reports (`laws-manifest.json`, `LAWS.md`, `proof-coverage.json`, `PROO
 
 1. **Kernel-Checked Lean 4 Proofs (`formal/ProGpuLean/`)**: Pure `lean4:v4.14.0` core + stdlib (zero external Mathlib dependencies), compiled with `lake build --wfail`.
 2. **Kernel Axiom Auditor (`formal/Audit.lean`)**: Runs via `lake env lean --run Audit.lean write`, rejecting `sorryAx`, `Lean.trustCompiler`, custom axioms, duplicate registrations, and non-theorems across every registered law and every theorem in `ProGpuLean.*`.
-3. **Live Source Contracts (`formal/contracts.json`, `formal/tools/check_contracts.py`)**: Verifies comment-stripped Rust, WGSL, C++, C#, and JS/TS code tokens, constants, and struct/layout anchors against audited Lean theorems.
+3. **Live Source Contracts (`formal/contracts.json`, `formal/tools/check_contracts.py`)**: Verifies comment-stripped and `#[cfg(test)]`-stripped Rust, WGSL, C++, C#, and JS/TS code tokens, constants, and struct/layout anchors against audited Lean theorems.
 4. **100% Coverage & Hygiene Gates (`formal/tools/`)**:
    - `check_shader_coverage.py` — 100% WGSL/GLSL/HLSL/Metal shader & inline generator coverage against `shader_manifest.json` and `Catalogs/ShaderCatalog*.lean`.
-   - `check_text_stack_coverage.py` — 100% text-stack unit coverage across all 14 implementations (`text_stack_manifest.json` & `Catalogs/TextStackCatalog.lean`).
-   - `check_codebase_coverage.py` — 100% codebase unit coverage with self-anchored laws (`codebase_manifest.json` & `CodebaseCatalog.lean`).
+   - `check_text_stack_coverage.py` — 100% text-stack unit coverage with strict file counts across all 14 implementations (`text_stack_manifest.json` & `Catalogs/TextStackCatalog.lean`).
+   - `check_codebase_coverage.py` — 100% codebase unit coverage with self-anchored laws and strict file counts (`codebase_manifest.json` & `CodebaseCatalog.lean`).
    - `proof_coverage.py` — 100% submodule/file/symbol proof coverage and `<= 300`-line aligned module hygiene.
    - `api_coverage.py` — 100% public API coverage across C-ABI headers, Rust, C#, Browser JS/TS, and WGSL entrypoints, plus C-ABI ↔ C# parity.
    - `check_change_proof_gate.py` (+ `test_change_proof_gate.py`) — shipped-code diff gate enforcing proof/contract/attestation updates on every PR (see [PROOF_GATE.md](PROOF_GATE.md)).
-5. **Executable Lean Oracle (`formal/Oracle.lean`)**: Runs via `lake env lean --run Oracle.lean` for both `verify.py --oracle-test` and Rust differential tests in `src/ProGPU.Rust/src/lean_formal_tests.rs`.
+   - `check_ast_constants.py` — deterministic AST/header/WGSL constant & sequential struct-layout parity gate across C/C++, C#, Rust, and WGSL against `Oracle.lean`.
+5. **Executable Cross-Language Lean Oracle (`formal/Oracle.lean`)**: Runs via `lake env lean --run Oracle.lean` for `verify.py --oracle-test`, live C++20 + Browser/JS (`scene.js`) differential tests (`run_cross_lang_oracles.py`, `browser_oracle_test.mjs`), and live Rust differential tests in `src/ProGPU.Rust/src/lean_formal_tests.rs` (executed with `PROGPU_REQUIRE_LEAN_ORACLE=1` in CI).
 
 ## Directory Layout & Adding Proofs
 
