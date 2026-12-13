@@ -1952,10 +1952,10 @@ progpu_native_status render_glyphs(
             temporary.coverage = staging_buffer(
                 "ProGPU native glyph coverage staging",
                 coverage_staging_bytes,
-                WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
             if (has_binary_glyphs)
                 temporary.binary_horizontal = staging_buffer("ProGPU native binary horizontal glyph coverage",
-                    coverage_staging_bytes, WGPUBufferUsage_Storage);
+                    coverage_staging_bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         }
         if (temporary.uniforms == nullptr || temporary.records == nullptr ||
             temporary.segments == nullptr ||
@@ -2111,6 +2111,14 @@ progpu_native_status render_glyphs(
             wgpuRenderPassEncoderEnd(render_pass);
             wgpuRenderPassEncoderRelease(render_pass);
         } else {
+        // Pooled coverage staging buffers may hold bytes from an earlier frame;
+        // zero the active range on the GPU before dispatching the glyph passes.
+        if (temporary.coverage != nullptr && coverage_staging_bytes > 0U) {
+            wgpuCommandEncoderClearBuffer(encoder, temporary.coverage, 0U, coverage_staging_bytes);
+        }
+        if (temporary.binary_horizontal != nullptr && coverage_staging_bytes > 0U) {
+            wgpuCommandEncoderClearBuffer(encoder, temporary.binary_horizontal, 0U, coverage_staging_bytes);
+        }
         WGPUComputePassDescriptor compute_descriptor{};
         compute_descriptor.label = progpu::native::webgpu::string_view("ProGPU native glyph coverage pass");
         WGPUComputePassEncoder compute_pass =
