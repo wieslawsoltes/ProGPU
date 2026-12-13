@@ -230,10 +230,13 @@ def compute_report(
 ) -> dict:
     formal_dir = repo_root / "formal"
     manifest = json.loads((formal_dir / "codebase_manifest.json").read_text(encoding="utf-8"))
-    laws_data = json.loads((formal_dir / "laws-manifest.json").read_text(encoding="utf-8"))
+    laws_path = formal_dir / "build" / "laws-manifest.json"
+    if not laws_path.is_file():
+        laws_path = formal_dir / "laws-manifest.json"
+    laws_data = json.loads(laws_path.read_text(encoding="utf-8"))
     contracts_data = json.loads((formal_dir / "contracts.json").read_text(encoding="utf-8"))
 
-    units = manifest.get("units", manifest.get("crates", []))
+    units = manifest.get("units", [])
     laws = laws_data.get("laws", [])
     contracts = contracts_data.get("contracts", [])
 
@@ -660,7 +663,7 @@ def main() -> int:
     ap.add_argument("--summary", action="store_true", help="Print terminal summary")
     ap.add_argument("--unit", default=None, help="Inspect detailed submodule coverage for a single unit path")
     ap.add_argument("--uncovered", action="store_true", help="List uncovered shipped production submodules")
-    ap.add_argument("--write", action="store_true", help="Write formal/proof-coverage.json and formal/PROOF_COVERAGE.md")
+    ap.add_argument("--write", action="store_true", help="Write formal/build/proof-coverage.json and formal/build/PROOF_COVERAGE.md")
     ap.add_argument("--check", action="store_true", help="Enforce proof coverage and architecture hygiene gates")
     ap.add_argument("--require-submodules-100", action="store_true", help="Fail unless 100.0%% of shipped production submodules have Lean proofs")
     ap.add_argument("--require-files-100", action="store_true", help="Fail unless 100.0%% of shipped production source files and public symbols have Lean proofs")
@@ -674,11 +677,13 @@ def main() -> int:
     report = compute_report(repo_root, max_proof_lines=args.max_proof_lines)
 
     if args.write:
-        (formal_dir / "proof-coverage.json").write_text(
+        build_dir = formal_dir / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        (build_dir / "proof-coverage.json").write_text(
             json.dumps(report, indent=2, sort_keys=False) + "\n", encoding="utf-8"
         )
-        (formal_dir / "PROOF_COVERAGE.md").write_text(render_markdown(report), encoding="utf-8")
-        print(f"[{REPO_TITLE.lower()}-proof-cov] Wrote formal/proof-coverage.json and formal/PROOF_COVERAGE.md")
+        (build_dir / "PROOF_COVERAGE.md").write_text(render_markdown(report), encoding="utf-8")
+        print(f"[{REPO_TITLE.lower()}-proof-cov] Wrote formal/build/proof-coverage.json and formal/build/PROOF_COVERAGE.md")
 
     if args.unit:
         target = norm(args.unit)

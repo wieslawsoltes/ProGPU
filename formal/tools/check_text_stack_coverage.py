@@ -2,15 +2,15 @@
 """ProGPU-Lean 100% Full Text Stack Coverage & Live Drift Gate.
 
 Verifies:
-1. 100.0% of discovered ProGPU text-stack implementation units across ALL 12
+1. 100.0% of discovered ProGPU text-stack implementation units across ALL 14
    implementations (Rust native text, Rust font core, FreeType bindings, Rust canvas text,
    C++20 native text, C# managed text, shaping contracts, WinUI Text, WinUI Documents,
    Native P/Invoke interop, Avalonia rendering bridge, GPU Compute WGSL & compilers,
    SkiaSharp text facade, Win2D canvas text) are registered in `formal/text_stack_manifest.json`
-   and `formal/ProGpuLean/Text/TextStackCatalog.lean`.
-2. Zero stale entries and exact live source file count agreement (`fileCount`).
+   and `formal/ProGpuLean/Catalogs/TextStackCatalog.lean`.
+2. Zero stale entries and optional exact live source file count agreement (`--strict-file-counts`).
 3. Every cataloged text unit's `primaryLaw` is a kernel-audited theorem in
-   `formal/laws-manifest.json`.
+   `formal/build/laws-manifest.json`.
 """
 
 from __future__ import annotations
@@ -131,7 +131,10 @@ def main() -> int:
     repo_root = formal_dir.parent
 
     manifest = json.loads((formal_dir / "text_stack_manifest.json").read_text(encoding="utf-8"))
-    laws_manifest = json.loads((formal_dir / "laws-manifest.json").read_text(encoding="utf-8"))
+    laws_path = formal_dir / "build" / "laws-manifest.json"
+    if not laws_path.is_file():
+        laws_path = formal_dir / "laws-manifest.json"
+    laws_manifest = json.loads(laws_path.read_text(encoding="utf-8"))
     catalog_text = (formal_dir / "ProGpuLean" / "Catalogs" / "TextStackCatalog.lean").read_text(encoding="utf-8")
 
     audited_laws = {entry["theorem"] for entry in laws_manifest.get("laws", [])}

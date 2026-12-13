@@ -1,35 +1,55 @@
-# ProGPU-Lean — Lean 4 Formal Verification Suite for ProGPU
+# ProGPU-Lean: Lean 4 Formal Verification Suite for ProGPU
 
-`ProGPU-Lean` formally verifies core ProGPU subsystems — GPU struct ABI & bind-group contracts, core shaders (blending, color/unpremultiply, ROP3, Gaussian blur, RGB FIR5, HLSL zero-init), text rendering & atlas packing, and extensible vector/raster/batching engines — using **Lean 4.14.0**, connected directly to production Rust, WGSL, and C++ sources.
-
-Inspired by Dashbit's [Formal verification of Elixir's set-theoretic types](https://dashbit.co/blog/formal-verification-of-elixir-set-theoretic-types) and [Lynx](https://github.com/josevalim/lynx).
+Machine-checked **Lean 4 (`v4.14.0`)** formal verification suite connected directly to ProGPU's Rust, WGSL, C++, C#, and JS/TS codebase via live source-contract drift detection, kernel axiom auditing, coverage & shipped-code proof gates, and executable Lean-to-Rust differential testing.
 
 ## Quickstart
 
+Requires [Lean 4 / elan](https://github.com/leanprover/elan) (auto-selects `leanprover/lean4:v4.14.0` from `formal/lean-toolchain`) and Python 3.
+
 ```bash
-# Full verification pipeline (build with --wfail, kernel axiom audit, Rust/WGSL drift check, oracle tests)
-python3 formal/tools/verify.py --all
+# Run full formal verification pipeline (build, axiom audit, contracts, coverage, change-proof gate, oracle tests)
+python3 formal/tools/verify.py --all --base-ref origin/main
 
-# Regenerate LAWS.md and laws-manifest.json
-python3 formal/tools/verify.py --write-laws
+# Run Rust differential tests against the live Lean 4 oracle
+PROGPU_REQUIRE_LEAN_ORACLE=1 cargo test --locked --features gpu --lib lean_formal_tests
 
-# Run GPU-free Rust differential tests against compiled Lean 4 oracle + Naga WGSL validation
-CARGO_TARGET_DIR=/Volumes/1TB-macOS/.progpu-rust-target-qdk564g1 /Volumes/1TB-macOS/fcargo test --locked --no-default-features --test shader_validation --test lean_formal_differential
-
-# Clean temporary Lean build artifacts
+# Clean local Lean and generated report build artifacts
 python3 formal/tools/verify.py --clean
 ```
 
-## Covered Core Subsystems (Extensible)
+Generated reports (`laws-manifest.json`, `LAWS.md`, `proof-coverage.json`, `PROOF_COVERAGE.md`, `api-coverage.json`, `API_COVERAGE.md`) are written into the gitignored `formal/build/` directory on every run.
 
-| Subsystem | Lean Module | Production Targets |
-|---|---|---|
-| GPU ABI & Codecs | `ProGpuLean/Core/AbiLayout.lean` | `records.rs`, `geometry.rs`, `text/paint.rs`, `progpu_native_gpu_records.hpp`, `NativeSolidBox`/`NativeStroke`/`TextUpright` |
-| Bind Groups & Dynamic Offsets | `ProGpuLean/Shaders/BindGroupsAndDynamicOffsets.lean` | `pipelines.rs`, `engine/mod.rs` (commit `bf6620750`), `eng/wgpu-hlsl/` |
-| Core Blend & Color Shaders | `ProGpuLean/Shaders/BlendAndColor.lean` | `ImageBlend.wgsl`, `AdvancedBlend.wgsl`, `GroupBlend.wgsl`, `ArithmeticComposite.wgsl`, `GaussianBlurHorizontal.wgsl`, `GlyphRgbRasterizer.wgsl` |
-| Text Placement & Coverage | `ProGpuLean/Text/PlacementAndCoverage.lean` | `placement.rs`, `TextGlyphGeometryCommon.wgsl`, `GlyphCoverageTransfer.wgsl`, `GlyphRgbComposite.wgsl` |
-| Atlas Packing | `ProGpuLean/Text/AtlasPacking.lean` | `text/glyph/atlas/packing.rs`, `native_scene/engine/atlas.rs`, `path/managed_atlas/packing.rs` |
-| Unicode & Shaping | `ProGpuLean/Text/UnicodeAndShaping.lean` | `script_properties.rs`, `indic_syllables.rs`, `normalization.rs`, `bidi/resolve.rs`, `horizontal.rs`, `text/layout.rs` |
-| Vector, Raster & Batching | `ProGpuLean/Vector/RasterAndBatching.lean` | `PathRasterizerCommon.wgsl`, `PathRasterizer.wgsl`, `geometry.rs`, `scissor.rs`, `state.rs`, `draw_bounds.rs`, `range_upload.rs` |
+## Architecture & Verification Loop
 
-See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`LAWS.md`](LAWS.md), and [`EXTENDING.md`](EXTENDING.md).
+1. **Kernel-Checked Lean 4 Proofs (`formal/ProGpuLean/`)**: Pure `lean4:v4.14.0` core + stdlib (zero external Mathlib dependencies), compiled with `lake build --wfail`.
+2. **Kernel Axiom Auditor (`formal/Audit.lean`)**: Runs via `lake env lean --run Audit.lean write`, rejecting `sorryAx`, `Lean.trustCompiler`, custom axioms, duplicate registrations, and non-theorems across every registered law and every theorem in `ProGpuLean.*`.
+3. **Live Source Contracts (`formal/contracts.json`, `formal/tools/check_contracts.py`)**: Verifies comment-stripped Rust, WGSL, C++, C#, and JS/TS code tokens, constants, and struct/layout anchors against audited Lean theorems.
+4. **100% Coverage & Hygiene Gates (`formal/tools/`)**:
+   - `check_shader_coverage.py` — 100% WGSL/GLSL/HLSL/Metal shader & inline generator coverage against `shader_manifest.json` and `Catalogs/ShaderCatalog*.lean`.
+   - `check_text_stack_coverage.py` — 100% text-stack unit coverage across all 14 implementations (`text_stack_manifest.json` & `Catalogs/TextStackCatalog.lean`).
+   - `check_codebase_coverage.py` — 100% codebase unit coverage with self-anchored laws (`codebase_manifest.json` & `CodebaseCatalog.lean`).
+   - `proof_coverage.py` — 100% submodule/file/symbol proof coverage and `<= 300`-line aligned module hygiene.
+   - `api_coverage.py` — 100% public API coverage across C-ABI headers, Rust, C#, Browser JS/TS, and WGSL entrypoints, plus C-ABI ↔ C# parity.
+   - `check_change_proof_gate.py` (+ `test_change_proof_gate.py`) — shipped-code diff gate enforcing proof/contract/attestation updates on every PR (see [PROOF_GATE.md](PROOF_GATE.md)).
+5. **Executable Lean Oracle (`formal/Oracle.lean`)**: Runs via `lake env lean --run Oracle.lean` for both `verify.py --oracle-test` and Rust differential tests in `src/ProGPU.Rust/src/lean_formal_tests.rs`.
+
+## Directory Layout & Adding Proofs
+
+Proof modules must follow the aligned directory prefixes enforced by `proof_coverage.py --require-aligned` and stay within the **300-line** per-file budget:
+
+| Prefix | Purpose |
+|---|---|
+| `formal/ProGpuLean/Core/Models/` | Shared foundational models (ABI layout, shaders, text, vector, file invariants) |
+| `formal/ProGpuLean/Src/` | Unit-aligned proofs mirroring `src/` |
+| `formal/ProGpuLean/Bindings/`, `Eng/` | Proofs mirroring `bindings/` and `eng/` |
+| `formal/ProGpuLean/Api/`, `Interconnected/`, `Performance/` | Cross-boundary API, soundness, and complexity/memory proofs |
+| `formal/ProGpuLean/Catalogs/`, `CodebaseCatalog.lean` | Machine-checked shader, text-stack, and codebase catalogs |
+| `formal/ProGpuLean/Registry/` | Sharded law registries imported by `formal/ProGpuLean/Registry.lean` |
+
+To add a proof for new or changed code:
+1. Place the `.lean` module under the matching aligned directory (e.g., `formal/ProGpuLean/Src/<Unit>/...`, `<= 300` lines) and import it from `formal/ProGpuLean.lean`.
+2. Register each theorem in a sharded registry module under `formal/ProGpuLean/Registry/` (imported by `Registry.lean`).
+3. Add or update executable source contract(s) in `formal/contracts.json` (and oracle commands in `formal/Oracle.lean` + `formal/tools/verify.py` where applicable).
+4. Run `python3 formal/tools/verify.py --all --base-ref origin/main`.
+
+See [PROOF_GATE.md](PROOF_GATE.md) for the full shipped-code proof gate specification and pure-refactor attestation schema.

@@ -538,7 +538,10 @@ def check_gate(
     pkg_prefix = "ProGpuLean"
 
     manifest = json.loads((formal_dir / "codebase_manifest.json").read_text(encoding="utf-8"))
-    laws_manifest = json.loads((formal_dir / "laws-manifest.json").read_text(encoding="utf-8"))
+    laws_path = formal_dir / "build" / "laws-manifest.json"
+    if not laws_path.is_file():
+        laws_path = formal_dir / "laws-manifest.json"
+    laws_manifest = json.loads(laws_path.read_text(encoding="utf-8"))
     contracts_data = json.loads((formal_dir / "contracts.json").read_text(encoding="utf-8"))
     catalog_text = (formal_dir / pkg_prefix / "CodebaseCatalog.lean").read_text(encoding="utf-8")
 
@@ -642,15 +645,6 @@ def check_gate(
             substantive_theorems: set[str] = set()
             for lf in substantive_lean_files:
                 substantive_theorems |= module_theorems.get(lf, set())
-
-            # Longest-prefix unit owner helper (prevents parent-dir prefix collisions!)
-            all_units_desc = sorted(manifest_units.keys(), key=len, reverse=True)
-
-            def owner_of_path(rel_p: str) -> str | None:
-                for cand in all_units_desc:
-                    if rel_p == cand or rel_p.startswith(cand + "/"):
-                        return cand
-                return None
 
             # Map each unit -> all audited laws associated with it (primaryLaw or owned sourceFile)
             laws_by_unit: dict[str, set[str]] = {}

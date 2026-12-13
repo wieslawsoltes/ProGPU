@@ -2,8 +2,8 @@
 """ProGPU-Lean 100% Public API Surface Proof Coverage Tracker & Gate.
 
 Audits every public API surface layer across ProGPU against audited Lean 4 laws
-(`formal/laws.json`), live source contracts (`formal/contracts.json`), and
-per-file symbol proof coverage (`formal/proof-coverage.json`):
+(`formal/build/laws-manifest.json`), live source contracts (`formal/contracts.json`), and
+per-file symbol proof coverage (`formal/build/proof-coverage.json`):
 
   1. Native C-ABI Headers (`src/ProGPU.Native/include/*.h`):
      All 14 headers, every exported `PROGPU_NATIVE_API` function, struct/handle, enum, and define.
@@ -16,9 +16,9 @@ per-file symbol proof coverage (`formal/proof-coverage.json`):
      and `src/ProGPU.Rust/browser/**`.
   5. WGSL GPU Shader Entrypoints (`@vertex`, `@fragment`, `@compute` across all shaders).
 
-Outputs:
-  - formal/api-coverage.json
-  - formal/API_COVERAGE.md
+Outputs (gitignored):
+  - formal/build/api-coverage.json
+  - formal/build/API_COVERAGE.md
 """
 
 from __future__ import annotations
@@ -74,10 +74,22 @@ def bar(p: float, width: int = 18) -> str:
 
 def build_report(repo_root: Path) -> dict:
     formal = repo_root / "formal"
-    laws_data = json.loads((formal / "laws-manifest.json").read_text(encoding="utf-8"))
+    laws_path = formal / "build" / "laws-manifest.json"
+    if not laws_path.is_file():
+        laws_path = formal / "laws-manifest.json"
+    laws_data = json.loads(laws_path.read_text(encoding="utf-8"))
     contracts_data = json.loads((formal / "contracts.json").read_text(encoding="utf-8"))
     shader_manifest = json.loads((formal / "shader_manifest.json").read_text(encoding="utf-8"))
-    proof_cov = json.loads((formal / "proof-coverage.json").read_text(encoding="utf-8"))
+    proof_cov_path = formal / "build" / "proof-coverage.json"
+    if not proof_cov_path.is_file():
+        proof_cov_path = formal / "proof-coverage.json"
+    if proof_cov_path.is_file():
+        proof_cov = json.loads(proof_cov_path.read_text(encoding="utf-8"))
+    else:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import proof_coverage  # type: ignore
+
+        proof_cov = proof_coverage.compute_report(repo_root)
 
     law_entries = laws_data.get("laws", [])
     law_files = {norm(l.get("sourceFile", "")) for l in law_entries if l.get("sourceFile")}
@@ -375,7 +387,7 @@ def render_markdown(rep: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="ProGPU 100% Public API Proof Coverage Gate")
-    ap.add_argument("--write", action="store_true", help="Write formal/api-coverage.json and formal/API_COVERAGE.md")
+    ap.add_argument("--write", action="store_true", help="Write formal/build/api-coverage.json and formal/build/API_COVERAGE.md")
     ap.add_argument("--summary", action="store_true", help="Print summary")
     ap.add_argument("--check", action="store_true", help="Run gate checks")
     ap.add_argument("--require-api-100", action="store_true", help="Require 100.0%% coverage across every API surface")
@@ -387,8 +399,10 @@ def main() -> int:
     s = rep["summary"]
 
     if args.write:
-        (formal / "api-coverage.json").write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
-        (formal / "API_COVERAGE.md").write_text(render_markdown(rep), encoding="utf-8")
+        build_dir = formal / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        (build_dir / "api-coverage.json").write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
+        (build_dir / "API_COVERAGE.md").write_text(render_markdown(rep), encoding="utf-8")
 
     if args.summary or not args.check:
         print("=== ProGPU Public API Proof Coverage (ProGpuLean) ===")

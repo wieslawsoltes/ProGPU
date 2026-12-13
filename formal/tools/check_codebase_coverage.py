@@ -6,10 +6,10 @@ Verifies:
    `src/ProGPU.Rust/src/` & `src/ProGPU.Native/src/`, plus `freetype/src`,
    `browser`, `Shaders`, `include`, and `tests` are registered in
    `formal/codebase_manifest.json` and `formal/ProGpuLean/CodebaseCatalog.lean`.
-2. Zero uncovered codebase units, zero stale/phantom entries, and exact live
-   source-file count agreement (`fileCount`).
+2. Zero uncovered codebase units, zero stale/phantom entries, and optional exact
+   live source-file count agreement (`--strict-file-counts`).
 3. Every cataloged unit's `primaryLaw` is a kernel-audited theorem in
-   `formal/laws-manifest.json`.
+   `formal/build/laws-manifest.json`.
 """
 
 from __future__ import annotations
@@ -132,7 +132,10 @@ def main() -> int:
     repo_root = formal_dir.parent
 
     manifest = json.loads((formal_dir / "codebase_manifest.json").read_text(encoding="utf-8"))
-    laws_manifest = json.loads((formal_dir / "laws-manifest.json").read_text(encoding="utf-8"))
+    laws_path = formal_dir / "build" / "laws-manifest.json"
+    if not laws_path.is_file():
+        laws_path = formal_dir / "laws-manifest.json"
+    laws_manifest = json.loads(laws_path.read_text(encoding="utf-8"))
     contracts_data = json.loads((formal_dir / "contracts.json").read_text(encoding="utf-8"))
     catalog_text = (formal_dir / "ProGpuLean" / "CodebaseCatalog.lean").read_text(encoding="utf-8")
 

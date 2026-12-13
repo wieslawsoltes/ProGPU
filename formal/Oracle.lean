@@ -1,10 +1,11 @@
 import ProGpuLean
 
 /-!
-  # ProGpuLean Executable Native Oracle (`progpu-oracle`)
+  # ProGpuLean Executable Lean Oracle (`Oracle.lean`)
 
-  Runs formally verified ProGPU core functions over a fast line-delimited
-  stdin/stdout protocol so Rust differential tests (`cargo test --no-default-features`)
+  Runs formally verified ProGPU core functions via `lake env lean --run Oracle.lean`
+  over a line-delimited stdin/stdout protocol so Rust differential tests
+  (`PROGPU_REQUIRE_LEAN_ORACLE=1 cargo test --locked --features gpu --lib lean_formal_tests`)
   can cross-validate production Rust & WGSL contracts directly against the
   kernel-proven Lean 4 specifications.
 -/
