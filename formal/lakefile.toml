@@ -1,0 +1,6 @@
+name = "progpulean"
+version = "0.1.0"
+defaultTargets = ["ProGpuLean"]
+
+[[lean_lib]]
+name = "ProGpuLean"

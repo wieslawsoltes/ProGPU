@@ -69,3 +69,6 @@ pub enum Error {
 
 /// Original managed backdrop-material extension and retained source descriptors.
 pub mod backdrop;
+
+#[cfg(test)]
+mod lean_formal_tests;

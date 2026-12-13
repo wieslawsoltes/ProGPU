@@ -74,10 +74,14 @@ const _: () = assert!(size_of::<GpuMaskChainUniforms>() == 288);
 /// `progpu_native_gpu_records.hpp` and WGSL `unpack2x16float`.
 #[inline]
 pub(crate) fn pack_f16(value: f32) -> u16 {
+    if !value.is_finite() {
+        return 0;
+    }
     let bits = value.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let abs_bits = bits & 0x7FFF_FFFF;
-    if abs_bits >= 0x4780_0000 {
+    // 0x477F_F000 (65520.0) is the smallest finite f32 that rounds to +Inf (0x7C00) in binary16.
+    if abs_bits >= 0x477F_F000 {
         return sign | 0x7BFF;
     }
     if abs_bits < 0x3880_0000 {

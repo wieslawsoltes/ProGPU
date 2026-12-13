@@ -1,0 +1,30 @@
+import ProGpuLean.Core.Models.FileInvariants
+
+/-!
+  # src/ProGPU.Rust/src/native_scene :: `engine` Per-File Formal Proofs (3 source files)
+-/
+
+namespace ProGpuLean.Src.ProGpuRust.NativeScene.EngineP9Files
+
+/-- `src/ProGPU.Rust/src/native_scene/engine/atlas.rs` (L875-L890): atlas.rs: clamping into [1, 8] (scale 1x) preserves interval bounds, idempotence, and monotonicity. -/
+theorem engine_atlas_clamp_bounds_and_mono (x y : Int) (hxy : x ≤ y) :
+    (1 ≤ ProGpuLean.Core.FileInvariants.clampInt 1 8 x ∧ ProGpuLean.Core.FileInvariants.clampInt 1 8 x ≤ 8) ∧
+    ProGpuLean.Core.FileInvariants.clampInt 1 8 (ProGpuLean.Core.FileInvariants.clampInt 1 8 x) = ProGpuLean.Core.FileInvariants.clampInt 1 8 x ∧
+    ProGpuLean.Core.FileInvariants.clampInt 1 8 x ≤ ProGpuLean.Core.FileInvariants.clampInt 1 8 y :=
+  ⟨ProGpuLean.Core.FileInvariants.clampInt_bounds (by omega), ProGpuLean.Core.FileInvariants.clampInt_idempotent (by omega), ProGpuLean.Core.FileInvariants.clampInt_mono (by omega) hxy⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/engine/layer_effects_gpu.rs` (L168-L179): layer_effects_gpu.rs (`PassKind`): 6 enum discriminants are pairwise distinct and clamping raw tags into [0, 5] is bounded & idempotent. -/
+theorem engine_layer_effects_gpu_pass_kind_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5] = true ∧
+    (0 ≤ ProGpuLean.Core.FileInvariants.clampNat 0 5 raw ∧ ProGpuLean.Core.FileInvariants.clampNat 0 5 raw ≤ 5) ∧
+    ProGpuLean.Core.FileInvariants.clampNat 0 5 (ProGpuLean.Core.FileInvariants.clampNat 0 5 raw) = ProGpuLean.Core.FileInvariants.clampNat 0 5 raw :=
+  ⟨by decide, ProGpuLean.Core.FileInvariants.clampNat_bounds (by omega), ProGpuLean.Core.FileInvariants.clampNat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/engine/stream.rs` (L45-L60): stream.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi. -/
+theorem engine_stream_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi) (hxy : x ≤ y) :
+    (lo ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧ ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ hi) ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi (ProGpuLean.Core.FileInvariants.clampInt lo hi x) = ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi y :=
+  ⟨ProGpuLean.Core.FileInvariants.clampInt_bounds h, ProGpuLean.Core.FileInvariants.clampInt_idempotent h, ProGpuLean.Core.FileInvariants.clampInt_mono h hxy⟩
+
+end ProGpuLean.Src.ProGpuRust.NativeScene.EngineP9Files

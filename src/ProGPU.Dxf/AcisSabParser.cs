@@ -157,7 +157,9 @@ public class AcisSabParser
                     if (pos + 5 <= dataEnd)
                     {
                         int strLen = BitConverter.ToInt32(bytes, pos + 1);
-                        pos += 5 + Math.Max(0, strLen);
+                        // ProGPU-Lean: dxf_sab_checked_advance_in_bounds (prevents int32 wraparound).
+                        int safeLen = Math.Max(0, strLen);
+                        pos = safeLen <= dataEnd - (pos + 5) ? pos + 5 + safeLen : dataEnd;
                     }
                     else
                     {

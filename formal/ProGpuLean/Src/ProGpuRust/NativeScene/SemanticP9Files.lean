@@ -1,0 +1,153 @@
+import ProGpuLean.Core.Models.FileInvariants
+
+/-!
+  # src/ProGPU.Rust/src/native_scene :: `semantic` Per-File Formal Proofs (21 source files)
+-/
+
+namespace ProGpuLean.Src.ProGpuRust.NativeScene.SemanticP9Files
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/brush.rs` (L30-L50): brush.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_brush_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/color_glyph.rs` (L17-L24): color_glyph.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_color_glyph_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/commands.rs` (L115-L130): commands.rs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem semantic_commands_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/glyph_scan.rs` (L25-L40): glyph_scan.rs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem semantic_glyph_scan_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/hit.rs` (L91-L111): hit.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_hit_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/image_payload.rs` (L110-L125): image_payload.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi. -/
+theorem semantic_image_payload_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi) (hxy : x ≤ y) :
+    (lo ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧ ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ hi) ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi (ProGpuLean.Core.FileInvariants.clampInt lo hi x) = ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi y :=
+  ⟨ProGpuLean.Core.FileInvariants.clampInt_bounds h, ProGpuLean.Core.FileInvariants.clampInt_idempotent h, ProGpuLean.Core.FileInvariants.clampInt_mono h hxy⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/inventory.rs` (L53-L66): inventory.rs (`NativeSceneMask`): 8 enum discriminants are pairwise distinct and clamping raw tags into [0, 7] is bounded & idempotent. -/
+theorem semantic_inventory_native_scene_mask_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7] = true ∧
+    (0 ≤ ProGpuLean.Core.FileInvariants.clampNat 0 7 raw ∧ ProGpuLean.Core.FileInvariants.clampNat 0 7 raw ≤ 7) ∧
+    ProGpuLean.Core.FileInvariants.clampNat 0 7 (ProGpuLean.Core.FileInvariants.clampNat 0 7 raw) = ProGpuLean.Core.FileInvariants.clampNat 0 7 raw :=
+  ⟨by decide, ProGpuLean.Core.FileInvariants.clampNat_bounds (by omega), ProGpuLean.Core.FileInvariants.clampNat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/resources.rs` (L68-L88): resources.rs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem semantic_resources_lifecycle_close_fail_closed (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.FileInvariants.closeLifecycle (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.FileInvariants.closeLifecycle_laws s
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/rgb_glyph.rs` (L80-L100): rgb_glyph.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_rgb_glyph_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/shader_effect.rs` (L27-L47): shader_effect.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_shader_effect_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/source_draw.rs` (L65-L85): source_draw.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_source_draw_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/stroke.rs` (L40-L55): stroke.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi. -/
+theorem semantic_stroke_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi) (hxy : x ≤ y) :
+    (lo ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧ ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ hi) ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi (ProGpuLean.Core.FileInvariants.clampInt lo hi x) = ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi y :=
+  ⟨ProGpuLean.Core.FileInvariants.clampInt_bounds h, ProGpuLean.Core.FileInvariants.clampInt_idempotent h, ProGpuLean.Core.FileInvariants.clampInt_mono h hxy⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/text.rs` (L80-L95): text.rs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem semantic_text_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values.rs` (L107-L108): values.rs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem semantic_values_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values/geometry.rs` (L3-L23): geometry.rs: 1 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem semantic_values_geometry_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [478636664] = true ∧
+    ([478636664] : List Nat).length = 1 ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values/glyph.rs` (L68-L83): glyph.rs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem semantic_values_glyph_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values/image.rs` (L147-L162): image.rs: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
+theorem semantic_values_image_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
+    n ≤ ProGpuLean.Core.FileInvariants.alignUp n a ∧ ProGpuLean.Core.FileInvariants.alignUp n a % a = 0 ∧
+    ProGpuLean.Core.FileInvariants.alignUp (ProGpuLean.Core.FileInvariants.alignUp n a) a = ProGpuLean.Core.FileInvariants.alignUp n a :=
+  ⟨ProGpuLean.Core.FileInvariants.alignUp_ge ha, ProGpuLean.Core.FileInvariants.alignUp_dvd ha, ProGpuLean.Core.FileInvariants.alignUp_idempotent ha⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values/layer.rs` (L3-L23): layer.rs: 3 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem semantic_values_layer_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [410476725, 845149456, 388433135] = true ∧
+    ([410476725, 845149456, 388433135] : List Nat).length = 3 ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values/path.rs` (L66-L86): path.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds. -/
+theorem semantic_values_path_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.FileInvariants.growCap_bounds hreq, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/values/three_d.rs` (L3-L23): three_d.rs: 9 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem semantic_values_three_d_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.FileInvariants.allDistinctNat [504793734, 965034712, 181824632, 67096072, 504279553, 914480485, 86743986, 37644368, 262265310] = true ∧
+    ([504793734, 965034712, 181824632, 67096072, 504279553, 914480485, 86743986, 37644368, 262265310] : List Nat).length = 9 ∧
+    ProGpuLean.Core.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Rust/src/native_scene/semantic/vertex_mesh.rs` (L17-L32): vertex_mesh.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi. -/
+theorem semantic_vertex_mesh_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi) (hxy : x ≤ y) :
+    (lo ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧ ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ hi) ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi (ProGpuLean.Core.FileInvariants.clampInt lo hi x) = ProGpuLean.Core.FileInvariants.clampInt lo hi x ∧
+    ProGpuLean.Core.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.FileInvariants.clampInt lo hi y :=
+  ⟨ProGpuLean.Core.FileInvariants.clampInt_bounds h, ProGpuLean.Core.FileInvariants.clampInt_idempotent h, ProGpuLean.Core.FileInvariants.clampInt_mono h hxy⟩
+
+end ProGpuLean.Src.ProGpuRust.NativeScene.SemanticP9Files

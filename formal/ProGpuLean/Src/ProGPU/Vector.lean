@@ -1,0 +1,70 @@
+import ProGpuLean.Core.Models.RasterAndBatching
+
+/-!
+  # ProGpuLean.Src.ProGPU.Vector
+-/
+
+namespace ProGpuLean.Geometry
+
+/-- `GpuPathFillRuleEncoding`: `EvenOdd(0) ↔ 1`, `NonZero(1) ↔ 0` is an exact involution. -/
+def encodeFillRule (r : Nat) : Nat := if r == 0 then 1 else 0
+
+theorem vector_fill_rule_encoding_involution (r : Nat) (hr : r ≤ 1) :
+    encodeFillRule (encodeFillRule r) = r := by
+  have hCases : r = 0 ∨ r = 1 := by omega
+  rcases hCases with rfl | rfl <;> decide
+
+end ProGpuLean.Geometry
+
+namespace ProGpuLean.Shaders
+
+/-- **CRITICAL BUG COUNTEREXAMPLE #1 (`GpuHitTesting.wgsl:503-513`, `ellipses_may_intersect`)**:
+    Ellipse A: center `(0, 0)`, radii `(10, 1)`.
+    Ellipse B: center `(9435/1000, 9435/1000)`, radii `(1, 10)`.
+    Witness point `P = (9, 435/1000)` lies strictly inside BOTH ellipses:
+    - In A: `(9/10)² + (435/1000)² = 810000/1000000 + 189225/1000000 = 999225/1000000 ≤ 1`.
+    - In B: `(435/1000)² + (9/10)² = 999225/1000000 ≤ 1`.
+    Yet `ellipses_may_intersect` computes `((9435/1000)/11)² + ((9435/1000)/11)² = 178038450 / 121000000 > 1`,
+    FALSELY rejecting an intersecting pair of ellipses! -/
+theorem gpuHitTesting_ellipses_may_intersect_false_negative :
+    -- Point (9000, 435) in milli-units is inside A ((0,0), rx=10000, ry=1000):
+    (9000 * 9000 : Nat) * (1000 * 1000) + (435 * 435) * (10000 * 10000) ≤ (10000 * 10000) * (1000 * 1000) ∧
+    -- Same point (9000, 435) is inside B ((9435, 9435), rx=1000, ry=10000):
+    ((9435 - 9000) * (9435 - 9000) : Nat) * (10000 * 10000) + ((9435 - 435) * (9435 - 435)) * (1000 * 1000) ≤ (1000 * 1000) * (10000 * 10000) ∧
+    -- Yet `ellipses_may_intersect` with `radii_sum = (11000, 11000)` computes `> 1`:
+    (9435 * 9435 + 9435 * 9435 : Nat) > 11000 * 11000 := by decide
+
+/-- **CRITICAL BUG COUNTEREXAMPLE #2 (`GpuHitTesting.wgsl:1603-1658`, `point_passes_path_endpoint_caps`)**:
+    U-shaped polyline `(0,0) -> (10,0) -> (10,10) -> (-10,10)` with `CAP_FLAT`.
+    First segment tangent is `(1, 0)`. Test point `P = (-5, 10)` lies directly on segment 2
+    (`x ∈ [-10, 10], y = 10`), yet `dot(P - (0,0), (1,0)) = -5 < 0` causes global rejection! -/
+theorem gpuHitTesting_endpoint_cap_rejects_u_shape :
+    let startP0x : Int := 0
+    let startTanX : Int := 1
+    let queryX : Int := -5
+    let seg2MinX : Int := -10
+    let seg2MaxX : Int := 10
+    -- Point lies strictly on segment 2:
+    (seg2MinX ≤ queryX ∧ queryX ≤ seg2MaxX) ∧
+    -- Yet `dot(point - first.p0, start_tangent) < 0`:
+    ((queryX - startP0x) * startTanX < 0) := by decide
+
+end ProGpuLean.Shaders
+
+namespace ProGpuLean.Vector
+
+def Aabb.containsPoint (b : Aabb) (px py : Int) : Bool :=
+  decide (b.minX ≤ px) && decide (px ≤ b.maxX) &&
+  decide (b.minY ≤ py) && decide (py ≤ b.maxY)
+
+/-- **BVH Bounding-Box Pruning Soundness (`GpuHitTesting.wgsl`)**:
+    If a point `(px, py)` lies inside child AABB `a` OR child AABB `b`, it ALWAYS lies inside
+    their parent AABB `a.union b`! Therefore BVH culling NEVER drops a true hit! -/
+theorem bvh_aabb_union_sound (a b : Aabb) (px py : Int)
+    (h : a.containsPoint px py = true ∨ b.containsPoint px py = true) :
+    (a.union b).containsPoint px py = true := by
+  unfold Aabb.containsPoint Aabb.union at *
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+  rcases h with ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ | ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ <;> omega
+
+end ProGpuLean.Vector

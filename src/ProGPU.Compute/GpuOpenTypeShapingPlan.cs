@@ -255,7 +255,8 @@ public static class GpuOpenTypeShapingPlanCompiler
         for (ushort outer = 0; outer < outerCount; outer++)
         {
             uint dataRelative = ReadU32(data, store + 8 + outer * 4);
-            if (dataRelative > int.MaxValue) continue;
+            // ProGPU-Lean: ivd_null_offset_rejected (OpenType ItemVariationStore offset 0 is NULL).
+            if (dataRelative == 0 || dataRelative > int.MaxValue) continue;
             int itemData = checked(store + (int)dataRelative);
             if (!CanRead(data, itemData, 6)) continue;
             ushort innerCount = ReadU16(data, itemData);

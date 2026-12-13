@@ -42,6 +42,11 @@ use range_upload::GrowBuffer;
 use records::*;
 use stream::{BorrowedStream, GroupTree};
 
+#[cfg(test)]
+pub(crate) use range_upload::{align_up_u64, align_up_usize};
+#[cfg(test)]
+pub(crate) use records::pack_f16;
+
 use crate::{
     Error,
     native_scene::{

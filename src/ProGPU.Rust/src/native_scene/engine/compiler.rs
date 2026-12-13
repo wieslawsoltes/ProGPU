@@ -2910,6 +2910,12 @@ impl CompilerScratch {
             if all_opaque_rect {
                 if p.kind != PRIMITIVE_RECTANGLE
                     || p.stroke_thickness > 0.0
+                    || !p.x.is_finite()
+                    || !p.y.is_finite()
+                    || !p.width.is_finite()
+                    || !p.height.is_finite()
+                    || p.width < 0.0
+                    || p.height < 0.0
                     || color[3] < 1.0 - 1.0 / 510.0
                     || t.m12 != 0.0
                     || t.m21 != 0.0
@@ -2948,8 +2954,14 @@ impl CompilerScratch {
                 p.stroke_thickness * 0.5 + AA_PADDING_PX / min_scale
             };
             let is_ellipse = p.kind == PRIMITIVE_ELLIPSE;
+            // ProGPU-Lean: corner_radius_safe_clamp — guard max bound >= 0 so malformed negative/NaN streams never panic.
             let cr = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE {
-                p.corner_radius.clamp(0.0, hw.min(hh))
+                let max_r = hw.min(hh).max(0.0);
+                if p.corner_radius.is_finite() && max_r.is_finite() {
+                    p.corner_radius.clamp(0.0, max_r)
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
@@ -4145,16 +4157,53 @@ impl CompilerScratch {
                     }
                     (g.outline_index, g.position.x, g.position.y)
                 };
-                // Coarse pre-resolve scissor reject so multi-band workers do not rasterize and
-                // upload glyphs from distant bands into every worker's private glyph atlas.
+                // ProGPU-Lean: glyph_precull_exact_vs_256_witness — exact outline-bounds pre-resolve
+                // scissor reject (avoids both distant band rasterization and false culling of >256px glyphs).
                 if cull_to_scissor {
                     let gx = (pos_x + state.transform.m31) * dpi_scale;
                     let gy = (pos_y + state.transform.m32) * dpi_scale;
-                    let margin = 256.0 * dpi_scale;
-                    if gx + margin <= sc_x0
-                        || gx - margin >= sc_x1
-                        || gy + margin <= sc_y0
-                        || gy - margin >= sc_y1
+                    let exact_bounds = if keyed {
+                        let koff = (outline_index as usize) * wire::GlyphKey::WIRE_SIZE;
+                        res_payload
+                            .get(koff..)
+                            .and_then(wire::GlyphKey::read)
+                            .and_then(|gk| {
+                                outline_registry.lookup(gk.outline).map(|entry| {
+                                    let s = gk.raster_scale;
+                                    let pad = 4.0f32;
+                                    (
+                                        (entry.bounds[0] * s + gk.subpixel_x).floor() - pad,
+                                        (-entry.bounds[3] * s).floor() - pad,
+                                        (entry.bounds[2] * s + gk.subpixel_x).ceil() + pad,
+                                        (-entry.bounds[1] * s).ceil() + pad,
+                                    )
+                                })
+                            })
+                    } else {
+                        let ooff = (outline_index as usize) * wire::GlyphOutline::WIRE_SIZE;
+                        res_payload
+                            .get(ooff..)
+                            .and_then(wire::GlyphOutline::read)
+                            .map(|go| {
+                                let s = go.raster_scale;
+                                let pad = 4.0f32;
+                                (
+                                    (go.min_x * s + go.subpixel_x).floor() - pad,
+                                    (-go.max_y * s).floor() - pad,
+                                    (go.max_x * s + go.subpixel_x).ceil() + pad,
+                                    (-go.min_y * s).ceil() + pad,
+                                )
+                            })
+                    };
+                    if let Some((bx0, by0, bx1, by1)) = exact_bounds
+                        && bx0.is_finite()
+                        && by0.is_finite()
+                        && bx1.is_finite()
+                        && by1.is_finite()
+                        && (gx + bx1 <= sc_x0
+                            || gx + bx0 >= sc_x1
+                            || gy + by1 <= sc_y0
+                            || gy + by0 >= sc_y1)
                     {
                         continue;
                     }
@@ -5238,7 +5287,12 @@ fn emit_general_analytic_quad(
         shape_type_base
     };
     let corner_radius = if p.kind == PRIMITIVE_ROUNDED_RECTANGLE || p.kind == PRIMITIVE_SHADOW {
-        p.corner_radius.clamp(0.0, hw.min(hh))
+        let max_r = hw.min(hh).max(0.0);
+        if p.corner_radius.is_finite() && max_r.is_finite() {
+            p.corner_radius.clamp(0.0, max_r)
+        } else {
+            0.0
+        }
     } else {
         p.corner_radius
     };
@@ -5461,9 +5515,14 @@ fn map_stroke_cap(cap: u32) -> u32 {
 fn hash_wire_segments(segments: &[wire::PathSegment]) -> u64 {
     let mut h = 0x9E37_79B9_7F4A_7C15u64;
     for s in segments {
-        let w =
-            u64::from(s.p0.x.to_bits()) ^ (u64::from(s.p1.y.to_bits()) << 16) ^ u64::from(s.kind);
-        h = (h ^ w).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+        let w0 = u64::from(s.p0.x.to_bits()) | (u64::from(s.p0.y.to_bits()) << 32);
+        let w1 = u64::from(s.p1.x.to_bits()) | (u64::from(s.p1.y.to_bits()) << 32);
+        let w2 = u64::from(s.p2.x.to_bits()) | (u64::from(s.p2.y.to_bits()) << 32);
+        let w3 = u64::from(s.p3.x.to_bits()) | (u64::from(s.p3.y.to_bits()) << 32);
+        h = (h ^ w0 ^ u64::from(s.kind)).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+        h = (h ^ w1).wrapping_mul(0x94D0_49BB_1331_11EBu64);
+        h = (h ^ w2).wrapping_mul(0xBF58_476D_1CE4_E5B9u64);
+        h = (h ^ w3).wrapping_mul(0x94D0_49BB_1331_11EBu64);
     }
     h ^ (segments.len() as u64)
 }
@@ -5509,7 +5568,11 @@ fn cmd_culled_by_scissor(cmd: wire::Command, state: &StateEntry, dpi_scale: f32)
             lx0 * t.m12 + ly1 * t.m22 + t.m32,
             lx1 * t.m12 + ly1 * t.m22 + t.m32,
         ];
-        for i in 0..4 {
+        min_x = cx[0];
+        max_x = cx[0];
+        min_y = cy[0];
+        max_y = cy[0];
+        for i in 1..4 {
             min_x = min_x.min(cx[i]);
             max_x = max_x.max(cx[i]);
             min_y = min_y.min(cy[i]);
@@ -5523,7 +5586,93 @@ fn cmd_culled_by_scissor(cmd: wire::Command, state: &StateEntry, dpi_scale: f32)
     let py1 = max_y * dpi_scale + MARGIN;
     let sx0 = state.scissor.x as f32;
     let sy0 = state.scissor.y as f32;
-    let sx1 = (state.scissor.x + state.scissor.width) as f32;
-    let sy1 = (state.scissor.y + state.scissor.height) as f32;
+    let sx1 = state.scissor.x.saturating_add(state.scissor.width) as f32;
+    let sy1 = state.scissor.y.saturating_add(state.scissor.height) as f32;
     px1 <= sx0 || px0 >= sx1 || py1 <= sy0 || py0 >= sy1
+}
+
+#[cfg(test)]
+mod phase14_compiler_tests {
+    use super::*;
+
+    #[test]
+    fn hash_wire_segments_depends_on_cubic_control_points_p2_p3() {
+        let s1 = wire::PathSegment {
+            kind: 3,
+            p0: wire::Point { x: 0.0, y: 0.0 },
+            p1: wire::Point { x: 10.0, y: 0.0 },
+            p2: wire::Point { x: 20.0, y: 30.0 },
+            p3: wire::Point { x: 40.0, y: 50.0 },
+            ..Default::default()
+        };
+
+        let mut s2 = s1;
+        s2.p2.x = 25.0;
+        let mut s3 = s1;
+        s3.p3.y = 55.0;
+
+        let h1 = hash_wire_segments(&[s1]);
+        let h2 = hash_wire_segments(&[s2]);
+        let h3 = hash_wire_segments(&[s3]);
+        assert_ne!(h1, h2, "hash_wire_segments must include p2");
+        assert_ne!(h1, h3, "hash_wire_segments must include p3");
+    }
+
+    #[test]
+    fn cmd_culled_by_scissor_culls_translated_offscreen_and_saturates_scissor() {
+        let cmd = wire::Command {
+            bounds_x: 10.0,
+            bounds_y: 10.0,
+            bounds_width: 20.0,
+            bounds_height: 20.0,
+            ..Default::default()
+        };
+
+        // Translated far off-screen to the right: previously failed to cull because
+        // min_x/max_x were initialized from untransformed local bounds [10, 30].
+        let translated_offscreen = StateEntry {
+            transform: wire::Affine2d {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                m31: 500.0,
+                m32: 0.0,
+            },
+            opacity: 1.0,
+            scissor: ScissorRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+            inline_clips: [0; 4],
+            inline_clip_count: 0,
+            mask_res: 0,
+        };
+        assert!(cmd_culled_by_scissor(cmd, &translated_offscreen, 1.0));
+
+        // Scissor with x + width > u32::MAX must saturate instead of wrapping below px0.
+        let saturated_scissor = StateEntry {
+            transform: wire::Affine2d {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                m31: 0.0,
+                m32: 0.0,
+            },
+            opacity: 1.0,
+            scissor: ScissorRect {
+                x: 5,
+                y: 5,
+                width: u32::MAX,
+                height: u32::MAX,
+            },
+            inline_clips: [0; 4],
+            inline_clip_count: 0,
+            mask_res: 0,
+        };
+        assert!(!cmd_culled_by_scissor(cmd, &saturated_scissor, 1.0));
+    }
 }

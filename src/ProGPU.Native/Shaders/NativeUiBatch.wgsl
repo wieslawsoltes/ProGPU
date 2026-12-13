@@ -134,7 +134,7 @@ fn vs_main(input: UiBatchInstance) -> UiBatchVertexOutput {
         let atlasMin = input.a0.zw;
         let atlasSizePx = vec2<f32>(f32(input.u0 & 0xFFFFu), f32(input.u0 >> 16u));
         let atlasMax = atlasMin + atlasSizePx;
-        let logicalSize = atlasSizePx / uniforms.dpiScale;
+        let logicalSize = atlasSizePx / max(uniforms.dpiScale, 0.25);
         let finalPosLogical = posXY + local_uv * logicalSize;
 
         let styleIndex = input.u1 & 0xFFFFFu;

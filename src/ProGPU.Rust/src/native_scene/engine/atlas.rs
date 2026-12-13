@@ -329,7 +329,7 @@ impl GlyphAtlas {
         let need_w = w + ATLAS_GUTTER;
         let need_h = h + ATLAS_GUTTER;
         loop {
-            if self.shelf_x + need_w > self.size {
+            if self.shelf_x + need_w > self.size && self.row_height > 0 {
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y += self.row_height + ATLAS_GUTTER;
                 self.row_height = 0;
@@ -894,7 +894,7 @@ impl PathAtlas {
         let need_w = w + ATLAS_GUTTER;
         let need_h = h + ATLAS_GUTTER;
         loop {
-            if self.shelf_x + need_w > self.size {
+            if self.shelf_x + need_w > self.size && self.row_height > 0 {
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y += self.row_height + ATLAS_GUTTER;
                 self.row_height = 0;

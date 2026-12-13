@@ -62,7 +62,7 @@ fn native_analytic_clip_alpha_for(position: vec2<f32>, sampling: NativeMaskSampl
         dot(vec3<f32>(position, 1.0), sampling.coordinate0.xyz),
         dot(vec3<f32>(position, 1.0), sampling.coordinate1.xyz));
     if (sampling.options.x == 5.0) {
-        let pixel = vec2<f32>(sampling.coordinate0.x, sampling.coordinate1.y);
+        let pixel = max(abs(vec2<f32>(sampling.coordinate0.x, sampling.coordinate1.y)), vec2<f32>(0.0001));
         let overlap = max(
             min(local + 0.5 * pixel, sampling.bounds.zw) -
             max(local - 0.5 * pixel, sampling.bounds.xy),

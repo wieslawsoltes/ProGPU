@@ -219,7 +219,8 @@ fn parametric_curve(tag: &[u8]) -> Option<Transfer> {
         }
         match function {
             1 => Transfer([g, a, b, 0.0, -b / a, 0.0, 0.0]),
-            2 => Transfer([g, a, b, 0.0, -b / a, 0.0, p[3]]),
+            // ProGPU-Lean: icc_parametric_type2_continuity — ICC.1:2010 Table 65 Type 2 sets e = f = c.
+            2 => Transfer([g, a, b, 0.0, -b / a, p[3], p[3]]),
             3 => Transfer([g, a, b, p[3], p[4], 0.0, 0.0]),
             4 => Transfer([g, a, b, p[3], p[4], p[5], p[6]]),
             _ => return None,
