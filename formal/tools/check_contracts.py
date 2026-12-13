@@ -4,8 +4,9 @@
 Parses production Rust, WGSL, C++, and C# files in ProGPU to ensure that every GPU
 struct size, alignment constant, shader filter coefficient, and engine sentinel
 matches the Lean 4 specifications in `formal/ProGpuLean`.
-Strips comments from code files before matching so comment-anchored contracts
-can never silently pass without matching live executable/declarative code.
+Strips comments (all C-style code files) AND `#[cfg(test)] mod` blocks (Rust files
+containing non-test production code) before matching so comment-only or test-only
+contracts can never silently pass.
 """
 
 from __future__ import annotations
@@ -17,12 +18,15 @@ from pathlib import Path
 
 C_STYLE_EXTS = {
     ".rs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx",
-    ".cs", ".wgsl", ".glsl", ".hlsl", ".metal", ".js", ".mjs", ".cjs", ".ts", ".tsx",
+    ".cs", ".wgsl", ".glsl", ".hlsl", ".metal", ".js", ".mjs", ".cjs",
+    ".ts", ".tsx", ".java", ".swift", ".dart", ".go", ".zig",
 }
+
+CFG_TEST_MOD_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
 
 
 def strip_c_style_comments(src: str) -> str:
-    """Replace // and /* ... */ comments with spaces (preserving newlines and string literals)."""
+    """Replace // and /* ... */ comments with spaces (preserving newlines, string literals, and Rust raw strings)."""
     out: list[str] = []
     i = 0
     n = len(src)
@@ -39,6 +43,27 @@ def strip_c_style_comments(src: str) -> str:
                 in_str = None
             i += 1
             continue
+        # Rust raw string literal: r"...", r#"..."#, br#"..."#
+        if (ch == "r" or (ch == "b" and i + 1 < n and src[i + 1] == "r")) and (
+            i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")
+        ):
+            j = i + (2 if ch == "b" else 1)
+            hashes = 0
+            while j < n and src[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and src[j] == '"':
+                out.append(src[i:j + 1])
+                i = j + 1
+                end_seq = '"' + ("#" * hashes)
+                end_idx = src.find(end_seq, i)
+                if end_idx == -1:
+                    out.append(src[i:])
+                    i = n
+                else:
+                    out.append(src[i:end_idx + len(end_seq)])
+                    i = end_idx + len(end_seq)
+                continue
         if ch == '"':
             in_str = '"'
             out.append(ch)
@@ -65,6 +90,47 @@ def strip_c_style_comments(src: str) -> str:
     return "".join(out)
 
 
+def strip_rust_cfg_test_blocks(code_without_comments: str) -> str:
+    """Replace inline `#[cfg(test)] mod <name> { ... }` blocks with spaces (preserving newlines)."""
+    out = list(code_without_comments)
+    n = len(out)
+    pos = 0
+    while True:
+        m = CFG_TEST_MOD_RE.search(code_without_comments, pos)
+        if not m:
+            break
+        start = m.start()
+        brace_idx = m.end() - 1
+        depth = 0
+        i = brace_idx
+        in_str = False
+        while i < n:
+            ch = code_without_comments[i]
+            if in_str:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+                i += 1
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    i += 1
+                    break
+            i += 1
+        for k in range(start, i):
+            if out[k] != "\n":
+                out[k] = " "
+        pos = i
+    return "".join(out)
+
+
 def main() -> int:
     formal_dir = Path(__file__).resolve().parent.parent
     repo_root = formal_dir.parent
@@ -79,7 +145,7 @@ def main() -> int:
     failures: list[str] = []
     checked = 0
     seen_ids: set[str] = set()
-    file_cache: dict[str, tuple[str, str, bool]] = {}
+    file_cache: dict[str, tuple[str, str, str, bool, bool]] = {}
 
     def _is_comment_pattern(pat: str) -> bool:
         s = pat.lstrip()
@@ -107,27 +173,40 @@ def main() -> int:
                 failures.append(f"[{cid}] Missing source file: {rel_file}")
                 continue
             raw_text = src_path.read_text(encoding="utf-8", errors="ignore")
-            if src_path.suffix.lower() in C_STYLE_EXTS:
+            ext = src_path.suffix.lower()
+            if ext in C_STYLE_EXTS:
                 code_text = strip_c_style_comments(raw_text)
                 has_code = bool(code_text.strip())
+                if ext == ".rs" and has_code:
+                    prod_text = strip_rust_cfg_test_blocks(code_text)
+                    has_prod_code = bool(prod_text.strip())
+                else:
+                    prod_text = code_text
+                    has_prod_code = has_code
             else:
                 code_text = raw_text
+                prod_text = raw_text
                 has_code = True
-            cached = (raw_text, code_text, has_code)
+                has_prod_code = True
+            cached = (raw_text, code_text, prod_text, has_code, has_prod_code)
             file_cache[rel_file] = cached
-        raw_text, code_text, has_code = cached
+        raw_text, code_text, prod_text, has_code, has_prod_code = cached
         pattern = item["pattern"]
         if _is_comment_pattern(pattern) and has_code:
             failures.append(
                 f"[{cid}] Comment-anchored contract forbidden in code file {rel_file}: {pattern!r}"
             )
         flags = re.MULTILINE | (re.DOTALL if item.get("dotall") else 0)
-        # Match against comment-stripped code for any code file containing real code!
-        search_target = code_text if has_code else raw_text
+        # Match against comment-stripped non-test production code whenever production code exists.
+        search_target = prod_text if has_prod_code else (code_text if has_code else raw_text)
         m = re.search(pattern, search_target, flags)
         checked += 1
         if not m:
-            if has_code and re.search(pattern, raw_text, flags):
+            if has_prod_code and re.search(pattern, code_text, flags):
+                failures.append(
+                    f"[{cid}] Test-block-only match (#[cfg(test)] mod) forbidden in {rel_file}: {pattern!r}"
+                )
+            elif has_code and re.search(pattern, raw_text, flags):
                 failures.append(
                     f"[{cid}] Comment-only match forbidden in code file {rel_file}: {pattern!r}"
                 )

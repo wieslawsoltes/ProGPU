@@ -151,6 +151,36 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("drop_shadow_taps 500 0", "257"),
     ("readback_alloc_cap 4096 1024", "4096 0"),
     ("readback_alloc_cap 1024 4096", "4096 1"),
+    ("ieee_f32_class 0", "zero"),
+    ("ieee_f32_class 2147483648", "zero"),
+    ("ieee_f32_class 1", "subnormal"),
+    ("ieee_f32_class 1065353216", "normal"),
+    ("ieee_f32_class 2139095040", "inf"),
+    ("ieee_f32_class 2143289344", "nan"),
+    ("ieee_pack_f16 1065353216", "15360"),
+    ("ieee_pack_f16 2147483648", "32768"),
+    ("ieee_pack_f16 1199566848", "31743"),
+    ("ieee_pack_f16 3347050496", "64511"),
+    ("ieee_pack_f16 2143289344", "0"),
+    ("ieee_pack_f16 864026624", "1"),
+    ("ieee_ulp_dist 1065353216 1065353217", "1"),
+    ("wgsl_winding_cov 4294967295 4294967295 8", "255"),
+    ("wgsl_winding_cov 1 0 1", "255"),
+    ("wgsl_winding_cov 0 0 0", "0"),
+    ("wgsl_pcg_next 0", "2891336453 129708002"),
+    ("wgsl_blur_taps 0", "1"),
+    ("wgsl_blur_taps 500", "257"),
+    ("scene_scope_check save,push_layer,pop_layer,restore", "ok"),
+    ("scene_scope_check save,push_layer,restore", "err"),
+    ("scene_scope_check save", "unclosed"),
+    ("native_abi_const abi_version", "5"),
+    ("native_abi_const stream_magic", "827541328"),
+    ("native_abi_const max_stack", "64"),
+    ("native_abi_const max_layers", "16"),
+    ("native_abi_const text_scalar_size", "16"),
+    ("native_abi_const text_feature_size", "16"),
+    ("native_abi_const text_glyph_size", "32"),
+    ("native_abi_const engine_flags_mask", "511"),
 ]
 
 
@@ -203,13 +233,15 @@ def main() -> int:
     parser.add_argument("--base-ref", default=None, help="Git base ref for shipped-code change-proof diff gate")
     parser.add_argument("--head-ref", default="HEAD", help="Git head ref for shipped-code change-proof diff gate")
     parser.add_argument("--oracle-test", action="store_true", help="Run Lean oracle self-tests")
+    parser.add_argument("--ast-constants", action="store_true", help="Run AST/header/WGSL constant parity gate against Lean Oracle")
+    parser.add_argument("--cross-lang-oracle", action="store_true", help="Run live C++20 and Browser/JS differential oracle tests")
     parser.add_argument("--clean", action="store_true", help="Remove formal/.lake and formal/build caches")
     parser.add_argument("--all", action="store_true", help="Run full verification pipeline")
     args = parser.parse_args()
 
     formal_dir = Path(__file__).resolve().parent.parent
 
-    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.api_coverage, args.change_gate, args.oracle_test, args.clean, args.all]):
+    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.api_coverage, args.change_gate, args.oracle_test, args.ast_constants, args.cross_lang_oracle, args.clean, args.all]):
         args.all = True
 
     timings: list[tuple[str, float]] = []
@@ -232,12 +264,12 @@ def main() -> int:
         if args.all or args.text_coverage:
             timings.append((
                 "100% text stack coverage",
-                run_step("100% text stack coverage", [sys.executable, str(formal_dir / "tools" / "check_text_stack_coverage.py")], formal_dir),
+                run_step("100% text stack coverage", [sys.executable, str(formal_dir / "tools" / "check_text_stack_coverage.py"), "--strict-file-counts"], formal_dir),
             ))
         if args.all or args.codebase_coverage:
             timings.append((
                 "100% codebase coverage",
-                run_step("100% codebase coverage", [sys.executable, str(formal_dir / "tools" / "check_codebase_coverage.py")], formal_dir),
+                run_step("100% codebase coverage", [sys.executable, str(formal_dir / "tools" / "check_codebase_coverage.py"), "--strict-file-counts"], formal_dir),
             ))
         if args.all or args.proof_coverage or args.write_laws:
             pc_cmd = [
@@ -284,6 +316,16 @@ def main() -> int:
                 ))
         if args.all or args.oracle_test:
             timings.append(("oracle self-test", run_oracle_tests(formal_dir)))
+        if args.all or args.ast_constants:
+            timings.append((
+                "AST constant parity",
+                run_step("AST constant parity", [sys.executable, str(formal_dir / "tools" / "check_ast_constants.py")], formal_dir),
+            ))
+        if args.all or args.cross_lang_oracle:
+            timings.append((
+                "cross-lang live oracle",
+                run_step("cross-lang live oracle", [sys.executable, str(formal_dir / "tools" / "run_cross_lang_oracles.py")], formal_dir),
+            ))
         if args.clean:
             timings.append(("lake clean", run_step("lake clean", ["lake", "clean"], formal_dir)))
             build_dir = formal_dir / "build"

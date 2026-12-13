@@ -5592,7 +5592,7 @@ fn cmd_culled_by_scissor(cmd: wire::Command, state: &StateEntry, dpi_scale: f32)
 }
 
 #[cfg(test)]
-mod phase14_compiler_tests {
+mod compiler_regression_tests {
     use super::*;
 
     #[test]

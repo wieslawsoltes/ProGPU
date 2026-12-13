@@ -35,3 +35,10 @@ import ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds
 import ProGpuLean.Performance.ComputeDropShadowAndLightingBounds
 import ProGpuLean.Performance.BrowserBridgeRefCountSafety
 import ProGpuLean.Performance.BackendReadbackAndRingSafety
+import ProGpuLean.Core.Models.Ieee754GpuMath
+import ProGpuLean.Src.ProGpuRust.NativeScene.Ieee754RecordsDeep
+import ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep
+import ProGpuLean.Src.ProGPU.Compute.BlurKernelsDeep
+import ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep
+import ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep
+import ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep

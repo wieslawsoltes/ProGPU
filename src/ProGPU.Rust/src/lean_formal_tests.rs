@@ -233,10 +233,10 @@ fn differential_native_scissor_intersection_against_lean_oracle() {
     }
 }
 
-/// Cross-validates Phase 2 shader proofs (Schrage 32-bit MINSTD PRNG from `OpenTypeShaping.wgsl`,
-/// DirectX binding map injectivity, and 135-shader catalog completeness) against `ProGpuLean` oracle.
+/// Cross-validates shader proofs (Schrage 32-bit MINSTD PRNG from `OpenTypeShaping.wgsl`,
+/// DirectX binding map injectivity, and 136-shader catalog completeness) against `ProGpuLean` oracle.
 #[test]
-fn differential_phase2_shader_invariants_against_lean_oracle() {
+fn differential_shader_invariants_against_lean_oracle() {
     let seeds: &[u32] = &[
         1,
         42,
@@ -276,14 +276,14 @@ fn differential_phase2_shader_invariants_against_lean_oracle() {
     }
 }
 
-/// Cross-validates Phase 3 full text-stack proofs & regression fixes against the
+/// Cross-validates full text-stack proofs & regression fixes against the
 /// `ProGpuLean` executable Lean 4 oracle:
 /// - UAX #9 visual-order level 126 acceptance (`bidi_visual_order_accepts_resolved_level`)
 /// - Selection rectangle Pass-1 count == Pass-2 emit IEEE-754 witness (`selection_count_eq_emit_length`)
 /// - Hangul bit 28..29 disjointness, `stch` 256 cap, SIMD `i32` overflow, 26.6/16.16 hinting,
 ///   quarter-pixel phase, SFNT checksum, and 58-unit text-stack catalog completeness.
 #[test]
-fn differential_phase3_full_text_stack_against_lean_oracle() {
+fn differential_full_text_stack_against_lean_oracle() {
     use crate::text::ShapingGlyph;
     use crate::text::native_layout::native_visual_order_requirements;
     use crate::text::native_paragraph::{
@@ -376,16 +376,16 @@ fn differential_phase3_full_text_stack_against_lean_oracle() {
     }
 }
 
-/// Cross-validates Phase 4 full-codebase proofs & regression fixes against the
+/// Cross-validates full-codebase proofs & regression fixes against the
 /// `ProGpuLean` executable Lean 4 oracle:
-/// - 92-unit / 10-domain 100% codebase catalog completeness (`codebase_unit_count`)
+/// - 102-unit / 10-domain 100% codebase catalog completeness (`codebase_unit_count`)
 /// - Canvas non-perspective axis-aligned clip guard (`canvas_axis_clip_rejects_perspective`)
 /// - SIMD/exact premultiply parity (`premul_fast_exact_and_bounded`)
 /// - PNG Adam7 partition, Zlib header, GIF LZW, 3-slot effect ping-pong, buffer capacity,
 ///   MIL framing, hit page layout, wavefront grid, WebGPU alignment/mip, Media PCM, Win2D,
 ///   Transpiler, Charts safe zoom, and Fenwick highest-power-of-two invariants.
 #[test]
-fn differential_phase4_full_codebase_against_lean_oracle() {
+fn differential_full_codebase_against_lean_oracle() {
     use crate::canvas::{Canvas, CanvasClipOperation, CanvasMatrix};
 
     // 1. Live Canvas perspective clip guard: projective matrix with m1=m3=0 must NOT be axis-aligned rect clip.
@@ -466,7 +466,7 @@ fn differential_phase4_full_codebase_against_lean_oracle() {
 /// - Phase 5 Euclidean AA (`euclid_aa_sq`, `linear_aa_cov`), safe corner-radius clamp
 ///   (`corner_clamp_safe`), and exact outline-bounds glyph pre-cull (`glyph_precull_exact`).
 #[test]
-fn differential_phase5_euclidean_aa_compiler_and_live_abi_against_lean_oracle() {
+fn differential_euclidean_aa_compiler_and_live_abi_against_lean_oracle() {
     let mut queries = Vec::new();
     let mut expected = Vec::new();
 
@@ -510,8 +510,7 @@ fn differential_phase5_euclidean_aa_compiler_and_live_abi_against_lean_oracle() 
     }
 }
 
-/// Phase 11–12 complete differential coverage across EVERY remaining `ProGpuLean` executable
-/// Oracle command (closing 100% of all 78 Oracle commands):
+/// Complete differential coverage across the remaining `ProGpuLean` executable Oracle surface:
 /// - GPU bit-packers (`pack_solid_box`, `pack_stroke`, `pack_upright_style`, `pack_2x16`)
 /// - Compositing & imaging (`pd_src_over`, `unpremul_clamped`, `rop3`, `rgb_fir5`, `d3d9_reg_type`)
 /// - Shaders & vector (`round_class8`, `script_range_pack`, `level_cell`, `hmtx_index`, `dx_binding`,
@@ -521,7 +520,7 @@ fn differential_phase5_euclidean_aa_compiler_and_live_abi_against_lean_oracle() 
 /// - Managed/Performance/Interconnected (`adler32_step`, `hex_nibble`, `ui_batch_savings`,
 ///   `quad_batches`, `doubling_copies`, `mipmap_total_pixels`, `scratch_vram_saved`).
 #[test]
-fn differential_phase12_complete_oracle_surface_against_lean_oracle() {
+fn differential_complete_oracle_surface_against_lean_oracle() {
     let mut queries = Vec::new();
     let mut expected = Vec::new();
 
@@ -631,22 +630,38 @@ fn differential_phase12_complete_oracle_surface_against_lean_oracle() {
     }
 }
 
-/// Phase 14 differential validation across all 8 new engine, atlas, text, WGSL shader,
-/// and backend readback Lean Oracle commands (closing 86/86 = 100% Oracle coverage) plus
-/// live Rust regression checks for `pack_f16` (+Inf threshold fix) and `align_up_u64`.
+/// Differential validation across engine, atlas, text, WGSL shader, backend readback,
+/// IEEE-754 binary16/binary32, and cross-language bridge Lean Oracle commands plus
+/// live Rust checks for `pack_f16` (normal, subnormal, `-0.0`, `NaN`, saturation) and `align_up_u64`.
 #[test]
-fn differential_phase14_engine_atlas_sync_backend_against_lean_oracle() {
+fn differential_engine_atlas_sync_backend_and_ieee754_against_lean_oracle() {
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+
     #[cfg(feature = "gpu")]
     {
         use crate::native_scene::engine::{align_up_u64, align_up_usize, pack_f16};
-        // Regression: 65520.0f32 (0x477F_F000) previously rounded to binary16 +Inf (0x7C00).
-        assert_eq!(pack_f16(65520.0), 0x7BFF);
-        assert_eq!(pack_f16(-65520.0), 0xFBFF);
-        assert_eq!(pack_f16(65504.0), 0x7BFF);
-        assert_eq!(pack_f16(1.0), 0x3C00);
-        assert_eq!(pack_f16(f32::NAN), 0);
-        assert_eq!(pack_f16(f32::INFINITY), 0);
-        assert_eq!(pack_f16(f32::NEG_INFINITY), 0);
+        // Exact bit-for-bit IEEE-754 f32 -> f16 parity with Lean `ieee_pack_f16` across all branches.
+        for val in [
+            0.0_f32,
+            -0.0_f32,
+            1.0_f32,
+            -1.0_f32,
+            65504.0_f32,
+            65520.0_f32,
+            -65520.0_f32,
+            f32::from_bits(0x3880_0000), // min binary16 normal (2^-14)
+            f32::from_bits(0x3380_0000), // min binary16 subnormal (2^-24)
+            f32::from_bits(0x3300_0000), // round-to-even subnormal tie
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            let packed = pack_f16(val);
+            assert_ne!((packed >> 10) & 0x1F, 0x1F, "pack_f16 must never emit binary16 Inf/NaN for {val:?}");
+            queries.push(format!("ieee_pack_f16 {}", val.to_bits()));
+            expected.push(packed.to_string());
+        }
 
         // Regression: align_up_u64/usize previously wrapped near MAX or panicked on 0.
         assert_eq!(align_up_u64(u64::MAX, 256), u64::MAX);
@@ -657,8 +672,25 @@ fn differential_phase14_engine_atlas_sync_backend_against_lean_oracle() {
         assert_eq!(align_up_usize(123, 0), 123);
     }
 
-    let mut queries = Vec::new();
-    let mut expected = Vec::new();
+    for &(q, exp) in &[
+        ("ieee_f32_class 0", "zero"),
+        ("ieee_f32_class 2147483648", "zero"),
+        ("ieee_f32_class 1", "subnormal"),
+        ("ieee_f32_class 1065353216", "normal"),
+        ("ieee_f32_class 2139095040", "inf"),
+        ("ieee_f32_class 2143289344", "nan"),
+        ("ieee_ulp_dist 1065353216 1065353217", "1"),
+        ("wgsl_winding_cov 4294967295 4294967295 8", "255"),
+        ("wgsl_pcg_next 0", "2891336453 129708002"),
+        ("wgsl_blur_taps 500", "257"),
+        ("scene_scope_check save,push_layer,pop_layer,restore", "ok"),
+        ("scene_scope_check save,push_layer,restore", "err"),
+        ("native_abi_const abi_version", "5"),
+        ("native_abi_const text_glyph_size", "32"),
+    ] {
+        queries.push(q.to_string());
+        expected.push(exp.to_string());
+    }
     for &(q, exp) in &[
         ("draw_sort_key 5 3", "83"),
         ("pack_f16_normal 1199566848", "31743"),
