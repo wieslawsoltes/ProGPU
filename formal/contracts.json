@@ -27019,6 +27019,30 @@
       "file": "src/ProGPU.Backend/GpuTextureReadbackBuffer.cs",
       "pattern": "private\\s+uint\\s+_allocatedBufferSize;[\\s\\S]*?\\(nuint\\)image\\s*\\*\\s*\\(nuint\\)rowsPerImage",
       "law": "ProGpuLean.Performance.BackendReadbackAndRingSafety.readback_64bit_row_copy_in_bounds"
+    },
+    {
+      "id": "browser_opt.text_upright_32b_scaled_pack",
+      "file": "src/ProGPU.Native/Shaders/TextUpright.wgsl",
+      "pattern": "let\\s+scaleX\\s*=\\s*select\\(1\\.0,\\s*bitcast<f32>\\(input\\.colorRGBA\\),\\s*input\\.colorRGBA\\s*!=\\s*0u\\);[\\s\\S]*?let\\s+scaleY\\s*=\\s*select\\(1\\.0,\\s*bitcast<f32>\\(input\\.flags\\),\\s*input\\.flags\\s*!=\\s*0u\\);",
+      "law": "ProGpuLean.Core.all_23_gpu_structs_abi_sizes"
+    },
+    {
+      "id": "browser_opt.bridge_render_shadow_state_and_packet_shrink",
+      "file": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
+      "pattern": "constexpr\\s+size_t\\s+kPacketShrinkThreshold\\s*=\\s*1048576U;[\\s\\S]*?struct\\s+RenderShadowState\\s*\\{",
+      "law": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers.browser_bridge_in_frame_single_packet_coalescing"
+    },
+    {
+      "id": "browser_opt.glyph_execution_pooled_staging_and_scaled_upright",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
+      "pattern": "const\\s+bool\\s+unit_scale\\s*=\\s*sx\\s*==\\s*1\\.0F\\s*&&\\s*sy\\s*==\\s*1\\.0F;[\\s\\S]*?const\\s+auto\\s+staging_buffer\\s*=\\s*\\[&engine,\\s*&temporary\\]",
+      "law": "ProGpuLean.Interconnected.AbiWireShaderBridge.cpp_rust_wgsl_gpu_record_abi_exact_parity"
+    },
+    {
+      "id": "browser_opt.semantic_render_geometric_growth_and_ui_batch_colocation",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
+      "pattern": "progpu::native::try_calculate_buffer_capacity\\([\\s\\S]*?const\\s+auto\\s+box_is_compact_ui\\s*=",
+      "law": "ProGpuLean.Interconnected.SceneReplayMaskHitPipeline.scene_packet_four_section_non_overlapping"
     }
   ]
 }
