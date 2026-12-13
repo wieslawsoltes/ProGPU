@@ -31,23 +31,23 @@ def lawsCoreAbi : List LawEntry := [
   { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_count"
     subsystem   := "Shaders"
     sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L227"
-    summary     := "100% ProGPU shader catalog enumerates all 135 shaders (133 shader files + 2 inline generators)." },
+    sourceLines := "L1-L265"
+    summary     := "100% ProGPU shader catalog enumerates all 136 shaders (134 shader files + 2 inline generators)." },
   { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_unique_paths"
     subsystem   := "Shaders"
     sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L227"
-    summary     := "All 135 entries in the ProGPU shader catalog have strictly unique paths." },
+    sourceLines := "L1-L265"
+    summary     := "All 136 entries in the ProGPU shader catalog have strictly unique paths." },
   { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_wgpu_limits"
     subsystem   := "Shaders"
     sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L227"
-    summary     := "All 135 ProGPU shaders satisfy WebGPU bind-group (< 4), workgroup (<= 256), and non-empty law invariants." },
+    sourceLines := "L1-L265"
+    summary     := "All 136 ProGPU shaders satisfy WebGPU bind-group (< 4), workgroup (<= 256), and non-empty law invariants." },
   { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_family_partition"
     subsystem   := "Shaders"
     sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L227"
-    summary     := "All 135 ProGPU shaders partition cleanly across 6 proof families (13 + 21 + 26 + 14 + 29 + 32 = 135)." },
+    sourceLines := "L1-L265"
+    summary     := "All 136 ProGPU shaders partition cleanly across 6 proof families (13 + 21 + 27 + 14 + 29 + 32 = 136)." },
   { theoremName := "ProGpuLean.Text.progpu_text_catalog_count"
     subsystem   := "Text/Catalog"
     sourceFile  := "formal/ProGpuLean/Catalogs/TextStackCatalog.lean"
@@ -97,12 +97,12 @@ def lawsCoreAbi : List LawEntry := [
     subsystem   := "Codebase/Catalog"
     sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"
     sourceLines := "L1-L260"
-    summary     := "100.0% ProGPU codebase catalog enumerates all 92 units (3,769 live source files) across all 10 domains." },
+    summary     := "100.0% ProGPU codebase catalog enumerates all 102 units (3,853 live source files) across all 10 domains." },
   { theoremName := "ProGpuLean.progpu_codebase_catalog_unique_paths"
     subsystem   := "Codebase/Catalog"
     sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"
     sourceLines := "L1-L260"
-    summary     := "All 92 ProGPU codebase catalog entries have strictly unique paths (O(N) chunked sorted proof)." },
+    summary     := "All 102 ProGPU codebase catalog entries have strictly unique paths (O(N) chunked sorted proof)." },
   { theoremName := "ProGpuLean.progpu_codebase_catalog_all_valid"
     subsystem   := "Codebase/Catalog"
     sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"

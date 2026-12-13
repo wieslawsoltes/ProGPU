@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 import time
@@ -175,7 +176,7 @@ def run_oracle_tests(formal_dir: Path) -> float:
         cwd=str(formal_dir),
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"progpu-oracle exited with {proc.returncode}: {proc.stderr}")
+        raise RuntimeError(f"Oracle.lean exited with {proc.returncode}: {proc.stderr}")
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     if len(lines) != len(ORACLE_VECTORS):
         raise RuntimeError(f"Expected {len(ORACLE_VECTORS)} oracle responses, got {len(lines)}")
@@ -189,10 +190,10 @@ def run_oracle_tests(formal_dir: Path) -> float:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="ProGPU-Lean formal verification runner")
-    parser.add_argument("--build", action="store_true", help="Build Lean 4 proofs and binaries (--wfail)")
+    parser.add_argument("--build", action="store_true", help="Build Lean 4 proofs (--wfail)")
     parser.add_argument("--audit", action="store_true", help="Run kernel axiom audit (0 sorry, 0 custom axioms)")
-    parser.add_argument("--write-laws", action="store_true", help="Regenerate laws-manifest.json and LAWS.md")
-    parser.add_argument("--contracts", action="store_true", help="Run Rust/WGSL source-contract drift check")
+    parser.add_argument("--write-laws", action="store_true", help="Write generated manifests/reports into formal/build/")
+    parser.add_argument("--contracts", action="store_true", help="Run source-contract drift check")
     parser.add_argument("--shader-coverage", action="store_true", help="Run 100%% shader coverage & drift gate")
     parser.add_argument("--text-coverage", action="store_true", help="Run 100%% full text stack coverage & drift gate")
     parser.add_argument("--codebase-coverage", action="store_true", help="Run 100%% full codebase coverage & drift gate")
@@ -201,8 +202,8 @@ def main() -> int:
     parser.add_argument("--change-gate", action="store_true", help="Run shipped-code change-proof gate and gate unit tests")
     parser.add_argument("--base-ref", default=None, help="Git base ref for shipped-code change-proof diff gate")
     parser.add_argument("--head-ref", default="HEAD", help="Git head ref for shipped-code change-proof diff gate")
-    parser.add_argument("--oracle-test", action="store_true", help="Run compiled Lean oracle self-tests")
-    parser.add_argument("--clean", action="store_true", help="Remove formal/.lake build cache")
+    parser.add_argument("--oracle-test", action="store_true", help="Run Lean oracle self-tests")
+    parser.add_argument("--clean", action="store_true", help="Remove formal/.lake and formal/build caches")
     parser.add_argument("--all", action="store_true", help="Run full verification pipeline")
     args = parser.parse_args()
 
@@ -216,9 +217,7 @@ def main() -> int:
         if args.all or args.build:
             timings.append(("lake build --wfail", run_step("lake build --wfail", ["lake", "build", "--wfail"], formal_dir)))
         if args.all or args.audit or args.write_laws:
-            cmd = ["lake", "env", "lean", "--run", "Audit.lean"]
-            if args.write_laws:
-                cmd.append("write")
+            cmd = ["lake", "env", "lean", "--run", "Audit.lean", "write"]
             timings.append(("kernel axiom audit", run_step("kernel axiom audit", cmd, formal_dir)))
         if args.all or args.contracts:
             timings.append((
@@ -250,9 +249,8 @@ def main() -> int:
                 "--require-files-100",
                 "--require-all-units-100",
                 "--require-aligned",
+                "--write",
             ]
-            if args.write_laws:
-                pc_cmd.append("--write")
             timings.append((
                 "proof coverage & hygiene",
                 run_step("proof coverage & hygiene", pc_cmd, formal_dir),
@@ -264,9 +262,8 @@ def main() -> int:
                 "--summary",
                 "--check",
                 "--require-api-100",
+                "--write",
             ]
-            if args.write_laws:
-                api_cmd.append("--write")
             timings.append((
                 "100% public API coverage",
                 run_step("100% public API coverage", api_cmd, formal_dir),
@@ -289,6 +286,9 @@ def main() -> int:
             timings.append(("oracle self-test", run_oracle_tests(formal_dir)))
         if args.clean:
             timings.append(("lake clean", run_step("lake clean", ["lake", "clean"], formal_dir)))
+            build_dir = formal_dir / "build"
+            if build_dir.exists():
+                shutil.rmtree(build_dir)
     except RuntimeError as exc:
         print(f"[progpu-verify] ERROR: {exc}", file=sys.stderr)
         return 1

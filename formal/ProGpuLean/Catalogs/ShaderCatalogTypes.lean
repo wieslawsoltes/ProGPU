@@ -1,9 +1,9 @@
 
 /-!
-  # ProGpuLean.Shaders.ShaderCatalog
+  # ProGpuLean.Catalogs.ShaderCatalogTypes
 
-  Machine-checked 100% shader coverage catalog enumerating ALL 135 ProGPU shaders
-  (all 133 shader source files + 2 inline shader generators), cross-verified against
+  Machine-checked 100% shader coverage catalog enumerating ALL 136 ProGPU shaders
+  (all 134 shader source files + 2 inline shader generators), cross-verified against
   live disk files, parsed `@group/@binding` slots, `@workgroup_size`, and entry points
   by `formal/tools/check_shader_coverage.py`.
 -/

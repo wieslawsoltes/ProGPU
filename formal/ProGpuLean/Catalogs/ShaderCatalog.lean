@@ -152,7 +152,7 @@ theorem progpu_shader_catalog_count :
     chunk5_props.2.2.1, chunk6_props.2.2.1, chunk7_props.2.2.1, chunk8_props.2.2.1]
   decide
 
-/-- **WebGPU Limit & Proof-Mapping Soundness**: All 135 shaders obey `group < 4`,
+/-- **WebGPU Limit & Proof-Mapping Soundness**: All 136 shaders obey `group < 4`,
     `workgroupInvocations ≤ 256`, and map to a non-empty kernel-audited theorem. -/
 theorem progpu_shader_catalog_wgpu_limits :
     allProGpuShaders.all ShaderCatalogEntry.satisfiesWgpuLimits = true := by
@@ -257,7 +257,7 @@ private theorem progpu_shader_catalog_strictly_sorted :
   exact strictlySorted_append _ _ s07 chunk8_props.2.2.2.2.1
       (fun a b ha hb => by rw [l07] at ha; rw [chunk8_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk7_8_bridge)
 
-/-- **Unique Paths Theorem (Pairwise Distinct)**: All 135 ProGPU shaders have strictly distinct paths! -/
+/-- **Unique Paths Theorem (Pairwise Distinct)**: All 136 ProGPU shaders have strictly distinct paths! -/
 theorem progpu_shader_catalog_unique_paths :
     (allProGpuShaders.map (·.path)).Pairwise (· ≠ ·) :=
   strictlySorted_nodup _ progpu_shader_catalog_strictly_sorted

@@ -53,11 +53,9 @@ jobs:
           elif [ "$GH_EVENT_NAME" = "push" ] && [ -n "$GH_EVENT_BEFORE" ] && [ "$GH_EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
             BASE_ARGS=(--base-ref "$GH_EVENT_BEFORE")
           fi
-          python3 formal/tools/verify.py --all --write-laws "${BASE_ARGS[@]}"
-          git diff --exit-code -- \
-            formal/laws-manifest.json \
-            formal/LAWS.md \
-            formal/proof-coverage.json \
-            formal/PROOF_COVERAGE.md \
-            formal/api-coverage.json \
-            formal/API_COVERAGE.md
+          python3 formal/tools/verify.py --all "${BASE_ARGS[@]}"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat formal/build/API_COVERAGE.md >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            head -n 35 formal/build/PROOF_COVERAGE.md >> "$GITHUB_STEP_SUMMARY"
+          fi

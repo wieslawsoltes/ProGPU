@@ -3,13 +3,13 @@
 
 Verifies:
 1. 100.0% of shader files in the repository (.wgsl, .glsl, .hlsl, .metal, .frag, .vert, .comp, .sksl)
-   are registered in `formal/shader_manifest.json` and `formal/ProGpuLean/Shaders/ShaderCatalog.lean`.
+   are registered in `formal/shader_manifest.json` and `formal/ProGpuLean/Catalogs/ShaderCatalog*.lean`.
 2. Zero drift between live shader files and `shader_manifest.json` for:
    - `@group(g) @binding(b)` slot pairs
    - max `@workgroup_size(...)` invocation counts
    - `@vertex` / `@fragment` / `@compute` (or GLSL `void main`) entry point counts
 3. Every inline shader generator listed in `shader_manifest.json` exists on disk.
-4. Every shader's `primaryLaw` is a kernel-audited theorem present in `formal/laws-manifest.json`.
+4. Every shader's `primaryLaw` is a kernel-audited theorem present in `formal/build/laws-manifest.json`.
 """
 
 from __future__ import annotations
@@ -47,7 +47,9 @@ def main() -> int:
     repo_root = formal_dir.parent
 
     manifest_path = formal_dir / "shader_manifest.json"
-    laws_path = formal_dir / "laws-manifest.json"
+    laws_path = formal_dir / "build" / "laws-manifest.json"
+    if not laws_path.is_file():
+        laws_path = formal_dir / "laws-manifest.json"
     catalog_dir = formal_dir / "ProGpuLean" / "Catalogs"
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

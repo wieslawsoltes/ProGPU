@@ -2,12 +2,13 @@ import Lean
 import ProGpuLean.Registry
 
 /-!
-  # ProGpuLean Kernel Axiom Auditor & Law Catalog Generator (`progpu-audit`)
+  # ProGpuLean Kernel Axiom Auditor & Law Catalog Generator (`Audit.lean`)
 
   Loads the compiled `ProGpuLean` Lean 4 environment, verifies every registered law
   and every theorem in the `ProGpuLean` namespace uses ONLY Lean's standard kernel
   axioms (`propext`, `Classical.choice`, `Quot.sound`) — ZERO `sorryAx`, ZERO
-  `Lean.trustCompiler`, ZERO custom axioms — and emits `laws-manifest.json` + `LAWS.md`.
+  `Lean.trustCompiler`, ZERO custom axioms — and emits `build/laws-manifest.json`
+  and `build/LAWS.md` when invoked with `write` / `--write`.
 
   Uses a memoized DAG axiom collector (validated alongside a full built-in
   `CollectAxioms.collect` global sweep over all `ProGpuLean.*` theorems) so auditing
@@ -108,7 +109,7 @@ private def formatManifestJson (rows : Array (ProGpuLean.LawEntry × String × L
 private def formatLawsMarkdown (rows : Array (ProGpuLean.LawEntry × String × List String)) : String := Id.run do
   let mut out :=
     "# ProGPU-Lean Verified Laws Catalog\n\n" ++
-    s!"> Auto-generated and kernel-audited by `progpu-audit` (`Lean 4.14.0`). Total registered laws: **{rows.size}** (0 `sorry`, 0 custom axioms).\n\n" ++
+    s!"> Auto-generated and kernel-audited by `formal/Audit.lean` (`Lean 4.14.0`). Total registered laws: **{rows.size}** (0 `sorry`, 0 custom axioms).\n\n" ++
     "| Subsystem | Theorem | Proof Module | Source Anchor | Axioms | Summary |\n" ++
     "|---|---|---|---|---|---|\n"
   for (law, modName, axs) in rows do
@@ -169,9 +170,10 @@ def main (args : List String) : IO UInt32 := do
     return 1
 
   if args.contains "write" || args.contains "--write" then
-    IO.FS.writeFile "laws-manifest.json" (formatManifestJson auditedRows totalEnvTheorems)
-    IO.FS.writeFile "LAWS.md" (formatLawsMarkdown auditedRows)
-    IO.println "[progpu-audit] Wrote laws-manifest.json and LAWS.md"
+    IO.FS.createDirAll "build"
+    IO.FS.writeFile "build/laws-manifest.json" (formatManifestJson auditedRows totalEnvTheorems)
+    IO.FS.writeFile "build/LAWS.md" (formatLawsMarkdown auditedRows)
+    IO.println "[progpu-audit] Wrote build/laws-manifest.json and build/LAWS.md"
 
   IO.println s!"[progpu-audit] PASS: {auditedRows.size} registered laws audited ({totalEnvTheorems} total ProGpuLean theorems), 0 sorry, 0 forbidden axioms."
   return 0
