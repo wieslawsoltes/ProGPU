@@ -658,7 +658,11 @@ fn differential_engine_atlas_sync_backend_and_ieee754_against_lean_oracle() {
             f32::NEG_INFINITY,
         ] {
             let packed = pack_f16(val);
-            assert_ne!((packed >> 10) & 0x1F, 0x1F, "pack_f16 must never emit binary16 Inf/NaN for {val:?}");
+            assert_ne!(
+                (packed >> 10) & 0x1F,
+                0x1F,
+                "pack_f16 must never emit binary16 Inf/NaN for {val:?}"
+            );
             queries.push(format!("ieee_pack_f16 {}", val.to_bits()));
             expected.push(packed.to_string());
         }
