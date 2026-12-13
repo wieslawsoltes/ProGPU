@@ -32,5 +32,6 @@ import ProGpuLean.Performance.LevelGridAndRangeUploadPerf
 import ProGpuLean.Performance.AtlasPackingAndTextBidiBounds
 import ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint
 import ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds
+import ProGpuLean.Performance.ComputeDropShadowAndLightingBounds
 import ProGpuLean.Performance.BrowserBridgeRefCountSafety
 import ProGpuLean.Performance.BackendReadbackAndRingSafety

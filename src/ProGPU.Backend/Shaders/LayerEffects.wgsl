@@ -343,7 +343,7 @@ fn reflected_light(light: u32, drawing: vec2<f32>) -> vec3<f32> {
 fn light_at(position: vec2<f32>) -> vec3<f32> {
     let drawing = through_rows(block[3], block[4], position + block[5].xy);
     var light = block[1].rgb;
-    let count = min(u32(max(block[0].w, 0.0)), 8u);
+    let count = min(u32(clamp(block[0].w, 0.0, 8.0)), 8u);
     for (var index = 0u; index < count; index++) {
         light += reflected_light(index, drawing);
     }

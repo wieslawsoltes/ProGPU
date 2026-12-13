@@ -335,7 +335,6 @@ impl Context<'_> {
                                 lookup_context_coverages: ctx_coverages,
                                 ..base_opts
                             };
-                            let _before_count = b.count;
                             self.apply_lookup(
                                 lookup,
                                 if resolution.required {

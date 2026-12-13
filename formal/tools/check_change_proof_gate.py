@@ -160,7 +160,7 @@ def is_test_or_non_prod_file(rel_path: str) -> bool:
     low = name.lower()
     if low == "lean_formal_tests.rs":
         return True
-    if low in {"test.rs", "tests.rs"} or low.endswith("_test.rs") or low.endswith("_tests.rs") or low.startswith("test_"):
+    if low in {"test.rs", "tests.rs"} or (low.endswith("_test.rs") and not low.endswith("hit_test.rs")) or low.endswith("_tests.rs") or low.startswith("test_"):
         return True
     if ".tests." in low or low.endswith("tests.cs") or low.endswith("test.cs"):
         return True
@@ -205,7 +205,7 @@ def infer_unit_for_file(rel_path: str, known_units: set[str], shipped_units: set
 
 
 def strip_lean_comments_and_blank(lines: list[str]) -> list[str]:
-    """Strip Lean line (`--`) and block (`/- ... -/`) comments and empty lines from added diff lines."""
+    """Strip Lean line (`--`) and block (`/- ... -/`) comments and empty lines from lines."""
     substantive: list[str] = []
     block_depth = 0
     for raw in lines:
@@ -238,18 +238,69 @@ def strip_lean_comments_and_blank(lines: list[str]) -> list[str]:
     return substantive
 
 
-def parse_substantive_lean_files_from_diff(diff_text: str, pkg_prefix: str) -> set[str]:
-    """Return set of `formal/<Pkg>/...lean` paths with substantive non-comment additions/changes."""
+def _strip_lean_file_lines(lines: list[str]) -> list[str]:
+    """Return per-line comment-stripped Lean code (same length as input `lines`)."""
+    stripped: list[str] = []
+    block_depth = 0
+    for s in lines:
+        out: list[str] = []
+        i = 0
+        n = len(s)
+        while i < n:
+            if block_depth > 0:
+                if i + 1 < n and s[i:i + 2] == "/-":
+                    block_depth += 1
+                    i += 2
+                elif i + 1 < n and s[i:i + 2] == "-/":
+                    block_depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            else:
+                if i + 1 < n and s[i:i + 2] == "--":
+                    break
+                if i + 1 < n and s[i:i + 2] == "/-":
+                    block_depth += 1
+                    i += 2
+                else:
+                    out.append(s[i])
+                    i += 1
+        stripped.append("".join(out).strip())
+    return stripped
+
+
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def parse_substantive_lean_files_from_diff(
+    diff_text: str,
+    pkg_prefix: str,
+    repo_root: pathlib.Path | None = None,
+) -> set[str]:
+    """Return set of `formal/<Pkg>/...lean` paths with substantive non-comment additions/changes.
+
+    When `repo_root` is provided and the post-diff file exists on disk, checks added line numbers
+    against the full file's comment state so adding lines inside an existing `/- ... -/` block
+    comment cannot bypass the anti-gaming check and multi-hunk comments never leak state.
+    """
     current_file: str | None = None
-    added_by_file: dict[str, list[str]] = {}
+    added_by_file: dict[str, list[tuple[int, str]]] = {}
+    cur_new_line = 0
     for line in diff_text.splitlines():
         if line.startswith("+++ b/"):
             current_file = _norm(line[6:].strip())
             added_by_file.setdefault(current_file, [])
+            cur_new_line = 0
         elif line.startswith("+++ /dev/null"):
             current_file = None
+        elif current_file is not None and line.startswith("@@"):
+            m = HUNK_HEADER_RE.match(line)
+            cur_new_line = int(m.group(1)) if m else 0
         elif current_file is not None and line.startswith("+") and not line.startswith("+++"):
-            added_by_file[current_file].append(line[1:])
+            added_by_file[current_file].append((cur_new_line, line[1:]))
+            cur_new_line += 1
+        elif current_file is not None and not line.startswith("-"):
+            cur_new_line += 1
 
     substantive_files: set[str] = set()
     excluded = {
@@ -259,18 +310,23 @@ def parse_substantive_lean_files_from_diff(diff_text: str, pkg_prefix: str) -> s
         "formal/Audit.lean",
         "formal/Oracle.lean",
     }
-    for rel, added_lines in added_by_file.items():
+    for rel, added_items in added_by_file.items():
         if not rel.startswith(f"formal/{pkg_prefix}/") or not rel.endswith(".lean"):
             continue
         if rel in excluded or rel.startswith(f"formal/{pkg_prefix}/Registry/") or rel.startswith(f"formal/{pkg_prefix}/Catalogs/"):
             continue
-        if strip_lean_comments_and_blank(added_lines):
-            substantive_files.add(rel)
+        if repo_root is not None and (repo_root / rel).is_file():
+            full_stripped = _strip_lean_file_lines((repo_root / rel).read_text(encoding="utf-8", errors="ignore").splitlines())
+            if any(1 <= lineno <= len(full_stripped) and full_stripped[lineno - 1] for lineno, _ in added_items):
+                substantive_files.add(rel)
+        else:
+            if strip_lean_comments_and_blank([txt for _, txt in added_items]):
+                substantive_files.add(rel)
     return substantive_files
 
 
 def index_lean_module_theorems(formal_dir: pathlib.Path, pkg_prefix: str) -> dict[str, set[str]]:
-    """Map `formal/<Pkg>/...lean` -> set of full (and short) theorem/lemma names declared inside."""
+    """Map `formal/<Pkg>/...lean` -> set of fully qualified theorem/lemma names declared inside."""
     pkg_dir = formal_dir / pkg_prefix
     result: dict[str, set[str]] = {}
     if not pkg_dir.is_dir():
@@ -293,12 +349,12 @@ def index_lean_module_theorems(formal_dir: pathlib.Path, pkg_prefix: str) -> dic
             m_decl = LEAN_DECL_RE.match(line)
             if m_decl:
                 short = m_decl.group(1)
-                names.add(short)
                 if ns_stack:
                     prefix = ".".join(ns_stack)
                     names.add(f"{prefix}.{short}")
-                    # Also handle nested dotted namespaces where only last ns was opened
                     names.add(f"{ns_stack[-1]}.{short}")
+                else:
+                    names.add(short)
         result[rel] = names
     return result
 
@@ -358,10 +414,19 @@ def get_modified_contract_files(
         except json.JSONDecodeError:
             pass
 
+    def _contract_substantive_key(c: dict) -> tuple:
+        return (
+            _norm(str(c.get("file", ""))),
+            str(c.get("pattern", "")),
+            str(c.get("expected", "")),
+            bool(c.get("dotall", False)),
+            str(c.get("law", "")),
+        )
+
     changed_files: set[str] = set()
     for c in current_contracts.get("contracts", []):
         cid = c.get("id")
-        if cid not in base_map or base_map[cid] != c:
+        if cid not in base_map or _contract_substantive_key(base_map[cid]) != _contract_substantive_key(c):
             if "file" in c:
                 changed_files.add(_norm(c["file"]))
     return changed_files
@@ -568,7 +633,7 @@ def check_gate(
                 ["diff", "-U0", f"{base_commit}..{head_ref}", "--", "formal/"],
                 check=False,
             ).stdout
-            substantive_lean_files = parse_substantive_lean_files_from_diff(formal_diff, pkg_prefix)
+            substantive_lean_files = parse_substantive_lean_files_from_diff(formal_diff, pkg_prefix, repo_root=repo_root)
             module_theorems = index_lean_module_theorems(formal_dir, pkg_prefix)
             modified_contract_files = get_modified_contract_files(repo_root, base_commit, contracts_data)
             modified_attestations = get_modified_attestations(repo_root, base_commit, valid_attestations)
@@ -578,15 +643,24 @@ def check_gate(
             for lf in substantive_lean_files:
                 substantive_theorems |= module_theorems.get(lf, set())
 
-            # Map each unit -> all audited laws associated with it (primaryLaw or sourceFile inside unit)
+            # Longest-prefix unit owner helper (prevents parent-dir prefix collisions!)
+            all_units_desc = sorted(manifest_units.keys(), key=len, reverse=True)
+
+            def owner_of_path(rel_p: str) -> str | None:
+                for cand in all_units_desc:
+                    if rel_p == cand or rel_p.startswith(cand + "/"):
+                        return cand
+                return None
+
+            # Map each unit -> all audited laws associated with it (primaryLaw or owned sourceFile)
             laws_by_unit: dict[str, set[str]] = {}
             for uid, plaw in unit_primary_laws.items():
                 laws_by_unit.setdefault(uid, set()).add(plaw)
             for thm, entry in audited_laws.items():
                 sf = _norm(entry.get("sourceFile", ""))
-                for uid in manifest_units:
-                    if sf == uid or sf.startswith(uid + "/"):
-                        laws_by_unit.setdefault(uid, set()).add(thm)
+                own = owner_of_path(sf)
+                if own is not None:
+                    laws_by_unit.setdefault(own, set()).add(thm)
 
             uncovered_changes: list[str] = []
             unit_verdicts: dict[str, str] = {}
@@ -601,15 +675,12 @@ def check_gate(
                     continue
 
                 unit_laws = laws_by_unit.get(uid, set())
-                # 1. Substantive Lean proof update covering this unit?
-                matched_laws = sorted(
-                    thm for thm in unit_laws
-                    if thm in substantive_theorems or thm.rsplit(".", 1)[-1] in substantive_theorems
-                )
-                # 2. Live source contract added/modified for a file in this unit?
+                # 1. Substantive Lean proof update covering this unit (full qualified theorem match)?
+                matched_laws = sorted(thm for thm in unit_laws if thm in substantive_theorems)
+                # 2. Live source contract added/modified for a file owned by this unit?
                 matched_contracts = sorted(
                     cf for cf in modified_contract_files
-                    if cf == uid or cf.startswith(uid + "/")
+                    if owner_of_path(cf) == uid
                 )
                 # 3. Valid refactor attestation added/updated in THIS diff covering ALL changed files in this unit?
                 attested_files: set[str] = set()

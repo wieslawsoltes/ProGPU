@@ -1,8 +1,8 @@
 {
   "suite": "ProGpuLean",
   "leanVersion": "4.14.0",
-  "lawCount": 4035,
-  "totalTheorems": 4693,
+  "lawCount": 4037,
+  "totalTheorems": 4706,
   "laws": [
   {
     "theorem": "ProGpuLean.Shaders.pdDstOver_valid",
@@ -39631,7 +39631,7 @@
     "subsystem": "Api/NativeCAbi",
     "sourceFile": "src/ProGPU.Native/include/progpu_native_layer_effects.h",
     "sourceLines": "L1-L120",
-    "summary": "Layer effects 5x4 color matrix (20 scalars), odd 2r+1 convolution kernel, and fail-closed destroy.",
+    "summary": "Layer effects 5x4 color matrix (20 scalars), 1..5 x 1..5 (<=25) convolution kernel, and fail-closed destroy.",
     "axioms": ["Quot.sound", "propext"]
   },
   {
@@ -39640,8 +39640,8 @@
     "leanFile": "formal/ProGpuLean/Api/NativeCoreCApi.lean",
     "subsystem": "Api/NativeCAbi",
     "sourceFile": "src/ProGPU.Native/include/progpu_native_ray_tracing.h",
-    "sourceLines": "L1-L80",
-    "summary": "Ray tracing pipeline creation gated strictly on tier >= 1 across 3 distinct tiers.",
+    "sourceLines": "L1-L58",
+    "summary": "Ray tracing hardware pipeline creation gated strictly on tier=4 (HARDWARE_PIPELINE) across 5 distinct tiers (0..4).",
     "axioms": ["propext"]
   },
   {
@@ -40231,7 +40231,7 @@
     "subsystem": "Performance/Records",
     "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/records.rs",
     "sourceLines": "L75-L102",
-    "summary": "pack_f16 0x477F_F000 (65520.0) saturation eliminates +Inf (0x7C00) for all finite f32 inputs.",
+    "summary": "pack_f16 0x477F_F000 (65520.0) saturation eliminates +Inf (0x7C00) and aligns !is_finite -> 0 with C++.",
     "axioms": ["Quot.sound", "propext"]
   },
   {
@@ -40240,29 +40240,19 @@
     "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
     "subsystem": "Performance/Culling",
     "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
-    "sourceLines": "L5528-L5590",
-    "summary": "cmd_culled_by_scissor transformed 4-corner AABB encloses all corners and accurately culls translated offscreen draws.",
+    "sourceLines": "L5528-L5592",
+    "summary": "cmd_culled_by_scissor transformed 4-corner AABB encloses all corners, never false-culls, and culls offscreen draws.",
     "axioms": ["Classical.choice", "Quot.sound", "propext"]
   },
   {
-    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.atlas_height_class_ge_and_multiple_of_8",
-    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
-    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
-    "subsystem": "Performance/Atlas",
-    "sourceFile": "src/ProGPU.Rust/src/text/glyph/atlas/packing.rs",
-    "sourceLines": "L1-L120",
-    "summary": "Atlas 8px height-class quantization produces multiples of 8 >= max(v, 8).",
+    "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.hash_wire_segments_sensitive_to_p2_p3",
+    "leanModule": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf",
+    "leanFile": "formal/ProGpuLean/Performance/LevelGridAndRangeUploadPerf.lean",
+    "subsystem": "Performance/Hashing",
+    "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/compiler.rs",
+    "sourceLines": "L5515-L5528",
+    "summary": "hash_wire_segments mixes all 4 Bezier control points (p0..p3) so p2/p3 mutations change the hash.",
     "axioms": ["Quot.sound", "propext"]
-  },
-  {
-    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.atlas_evict_never_returns_colr_zero_origin",
-    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
-    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
-    "subsystem": "Performance/Atlas",
-    "sourceFile": "src/ProGPU.Rust/src/text/glyph/atlas/packing.rs",
-    "sourceLines": "L142-L175",
-    "summary": "GlyphAtlas::evict skips region=none COLR sentinels so [0,0] perimeter gutter and shelf-0 glyphs are never overwritten.",
-    "axioms": ["propext"]
   },
   {
     "theorem": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.atlas_empty_shelf_growth_preserves_max_tile_fit",
@@ -40271,8 +40261,28 @@
     "subsystem": "Performance/Atlas",
     "sourceFile": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
     "sourceLines": "L331-L345",
-    "summary": "Guarding row_height > 0 during atlas growth preserves shelf_y=2 so 4092px tiles fit in MAX_ATLAS_SIZE=4096.",
+    "summary": "Guarding row_height > 0 preserves shelf_y across any k empty-shelf doublings so 4092px tiles fit in 4096.",
     "axioms": []
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.atlas_height_class_ge_and_multiple_of_8",
+    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
+    "subsystem": "Performance/Atlas",
+    "sourceFile": "src/ProGPU.Rust/src/text/glyph/atlas/packing.rs",
+    "sourceLines": "L25-L45",
+    "summary": "Atlas 8px height-class quantization clamps to [v, atlasSize-4] and stays multiple of 8 when fitting.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.atlas_evict_never_returns_colr_zero_origin",
+    "leanModule": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds",
+    "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
+    "subsystem": "Performance/Atlas",
+    "sourceFile": "src/ProGPU.Rust/src/text/glyph/atlas/packing.rs",
+    "sourceLines": "L142-L171",
+    "summary": "GlyphAtlas::evict skips region=none COLR sentinels so [0,0] perimeter gutter and shelf-0 glyphs are never overwritten.",
+    "axioms": ["propext"]
   },
   {
     "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.subpixel_quarter_quantization_phase_and_eighth_error",
@@ -40280,9 +40290,9 @@
     "leanFile": "formal/ProGpuLean/Performance/AtlasPackingAndTextBidiBounds.lean",
     "subsystem": "Performance/Text",
     "sourceFile": "src/ProGPU.Rust/src/text/paint/placement.rs",
-    "sourceLines": "L100-L120",
-    "summary": "Quarter-pixel glyph placement produces phase in [0,3] with exact rounding error <= 1/8 px.",
-    "axioms": ["Quot.sound", "propext"]
+    "sourceLines": "L119-L156",
+    "summary": "Exact IEEE round-half-to-even quarter-pixel placement matches Rust round_ties_even with phase in [0,3] and error <= 1/8 px.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
   },
   {
     "theorem": "ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.bidi_stack_in_bounds_and_line_wrap_terminates",
@@ -40291,8 +40301,8 @@
     "subsystem": "Performance/Text",
     "sourceFile": "src/ProGPU.Rust/src/text/unicode/bidi/resolve.rs",
     "sourceLines": "L55-L120",
-    "summary": "BiDi explicit stack stays <= 126 < 127 (zero OOB) and ManagedTextLayout wrapping terminates in <= N lines.",
-    "axioms": ["Quot.sound", "propext"]
+    "summary": "Inductive BiDi explicit stack depth <= topLevel+1 <= 126 < 127 and strictly advancing line wrap finishes in <= total-start lines.",
+    "axioms": ["Classical.choice", "Quot.sound", "propext"]
   },
   {
     "theorem": "ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint.mask_slot_table_three_state_conservation_and_anti_aba",
@@ -40309,19 +40319,29 @@
     "leanModule": "ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint",
     "leanFile": "formal/ProGpuLean/Performance/NativeMaskSlotsAndSyncFootprint.lean",
     "subsystem": "Performance/Sync",
-    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_webgpu_synchronization.hpp",
-    "sourceLines": "L1-L120",
-    "summary": "Active recording batches never retire early and throttling bounds in-flight GPU submissions <= 64.",
+    "sourceFile": "src/ProGPU.Native/src/Backend/progpu_native_submission_resources.hpp",
+    "sourceLines": "L13-L63",
+    "summary": "Active recording batches never retire early and submission_retirement_tracker enforces 3-way none/poll(8)/wait(64).",
     "axioms": ["Quot.sound", "propext"]
   },
   {
-    "theorem": "ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.wgsl_mirrored_clip_positive_and_drop_shadow_bounded",
+    "theorem": "ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.wgsl_mirrored_clip_positive_and_dpi_scale_bounded",
     "leanModule": "ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds",
     "leanFile": "formal/ProGpuLean/Performance/WgslAnalyticClipAndShadowBounds.lean",
     "subsystem": "Performance/Shaders",
     "sourceFile": "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl",
     "sourceLines": "L60-L75",
-    "summary": "NativeAnalyticClipCommon abs(pixel) preserves mirrored clips and DropShadow radius <= 128 caps taps <= 66049.",
+    "summary": "NativeAnalyticClipCommon abs(pixel) preserves mirrored clips and NativeUiBatch max(dpiScale, 0.25) avoids div-by-zero.",
+    "axioms": ["Quot.sound", "propext"]
+  },
+  {
+    "theorem": "ProGpuLean.Performance.ComputeDropShadowAndLightingBounds.compute_drop_shadow_2d_bounded_and_backlit_specular_zero",
+    "leanModule": "ProGpuLean.Performance.ComputeDropShadowAndLightingBounds",
+    "leanFile": "formal/ProGpuLean/Performance/ComputeDropShadowAndLightingBounds.lean",
+    "subsystem": "Performance/ComputeShaders",
+    "sourceFile": "src/ProGPU.Compute/Shaders/DropShadow.wgsl",
+    "sourceLines": "L25-L40",
+    "summary": "DropShadow 2D pre-cast f32/i32 clamp to [0,128] caps taps <= 66049 and ImageLighting back-lit specular returns 0.",
     "axioms": ["Quot.sound", "propext"]
   },
   {
@@ -40330,8 +40350,8 @@
     "leanFile": "formal/ProGpuLean/Performance/BrowserBridgeRefCountSafety.lean",
     "subsystem": "Performance/Bridge",
     "sourceFile": "src/ProGPU.Native/browser/Bridge/progpu_native_browser_bridge.cpp",
-    "sourceLines": "L378-L396",
-    "summary": "Browser bridge add_ref_handle saturates at UINT32_MAX, preventing wraparound-to-0 premature release.",
+    "sourceLines": "L153-L412",
+    "summary": "Browser bridge add_ref/release keeps UINT32_MAX sticky (no wrap or UAF) and PacketBuffer::ensure aborts fail-closed on overflow.",
     "axioms": ["Quot.sound", "propext"]
   },
   {

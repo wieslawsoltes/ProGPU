@@ -401,6 +401,17 @@ def main() -> int:
 
     if args.check:
         issues = []
+        parity = s["crossFileParity"]
+        if not parity["abiVersionParity"]:
+            issues.append("ABI version mismatch between progpu_native.h and NativeMethods.cs (expected 5)")
+        if parity["statusMismatches"]:
+            issues.append(f"C-ABI <-> C# status enum parity failures: {parity['statusMismatches']}")
+        if parity["duplicateTheorems"]:
+            issues.append(f"Duplicate theorem registrations in laws-manifest.json: {parity['duplicateTheorems'][:5]}")
+        if parity["sharedHeaderLaws"]:
+            issues.append(f"Shared API theorems across multiple C-ABI headers: {parity['sharedHeaderLaws']}")
+        if parity["apiSuiteLaws"] == 0 or parity["interconnectedLaws"] == 0 or parity["performanceLaws"] == 0:
+            issues.append("Missing audited Api/, Interconnected/, or Performance/ theorem suites")
         if args.require_api_100:
             if s["cAbi"]["headersCovered"] < s["cAbi"]["headersTotal"]:
                 issues.append(f"C-ABI headers uncovered: {[x['file'] for x in rep['uncovered']['cAbiHeaders']]}")
@@ -414,17 +425,6 @@ def main() -> int:
                 issues.append(f"WGSL files uncovered: {rep['uncovered']['wgslFiles'][:5]}")
             if s["overallApiCovered"] < s["overallApiItems"]:
                 issues.append(f"Overall API coverage {s['overallApiCovered']}/{s['overallApiItems']} < 100.0%")
-            parity = s["crossFileParity"]
-            if not parity["abiVersionParity"]:
-                issues.append("ABI version mismatch between progpu_native.h and NativeMethods.cs (expected 5)")
-            if parity["statusMismatches"]:
-                issues.append(f"C-ABI <-> C# status enum parity failures: {parity['statusMismatches']}")
-            if parity["duplicateTheorems"]:
-                issues.append(f"Duplicate theorem registrations in laws-manifest.json: {parity['duplicateTheorems'][:5]}")
-            if parity["sharedHeaderLaws"]:
-                issues.append(f"Shared API theorems across multiple C-ABI headers: {parity['sharedHeaderLaws']}")
-            if parity["apiSuiteLaws"] == 0 or parity["interconnectedLaws"] == 0 or parity["performanceLaws"] == 0:
-                issues.append("Missing audited Api/, Interconnected/, or Performance/ theorem suites")
         if issues:
             print(f"[progpu-api-cov] FAIL ({len(issues)} issues):", file=sys.stderr)
             for i in issues:

@@ -46,8 +46,8 @@
       "pct": 100.0
     },
     "allTrackedSymbols": {
-      "total": 18929,
-      "covered": 18929,
+      "total": 18947,
+      "covered": 18947,
       "pct": 100.0
     },
     "crossFileParity": {
@@ -57,7 +57,7 @@
       "sharedHeaderLaws": [],
       "apiSuiteLaws": 33,
       "interconnectedLaws": 17,
-      "performanceLaws": 28
+      "performanceLaws": 30
     }
   },
   "cAbiHeaders": [

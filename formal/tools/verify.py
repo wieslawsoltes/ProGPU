@@ -141,9 +141,13 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("align_up_sat 100 256 1000", "256"),
     ("align_up_sat 999 256 1000", "1000"),
     ("atlas_height_class 13", "16"),
+    ("atlas_height_class 508 512", "508"),
+    ("subpixel_quarter 1", "0 0"),
+    ("subpixel_quarter 3", "0 2"),
     ("subpixel_quarter 19", "2 2"),
     ("clip_pixel_extent -10", "10"),
     ("drop_shadow_taps 500", "66049"),
+    ("drop_shadow_taps 500 0", "257"),
     ("readback_alloc_cap 4096 1024", "4096 0"),
     ("readback_alloc_cap 1024 4096", "4096 1"),
 ]

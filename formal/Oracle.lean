@@ -277,14 +277,19 @@ private def handleLine (line : String) : String :=
     toString (ProGpuLean.Performance.LevelGridAndRangeUploadPerf.alignUpSat
       (v.toNat?.getD 0) (a.toNat?.getD 1) (mx.toNat?.getD 0))
   | ["atlas_height_class", v] =>
-    toString (ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.heightClass8 (v.toNat?.getD 0))
+    toString (ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.heightClass8 (v.toNat?.getD 0) 4096)
+  | ["atlas_height_class", v, atlasSz] =>
+    toString (ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.heightClass8 (v.toNat?.getD 0) (atlasSz.toNat?.getD 4096))
   | ["subpixel_quarter", eighths] =>
     let (ipx, ph) := ProGpuLean.Performance.AtlasPackingAndTextBidiBounds.quantizeQuarterPx (eighths.toNat?.getD 0)
     s!"{ipx} {ph}"
   | ["clip_pixel_extent", px] =>
     toString (ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.clipPixelExtentFixed (px.toInt?.getD 0))
   | ["drop_shadow_taps", r] =>
-    toString (ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.dropShadowTapsFixed (r.toInt?.getD 0))
+    let ri := r.toInt?.getD 0
+    toString (ProGpuLean.Performance.ComputeDropShadowAndLightingBounds.dropShadowTaps2DFixed ri ri)
+  | ["drop_shadow_taps", rx, ry] =>
+    toString (ProGpuLean.Performance.ComputeDropShadowAndLightingBounds.dropShadowTaps2DFixed (rx.toInt?.getD 0) (ry.toInt?.getD 0))
   | ["readback_alloc_cap", cur, req] =>
     let (cap, realloc) := ProGpuLean.Performance.BackendReadbackAndRingSafety.readbackEnsureAllocCap
       (cur.toNat?.getD 0) (req.toNat?.getD 0)

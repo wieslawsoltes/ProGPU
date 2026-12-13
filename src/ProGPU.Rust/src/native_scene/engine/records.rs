@@ -74,7 +74,7 @@ const _: () = assert!(size_of::<GpuMaskChainUniforms>() == 288);
 /// `progpu_native_gpu_records.hpp` and WGSL `unpack2x16float`.
 #[inline]
 pub(crate) fn pack_f16(value: f32) -> u16 {
-    if value.is_nan() {
+    if !value.is_finite() {
         return 0;
     }
     let bits = value.to_bits();

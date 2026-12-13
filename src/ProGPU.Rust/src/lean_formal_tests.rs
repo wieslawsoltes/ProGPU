@@ -2,7 +2,7 @@
 //! Lean 4 `ProGpuLean` executable oracle (`formal/Oracle.lean`).
 //!
 //! Run with:
-//!   `CARGO_TARGET_DIR=/Volumes/1TB-macOS/.progpu-rust-target-qdk564g1 /Volumes/1TB-macOS/fcargo test --locked --no-default-features --lib lean_formal_tests`
+//!   `PROGPU_REQUIRE_LEAN_ORACLE=1 cargo test --locked --features gpu --lib lean_formal_tests`
 
 use crate::geometry::VectorVertex;
 use crate::native_scene::execution::NativeScissor;
@@ -645,8 +645,8 @@ fn differential_phase14_engine_atlas_sync_backend_against_lean_oracle() {
         assert_eq!(pack_f16(65504.0), 0x7BFF);
         assert_eq!(pack_f16(1.0), 0x3C00);
         assert_eq!(pack_f16(f32::NAN), 0);
-        assert_eq!(pack_f16(f32::INFINITY), 0x7BFF);
-        assert_eq!(pack_f16(f32::NEG_INFINITY), 0xFBFF);
+        assert_eq!(pack_f16(f32::INFINITY), 0);
+        assert_eq!(pack_f16(f32::NEG_INFINITY), 0);
 
         // Regression: align_up_u64/usize previously wrapped near MAX or panicked on 0.
         assert_eq!(align_up_u64(u64::MAX, 256), u64::MAX);
@@ -667,9 +667,15 @@ fn differential_phase14_engine_atlas_sync_backend_against_lean_oracle() {
         ("align_up_sat 17 16 1024", "32"),
         ("atlas_height_class 0", "8"),
         ("atlas_height_class 13", "16"),
+        ("atlas_height_class 508 512", "508"),
+        ("subpixel_quarter 1", "0 0"),
+        ("subpixel_quarter 3", "0 2"),
+        ("subpixel_quarter 5", "0 2"),
+        ("subpixel_quarter 7", "1 0"),
         ("subpixel_quarter 11", "1 2"),
         ("clip_pixel_extent -5000", "5000"),
         ("drop_shadow_taps 500", "66049"),
+        ("drop_shadow_taps 500 0", "257"),
         ("readback_alloc_cap 1024 512", "1024 0"),
         ("readback_alloc_cap 1024 2048", "2048 1"),
     ] {

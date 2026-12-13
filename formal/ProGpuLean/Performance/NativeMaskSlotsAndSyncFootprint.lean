@@ -1,26 +1,23 @@
 /-!
   # ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint
 
-  Deep GPU memory-lifecycle, shader safety & C++ bridge proofs for `src/ProGPU.Native/`:
+  Deep GPU memory-lifecycle & synchronization proofs for `src/ProGPU.Native/src/Backend/`:
   1. `mask_slots::slot_table` (`progpu_native_mask_uniform_slots.hpp`):
      - 3-state (`free`, `taken`, `given`) slot conservation `free + taken + given = pages * 256`
        across `take`, `give`, `recycle`, and `growPage`, PLUS anti-ABA GPU in-flight safety
-       (`give` moves slot into `given`, NEVER into `free`, until fence completion calls `recycle`!).
-  2. `progpu_native_webgpu_synchronization.hpp`:
-     - `maximum_deferred_submissions = 64` in-flight frame cap and active-recording retention
-       (`recording = true` batches never retire early).
-  3. Shader hardening fixes:
-     - `NativeAnalyticClipCommon.wgsl:65`: `max(abs(pixel), eps)` preserves non-zero positive pixel size
-       under mirrored/negative scale transforms (`-s` maps to `s > 0`, zero content disappearance!).
-     - `DropShadow.wgsl:27`: `clamp(radius, 0, 128)` caps 2D kernel taps at `(2*128+1)^2 = 66,049` (no TDR!).
-  4. `progpu_native_browser_bridge.cpp:153-162, 378-384`:
-     - Checked `ref_count < UINT32_MAX` prevents `uint32_t` wraparound premature free.
-     - Overflow-safe `PacketBuffer::ensure` prevents `size_t` wraparound on WASM32.
+       (`give` moves slot into `given`, NEVER into `free`, until fence completion calls `recycle`).
+  2. `submission_retirement_tracker` (`progpu_native_webgpu_synchronization.hpp:39-68`):
+     - Exact 3-way `{none, poll (interval = 8), wait (max deferred = 64)}` retirement policy:
+       triggers `wait` whenever `submitted - retired >= 64`, `poll` whenever `< 64` and
+       `submitted - polled >= 8`, and `none` otherwise.
+  3. `submission_resource_retention` (`progpu_native_submission_resources.hpp:13-63`):
+     - Active recording batches (`recording = true`) NEVER retire early regardless of fence progress.
 -/
 
 namespace ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint
 
 def slotsPerPage : Nat := 256
+def pollInterval : Nat := 8
 def maxDeferredSubmissions : Nat := 64
 
 /-- 3-state GPU uniform slot table (`free`, `taken`, `given`, `pages`). -/
@@ -59,22 +56,41 @@ theorem mask_slot_table_three_state_conservation_and_anti_aba (t : MaskSlotTable
   · split <;> rfl
   · simp; omega
 
-/-- Frame retirement & deferred-submission cap (`progpu_native_webgpu_synchronization.hpp`):
-    a batch retires iff `!recording ∧ requiredCompletion ≤ completed`, and waiting whenever
-    `inFlight ≥ 64` bounds peak in-flight GPU submissions to `≤ 64`. -/
+/-- 3-way action of `submission_retirement_tracker::on_submission` (`progpu_native_webgpu_synchronization.hpp:44-56`). -/
+inductive RetirementAction
+  | none
+  | poll
+  | wait
+  deriving DecidableEq, Repr
+
+def onSubmissionAction (submitted retired polled : Nat) : RetirementAction :=
+  if submitted - retired ≥ maxDeferredSubmissions then .wait
+  else if submitted - polled ≥ pollInterval then .poll
+  else .none
+
+/-- Batch retirement predicate (`progpu_native_submission_resources.hpp:47`):
+    a batch retires iff `!recording ∧ requiredCompletion ≤ completed`. -/
 def batchCanRetire (recording : Bool) (required completed : Nat) : Bool :=
   !recording && decide (required ≤ completed)
 
-def submitWithThrottle (inFlight : Nat) : Nat :=
-  if inFlight ≥ maxDeferredSubmissions then maxDeferredSubmissions else inFlight + 1
-
-theorem webgpu_sync_recording_safe_and_inflight_bounded (req comp inFlight : Nat) :
+theorem webgpu_sync_recording_safe_and_inflight_bounded (req comp submitted retired polled : Nat) :
     batchCanRetire true req comp = false ∧
     (req ≤ comp → batchCanRetire false req comp = true) ∧
-    submitWithThrottle inFlight ≤ maxDeferredSubmissions := by
-  unfold batchCanRetire submitWithThrottle maxDeferredSubmissions
-  refine ⟨rfl, ?_, ?_⟩
+    (submitted - retired ≥ maxDeferredSubmissions → onSubmissionAction submitted retired polled = .wait) ∧
+    (submitted - retired < maxDeferredSubmissions → submitted - polled ≥ pollInterval →
+      onSubmissionAction submitted retired polled = .poll) ∧
+    (submitted - retired < maxDeferredSubmissions → submitted - polled < pollInterval →
+      onSubmissionAction submitted retired polled = .none) := by
+  unfold batchCanRetire onSubmissionAction maxDeferredSubmissions pollInterval
+  refine ⟨rfl, ?_, ?_, ?_, ?_⟩
   · intro hle; simp [hle]
-  · split <;> omega
+  · intro hwait; simp [hwait]
+  · intro hlt hpoll
+    have hnot : ¬ (submitted - retired ≥ 64) := by omega
+    simp [hnot, hpoll]
+  · intro hlt hnpoll
+    have hnot1 : ¬ (submitted - retired ≥ 64) := by omega
+    have hnot2 : ¬ (submitted - polled ≥ 8) := by omega
+    simp [hnot1, hnot2]
 
 end ProGpuLean.Performance.NativeMaskSlotsAndSyncFootprint

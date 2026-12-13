@@ -9,7 +9,7 @@ on:
       - 'src/**'
       - 'bindings/rust/**'
       - 'Cargo.toml'
-      - 'eng/progpu-package-list.sh'
+      - 'eng/**'
       - '.github/workflows/lean-formal-verification.yml'
   push:
     branches: [main]
@@ -18,12 +18,12 @@ on:
       - 'src/**'
       - 'bindings/rust/**'
       - 'Cargo.toml'
-      - 'eng/progpu-package-list.sh'
+      - 'eng/**'
       - '.github/workflows/lean-formal-verification.yml'
 
 concurrency:
   group: lean-formal-verification-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -31,6 +31,7 @@ permissions:
 jobs:
   lean-verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,13 +41,23 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Run ProGPU-Lean proofs, contracts, 100% coverage, shipped-code change-proof gate, and oracle tests
+        env:
+          GH_BASE_REF: ${{ github.base_ref }}
+          GH_EVENT_NAME: ${{ github.event_name }}
+          GH_EVENT_BEFORE: ${{ github.event.before }}
         run: |
           BASE_ARGS=()
-          if [ -n "${{ github.base_ref }}" ]; then
-            git fetch --no-tags origin "${{ github.base_ref }}"
-            BASE_ARGS=(--base-ref "origin/${{ github.base_ref }}")
-          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE_ARGS=(--base-ref "${{ github.event.before }}")
+          if [ -n "$GH_BASE_REF" ]; then
+            git fetch --no-tags origin "$GH_BASE_REF"
+            BASE_ARGS=(--base-ref "origin/$GH_BASE_REF")
+          elif [ "$GH_EVENT_NAME" = "push" ] && [ -n "$GH_EVENT_BEFORE" ] && [ "$GH_EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            BASE_ARGS=(--base-ref "$GH_EVENT_BEFORE")
           fi
           python3 formal/tools/verify.py --all --write-laws "${BASE_ARGS[@]}"
-          git diff --exit-code -- formal/laws-manifest.json formal/LAWS.md
+          git diff --exit-code -- \
+            formal/laws-manifest.json \
+            formal/LAWS.md \
+            formal/proof-coverage.json \
+            formal/PROOF_COVERAGE.md \
+            formal/api-coverage.json \
+            formal/API_COVERAGE.md

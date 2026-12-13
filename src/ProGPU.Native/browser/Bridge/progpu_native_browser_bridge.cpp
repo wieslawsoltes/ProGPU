@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -152,7 +153,7 @@ struct PacketBuffer {
 
     inline void ensure(size_t extra) {
         if (extra > std::numeric_limits<size_t>::max() - len) {
-            return;
+            std::abort();
         }
         const size_t needed = len + extra;
         if (needed > storage.size()) {
@@ -396,6 +397,9 @@ void release_handle(uint32_t h) {
     auto& st = bridge();
     HandleSlot* slot = find_slot(st, h);
     if (slot == nullptr) {
+        return;
+    }
+    if (slot->ref_count == std::numeric_limits<uint32_t>::max()) {
         return;
     }
     if (slot->ref_count > 1U) {

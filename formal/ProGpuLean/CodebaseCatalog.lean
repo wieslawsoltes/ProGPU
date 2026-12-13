@@ -4,7 +4,7 @@ import ProGpuLean.Catalogs.ShaderCatalog
   # ProGpuLean.CodebaseCatalog
 
   Machine-checked 100.0% direct self-anchored codebase coverage catalog enumerating
-  ALL 102 ProGPU codebase units (3852 live source files) across ALL 10 domains.
+  ALL 102 ProGPU codebase units (3853 live source files) across ALL 10 domains.
   Every single unit's `primaryLaw` is anchored directly to a source file inside that unit.
 -/
 
@@ -70,7 +70,7 @@ private def cbChunk2 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native.Benchmarks", .samplesTestsBench, 20, "ProGpuLean.DirectManaged.benchmarks_stereo_interleave_disjoint_in_bounds"⟩,
   ⟨"src/ProGPU.Native.ManagedSample", .samplesTestsBench, 1, "ProGpuLean.DirectManaged.managed_sample_dims_positive_and_exact_half"⟩,
   ⟨"src/ProGPU.Native.Sdk", .backendsRuntime, 1, "ProGpuLean.DirectManaged.native_sdk_archive_only_policy"⟩,
-  ⟨"src/ProGPU.Native/Shaders", .shaders, 19, "ProGpuLean.Core.gpuSolidBox_clipFlags_offset_60"⟩,
+  ⟨"src/ProGPU.Native/Shaders", .shaders, 20, "ProGpuLean.Core.gpuSolidBox_clipFlags_offset_60"⟩,
   ⟨"src/ProGPU.Native/browser", .backendsRuntime, 12, "ProGpuLean.DirectNativeRust.native_browser_readback_row_256_aligned"⟩,
   ⟨"src/ProGPU.Native/browser/npm", .backendsRuntime, 8, "ProGpuLean.Runtime.browser_writer_grow_rejects_over_64mib"⟩,
   ⟨"src/ProGPU.Native/include", .coreAbi, 26, "ProGpuLean.DirectNativeRust.native_include_conv_kernel_indices_in_bounds"⟩,

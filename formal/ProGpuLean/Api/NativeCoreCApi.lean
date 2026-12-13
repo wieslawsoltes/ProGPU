@@ -10,19 +10,25 @@ import ProGpuLean.Core.Models.FileInvariants
 namespace ProGpuLean.Api.NativeCoreCApi
 
 def progpuNativeAbiVersion : Nat := 5
+def browserAdapterAbiVersion : Nat := 1
+def dawnAdapterAbiVersion : Nat := 1
+def dawnRequiredProviderAbiVersion : Nat := 2
 
 /-- Status code partition (`PROGPU_NATIVE_STATUS_SUCCESS = 0 .. INTERNAL_ERROR = 6`). -/
 def progpuStatusCodes : List Nat := [0, 1, 2, 3, 4, 5, 6]
 
+def progpuCapabilityMasks : List Nat := [1, 2, 4, 8, 16, 32]
+
 def isOkStatus (code : Nat) : Bool := decide (code = 0)
 
 /-- `progpu_native.h`: ABI version is `5`, status codes `0..6` are pairwise distinct,
-    `0` is the unique success code, and capability bitmasks `1 << 0..5` are pairwise disjoint. -/
+    `0` is the unique success code, and all 6 capability bitmasks `1 << 0..5` are pairwise disjoint
+    (all 15 pairs checked). -/
 theorem native_core_abi_status_and_capabilities (code : Nat) :
     progpuNativeAbiVersion = 5 ∧
     ProGpuLean.Core.FileInvariants.allDistinctNat progpuStatusCodes = true ∧
     (isOkStatus code = true ↔ code = 0) ∧
-    ((1 <<< 0) &&& (1 <<< 1) = 0 ∧ (1 <<< 2) &&& (1 <<< 3) = 0 ∧ (1 <<< 4) &&& (1 <<< 5) = 0) := by
+    ProGpuLean.Core.FileInvariants.pairwiseDisjointMasks progpuCapabilityMasks = true := by
   refine ⟨rfl, by decide, ?_, by decide⟩
   unfold isOkStatus
   simp
@@ -46,21 +52,20 @@ theorem native_core_null_and_zero_len_guard (isNull : Bool) (byteLen : Nat) :
   · unfold validateBufferArg
     cases isNull <;> by_cases hz : byteLen = 0 <;> simp [hz] <;> omega
 
-/-- `progpu_native_browser.h`: browser adapter engine recreate preserves ABI v5,
-    positive >=1x1 canvas surface dimensions, and fail-closed handle generation increment. -/
+/-- `progpu_native_browser.h`: browser adapter engine recreate preserves ABI v5 and
+    `PROGPU_NATIVE_BROWSER_ADAPTER_ABI_VERSION = 1`, positive >=1x1 canvas dimensions,
+    and fail-closed handle generation increment. -/
 theorem native_browser_adapter_recreate_lifecycle
     (s : ProGpuLean.Core.FileInvariants.LifecycleState) (w h : Nat) :
     progpuNativeAbiVersion = 5 ∧
+    browserAdapterAbiVersion = 1 ∧
     (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
     s.generation < (ProGpuLean.Core.FileInvariants.closeLifecycle s).generation ∧
     1 ≤ max 1 w ∧ 1 ≤ max 1 h := by
-  refine ⟨rfl, (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1,
+  refine ⟨rfl, rfl, (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1,
     (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).2.1, ?_, ?_⟩
   · omega
   · omega
-
-def dawnAdapterAbiVersion : Nat := 1
-def dawnRequiredProviderAbiVersion : Nat := 2
 
 /-- `progpu_native_dawn.h`: Dawn adapter recreate preserves distinct ABI versions
     (`adapter = 1`, `provider = 2`, `native = 5`), >=1x1 extent clamps, and fail-closed close. -/
@@ -90,25 +95,37 @@ theorem native_direct2d_surface_rect_invariants (x0 y0 x1 y1 : Int) :
   dsimp only
   omega
 
-/-- `progpu_native_layer_effects.h`: 5x4 color matrix (20 scalars), convolution kernel odd-dimension
-    radius (`2*r + 1 >= 1`), and fail-closed `layer_effects_destroy` lifecycle. -/
+/-- `progpu_native_layer_effects.h` (`L24-L25, L63-L72`): 5x4 color matrix (20 scalars),
+    arbitrary convolution kernel dimensions `1 <= cols <= 5`, `1 <= rows <= 5` (including even sizes)
+    with `cols * rows <= 25`, in-bounds center `(cols / 2, rows / 2)`, and fail-closed destroy. -/
 theorem native_layer_effects_kernel_and_lifecycle
-    (radius : Nat) (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (cols rows : Nat) (hc1 : 1 ≤ cols) (hc5 : cols ≤ 5) (hr1 : 1 ≤ rows) (hr5 : rows ≤ 5)
+    (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
     5 * 4 = 20 ∧
-    1 ≤ 2 * radius + 1 ∧
-    (2 * radius + 1) % 2 = 1 ∧
+    cols * rows ≤ 25 ∧
+    cols / 2 < cols ∧ rows / 2 < rows ∧
     (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false := by
-  refine ⟨rfl, by omega, by omega, (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1⟩
+  refine ⟨rfl, ?_, by omega, by omega, (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1⟩
+  have hm := Nat.mul_le_mul hc5 hr5
+  omega
 
-/-- `progpu_native_ray_tracing.h`: ray tracing tier ordering (`None=0 < Inline=1 < Full=2`)
-    and pipeline creation requires tier >= 1 (fail-closed unsupported guard). -/
-def canCreateRayTracingPipeline (tier : Nat) : Bool := decide (1 ≤ tier)
+/-- `progpu_native_ray_tracing.h` (`L13-L19, L49-L54`):
+    5 ray tracing tiers (`UNSUPPORTED=0`, `CPU_REFERENCE=1`, `COMPUTE_BVH=2`,
+    `HARDWARE_RAY_QUERY=3`, `HARDWARE_PIPELINE=4`); hardware pipeline creation requires
+    `tier = 4` (`HARDWARE_PIPELINE`), failing closed on tiers `0..3`. -/
+def rayTracingTiers : List Nat := [0, 1, 2, 3, 4]
+
+def canCreateRayTracingPipeline (tier : Nat) : Bool := decide (tier = 4)
 
 theorem native_ray_tracing_tier_capability_gate (tier : Nat) :
     canCreateRayTracingPipeline 0 = false ∧
-    (canCreateRayTracingPipeline tier = true ↔ 1 ≤ tier) ∧
-    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2] = true := by
-  refine ⟨rfl, ?_, by decide⟩
+    canCreateRayTracingPipeline 1 = false ∧
+    canCreateRayTracingPipeline 2 = false ∧
+    canCreateRayTracingPipeline 3 = false ∧
+    canCreateRayTracingPipeline 4 = true ∧
+    (canCreateRayTracingPipeline tier = true ↔ tier = 4) ∧
+    ProGpuLean.Core.FileInvariants.allDistinctNat rayTracingTiers = true := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, by decide⟩
   unfold canCreateRayTracingPipeline
   simp
 

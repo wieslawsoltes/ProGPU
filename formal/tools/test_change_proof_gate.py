@@ -296,6 +296,30 @@ class ProGpuChangeProofGateTests(unittest.TestCase):
             self.assertEqual(code, 1, report)
             self.assertTrue(any("proxy/cross-unit primaryLaw" in f for f in report["failures"]), report)
 
+    def test_12_block_comment_addition_inside_existing_comment_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, _ = _make_fixture_repo(pathlib.Path(td))
+            _write(
+                repo / "formal" / "ProGpuLean" / "AlphaProofs.lean",
+                "/- Existing\n   block comment\n-/\nnamespace ProGpuLean.Alpha\ntheorem alpha_limit_pos : 0 < 64 := by decide\nend ProGpuLean.Alpha\n",
+            )
+            base2 = _commit_all(repo, "add existing block comment")
+            _write(repo / "src" / "ProGPU.Alpha" / "Core.cs", "public static class Alpha { public const int Limit = 256; }\n")
+            _write(
+                repo / "formal" / "ProGpuLean" / "AlphaProofs.lean",
+                "/- Existing\n   fake code line inside comment: theorem sneaky : True := trivial\n   block comment\n-/\nnamespace ProGpuLean.Alpha\ntheorem alpha_limit_pos : 0 < 64 := by decide\nend ProGpuLean.Alpha\n",
+            )
+            _commit_all(repo, "edit inside existing block comment")
+            code, report = gate.check_gate(repo, base_ref=base2, head_ref="HEAD")
+            self.assertEqual(code, 1, report)
+            self.assertTrue(any("src/ProGPU.Alpha" in f for f in report["failures"]), report)
+
+    def test_13_hit_test_is_production_code_not_test_exempt(self) -> None:
+        self.assertFalse(gate.is_test_or_non_prod_file("src/ProGPU.Rust/src/native_scene/hit_test.rs"))
+        self.assertFalse(gate.is_test_or_non_prod_file("src/ProGPU.Native/src/hit_test.cpp"))
+        self.assertTrue(gate.is_test_or_non_prod_file("src/ProGPU.Rust/src/foo_test.rs"))
+        self.assertTrue(gate.is_test_or_non_prod_file("src/ProGPU.Rust/src/lean_formal_tests.rs"))
+
 
 if __name__ == "__main__":
     unittest.main()
