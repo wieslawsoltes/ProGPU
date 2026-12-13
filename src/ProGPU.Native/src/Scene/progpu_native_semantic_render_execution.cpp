@@ -8156,6 +8156,15 @@ progpu_native_status render_scene(
                                 return false;
                             }
                         }
+                        // NativeUiBatch packs color into rgba8; keep non-8-bit float colors
+                        // (e.g. half-integer unorm ties like 0.9f * 255 = 229.5) on float32
+                        // NativeSolidBox for bit-exact hardware rounding parity.
+                        for (int ci = 0; ci < 4; ++ci) {
+                            const float scaled = b.color[ci] * 255.0F;
+                            if (std::abs(scaled - std::round(scaled)) > 0.01F) {
+                                return false;
+                            }
+                        }
                     }
                     return true;
                 };
