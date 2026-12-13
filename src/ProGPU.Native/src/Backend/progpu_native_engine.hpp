@@ -1216,8 +1216,11 @@ struct progpu_native_engine {
         free_vec(scene.inline_analytic_clips);
         free_vec(scene.solid_box_instances);
         free_vec(scene.batched_solid_box_instances);
+        free_vec(scene.batched_ui_batch_instances);
         free_vec(scene.stroke_instances);
         free_vec(scene.batched_stroke_instances);
+        free_vec(scene.monotone_area_instances);
+        free_vec(scene.batched_monotone_area_instances);
         free_vec(scene.glyph_instances);
         free_vec(scene.glyph_source_alphas);
         free_vec(scene.render_bundle_spans);
@@ -1270,11 +1273,15 @@ struct progpu_native_engine {
         scene.batched_upright_glyph_mirror.trim();
         scene.inline_analytic_clip_mirror.trim();
         scene.batched_solid_box_mirror.trim();
+        scene.batched_ui_batch_mirror.trim();
         scene.batched_stroke_mirror.trim();
+        scene.batched_monotone_area_mirror.trim();
         scene.analytic_cache.vertex_mirror.trim();
         scene.analytic_cache.index_mirror.trim();
         scene.image_cache.vertex_mirror.trim();
         scene.span_commands.trim();
+        free_vec(glyph_rasters);
+        free_vec(path_rasters);
         free_vec(scratch_span_draws);
         free_vec(scratch_run_sort);
         free_vec(scratch_span_levels);

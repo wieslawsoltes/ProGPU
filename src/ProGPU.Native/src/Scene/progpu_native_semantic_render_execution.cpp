@@ -5985,13 +5985,22 @@ progpu_native_status render_scene(
         // A page that fits the buffer of the page before keeps it and writes what changed.
         const bool keep_vertex_buffer = semantic_image_page.vertex_buffer != nullptr &&
             vertex_bytes <= semantic_image_page.vertex_buffer_capacity;
+        std::uint64_t allocated_vertex_capacity = vertex_bytes;
         if (!keep_vertex_buffer) {
+            if (!progpu::native::try_calculate_buffer_capacity(
+                    semantic_image_page.vertex_buffer_capacity,
+                    vertex_bytes,
+                    4096U,
+                    engine->max_buffer_size,
+                    allocated_vertex_capacity)) {
+                allocated_vertex_capacity = vertex_bytes;
+            }
             WGPUBufferDescriptor vertex_descriptor{};
             vertex_descriptor.label = progpu::native::webgpu::string_view(
                 "ProGPU semantic image packed vertex page");
             vertex_descriptor.usage =
                 WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-            vertex_descriptor.size = vertex_bytes;
+            vertex_descriptor.size = allocated_vertex_capacity;
             compiled_vertex_buffer = wgpuDeviceCreateBuffer(
                 engine->device,
                 &vertex_descriptor);
@@ -6005,7 +6014,7 @@ progpu_native_status render_scene(
         const WGPUBuffer image_vertex_target =
             keep_vertex_buffer ? semantic_image_page.vertex_buffer : compiled_vertex_buffer;
         const std::uint64_t image_vertex_capacity =
-            keep_vertex_buffer ? semantic_image_page.vertex_buffer_capacity : vertex_bytes;
+            keep_vertex_buffer ? semantic_image_page.vertex_buffer_capacity : allocated_vertex_capacity;
         progpu::native::range_upload_mirror image_vertex_mirror;
         if (keep_vertex_buffer) {
             image_vertex_mirror = std::move(semantic_image_page.vertex_mirror);
@@ -7817,9 +7826,13 @@ progpu_native_status render_scene(
                         const auto* src = compiled.glyph_instances.data() + draw.first_instance;
                         for (std::uint32_t gi = 0U; gi < draw.instance_count; ++gi) {
                             const auto& g = src[gi];
-                            if (g.basis_x[0] != 1.0F || g.basis_x[1] != 0.0F ||
-                                g.basis_y[0] != 0.0F || g.basis_y[1] != 1.0F ||
-                                g.scale_bold_italic_flags[0] != 1.0F ||
+                            const float sx = g.basis_x[0] * g.scale_bold_italic_flags[0];
+                            const float sy = g.basis_y[1] * g.scale_bold_italic_flags[0];
+                            if (!(g.basis_x[0] > 0.0F) || g.basis_x[1] != 0.0F ||
+                                g.basis_y[0] != 0.0F || !(g.basis_y[1] > 0.0F) ||
+                                !(g.scale_bold_italic_flags[0] > 0.0F) ||
+                                !std::isfinite(sx) || !std::isfinite(sy) ||
+                                !(sx > 0.0F) || !(sy > 0.0F) ||
                                 g.scale_bold_italic_flags[1] != 0.0F ||
                                 g.scale_bold_italic_flags[2] != 0.0F ||
                                 g.brush_index < 0.0F) {
@@ -7849,18 +7862,19 @@ progpu_native_status render_scene(
                                 all_upright = false;
                                 break;
                             }
+                            const bool unit_scale = sx == 1.0F && sy == 1.0F;
                             progpu::native::gpu_upright_glyph_instance u{};
-                            u.pos_xy[0] = g.snapped_logical_position[0] + g.bear_size[0] * inv_dpi;
-                            u.pos_xy[1] = g.snapped_logical_position[1] + g.bear_size[1] * inv_dpi;
+                            u.pos_xy[0] = g.snapped_logical_position[0] + g.bear_size[0] * inv_dpi * sx;
+                            u.pos_xy[1] = g.snapped_logical_position[1] + g.bear_size[1] * inv_dpi * sy;
                             u.atlas_xy = static_cast<std::uint32_t>(ax) |
                                 (static_cast<std::uint32_t>(ay) << 16U);
                             u.atlas_wh = static_cast<std::uint32_t>(aw) |
                                 (static_cast<std::uint32_t>(ah) << 16U);
                             u.style_packed = style_idx |
                                 (static_cast<std::uint32_t>(transfer) << 20U);
-                            u.color_rgba8 = 0U;
+                            u.color_rgba8 = unit_scale ? 0U : std::bit_cast<std::uint32_t>(sx);
                             u.clip_packed = g.clip_packed;
-                            u.flags = 0U;
+                            u.flags = unit_scale ? 0U : std::bit_cast<std::uint32_t>(sy);
                             upright_target.push_back(u);
                         }
                     }
@@ -8120,6 +8134,64 @@ progpu_native_status render_scene(
                     span_levels[index] = reusable_level_grid.level_of(bounds, draw.key);
                     reusable_level_grid.add(bounds, span_levels[index], draw.key);
                 }
+                const bool can_ui_batch = recording_span &&
+                    compiled.batched_ui_batch_buffer != nullptr &&
+                    !compiled.solid_box_instances.empty() &&
+                    !compiled.upright_glyph_instances.empty() &&
+                    engine->text_atlas_bind_group != nullptr;
+                const auto box_is_compact_ui = [&](const semantic_solid_box_draw& sb) noexcept -> bool {
+                    const auto* src = compiled.solid_box_instances.data() + sb.first_instance;
+                    for (std::uint32_t bi = 0U; bi < sb.instance_count; ++bi) {
+                        const auto& b = src[bi];
+                        if (b.axes[1] != 0.0F || b.axes[2] != 0.0F ||
+                            !(b.axes[0] > 0.0F) || !(b.axes[3] > 0.0F) ||
+                            b.radii_tltr != b.radii_brbl ||
+                            (b.radii_tltr & 0xFFFFU) != (b.radii_tltr >> 16U)) {
+                            return false;
+                        }
+                        if (b.axes[0] != 1.0F || b.axes[3] != 1.0F) {
+                            // Axis-aligned scaled boxes without corner radius or stroke/shadow
+                            // fold exact scales into halfSize without f16 re-encoding.
+                            if (b.radii_tltr != 0U || (b.params_packed & 0xFFFFU) != 0U) {
+                                return false;
+                            }
+                        }
+                        // NativeUiBatch packs color into rgba8; keep non-8-bit float colors
+                        // (e.g. half-integer unorm ties like 0.9f * 255 = 229.5) on float32
+                        // NativeSolidBox for bit-exact hardware rounding parity.
+                        for (int ci = 0; ci < 4; ++ci) {
+                            const float scaled = b.color[ci] * 255.0F;
+                            if (std::abs(scaled - std::round(scaled)) > 0.01F) {
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                };
+                const auto glyph_is_unscaled_upright = [&](const semantic_glyph_draw& gl) noexcept -> bool {
+                    if (gl.first_instance > compiled.upright_glyph_instances.size() ||
+                        gl.instance_count > compiled.upright_glyph_instances.size() - gl.first_instance) {
+                        return false;
+                    }
+                    const auto* gsrc = compiled.upright_glyph_instances.data() + gl.first_instance;
+                    for (std::uint32_t gi = 0U; gi < gl.instance_count; ++gi) {
+                        if (gsrc[gi].color_rgba8 != 0U || gsrc[gi].flags != 0U) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                const auto ui_batch_eligible = [&](const pending_batch& d) noexcept -> bool {
+                    if (d.kind == pending_draw_kind::solid_box) {
+                        return box_is_compact_ui(d.solid_box);
+                    }
+                    if (d.kind == pending_draw_kind::glyph) {
+                        return d.glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                            (compiled.upright_glyphs_direct || d.glyph.uses_upright_fast) &&
+                            glyph_is_unscaled_upright(d.glyph);
+                    }
+                    return false;
+                };
                 // Batches of one level touch no common pixel, so they may go in any
                 // order: by level, then the 7 primary families, then draws that bind
                 // their own resources (images, painted runs), each in drawing order.
@@ -8128,9 +8200,18 @@ progpu_native_status render_scene(
                     for (std::size_t index = 0U; index < span_draws.size(); ++index) {
                         const auto& draw = span_draws[index];
                         const std::uint32_t level = span_levels[index];
-                        const std::uint32_t family = draw.key < 0x40000000U
+                        std::uint32_t family = draw.key < 0x40000000U
                             ? (draw.key % 7U)
                             : (draw.key < 0x80000000U ? 7U : 8U);
+                        // Co-locate NativeUiBatch-eligible boxes and upright glyphs in
+                        // the same primary family so per-state solid boxes and text on
+                        // the same level land back-to-back and merge into a single
+                        // NativeUiBatch draw call even when run_state_count > 1.
+                        if (can_ui_batch &&
+                            run_at(draw.state).mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                            ui_batch_eligible(draw)) {
+                            family = 2U;
+                        }
                         // Non-overlapping draws on the same level may execute in any order:
                         // sort by (level, family) FIRST so sibling states sharing a shader
                         // family run back-to-back without redundant GPU pipeline switches,
@@ -8148,7 +8229,13 @@ progpu_native_status render_scene(
                     }
                 }
                 const auto group_of = [&](std::size_t index) noexcept {
-                    const auto key = span_draws[index].key;
+                    const auto& draw = span_draws[index];
+                    if (can_ui_batch &&
+                        run_at(draw.state).mask_resource_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
+                        ui_batch_eligible(draw)) {
+                        return span_levels[index] * 8U + 2U;
+                    }
+                    const auto key = draw.key;
                     return span_levels[index] * 8U + (key < 7U ? key : 7U);
                 };
                 std::uint32_t groups = 0U;
@@ -8169,34 +8256,6 @@ progpu_native_status render_scene(
                             span_levels[index], span_draws[index].key, static_cast<std::uint32_t>(index)};
                     }
                 }
-                const bool can_ui_batch = recording_span &&
-                    compiled.batched_ui_batch_buffer != nullptr &&
-                    !compiled.solid_box_instances.empty() &&
-                    !compiled.upright_glyph_instances.empty() &&
-                    engine->text_atlas_bind_group != nullptr;
-                const auto box_is_compact_ui = [&](const semantic_solid_box_draw& sb) noexcept -> bool {
-                    const auto* src = compiled.solid_box_instances.data() + sb.first_instance;
-                    for (std::uint32_t bi = 0U; bi < sb.instance_count; ++bi) {
-                        const auto& b = src[bi];
-                        if (b.axes[0] != 1.0F || b.axes[1] != 0.0F ||
-                            b.axes[2] != 0.0F || b.axes[3] != 1.0F ||
-                            b.radii_tltr != b.radii_brbl ||
-                            (b.radii_tltr & 0xFFFFU) != (b.radii_tltr >> 16U)) {
-                            return false;
-                        }
-                    }
-                    return true;
-                };
-                const auto ui_batch_eligible = [&](const pending_batch& d) noexcept -> bool {
-                    if (d.kind == pending_draw_kind::solid_box) {
-                        return box_is_compact_ui(d.solid_box);
-                    }
-                    if (d.kind == pending_draw_kind::glyph) {
-                        return d.glyph.paint_index == PROGPU_NATIVE_SCENE_NO_INDEX &&
-                            (compiled.upright_glyphs_direct || d.glyph.uses_upright_fast);
-                    }
-                    return false;
-                };
                 std::size_t first = 0U;
                 while (status == PROGPU_NATIVE_STATUS_SUCCESS && first < span_order.size()) {
                     const auto first_state = span_draws[span_order[first][2]].state;
@@ -8256,8 +8315,8 @@ progpu_native_status render_scene(
                                         progpu::native::gpu_ui_batch_instance inst{};
                                         inst.a0[0] = b.center_half[0];
                                         inst.a0[1] = b.center_half[1];
-                                        inst.a0[2] = b.center_half[2];
-                                        inst.a0[3] = b.center_half[3];
+                                        inst.a0[2] = b.center_half[2] * b.axes[0];
+                                        inst.a0[3] = b.center_half[3] * b.axes[3];
                                         inst.u0 = progpu::native::pack_rgba8_from_f32(
                                             b.color[0], b.color[1], b.color[2], b.color[3]);
                                         inst.u1 = (b.radii_tltr & 0xFFFFU) |
