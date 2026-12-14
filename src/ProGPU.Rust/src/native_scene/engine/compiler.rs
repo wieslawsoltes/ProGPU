@@ -115,12 +115,14 @@ pub(crate) enum SpanDraw {
     UprightGlyph {
         first: u32,
         count: u32,
+        atlas_page: u16,
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
     },
     ClipGlyph {
         first: u32,
         count: u32,
+        atlas_page: u16,
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
     },
@@ -135,6 +137,7 @@ pub(crate) enum SpanDraw {
     Path {
         first_index: u32,
         index_count: u32,
+        atlas_page: u16,
         scissor: ScissorRect,
         bounds: Option<PixelBounds>,
         inline_clips: [u32; 4],
@@ -255,11 +258,13 @@ pub(crate) enum EncodedDraw {
     UprightGlyph {
         first: u32,
         count: u32,
+        atlas_page: u16,
         scissor: ScissorRect,
     },
     ClipGlyph {
         first: u32,
         count: u32,
+        atlas_page: u16,
         scissor: ScissorRect,
     },
     AnalyticGeneral {
@@ -272,6 +277,7 @@ pub(crate) enum EncodedDraw {
     Path {
         first_index: u32,
         index_count: u32,
+        atlas_page: u16,
         scissor: ScissorRect,
         inline_clips: [u32; 4],
         inline_clip_count: u8,
@@ -2685,6 +2691,7 @@ impl CompilerScratch {
                         mask_draws.push(SpanDraw::Path {
                             first_index,
                             index_count,
+                            atlas_page: tile.page,
                             scissor: layer_scissor,
                             bounds: None,
                             inline_clips: [0; 4],
@@ -3423,7 +3430,8 @@ impl CompilerScratch {
             }
         }
 
-        let first_index = self.path_indices.len() as u32;
+        let mut batch_first_index = self.path_indices.len() as u32;
+        let mut batch_page: Option<u16> = None;
         let sx0 = state.scissor.x as f32;
         let sy0 = state.scissor.y as f32;
         let sx1 = (state.scissor.x + state.scissor.width) as f32;
@@ -3488,6 +3496,31 @@ impl CompilerScratch {
             if tile.width == 0 || tile.height == 0 {
                 continue;
             }
+            if let Some(prev_page) = batch_page
+                && prev_page != tile.page
+            {
+                let index_count = (self.path_indices.len() as u32) - batch_first_index;
+                if index_count > 0 {
+                    let bounds = analytic_bounds(
+                        &self.path_vertices,
+                        &self.path_indices,
+                        batch_first_index,
+                        index_count,
+                        dpi_scale,
+                    );
+                    self.push_span_draw(SpanDraw::Path {
+                        first_index: batch_first_index,
+                        index_count,
+                        atlas_page: prev_page,
+                        scissor: state.scissor,
+                        bounds,
+                        inline_clips: state.inline_clips,
+                        inline_clip_count: state.inline_clip_count,
+                    });
+                }
+                batch_first_index = self.path_indices.len() as u32;
+            }
+            batch_page = Some(tile.page);
             let (brush_index, color) = if let Some(db) = draw_brushes
                 && let Some(b_slice) = brush_payload.get(
                     wire::DrawBrushes::WIRE_SIZE + i * 4..wire::DrawBrushes::WIRE_SIZE + i * 4 + 4,
@@ -3528,18 +3561,19 @@ impl CompilerScratch {
                 color,
             );
         }
-        let index_count = (self.path_indices.len() as u32) - first_index;
+        let index_count = (self.path_indices.len() as u32) - batch_first_index;
         if index_count > 0 {
             let bounds = analytic_bounds(
                 &self.path_vertices,
                 &self.path_indices,
-                first_index,
+                batch_first_index,
                 index_count,
                 dpi_scale,
             );
             self.push_span_draw(SpanDraw::Path {
-                first_index,
+                first_index: batch_first_index,
                 index_count,
+                atlas_page: batch_page.unwrap_or(0),
                 scissor: state.scissor,
                 bounds,
                 inline_clips: state.inline_clips,
@@ -4126,7 +4160,10 @@ impl CompilerScratch {
 
         // Speculative single-pass upright emit (no double scan of PositionedGlyph / CompactGlyph!).
         if can_upright && (!compact || compact_scale == 1.0) {
-            let first = self.upright_glyphs.len() as u32;
+            let first_all = self.upright_glyphs.len() as u32;
+            let mut chunk_first = first_all;
+            let mut chunk_page: Option<u16> = None;
+            let mut completed_chunks: Vec<(u32, u32, u16, Option<PixelBounds>)> = Vec::new();
             let mut acc = BoundsAccumulator::default();
             let style_packed = style_idx | ((transfer & 0xFF) << 20);
             let mut fell_back = false;
@@ -4226,6 +4263,22 @@ impl CompilerScratch {
                 {
                     continue;
                 }
+                if let Some(prev_page) = chunk_page
+                    && prev_page != tile.page
+                {
+                    let emitted = (self.upright_glyphs.len() as u32) - chunk_first;
+                    if emitted > 0 {
+                        completed_chunks.push((
+                            chunk_first,
+                            emitted,
+                            prev_page,
+                            acc.pixels(dpi_scale),
+                        ));
+                    }
+                    chunk_first = self.upright_glyphs.len() as u32;
+                    acc = BoundsAccumulator::default();
+                }
+                chunk_page = Some(tile.page);
                 acc.add(px, py);
                 acc.add(px + w, py + h);
                 self.upright_glyphs.push(GpuUprightGlyphInstance {
@@ -4239,22 +4292,34 @@ impl CompilerScratch {
                 });
             }
             if !fell_back {
-                let emitted = (self.upright_glyphs.len() as u32) - first;
+                for (c_first, c_count, c_page, c_bounds) in completed_chunks {
+                    self.push_span_draw(SpanDraw::UprightGlyph {
+                        first: c_first,
+                        count: c_count,
+                        atlas_page: c_page,
+                        scissor: state.scissor,
+                        bounds: c_bounds,
+                    });
+                }
+                let emitted = (self.upright_glyphs.len() as u32) - chunk_first;
                 if emitted > 0 {
                     self.push_span_draw(SpanDraw::UprightGlyph {
-                        first,
+                        first: chunk_first,
                         count: emitted,
+                        atlas_page: chunk_page.unwrap_or(0),
                         scissor: state.scissor,
                         bounds: acc.pixels(dpi_scale),
                     });
                 }
                 return Ok(());
             }
-            self.upright_glyphs.truncate(first as usize);
+            self.upright_glyphs.truncate(first_all as usize);
         }
 
         // General 96-byte NativeTextClip.wgsl path
-        let first = self.clip_glyphs.len() as u32;
+        let mut batch_first = self.clip_glyphs.len() as u32;
+        let mut batch_page: Option<u16> = None;
+        let mut completed_clip_chunks: Vec<(u32, u32, u16, Option<PixelBounds>)> = Vec::new();
         let mut acc = BoundsAccumulator::default();
         for i in 0..count {
             let g = if compact {
@@ -4290,6 +4355,22 @@ impl CompilerScratch {
             if tile.width == 0 || tile.height == 0 {
                 continue;
             }
+            if let Some(prev_page) = batch_page
+                && prev_page != tile.page
+            {
+                let emitted = (self.clip_glyphs.len() as u32) - batch_first;
+                if emitted > 0 {
+                    completed_clip_chunks.push((
+                        batch_first,
+                        emitted,
+                        prev_page,
+                        acc.pixels(dpi_scale),
+                    ));
+                }
+                batch_first = self.clip_glyphs.len() as u32;
+                acc = BoundsAccumulator::default();
+            }
+            batch_page = Some(tile.page);
             let t = state.transform;
             let px = t.m11 * g.position.x + t.m21 * g.position.y + t.m31;
             let py = t.m12 * g.position.x + t.m22 * g.position.y + t.m32;
@@ -4341,11 +4422,21 @@ impl CompilerScratch {
                 clip_packed,
             });
         }
-        let emitted = (self.clip_glyphs.len() as u32) - first;
+        for (c_first, c_count, c_page, c_bounds) in completed_clip_chunks {
+            self.push_span_draw(SpanDraw::ClipGlyph {
+                first: c_first,
+                count: c_count,
+                atlas_page: c_page,
+                scissor: state.scissor,
+                bounds: c_bounds,
+            });
+        }
+        let emitted = (self.clip_glyphs.len() as u32) - batch_first;
         if emitted > 0 {
             self.push_span_draw(SpanDraw::ClipGlyph {
-                first,
+                first: batch_first,
                 count: emitted,
+                atlas_page: batch_page.unwrap_or(0),
                 scissor: state.scissor,
                 bounds: acc.pixels(dpi_scale),
             });
@@ -4392,7 +4483,8 @@ impl CompilerScratch {
         let transfer = rgb.coverage_transfer;
         let uses_keys = (res.flags & SCENE_GLYPH_OUTLINE_KEYS) != 0;
         let mut seg_scratch = Vec::new();
-        let first = self.clip_glyphs.len() as u32;
+        let mut batch_first = self.clip_glyphs.len() as u32;
+        let mut batch_page: Option<u16> = None;
         let mut acc = BoundsAccumulator::default();
 
         for i in 0..count {
@@ -4482,6 +4574,23 @@ impl CompilerScratch {
             if tile.width == 0 || tile.height == 0 {
                 continue;
             }
+            if let Some(prev_page) = batch_page
+                && prev_page != tile.page
+            {
+                let emitted = (self.clip_glyphs.len() as u32) - batch_first;
+                if emitted > 0 {
+                    self.push_span_draw(SpanDraw::ClipGlyph {
+                        first: batch_first,
+                        count: emitted,
+                        atlas_page: prev_page,
+                        scissor: state.scissor,
+                        bounds: acc.pixels(dpi_scale),
+                    });
+                }
+                batch_first = self.clip_glyphs.len() as u32;
+                acc = BoundsAccumulator::default();
+            }
+            batch_page = Some(tile.page);
             let pos_x = (gt.target_x as f32 - gt.x_start) * inv_dpi;
             let pos_y = (gt.target_y as f32 - gt.y_start) * inv_dpi;
             let t = state.transform;
@@ -4523,11 +4632,12 @@ impl CompilerScratch {
                 clip_packed,
             });
         }
-        let emitted = (self.clip_glyphs.len() as u32) - first;
+        let emitted = (self.clip_glyphs.len() as u32) - batch_first;
         if emitted > 0 {
             self.push_span_draw(SpanDraw::ClipGlyph {
-                first,
+                first: batch_first,
                 count: emitted,
+                atlas_page: batch_page.unwrap_or(0),
                 scissor: state.scissor,
                 bounds: acc.pixels(dpi_scale),
             });
@@ -4867,11 +4977,13 @@ impl CompilerScratch {
                 SpanDraw::UprightGlyph {
                     first,
                     count,
+                    atlas_page,
                     scissor,
                     ..
                 } => {
                     let first = *first;
                     let count = *count;
+                    let atlas_page = *atlas_page;
                     let scissor = *scissor;
                     let dst_first = self.batched_upright_glyphs.len() as u32;
                     self.batched_upright_glyphs.extend_from_slice(
@@ -4881,8 +4993,10 @@ impl CompilerScratch {
                         && let Some(EncodedDraw::UprightGlyph {
                             first: rf,
                             count: rc,
+                            atlas_page: rp,
                             scissor: rs,
                         }) = self.encoded_draws.last_mut()
+                        && *rp == atlas_page
                         && *rs == scissor
                         && *rf + *rc == dst_first
                     {
@@ -4891,6 +5005,7 @@ impl CompilerScratch {
                         self.encoded_draws.push(EncodedDraw::UprightGlyph {
                             first: dst_first,
                             count,
+                            atlas_page,
                             scissor,
                         });
                     }
@@ -4898,11 +5013,13 @@ impl CompilerScratch {
                 SpanDraw::ClipGlyph {
                     first,
                     count,
+                    atlas_page,
                     scissor,
                     ..
                 } => {
                     let first = *first;
                     let count = *count;
+                    let atlas_page = *atlas_page;
                     let scissor = *scissor;
                     let dst_first = self.batched_clip_glyphs.len() as u32;
                     self.batched_clip_glyphs.extend_from_slice(
@@ -4912,8 +5029,10 @@ impl CompilerScratch {
                         && let Some(EncodedDraw::ClipGlyph {
                             first: rf,
                             count: rc,
+                            atlas_page: rp,
                             scissor: rs,
                         }) = self.encoded_draws.last_mut()
+                        && *rp == atlas_page
                         && *rs == scissor
                         && *rf + *rc == dst_first
                     {
@@ -4922,6 +5041,7 @@ impl CompilerScratch {
                         self.encoded_draws.push(EncodedDraw::ClipGlyph {
                             first: dst_first,
                             count,
+                            atlas_page,
                             scissor,
                         });
                     }
@@ -4971,6 +5091,7 @@ impl CompilerScratch {
                 SpanDraw::Path {
                     first_index,
                     index_count,
+                    atlas_page,
                     scissor,
                     inline_clips,
                     inline_clip_count,
@@ -4978,6 +5099,7 @@ impl CompilerScratch {
                 } => {
                     let first_index = *first_index;
                     let index_count = *index_count;
+                    let atlas_page = *atlas_page;
                     let scissor = *scissor;
                     let inline_clips = *inline_clips;
                     let inline_clip_count = *inline_clip_count;
@@ -4990,10 +5112,12 @@ impl CompilerScratch {
                         && let Some(EncodedDraw::Path {
                             first_index: rf,
                             index_count: rc,
+                            atlas_page: rp,
                             scissor: rs,
                             inline_clips: rcl,
                             inline_clip_count: rcc,
                         }) = self.encoded_draws.last_mut()
+                        && *rp == atlas_page
                         && *rs == scissor
                         && *rcc == inline_clip_count
                         && *rcl == inline_clips
@@ -5004,6 +5128,7 @@ impl CompilerScratch {
                         self.encoded_draws.push(EncodedDraw::Path {
                             first_index: dst_first,
                             index_count,
+                            atlas_page,
                             scissor,
                             inline_clips,
                             inline_clip_count,

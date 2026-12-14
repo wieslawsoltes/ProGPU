@@ -1306,3 +1306,287 @@ fn async_prewarm_pipeline_record_lazy_atlases_and_shader_factory() {
     assert_eq!(status2.made, 0);
     assert_eq!(status2.skipped, u64::from(info.key_count));
 }
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn shared_layer_slot_large_layer_then_smaller_effect_layer_renders_cleanly() {
+    // Regression test for ProGPU#569 (D1): a wide non-effect layer followed by a smaller
+    // GaussianBlur effect layer sharing slot 0 in the same frame previously shrank slot 0's
+    // backing texture down to the smaller effect layer, triggering a wgpu set_scissor_rect panic.
+    let gpu = GpuFixture::new();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
+
+    let mut b = TestStreamBuilder::new(569);
+
+    // Layer 1 (slot 0, wide non-effect layer: 240 x 40, opacity 0.9 forces layer materialization)
+    let wide_layer = wire::Layer {
+        flags: SCENE_LAYER_BOUNDS,
+        blend_mode: BLEND_SRC_OVER,
+        opacity: 0.9,
+        bounds: wire::ImageRect {
+            x: 8.0,
+            y: 8.0,
+            width: 240.0,
+            height: 40.0,
+        },
+        effect_resource_index: SCENE_NO_INDEX,
+        mask_resource_index: SCENE_NO_INDEX,
+        ..Default::default()
+    };
+    let r_wide = b.push_resource(
+        SCENE_RESOURCE_ANALYTIC_BATCH,
+        0,
+        1,
+        &to_bytes(&make_rect_prim(8.0, 8.0, 240.0, 40.0, 0.0, 0.0, 1.0, 1.0)),
+        &[],
+    );
+    b.push_cmd(
+        SCENE_COMMAND_PUSH_LAYER,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &to_bytes(&wide_layer),
+    );
+    b.push_cmd(SCENE_COMMAND_DRAW_ANALYTIC, 0, r_wide, SCENE_NO_INDEX, &[]);
+    b.push_cmd(
+        SCENE_COMMAND_POP_LAYER,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &[],
+    );
+
+    // Layer 2 (reuses slot 0, smaller GaussianBlur effect layer: 64 x 64)
+    let eff_chain = wire::EffectChain {
+        struct_size: wire::EffectChain::WIRE_SIZE as u32,
+        effect_count: 1,
+        ..Default::default()
+    };
+    let eff = wire::GroupEffect {
+        kind: GROUP_EFFECT_GAUSSIAN_BLUR,
+        flags: 0,
+        sigma_x: 2.0,
+        sigma_y: 2.0,
+        ..Default::default()
+    };
+    let eff_res = b.push_resource(
+        SCENE_RESOURCE_EFFECT_CHAIN,
+        0,
+        2,
+        &to_bytes(&eff_chain),
+        &to_bytes(&eff),
+    );
+    let small_effect_layer = wire::Layer {
+        flags: SCENE_LAYER_BOUNDS,
+        blend_mode: BLEND_SRC_OVER,
+        opacity: 1.0,
+        bounds: wire::ImageRect {
+            x: 16.0,
+            y: 64.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        effect_resource_index: eff_res,
+        mask_resource_index: SCENE_NO_INDEX,
+        ..Default::default()
+    };
+    let r_small = b.push_resource(
+        SCENE_RESOURCE_ANALYTIC_BATCH,
+        0,
+        3,
+        &to_bytes(&make_rect_prim(
+            24.0, 72.0, 48.0, 48.0, 1.0, 0.0, 0.0, 1.0,
+        )),
+        &[],
+    );
+    b.push_cmd(
+        SCENE_COMMAND_PUSH_LAYER,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &to_bytes(&small_effect_layer),
+    );
+    b.push_cmd(
+        SCENE_COMMAND_DRAW_ANALYTIC,
+        0,
+        r_small,
+        SCENE_NO_INDEX,
+        &[],
+    );
+    b.push_cmd(
+        SCENE_COMMAND_POP_LAYER,
+        0,
+        SCENE_NO_INDEX,
+        SCENE_NO_INDEX,
+        &[],
+    );
+
+    let stream = b.finish();
+    let (target, view) = gpu.make_target(256, 160);
+    engine
+        .render_scene_borrowed(&make_frame(256, 160), &stream, &view, Some(&target))
+        .unwrap();
+
+    let px = gpu.read_pixels(&target);
+    // Right half of the wide non-effect layer (x=200 > 64) must be blue and intact!
+    let wide_px = pixel(&px, 256, 200, 28);
+    assert!(
+        wide_px[2] > 200 && wide_px[0] < 10 && wide_px[3] > 200,
+        "wide layer right half should render blue, got {wide_px:?}"
+    );
+    // Center of the smaller blurred effect layer must be red and intact!
+    let blur_px = pixel(&px, 256, 48, 96);
+    assert!(
+        blur_px[0] > 200 && blur_px[2] < 10 && blur_px[3] > 200,
+        "smaller blurred effect layer center should render red, got {blur_px:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn path_atlas_mid_frame_overflow_preserves_earlier_page_tiles() {
+    // Regression test for ProGPU#569 (D2): overflowing PathAtlas past MAX_ATLAS_SIZE (4096)
+    // mid-frame must archive the prior page so earlier path draws keep sampling valid coverage
+    // instead of being overwritten by post-overflow tiles.
+    let gpu = GpuFixture::new();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
+
+    let mut b = TestStreamBuilder::new(570);
+    let mut path_payload = Vec::new();
+    let mut path_aux = Vec::new();
+
+    let mut push_rect_path =
+        |x0: f32, y0: f32, x1: f32, y1: f32, transform: wire::Affine2d, color: wire::Color| {
+            let seg_offset = (path_aux.len() / wire::PathSegment::WIRE_SIZE) as u64;
+            let segs = [
+                wire::PathSegment {
+                    p0: wire::Point { x: x0, y: y0 },
+                    p1: wire::Point { x: x1, y: y0 },
+                    kind: 0,
+                    ..Default::default()
+                },
+                wire::PathSegment {
+                    p0: wire::Point { x: x1, y: y0 },
+                    p1: wire::Point { x: x1, y: y1 },
+                    kind: 0,
+                    ..Default::default()
+                },
+                wire::PathSegment {
+                    p0: wire::Point { x: x1, y: y1 },
+                    p1: wire::Point { x: x0, y: y1 },
+                    kind: 0,
+                    ..Default::default()
+                },
+                wire::PathSegment {
+                    p0: wire::Point { x: x0, y: y1 },
+                    p1: wire::Point { x: x0, y: y0 },
+                    kind: 0,
+                    ..Default::default()
+                },
+            ];
+            for s in &segs {
+                path_aux.extend_from_slice(&to_bytes(s));
+            }
+            let pf = wire::PathFill {
+                segment_offset: seg_offset,
+                segment_count: 4,
+                boolean_node_offset: 0,
+                boolean_node_count: 0,
+                min_x: x0,
+                min_y: y0,
+                max_x: x1,
+                max_y: y1,
+                color,
+                transform,
+                fill_rule: 0,
+                sample_grid: 4,
+            };
+            path_payload.extend_from_slice(&to_bytes(&pf));
+        };
+
+    // 1. Early small red path on page 0 at (8..24, 8..24).
+    push_rect_path(
+        8.0,
+        8.0,
+        24.0,
+        24.0,
+        identity_affine(),
+        wire::Color {
+            r: 1.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        },
+    );
+
+    // 2. Five large distinct tiles (~3000 x 1000 each -> 5 rows > 4096 height) to force a
+    // mid-frame PathAtlas overflow past 4096x4096, positioned off to the right of (8..24, 8..24).
+    for i in 0..5u32 {
+        let w = 2800.0 + (i as f32) * 10.0;
+        let h = 1000.0 + (i as f32) * 10.0;
+        let t = wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 40.0,
+            m32: 40.0,
+        };
+        push_rect_path(
+            0.0,
+            0.0,
+            w,
+            h,
+            t,
+            wire::Color {
+                r: 0.0,
+                g: 1.0,
+                b: 0.0,
+                a: 1.0,
+            },
+        );
+    }
+
+    // 3. Final post-overflow blue path on page 1 at (8..24, 40..56).
+    push_rect_path(
+        8.0,
+        40.0,
+        24.0,
+        56.0,
+        identity_affine(),
+        wire::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 1.0,
+            a: 1.0,
+        },
+    );
+
+    let pres = b.push_resource(SCENE_RESOURCE_PATH_BATCH, 0, 200, &path_payload, &path_aux);
+    b.push_cmd(SCENE_COMMAND_DRAW_PATH, 0, pres, SCENE_NO_INDEX, &[]);
+    let stream = b.finish();
+
+    let (target, view) = gpu.make_target(128, 128);
+    engine
+        .render_scene_borrowed(&make_frame(128, 128), &stream, &view, Some(&target))
+        .unwrap();
+
+    let px = gpu.read_pixels(&target);
+    assert_eq!(
+        pixel(&px, 128, 16, 16),
+        [255, 0, 0, 255],
+        "page-0 red path emitted before PathAtlas overflow must stay intact"
+    );
+    assert_eq!(
+        pixel(&px, 128, 16, 48),
+        [0, 0, 255, 255],
+        "page-1 blue path emitted after PathAtlas overflow must render intact"
+    );
+    assert_eq!(
+        pixel(&px, 128, 16, 32),
+        [0, 0, 0, 0],
+        "gap between page-0 and page-1 paths must stay transparent (no bleed)"
+    );
+}
