@@ -406,7 +406,10 @@ inline bool try_create_subsegment(
     }
     start_parameter = std::clamp(start_parameter, 0.0F, 1.0F);
     end_parameter = std::clamp(end_parameter, 0.0F, 1.0F);
-    if (end_parameter <= start_parameter + epsilon) {
+    // No parameter-space epsilon: a resolved zero-length dash (a WPF Dot) is a few thousandths of a unit long,
+    // which on a long segment is under any fixed parameter span. The caller already requires the dash to be
+    // longer than epsilon in space.
+    if (end_parameter <= start_parameter) {
         return false;
     }
     result = source;
