@@ -9,6 +9,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Interconnected.AbiWireShaderBridge
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Sum of packed `#[repr(C)]` / C++ standard-layout field byte widths. -/
 def sumFields (fields : List Nat) : Nat := fields.foldl (· + ·) 0
@@ -74,12 +75,12 @@ def webgpuOffsetAlign : Nat := 512
 
 theorem webgpu_copy_offset_implies_row_alignment (offset : Nat) :
     webgpuOffsetAlign % webgpuRowAlign = 0 ∧
-    ProGpuLean.Core.FileInvariants.alignUp offset webgpuOffsetAlign % webgpuRowAlign = 0 ∧
-    offset ≤ ProGpuLean.Core.FileInvariants.alignUp offset webgpuOffsetAlign := by
-  have hdvd : ProGpuLean.Core.FileInvariants.alignUp offset webgpuOffsetAlign % 512 = 0 :=
-    ProGpuLean.Core.FileInvariants.alignUp_dvd (by decide)
-  have hge : offset ≤ ProGpuLean.Core.FileInvariants.alignUp offset webgpuOffsetAlign :=
-    ProGpuLean.Core.FileInvariants.alignUp_ge (by decide)
+    ProGpuLean.Core.Models.FileInvariants.alignUp offset webgpuOffsetAlign % webgpuRowAlign = 0 ∧
+    offset ≤ ProGpuLean.Core.Models.FileInvariants.alignUp offset webgpuOffsetAlign := by
+  have hdvd : ProGpuLean.Core.Models.FileInvariants.alignUp offset webgpuOffsetAlign % 512 = 0 :=
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (by decide)
+  have hge : offset ≤ ProGpuLean.Core.Models.FileInvariants.alignUp offset webgpuOffsetAlign :=
+    ProGpuLean.Core.Models.FileInvariants.align_up_ge (by decide)
   refine ⟨by decide, ?_, hge⟩
   unfold webgpuRowAlign webgpuOffsetAlign at *
   omega

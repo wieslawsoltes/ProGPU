@@ -9,6 +9,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Performance.MemoryAndPipelineComplexity
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Total pixels across a 2D texture mipmap pyramid starting from `base` level-0 pixels
     with `levels` additional downsampled levels (`base / 4` per mip step). -/

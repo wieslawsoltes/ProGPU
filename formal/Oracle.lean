@@ -10,10 +10,49 @@ import ProGpuLean
   kernel-proven Lean 4 specifications.
 -/
 
-open ProGpuLean.Core
-open ProGpuLean.Shaders
-open ProGpuLean.Text
-open ProGpuLean.Vector
+open ProGpuLean.Catalogs.CodebaseCatalog
+open ProGpuLean.Catalogs.ShaderCatalog
+open ProGpuLean.Catalogs.ShaderCatalogTypes
+open ProGpuLean.Catalogs.TextStackCatalog
+open ProGpuLean.Core.Models.AbiLayout
+open ProGpuLean.Core.Models.AtlasPacking
+open ProGpuLean.Core.Models.BlendAndColor
+open ProGpuLean.Core.Models.EffectsAndFilters
+open ProGpuLean.Core.Models.FileInvariants
+open ProGpuLean.Core.Models.FontsHintingColorAndSubsetting
+open ProGpuLean.Core.Models.GeometryPathAndRayTracing
+open ProGpuLean.Core.Models.Ieee754GpuMath
+open ProGpuLean.Core.Models.ManagedAndPlatformUnits
+open ProGpuLean.Core.Models.NativeAndRustUnits
+open ProGpuLean.Core.Models.PlacementAndCoverage
+open ProGpuLean.Core.Models.RasterAndBatching
+open ProGpuLean.Core.Models.SceneGraphAndCompositor
+open ProGpuLean.Core.Models.ShapingAndScripts
+open ProGpuLean.Core.Models.TextAndGlyphShaders
+open ProGpuLean.Core.Models.TextModel
+open ProGpuLean.Core.Models.TextureMediaAndCharts
+open ProGpuLean.Core.Models.WinUIFrameworkAndCharts
+open ProGpuLean.Src.ProGPUBackend.ShadersPart01
+open ProGpuLean.Src.ProGPUBackend.ShadersPart03
+open ProGpuLean.Src.ProGPUCompute.ShadersPart01
+open ProGpuLean.Src.ProGPUCompute.ShadersPart02
+open ProGpuLean.Src.ProGPUDirectX.Root
+open ProGpuLean.Src.ProGPUNative.Shaders.RootPart01
+open ProGpuLean.Src.ProGPUNative.Text.Root
+open ProGpuLean.Src.ProGPUNative.Text.Shaping
+open ProGpuLean.Src.ProGPURust.Font.NativeSubset
+open ProGpuLean.Src.ProGPURust.Font.Root
+open ProGpuLean.Src.ProGPURust.NativeScene.EnginePart01
+open ProGpuLean.Src.ProGPURust.NativeScene.EnginePart02
+open ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03
+open ProGpuLean.Src.ProGPURust.Text.Glyph
+open ProGpuLean.Src.ProGPURust.Text.NativeLayout
+open ProGpuLean.Src.ProGPURust.Text.NativePipeline
+open ProGpuLean.Src.ProGPURust.Text.Paint
+open ProGpuLean.Src.ProGPURust.Text.Root
+open ProGpuLean.Src.ProGPURust.Text.UnicodePart01
+open ProGpuLean.Src.ProGPURust.Text.UnicodePart02
+open ProGpuLean.Src.ProGPUWinUI.Text
 
 private def parseMode (s : String) : TextRenderingMode :=
   match s.toNat?.getD 0 with
@@ -162,93 +201,93 @@ private def handleLine (line : String) : String :=
   | ["sfnt_checksum", sum] =>
     toString (computeHeadCheckSumAdjustment (sum.toNat?.getD 0))
   | ["codebase_unit_count"] =>
-    toString ProGpuLean.allProGpuCodebaseUnits.length
+    toString ProGpuLean.Catalogs.CodebaseCatalog.allProGpuCodebaseUnits.length
   | ["effect_ping_pong", src, isShadow] =>
-    let s := ProGpuLean.Scene.planEffectStep (src.toNat?.getD 3) (isShadow == "1")
+    let s := ProGpuLean.Src.ProGPURust.Root.Root.planEffectStep (src.toNat?.getD 3) (isShadow == "1")
     s!"{s.source} {s.horizontal} {s.vertical} {s.output}"
   | ["buffer_capacity", cur, req, init, maxB] =>
-    match ProGpuLean.Scene.calcBufferCapacity (cur.toNat?.getD 0) (req.toNat?.getD 0) (init.toNat?.getD 0) (maxB.toNat?.getD 0) with
+    match ProGpuLean.Core.Models.SceneGraphAndCompositor.calcBufferCapacity (cur.toNat?.getD 0) (req.toNat?.getD 0) (init.toNat?.getD 0) (maxB.toNat?.getD 0) with
     | some c => toString c
     | none   => "err"
   | ["mil_valid", b, rem] =>
-    if ProGpuLean.Scene.milPacketValid (b.toNat?.getD 0) (rem.toNat?.getD 0) then "1" else "0"
+    if ProGpuLean.Src.ProGPURust.NativeScene.Mil.milPacketValid (b.toNat?.getD 0) (rem.toNat?.getD 0) then "1" else "0"
   | ["hit_page_layout", p, n, idx, seg] =>
-    let (nO, iO, sO, tot) := ProGpuLean.Geometry.hitPageLayout (p.toNat?.getD 0) (n.toNat?.getD 0) (idx.toNat?.getD 0) (seg.toNat?.getD 0)
+    let (nO, iO, sO, tot) := ProGpuLean.Src.ProGPURust.Root.Root.hitPageLayout (p.toNat?.getD 0) (n.toNat?.getD 0) (idx.toNat?.getD 0) (seg.toNat?.getD 0)
     s!"{nO} {iO} {sO} {tot}"
   | ["wavefront_grid", w, h] =>
-    let c := ProGpuLean.Geometry.wavefrontGridDim (w.toNat?.getD 0)
-    let r := ProGpuLean.Geometry.wavefrontGridDim (h.toNat?.getD 0)
+    let c := ProGpuLean.Src.ProGPUCompute.Root.wavefrontGridDim (w.toNat?.getD 0)
+    let r := ProGpuLean.Src.ProGPUCompute.Root.wavefrontGridDim (h.toNat?.getD 0)
     s!"{c} {r} {c * r}"
   | ["canvas_axis", m1, m3, m6, m7, m8] =>
-    if ProGpuLean.Geometry.canvasMatrixIsAxisAligned (m1.toInt?.getD 0) (m3.toInt?.getD 0) (m6.toInt?.getD 0) (m7.toInt?.getD 0) (m8.toInt?.getD 1) then "1" else "0"
+    if ProGpuLean.Src.ProGPURust.Canvas.Root.canvasMatrixIsAxisAligned (m1.toInt?.getD 0) (m3.toInt?.getD 0) (m6.toInt?.getD 0) (m7.toInt?.getD 0) (m8.toInt?.getD 1) then "1" else "0"
   | ["zlib_valid", cmf, flg] =>
-    if ProGpuLean.Imaging.zlibHeaderValid (cmf.toNat?.getD 0) (flg.toNat?.getD 0) then "1" else "0"
+    if ProGpuLean.Src.ProGPUNative.Compression.Root.zlibHeaderValid (cmf.toNat?.getD 0) (flg.toNat?.getD 0) then "1" else "0"
   | ["adam7_total", w, h] =>
-    toString (ProGpuLean.Imaging.adam7TotalPixels (w.toNat?.getD 0) (h.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPURust.Image.Png.adam7TotalPixels (w.toNat?.getD 0) (h.toNat?.getD 0))
   | ["paeth", a, b, c] =>
-    toString (ProGpuLean.Imaging.paethPredictor (a.toInt?.getD 0) (b.toInt?.getD 0) (c.toInt?.getD 0))
+    toString (ProGpuLean.Src.ProGPURust.Image.Png.paethPredictor (a.toInt?.getD 0) (b.toInt?.getD 0) (c.toInt?.getD 0))
   | ["gif_lzw_ok", m] =>
-    if ProGpuLean.Imaging.gifLzwInitOk (m.toNat?.getD 0) then "1" else "0"
+    if ProGpuLean.Src.ProGPURust.Image.NativeCodec.gifLzwInitOk (m.toNat?.getD 0) then "1" else "0"
   | ["premul_u8", v, a] =>
-    toString (ProGpuLean.Imaging.premulFast (v.toNat?.getD 0) (a.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPURust.Image.Raster.premulFast (v.toNat?.getD 0) (a.toNat?.getD 0))
   | ["d3d9_reg_type", tok] =>
-    toString (ProGpuLean.Imaging.d3d9RegType (tok.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPURust.ShaderEffect.Root.d3d9RegType (tok.toNat?.getD 0))
   | ["align_row_256", w, bpp] =>
-    toString (ProGpuLean.Runtime.alignUp256 ((w.toNat?.getD 0) * (bpp.toNat?.getD 0)))
+    toString (ProGpuLean.Src.ProGPUBackend.Root.alignUp256 ((w.toNat?.getD 0) * (bpp.toNat?.getD 0)))
   | ["mip_dim", d, m] =>
-    toString (ProGpuLean.Runtime.getMipDimension (d.toNat?.getD 0) (m.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPUBackend.Root.getMipDimension (d.toNat?.getD 0) (m.toNat?.getD 0))
   | ["media_frame_ts", f, sr] =>
-    toString (ProGpuLean.Runtime.splitFrameTimestampUs (f.toNat?.getD 0) (sr.toNat?.getD 1))
+    toString (ProGpuLean.Src.ProGPUMedia.Audio.splitFrameTimestampUs (f.toNat?.getD 0) (sr.toNat?.getD 1))
   | ["win2d_fits_i32", v] =>
-    if ProGpuLean.Runtime.win2dFitsInt32 (v.toInt?.getD 0) then "1" else "0"
+    if ProGpuLean.Src.ProGPUWin2D.Root.win2dFitsInt32 (v.toInt?.getD 0) then "1" else "0"
   | ["wgsl_escape", ident] =>
-    ProGpuLean.Runtime.escapeWgslIdentifier ident
+    ProGpuLean.Src.ProGPUTranspiler.Root.escapeWgslIdentifier ident
   | ["safe_zoom", s, e] =>
-    let (zs, ze) := ProGpuLean.WinUI.safeZoomRange (s.toInt?.getD 0) (e.toInt?.getD 10000)
+    let (zs, ze) := ProGpuLean.Src.ProGPUWinUICharts.Root.safeZoomRange (s.toInt?.getD 0) (e.toInt?.getD 10000)
     s!"{zs} {ze}"
   | ["hipow2", n] =>
-    toString (ProGpuLean.WinUI.highestPow2AtMost (n.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPUVirtualization.Root.highestPow2AtMost (n.toNat?.getD 0))
   | ["euclid_aa_sq", dx, dy] =>
-    let l2 := ProGpuLean.Shaders.euclidFilterWidthSq (dx.toInt?.getD 0) (dy.toInt?.getD 0)
-    let l1 := ProGpuLean.Shaders.l1FilterWidth (dx.toInt?.getD 0) (dy.toInt?.getD 0)
+    let l2 := ProGpuLean.Src.ProGPUBackend.ShadersPart02.euclidFilterWidthSq (dx.toInt?.getD 0) (dy.toInt?.getD 0)
+    let l1 := ProGpuLean.Src.ProGPUBackend.ShadersPart02.l1FilterWidth (dx.toInt?.getD 0) (dy.toInt?.getD 0)
     s!"{l2} {l1}"
   | ["linear_aa_cov", dist, fw, scale] =>
-    toString (ProGpuLean.Shaders.linearAaCoverage (dist.toInt?.getD 0) (fw.toNat?.getD 1) (scale.toNat?.getD 255))
+    toString (ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.linearAaCoverage (dist.toInt?.getD 0) (fw.toNat?.getD 1) (scale.toNat?.getD 255))
   | ["corner_clamp_safe", r, hw, hh] =>
-    toString (ProGpuLean.Shaders.safeCornerRadiusClamp (r.toInt?.getD 0) (hw.toInt?.getD 0) (hh.toInt?.getD 0))
+    toString (ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03.safeCornerRadiusClamp (r.toInt?.getD 0) (hw.toInt?.getD 0) (hh.toInt?.getD 0))
   | ["glyph_precull_exact", gx, gy, x0, y0, x1, y1, scX0, scY0, scX1, scY1] =>
-    if ProGpuLean.Shaders.glyphBoundsIntersectsScissor
+    if ProGpuLean.Src.ProGPURust.NativeScene.EnginePart03.glyphBoundsIntersectsScissor
         (gx.toInt?.getD 0) (gy.toInt?.getD 0)
         (x0.toInt?.getD 0) (y0.toInt?.getD 0) (x1.toInt?.getD 0) (y1.toInt?.getD 0)
         (scX0.toInt?.getD 0) (scY0.toInt?.getD 0) (scX1.toInt?.getD 0) (scY1.toInt?.getD 0)
     then "1" else "0"
   | ["align8", v] =>
-    toString (ProGpuLean.Runtime.align8 (v.toNat?.getD 0))
+    toString (ProGpuLean.Bindings.Rust.ProGPUNative.Root.align8 (v.toNat?.getD 0))
   | ["win32_len", v] =>
-    match ProGpuLean.Runtime.win32Length (v.toNat?.getD 0) with
+    match ProGpuLean.Src.ProGPURust.WindowsPath.Root.win32Length (v.toNat?.getD 0) with
     | some n => toString n
     | none => "err"
   | ["dupenv_slice", st, isNull, rawLen, maxIsize] =>
-    match ProGpuLean.Runtime.dupenvSliceLen (st.toInt?.getD 0) (isNull == "1") (rawLen.toNat?.getD 0) (maxIsize.toNat?.getD 0) with
+    match ProGpuLean.Src.ProGPURust.WindowsPath.Root.dupenvSliceLen (st.toInt?.getD 0) (isNull == "1") (rawLen.toNat?.getD 0) (maxIsize.toNat?.getD 0) with
     | some n => toString n
     | none => "none"
   | ["browser_grow", cap, len, sz] =>
-    match ProGpuLean.Runtime.browserWriterGrow (cap.toNat?.getD 0) (len.toNat?.getD 0) (sz.toNat?.getD 0) with
+    match ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browserWriterGrow (cap.toNat?.getD 0) (len.toNat?.getD 0) (sz.toNat?.getD 0) with
     | some n => toString n
     | none => "err"
   | ["dx12_rid", rid] =>
-    if ProGpuLean.Runtime.dx12RidSelected rid then "1" else "0"
+    if ProGpuLean.Src.ProGPUBackendDx12.RootPart01.dx12RidSelected rid then "1" else "0"
   | ["adler32_step", s1, s2, b] =>
-    let (s1', s2') := ProGpuLean.DirectManaged.adler32Step (s1.toNat?.getD 1) (s2.toNat?.getD 0) (b.toNat?.getD 0)
-    toString (ProGpuLean.DirectManaged.adler32Pack s1' s2')
+    let (s1', s2') := ProGpuLean.Src.ProGPUTestsHeadless.Root.adler32Step (s1.toNat?.getD 1) (s2.toNat?.getD 0) (b.toNat?.getD 0)
+    toString (ProGpuLean.Src.ProGPUTestsHeadless.Root.adler32Pack s1' s2')
   | ["hex_nibble", n] =>
-    toString (ProGpuLean.DirectManaged.expandHexNibble (n.toNat?.getD 0))
+    toString (ProGpuLean.Src.SkiaSharp.Root.expandHexNibble (n.toNat?.getD 0))
   | ["dash_eff", n] =>
-    toString (ProGpuLean.DirectNativeRust.effectiveDashCount (n.toNat?.getD 1))
+    toString (ProGpuLean.Src.ProGPUNative.Geometry.Root.effectiveDashCount (n.toNat?.getD 1))
   | ["wg16", sz] =>
-    toString (ProGpuLean.DirectNativeRust.effectsWorkgroups16 (sz.toNat?.getD 1))
+    toString (ProGpuLean.Src.ProGPURust.Effects.Root.effectsWorkgroups16 (sz.toNat?.getD 1))
   | ["rgb8_luma", r, g, b] =>
-    toString (ProGpuLean.DirectNativeRust.rgb8Luma (r.toNat?.getD 0) (g.toNat?.getD 0) (b.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPURust.Tests.Root.rgb8Luma (r.toNat?.getD 0) (g.toNat?.getD 0) (b.toNat?.getD 0))
   | ["ui_batch_savings", n] =>
     let k := n.toNat?.getD 0
     toString (k * ProGpuLean.Performance.BatchingAndBandwidth.solidBoxInstanceBytes -
@@ -307,36 +346,36 @@ private def handleLine (line : String) : String :=
   | ["ieee_ulp_dist", a, b] =>
     toString (ProGpuLean.Core.Models.Ieee754GpuMath.ulpDistance (a.toNat?.getD 0) (b.toNat?.getD 0))
   | ["wgsl_winding_cov", w0, w1, g] =>
-    toString (ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.signedWindingCoverageByte
+    toString (ProGpuLean.Src.ProGPUBackend.ComputeKernels.signedWindingCoverageByte
       (w0.toNat?.getD 0) (w1.toNat?.getD 0) (g.toNat?.getD 1))
   | ["wgsl_pcg_next", st] =>
-    let s := ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.pcgNextState (st.toNat?.getD 0)
-    let w := ProGpuLean.Src.ProGPU.Backend.ComputeKernelsDeep.pcgOutputWord s
+    let s := ProGpuLean.Src.ProGPUBackend.ComputeKernels.pcgNextState (st.toNat?.getD 0)
+    let w := ProGpuLean.Src.ProGPUBackend.ComputeKernels.pcgOutputWord s
     s!"{s} {w}"
   | ["wgsl_blur_taps", r] =>
-    toString (ProGpuLean.Src.ProGPU.Compute.BlurKernelsDeep.blurTapCount (r.toNat?.getD 0))
+    toString (ProGpuLean.Src.ProGPUCompute.BlurKernels.blurTapCount (r.toNat?.getD 0))
   | ["scene_scope_check", ops] =>
     let parsed := (ops.splitOn ",").filter (!·.isEmpty) |>.filterMap fun tok =>
       match tok with
-      | "save" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.pushSave
-      | "restore" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.popSave
-      | "push_layer" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.pushLayer
-      | "pop_layer" => some ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.ScopeOp.popLayer
+      | "save" => some ProGpuLean.Src.ProGPUNative.Browser.Npm.ScenePacketBridge.ScopeOp.pushSave
+      | "restore" => some ProGpuLean.Src.ProGPUNative.Browser.Npm.ScenePacketBridge.ScopeOp.popSave
+      | "push_layer" => some ProGpuLean.Src.ProGPUNative.Browser.Npm.ScenePacketBridge.ScopeOp.pushLayer
+      | "pop_layer" => some ProGpuLean.Src.ProGPUNative.Browser.Npm.ScenePacketBridge.ScopeOp.popLayer
       | _ => none
-    match ProGpuLean.Src.ProGpuNative.Browser.ScenePacketBridgeDeep.runScopeOps [] parsed with
+    match ProGpuLean.Src.ProGPUNative.Browser.Npm.ScenePacketBridge.runScopeOps [] parsed with
     | none => "err"
     | some [] => "ok"
     | some _ => "unclosed"
   | ["native_abi_const", key] =>
     match key with
-    | "abi_version" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.abiVersion
-    | "stream_magic" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.sceneStreamMagic
-    | "max_stack" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.maxStackDepth
-    | "max_layers" => toString ProGpuLean.Src.ProGpuNative.Include.NativeAbiBridgeDeep.maxMaterializedLayers
-    | "text_scalar_size" => toString ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.nativeTextScalarSize
-    | "text_feature_size" => toString ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.nativeTextFeatureSize
-    | "text_glyph_size" => toString ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.nativeTextShapingGlyphSize
-    | "engine_flags_mask" => toString (ProGpuLean.Src.ProGPU.BackendNative.ManagedContractBridgeDeep.engineFlagBits.foldl Nat.lor 0)
+    | "abi_version" => toString ProGpuLean.Src.ProGPUNative.Include.NativeAbiBridge.abiVersion
+    | "stream_magic" => toString ProGpuLean.Src.ProGPUNative.Include.NativeAbiBridge.sceneStreamMagic
+    | "max_stack" => toString ProGpuLean.Src.ProGPUNative.Include.NativeAbiBridge.maxStackDepth
+    | "max_layers" => toString ProGpuLean.Src.ProGPUNative.Include.NativeAbiBridge.maxMaterializedLayers
+    | "text_scalar_size" => toString ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.nativeTextScalarSize
+    | "text_feature_size" => toString ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.nativeTextFeatureSize
+    | "text_glyph_size" => toString ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.nativeTextShapingGlyphSize
+    | "engine_flags_mask" => toString (ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.engineFlagBits.foldl Nat.lor 0)
     | _ => "err"
   | _ => s!"ERR unknown_command:{line.trim}"
 

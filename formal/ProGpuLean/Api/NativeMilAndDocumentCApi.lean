@@ -7,6 +7,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Api.NativeMilAndDocumentCApi
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- RGBA8 bitmap stride and byte-size calculation for
     `progpu_native_mil_channel_set_bitmap_source_rgba8[_with_dpi]`. -/
@@ -16,14 +17,14 @@ def rgba8TightBytes (w h : Nat) : Nat := w * 4 * h
     monotone in both width and height, and `channel_destroy` is fail-closed idempotent. -/
 theorem native_mil_bitmap_and_channel_lifecycle
     (w1 w2 h1 h2 : Nat) (hw : w1 ≤ w2) (hh : h1 ≤ h2)
-    (s : ProGpuLean.Core.FileInvariants.LifecycleState) :
+    (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     rgba8TightBytes w1 h1 % 4 = 0 ∧
     rgba8TightBytes w1 h1 ≤ rgba8TightBytes w2 h2 ∧
-    (ProGpuLean.Core.FileInvariants.closeLifecycle s).isOpen = false ∧
-    (ProGpuLean.Core.FileInvariants.closeLifecycle
-      (ProGpuLean.Core.FileInvariants.closeLifecycle s)).isOpen = false := by
-  refine ⟨?_, ?_, (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).1,
-    (ProGpuLean.Core.FileInvariants.closeLifecycle_laws s).2.2⟩
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle
+      (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false := by
+  refine ⟨?_, ?_, (ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).1,
+    (ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s).2.2⟩
   · unfold rgba8TightBytes
     have hmul : w1 * 4 * h1 = 4 * (w1 * h1) := by
       rw [Nat.mul_comm w1 4, Nat.mul_assoc]
@@ -75,8 +76,8 @@ theorem native_document_flow_pagination_covers_height (totalHeight pageHeight : 
 
 /-- `progpu_native_document_flow.h`: anchor width resolution clamps resolved width to `[minW, maxW]`. -/
 theorem native_document_anchor_width_clamped (minW maxW desired : Nat) (h : minW ≤ maxW) :
-    minW ≤ ProGpuLean.Core.FileInvariants.clampNat minW maxW desired ∧
-    ProGpuLean.Core.FileInvariants.clampNat minW maxW desired ≤ maxW :=
-  ProGpuLean.Core.FileInvariants.clampNat_bounds h
+    minW ≤ ProGpuLean.Core.Models.FileInvariants.clampNat minW maxW desired ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat minW maxW desired ≤ maxW :=
+  ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds h
 
 end ProGpuLean.Api.NativeMilAndDocumentCApi

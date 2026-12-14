@@ -2,8 +2,8 @@
   # ProGpuLean.Core.Models.GeometryPathAndRayTracing
 -/
 
-namespace ProGpuLean.Geometry
+namespace ProGpuLean.Core.Models.GeometryPathAndRayTracing
 
 def align16 (n : Nat) : Nat := ((n + 15) / 16) * 16
 
-end ProGpuLean.Geometry
+end ProGpuLean.Core.Models.GeometryPathAndRayTracing

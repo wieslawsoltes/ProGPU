@@ -13,6 +13,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Performance.BatchingAndBandwidth
+open ProGpuLean.Core.Models.FileInvariants
 
 def uiBatchInstanceBytes : Nat := 32
 def solidBoxInstanceBytes : Nat := 64
@@ -88,9 +89,9 @@ theorem set_scissor_rect_dedup_zero_redundant_writes (k : Nat) (hk : 1 ≤ k) :
     for ANY byte size `n`, `alignUp n 256 - n < 256` (strict `< 256B` worst-case padding),
     and `0` bytes wasted whenever `n` is already 256-byte aligned. -/
 theorem align_256_padding_strictly_bounded (n : Nat) :
-    ProGpuLean.Core.FileInvariants.alignUp n 256 - n < 256 ∧
-    (n % 256 = 0 → ProGpuLean.Core.FileInvariants.alignUp n 256 = n) := by
-  unfold ProGpuLean.Core.FileInvariants.alignUp
+    ProGpuLean.Core.Models.FileInvariants.alignUp n 256 - n < 256 ∧
+    (n % 256 = 0 → ProGpuLean.Core.Models.FileInvariants.alignUp n 256 = n) := by
+  unfold ProGpuLean.Core.Models.FileInvariants.alignUp
   simp only [show (256 : Nat) ≠ 0 by decide, ↓reduceIte]
   have hdiv := Nat.div_add_mod (n + 256 - 1) 256
   have hmod := Nat.mod_lt (n + 256 - 1) (by decide : 0 < 256)

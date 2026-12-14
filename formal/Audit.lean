@@ -77,7 +77,7 @@ private def moduleOfDecl (env : Environment) (declName : Name) : String :=
 private def leanFileOfModule (modName : String) : String :=
   if modName.isEmpty then "" else "formal/" ++ modName.replace "." "/" ++ ".lean"
 
-private def formatManifestJson (rows : Array (ProGpuLean.LawEntry × String × List String)) (totalTheorems : Nat) : String := Id.run do
+private def formatManifestJson (rows : Array (ProGpuLean.Core.LawEntry.LawEntry × String × List String)) (totalTheorems : Nat) : String := Id.run do
   let mut out :=
     "{\n" ++
     "  \"suite\": \"ProGpuLean\",\n" ++
@@ -106,7 +106,7 @@ private def formatManifestJson (rows : Array (ProGpuLean.LawEntry × String × L
   out := out ++ "\n  ]\n}\n"
   return out
 
-private def formatLawsMarkdown (rows : Array (ProGpuLean.LawEntry × String × List String)) : String := Id.run do
+private def formatLawsMarkdown (rows : Array (ProGpuLean.Core.LawEntry.LawEntry × String × List String)) : String := Id.run do
   let mut out :=
     "# ProGPU-Lean Verified Laws Catalog\n\n" ++
     s!"> Auto-generated and kernel-audited by `formal/Audit.lean` (`Lean 4.14.0`). Total registered laws: **{rows.size}** (0 `sorry`, 0 custom axioms).\n\n" ++
@@ -121,7 +121,7 @@ def main (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := `ProGpuLean }] {} 0
   let mut failures : Array String := #[]
-  let mut auditedRows : Array (ProGpuLean.LawEntry × String × List String) := #[]
+  let mut auditedRows : Array (ProGpuLean.Core.LawEntry.LawEntry × String × List String) := #[]
   let mut axCache : NameMap (Array Name) := {}
 
   let mut seenLaws : NameSet := {}

@@ -6,6 +6,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Api.RustVectorHitTestApi
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- `vector/hit_test.rs`: `line_contains_fill` is identically `false` (1D segment has empty 2D
     interior), and `GeometryTolerance::half_stroke` with positive `thickness` and clamped

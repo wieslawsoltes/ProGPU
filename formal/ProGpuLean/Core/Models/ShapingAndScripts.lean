@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.ShapingAndScripts
 -/
 
-namespace ProGpuLean.Text
+namespace ProGpuLean.Core.Models.ShapingAndScripts
 
 def GLYPH_HANGUL_BASE        : Nat := 268435456     -- 2^28
 
@@ -20,4 +20,4 @@ def IsMonotoneClusters : List Nat → Prop
   | [_] => True
   | a :: b :: rest => a ≤ b ∧ IsMonotoneClusters (b :: rest)
 
-end ProGpuLean.Text
+end ProGpuLean.Core.Models.ShapingAndScripts

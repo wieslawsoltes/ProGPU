@@ -290,7 +290,7 @@ def compute_report(
         kind = classify_lean_file(rel_suite, line_cnt, thm_cnt, txt)
         anchored_laws = laws_by_lean_file.get(rel_repo, [])
         anchored_units = sorted({owner_of(l.get("sourceFile", "")) for l in anchored_laws} - {None})
-        aligned = rel_suite.startswith(ALIGNED_PREFIXES) or rel_suite in {"CodebaseCatalog.lean", "Registry.lean"}
+        aligned = rel_suite.startswith(ALIGNED_PREFIXES) or rel_suite == "Registry.lean"
         entry = {
             "file": rel_repo,
             "module": f"{SUITE}." + rel_suite[:-5].replace("/", "."),

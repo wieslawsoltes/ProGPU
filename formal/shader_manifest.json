@@ -12,7 +12,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Android.Media/Shaders/AndroidHardwareBufferBlitFragment.glsl",
@@ -22,7 +22,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
     },
     {
       "path": "src/ProGPU.Android.Media/Shaders/AndroidHardwareBufferBlitVertex.glsl",
@@ -32,7 +32,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
     },
     {
       "path": "src/ProGPU.Android.Media/Shaders/AndroidMediaCompositionFragment.glsl",
@@ -42,7 +42,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
     },
     {
       "path": "src/ProGPU.Android.Media/Shaders/AndroidMediaCompositionVertex.glsl",
@@ -52,7 +52,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/AdvancedBlend.wgsl",
@@ -79,7 +79,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.rop3_standard_opcodes_exact"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.rop3_standard_opcodes_exact"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/BinaryGlyphRasterizer.wgsl",
@@ -110,7 +110,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.binaryGlyph_dual_load_covers_512"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.binary_glyph_dual_load_covers_512"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/ChartLine.wgsl",
@@ -133,7 +133,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/ChartScatter.wgsl",
@@ -152,7 +152,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/ClipCompose.wgsl",
@@ -191,7 +191,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 5,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeWord_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_word_roundtrip"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl",
@@ -201,7 +201,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Text.rgbTransfer_no_underflow"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.rgb_transfer_no_underflow"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
@@ -228,7 +228,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.glyph8x8Quantize_monotone"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph8x8_quantize_monotone"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/GlyphRgbComposite.wgsl",
@@ -263,7 +263,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 10,
-      "primaryLaw": "ProGpuLean.Shaders.rgbSubpixelBlend_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.rgb_subpixel_blend_bounded"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl",
@@ -278,7 +278,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.glyphRgbFir5_preserves_constant"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.glyph_rgb_fir5_preserves_constant"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/GroupBlend.wgsl",
@@ -297,7 +297,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.unpremultiply_clamped_in_unit"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/HintedGlyphPaint.wgsl",
@@ -344,7 +344,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 10,
-      "primaryLaw": "ProGpuLean.Shaders.text_fs_main_chain_fixed_uniform"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.text_fs_main_chain_fixed_uniform"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/LayerEffects.wgsl",
@@ -367,7 +367,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 7,
-      "primaryLaw": "ProGpuLean.Shaders.layerEffect_clamped_lights_in_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.layer_effect_clamped_lights_in_bounds"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/MipGenerator.wgsl",
@@ -386,7 +386,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.mipTargetSize_pos"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.mip_target_size_pos"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/Nv12GpuProcessor.wgsl",
@@ -413,7 +413,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 6,
-      "primaryLaw": "ProGpuLean.Shaders.bt709_luma_weights_sum_unity"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.bt709_luma_weights_sum_unity"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathAtlasSampling.wgsl",
@@ -423,7 +423,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathOpGeometry.wgsl",
@@ -462,7 +462,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.fillRules_orientation_invariant"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.fill_rules_orientation_invariant"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathOpRecordFinalizer.wgsl",
@@ -493,7 +493,7 @@
       ],
       "maxWorkgroupInvocations": 1,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.evenOdd_implies_nonZero"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.even_odd_implies_non_zero"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathRasterizer.wgsl",
@@ -503,7 +503,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 11,
-      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
@@ -534,7 +534,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathSignedWindingCoverage.wgsl",
@@ -553,7 +553,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.fillRules_orientation_invariant"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.fill_rules_orientation_invariant"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathSignedWindingEvaluate.wgsl",
@@ -576,7 +576,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.fillRules_orientation_invariant"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.fill_rules_orientation_invariant"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/PathSignedWindingLeaf.wgsl",
@@ -586,7 +586,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/RayTracingComputeBvh.wgsl",
@@ -625,7 +625,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.rtSafeDir_fixed_nonzero_and_sign_preserving"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.rt_safe_dir_fixed_nonzero_and_sign_preserving"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/RayTracingPipeline.wgsl",
@@ -668,7 +668,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.slab_intersect_sound"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/RayTracingPipelineReorder.wgsl",
@@ -711,7 +711,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.slab_intersect_sound"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/RayTracingQuery.wgsl",
@@ -754,7 +754,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.slab_intersect_sound"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/RayTracingQueryVertexReturn.wgsl",
@@ -797,7 +797,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.slabIntersect_sound"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.slab_intersect_sound"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/RegisteredMaterialCommon.wgsl",
@@ -807,7 +807,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.gdiHatchCoord_lt8"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.gdi_hatch_coord_lt8"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/SampledMaskCommon.wgsl",
@@ -817,7 +817,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/SharedWgpuMath.wgsl",
@@ -827,7 +827,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.retainedGlyph_branched_cbrt_always_safe"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.retained_glyph_branched_cbrt_always_safe"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TargetClear.wgsl",
@@ -842,7 +842,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/Text.wgsl",
@@ -873,7 +873,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 8,
-      "primaryLaw": "ProGpuLean.Shaders.text_fs_main_chain_fixed_uniform"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.text_fs_main_chain_fixed_uniform"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl",
@@ -883,7 +883,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Text.rgbTransfer_no_underflow"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.rgb_transfer_no_underflow"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextGlyphGeometryCommon.wgsl",
@@ -893,7 +893,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Text.flags_codec_guarded_always_safe"
+      "primaryLaw": "ProGpuLean.Src.ProGPURust.Text.Paint.flags_codec_guarded_always_safe"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextMaskCommon.wgsl",
@@ -920,7 +920,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/Texture.wgsl",
@@ -963,7 +963,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 18,
-      "primaryLaw": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.catmull_rom_partition_of_unity"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextureBlitter.wgsl",
@@ -986,7 +986,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextureGaussianBlur.wgsl",
@@ -1013,7 +1013,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.box_blur_avg_preserves_premul"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextureGaussianBlurUnfilterable.wgsl",
@@ -1040,7 +1040,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.box_blur_avg_preserves_premul"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl",
@@ -1050,7 +1050,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.catmull_rom_partition_of_unity"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/TextureLayerCompositor.wgsl",
@@ -1073,7 +1073,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Backend/Shaders/Vector.wgsl",
@@ -1120,7 +1120,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 25,
-      "primaryLaw": "ProGpuLean.Shaders.gradientSpread_in_unit"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.gradient_spread_in_unit"
     },
     {
       "path": "src/ProGPU.Browser/Shaders/BrowserMediaComposition.wgsl",
@@ -1143,7 +1143,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
     },
     {
       "path": "src/ProGPU.Browser/Shaders/BrowserSmoke.wgsl",
@@ -1153,7 +1153,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.browserMediaComposition_premul_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/ArithmeticComposite.wgsl",
@@ -1180,7 +1180,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.arithmeticComposite_enforces_premul"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.arithmetic_composite_enforces_premul"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/ColorTable.wgsl",
@@ -1203,7 +1203,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.colorTableIndex_in_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.color_table_index_in_bounds"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/CombinedBlurHorizontal.wgsl",
@@ -1230,7 +1230,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.box_blur_avg_preserves_premul"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/CombinedBlurVertical.wgsl",
@@ -1261,7 +1261,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.boxBlur_avg_preserves_premul"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.box_blur_avg_preserves_premul"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/DisplacementMap.wgsl",
@@ -1288,7 +1288,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dispOffset_neutral"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.disp_offset_neutral"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/DropShadow.wgsl",
@@ -1311,7 +1311,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dropShadow_fixed_always_positive"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.drop_shadow_fixed_always_positive"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/GaussianBlurHorizontal.wgsl",
@@ -1334,7 +1334,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.gaussianBlur_recurrence_exact"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/GaussianBlurVertical.wgsl",
@@ -1357,7 +1357,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.gaussianBlur_recurrence_exact"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/GroupDropShadowCompose.wgsl",
@@ -1384,7 +1384,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.pdSrcOver_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.pd_src_over_valid"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/ImageBlend.wgsl",
@@ -1411,7 +1411,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.pdSrcOver_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.pd_src_over_valid"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/ImageLighting.wgsl",
@@ -1434,7 +1434,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.imageLighting_fixed_always_safe"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.image_lighting_fixed_always_safe"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/Magnifier.wgsl",
@@ -1457,7 +1457,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.catmullRom_partition_of_unity"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.catmull_rom_partition_of_unity"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/MatrixConvolution.wgsl",
@@ -1484,7 +1484,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.tileAddress_in_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.tile_address_in_bounds"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/Morphology.wgsl",
@@ -1507,7 +1507,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.morphDilate_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.morph_dilate_valid"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/NonlinearColorFilter.wgsl",
@@ -1530,7 +1530,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.unpremultiply_clamped_in_unit"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/OpenTypeShaping.wgsl",
@@ -1597,7 +1597,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 18,
-      "primaryLaw": "ProGpuLean.Shaders.minstdSchrage_exact"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.minstd_schrage_exact"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/OverdrawColorFilter.wgsl",
@@ -1620,7 +1620,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.overdrawBucket_in_palette"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart02.overdraw_bucket_in_palette"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/ShadowBlurHorizontal.wgsl",
@@ -1643,7 +1643,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.shadowPack_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.shadow_pack_roundtrip"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/ShadowBlurVertical.wgsl",
@@ -1666,7 +1666,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.shadowPack_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.shadow_pack_roundtrip"
     },
     {
       "path": "src/ProGPU.Compute/Shaders/Wavefront.wgsl",
@@ -1713,7 +1713,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.segLenSq_zero_iff"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.seg_len_sq_zero_iff"
     },
     {
       "path": "src/ProGPU.DirectX/ProGpuDirectXHlslTranslator.cs",
@@ -1723,7 +1723,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/BatchedTexturePixel.wgsl",
@@ -1742,7 +1742,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/BatchedTextureVertex.wgsl",
@@ -1752,7 +1752,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/HeightTextureContourPixel.wgsl",
@@ -1779,7 +1779,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/InstancedSpriteVertex.wgsl",
@@ -1789,7 +1789,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/LinePixel.wgsl",
@@ -1799,7 +1799,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/LineVertex.wgsl",
@@ -1809,7 +1809,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/SciChart3DPixel.wgsl",
@@ -1824,7 +1824,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/SciChart3DVertex.wgsl",
@@ -1839,7 +1839,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/ShapedHeatmapPixel.wgsl",
@@ -1866,7 +1866,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/TexturePixel.wgsl",
@@ -1885,7 +1885,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.DirectX/Shaders/TextureVertex.wgsl",
@@ -1895,7 +1895,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.dxNativeBinding_injective"
+      "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"
     },
     {
       "path": "src/ProGPU.Native/Shaders/HitTestReadback.wgsl",
@@ -1914,7 +1914,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.hitTestReadback_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.hit_test_readback_bounds"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl",
@@ -1924,7 +1924,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectColorMatrix.wgsl",
@@ -1934,7 +1934,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectCommon.wgsl",
@@ -1957,7 +1957,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.unpremultiply_clamped_in_unit"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectComposite.wgsl",
@@ -1967,7 +1967,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.arithmeticComposite_enforces_premul"
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.arithmetic_composite_enforces_premul"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectConvolution.wgsl",
@@ -1977,7 +1977,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.convBlockIndex_344_in_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.conv_block_index_344_in_bounds"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectFactorMultiply.wgsl",
@@ -1987,7 +1987,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectLighting.wgsl",
@@ -1997,7 +1997,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.layerEffect_clamped_lights_in_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.layer_effect_clamped_lights_in_bounds"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectMaterialNoise.wgsl",
@@ -2007,7 +2007,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeMonotoneArea.wgsl",
@@ -2026,7 +2026,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.intervalOverlapCov_le_min"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.interval_overlap_cov_le_min"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativePathScatter.wgsl",
@@ -2045,7 +2045,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.scatter_byte_bijection"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.scatter_byte_bijection"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl",
@@ -2064,7 +2064,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Core.solidBoxClipFlags_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.solid_box_clip_flags_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeStroke.wgsl",
@@ -2083,7 +2083,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Core.strokeCapsFlags_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.stroke_caps_flags_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeTextClip.wgsl",
@@ -2118,7 +2118,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeTextureRetainedClip.wgsl",
@@ -2145,7 +2145,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeTextureRetainedUnmasked.wgsl",
@@ -2168,7 +2168,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.projectiveQ_fixed_exact"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.projective_q_fixed_exact"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeUiBatch.wgsl",
@@ -2203,7 +2203,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Src.ProGpuNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl",
@@ -2226,7 +2226,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Core.solidBoxClipFlags_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.solid_box_clip_flags_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl",
@@ -2241,7 +2241,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clipRange_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
     },
     {
       "path": "src/ProGPU.Native/Shaders/TextUpright.wgsl",
@@ -2276,7 +2276,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Core.uprightStyle_roundtrip"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.upright_style_roundtrip"
     },
     {
       "path": "src/ProGPU.Rust/src/renderer/bounded_mask/pipeline.rs",
@@ -2286,7 +2286,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.r8unorm_dstAlpha_breaks_all_6_modes"
+      "primaryLaw": "ProGpuLean.Src.ProGPURust.Renderer.RootPart01.r8unorm_dst_alpha_breaks_all_6_modes"
     },
     {
       "path": "src/ProGPU.Samples/Shaders/CosmicWaves.wgsl",
@@ -2296,7 +2296,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.cosmicWaves_smoothstep_bug_and_fix"
+      "primaryLaw": "ProGpuLean.Src.ProGPUSamples.Root.cosmic_waves_smoothstep_bug_and_fix"
     },
     {
       "path": "src/ProGPU.Samples/Shaders/RaymarchedTorus.wgsl",
@@ -2306,7 +2306,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.raymarch_bounded_steps"
+      "primaryLaw": "ProGpuLean.Src.ProGPUSamples.Root.raymarch_bounded_steps"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/AcisSolid.wgsl",
@@ -2329,7 +2329,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.mesh3d_dash_divisor_pos"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.mesh3d_dash_divisor_pos"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl",
@@ -2368,7 +2368,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.backdropMaterial_13tap_weights_unity"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.backdrop_material_13tap_weights_unity"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/CustomGrid.wgsl",
@@ -2378,7 +2378,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/GpuLineSeries.wgsl",
@@ -2401,7 +2401,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/GpuScatterSeries.wgsl",
@@ -2420,7 +2420,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.chartScatter_fixed_smoothstep_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.chart_scatter_fixed_smoothstep_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/Hatch.wgsl",
@@ -2451,7 +2451,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.gdiHatchCoord_lt8"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.gdi_hatch_coord_lt8"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/ImageEffect.wgsl",
@@ -2498,7 +2498,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.unpremultiplyClamped_in_unit"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.unpremultiply_clamped_in_unit"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/Line3D.wgsl",
@@ -2513,7 +2513,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.native3d_shading_mode_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.native3d_shading_mode_bounded"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/Mesh3DEdges.wgsl",
@@ -2532,7 +2532,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.mesh3d_dash_divisor_pos"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.mesh3d_dash_divisor_pos"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/Mesh3DSolid.wgsl",
@@ -2579,7 +2579,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.specular_zero_on_backface"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.specular_zero_on_backface"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/Mesh3DWireframe.wgsl",
@@ -2602,7 +2602,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.specular_zero_on_backface"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.specular_zero_on_backface"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/Native3D.wgsl",
@@ -2657,7 +2657,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 7,
-      "primaryLaw": "ProGpuLean.Shaders.native3d_shading_mode_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.native3d_shading_mode_bounded"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/RetainedGlyph.wgsl",
@@ -2696,7 +2696,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.retainedGlyph_branched_cbrt_always_safe"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.retained_glyph_branched_cbrt_always_safe"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/ShaderToyHeader.wgsl",
@@ -2727,7 +2727,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/ShaderToyPremultipliedWrapper.wgsl",
@@ -2737,7 +2737,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.wrapperPremul_fixed_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wrapper_premul_fixed_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/ShaderToyStraightWrapper.wgsl",
@@ -2747,7 +2747,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl",
@@ -2774,7 +2774,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.wpf_sample_clamp_valid_iff"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wpf_sample_clamp_valid_iff"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl",
@@ -2797,7 +2797,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.wpf_constant_index_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wpf_constant_index_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfBytecodeSampleEffect.wgsl",
@@ -2824,7 +2824,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.wpf_sample_clamp_valid_iff"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wpf_sample_clamp_valid_iff"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectHeader.wgsl",
@@ -2843,7 +2843,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.wpf_constant_index_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wpf_constant_index_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectMaskDeclarations.wgsl",
@@ -2866,7 +2866,7 @@
       ],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectMaskHelper.wgsl",
@@ -2876,7 +2876,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectNoMaskHelper.wgsl",
@@ -2886,7 +2886,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clipComposeAlpha_bounded"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectPassThrough.wgsl",
@@ -2896,7 +2896,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectPremultipliedWrapper.wgsl",
@@ -2906,7 +2906,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.wrapperPremul_fixed_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wrapper_premul_fixed_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectStraightToPremultipliedWrapper.wgsl",
@@ -2916,7 +2916,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.wpfStraightToPremul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUScene.Shaders.wpf_straight_to_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Scene/Shaders/WpfEffectStraightWrapper.wgsl",
@@ -2926,7 +2926,7 @@
       "bindGroups": [],
       "maxWorkgroupInvocations": 0,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.clamped_premul_always_valid"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"
     },
     {
       "path": "src/ProGPU.Tests/Shaders/BinaryGlyphVisitTrace.wgsl",
@@ -2941,7 +2941,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 1,
-      "primaryLaw": "ProGpuLean.Shaders.binaryGlyphVisitTrace_lane_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {
       "path": "src/ProGPU.Tests/Shaders/HitGeometryLanes.wgsl",
@@ -2956,7 +2956,7 @@
       ],
       "maxWorkgroupInvocations": 1,
       "entryPoints": 2,
-      "primaryLaw": "ProGpuLean.Shaders.hitTestReadback_bounds"
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.hit_test_readback_bounds"
     },
     {
       "path": "src/ProGPU.Tests/TestData/RasterCrossingReference/Glyph.wgsl",
@@ -2983,7 +2983,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 3,
-      "primaryLaw": "ProGpuLean.Shaders.glyph8x8Quantize_monotone"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph8x8_quantize_monotone"
     },
     {
       "path": "src/ProGPU.Tests/TestData/RasterCrossingReference/Path.wgsl",
@@ -3014,7 +3014,7 @@
       ],
       "maxWorkgroupInvocations": 256,
       "entryPoints": 7,
-      "primaryLaw": "ProGpuLean.Shaders.halfPlaneCross_no_i32_overflow"
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"
     },
     {
       "path": "src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl",
@@ -3053,7 +3053,7 @@
       ],
       "maxWorkgroupInvocations": 64,
       "entryPoints": 36,
-      "primaryLaw": "ProGpuLean.Shaders.gpuHitTesting_ellipses_may_intersect_false_negative"
+      "primaryLaw": "ProGpuLean.Src.ProGPUVector.Root.gpu_hit_testing_ellipses_may_intersect_false_negative"
     }
   ]
 }

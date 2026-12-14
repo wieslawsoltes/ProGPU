@@ -1,7 +1,10 @@
-import ProGpuLean.Catalogs.ShaderCatalogChunks1
-import ProGpuLean.Catalogs.ShaderCatalogChunks2
+import ProGpuLean.Catalogs.ShaderCatalogDataPart01
+import ProGpuLean.Catalogs.ShaderCatalogDataPart02
 
-namespace ProGpuLean.Shaders
+namespace ProGpuLean.Catalogs.ShaderCatalog
+open ProGpuLean.Catalogs.ShaderCatalogTypes
+open ProGpuLean.Catalogs.ShaderCatalogDataPart01
+open ProGpuLean.Catalogs.ShaderCatalogDataPart02
 
 def allProGpuShaders : List ShaderCatalogEntry := shaderChunk0 ++ shaderChunk1 ++ shaderChunk2 ++ shaderChunk3 ++ shaderChunk4 ++ shaderChunk5 ++ shaderChunk6 ++ shaderChunk7 ++ shaderChunk8
 
@@ -134,7 +137,7 @@ private theorem chunk5_6_bridge : strLt "src/ProGPU.Native/Shaders/NativeLayerEf
 private theorem chunk6_7_bridge : strLt "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl" "src/ProGPU.Scene/Shaders/CustomGrid.wgsl" = true := by decide
 private theorem chunk7_8_bridge : strLt "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl" "src/ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl" = true := by decide
 
-private theorem countFamily_append (f : ShaderFamily) (xs ys : List ShaderCatalogEntry) :
+private theorem count_family_append (f : ShaderFamily) (xs ys : List ShaderCatalogEntry) :
     countFamily f (xs ++ ys) = countFamily f xs + countFamily f ys := by
   simp [countFamily, List.filter_append, List.length_append]
 
@@ -169,7 +172,7 @@ theorem progpu_shader_catalog_family_partition :
     countFamily .textGlyph allProGpuShaders = 14 ∧
     countFamily .textureMediaCharts allProGpuShaders = 29 ∧
     countFamily .scene3dRtEffects allProGpuShaders = 32 := by
-  simp only [allProGpuShaders, countFamily_append,
+  simp only [allProGpuShaders, count_family_append,
     chunk0_props.2.2.2.2.2.1, chunk1_props.2.2.2.2.2.1, chunk2_props.2.2.2.2.2.1,
     chunk3_props.2.2.2.2.2.1, chunk4_props.2.2.2.2.2.1, chunk5_props.2.2.2.2.2.1,
     chunk6_props.2.2.2.2.2.1, chunk7_props.2.2.2.2.2.1, chunk8_props.2.2.2.2.2.1,
@@ -209,7 +212,7 @@ private theorem chunk7_last : (shaderChunk7.map (·.path)).getLast? = some "src/
 private theorem chunk8_head : (shaderChunk8.map (·.path)).head? = some "src/ProGPU.Scene/Shaders/WpfBytecodeEffect.wgsl" := rfl
 private theorem chunk8_last : (shaderChunk8.map (·.path)).getLast? = some "src/ProGPU.Vector/Shaders/GpuHitTesting.wgsl" := rfl
 
-private theorem getLast?_append_of_some {α : Type} (xs ys : List α) (b : α) (h : ys.getLast? = some b) :
+private theorem get_last_opt_append_of_some {α : Type} (xs ys : List α) (b : α) (h : ys.getLast? = some b) :
     (xs ++ ys).getLast? = some b := by
   induction xs with
   | nil => exact h
@@ -222,7 +225,7 @@ private theorem getLast?_append_of_some {α : Type} (xs ys : List α) (b : α) (
     | cons x2 xt2 =>
       simpa [List.cons_append, List.getLast?_cons_cons] using ih
 
-private theorem head?_append_of_some {α : Type} (xs ys : List α) (a : α) (h : xs.head? = some a) :
+private theorem head_opt_append_of_some {α : Type} (xs ys : List α) (a : α) (h : xs.head? = some a) :
     (xs ++ ys).head? = some a := by
   cases xs with
   | nil => simp at h
@@ -232,34 +235,34 @@ private theorem progpu_shader_catalog_strictly_sorted :
     strictlySorted (allProGpuShaders.map (·.path)) = true := by
   simp only [allProGpuShaders, List.map_append]
   have s01 : strictlySorted (shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) = true :=
-    strictlySorted_append _ _ chunk0_props.2.2.2.2.1 chunk1_props.2.2.2.2.1
+    strictly_sorted_append _ _ chunk0_props.2.2.2.2.1 chunk1_props.2.2.2.2.1
       (fun a b ha hb => by rw [chunk0_last] at ha; rw [chunk1_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk0_1_bridge)
-  have l01 : (shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)).getLast? = some "src/ProGPU.Backend/Shaders/RayTracingPipelineReorder.wgsl" := getLast?_append_of_some _ _ _ chunk1_last
+  have l01 : (shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)).getLast? = some "src/ProGPU.Backend/Shaders/RayTracingPipelineReorder.wgsl" := get_last_opt_append_of_some _ _ _ chunk1_last
   have s02 : strictlySorted ((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) = true :=
-    strictlySorted_append _ _ s01 chunk2_props.2.2.2.2.1
+    strictly_sorted_append _ _ s01 chunk2_props.2.2.2.2.1
       (fun a b ha hb => by rw [l01] at ha; rw [chunk2_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk1_2_bridge)
-  have l02 : ((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)).getLast? = some "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl" := getLast?_append_of_some _ _ _ chunk2_last
-  have s03 := strictlySorted_append _ _ s02 chunk3_props.2.2.2.2.1
+  have l02 : ((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)).getLast? = some "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl" := get_last_opt_append_of_some _ _ _ chunk2_last
+  have s03 := strictly_sorted_append _ _ s02 chunk3_props.2.2.2.2.1
       (fun a b ha hb => by rw [l02] at ha; rw [chunk3_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk2_3_bridge)
-  have l03 : (((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)).getLast? = some "src/ProGPU.Compute/Shaders/ImageLighting.wgsl" := getLast?_append_of_some _ _ _ chunk3_last
-  have s04 := strictlySorted_append _ _ s03 chunk4_props.2.2.2.2.1
+  have l03 : (((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)).getLast? = some "src/ProGPU.Compute/Shaders/ImageLighting.wgsl" := get_last_opt_append_of_some _ _ _ chunk3_last
+  have s04 := strictly_sorted_append _ _ s03 chunk4_props.2.2.2.2.1
       (fun a b ha hb => by rw [l03] at ha; rw [chunk4_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk3_4_bridge)
-  have l04 : ((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)).getLast? = some "src/ProGPU.DirectX/Shaders/LinePixel.wgsl" := getLast?_append_of_some _ _ _ chunk4_last
-  have s05 := strictlySorted_append _ _ s04 chunk5_props.2.2.2.2.1
+  have l04 : ((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)).getLast? = some "src/ProGPU.DirectX/Shaders/LinePixel.wgsl" := get_last_opt_append_of_some _ _ _ chunk4_last
+  have s05 := strictly_sorted_append _ _ s04 chunk5_props.2.2.2.2.1
       (fun a b ha hb => by rw [l04] at ha; rw [chunk5_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk4_5_bridge)
-  have l05 : (((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)) ++ shaderChunk5.map (·.path)).getLast? = some "src/ProGPU.Native/Shaders/NativeLayerEffectMaterialNoise.wgsl" := getLast?_append_of_some _ _ _ chunk5_last
-  have s06 := strictlySorted_append _ _ s05 chunk6_props.2.2.2.2.1
+  have l05 : (((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)) ++ shaderChunk5.map (·.path)).getLast? = some "src/ProGPU.Native/Shaders/NativeLayerEffectMaterialNoise.wgsl" := get_last_opt_append_of_some _ _ _ chunk5_last
+  have s06 := strictly_sorted_append _ _ s05 chunk6_props.2.2.2.2.1
       (fun a b ha hb => by rw [l05] at ha; rw [chunk6_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk5_6_bridge)
-  have l06 : ((((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)) ++ shaderChunk5.map (·.path)) ++ shaderChunk6.map (·.path)).getLast? = some "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl" := getLast?_append_of_some _ _ _ chunk6_last
-  have s07 := strictlySorted_append _ _ s06 chunk7_props.2.2.2.2.1
+  have l06 : ((((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)) ++ shaderChunk5.map (·.path)) ++ shaderChunk6.map (·.path)).getLast? = some "src/ProGPU.Scene/Shaders/BackdropMaterial.wgsl" := get_last_opt_append_of_some _ _ _ chunk6_last
+  have s07 := strictly_sorted_append _ _ s06 chunk7_props.2.2.2.2.1
       (fun a b ha hb => by rw [l06] at ha; rw [chunk7_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk6_7_bridge)
-  have l07 : (((((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)) ++ shaderChunk5.map (·.path)) ++ shaderChunk6.map (·.path)) ++ shaderChunk7.map (·.path)).getLast? = some "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl" := getLast?_append_of_some _ _ _ chunk7_last
-  exact strictlySorted_append _ _ s07 chunk8_props.2.2.2.2.1
+  have l07 : (((((((shaderChunk0.map (·.path) ++ shaderChunk1.map (·.path)) ++ shaderChunk2.map (·.path)) ++ shaderChunk3.map (·.path)) ++ shaderChunk4.map (·.path)) ++ shaderChunk5.map (·.path)) ++ shaderChunk6.map (·.path)) ++ shaderChunk7.map (·.path)).getLast? = some "src/ProGPU.Scene/Shaders/WpfBytecodeAffineEffect.wgsl" := get_last_opt_append_of_some _ _ _ chunk7_last
+  exact strictly_sorted_append _ _ s07 chunk8_props.2.2.2.2.1
       (fun a b ha hb => by rw [l07] at ha; rw [chunk8_head] at hb; injection ha with h1; injection hb with h2; subst h1; subst h2; exact chunk7_8_bridge)
 
 /-- **Unique Paths Theorem (Pairwise Distinct)**: All 136 ProGPU shaders have strictly distinct paths! -/
 theorem progpu_shader_catalog_unique_paths :
     (allProGpuShaders.map (·.path)).Pairwise (· ≠ ·) :=
-  strictlySorted_nodup _ progpu_shader_catalog_strictly_sorted
+  strictly_sorted_nodup _ progpu_shader_catalog_strictly_sorted
 
-end ProGpuLean.Shaders
+end ProGpuLean.Catalogs.ShaderCatalog

@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.PlacementAndCoverage
 -/
 
-namespace ProGpuLean.Text
+namespace ProGpuLean.Core.Models.PlacementAndCoverage
 
 inductive TextRenderingMode where
   | aliased
@@ -45,4 +45,4 @@ def decodeFlagsWgsl (raw : Int) : DecodedFlags :=
   let mvp : Bool := mf == -2 || mf == 1 || mf == 3
   { mvp := mvp, mode := mode, color := colorGlyph, transfer := ct }
 
-end ProGpuLean.Text
+end ProGpuLean.Core.Models.PlacementAndCoverage
