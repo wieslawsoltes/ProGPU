@@ -521,23 +521,31 @@ impl PreparedNativeRgbGlyphPage {
                 0.0,
                 1.0,
             );
+            let target_w = r.target.texture.width();
+            let target_h = r.target.texture.height();
             let s = p.scissor;
-            pass.set_scissor_rect(s.x, s.y, s.width, s.height);
-            pass.set_bind_group(0, &r.composite, &[]);
-            if let Some(mask) = &r.mask {
-                pass.set_bind_group(
-                    1,
-                    r.pipelines
-                        .empty
-                        .as_ref()
-                        .expect("original masked empty group"),
-                    &[],
-                );
-                pass.set_bind_group(2, mask.mask.bind_group(), &[]);
-            }
-            for pipeline in &r.pipelines.composite {
-                pass.set_pipeline(pipeline);
-                pass.draw(0..6, 0..p.cell_count);
+            let sx = s.x.min(target_w);
+            let sy = s.y.min(target_h);
+            let sw = s.width.min(target_w.saturating_sub(sx));
+            let sh = s.height.min(target_h.saturating_sub(sy));
+            if sw > 0 && sh > 0 {
+                pass.set_scissor_rect(sx, sy, sw, sh);
+                pass.set_bind_group(0, &r.composite, &[]);
+                if let Some(mask) = &r.mask {
+                    pass.set_bind_group(
+                        1,
+                        r.pipelines
+                            .empty
+                            .as_ref()
+                            .expect("original masked empty group"),
+                        &[],
+                    );
+                    pass.set_bind_group(2, mask.mask.bind_group(), &[]);
+                }
+                for pipeline in &r.pipelines.composite {
+                    pass.set_pipeline(pipeline);
+                    pass.draw(0..6, 0..p.cell_count);
+                }
             }
         }
         NativeRgbGlyphSubmission {

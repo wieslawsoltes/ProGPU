@@ -62,6 +62,9 @@ pub(crate) struct AtlasTile {
     pub height: u32,
     pub x_start: f32,
     pub y_start: f32,
+    /// Frame-local atlas page index (`0` for the primary page; increments if the atlas
+    /// overflows `MAX_ATLAS_SIZE` mid-frame so earlier draws keep sampling their page).
+    pub page: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -93,6 +96,12 @@ struct GlyphAtlasGpu {
     bind_group: wgpu::BindGroup,
 }
 
+struct ArchivedAtlasPage {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
 /// Persistent GPU glyph coverage atlas + color bitmap atlas (allocated lazily on first glyph).
 pub(crate) struct GlyphAtlas {
     size: u32,
@@ -103,6 +112,8 @@ pub(crate) struct GlyphAtlas {
     evictions: u64,
     growths: u64,
     gpu: Option<GlyphAtlasGpu>,
+    archived_pages: Vec<ArchivedAtlasPage>,
+    active_page: u16,
     tiles: FastHashMap<GlyphAtlasKey, AtlasTile>,
     // Pending raster staging (reused every frame)
     records: Vec<GpuGlyphRecord>,
@@ -130,6 +141,8 @@ impl GlyphAtlas {
             evictions: 0,
             growths: 0,
             gpu: None,
+            archived_pages: Vec::new(),
+            active_page: 0,
             tiles: FastHashMap::default(),
             records: Vec::new(),
             segments: Vec::new(),
@@ -203,8 +216,12 @@ impl GlyphAtlas {
     }
 
     #[inline]
-    pub fn bind_group(&self) -> Option<&wgpu::BindGroup> {
-        self.gpu.as_ref().map(|g| &g.bind_group)
+    pub fn bind_group_for_page(&self, page: u16) -> Option<&wgpu::BindGroup> {
+        if let Some(archived) = self.archived_pages.get(usize::from(page)) {
+            Some(&archived.bind_group)
+        } else {
+            self.gpu.as_ref().map(|g| &g.bind_group)
+        }
     }
 
     #[allow(dead_code)]
@@ -220,10 +237,16 @@ impl GlyphAtlas {
 
     #[inline]
     pub fn stats(&self) -> (u64, u64, u64) {
-        (u64::from(self.gpu.is_some()), self.evictions, self.growths)
+        (
+            u64::from(self.gpu.is_some()) + self.archived_pages.len() as u64,
+            self.evictions,
+            self.growths,
+        )
     }
 
     pub fn begin_frame(&mut self) {
+        self.archived_pages.clear();
+        self.active_page = 0;
         self.records.clear();
         self.segments.clear();
         self.pending.clear();
@@ -233,7 +256,10 @@ impl GlyphAtlas {
 
     #[inline]
     pub fn get(&self, key: &GlyphAtlasKey) -> Option<AtlasTile> {
-        self.tiles.get(key).copied()
+        self.tiles.get(key).map(|&tile| AtlasTile {
+            page: self.active_page,
+            ..tile
+        })
     }
 
     /// Looks up or queues a glyph outline for rasterization into the persistent R8 atlas.
@@ -251,7 +277,10 @@ impl GlyphAtlas {
         binary: bool,
     ) -> AtlasTile {
         if let Some(&tile) = self.tiles.get(&key) {
-            return tile;
+            return AtlasTile {
+                page: self.active_page,
+                ..tile
+            };
         }
         if segments.is_empty() || !scale.is_finite() || scale <= 0.0 {
             let empty = AtlasTile::default();
@@ -275,6 +304,7 @@ impl GlyphAtlas {
             height: h,
             x_start: x0,
             y_start: y0,
+            page: self.active_page,
         };
         let start_seg = self.segments.len() as u32;
         for seg in segments {
@@ -372,19 +402,27 @@ impl GlyphAtlas {
                     &gpu.color_view,
                 );
             } else {
-                // Full at 4096x4096: reset shelf & start new epoch on a clean texture so stale
-                // gutter texels never bleed and earlier draws in the same encoder stay intact.
+                // Full at 4096x4096: archive the current page so draws already recorded earlier
+                // in this frame (and pending rasters targeting it) stay intact, then start a
+                // fresh clean page for subsequent draws.
                 let (new_tex, new_view) =
                     create_r8_atlas(device, self.size, "ProGPU glyph coverage atlas");
-                gpu.texture = new_tex;
-                gpu.view = new_view;
-                gpu.bind_group = build_text_atlas_bind_group(
+                let new_bg = build_text_atlas_bind_group(
                     device,
                     &pipelines.layouts.text_atlas,
                     &gpu.sampler,
-                    &gpu.view,
+                    &new_view,
                     &gpu.color_view,
                 );
+                let old_tex = std::mem::replace(&mut gpu.texture, new_tex);
+                let old_view = std::mem::replace(&mut gpu.view, new_view);
+                let old_bg = std::mem::replace(&mut gpu.bind_group, new_bg);
+                self.archived_pages.push(ArchivedAtlasPage {
+                    texture: old_tex,
+                    view: old_view,
+                    bind_group: old_bg,
+                });
+                self.active_page = self.archived_pages.len() as u16;
                 self.tiles.clear();
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y = ATLAS_GUTTER;
@@ -505,19 +543,31 @@ impl GlyphAtlas {
 
         // Copy rasterized glyphs into the R8 atlas (use single-draw NativePathScatter when >= 8!).
         let gpu = self.gpu.as_ref().expect("glyph atlas gpu initialized");
+        let page_count = self.archived_pages.len() + 1;
         if self.pending.len() >= SCATTER_THRESHOLD {
             self.scatter_rasters.clear();
-            for p in &self.pending {
-                self.scatter_rasters.push(GpuScatterRaster {
-                    atlas_x: p.tile.atlas_x,
-                    atlas_y: p.tile.atlas_y,
-                    width: p.tile.width,
-                    height: p.tile.height,
-                    offset: p.output_offset,
-                    row_bytes: p.output_row_bytes,
-                    atlas_size: self.size,
-                    reserved: 0,
-                });
+            let mut page_ranges: Vec<(usize, u32, u32)> = Vec::with_capacity(page_count);
+            for page_idx in 0..page_count {
+                let start = self.scatter_rasters.len() as u32;
+                let page_u16 = page_idx as u16;
+                for p in &self.pending {
+                    if p.tile.page == page_u16 {
+                        self.scatter_rasters.push(GpuScatterRaster {
+                            atlas_x: p.tile.atlas_x,
+                            atlas_y: p.tile.atlas_y,
+                            width: p.tile.width,
+                            height: p.tile.height,
+                            offset: p.output_offset,
+                            row_bytes: p.output_row_bytes,
+                            atlas_size: self.size,
+                            reserved: 0,
+                        });
+                    }
+                }
+                let end = self.scatter_rasters.len() as u32;
+                if end > start {
+                    page_ranges.push((page_idx, start, end));
+                }
             }
             let (_, sc_b) = self.scatter_buf.write_all(
                 device,
@@ -542,26 +592,39 @@ impl GlyphAtlas {
                     },
                 ],
             });
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ProGPU glyph scatter pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &gpu.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            rpass.set_pipeline(&pipe);
-            rpass.set_bind_group(0, &bg, &[]);
-            rpass.draw(0..6, 0..self.scatter_rasters.len() as u32);
-            counters.render_pass_count += 1;
-            counters.draw_call_count += 1;
+            for (page_idx, start, end) in page_ranges {
+                let target_view = if let Some(archived) = self.archived_pages.get(page_idx) {
+                    &archived.view
+                } else {
+                    &gpu.view
+                };
+                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("ProGPU glyph scatter pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                rpass.set_pipeline(&pipe);
+                rpass.set_bind_group(0, &bg, &[]);
+                rpass.draw(0..6, start..end);
+                counters.render_pass_count += 1;
+                counters.draw_call_count += 1;
+            }
         } else {
             for p in &self.pending {
+                let target_tex =
+                    if let Some(archived) = self.archived_pages.get(usize::from(p.tile.page)) {
+                        &archived.texture
+                    } else {
+                        &gpu.texture
+                    };
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
                         buffer: cov_buf,
@@ -572,7 +635,7 @@ impl GlyphAtlas {
                         },
                     },
                     wgpu::TexelCopyTextureInfo {
-                        texture: &gpu.texture,
+                        texture: target_tex,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
                             x: p.tile.atlas_x,
@@ -647,6 +710,8 @@ pub(crate) struct PathAtlas {
     shelf_y: u32,
     row_height: u32,
     gpu: Option<PathAtlasGpu>,
+    archived_pages: Vec<ArchivedAtlasPage>,
+    active_page: u16,
     tiles: FastHashMap<PathAtlasKey, AtlasTile>,
     records: Vec<GpuPathRecord>,
     segments: Vec<GpuSegment>,
@@ -669,6 +734,8 @@ impl PathAtlas {
             shelf_y: ATLAS_GUTTER,
             row_height: 0,
             gpu: None,
+            archived_pages: Vec::new(),
+            active_page: 0,
             tiles: FastHashMap::default(),
             records: Vec::new(),
             segments: Vec::new(),
@@ -746,8 +813,12 @@ impl PathAtlas {
     }
 
     #[inline]
-    pub fn bind_group(&self) -> Option<&wgpu::BindGroup> {
-        self.gpu.as_ref().map(|g| &g.bind_group)
+    pub fn bind_group_for_page(&self, page: u16) -> Option<&wgpu::BindGroup> {
+        if let Some(archived) = self.archived_pages.get(usize::from(page)) {
+            Some(&archived.bind_group)
+        } else {
+            self.gpu.as_ref().map(|g| &g.bind_group)
+        }
     }
 
     #[allow(dead_code)]
@@ -762,6 +833,8 @@ impl PathAtlas {
     }
 
     pub fn begin_frame(&mut self) {
+        self.archived_pages.clear();
+        self.active_page = 0;
         self.records.clear();
         self.segments.clear();
         self.pending.clear();
@@ -808,7 +881,10 @@ impl PathAtlas {
             max_y_bits: bounds[3].to_bits(),
         };
         if let Some(&tile) = self.tiles.get(&key) {
-            return tile;
+            return AtlasTile {
+                page: self.active_page,
+                ..tile
+            };
         }
         let pad = 4.0f32;
         let x0 = (bounds[0] * scale_x + subpixel_x - pad).floor();
@@ -829,6 +905,7 @@ impl PathAtlas {
             height: h,
             x_start: pixel_x_start / scale_x,
             y_start: pixel_y_start / scale_y,
+            page: self.active_page,
         };
         let start_seg = self.segments.len() as u32;
         let mut only_lines = true;
@@ -936,19 +1013,27 @@ impl PathAtlas {
                     "ProGPU path atlas bg",
                 );
             } else {
-                // Full at max size: reset shelf on a clean texture so stale gutter texels never
-                // bleed into new path tiles and earlier draws in the same encoder stay intact.
+                // Full at max size: archive the current page so earlier draws in this frame
+                // (and any pending rasters targeting it) remain intact, then allocate a clean
+                // texture for subsequent tiles.
                 let (new_tex, new_view) =
                     create_r8_atlas(device, self.size, "ProGPU path coverage atlas");
-                gpu.texture = new_tex;
-                gpu.view = new_view;
-                gpu.bind_group = build_texture_bind_group(
+                let new_bg = build_texture_bind_group(
                     device,
                     &pipelines.layouts.texture_binding,
                     &gpu.sampler,
-                    &gpu.view,
+                    &new_view,
                     "ProGPU path atlas bg",
                 );
+                let old_tex = std::mem::replace(&mut gpu.texture, new_tex);
+                let old_view = std::mem::replace(&mut gpu.view, new_view);
+                let old_bg = std::mem::replace(&mut gpu.bind_group, new_bg);
+                self.archived_pages.push(ArchivedAtlasPage {
+                    texture: old_tex,
+                    view: old_view,
+                    bind_group: old_bg,
+                });
+                self.active_page = self.archived_pages.len() as u16;
                 self.tiles.clear();
                 self.shelf_x = ATLAS_GUTTER;
                 self.shelf_y = ATLAS_GUTTER;
@@ -1104,19 +1189,31 @@ impl PathAtlas {
         }
 
         // Single-draw NativePathScatter for >= 8 rasters; copy_buffer_to_texture otherwise.
+        let page_count = self.archived_pages.len() + 1;
         if self.pending.len() >= SCATTER_THRESHOLD {
             self.scatter_rasters.clear();
-            for p in &self.pending {
-                self.scatter_rasters.push(GpuScatterRaster {
-                    atlas_x: p.tile.atlas_x,
-                    atlas_y: p.tile.atlas_y,
-                    width: p.tile.width,
-                    height: p.tile.height,
-                    offset: p.output_offset,
-                    row_bytes: p.output_row_bytes,
-                    atlas_size: self.size,
-                    reserved: 0,
-                });
+            let mut page_ranges: Vec<(usize, u32, u32)> = Vec::with_capacity(page_count);
+            for page_idx in 0..page_count {
+                let start = self.scatter_rasters.len() as u32;
+                let page_u16 = page_idx as u16;
+                for p in &self.pending {
+                    if p.tile.page == page_u16 {
+                        self.scatter_rasters.push(GpuScatterRaster {
+                            atlas_x: p.tile.atlas_x,
+                            atlas_y: p.tile.atlas_y,
+                            width: p.tile.width,
+                            height: p.tile.height,
+                            offset: p.output_offset,
+                            row_bytes: p.output_row_bytes,
+                            atlas_size: self.size,
+                            reserved: 0,
+                        });
+                    }
+                }
+                let end = self.scatter_rasters.len() as u32;
+                if end > start {
+                    page_ranges.push((page_idx, start, end));
+                }
             }
             let (_, sc_b) = self.scatter_buf.write_all(
                 device,
@@ -1141,26 +1238,39 @@ impl PathAtlas {
                     },
                 ],
             });
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ProGPU path scatter pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &gpu.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            rpass.set_pipeline(&spipe);
-            rpass.set_bind_group(0, &bg, &[]);
-            rpass.draw(0..6, 0..self.scatter_rasters.len() as u32);
-            counters.render_pass_count += 1;
-            counters.draw_call_count += 1;
+            for (page_idx, start, end) in page_ranges {
+                let target_view = if let Some(archived) = self.archived_pages.get(page_idx) {
+                    &archived.view
+                } else {
+                    &gpu.view
+                };
+                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("ProGPU path scatter pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                rpass.set_pipeline(&spipe);
+                rpass.set_bind_group(0, &bg, &[]);
+                rpass.draw(0..6, start..end);
+                counters.render_pass_count += 1;
+                counters.draw_call_count += 1;
+            }
         } else {
             for p in &self.pending {
+                let target_tex =
+                    if let Some(archived) = self.archived_pages.get(usize::from(p.tile.page)) {
+                        &archived.texture
+                    } else {
+                        &gpu.texture
+                    };
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
                         buffer: cov_buf,
@@ -1171,7 +1281,7 @@ impl PathAtlas {
                         },
                     },
                     wgpu::TexelCopyTextureInfo {
-                        texture: &gpu.texture,
+                        texture: target_tex,
                         mip_level: 0,
                         origin: wgpu::Origin3d {
                             x: p.tile.atlas_x,
