@@ -619,13 +619,12 @@ impl GlyphAtlas {
             }
         } else {
             for p in &self.pending {
-                let target_tex = if let Some(archived) =
-                    self.archived_pages.get(usize::from(p.tile.page))
-                {
-                    &archived.texture
-                } else {
-                    &gpu.texture
-                };
+                let target_tex =
+                    if let Some(archived) = self.archived_pages.get(usize::from(p.tile.page)) {
+                        &archived.texture
+                    } else {
+                        &gpu.texture
+                    };
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
                         buffer: cov_buf,
@@ -1266,13 +1265,12 @@ impl PathAtlas {
             }
         } else {
             for p in &self.pending {
-                let target_tex = if let Some(archived) =
-                    self.archived_pages.get(usize::from(p.tile.page))
-                {
-                    &archived.texture
-                } else {
-                    &gpu.texture
-                };
+                let target_tex =
+                    if let Some(archived) = self.archived_pages.get(usize::from(p.tile.page)) {
+                        &archived.texture
+                    } else {
+                        &gpu.texture
+                    };
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
                         buffer: cov_buf,

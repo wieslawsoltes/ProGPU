@@ -3553,11 +3553,9 @@ impl NativeEngine {
         let h = self.layer_slots[slot_idx]
             .height
             .min(self.layer_slots[slot_idx].tex_height);
-        let exact_size = self.layer_slots[slot_idx].tex_width == w
-            && self.layer_slots[slot_idx].tex_height == h;
-        if !exact_size
-            && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex
-        {
+        let exact_size =
+            self.layer_slots[slot_idx].tex_width == w && self.layer_slots[slot_idx].tex_height == h;
+        if !exact_size && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex {
             encoder.copy_texture_to_texture(
                 self.layer_slots[slot_idx].texture.as_image_copy(),
                 src_tex.as_image_copy(),
@@ -3744,11 +3742,9 @@ impl NativeEngine {
         let h = self.layer_slots[slot_idx]
             .height
             .min(self.layer_slots[slot_idx].tex_height);
-        let exact_size = self.layer_slots[slot_idx].tex_width == w
-            && self.layer_slots[slot_idx].tex_height == h;
-        if !exact_size
-            && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex
-        {
+        let exact_size =
+            self.layer_slots[slot_idx].tex_width == w && self.layer_slots[slot_idx].tex_height == h;
+        if !exact_size && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex {
             encoder.copy_texture_to_texture(
                 self.layer_slots[slot_idx].texture.as_image_copy(),
                 src_tex.as_image_copy(),

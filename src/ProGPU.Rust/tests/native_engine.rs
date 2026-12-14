@@ -1395,9 +1395,7 @@ fn shared_layer_slot_large_layer_then_smaller_effect_layer_renders_cleanly() {
         SCENE_RESOURCE_ANALYTIC_BATCH,
         0,
         3,
-        &to_bytes(&make_rect_prim(
-            24.0, 72.0, 48.0, 48.0, 1.0, 0.0, 0.0, 1.0,
-        )),
+        &to_bytes(&make_rect_prim(24.0, 72.0, 48.0, 48.0, 1.0, 0.0, 0.0, 1.0)),
         &[],
     );
     b.push_cmd(
@@ -1407,13 +1405,7 @@ fn shared_layer_slot_large_layer_then_smaller_effect_layer_renders_cleanly() {
         SCENE_NO_INDEX,
         &to_bytes(&small_effect_layer),
     );
-    b.push_cmd(
-        SCENE_COMMAND_DRAW_ANALYTIC,
-        0,
-        r_small,
-        SCENE_NO_INDEX,
-        &[],
-    );
+    b.push_cmd(SCENE_COMMAND_DRAW_ANALYTIC, 0, r_small, SCENE_NO_INDEX, &[]);
     b.push_cmd(
         SCENE_COMMAND_POP_LAYER,
         0,
