@@ -764,7 +764,10 @@ fn replay_lean_conformance_vectors_progpu() {
         "\"surrogateClusterEnd\": 2",
         "\"bmpClusterEnd\": 6",
     ] {
-        assert!(json.contains(needle), "missing ProGpuLean conformance vector: {needle}");
+        assert!(
+            json.contains(needle),
+            "missing ProGpuLean conformance vector: {needle}"
+        );
     }
 
     let pres = wire::Presentation {
@@ -857,7 +860,10 @@ fn replay_lean_conformance_vectors_progpu() {
         let needle = format!(
             "\"leftTenths\": {lt}, \"rightTenths\": {rt}, \"floorLeft\": {fl}, \"ceilRight\": {cr}"
         );
-        assert!(json.contains(&needle), "missing outwardSnapCases vector: {needle}");
+        assert!(
+            json.contains(&needle),
+            "missing outwardSnapCases vector: {needle}"
+        );
         let l = (lt as f32) / 10.0 + 10.0;
         let r = (rt as f32) / 10.0 + 10.0;
         let dmg = resolve_damage_scissor(
