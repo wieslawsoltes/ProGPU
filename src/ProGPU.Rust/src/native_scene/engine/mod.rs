@@ -124,6 +124,8 @@ struct LayerSlot {
     scratch_view: Option<wgpu::TextureView>,
     scratch_tex2: Option<wgpu::Texture>,
     scratch_view2: Option<wgpu::TextureView>,
+    scratch_src_tex: Option<wgpu::Texture>,
+    scratch_src_view: Option<wgpu::TextureView>,
 }
 
 impl LayerSlot {
@@ -183,6 +185,8 @@ impl LayerSlot {
             scratch_view: None,
             scratch_tex2: None,
             scratch_view2: None,
+            scratch_src_tex: None,
+            scratch_src_view: None,
         }
     }
 
@@ -221,6 +225,8 @@ impl LayerSlot {
         self.scratch_view = None;
         self.scratch_tex2 = None;
         self.scratch_view2 = None;
+        self.scratch_src_tex = None;
+        self.scratch_src_view = None;
         true
     }
 
@@ -270,46 +276,75 @@ impl LayerSlot {
         self.scratch_view = None;
         self.scratch_tex2 = None;
         self.scratch_view2 = None;
+        self.scratch_src_tex = None;
+        self.scratch_src_view = None;
         true
     }
 
     fn ensure_effect_scratch(&mut self, device: &wgpu::Device) {
         let req_w = self.width.max(1);
         let req_h = self.height.max(1);
-        if let Some(t) = &self.scratch_tex {
+        let need_src_crop = self.tex_width != req_w || self.tex_height != req_h;
+        let main_ok = self.scratch_tex.as_ref().is_some_and(|t| {
             let ext = t.size();
-            if ext.width == req_w && ext.height == req_h {
-                return;
+            ext.width == req_w && ext.height == req_h
+        });
+        if !main_ok {
+            let make = |label| {
+                let t = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: req_w,
+                        height: req_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                let v = t.create_view(&Default::default());
+                (t, v)
+            };
+            let (t1, v1) = make("ProGPU effect scratch 1");
+            let (t2, v2) = make("ProGPU effect scratch 2");
+            self.scratch_tex = Some(t1);
+            self.scratch_view = Some(v1);
+            self.scratch_tex2 = Some(t2);
+            self.scratch_view2 = Some(v2);
+        }
+        if need_src_crop {
+            let src_ok = self.scratch_src_tex.as_ref().is_some_and(|t| {
+                let ext = t.size();
+                ext.width == req_w && ext.height == req_h
+            });
+            if !src_ok {
+                let t = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("ProGPU effect scratch src"),
+                    size: wgpu::Extent3d {
+                        width: req_w,
+                        height: req_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                let v = t.create_view(&Default::default());
+                self.scratch_src_tex = Some(t);
+                self.scratch_src_view = Some(v);
             }
         }
-        let make = |label| {
-            let t = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: req_w,
-                    height: req_h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            let v = t.create_view(&Default::default());
-            (t, v)
-        };
-        let (t1, v1) = make("ProGPU effect scratch 1");
-        let (t2, v2) = make("ProGPU effect scratch 2");
-        self.scratch_tex = Some(t1);
-        self.scratch_view = Some(v1);
-        self.scratch_tex2 = Some(t2);
-        self.scratch_view2 = Some(v2);
     }
 }
 
@@ -1132,38 +1167,26 @@ impl NativeEngine {
                 ));
                 self.last_layer_metrics.allocation_count += 1;
             }
-            // Pass 1: size all slots to final frame dimensions (no mid-frame reallocs!).
+            // Pass 1: grow each slot to the high-water mark of every PushLayer targeting it
+            // this frame (never shrink a shared slot for an effect layer, which would make
+            // earlier non-effect layers on the same slot exceed the backing texture size!).
             for op in &self.scratch.ops {
                 if let CompiledOp::PushLayer {
                     slot,
                     width,
                     height,
-                    has_effect,
                     ..
                 } = *op
+                    && self.layer_slots[slot].ensure_capacity(
+                        &self.device,
+                        &self.pipelines,
+                        &self.sentinel_sampler,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        width,
+                        height,
+                    )
                 {
-                    let alloc = if has_effect {
-                        self.layer_slots[slot].ensure_size(
-                            &self.device,
-                            &self.pipelines,
-                            &self.sentinel_sampler,
-                            wgpu::TextureFormat::Rgba8Unorm,
-                            width,
-                            height,
-                        )
-                    } else {
-                        self.layer_slots[slot].ensure_capacity(
-                            &self.device,
-                            &self.pipelines,
-                            &self.sentinel_sampler,
-                            wgpu::TextureFormat::Rgba8Unorm,
-                            width,
-                            height,
-                        )
-                    };
-                    if alloc {
-                        self.last_layer_metrics.allocation_count += 1;
-                    }
+                    self.last_layer_metrics.allocation_count += 1;
                 }
             }
             // Pass 2: finalize layer uniforms and UV scales against each slot's backing texture size.
@@ -2569,8 +2592,10 @@ impl NativeEngine {
             ),
             SpanTarget::LayerSlot(s) => (
                 &self.layer_slots[s].view,
-                self.layer_slots[s].width,
-                self.layer_slots[s].height,
+                self.layer_slots[s].width.min(self.layer_slots[s].tex_width),
+                self.layer_slots[s]
+                    .height
+                    .min(self.layer_slots[s].tex_height),
                 self.layer_slots[s].fast_bg.as_ref(),
                 self.layer_slots[s].text_clip_bg.as_ref(),
                 self.layer_slots[s].vector_bg.as_ref(),
@@ -2578,8 +2603,12 @@ impl NativeEngine {
             ),
             SpanTarget::GroupPage(p) => (
                 &self.group_page_slots[p].view,
-                self.group_page_slots[p].width,
-                self.group_page_slots[p].height,
+                self.group_page_slots[p]
+                    .width
+                    .min(self.group_page_slots[p].tex_width),
+                self.group_page_slots[p]
+                    .height
+                    .min(self.group_page_slots[p].tex_height),
                 self.group_page_slots[p].fast_bg.as_ref(),
                 self.group_page_slots[p].text_clip_bg.as_ref(),
                 self.group_page_slots[p].vector_bg.as_ref(),
@@ -2589,8 +2618,8 @@ impl NativeEngine {
                 let ms = self.mask_slot.as_ref().expect("mask_slot");
                 (
                     &ms.view,
-                    ms.width,
-                    ms.height,
+                    ms.width.min(ms.tex_width),
+                    ms.height.min(ms.tex_height),
                     ms.fast_bg.as_ref(),
                     ms.text_clip_bg.as_ref(),
                     ms.vector_bg.as_ref(),
@@ -2621,6 +2650,7 @@ impl NativeEngine {
 
         let mut last_scissor: Option<ScissorRect> = None;
         let mut last_family: u8 = u8::MAX;
+        let mut last_atlas_page: u16 = u16::MAX;
 
         for (local_i, draw) in self.scratch.encoded_draws[draws_start..draws_end]
             .iter()
@@ -2708,37 +2738,49 @@ impl NativeEngine {
                         self.counters.draw_call_count += 1;
                     }
                 }
-                EncodedDraw::UprightGlyph { first, count, .. } => {
+                EncodedDraw::UprightGlyph {
+                    first,
+                    count,
+                    atlas_page,
+                    ..
+                } => {
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb)) = (
                         &p_upright,
                         text_bg,
-                        self.glyph_atlas.bind_group(),
+                        self.glyph_atlas.bind_group_for_page(*atlas_page),
                         self.upright_glyph_buf.buffer(),
                     ) {
-                        if last_family != 3 {
+                        if last_family != 3 || last_atlas_page != *atlas_page {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = 3;
+                            last_atlas_page = *atlas_page;
                         }
                         pass.draw(0..6, *first..(*first + *count));
                         self.counters.draw_call_count += 1;
                     }
                 }
-                EncodedDraw::ClipGlyph { first, count, .. } => {
+                EncodedDraw::ClipGlyph {
+                    first,
+                    count,
+                    atlas_page,
+                    ..
+                } => {
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb)) = (
                         &p_clip_glyph,
                         text_bg,
-                        self.glyph_atlas.bind_group(),
+                        self.glyph_atlas.bind_group_for_page(*atlas_page),
                         self.clip_glyph_buf.buffer(),
                     ) {
-                        if last_family != 4 {
+                        if last_family != 4 || last_atlas_page != *atlas_page {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = 4;
+                            last_atlas_page = *atlas_page;
                         }
                         pass.draw(0..6, *first..(*first + *count));
                         self.counters.draw_call_count += 1;
@@ -2785,6 +2827,7 @@ impl NativeEngine {
                 EncodedDraw::Path {
                     first_index,
                     index_count,
+                    atlas_page,
                     inline_clip_count,
                     ..
                 } => {
@@ -2796,11 +2839,11 @@ impl NativeEngine {
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb), Some(ib)) = (
                         pipe,
                         vec_bg,
-                        self.path_atlas.bind_group(),
+                        self.path_atlas.bind_group_for_page(*atlas_page),
                         self.path_vertex_buf.buffer(),
                         self.path_index_buf.buffer(),
                     ) {
-                        if use_mask || last_family != 6 {
+                        if use_mask || last_family != 6 || last_atlas_page != *atlas_page {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
@@ -2816,6 +2859,7 @@ impl NativeEngine {
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                             last_family = if use_mask { u8::MAX } else { 6 };
+                            last_atlas_page = *atlas_page;
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;
@@ -3503,8 +3547,25 @@ impl NativeEngine {
             return;
         }
         self.layer_slots[slot_idx].ensure_effect_scratch(&self.device);
-        let w = self.layer_slots[slot_idx].width;
-        let h = self.layer_slots[slot_idx].height;
+        let w = self.layer_slots[slot_idx]
+            .width
+            .min(self.layer_slots[slot_idx].tex_width);
+        let h = self.layer_slots[slot_idx]
+            .height
+            .min(self.layer_slots[slot_idx].tex_height);
+        let exact_size =
+            self.layer_slots[slot_idx].tex_width == w && self.layer_slots[slot_idx].tex_height == h;
+        if !exact_size && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex {
+            encoder.copy_texture_to_texture(
+                self.layer_slots[slot_idx].texture.as_image_copy(),
+                src_tex.as_image_copy(),
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let h_pipe = if do_x {
             Some(
                 self.pipelines
@@ -3524,6 +3585,11 @@ impl NativeEngine {
         let u_x = do_x.then(|| self.make_blur_uniform(sigma_x, kernel_type));
         let u_y = do_y.then(|| self.make_blur_uniform(sigma_y, kernel_type));
         let slot = &self.layer_slots[slot_idx];
+        let src_view = if exact_size {
+            &slot.view
+        } else {
+            slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+        };
         let (Some(v1), Some(v2), Some(t1), Some(t2)) = (
             &slot.scratch_view,
             &slot.scratch_view2,
@@ -3541,7 +3607,7 @@ impl NativeEngine {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                            resource: wgpu::BindingResource::TextureView(src_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -3592,7 +3658,7 @@ impl NativeEngine {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                            resource: wgpu::BindingResource::TextureView(src_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -3622,7 +3688,7 @@ impl NativeEngine {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                            resource: wgpu::BindingResource::TextureView(src_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -3670,8 +3736,25 @@ impl NativeEngine {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.layer_slots[slot_idx].ensure_effect_scratch(&self.device);
-        let w = self.layer_slots[slot_idx].width;
-        let h = self.layer_slots[slot_idx].height;
+        let w = self.layer_slots[slot_idx]
+            .width
+            .min(self.layer_slots[slot_idx].tex_width);
+        let h = self.layer_slots[slot_idx]
+            .height
+            .min(self.layer_slots[slot_idx].tex_height);
+        let exact_size =
+            self.layer_slots[slot_idx].tex_width == w && self.layer_slots[slot_idx].tex_height == h;
+        if !exact_size && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex {
+            encoder.copy_texture_to_texture(
+                self.layer_slots[slot_idx].texture.as_image_copy(),
+                src_tex.as_image_copy(),
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let do_x = sigma_x.is_finite() && sigma_x > 0.0;
         let do_y = sigma_y.is_finite() && sigma_y > 0.0;
 
@@ -3686,6 +3769,11 @@ impl NativeEngine {
                 .pipelines
                 .get_compute(PipelineKey::BlurVertical, &mut self.counters);
             let slot = &self.layer_slots[slot_idx];
+            let src_view = if exact_size {
+                &slot.view
+            } else {
+                slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+            };
             let (Some(v1), Some(v2)) = (&slot.scratch_view, &slot.scratch_view2) else {
                 return;
             };
@@ -3695,7 +3783,7 @@ impl NativeEngine {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                        resource: wgpu::BindingResource::TextureView(src_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3743,6 +3831,11 @@ impl NativeEngine {
                 .pipelines
                 .get_compute(PipelineKey::BlurHorizontal, &mut self.counters);
             let slot = &self.layer_slots[slot_idx];
+            let src_view = if exact_size {
+                &slot.view
+            } else {
+                slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+            };
             let Some(v2) = &slot.scratch_view2 else {
                 return;
             };
@@ -3752,7 +3845,7 @@ impl NativeEngine {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                        resource: wgpu::BindingResource::TextureView(src_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3779,6 +3872,11 @@ impl NativeEngine {
                 .pipelines
                 .get_compute(PipelineKey::BlurVertical, &mut self.counters);
             let slot = &self.layer_slots[slot_idx];
+            let src_view = if exact_size {
+                &slot.view
+            } else {
+                slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+            };
             let Some(v2) = &slot.scratch_view2 else {
                 return;
             };
@@ -3788,7 +3886,7 @@ impl NativeEngine {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                        resource: wgpu::BindingResource::TextureView(src_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3845,6 +3943,11 @@ impl NativeEngine {
             .pipelines
             .get_compute(PipelineKey::DropShadowCompose, &mut self.counters);
         let slot = &self.layer_slots[slot_idx];
+        let src_view = if exact_size {
+            &slot.view
+        } else {
+            slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+        };
         let (Some(v1), Some(v2), Some(t1)) =
             (&slot.scratch_view, &slot.scratch_view2, &slot.scratch_tex)
         else {
@@ -3856,7 +3959,7 @@ impl NativeEngine {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&slot.view),
+                    resource: wgpu::BindingResource::TextureView(src_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

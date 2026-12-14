@@ -23414,6 +23414,24 @@
       "file": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
       "pattern": "EngineMemoryProfileBrowser = 256UL;[\\s\\S]*?public partial struct NativeTextScalar[\\s\\S]*?public partial struct NativeTextShapingGlyph",
       "law": "ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.managed_contract_struct_sizes_match_cpp_abi"
+    },
+    {
+      "id": "src.native_scene.atlas_overflow_preserves_archived_pages",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/atlas.rs",
+      "pattern": "self\\.archived_pages\\.push\\(ArchivedAtlasPage",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_atlas_clamp_bounds_and_mono"
+    },
+    {
+      "id": "src.native_scene.layer_slot_high_water_mark_no_effect_shrink",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+      "pattern": "self\\.layer_slots\\[slot\\]\\.ensure_capacity\\(",
+      "law": "ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent.recreate_effect_scratch_on_extent_change_no_stale_clip"
+    },
+    {
+      "id": "src.native_scene.glyph_rgb_scissor_clamped_to_target",
+      "file": "src/ProGPU.Rust/src/native_scene/engine_resources/glyph_rgb/gpu.rs",
+      "pattern": "let\\s+sw\\s*=\\s*s\\.width\\.min\\(target_w\\.saturating_sub\\(sx\\)\\);",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineResourcesFilesPart01.engine_resources_glyph_rgb_gpu_stride_align_idempotent"
     }
   ]
 }
