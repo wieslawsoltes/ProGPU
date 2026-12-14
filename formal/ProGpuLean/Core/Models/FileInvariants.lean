@@ -13,7 +13,7 @@
   - Premultiplied 8-bit color channel bounds & non-negative rect extents
 -/
 
-namespace ProGpuLean.Core.FileInvariants
+namespace ProGpuLean.Core.Models.FileInvariants
 
 /-- Round `n` up to the next multiple of `a` (identity when `a = 0`). -/
 def alignUp (n a : Nat) : Nat :=
@@ -23,7 +23,7 @@ def alignUp (n a : Nat) : Nat :=
 def divCeil (n d : Nat) : Nat :=
   if d = 0 then 0 else (n + d - 1) / d
 
-theorem alignUp_ge {n a : Nat} (ha : 0 < a) : n ≤ alignUp n a := by
+theorem align_up_ge {n a : Nat} (ha : 0 < a) : n ≤ alignUp n a := by
   unfold alignUp
   have hne : a ≠ 0 := Nat.ne_of_gt ha
   simp only [hne, ite_false]
@@ -32,12 +32,12 @@ theorem alignUp_ge {n a : Nat} (ha : 0 < a) : n ≤ alignUp n a := by
   have hmul : a * ((n + a - 1) / a) = ((n + a - 1) / a) * a := Nat.mul_comm _ _
   omega
 
-theorem alignUp_dvd {n a : Nat} (ha : 0 < a) : alignUp n a % a = 0 := by
+theorem align_up_dvd {n a : Nat} (ha : 0 < a) : alignUp n a % a = 0 := by
   unfold alignUp
   have hne : a ≠ 0 := Nat.ne_of_gt ha
   simp [hne]
 
-theorem alignUp_idempotent {n a : Nat} (ha : 0 < a) :
+theorem align_up_idempotent {n a : Nat} (ha : 0 < a) :
     alignUp (alignUp n a) a = alignUp n a := by
   unfold alignUp
   have hne : a ≠ 0 := Nat.ne_of_gt ha
@@ -49,7 +49,7 @@ theorem alignUp_idempotent {n a : Nat} (ha : 0 < a) :
   have hlt : (a - 1) / a = 0 := Nat.div_eq_of_lt (by omega)
   rw [hlt, Nat.add_zero]
 
-theorem divCeil_mul_ge {n d : Nat} (hd : 0 < d) : n ≤ divCeil n d * d := by
+theorem div_ceil_mul_ge {n d : Nat} (hd : 0 < d) : n ≤ divCeil n d * d := by
   unfold divCeil
   have hne : d ≠ 0 := Nat.ne_of_gt hd
   simp only [hne, ite_false]
@@ -61,13 +61,13 @@ theorem divCeil_mul_ge {n d : Nat} (hd : 0 < d) : n ≤ divCeil n d * d := by
 theorem workgroup_dispatch_covers {wx wy wz w h : Nat}
     (hx : 0 < wx) (hy : 0 < wy) (hz : 0 < wz) :
     0 < wx * wy * wz ∧ w ≤ divCeil w wx * wx ∧ h ≤ divCeil h wy * wy :=
-  ⟨Nat.mul_pos (Nat.mul_pos hx hy) hz, divCeil_mul_ge hx, divCeil_mul_ge hy⟩
+  ⟨Nat.mul_pos (Nat.mul_pos hx hy) hz, div_ceil_mul_ge hx, div_ceil_mul_ge hy⟩
 
 /-- Clamp a natural number into `[lo, hi]`. -/
 def clampNat (lo hi x : Nat) : Nat :=
   if x < lo then lo else if hi < x then hi else x
 
-theorem clampNat_bounds {lo hi x : Nat} (h : lo ≤ hi) :
+theorem clamp_nat_bounds {lo hi x : Nat} (h : lo ≤ hi) :
     lo ≤ clampNat lo hi x ∧ clampNat lo hi x ≤ hi := by
   unfold clampNat
   by_cases h1 : x < lo
@@ -76,7 +76,7 @@ theorem clampNat_bounds {lo hi x : Nat} (h : lo ≤ hi) :
     · simp only [h1, h2, ite_false, ite_true]; omega
     · simp only [h1, h2, ite_false]; omega
 
-theorem clampNat_idempotent {lo hi x : Nat} (h : lo ≤ hi) :
+theorem clamp_nat_idempotent {lo hi x : Nat} (h : lo ≤ hi) :
     clampNat lo hi (clampNat lo hi x) = clampNat lo hi x := by
   unfold clampNat
   by_cases h1 : x < lo
@@ -91,7 +91,7 @@ theorem clampNat_idempotent {lo hi x : Nat} (h : lo ≤ hi) :
       simp only [hnl, hnh, ite_false]
     · simp only [h1, h2, ite_false]
 
-theorem clampNat_mono {lo hi x y : Nat} (h : lo ≤ hi) (hxy : x ≤ y) :
+theorem clamp_nat_mono {lo hi x y : Nat} (h : lo ≤ hi) (hxy : x ≤ y) :
     clampNat lo hi x ≤ clampNat lo hi y := by
   unfold clampNat
   by_cases hx1 : x < lo <;> by_cases hx2 : hi < x <;>
@@ -102,7 +102,7 @@ theorem clampNat_mono {lo hi x y : Nat} (h : lo ≤ hi) (hxy : x ≤ y) :
 def clampInt (lo hi x : Int) : Int :=
   if x < lo then lo else if hi < x then hi else x
 
-theorem clampInt_bounds {lo hi x : Int} (h : lo ≤ hi) :
+theorem clamp_int_bounds {lo hi x : Int} (h : lo ≤ hi) :
     lo ≤ clampInt lo hi x ∧ clampInt lo hi x ≤ hi := by
   unfold clampInt
   by_cases h1 : x < lo
@@ -111,7 +111,7 @@ theorem clampInt_bounds {lo hi x : Int} (h : lo ≤ hi) :
     · simp only [h1, h2, ite_false, ite_true]; omega
     · simp only [h1, h2, ite_false]; omega
 
-theorem clampInt_idempotent {lo hi x : Int} (h : lo ≤ hi) :
+theorem clamp_int_idempotent {lo hi x : Int} (h : lo ≤ hi) :
     clampInt lo hi (clampInt lo hi x) = clampInt lo hi x := by
   unfold clampInt
   by_cases h1 : x < lo
@@ -126,7 +126,7 @@ theorem clampInt_idempotent {lo hi x : Int} (h : lo ≤ hi) :
       simp only [hnl, hnh, ite_false]
     · simp only [h1, h2, ite_false]
 
-theorem clampInt_mono {lo hi x y : Int} (h : lo ≤ hi) (hxy : x ≤ y) :
+theorem clamp_int_mono {lo hi x y : Int} (h : lo ≤ hi) (hxy : x ≤ y) :
     clampInt lo hi x ≤ clampInt lo hi y := by
   unfold clampInt
   by_cases hx1 : x < lo <;> by_cases hx2 : hi < x <;>
@@ -137,7 +137,7 @@ theorem clampInt_mono {lo hi x y : Int} (h : lo ≤ hi) (hxy : x ≤ y) :
 def growCap (cur req maxCap : Nat) : Nat :=
   min maxCap (max req (cur * 2))
 
-theorem growCap_bounds {cur req maxCap : Nat} (hreq : req ≤ maxCap) :
+theorem grow_cap_bounds {cur req maxCap : Nat} (hreq : req ≤ maxCap) :
     req ≤ growCap cur req maxCap ∧ growCap cur req maxCap ≤ maxCap := by
   unfold growCap; omega
 
@@ -178,7 +178,7 @@ structure LifecycleState where
 def closeLifecycle (s : LifecycleState) : LifecycleState :=
   { isOpen := false, generation := s.generation + 1 }
 
-theorem closeLifecycle_laws (s : LifecycleState) :
+theorem close_lifecycle_laws (s : LifecycleState) :
     (closeLifecycle s).isOpen = false ∧
     s.generation < (closeLifecycle s).generation ∧
     (closeLifecycle (closeLifecycle s)).isOpen = false := by
@@ -198,7 +198,7 @@ def PropSlot.setLocal {α : Type} (s : PropSlot α) (v : α) : PropSlot α :=
 def PropSlot.clearLocal {α : Type} (s : PropSlot α) : PropSlot α :=
   { s with localVal := none }
 
-theorem propSlot_laws {α : Type} (s : PropSlot α) (v : α) :
+theorem prop_slot_laws {α : Type} (s : PropSlot α) (v : α) :
     (s.setLocal v).effective = v ∧
     (s.setLocal v).clearLocal.effective = s.defaultVal ∧
     s.clearLocal.clearLocal = s.clearLocal := by
@@ -220,11 +220,11 @@ theorem premul8_bounds {c a : Nat} (hc : c ≤ 255) (ha : a ≤ 255) :
 def rectDim (v : Int) : Int :=
   if v < 0 then 0 else v
 
-theorem rectDim_laws (v : Int) :
+theorem rect_dim_laws (v : Int) :
     0 ≤ rectDim v ∧ rectDim (rectDim v) = rectDim v := by
   unfold rectDim
   by_cases h : v < 0
   · simp [h]
   · simp [h]; omega
 
-end ProGpuLean.Core.FileInvariants
+end ProGpuLean.Core.Models.FileInvariants

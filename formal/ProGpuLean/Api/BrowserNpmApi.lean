@@ -6,6 +6,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Api.BrowserNpmApi
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Row-vector affine transform tuple `[m11, m12, m21, m22, m31, m32]` (`index.d.ts`). -/
 structure Affine2D where
@@ -27,8 +28,8 @@ def Affine2D.apply (t : Affine2D) (x y : Int) : Int × Int :=
     and `Color`/`Rect` arities are 4 while `Transform` arity is 6. -/
 theorem npm_api_transform_and_stroke_enum_invariants (x y : Int) :
     Affine2D.identity.apply x y = (x, y) ∧
-    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2, 3] = true ∧
-    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2] = true := by
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2] = true := by
   refine ⟨?_, by decide, by decide⟩
   simp [Affine2D.identity, Affine2D.apply]
 
@@ -37,10 +38,10 @@ theorem npm_api_transform_and_stroke_enum_invariants (x y : Int) :
 theorem npm_scene_builder_stack_and_packet_alignment (depth cmdCount byteLen : Nat) :
     (depth + 1) - 1 = depth ∧
     cmdCount < cmdCount + 1 ∧
-    byteLen ≤ ProGpuLean.Core.FileInvariants.alignUp byteLen 8 ∧
-    ProGpuLean.Core.FileInvariants.alignUp byteLen 8 % 8 = 0 :=
+    byteLen ≤ ProGpuLean.Core.Models.FileInvariants.alignUp byteLen 8 ∧
+    ProGpuLean.Core.Models.FileInvariants.alignUp byteLen 8 % 8 = 0 :=
   ⟨by omega, by omega,
-   ProGpuLean.Core.FileInvariants.alignUp_ge (by decide),
-   ProGpuLean.Core.FileInvariants.alignUp_dvd (by decide)⟩
+   ProGpuLean.Core.Models.FileInvariants.align_up_ge (by decide),
+   ProGpuLean.Core.Models.FileInvariants.align_up_dvd (by decide)⟩
 
 end ProGpuLean.Api.BrowserNpmApi

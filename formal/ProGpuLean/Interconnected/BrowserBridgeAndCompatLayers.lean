@@ -10,6 +10,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Browser Bridge dense flat `HandleSlot` (`progpu_native_browser_bridge.cpp`):
     slot `0` is reserved null sentinel; live handles satisfy `1 <= h < slotsLen`;
@@ -77,12 +78,12 @@ def addDirtyRectCount (cur : Nat) : Nat :=
 
 theorem compat_layers_dirty_cap_dp_and_premul_composition
     (cur : Nat) (hcur : cur ≤ dirtyRectCap)
-    (slot : ProGpuLean.Core.FileInvariants.PropSlot Int) (v : Int)
+    (slot : ProGpuLean.Core.Models.FileInvariants.PropSlot Int) (v : Int)
     (c a : Nat) (ha : a ≤ 255) :
     addDirtyRectCount cur ≤ dirtyRectCap ∧
     (slot.setLocal v).effective = v ∧
     min c a ≤ a ∧ a ≤ 255 := by
-  refine ⟨?_, (ProGpuLean.Core.FileInvariants.propSlot_laws slot v).1, by omega, ha⟩
+  refine ⟨?_, (ProGpuLean.Core.Models.FileInvariants.prop_slot_laws slot v).1, by omega, ha⟩
   unfold addDirtyRectCount dirtyRectCap at *
   by_cases hlt : cur < 64 <;> simp [hlt] <;> omega
 

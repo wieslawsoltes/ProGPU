@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.RasterAndBatching
 -/
 
-namespace ProGpuLean.Vector
+namespace ProGpuLean.Core.Models.RasterAndBatching
 
 /-- Exact integer/ring 2D row-vector affine matrix `[m11, m12, m21, m22, m31, m32]`. -/
 structure Affine2D where
@@ -52,4 +52,8 @@ def Aabb.union (a b : Aabb) : Aabb :=
   { minX := min a.minX b.minX, minY := min a.minY b.minY
     maxX := max a.maxX b.maxX, maxY := max a.maxY b.maxY }
 
-end ProGpuLean.Vector
+def Aabb.containsPoint (b : Aabb) (px py : Int) : Bool :=
+  decide (b.minX ≤ px) && decide (px ≤ b.maxX) &&
+  decide (b.minY ≤ py) && decide (py ≤ b.maxY)
+
+end ProGpuLean.Core.Models.RasterAndBatching

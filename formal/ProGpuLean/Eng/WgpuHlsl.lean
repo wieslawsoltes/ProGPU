@@ -2,7 +2,7 @@
   # ProGpuLean.Eng.WgpuHlsl
 -/
 
-namespace ProGpuLean.Shaders
+namespace ProGpuLean.Eng.WgpuHlsl
 
 /-- Exact thread linearization from `eng/wgpu-hlsl/README.md`:
     `tid(x, y, z) = x + W * (y + H * z)` for `x < W, y < H, z < D`. -/
@@ -14,7 +14,7 @@ def delinearizeTid (W H tid : Nat) : Nat × Nat × Nat :=
   (tid % W, (tid / W) % H, (tid / W) / H)
 
 /-- **Workgroup Thread Linearization Range Theorem**: `tid < W * H * D`. -/
-theorem linearizeTid_lt (W H D x y z : Nat) (hx : x < W) (hy : y < H) (hz : z < D) :
+theorem linearize_tid_lt (W H D x y z : Nat) (hx : x < W) (hy : y < H) (hz : z < D) :
     linearizeTid W H x y z < W * (H * D) := by
   unfold linearizeTid
   have h1 : y + H * z < H * D := by
@@ -64,4 +64,4 @@ theorem hlsl_zero_init_exact_partition (T i : Nat) (hT : T > 0) :
       rw [← heq, Nat.add_mul_div_right tid k hT, Nat.div_eq_of_lt hlt, Nat.zero_add]
     exact Prod.ext htid hk
 
-end ProGpuLean.Shaders
+end ProGpuLean.Eng.WgpuHlsl

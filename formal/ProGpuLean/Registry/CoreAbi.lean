@@ -1,133 +1,69 @@
 import ProGpuLean.Core.LawEntry
 
-namespace ProGpuLean.Registry
+namespace ProGpuLean.Registry.CoreAbi
+open ProGpuLean.Core.LawEntry
 
-def lawsCoreAbi : List LawEntry := [
-  { theoremName := "ProGpuLean.Shaders.linearizeTid_lt"
-    subsystem   := "Shaders"
-    sourceFile  := "eng/wgpu-hlsl/README.md"
-    sourceLines := "L1-L35"
-    summary     := "3D workgroup thread linearization tid = x + W*(y + H*z) always lies in [0, W*H*D)." },
-  { theoremName := "ProGpuLean.Shaders.delinearize_linearize"
-    subsystem   := "Shaders"
-    sourceFile  := "eng/wgpu-hlsl/README.md"
-    sourceLines := "L1-L35"
-    summary     := "Workgroup thread linearization is a bijection between 3D local invocation IDs and [0, W*H*D)." },
-  { theoremName := "ProGpuLean.Shaders.hlsl_zero_init_exact_partition"
-    subsystem   := "Shaders"
-    sourceFile  := "eng/wgpu-hlsl/README.md"
-    sourceLines := "L16-L35"
-    summary     := "Distributed HLSL workgroup zero-initialization writes every array index by exactly one thread (race-free)." },
-  { theoremName := "ProGpuLean.Vector.affine_mul_identity_left"
-    subsystem   := "Vector"
-    sourceFile  := "src/ProGPU.Rust/src/geometry.rs"
-    sourceLines := "L10-L80"
-    summary     := "2D Affine identity is a left identity under composition." },
-  { theoremName := "ProGpuLean.Vector.affine_mul_identity_right"
-    subsystem   := "Vector"
-    sourceFile  := "src/ProGPU.Rust/src/geometry.rs"
-    sourceLines := "L10-L80"
-    summary     := "2D Affine identity is a right identity under composition." },
-  { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_count"
-    subsystem   := "Shaders"
-    sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L265"
-    summary     := "100% ProGPU shader catalog enumerates all 136 shaders (134 shader files + 2 inline generators)." },
-  { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_unique_paths"
-    subsystem   := "Shaders"
-    sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L265"
-    summary     := "All 136 entries in the ProGPU shader catalog have strictly unique paths." },
-  { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_wgpu_limits"
-    subsystem   := "Shaders"
-    sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L265"
-    summary     := "All 136 ProGPU shaders satisfy WebGPU bind-group (< 4), workgroup (<= 256), and non-empty law invariants." },
-  { theoremName := "ProGpuLean.Shaders.progpu_shader_catalog_family_partition"
-    subsystem   := "Shaders"
-    sourceFile  := "formal/ProGpuLean/Catalogs/ShaderCatalog.lean"
-    sourceLines := "L1-L265"
-    summary     := "All 136 ProGPU shaders partition cleanly across 6 proof families (13 + 21 + 27 + 14 + 29 + 32 = 136)." },
-  { theoremName := "ProGpuLean.Text.progpu_text_catalog_count"
-    subsystem   := "Text/Catalog"
-    sourceFile  := "formal/ProGpuLean/Catalogs/TextStackCatalog.lean"
-    sourceLines := "L1-L180"
-    summary     := "100% ProGPU text-stack catalog enumerates all 58 implementation units across all 14 implementations (706 files)." },
-  { theoremName := "ProGpuLean.Text.progpu_text_catalog_unique_paths"
-    subsystem   := "Text/Catalog"
-    sourceFile  := "formal/ProGpuLean/Catalogs/TextStackCatalog.lean"
-    sourceLines := "L1-L180"
-    summary     := "All 58 ProGPU text-stack catalog entries have strictly unique paths (O(N) sorted proof)." },
-  { theoremName := "ProGpuLean.Text.progpu_text_catalog_all_valid"
-    subsystem   := "Text/Catalog"
-    sourceFile  := "formal/ProGpuLean/Catalogs/TextStackCatalog.lean"
-    sourceLines := "L1-L180"
-    summary     := "Every ProGPU text-stack unit has non-empty path, positive live file count, and audited primary law." },
-  { theoremName := "ProGpuLean.Text.progpu_text_catalog_covers_all_implementations"
-    subsystem   := "Text/Catalog"
-    sourceFile  := "formal/ProGpuLean/Catalogs/TextStackCatalog.lean"
-    sourceLines := "L1-L180"
-    summary     := "Every one of ProGPU's 14 text implementations is covered by the machine-checked text-stack catalog." },
-  { theoremName := "ProGpuLean.Scene.effect_ping_pong_hazard_free"
-    subsystem   := "Scene/Effects"
-    sourceFile  := "src/ProGPU.Rust/src/effects.rs"
-    sourceLines := "L1-L120"
-    summary     := "3-slot blur/drop-shadow ping-pong planner is universally free of read/write texture aliasing." },
-  { theoremName := "ProGpuLean.Geometry.hit_page_layout_non_overlapping"
-    subsystem   := "Geometry/HitTest"
-    sourceFile  := "src/ProGPU.Rust/src/hit_query.rs"
-    sourceLines := "L1-L120"
-    summary     := "Hit-testing GPU auxiliary page sections are 16-byte aligned and pairwise non-overlapping." },
-  { theoremName := "ProGpuLean.Geometry.canvas_save_restore_roundtrip"
-    subsystem   := "Geometry/Canvas"
-    sourceFile  := "src/ProGPU.Rust/src/canvas.rs"
-    sourceLines := "L1-L90"
-    summary     := "Canvas save/restore roundtrips depth and never underflows save_count below 1." },
-  { theoremName := "ProGpuLean.Geometry.canvas_restore_to_count_never_underflows"
-    subsystem   := "Geometry/Canvas"
-    sourceFile  := "src/ProGPU.Rust/src/canvas.rs"
-    sourceLines := "L1-L90"
-    summary     := "Canvas restore_to_count clamps target >= 1 and never increases stack depth." },
-  { theoremName := "ProGpuLean.Imaging.picture_archive_command_count_bounded"
-    subsystem   := "Imaging/Archive"
-    sourceFile  := "src/ProGPU.Rust/src/picture_archive.rs"
-    sourceLines := "L1-L120"
-    summary     := "PictureArchive v10 pre-allocation guard count * 136 <= remaining blocks OOM command bombs." },
-  { theoremName := "ProGpuLean.progpu_codebase_catalog_count"
-    subsystem   := "Codebase/Catalog"
-    sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"
-    sourceLines := "L1-L260"
-    summary     := "100.0% ProGPU codebase catalog enumerates all 102 units (3,853 live source files) across all 10 domains." },
-  { theoremName := "ProGpuLean.progpu_codebase_catalog_unique_paths"
-    subsystem   := "Codebase/Catalog"
-    sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"
-    sourceLines := "L1-L260"
-    summary     := "All 102 ProGPU codebase catalog entries have strictly unique paths (O(N) chunked sorted proof)." },
-  { theoremName := "ProGpuLean.progpu_codebase_catalog_all_valid"
-    subsystem   := "Codebase/Catalog"
-    sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"
-    sourceLines := "L1-L260"
-    summary     := "Every ProGPU codebase unit has non-empty path, positive live file count, and kernel-audited primary law." },
-  { theoremName := "ProGpuLean.progpu_codebase_catalog_covers_all_domains"
-    subsystem   := "Codebase/Catalog"
-    sourceFile  := "formal/ProGpuLean/CodebaseCatalog.lean"
-    sourceLines := "L1-L260"
-    summary     := "Every one of ProGPU's 10 architectural domains is covered by the machine-checked codebase catalog." },
-  { theoremName := "ProGpuLean.Runtime.npm_wasm_magic_and_flat_name_valid"
-    subsystem   := "Packaging/Npm"
-    sourceFile  := "eng/progpu-pack-npm.mjs"
-    sourceLines := "L44-L95"
-    summary     := "npm runtime pack validates WebAssembly v1 magic header and flat archive path without directory traversal." },
-  { theoremName := "ProGpuLean.Runtime.nuget_runtime_closures_distinct_and_complete"
-    subsystem   := "Packaging/NuGet"
-    sourceFile  := "eng/progpu-package-list.sh"
-    sourceLines := "L128-L190"
-    summary     := "Avalonia (11) and Drawing (14) NuGet runtime package closures have distinct entries containing Native.Sdk and BinaryCompatibility." },
-  { theoremName := "ProGpuLean.DirectNativeRust.native_include_conv_kernel_indices_in_bounds"
-    subsystem   := "Native/ABI"
-    sourceFile  := "src/ProGPU.Native/include/progpu_native_layer_effects.h"
-    sourceLines := "L22-L72"
-    summary     := "5x5 layer-effect convolution kernel bounds cols*rows <= 25 with center and 180-deg indices in bounds." }
+def laws : List LawEntry := [
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.NativeAbiBridge.native_abi_capability_bits_fit_u64_and_distinct" "Bridge/CppAbi" "src/ProGPU.Native/include/progpu_native.h" "L22-L87" "All 55 ProGPU native capability masks (bits 0..54) fit strictly in u64 and are pairwise distinct powers of two.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.NativeAbiBridge.native_abi_constants_verified" "Bridge/CppAbi" "src/ProGPU.Native/include/progpu_native.h" "L22-L158" "C ABI version 5, scene stream magic 0x31534750, endian marker 0x01020304, stack/layer limits, and 20 resource kinds verified.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_bounded_clamp_order_safe" "coreAbi" "src/ProGPU.Native/include/progpu_native.h" "L3108-L3123" "progpu_native.h: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_browser_module_exports_contract" "coreAbi" "src/ProGPU.Native/include/progpu_native_browser.h" "L1-L21" "progpu_native_browser.h: 1 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_com_guid_type_contract" "coreAbi" "src/ProGPU.Native/include/progpu_native_com.hpp" "L25-L50" "progpu_native_com.hpp (`guid` + 3 more): 4 distinct declared types satisfy PropSlot state-update & reset laws.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_compression_compression_error_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_compression.hpp" "L8-L19" "progpu_native_compression.hpp (`compression_error`): 6 enum discriminants are pairwise distinct and clamping raw tags into [0, 5] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_dawn_module_exports_contract" "coreAbi" "src/ProGPU.Native/include/progpu_native_dawn.h" "L1-L21" "progpu_native_dawn.h: 1 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_direct2d_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Native/include/progpu_native_direct2d.h" "L118-L138" "progpu_native_direct2d.h: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_direct2d_compat_stroke_transform_type_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_direct2d_compat.hpp" "L25-L33" "progpu_native_direct2d_compat.hpp (`stroke_transform_type`): 3 enum discriminants are pairwise distinct and clamping raw tags into [0, 2] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_direct2d_core_arc_segment_f_type_contract" "coreAbi" "src/ProGPU.Native/include/progpu_native_direct2d_core.hpp" "L29-L54" "progpu_native_direct2d_core.hpp (`arc_segment_f` + 3 more): 4 distinct declared types satisfy PropSlot state-update & reset laws.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_direct2d_scene_submission_type_contract" "coreAbi" "src/ProGPU.Native/include/progpu_native_direct2d_scene_submission.hpp" "L13-L23" "progpu_native_direct2d_scene_submission.hpp (`scene_submission_stage`): 5 enum discriminants are pairwise distinct and clamping raw tags into [0, 4] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_document_flow_stride_align_idempotent" "coreAbi" "src/ProGPU.Native/include/progpu_native_document_flow.h" "L64-L79" "progpu_native_document_flow.h: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_geometry_types_arc_sweep_direction_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_geometry_types.hpp" "L83-L90" "progpu_native_geometry_types.hpp (`arc_sweep_direction`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_hit_testing_hit_test_build_error_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_hit_testing.hpp" "L11-L20" "progpu_native_hit_testing.hpp (`hit_test_build_error`): 4 enum discriminants are pairwise distinct and clamping raw tags into [0, 3] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_image_image_error_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_image.hpp" "L10-L24" "progpu_native_image.hpp (`image_error`): 9 enum discriminants are pairwise distinct and clamping raw tags into [0, 8] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds" "Native/ABI" "src/ProGPU.Native/include/progpu_native_layer_effects.h" "L22-L72" "5x5 layer-effect convolution kernel bounds cols*rows <= 25 with center and 180-deg indices in bounds.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_mil_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Native/include/progpu_native_mil.h" "L102-L122" "progpu_native_mil.h: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_mil_status_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_mil.hpp" "L16-L33" "progpu_native_mil.hpp (`status`): 12 enum discriminants are pairwise distinct and clamping raw tags into [0, 11] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_mil_commands_generated_bitflags_pairwise_disjoint" "coreAbi" "src/ProGPU.Native/include/progpu_native_mil_commands.generated.hpp" "L12-L26" "progpu_native_mil_commands.generated.hpp: 8 extracted bitflag masks are pairwise disjoint (m_i &&& m_j = 0) and pairwise distinct.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_ray_tracing_module_exports_contract" "coreAbi" "src/ProGPU.Native/include/progpu_native_ray_tracing.h" "L1-L21" "progpu_native_ray_tracing.h: 1 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_scene_builder_scene_build_error_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_scene_builder.hpp" "L15-L27" "progpu_native_scene_builder.hpp (`scene_build_error`): 7 enum discriminants are pairwise distinct and clamping raw tags into [0, 6] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_font_error_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_text.hpp" "L18-L34" "progpu_native_text.hpp (`font_error`): 11 enum discriminants are pairwise distinct and clamping raw tags into [0, 10] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_flow_align_1_idempotent" "coreAbi" "src/ProGPU.Native/include/progpu_native_text_flow.h" "L60-L75" "progpu_native_text_flow.h: alignment/stride rounding to 1B is >= input, divisible by 1, and idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_hinting_progpu_native_font_outline_policy_discriminants_valid" "coreAbi" "src/ProGPU.Native/include/progpu_native_text_hinting.h" "L23-L32" "progpu_native_text_hinting.h (`progpu_native_font_outline_policy`): 4 enum discriminants are pairwise distinct and clamping raw tags into [0, 3] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_interaction_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Native/include/progpu_native_text_interaction.h" "L172-L192" "progpu_native_text_interaction.h: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_source_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Native/include/progpu_native_text_source.h" "L153-L173" "progpu_native_text_source.h: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_source_resource_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Native/include/progpu_native_text_source_resource.h" "L49-L69" "progpu_native_text_source_resource.h: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Include.RootFiles.progpu_native_text_styles_stride_align_idempotent" "coreAbi" "src/ProGPU.Native/include/progpu_native_text_styles.h" "L59-L74" "progpu_native_text_styles.h: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.backdrop_backdrop_material_kind_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/backdrop.rs" "L8-L18" "backdrop.rs (`BackdropMaterialKind`): 5 enum discriminants are pairwise distinct and clamping raw tags into [0, 4] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.canvas_restore_to_count_never_underflows" "Geometry/Canvas" "src/ProGPU.Rust/src/canvas.rs" "L1-L90" "Canvas restore_to_count clamps target >= 1 and never increases stack depth.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.canvas_save_restore_roundtrip" "Geometry/Canvas" "src/ProGPU.Rust/src/canvas.rs" "L1-L90" "Canvas save/restore roundtrips depth and never underflows save_count below 1.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.composition_bounded_clamp_order_safe" "coreAbi" "src/ProGPU.Rust/src/composition.rs" "L88-L103" "composition.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.effect_ping_pong_hazard_free" "Scene/Effects" "src/ProGPU.Rust/src/effects.rs" "L1-L120" "3-slot blur/drop-shadow ping-pong planner is universally free of read/write texture aliasing.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.font_font_error_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/font.rs" "L99-L115" "font.rs (`FontError`): 11 enum discriminants are pairwise distinct and clamping raw tags into [1, 12] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left" "Vector" "src/ProGPU.Rust/src/geometry.rs" "L10-L80" "2D Affine identity is a left identity under composition.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_right" "Vector" "src/ProGPU.Rust/src/geometry.rs" "L10-L80" "2D Affine identity is a right identity under composition.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.hit_page_layout_non_overlapping" "Geometry/HitTest" "src/ProGPU.Rust/src/hit_query.rs" "L1-L120" "Hit-testing GPU auxiliary page sections are 16-byte aligned and pairwise non-overlapping.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.image_image_alpha_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/image.rs" "L84-L91" "image.rs (`ImageAlpha`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.image_effect_image_effect_source_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/image_effect.rs" "L309-L316" "image_effect.rs (`ImageEffectSource`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.image_filter_module_exports_contract" "coreAbi" "src/ProGPU.Rust/src/image_filter.rs" "L3-L23" "image_filter.rs: 16 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.lib_error_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/lib.rs" "L48-L57" "lib.rs (`Error`): 4 enum discriminants are pairwise distinct and clamping raw tags into [0, 3] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.mask_mask_operation_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/mask.rs" "L24-L31" "mask.rs (`MaskOperation`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.mesh3d_render_mode3_d_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/mesh3d.rs" "L45-L53" "mesh3d.rs (`RenderMode3D`): 3 enum discriminants are pairwise distinct and clamping raw tags into [0, 2] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.native_geometry_native_geometry_error_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/native_geometry.rs" "L61-L70" "native_geometry.rs (`NativeGeometryError`): 4 enum discriminants are pairwise distinct and clamping raw tags into [0, 3] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.native_scene_bitflags_pairwise_disjoint" "coreAbi" "src/ProGPU.Rust/src/native_scene.rs" "L69-L82" "native_scene.rs: 7 extracted bitflag masks are pairwise disjoint (m_i &&& m_j = 0) and pairwise distinct.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.paint_paint_style_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/paint.rs" "L17-L25" "paint.rs (`PaintStyle`): 3 enum discriminants are pairwise distinct and clamping raw tags into [0, 2] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.path_execution_preference_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/path.rs" "L32-L42" "path.rs (`ExecutionPreference`): 5 enum discriminants are pairwise distinct and clamping raw tags into [0, 4] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.picture_archive_command_count_bounded" "Imaging/Archive" "src/ProGPU.Rust/src/picture_archive.rs" "L1-L120" "PictureArchive v10 pre-allocation guard count * 136 <= remaining blocks OOM command bombs.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.ray_tracing_ray_tracing_error_type_contract" "coreAbi" "src/ProGPU.Rust/src/ray_tracing.rs" "L62-L76" "ray_tracing.rs (`RayTracingError` + 0 more): 1 distinct declared types satisfy PropSlot state-update & reset laws.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.renderer_bounded_clamp_order_safe" "coreAbi" "src/ProGPU.Rust/src/renderer.rs" "L258-L273" "renderer.rs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.runtime_effect_runtime_effect_error_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/runtime_effect.rs" "L22-L29" "runtime_effect.rs (`RuntimeEffectError`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.scene_draw_range_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/scene.rs" "L86-L113" "scene.rs (`DrawRange`): 22 enum discriminants are pairwise distinct and clamping raw tags into [0, 21] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.series_series_layout_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/series.rs" "L10-L17" "series.rs (`SeriesLayout`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.shader_clamp_bounds_and_mono" "coreAbi" "src/ProGPU.Rust/src/shader.rs" "L67-L82" "shader.rs: clamping into [0, 1] (scale 1x) preserves interval bounds, idempotence, and monotonicity.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.shader_effect_shader_sampling_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/shader_effect.rs" "L45-L52" "shader_effect.rs (`ShaderSampling`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.shader_toy_buffer_capacity_and_subslice_safe" "coreAbi" "src/ProGPU.Rust/src/shader_toy.rs" "L122-L142" "shader_toy.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.shaders_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Rust/src/shaders.rs" "L94-L114" "shaders.rs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.submission_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Rust/src/submission.rs" "L20-L40" "submission.rs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.text_module_exports_contract" "coreAbi" "src/ProGPU.Rust/src/text.rs" "L4-L24" "text.rs: 16 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.vector_fill_rule_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/vector.rs" "L142-L149" "vector.rs (`FillRule`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent."
 ]
 
-end ProGpuLean.Registry
+end ProGpuLean.Registry.CoreAbi

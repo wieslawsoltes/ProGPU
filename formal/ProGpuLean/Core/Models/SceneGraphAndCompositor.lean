@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.SceneGraphAndCompositor
 -/
 
-namespace ProGpuLean.Scene
+namespace ProGpuLean.Core.Models.SceneGraphAndCompositor
 
 def sceneMaxStackDepth : Nat := 64
 
@@ -16,6 +16,15 @@ structure ByteSpan where
   size   : Nat
   deriving DecidableEq, Repr
 
+def ByteSpan.fits (s : ByteSpan) (total : Nat) : Prop :=
+  s.offset + s.size ≤ total
+
+def ByteSpan.disjoint (a b : ByteSpan) : Prop :=
+  a.size = 0 ∨ b.size = 0 ∨ a.offset + a.size ≤ b.offset ∨ b.offset + b.size ≤ a.offset
+
+def ByteSpan.overlapsBool (a b : ByteSpan) : Bool :=
+  a.size > 0 && b.size > 0 && a.offset < b.offset + b.size && b.offset < a.offset + a.size
+
 inductive ScopeKind
   | transformClip
   | materializedLayer (bytes : Nat)
@@ -28,6 +37,17 @@ structure BuilderStack where
 
 def BuilderStack.materializedCount (s : BuilderStack) : Nat :=
   s.scopes.foldl (fun acc k => match k with | .materializedLayer _ => acc + 1 | .transformClip => acc) 0
+
+def BuilderStack.pushTransform (s : BuilderStack) : Option BuilderStack :=
+  if s.scopes.length < sceneMaxStackDepth then
+    some { s with scopes := .transformClip :: s.scopes }
+  else none
+
+def BuilderStack.pop (s : BuilderStack) : Option BuilderStack :=
+  match s.scopes with
+  | [] => none
+  | .transformClip :: rest => some { s with scopes := rest }
+  | .materializedLayer b :: rest => some { scopes := rest, currentBytes := s.currentBytes - b }
 
 def BuilderStack.pushLayer (s : BuilderStack) (bytes : Nat) : Option BuilderStack :=
   if s.scopes.length < sceneMaxStackDepth ∧
@@ -47,4 +67,4 @@ def calcBufferCapacity (current required initial maximum : Nat) : Option Nat :=
       let doubled := if current > maximum / 2 then maximum else max (current * 2) target
       some (min doubled maximum)
 
-end ProGpuLean.Scene
+end ProGpuLean.Core.Models.SceneGraphAndCompositor

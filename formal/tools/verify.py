@@ -230,6 +230,7 @@ def main() -> int:
     parser.add_argument("--proof-coverage", action="store_true", help="Run detailed proof coverage & file-hygiene gate (100%% submodules, <=300L, aligned)")
     parser.add_argument("--api-coverage", action="store_true", help="Run 100%% public API surface proof coverage gate")
     parser.add_argument("--change-gate", action="store_true", help="Run shipped-code change-proof gate and gate unit tests")
+    parser.add_argument("--naming", action="store_true", help="Run formal proof naming & organization gate and unit tests")
     parser.add_argument("--base-ref", default=None, help="Git base ref for shipped-code change-proof diff gate")
     parser.add_argument("--head-ref", default="HEAD", help="Git head ref for shipped-code change-proof diff gate")
     parser.add_argument("--oracle-test", action="store_true", help="Run Lean oracle self-tests")
@@ -241,7 +242,7 @@ def main() -> int:
 
     formal_dir = Path(__file__).resolve().parent.parent
 
-    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.api_coverage, args.change_gate, args.oracle_test, args.ast_constants, args.cross_lang_oracle, args.clean, args.all]):
+    if not any([args.build, args.audit, args.write_laws, args.contracts, args.shader_coverage, args.text_coverage, args.codebase_coverage, args.proof_coverage, args.api_coverage, args.change_gate, args.naming, args.oracle_test, args.ast_constants, args.cross_lang_oracle, args.clean, args.all]):
         args.all = True
 
     timings: list[tuple[str, float]] = []
@@ -313,6 +314,21 @@ def main() -> int:
                 timings.append((
                     "proof gate unit tests",
                     run_step("proof gate unit tests", [sys.executable, "-m", "unittest", str(gate_tests)], formal_dir),
+                ))
+        if args.all or args.naming:
+            timings.append((
+                "naming & org gate",
+                run_step(
+                    "naming & org gate",
+                    [sys.executable, str(formal_dir / "tools" / "check_naming_and_organization.py"), "--require-laws-manifest"],
+                    formal_dir,
+                ),
+            ))
+            naming_tests = formal_dir / "tools" / "test_naming_and_organization.py"
+            if naming_tests.is_file():
+                timings.append((
+                    "naming gate unit tests",
+                    run_step("naming gate unit tests", [sys.executable, "-m", "unittest", str(naming_tests)], formal_dir),
                 ))
         if args.all or args.oracle_test:
             timings.append(("oracle self-test", run_oracle_tests(formal_dir)))

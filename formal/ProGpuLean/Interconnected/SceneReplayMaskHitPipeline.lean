@@ -8,6 +8,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Interconnected.SceneReplayMaskHitPipeline
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Axis-aligned integer rectangle `[x0, x1] x [y0, y1]` for scissor & clip composition. -/
 structure ClipRect where
@@ -79,9 +80,9 @@ theorem scene_replay_layer_push_pop_stack_and_monotonic_mask_cursor (st : Replay
     zero cross-section memory aliasing between scene producer and GPU replay consumer. -/
 theorem scene_packet_four_section_non_overlapping
     (hdrBytes cmdBytes resBytes arenaBytes : Nat) :
-    let cmdOff := ProGpuLean.Core.FileInvariants.alignUp hdrBytes 8
-    let resOff := ProGpuLean.Core.FileInvariants.alignUp (cmdOff + cmdBytes) 8
-    let arenaOff := ProGpuLean.Core.FileInvariants.alignUp (resOff + resBytes) 8
+    let cmdOff := ProGpuLean.Core.Models.FileInvariants.alignUp hdrBytes 8
+    let resOff := ProGpuLean.Core.Models.FileInvariants.alignUp (cmdOff + cmdBytes) 8
+    let arenaOff := ProGpuLean.Core.Models.FileInvariants.alignUp (resOff + resBytes) 8
     let totalBytes := arenaOff + arenaBytes
     hdrBytes ≤ cmdOff ∧
     cmdOff + cmdBytes ≤ resOff ∧
@@ -90,13 +91,13 @@ theorem scene_packet_four_section_non_overlapping
     cmdOff % 8 = 0 ∧ resOff % 8 = 0 ∧ arenaOff % 8 = 0 := by
   dsimp only
   exact ⟨
-    ProGpuLean.Core.FileInvariants.alignUp_ge (by decide),
-    ProGpuLean.Core.FileInvariants.alignUp_ge (by decide),
-    ProGpuLean.Core.FileInvariants.alignUp_ge (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_ge (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_ge (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_ge (by decide),
     rfl,
-    ProGpuLean.Core.FileInvariants.alignUp_dvd (by decide),
-    ProGpuLean.Core.FileInvariants.alignUp_dvd (by decide),
-    ProGpuLean.Core.FileInvariants.alignUp_dvd (by decide)
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (by decide)
   ⟩
 
 end ProGpuLean.Interconnected.SceneReplayMaskHitPipeline

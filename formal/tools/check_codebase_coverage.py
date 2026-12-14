@@ -5,7 +5,7 @@ Verifies:
 1. 100.0% of ALL non-empty projects under `src/`, EVERY module directory under
    `src/ProGPU.Rust/src/` & `src/ProGPU.Native/src/`, plus `freetype/src`,
    `browser`, `Shaders`, `include`, and `tests` are registered in
-   `formal/codebase_manifest.json` and `formal/ProGpuLean/CodebaseCatalog.lean`.
+   `formal/codebase_manifest.json` and `formal/ProGpuLean/Catalogs/CodebaseCatalog.lean`.
 2. Zero uncovered codebase units, zero stale/phantom entries, and optional exact
    live source-file count agreement (`--strict-file-counts`).
 3. Every cataloged unit's `primaryLaw` is a kernel-audited theorem in
@@ -137,7 +137,7 @@ def main() -> int:
         laws_path = formal_dir / "laws-manifest.json"
     laws_manifest = json.loads(laws_path.read_text(encoding="utf-8"))
     contracts_data = json.loads((formal_dir / "contracts.json").read_text(encoding="utf-8"))
-    catalog_text = (formal_dir / "ProGpuLean" / "CodebaseCatalog.lean").read_text(encoding="utf-8")
+    catalog_text = (formal_dir / "ProGpuLean" / "Catalogs" / "CodebaseCatalog.lean").read_text(encoding="utf-8")
 
     audited_laws = {entry["theorem"]: entry for entry in laws_manifest.get("laws", [])}
     entries = manifest["units"]

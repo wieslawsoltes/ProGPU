@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.TextAndGlyphShaders
 -/
 
-namespace ProGpuLean.Shaders
+namespace ProGpuLean.Core.Models.TextAndGlyphShaders
 
 /-- **CRITICAL BUG PROOF (`OpenTypeShaping.wgsl:3252`, MINSTD Lehmer PRNG `u32` overflow)**:
     `a = 48271`, `m = 2147483647 = 2^31 - 1`, Schrage constants `q = 44488`, `r = 3399`.
@@ -26,4 +26,4 @@ def minstdSchrage (s : Nat) : Nat :=
   let t2 := MINSTD_R * hi
   if t1 ≥ t2 then t1 - t2 else t1 + MINSTD_M - t2
 
-end ProGpuLean.Shaders
+end ProGpuLean.Core.Models.TextAndGlyphShaders

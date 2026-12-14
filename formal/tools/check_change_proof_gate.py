@@ -369,7 +369,7 @@ def parse_substantive_lean_files_from_diff(
     substantive_files: set[str] = set()
     excluded = {
         f"formal/{pkg_prefix}/Registry.lean",
-        f"formal/{pkg_prefix}/CodebaseCatalog.lean",
+        f"formal/{pkg_prefix}/Catalogs/CodebaseCatalog.lean",
         f"formal/{pkg_prefix}.lean",
         "formal/Audit.lean",
         "formal/Oracle.lean",
@@ -607,7 +607,7 @@ def check_gate(
         laws_path = formal_dir / "laws-manifest.json"
     laws_manifest = json.loads(laws_path.read_text(encoding="utf-8"))
     contracts_data = json.loads((formal_dir / "contracts.json").read_text(encoding="utf-8"))
-    catalog_text = (formal_dir / pkg_prefix / "CodebaseCatalog.lean").read_text(encoding="utf-8")
+    catalog_text = (formal_dir / pkg_prefix / "Catalogs" / "CodebaseCatalog.lean").read_text(encoding="utf-8")
 
     audited_laws: dict[str, dict] = {
         entry["theorem"]: entry for entry in laws_manifest.get("laws", [])

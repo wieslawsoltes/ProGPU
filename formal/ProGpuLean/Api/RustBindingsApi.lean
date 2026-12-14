@@ -7,6 +7,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Api.RustBindingsApi
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Safe Rust `SceneWriter` stream buffer model: 8-byte aligned records, monotonic cursor,
     and bounded capacity ceiling. -/
@@ -22,13 +23,13 @@ theorem rust_scene_writer_bounds_and_alignment (cursor recBytes cap : Nat)
     cursor ≤ cursor + recBytes ∧
     cursor + recBytes ≤ cap ∧
     cap ≤ maxSceneStreamBytes ∧
-    cursor + recBytes ≤ ProGpuLean.Core.FileInvariants.alignUp (cursor + recBytes) 8 ∧
-    ProGpuLean.Core.FileInvariants.alignUp (cursor + recBytes) 8 % 8 = 0 := by
+    cursor + recBytes ≤ ProGpuLean.Core.Models.FileInvariants.alignUp (cursor + recBytes) 8 ∧
+    ProGpuLean.Core.Models.FileInvariants.alignUp (cursor + recBytes) 8 % 8 = 0 := by
   unfold canAppendRecord at h
   simp only [decide_eq_true_eq] at h
   exact ⟨by omega, h.1, h.2,
-    ProGpuLean.Core.FileInvariants.alignUp_ge (by decide),
-    ProGpuLean.Core.FileInvariants.alignUp_dvd (by decide)⟩
+    ProGpuLean.Core.Models.FileInvariants.align_up_ge (by decide),
+    ProGpuLean.Core.Models.FileInvariants.align_up_dvd (by decide)⟩
 
 /-- `bindings/rust/progpu-native::submit_scene_stream`: submitting an empty stream fails closed
     and non-empty submission requires ABI version match (`== 5`). -/

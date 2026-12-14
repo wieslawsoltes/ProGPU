@@ -7,6 +7,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Api.RustHitTestApi
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- `renderer/hit_test.rs`: `NativeHitQueryError::status` maps `InvalidRequest -> 1`,
     `Unsupported -> 2`, `Query -> 6`; every error variant produces a strictly non-zero status. -/
@@ -23,7 +24,7 @@ def NativeHitQueryErrorKind.status : NativeHitQueryErrorKind → Nat
 
 theorem rust_renderer_hit_query_error_nonzero_and_distinct (e : NativeHitQueryErrorKind) :
     e.status ≠ 0 ∧
-    ProGpuLean.Core.FileInvariants.allDistinctNat [1, 2, 6] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2, 6] = true ∧
     (NativeHitQueryErrorKind.invalidRequest.status = 1 ∧
      NativeHitQueryErrorKind.unsupported.status = 2 ∧
      NativeHitQueryErrorKind.query.status = 6) := by

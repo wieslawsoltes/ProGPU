@@ -2,7 +2,7 @@
   # ProGpuLean.Eng.Packaging
 -/
 
-namespace ProGpuLean.Runtime
+namespace ProGpuLean.Eng.Packaging
 
 /-- WebAssembly binary module magic (`eng/progpu-pack-npm.mjs:45`). -/
 def wasmMagicValid (header : List Nat) : Bool :=
@@ -41,4 +41,4 @@ theorem nuget_runtime_closures_distinct_and_complete :
     "ProGPU.BinaryCompatibility" ∈ avaloniaRuntimePackages := by
   decide
 
-end ProGpuLean.Runtime
+end ProGpuLean.Eng.Packaging

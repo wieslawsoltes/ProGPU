@@ -11,6 +11,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Interconnected.RetainedLayerMaskAndScratchExtent
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Model of `semantic_layer_mask_failure_detail` (`progpu_native_replay_execution.hpp`). -/
 structure MaskPrepResult where

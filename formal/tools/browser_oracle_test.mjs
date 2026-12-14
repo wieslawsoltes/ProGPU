@@ -57,7 +57,7 @@ function runSceneBuilderScopes(ops) {
     }
 }
 
-test('SceneBuilder scope stack matches Lean ScenePacketBridgeDeep across valid, unclosed, and crossed ops', () => {
+test('SceneBuilder scope stack matches Lean ScenePacketBridge across valid, unclosed, and crossed ops', () => {
     const sequences = [
         ['save', 'restore'],
         ['save', 'push_layer', 'pop_layer', 'restore'],

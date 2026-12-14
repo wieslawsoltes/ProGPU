@@ -65,7 +65,7 @@ def _make_fixture_repo(tmp: pathlib.Path) -> tuple[pathlib.Path, str]:
         "namespace ProGpuLean.Beta\ntheorem beta_cap_pos : 0 < 16 := by decide\nend ProGpuLean.Beta\n",
     )
     _write(
-        repo / "formal" / "ProGpuLean" / "CodebaseCatalog.lean",
+        repo / "formal" / "ProGpuLean" / "Catalogs" / "CodebaseCatalog.lean",
         'def units := ["src/ProGPU.Alpha", "src/ProGPU.Beta"]\n',
     )
     _write(

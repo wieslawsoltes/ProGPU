@@ -11,6 +11,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Performance.AllocationDispatchAndSpatialBounds
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Exact cumulative copy count across `k` geometric buffer doublings starting at capacity `1`:
     `1 + 2 + 4 + ... + 2^(k-1) = 2^k - 1`. -/

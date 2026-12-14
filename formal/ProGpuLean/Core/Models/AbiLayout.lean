@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.AbiLayout
 -/
 
-namespace ProGpuLean.Core
+namespace ProGpuLean.Core.Models.AbiLayout
 
 /-- WGSL spec `roundUp(k, n)`: smallest multiple of `k` that is `≥ n` (for `k > 0`). -/
 def roundUp (k n : Nat) : Nat :=
@@ -83,4 +83,4 @@ theorem div_pack_hi (a b M : Nat) (ha : a < M) : (a + b * M) / M = b := by
   have hM : M > 0 := by omega
   rw [Nat.add_mul_div_right a b hM, Nat.div_eq_of_lt ha, Nat.zero_add]
 
-end ProGpuLean.Core
+end ProGpuLean.Core.Models.AbiLayout

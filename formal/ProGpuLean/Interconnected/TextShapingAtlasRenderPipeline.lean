@@ -8,6 +8,7 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Interconnected.TextShapingAtlasRenderPipeline
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- Canonical Glyph Atlas hard dimension ceiling (`4096 x 4096`). -/
 def maxGlyphAtlasExtent : Nat := 4096

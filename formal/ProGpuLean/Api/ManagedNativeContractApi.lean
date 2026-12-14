@@ -7,13 +7,14 @@ import ProGpuLean.Core.Models.FileInvariants
 -/
 
 namespace ProGpuLean.Api.ManagedNativeContractApi
+open ProGpuLean.Core.Models.FileInvariants
 
 /-- `NativeContract.g.cs`: `SceneLayerAliasedCompositeBounds = 1024 = 1 << 10`,
     `EditWordBoundaryNone = 0`, matching `progpu_native.h` bitflags without collision. -/
 theorem managed_native_contract_bitflag_parity :
     (1024 : Nat) = 1 <<< 10 ∧
     (0 : Nat) &&& 1024 = 0 ∧
-    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6] = true := by
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6] = true := by
   decide
 
 /-- `NativeDirect2DContract.g.cs`: `Direct2DSceneStreamHasTargetDependentStrokes = 2048 = 1 << 11`
@@ -42,7 +43,7 @@ theorem managed_native_text_flow_exclusion_rect_nonneg (l t r b : Int)
 /-- `NativeTextHintingContract.g.cs`: outline modes (`Normal = 0`, `Monochrome = 1`)
     have exact distinct discriminants matching `progpu_native_text_hinting.h`. -/
 theorem managed_native_text_hinting_outline_modes_distinct :
-    ProGpuLean.Core.FileInvariants.allDistinctNat [0, 1] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1] = true ∧
     (0 : Nat) ≠ 1 := by
   decide
 
@@ -63,18 +64,18 @@ theorem managed_native_text_source_intrinsic_widths_ordered (w1 w2 : Int) :
     `[preparedStart, preparedStart + preparedCount)` obeys exact subslice bounds. -/
 theorem managed_native_text_source_resource_run_slice_safe
     (preparedStart preparedCount total subOff subLen : Nat)
-    (h1 : ProGpuLean.Core.FileInvariants.sliceSafe preparedStart preparedCount total)
+    (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe preparedStart preparedCount total)
     (h2 : subOff + subLen ≤ preparedCount) :
-    ProGpuLean.Core.FileInvariants.sliceSafe (preparedStart + subOff) subLen total :=
-  ProGpuLean.Core.FileInvariants.subslice_safe h1 h2
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (preparedStart + subOff) subLen total :=
+  ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2
 
 /-- `NativeTextStylesContract.g.cs`: `NativeTextStyleRun` scalar range
     `[scalarStart, scalarStart + scalarCount)` obeys exact UTF-32 slice safety. -/
 theorem managed_native_text_styles_run_slice_safe
     (scalarStart scalarCount total subOff subLen : Nat)
-    (h1 : ProGpuLean.Core.FileInvariants.sliceSafe scalarStart scalarCount total)
+    (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe scalarStart scalarCount total)
     (h2 : subOff + subLen ≤ scalarCount) :
-    ProGpuLean.Core.FileInvariants.sliceSafe (scalarStart + subOff) subLen total :=
-  ProGpuLean.Core.FileInvariants.subslice_safe h1 h2
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (scalarStart + subOff) subLen total :=
+  ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2
 
 end ProGpuLean.Api.ManagedNativeContractApi

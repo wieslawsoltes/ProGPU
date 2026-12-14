@@ -1,4 +1,3 @@
-
 /-!
   # ProGpuLean.Catalogs.ShaderCatalogTypes
 
@@ -8,7 +7,7 @@
   by `formal/tools/check_shader_coverage.py`.
 -/
 
-namespace ProGpuLean.Shaders
+namespace ProGpuLean.Catalogs.ShaderCatalogTypes
 
 inductive ShaderFamily
   | blendColor | effectsFilters | vectorPath | textGlyph | textureMediaCharts | scene3dRtEffects
@@ -39,11 +38,11 @@ def charsLt : List Char → List Char → Bool
 
 def strLt (a b : String) : Bool := charsLt a.data b.data
 
-theorem charsLt_irrefl : ∀ xs, charsLt xs xs = false
+theorem chars_lt_irrefl : ∀ xs, charsLt xs xs = false
   | [] => rfl
-  | a :: as => by simp [charsLt, charsLt_irrefl as]
+  | a :: as => by simp [charsLt, chars_lt_irrefl as]
 
-theorem charsLt_trans : ∀ xs ys zs, charsLt xs ys = true → charsLt ys zs = true → charsLt xs zs = true
+theorem chars_lt_trans : ∀ xs ys zs, charsLt xs ys = true → charsLt ys zs = true → charsLt xs zs = true
   | [], [], _ => by simp [charsLt]
   | [], _ :: _, [] => by simp [charsLt]
   | [], _ :: _, _ :: _ => by simp [charsLt]
@@ -71,13 +70,13 @@ theorem charsLt_trans : ∀ xs ys zs, charsLt xs ys = true → charsLt ys zs = t
         · simp only [hbc, ↓reduceIte] at h2 ⊢
           by_cases hbe : (b.val == c.val) = true
           · simp only [hbe, ↓reduceIte] at h2 ⊢
-            exact charsLt_trans as bs cs h1 h2
+            exact chars_lt_trans as bs cs h1 h2
           · simp [hbe] at h2
       · simp [hae] at h1
 
-theorem strLt_irrefl (a : String) : strLt a a = false := charsLt_irrefl a.data
-theorem strLt_trans (a b c : String) (h1 : strLt a b = true) (h2 : strLt b c = true) : strLt a c = true :=
-  charsLt_trans a.data b.data c.data h1 h2
+theorem str_lt_irrefl (a : String) : strLt a a = false := chars_lt_irrefl a.data
+theorem str_lt_trans (a b c : String) (h1 : strLt a b = true) (h2 : strLt b c = true) : strLt a c = true :=
+  chars_lt_trans a.data b.data c.data h1 h2
 
 /-- O(N) strict ascending order check on strings. -/
 def strictlySorted : List String → Bool
@@ -85,31 +84,31 @@ def strictlySorted : List String → Bool
   | [_] => true
   | a :: b :: rest => strLt a b && strictlySorted (b :: rest)
 
-theorem strictlySorted_head_lt_mem : ∀ a xs, strictlySorted (a :: xs) = true → ∀ y ∈ xs, strLt a y = true
+theorem strictly_sorted_head_lt_mem : ∀ a xs, strictlySorted (a :: xs) = true → ∀ y ∈ xs, strLt a y = true
   | _, [], _, _, hy => nomatch hy
   | a, b :: rest, hs, y, hy => by
     simp only [strictlySorted, Bool.and_eq_true] at hs
     rcases List.mem_cons.mp hy with rfl | hmem
     · exact hs.1
-    · exact strLt_trans a b y hs.1 (strictlySorted_head_lt_mem b rest hs.2 y hmem)
+    · exact str_lt_trans a b y hs.1 (strictly_sorted_head_lt_mem b rest hs.2 y hmem)
 
 /-- **General O(N) Uniqueness Theorem**: Any strictly sorted list of strings has NO duplicates (`Pairwise (· ≠ ·)`)! -/
-theorem strictlySorted_nodup : ∀ xs, strictlySorted xs = true → xs.Pairwise (· ≠ ·)
+theorem strictly_sorted_nodup : ∀ xs, strictlySorted xs = true → xs.Pairwise (· ≠ ·)
   | [], _ => List.Pairwise.nil
   | a :: rest, hs => by
     refine List.Pairwise.cons ?_ ?_
     · intro y hy heq
       subst heq
-      have hlt := strictlySorted_head_lt_mem a rest hs a hy
-      rw [strLt_irrefl] at hlt
+      have hlt := strictly_sorted_head_lt_mem a rest hs a hy
+      rw [str_lt_irrefl] at hlt
       contradiction
     · cases rest with
       | nil => exact List.Pairwise.nil
       | cons b bs =>
         simp only [strictlySorted, Bool.and_eq_true] at hs
-        exact strictlySorted_nodup (b :: bs) hs.2
+        exact strictly_sorted_nodup (b :: bs) hs.2
 
-theorem strictlySorted_append (xs ys : List String)
+theorem strictly_sorted_append (xs ys : List String)
     (hxs : strictlySorted xs = true) (hys : strictlySorted ys = true)
     (hbridge : ∀ a b, xs.getLast? = some a → ys.head? = some b → strLt a b = true) :
     strictlySorted (xs ++ ys) = true := by
@@ -130,4 +129,4 @@ theorem strictlySorted_append (xs ys : List String)
         simpa [List.getLast?_cons_cons] using ha)
       simpa [List.cons_append, strictlySorted, hxs.1] using htail
 
-end ProGpuLean.Shaders
+end ProGpuLean.Catalogs.ShaderCatalogTypes

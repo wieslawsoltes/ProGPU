@@ -2,7 +2,7 @@
   # ProGpuLean.Core.Models.FontsHintingColorAndSubsetting
 -/
 
-namespace ProGpuLean.Text
+namespace ProGpuLean.Core.Models.FontsHintingColorAndSubsetting
 
 def F2DOT14_MIN : Int := -16384
 
@@ -12,4 +12,4 @@ def F2DOT14_MAX : Int :=  16384
 def clampF2Dot14 (v : Int) : Int :=
   max F2DOT14_MIN (min F2DOT14_MAX v)
 
-end ProGpuLean.Text
+end ProGpuLean.Core.Models.FontsHintingColorAndSubsetting
