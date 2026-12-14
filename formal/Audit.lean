@@ -20,9 +20,17 @@ open Lean
 private def allowedAxioms : List Name :=
   [``propext, ``Classical.choice, ``Quot.sound]
 
-private def collectTheoremAxioms (env : Environment) (declName : Name) : IO (Array Name) := do
-  let (_, st) := (CollectAxioms.collect declName).run env {}
-  return st.axioms
+private abbrev EnvM := ReaderT Environment Id
+
+private instance : MonadEnv EnvM where
+  getEnv := read
+  modifyEnv _ := pure ()
+
+private def collectAxiomsPure (env : Environment) (declName : Name) : Array Name :=
+  (Lean.collectAxioms declName : EnvM (Array Name)).run env
+
+private def collectTheoremAxioms (env : Environment) (declName : Name) : IO (Array Name) :=
+  pure (collectAxiomsPure env declName)
 
 private def mergeAxioms (a b : Array Name) : Array Name :=
   b.foldl (init := a) fun acc x => if acc.contains x then acc else acc.push x
@@ -35,11 +43,11 @@ private partial def collectMemoAux
   | some axs => (axs, cache)
   | none =>
     if visiting.contains c then
-      let (_, st) := (CollectAxioms.collect c).run env {}
-      (st.axioms, cache)
+      let axs := collectAxiomsPure env c
+      (axs, cache)
     else if c.getRoot != suiteRoot then
-      let (_, st) := (CollectAxioms.collect c).run env {}
-      (st.axioms, cache.insert c st.axioms)
+      let axs := collectAxiomsPure env c
+      (axs, cache.insert c axs)
     else
       match env.find? c with
       | none => (#[], cache.insert c #[])
@@ -81,7 +89,7 @@ private def formatManifestJson (rows : Array (ProGpuLean.Core.LawEntry.LawEntry 
   let mut out :=
     "{\n" ++
     "  \"suite\": \"ProGpuLean\",\n" ++
-    "  \"leanVersion\": \"4.14.0\",\n" ++
+    s!"  \"leanVersion\": \"{jsonEscape Lean.versionString}\",\n" ++
     s!"  \"lawCount\": {rows.size},\n" ++
     s!"  \"totalTheorems\": {totalTheorems},\n" ++
     "  \"laws\": [\n"
@@ -109,7 +117,7 @@ private def formatManifestJson (rows : Array (ProGpuLean.Core.LawEntry.LawEntry 
 private def formatLawsMarkdown (rows : Array (ProGpuLean.Core.LawEntry.LawEntry × String × List String)) : String := Id.run do
   let mut out :=
     "# ProGPU-Lean Verified Laws Catalog\n\n" ++
-    s!"> Auto-generated and kernel-audited by `formal/Audit.lean` (`Lean 4.14.0`). Total registered laws: **{rows.size}** (0 `sorry`, 0 custom axioms).\n\n" ++
+    s!"> Auto-generated and kernel-audited by `formal/Audit.lean` (`Lean {Lean.versionString}`). Total registered laws: **{rows.size}** (0 `sorry`, 0 custom axioms).\n\n" ++
     "| Subsystem | Theorem | Proof Module | Source Anchor | Axioms | Summary |\n" ++
     "|---|---|---|---|---|---|\n"
   for (law, modName, axs) in rows do
@@ -147,21 +155,27 @@ def main (args : List String) : IO UInt32 := do
     | some _ =>
       failures := failures.push s!"NON-THEOREM registered in Registry.allLaws: {law.theoremName}"
 
-  let envThms : Array Name := env.constants.fold (init := #[]) fun acc name info =>
+  let (envThms, envDecls, customAxioms) := env.constants.fold (init := (#[], #[], #[])) fun (thms, decls, custAx) name info =>
     if name.getRoot == `ProGpuLean then
       match info with
-      | .thmInfo _ => acc.push name
-      | _ => acc
-    else acc
+      | .thmInfo _ => (thms.push name, decls.push name, custAx)
+      | .defnInfo _ => (thms, decls.push name, custAx)
+      | .opaqueInfo _ => (thms, decls.push name, custAx)
+      | .axiomInfo _ => (thms, decls.push name, custAx.push name)
+      | _ => (thms, decls, custAx)
+    else (thms, decls, custAx)
+  for axName in customAxioms do
+    failures := failures.push s!"CUSTOM AXIOM declared inside ProGpuLean: {axName}"
   let totalEnvTheorems : Nat := envThms.size
-  let (_, sweepSt) := (envThms.forM CollectAxioms.collect).run env {}
-  let sweepForbidden := sweepSt.axioms.toList.filter (fun a => !allowedAxioms.contains a)
-  if !sweepForbidden.isEmpty then
-    for name in envThms do
-      let axs ← collectTheoremAxioms env name
-      let forbidden := axs.toList.filter (fun a => !allowedAxioms.contains a)
-      if !forbidden.isEmpty then
-        failures := failures.push s!"FORBIDDEN AXIOMS in env theorem {name}: {forbidden}"
+  for name in envDecls do
+    let (axs, axCache') := collectMemoAux env `ProGpuLean axCache {} name
+    axCache := axCache'
+    let forbidden := axs.toList.filter (fun a => !allowedAxioms.contains a)
+    if !forbidden.isEmpty then
+      let exactAxs ← collectTheoremAxioms env name
+      let exactForbidden := exactAxs.toList.filter (fun a => !allowedAxioms.contains a)
+      if !exactForbidden.isEmpty then
+        failures := failures.push s!"FORBIDDEN AXIOMS in env decl {name}: {exactForbidden}"
 
   if !failures.isEmpty then
     IO.eprintln "[progpu-audit] FAILED:"
@@ -175,5 +189,5 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeFile "build/LAWS.md" (formatLawsMarkdown auditedRows)
     IO.println "[progpu-audit] Wrote build/laws-manifest.json and build/LAWS.md"
 
-  IO.println s!"[progpu-audit] PASS: {auditedRows.size} registered laws audited ({totalEnvTheorems} total ProGpuLean theorems), 0 sorry, 0 forbidden axioms."
+  IO.println s!"[progpu-audit] PASS (Lean {Lean.versionString}): {auditedRows.size} registered laws audited ({totalEnvTheorems} theorems, {envDecls.size} total decls swept), 0 sorry, 0 forbidden axioms."
   return 0

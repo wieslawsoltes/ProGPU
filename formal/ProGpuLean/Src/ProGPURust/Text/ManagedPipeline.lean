@@ -19,7 +19,7 @@ theorem managed_pipeline_cluster_monotonicity_reverse (a b : Nat) :
     · subst h; simp
     · have h1 : (a == b) = false := beq_false_of_ne h
       have h2 : (b == a) = false := beq_false_of_ne (Ne.symm h)
-      simp only [h1, h2, ↓reduceIte]
+      simp only [h1, h2]
       by_cases hlt : a < b
       · have hgt : ¬ (b < a) := by omega
         simp [hlt, hgt]

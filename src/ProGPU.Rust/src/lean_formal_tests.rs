@@ -725,3 +725,158 @@ fn differential_engine_atlas_sync_backend_and_ieee754_against_lean_oracle() {
         }
     }
 }
+
+/// Replays Lean-exported `formal/conformance_vectors.json` directly against live
+/// `progpu` scissor & presentation geometry and verifies audit-discovered NaN
+/// wraparound regressions.
+#[test]
+fn replay_lean_conformance_vectors_progpu() {
+    use crate::native_scene::execution::{
+        resolve_aliased_composite_scissor, resolve_damage_scissor, resolve_scissor,
+    };
+    use crate::native_scene::wire::{
+        self,
+        constants::{SCENE_NO_INDEX, SCENE_STATE_CLIP_RECT},
+    };
+
+    let json = std::fs::read_to_string(formal_dir().join("conformance_vectors.json"))
+        .expect("formal/conformance_vectors.json must exist");
+    assert!(json.contains("\"suite\": \"ProGpuLean\""));
+
+    for needle in [
+        "\"collapsed9Count\": 1",
+        "\"rangeUploadBlock\": 256",
+        "\"pageHashChunkBytes\": 2048",
+        "\"nanRightFixed\": {\"drawable\": false, \"x\": 0, \"width\": 0}",
+        "\"nanLeftFixed\": {\"drawable\": false, \"x\": 0, \"width\": 0}",
+        "\"nanRightBuggyWitness\": {\"drawable\": true, \"x\": 50, \"width\": 4294967246}",
+        "\"finiteScissor\": {\"drawable\": true, \"x\": 10, \"width\": 40}",
+        "\"maxStackDepth\": 64",
+        "\"maxMaterializedLayers\": 16",
+        "\"groupTreeResetBrushGpu\": 22",
+        "\"layerSlotGrowOnlyWidth\": 400",
+        "\"abandonPendingCount\": 0",
+        "\"monotonicCompletedTicket\": 5",
+        "\"staleHitQueryAcceptedValue\": 200",
+        "\"terminalDeviceLostGen\": 1",
+        "\"pipelinePanicInFlight\": false",
+        "\"pipelinePanicNotifyCount\": 1",
+        "\"surrogateClusterEnd\": 2",
+        "\"bmpClusterEnd\": 6",
+    ] {
+        assert!(
+            json.contains(needle),
+            "missing ProGpuLean conformance vector: {needle}"
+        );
+    }
+
+    let pres = wire::Presentation {
+        struct_size: 32,
+        viewport_x: 0,
+        viewport_y: 0,
+        viewport_width: 200,
+        viewport_height: 200,
+        dpi_scale_x: 1.0,
+        dpi_scale_y: 1.0,
+        reserved: 0,
+    };
+    let make_state = |clip_rect: wire::ImageRect| wire::State {
+        struct_size: 64,
+        flags: SCENE_STATE_CLIP_RECT,
+        transform: wire::Affine2d {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            m31: 0.0,
+            m32: 0.0,
+        },
+        opacity: 1.0,
+        reserved: 0,
+        clip_rect,
+        mask_resource_index: SCENE_NO_INDEX,
+        guideline_resource_index: SCENE_NO_INDEX,
+    };
+
+    // 1. Finite scissor matches Lean `finiteScissor`: x=10, width=40, drawable=true
+    let good = resolve_scissor(
+        &make_state(wire::ImageRect {
+            x: 10.0,
+            y: 0.0,
+            width: 40.0,
+            height: 20.0,
+        }),
+        [200, 200],
+        pres,
+    );
+    assert!(good.drawable);
+    assert_eq!(good.x, 10);
+    assert_eq!(good.width, 40);
+
+    // 2. NaN right/width (`nanRightFixed`) and NaN left (`nanLeftFixed`) MUST fail closed
+    for bad_rect in [
+        wire::ImageRect {
+            x: 50.0,
+            y: 0.0,
+            width: f32::NAN,
+            height: 20.0,
+        },
+        wire::ImageRect {
+            x: f32::NAN,
+            y: 0.0,
+            width: 100.0,
+            height: 20.0,
+        },
+        wire::ImageRect {
+            x: 10.0,
+            y: f32::NAN,
+            width: 40.0,
+            height: 20.0,
+        },
+    ] {
+        let sc = resolve_scissor(&make_state(bad_rect), [200, 200], pres);
+        assert!(!sc.drawable && sc.width == 0 && sc.height == 0);
+        let dmg = resolve_damage_scissor(bad_rect, pres);
+        assert!(!dmg.drawable && dmg.width == 0 && dmg.height == 0);
+        let aliased =
+            resolve_aliased_composite_scissor(bad_rect, NativeScissor::full([200, 200]), pres);
+        assert!(!aliased.drawable && aliased.width == 0 && aliased.height == 0);
+    }
+
+    // 3. Outward floor/ceil snap vectors replayed through `resolve_damage_scissor`
+    let shifted_pres = wire::Presentation {
+        viewport_x: 10,
+        viewport_y: 10,
+        viewport_width: 100,
+        viewport_height: 100,
+        ..pres
+    };
+    for &(lt, rt, fl, cr) in &[
+        (-8i32, -2i32, -1i32, 0i32),
+        (-15, 15, -2, 2),
+        (0, 10, 0, 1),
+        (12, 58, 1, 6),
+    ] {
+        let needle = format!(
+            "\"leftTenths\": {lt}, \"rightTenths\": {rt}, \"floorLeft\": {fl}, \"ceilRight\": {cr}"
+        );
+        assert!(
+            json.contains(&needle),
+            "missing outwardSnapCases vector: {needle}"
+        );
+        let l = (lt as f32) / 10.0 + 10.0;
+        let r = (rt as f32) / 10.0 + 10.0;
+        let dmg = resolve_damage_scissor(
+            wire::ImageRect {
+                x: l,
+                y: l,
+                width: r - l,
+                height: r - l,
+            },
+            shifted_pres,
+        );
+        assert!(dmg.drawable);
+        assert_eq!(dmg.x, (10 + 10 + fl) as u32);
+        assert_eq!(dmg.width, (cr - fl) as u32);
+    }
+}

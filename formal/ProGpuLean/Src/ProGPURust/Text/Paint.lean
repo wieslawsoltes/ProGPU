@@ -21,7 +21,7 @@ theorem quarter_pixel_phase_exact (x4 : Int) :
   unfold quarterPixelDecompose
   have hmod_nonneg : 0 ≤ x4 % 4 := Int.emod_nonneg x4 (by decide)
   have hmod_lt : x4 % 4 < 4 := Int.emod_lt_of_pos x4 (by decide)
-  have hdiv := Int.ediv_add_emod x4 4
+  have hdiv := Int.mul_ediv_add_emod x4 4
   omega
 
 /-- Hardened `placement::flags` forcing `transfer = 0` unless `mode == Grayscale`
@@ -62,22 +62,22 @@ theorem flags_codec_roundtrip_valid_domain
         simp [encodeFlagsRaw]
       have hsub : ((0 + 16 * transfer : Nat) : Int) - 16 * (transfer : Int) = 0 := by omega
       unfold decodeFlagsWgsl; rw [hraw, decode_nonneg_code 0 transfer (by omega)]
-      dsimp only; rw [Int.ofNat_eq_coe, hsub]; rfl
+      dsimp only; rw [Int.ofNat_eq_natCast, hsub]; rfl
     · have hraw : encodeFlagsRaw false .grayscale true transfer = ((8 + 16 * transfer : Nat) : Int) := by
         simp [encodeFlagsRaw]
       have hsub : ((8 + 16 * transfer : Nat) : Int) - 16 * (transfer : Int) = 8 := by omega
       unfold decodeFlagsWgsl; rw [hraw, decode_nonneg_code 8 transfer (by omega)]
-      dsimp only; rw [Int.ofNat_eq_coe, hsub]; rfl
+      dsimp only; rw [Int.ofNat_eq_natCast, hsub]; rfl
     · have hraw : encodeFlagsRaw true .grayscale false transfer = ((1 + 16 * transfer : Nat) : Int) := by
         simp [encodeFlagsRaw]
       have hsub : ((1 + 16 * transfer : Nat) : Int) - 16 * (transfer : Int) = 1 := by omega
       unfold decodeFlagsWgsl; rw [hraw, decode_nonneg_code 1 transfer (by omega)]
-      dsimp only; rw [Int.ofNat_eq_coe, hsub]; rfl
+      dsimp only; rw [Int.ofNat_eq_natCast, hsub]; rfl
     · have hraw : encodeFlagsRaw true .grayscale true transfer = ((9 + 16 * transfer : Nat) : Int) := by
         simp [encodeFlagsRaw]
       have hsub : ((9 + 16 * transfer : Nat) : Int) - 16 * (transfer : Int) = 9 := by omega
       unfold decodeFlagsWgsl; rw [hraw, decode_nonneg_code 9 transfer (by omega)]
-      dsimp only; rw [Int.ofNat_eq_coe, hsub]; rfl
+      dsimp only; rw [Int.ofNat_eq_natCast, hsub]; rfl
 
 /-- **Hardened `encodeFlagsGuarded` Universal Mode/Color/MVP Preservation Theorem**:
     For ALL `(mvp, mode, color, transfer)`, `encodeFlagsGuarded` ALWAYS round-trips

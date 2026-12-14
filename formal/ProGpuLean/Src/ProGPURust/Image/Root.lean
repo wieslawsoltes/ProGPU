@@ -6,10 +6,10 @@ namespace ProGpuLean.Src.ProGPURust.Image.Root
 
 private theorem int_sq_nonneg (x : Int) : 0 ≤ x * x := by
   cases x with
-  | ofNat n => exact Int.ofNat_nonneg (n * n)
+  | ofNat n => exact Int.natCast_nonneg (n * n)
   | negSucc n =>
     have : Int.negSucc n * Int.negSucc n = ((n + 1) * (n + 1) : Nat) := by rfl
-    rw [this]; exact Int.ofNat_nonneg _
+    rw [this]; exact Int.natCast_nonneg _
 
 theorem image_atlas_transform_anchor_maps_to_translation (c s tx ty ax ay : Int) :
     let ox := tx - c * ax + s * ay

@@ -95,11 +95,8 @@ def branchedCbrtSafe (v : Int) : Bool :=
     is UNDEFINED BEHAVIOR for EVERY integer `v`! -/
 theorem retained_glyph_eager_cbrt_always_ub (v : Int) :
     eagerSelectCbrtSafe v = false := by
-  unfold eagerSelectCbrtSafe
-  by_cases hv : v > 0
-  · have hnv : ¬ (-v > 0) := by omega
-    simp [hv, hnv]
-  · simp [hv]
+  simp only [eagerSelectCbrtSafe, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  omega
 
 /-- **FIXED THEOREM**: Branched `signed_cbrt` is 100% UB-free for EVERY `v`! -/
 theorem retained_glyph_branched_cbrt_always_safe (v : Int) :
@@ -108,9 +105,8 @@ theorem retained_glyph_branched_cbrt_always_safe (v : Int) :
   by_cases h0 : v = 0
   · simp [h0]
   · by_cases hlt : v < 0
-    · have hgt : -v > 0 := by omega
-      simp [h0, hlt, hgt]
-    · have hgt : v > 0 := by omega
-      simp [h0, hlt, hgt]
+    · simp [h0, hlt]
+    · simp [h0, hlt]
+      omega
 
 end ProGpuLean.Src.ProGPUScene.Shaders

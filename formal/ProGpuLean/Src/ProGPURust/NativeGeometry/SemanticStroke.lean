@@ -15,7 +15,7 @@ theorem dash_even_expansion_strictly_alternates_parity (n i : Nat) (hn : 0 < n) 
     have h2 : 2 ∣ n := Nat.dvd_of_mod_eq_zero hp
     rcases h2 with ⟨k, rfl⟩
     refine ⟨by omega, ?_, ?_⟩
-    · simp [Nat.mul_mod_right]
+    · simp
     · have hm : ((i + 1) % (2 * k)) % 2 = (i + 1) % 2 := Nat.mod_mul_right_mod (i + 1) 2 k
       rw [hm]; omega
   · have hpF : (n % 2 == 0) = false := by simp [hp]

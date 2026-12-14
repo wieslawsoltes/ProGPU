@@ -27,6 +27,6 @@ theorem dawn_present_mode_in_inventory (vsync : Bool) (modes : List Nat) (m : Na
       | cons x xs =>
           simp only [List.head?, Option.some.injEq] at hSel
           subst hSel
-          simp [List.contains]
+          simp
 
 end ProGpuLean.Src.ProGPUBackendDawn.Root

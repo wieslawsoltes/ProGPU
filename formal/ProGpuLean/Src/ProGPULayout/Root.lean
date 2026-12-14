@@ -14,7 +14,7 @@ theorem layout_grid_zero_star_safe (remaining weight : Nat) :
   refine ⟨rfl, ?_⟩
   intro tw htw hle
   unfold safeStarShare
-  rw [if_neg (by omega)]
+  simp only [show ¬(tw = 0) by omega, ↓reduceIte]
   have h1 : remaining * weight ≤ remaining * tw := Nat.mul_le_mul_left remaining hle
   exact Nat.div_le_of_le_mul (by rw [Nat.mul_comm tw remaining]; exact h1)
 

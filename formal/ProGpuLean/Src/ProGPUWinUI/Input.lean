@@ -14,8 +14,7 @@ theorem gesture_inertia_decelerate_never_overshoots_zero (v amt : Int) (hamt : 0
     (v ≤ 0 → v ≤ decelerate v amt ∧ decelerate v amt ≤ 0) := by
   unfold decelerate
   refine ⟨?_, ?_, ?_⟩
-  · have h0 : (0 : Int) ≥ 0 := by omega
-    simp [h0, hamt]
+  · simp [hamt]
   · intro hv; split <;> try split <;> omega
   · intro hv; split <;> try split <;> omega
 

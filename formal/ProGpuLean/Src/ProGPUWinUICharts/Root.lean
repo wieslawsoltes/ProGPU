@@ -41,7 +41,7 @@ theorem charts_dpi_snapper_idempotent (k step : Int) (hStep : 0 < step) :
     snapToGrid (k * step) step = k * step := by
   unfold snapToGrid
   have hNot : ¬(step ≤ 0) := by omega
-  rw [if_neg hNot]
+  simp only [hNot, ↓reduceIte]
   have hAdd : k * step + step / 2 = step / 2 + step * k := by
     rw [Int.mul_comm k step, Int.add_comm]
   rw [hAdd, Int.add_mul_ediv_left _ _ (by omega : step ≠ 0)]

@@ -132,11 +132,11 @@ private theorem foldl_victim_in_list (xs : List CacheEntry) (init : Option Cache
     cases init with
     | none =>
       injection hb with hb; rw [← hb]
-      exact hP_xs e (List.mem_cons_self _ _)
+      exact hP_xs e (List.mem_cons_self)
     | some b0 =>
       by_cases hc : (e.frame < b0.frame || (e.frame == b0.frame && e.waste < b0.waste)) = true
       · simp only [hc, ↓reduceIte, Option.some.injEq] at hb
-        rw [← hb]; exact hP_xs e (List.mem_cons_self _ _)
+        rw [← hb]; exact hP_xs e (List.mem_cons_self)
       · simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hb
         rw [← hb]; exact hP_init b0 rfl
 

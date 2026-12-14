@@ -38,12 +38,16 @@ theorem ft_mul_fix_odd_symmetry (v s : Int) :
   by_cases hz : v * s = 0
   · simp [hz]
   · by_cases hp : v * s > 0
-    · have h1 : ¬ (-(v * s) ≥ 0) := by omega
-      have h2 : v * s ≥ 0 := by omega
-      simp [h1, h2]
-    · have h1 : -(v * s) ≥ 0 := by omega
-      have h2 : ¬ (v * s ≥ 0) := by omega
-      simp [h1, h2]
+    · have h1 : ¬ (0 ≤ -(v * s)) := by omega
+      have h2 : 0 ≤ v * s := by omega
+      simp only [ge_iff_le, h1, h2, ↓reduceIte]
+      have : -(-(v * s)) = v * s := Int.neg_neg _
+      rw [this]
+    · have h1 : 0 ≤ -(v * s) := by omega
+      have h2 : ¬ (0 ≤ v * s) := by omega
+      simp only [ge_iff_le, h1, h2, ↓reduceIte]
+      have : -(-((-(v * s) + 32768) / 65536)) = (-(v * s) + 32768) / 65536 := Int.neg_neg _
+      rw [this]
 
 def GLYPH_PUBLIC_FLAG_MASK   : Nat := 7             -- bits [0..3)
 
