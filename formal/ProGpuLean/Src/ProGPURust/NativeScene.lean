@@ -1,5 +1,7 @@
+import ProGpuLean.Src.ProGPURust.NativeScene.AsyncFrameGenerationImmunity
 import ProGpuLean.Src.ProGPURust.NativeScene.Builder
 import ProGpuLean.Src.ProGPURust.NativeScene.BuilderFiles
+import ProGpuLean.Src.ProGPURust.NativeScene.DamageChunkCullingAndNan
 import ProGpuLean.Src.ProGPURust.NativeScene.Direct
 import ProGpuLean.Src.ProGPURust.NativeScene.Direct2D
 import ProGpuLean.Src.ProGPURust.NativeScene.Direct2dFiles
@@ -27,6 +29,7 @@ import ProGpuLean.Src.ProGPURust.NativeScene.LayerEffectsFiles
 import ProGpuLean.Src.ProGPURust.NativeScene.Mil
 import ProGpuLean.Src.ProGPURust.NativeScene.MilFilesPart01
 import ProGpuLean.Src.ProGPURust.NativeScene.MilFilesPart02
+import ProGpuLean.Src.ProGPURust.NativeScene.NestedLayerReentrancy
 import ProGpuLean.Src.ProGPURust.NativeScene.Root
 import ProGpuLean.Src.ProGPURust.NativeScene.RootFiles
 import ProGpuLean.Src.ProGPURust.NativeScene.Semantic

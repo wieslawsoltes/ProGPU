@@ -249,7 +249,7 @@ theorem ulp_distance_metric (a b c : Nat) :
   refine ⟨by simp, ?_, ?_⟩
   · by_cases hab : f32AbsBits a ≥ f32AbsBits b
     · by_cases hba : f32AbsBits b ≥ f32AbsBits a
-      · simp [hab, hba]; omega
+      · simp [hab, hba]
       · simp [hab, hba]
     · have hba : f32AbsBits b ≥ f32AbsBits a := by omega
       simp [hab, hba]

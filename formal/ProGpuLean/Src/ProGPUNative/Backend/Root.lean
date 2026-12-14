@@ -23,7 +23,7 @@ private theorem layout_fields_aux_non_overlapping (offset maxAlign : Nat) (fs : 
   | nil => simp [layoutFieldsAux, FieldsNonOverlapping]
   | cons f rest ih =>
     simp only [layoutFieldsAux, FieldsNonOverlapping]
-    have ha : f.ty.alignOf > 0 := hpos f (List.mem_cons_self _ _)
+    have ha : f.ty.alignOf > 0 := hpos f (List.mem_cons_self)
     refine ⟨round_up_ge f.ty.alignOf offset ha, ?_⟩
     exact ih (roundUp f.ty.alignOf offset + f.ty.sizeOf) (max maxAlign f.ty.alignOf)
       (fun g hg => hpos g (List.mem_cons_of_mem _ hg))

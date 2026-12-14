@@ -118,7 +118,6 @@ theorem w3c_multiply_screen_identities (b : Nat) (_hb : b ≤ UNIT) :
   unfold blendMultiply blendScreen mulU UNIT at *
   have h1 : b * 255 / 255 = b := Nat.mul_div_cancel b (by omega)
   simp [h1]
-  omega
 
 /-- Exact integer mirror of `ArithmeticComposite.wgsl` with `enforcePremultiplied`:
     clamps channels to `[0, 255]` and clamps `rgb ≤ a`. -/

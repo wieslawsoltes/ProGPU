@@ -92,9 +92,8 @@ theorem subpixel_quarter_quantization_phase_and_eighth_error (worldEighths : Nat
     quantizeQuarterPx 3 = (0, 2) ∧
     quantizeQuarterPx 11 = (1, 2) := by
   refine ⟨?_, ?_, by decide, by decide, by decide⟩
-  · dsimp only [quantizeQuarterPx]
-    exact Nat.mod_lt _ (by omega)
-  · dsimp only [quantizeQuarterPx]
+  · exact Nat.mod_lt _ (by omega)
+  ·
     have h4 : roundHalfToEvenDiv2 worldEighths / 4 * 4 + roundHalfToEvenDiv2 worldEighths % 4 =
         roundHalfToEvenDiv2 worldEighths := by
       have := Nat.div_add_mod (roundHalfToEvenDiv2 worldEighths) 4
@@ -145,15 +144,15 @@ theorem bidi_stack_in_bounds_and_line_wrap_terminates
     (let res := runLineWrapTrace (total - start) total start nextEnd
      res.1 ≤ total - start ∧ total ≤ res.2) := by
   constructor
-  · dsimp only [bidiPushExplicit, bidiMaxDepth] at *
+  · dsimp only [bidiPushExplicit] at *
     have hStep : s.topLevel < (if targetOdd then bidiOddGreater s.topLevel else bidiEvenGreater s.topLevel) := by
       cases targetOdd <;> simp only [bidiOddGreater, bidiEvenGreater, ↓reduceIte, Bool.false_eq_true] <;> split <;> omega
     generalize (if targetOdd then bidiOddGreater s.topLevel else bidiEvenGreater s.topLevel) = nextLevel at hStep ⊢
-    by_cases hle : nextLevel ≤ 125
-    · rw [if_pos hle]
-      dsimp only
+    split
+    · rename_i hle
+      dsimp only [bidiMaxDepth] at *
       omega
-    · rw [if_neg hle]
+    · dsimp only [bidiMaxDepth] at *
       omega
   · have hgen : ∀ fuel pos, total - pos ≤ fuel →
         (runLineWrapTrace fuel total pos nextEnd).1 ≤ fuel ∧
@@ -167,20 +166,16 @@ theorem bidi_stack_in_bounds_and_line_wrap_terminates
       | succ f ih =>
           intro pos hle
           unfold runLineWrapTrace
-          by_cases hge : pos ≥ total
-          · rw [if_pos hge]
+          split
+          · rename_i hge
             exact ⟨Nat.zero_le _, hge⟩
-          · rw [if_neg hge]
+          · rename_i hge
             have hlt : pos < total := by omega
             have hstep : pos < nextEnd pos := hProg pos hlt
             have hrem : total - min (nextEnd pos) total ≤ f := by omega
             have ⟨hl, hp⟩ := ih (min (nextEnd pos) total) hrem
             dsimp only
-            cases hRec : runLineWrapTrace f total (min (nextEnd pos) total) nextEnd with
-            | mk rl fp =>
-                rw [hRec] at hl hp
-                dsimp only at hl hp ⊢
-                exact ⟨by omega, hp⟩
+            exact ⟨by omega, hp⟩
     exact hgen (total - start) start (Nat.le_refl _)
 
 end ProGpuLean.Performance.AtlasPackingAndTextBidiBounds

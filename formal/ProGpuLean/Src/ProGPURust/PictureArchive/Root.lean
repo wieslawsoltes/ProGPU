@@ -32,7 +32,7 @@ theorem rust_picture_archive_nullable_count_roundtrip (maxElems : Nat) (x : Opti
       have hne : ((n : Int) == -1) = false := beq_false_of_ne (by omega)
       have hge : (0 : Int) ≤ (n : Int) := by omega
       have hle' : (n : Int) ≤ (maxElems : Int) := by omega
-      simp [Int.ofNat_eq_coe, hne, hge, hle']
+      simp [hne, hge, hle']
     · simp [hle] at henc
 
 end ProGpuLean.Src.ProGPURust.PictureArchive.Root

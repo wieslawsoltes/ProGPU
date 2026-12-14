@@ -107,17 +107,12 @@ theorem tiled_backdrop_prefix_sum_exact (yMin yMax : Nat) (w : Int) (h : yMin < 
     simp only [prefixSumTo, ih, diffDelta]
     by_cases h1 : k + 1 = yMin
     · have ha : ¬(yMin ≤ k) := by omega
-      have hb : yMin ≤ k + 1 := by omega
-      have hc : k + 1 < yMax := by omega
-      have hd : (k + 1 == yMax) = false := by simp; omega
       have hne : ¬(yMin = yMax) := by omega
-      simp [h1, ha, hb, hc, hd, h, hne]
+      simp [h1, ha, h, hne]
     · by_cases h2 : k + 1 = yMax
       · have ha : yMin ≤ k := by omega
         have hb : k < yMax := by omega
-        have hc : ¬(k + 1 < yMax) := by omega
-        have hd : (k + 1 == yMin) = false := by simp; omega
-        simp [h2, ha, hb, hc, hd]
+        simp [h2, ha, hb]
         omega
       · have hd1 : (k + 1 == yMin) = false := by simp; omega
         have hd2 : (k + 1 == yMax) = false := by simp; omega

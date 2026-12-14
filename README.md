@@ -1733,3 +1733,11 @@ GpuSharingInterop.COMHelper.CallUpdateSubresource(context, image.WinTexture2D, 0
 
 ### 6. Graceful Runtime Fallback
 If graphics interop is not supported by the environment (e.g. software rendering, missing drivers, or Linux configurations lacking Vulkan opaque handles), the control gracefully falls back to the **Decoupled Render-Thread Blitting Pipeline** (Phase 2). This ensures 100% functionality and visual parity across all host configurations!
+
+---
+
+## Formal Verification (`formal/`)
+
+ProGPU ships a zero-dependency **Lean 4 (`v4.36.0`)** formal verification suite under [`formal/`](formal/README.md) (`ProGpuLean`) covering native scene execution, scissor/damage geometry & NaN fail-closed safety, nested layers & `GroupTree` cache isolation, range uploads, glyph atlas shelf packing & eviction, async fence/device-lost/pipeline unwind guards, text layout CRLF/surrogate clusters, all WGSL/GLSL/HLSL/Metal shaders, C-ABI, C#, and Browser JS/TS bindings.
+
+Proofs are compiled under strict flags (`autoImplicit = false`, `warningAsError = true`, `warn.sorry = true`), swept across all declarations by `formal/Audit.lean`, replayed by independent kernel verifiers (`leanchecker` and `axiom-audit`), anchored to source tokens in `formal/contracts.json`, exported to deterministic JSON fixtures (`formal/conformance_vectors.json`), and differential-tested against live Rust `progpu` crates via `cargo test` in CI (`.github/workflows/lean-formal-verification.yml`). See [`formal/README.md`](formal/README.md), [`formal/PROOF_GATE.md`](formal/PROOF_GATE.md), and [`NOTICE.md`](NOTICE.md) for the trust boundary, traceability matrix, and third-party attributions.

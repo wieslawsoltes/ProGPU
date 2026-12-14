@@ -174,7 +174,7 @@ theorem bidi_implicit_no_i8_overflow (level add : Nat) (h : level ≤ BIDI_MAX_D
 /-- UAX #9 Rule L2 visual segment reversal is an exact involution preserving length. -/
 theorem bidi_l2_reverse_involutive {α : Type} (run : List α) :
     run.reverse.reverse = run ∧ run.reverse.length = run.length :=
-  ⟨List.reverse_reverse run, List.length_reverse run⟩
+  ⟨List.reverse_reverse run, List.length_reverse⟩
 
 /-- Exact UAX #9 Rule L2 sentinel for `lowest_odd`: must be strictly greater than every valid
     resolved level (`128 > 126`), avoiding the `i8::MAX = 127` odd-sentinel bug in `bidi/managed.rs`. -/

@@ -1152,6 +1152,10 @@ impl CompilerScratch {
         if !node.content.is_empty() {
             self.brush_table_map.clear();
             self.style_table_map.clear();
+            self.unit_brush_res = SCENE_NO_INDEX;
+            self.unit_brush_remap.clear();
+            self.glyph_key_tile_res = SCENE_NO_INDEX;
+            self.glyph_key_tile_cache.clear();
             let parsed = BorrowedStream::parse(&node.content)?;
             let frag_state_depth = self.state_stack.len();
             let frag_layer_depth = self.layer_stack.len();

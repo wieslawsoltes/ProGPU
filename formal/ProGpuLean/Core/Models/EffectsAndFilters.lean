@@ -15,7 +15,7 @@ def positiveMod (x n : Int) : Int :=
 theorem positive_mod_bounds (x : Int) (n : Nat) (hn : n > 0) :
     0 ≤ positiveMod x n ∧ positiveMod x n < (n : Int) := by
   simp only [positiveMod]
-  have hpos : (0 : Int) < n := Int.ofNat_pos.mpr hn
+  have hpos : (0 : Int) < n := by omega
   have h1 : 0 ≤ x % (n : Int) := Int.emod_nonneg x (Int.ne_of_gt hpos)
   have h2 : x % (n : Int) < (n : Int) := Int.emod_lt_of_pos x hpos
   split <;> omega

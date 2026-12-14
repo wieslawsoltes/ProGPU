@@ -95,7 +95,7 @@ private def structSizeByName (name : String) : Option Nat :=
   | _                         => none
 
 private def handleLine (line : String) : String :=
-  let parts := (line.trim.splitOn " ").filter (fun s => !s.isEmpty)
+  let parts := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
   match parts with
   | ["ping"] => "pong"
   | ["struct_size", name] =>
@@ -377,7 +377,7 @@ private def handleLine (line : String) : String :=
     | "text_glyph_size" => toString ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.nativeTextShapingGlyphSize
     | "engine_flags_mask" => toString (ProGpuLean.Src.ProGPUBackendNative.ManagedContractBridge.engineFlagBits.foldl Nat.lor 0)
     | _ => "err"
-  | _ => s!"ERR unknown_command:{line.trim}"
+  | _ => s!"ERR unknown_command:{line.trimAscii.toString}"
 
 def main : IO Unit := do
   let stdin ← IO.getStdin
@@ -385,7 +385,7 @@ def main : IO Unit := do
   repeat do
     let line ← stdin.getLine
     if line.isEmpty then break
-    let trimmed := line.trim
+    let trimmed := line.trimAscii.toString
     if !trimmed.isEmpty then
       stdout.putStrLn (handleLine trimmed)
       stdout.flush

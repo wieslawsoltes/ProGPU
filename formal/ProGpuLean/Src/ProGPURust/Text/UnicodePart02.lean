@@ -83,7 +83,7 @@ theorem lb9_next_base_sound (isTrans : List Bool) (idx : Nat) (hidx : idx ≤ is
     idx ≤ res ∧ res ≤ isTrans.length ∧ (res < isTrans.length → isTrans[res]? = some false) := by
   dsimp only [lb9NextBase]
   have hb := lb9_next_base_go_bounds (isTrans.drop idx) idx
-  have hlen : (isTrans.drop idx).length = isTrans.length - idx := List.length_drop idx isTrans
+  have hlen : (isTrans.drop idx).length = isTrans.length - idx := List.length_drop
   refine ⟨hb.1, by omega, ?_⟩
   intro hlt
   have hnt := lb9_next_base_go_not_trans (isTrans.drop idx) idx (by omega)
