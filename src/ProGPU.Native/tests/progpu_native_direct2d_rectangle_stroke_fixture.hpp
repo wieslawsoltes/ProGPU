@@ -232,6 +232,69 @@ private:
     com::atomic_reference_count<rectangle_stroke_sink_probe> references_;
 };
 
+// Dashed rectangle strokes route through the path stroker. A rectangle's dash
+// pattern starts at its top-left corner and runs clockwise, as in Direct2D.
+// Rectangle {2, 3, 12, 11}, width 4: perimeter positions 0..10 lie on the top
+// edge, 10..18 on the right edge, 18..28 on the bottom and 28..36 on the left.
+template<class Require>
+void verify_rectangle_dashed_strokes(compat::factory* factory, Require require)
+{
+    com::pointer<compat::rectangle_geometry> rectangle;
+    require(factory->CreateRectangleGeometry(&solid_stroke_rectangle, rectangle.put()) == com::ok,
+        "dashed rectangle fixture setup failed");
+    struct probe { compat::point_2f point; bool inside; };
+    struct dashed_case {
+        compat::dash_style dash;
+        compat::cap_style dash_cap;
+        std::array<float, 2U> custom;
+        std::array<probe, 4U> probes;
+        const char* message;
+    };
+    // dash: 8 on / 8 off. Visible 0..8 (top x 2..10), 16..24 (right y 9..11,
+    // bottom x 12..6), 32..36 (left y 7..3).
+    // dot (round dash cap): zero-length dashes every 8 units with radius 2.
+    // custom {1, 1}: 4 on / 4 off; visible 0..4 (top x 2..6), 8..12, ...
+    const std::array<dashed_case, 3U> cases{{
+        {compat::dash_style::dash, compat::cap_style::flat, {},
+            {{{{7, 3}, true}, {{12, 6}, false}, {{12, 10}, true}, {{11, 3}, false}}},
+            "dash rectangle stroke containment"},
+        {compat::dash_style::dot, compat::cap_style::round, {},
+            {{{{2, 3}, true}, {{12, 9}, true}, {{12, 6}, false}, {{6, 3}, false}}},
+            "dot rectangle stroke containment"},
+        {compat::dash_style::custom, compat::cap_style::flat, {1.0F, 1.0F},
+            {{{{4, 3}, true}, {{8, 3}, false}, {{11, 3}, true}, {{12, 8}, false}}},
+            "custom rectangle stroke containment"},
+    }};
+    for (const auto& item : cases) {
+        const compat::stroke_style_properties properties{compat::cap_style::flat,
+            compat::cap_style::flat, item.dash_cap, compat::line_join::miter, 10.0F,
+            item.dash, 0.0F};
+        com::pointer<compat::stroke_style> style;
+        const bool custom = item.dash == compat::dash_style::custom;
+        require(factory->CreateStrokeStyle(&properties, custom ? item.custom.data() : nullptr,
+            custom ? static_cast<std::uint32_t>(item.custom.size()) : 0U, style.put()) == com::ok,
+            "dashed rectangle style creation failed");
+        for (const auto& sample : item.probes) {
+            std::int32_t contains = 77;
+            require(rectangle->StrokeContainsPoint(sample.point, solid_stroke_width, style.get(),
+                nullptr, solid_stroke_tolerance, &contains) == com::ok &&
+                (contains != 0) == sample.inside, item.message);
+        }
+        compat::rectangle_f bounds{};
+        require(rectangle->GetWidenedBounds(solid_stroke_width, style.get(), nullptr,
+            solid_stroke_tolerance, &bounds) == com::ok &&
+            bounds.left >= -0.001F && bounds.top >= 0.999F &&
+            bounds.right <= 14.001F && bounds.bottom <= 13.001F &&
+            bounds.left < 2.0F && bounds.top < 3.0F && bounds.right > 12.0F && bounds.bottom > 11.0F,
+            "dashed rectangle widened bounds");
+        com::pointer<rectangle_stroke_sink_probe> sink;
+        sink.attach(new rectangle_stroke_sink_probe());
+        require(rectangle->Widen(solid_stroke_width, style.get(), nullptr,
+            solid_stroke_tolerance, sink.get()) == com::ok && sink->calls != 0U,
+            "dashed rectangle widening failed");
+    }
+}
+
 template<class Require>
 void verify_rectangle_solid_stroke_rejections(compat::factory* factory,
     compat::factory* foreign_factory, Require require)
@@ -273,7 +336,6 @@ void verify_rectangle_solid_stroke_rejections(compat::factory* factory,
         rejects(rectangle.get(), 4.0F, solid.get(), nullptr, tolerance, com::invalid_argument);
     const compat::matrix_3x2_f invalid{1, 0, 0, 1, std::numeric_limits<float>::infinity(), 0};
     rejects(rectangle.get(), 4.0F, solid.get(), &invalid, solid_stroke_tolerance, com::invalid_argument);
-    rejects(rectangle.get(), 4.0F, dashed.get(), nullptr, solid_stroke_tolerance, compat::not_implemented);
     rejects(degenerate.get(), 4.0F, solid.get(), nullptr, solid_stroke_tolerance, compat::not_implemented);
     const compat::matrix_3x2_f collapsed{1, 0, 0, 0, 0, 0};
     com::pointer<compat::transformed_geometry> singular;

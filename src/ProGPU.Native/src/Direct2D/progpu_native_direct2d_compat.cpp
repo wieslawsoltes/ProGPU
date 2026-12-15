@@ -366,10 +366,11 @@ using rectangle_vertices = std::array<point_2f, 4U>;
         {rectangle.right, rectangle.bottom}, {rectangle.left, rectangle.bottom}}}, path);
 }
 
-// The path stroker owns solid cap/join arithmetic. Only its normal, positive-width
-// contract is selected here; legacy rectangle/default and target-dependent modes
+// The path stroker owns cap/join and dash arithmetic (dashes start at the
+// top-left corner and run clockwise, as in Direct2D). Only its normal,
+// positive-width contract is selected here; legacy rectangle/default and target-dependent modes
 // keep their existing routes. A base-only style has normal transformation policy.
-[[nodiscard]] com::result select_solid_rectangle_path(
+[[nodiscard]] com::result select_rectangle_stroke_path(
     factory* owner,
     float stroke_width,
     stroke_style* style,
@@ -393,7 +394,7 @@ using rectangle_vertices = std::array<point_2f, 4U>;
     if (style_factory.get() != owner) {
         return wrong_factory;
     }
-    if (style->GetDashStyle() != dash_style::solid || stroke_width == 0.0F) {
+    if (stroke_width == 0.0F) {
         return com::ok;
     }
     com::pointer<stroke_style1> extended;
@@ -1223,16 +1224,13 @@ template <std::size_t Capacity>
         if (style_factory.get() != owner) {
             return wrong_factory;
         }
-        if (style->GetDashStyle() != dash_style::solid) {
-            return not_implemented;
-        }
     }
     if (rectangle.right <= rectangle.left ||
         rectangle.bottom <= rectangle.top) {
         return not_implemented;
     }
     bool selected = false;
-    const com::result selection = select_solid_rectangle_path(
+    const com::result selection = select_rectangle_stroke_path(
         owner, stroke_width, style, world_transform, flattening_tolerance, selected);
     if (com::failed(selection)) {
         return selection;
@@ -1317,7 +1315,7 @@ template <std::size_t Capacity>
         return com::invalid_argument;
     }
     bool selected = false;
-    const com::result selection = select_solid_rectangle_path(
+    const com::result selection = select_rectangle_stroke_path(
         owner, stroke_width, style, world_transform, flattening_tolerance, selected);
     if (com::failed(selection)) {
         return selection;
@@ -1421,7 +1419,7 @@ template <std::size_t Capacity>
         return com::invalid_argument;
     }
     bool selected = false;
-    const com::result selection = select_solid_rectangle_path(
+    const com::result selection = select_rectangle_stroke_path(
         owner, stroke_width, style, world_transform, flattening_tolerance, selected);
     if (com::failed(selection)) {
         return selection;
@@ -2885,7 +2883,7 @@ com::result create_transformed_rectangle_stroke_path(
     }
     *value = nullptr;
     bool selected = false;
-    const com::result selection = select_solid_rectangle_path(
+    const com::result selection = select_rectangle_stroke_path(
         owner, stroke_width, style, world_transform, flattening_tolerance, selected);
     if (com::failed(selection) || !selected) {
         return selection;
