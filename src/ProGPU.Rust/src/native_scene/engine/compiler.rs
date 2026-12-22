@@ -833,6 +833,7 @@ impl CompilerScratch {
         height: u32,
         dpi_scale: f32,
         damage_rect: Option<ScissorRect>,
+        band_preculled: bool,
         frame_index: u64,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -881,6 +882,7 @@ impl CompilerScratch {
             height,
             dpi_scale,
             damage_rect,
+            band_preculled,
             frame_index,
             device,
             queue,
@@ -1171,6 +1173,7 @@ impl CompilerScratch {
                 height,
                 dpi_scale,
                 damage_rect,
+                false,
                 frame_index,
                 device,
                 queue,
@@ -1264,6 +1267,7 @@ impl CompilerScratch {
         height: u32,
         dpi_scale: f32,
         damage_rect: Option<ScissorRect>,
+        band_preculled: bool,
         frame_index: u64,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1284,7 +1288,9 @@ impl CompilerScratch {
             m31: 0.0,
             m32: 0.0,
         };
-        let band_cull_active = damage_rect.is_some();
+        // Hardware scissor clamping is already enforced via `root_scissor = full_root.intersect(damage_rect)`.
+        // When `band_preculled` is set, skip redundant per-command bounding-box culling checks.
+        let band_cull_active = damage_rect.is_some() && !band_preculled;
         let cmd_count = stream.command_count();
         let mut skipped_layer_depth: u32 = 0;
         let mut push_layer_ordinal: usize = 0;

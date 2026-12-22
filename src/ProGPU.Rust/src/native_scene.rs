@@ -8,10 +8,11 @@
 use std::sync::Arc;
 pub mod builder;
 pub use builder::{
-    NativeHitTestBuildError, NativeHitTestBuildOptions, NativeHitTestIndex, NativeSceneBuildError,
-    NativeSceneBuildMetrics, NativeSceneBuilder, NativeSceneCompositeMask,
-    NativeSceneFullImageCopy, NativeSceneHitTestOpacityMode, NativeSceneImageOptions,
-    NativeSceneLayerHitTestMode, NativeSceneSaveOptions, NativeShapedTextSceneOptions,
+    NativeBandSceneRecorder, NativeHitTestBuildError, NativeHitTestBuildOptions,
+    NativeHitTestIndex, NativeRecordedBand, NativeSceneBuildError, NativeSceneBuildMetrics,
+    NativeSceneBuilder, NativeSceneCompositeMask, NativeSceneFullImageCopy,
+    NativeSceneHitTestOpacityMode, NativeSceneImageOptions, NativeSceneLayerHitTestMode,
+    NativeSceneSaveOptions, NativeShapedTextSceneOptions,
 };
 pub mod identity;
 pub use identity::NativeSceneContentHashes;

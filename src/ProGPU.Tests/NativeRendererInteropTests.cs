@@ -2342,6 +2342,9 @@ public class NativeRendererInteropTests
         Assert.Equal(76, OffsetOf<NativeMethods.SceneFrame>(nameof(NativeMethods.SceneFrame.Presentation)));
         Assert.Equal(4UL, NativeMethods.SceneFramePresentationFlag);
         Assert.Equal(8UL, NativeMethods.SceneFrameCpuStagesFlag);
+        Assert.Equal(16UL, NativeMethods.SceneFrameBandPreculledFlag);
+        Assert.Equal(16 + (2 * nuint.Size) + 16, Unsafe.SizeOf<NativeMethods.SceneBand>());
+        Assert.Equal(16, OffsetOf<NativeMethods.SceneBand>(nameof(NativeMethods.SceneBand.Stream)));
         Assert.Equal(256, Unsafe.SizeOf<NativeSceneBrush>());
         Assert.Equal(264, Unsafe.SizeOf<NativeSceneMesh3D>());
         Assert.Equal(248, OffsetOf<NativeSceneMesh3D>(

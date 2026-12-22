@@ -1582,3 +1582,132 @@ fn path_atlas_mid_frame_overflow_preserves_earlier_page_tiles() {
         "gap between page-0 and page-1 paths must stay transparent (no bleed)"
     );
 }
+
+#[test]
+#[ignore = "requires an actual GPU device"]
+fn per_band_preculled_and_render_scene_bands_match_whole_frame_pixels() {
+    use progpu::native_scene::{
+        NativeBandSceneRecorder, NativeSceneBuilder,
+        engine::NativeSceneBand,
+    };
+
+    let gpu = GpuFixture::new();
+    let mut engine =
+        NativeEngine::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm, 0).unwrap();
+
+    let (w, h) = (128u32, 128u32);
+    let draw_rects = |b: &mut NativeSceneBuilder, filter: Option<(u32, u32)>| {
+        for idx in 0..96usize {
+            let x = ((idx % 16) as f32) * 8.0;
+            let y = ((idx / 16) as f32) * 20.0 + 1.0;
+            let rh = if idx % 5 == 0 { 22.0 } else { 11.0 };
+            if let Some((y0, y1)) = filter
+                && (y + rh <= y0 as f32 || y >= y1 as f32)
+            {
+                continue;
+            }
+            let prim = wire::AnalyticPrimitive {
+                kind: PRIMITIVE_RECTANGLE,
+                x,
+                y,
+                width: 7.0,
+                height: rh,
+                color: wire::Color {
+                    r: (idx % 7) as f32 / 6.0,
+                    g: (idx % 5) as f32 / 4.0,
+                    b: (idx % 3) as f32 / 2.0,
+                    a: 1.0,
+                },
+                transform: identity_affine(),
+                ..Default::default()
+            };
+            b.draw_analytic(
+                &[prim],
+                &[],
+                wire::ImageRect { x, y, width: 7.0, height: rh },
+                SCENE_NO_INDEX,
+            )
+            .unwrap();
+        }
+    };
+
+    let mut full_builder = NativeSceneBuilder::new(700, 1).unwrap();
+    draw_rects(&mut full_builder, None);
+    let full_stream = full_builder.build().unwrap().0;
+
+    let (ref_tex, ref_view) = gpu.make_target(w, h);
+    // Fail-closed: band_preculled without damage_rect must return an error.
+    let mut bad_frame = make_frame(w, h);
+    bad_frame.band_preculled = true;
+    assert!(
+        engine
+            .render_scene_borrowed(&bad_frame, &full_stream, &ref_view, Some(&ref_tex))
+            .is_err(),
+        "band_preculled without damage_rect must fail closed"
+    );
+
+    // Whole-frame reference.
+    engine
+        .render_scene_borrowed(&make_frame(w, h), &full_stream, &ref_view, Some(&ref_tex))
+        .unwrap();
+    let expected = gpu.read_pixels(&ref_tex);
+
+    // Record 4 pre-culled bands via NativeBandSceneRecorder (32px min height so 128 splits into 4).
+    let mut recorder = NativeBandSceneRecorder::new(710);
+    let recorded = recorder
+        .record_in_bands(h, 4, 1, None, 16, 32, |_idx, y0, y1, b| {
+            draw_rects(b, Some((y0, y1)));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(recorded.len(), 4);
+    for band in recorded {
+        assert!(
+            band.stream.len() < full_stream.len(),
+            "band stream ({} B) should be smaller than whole-frame stream ({} B)",
+            band.stream.len(),
+            full_stream.len()
+        );
+    }
+
+    // Test A: render each band individually with band_preculled = true.
+    let (ind_tex, ind_view) = gpu.make_target(w, h);
+    for (i, band) in recorded.iter().enumerate() {
+        let frame = NativeEngineFrame {
+            width: w,
+            height: h,
+            dpi_scale: 1.0,
+            preserve_target: i > 0,
+            damage_rect: Some([0, band.y0, w, band.y1 - band.y0]),
+            band_preculled: true,
+            ..Default::default()
+        };
+        engine
+            .render_scene_borrowed(&frame, &band.stream, &ind_view, Some(&ind_tex))
+            .unwrap();
+    }
+    let actual_ind = gpu.read_pixels(&ind_tex);
+    assert_eq!(
+        actual_ind, expected,
+        "individual pre-culled bands must match whole-frame pixels bit-for-bit"
+    );
+
+    // Test B: render all bands in one call via render_scene_bands_borrowed.
+    let (batch_tex, batch_view) = gpu.make_target(w, h);
+    let band_refs: Vec<NativeSceneBand<'_>> = recorded
+        .iter()
+        .map(|b| NativeSceneBand {
+            y0: b.y0,
+            y1: b.y1,
+            stream: &b.stream,
+        })
+        .collect();
+    engine
+        .render_scene_bands_borrowed(&make_frame(w, h), &band_refs, &batch_view, Some(&batch_tex))
+        .unwrap();
+    let actual_batch = gpu.read_pixels(&batch_tex);
+    assert_eq!(
+        actual_batch, expected,
+        "render_scene_bands_borrowed must match whole-frame pixels bit-for-bit"
+    );
+}

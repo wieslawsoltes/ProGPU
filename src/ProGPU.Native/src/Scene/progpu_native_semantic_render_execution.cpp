@@ -100,7 +100,8 @@ progpu_native_status render_scene(
         PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET |
         PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT |
         PROGPU_NATIVE_SCENE_FRAME_PRESENTATION |
-        PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES;
+        PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES |
+        PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED;
     const bool has_extended_frame =
         frame->struct_size >= offsetof(progpu_native_scene_frame, damage_height) + sizeof(float);
     const auto frame_flags = has_extended_frame ? frame->flags : 0U;
@@ -131,6 +132,8 @@ progpu_native_status render_scene(
         (frame_flags & PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT) != 0U;
     const bool preserve_requested =
         (frame_flags & PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET) != 0U;
+    const bool band_preculled_requested =
+        (frame_flags & PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED) != 0U;
     const auto logical_width = static_cast<float>(
         static_cast<double>(presentation.viewport_width) /
         presentation.dpi_scale_x);
@@ -138,6 +141,7 @@ progpu_native_status render_scene(
         static_cast<double>(presentation.viewport_height) /
         presentation.dpi_scale_y);
     if ((frame_flags & ~allowed_frame_flags) != 0U ||
+        (band_preculled_requested && !damage_requested) ||
         (damage_requested &&
             (!preserve_requested || !std::isfinite(frame->damage_x) ||
                 !std::isfinite(frame->damage_y) ||
@@ -957,6 +961,10 @@ progpu_native_status render_scene(
         semantic_effect_node_count == 0U &&
         semantic_backdrop_layer_count == 0U &&
         semantic_advanced_layer_count == 0U;
+    // When caller pre-culled the band stream (PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED),
+    // keep exact hardware band scissors (`band_damage`) while skipping redundant per-command
+    // bounding-box rejection tests and full-stream vector under-reservation.
+    const bool band_cull_commands = band_cull_active && !band_preculled_requested;
     const semantic_scissor band_damage = band_cull_active
         ? semantic::resolve_semantic_damage_scissor(
             {frame->damage_x, frame->damage_y,
@@ -973,7 +981,7 @@ progpu_native_status render_scene(
     std::vector<std::uint8_t> semantic_image_resources_budgeted;
     compiled.glyph_keys.reset();
     try {
-        const std::size_t est_active = band_cull_active
+        const std::size_t est_active = band_cull_commands
             ? std::min<std::size_t>(header.command_count, (header.command_count / 3U) + 64U)
             : header.command_count;
         active_replay_cmds.reserve(est_active);
@@ -1075,7 +1083,7 @@ progpu_native_status render_scene(
         return false;
     };
     const bool fast_band_bounds_cull =
-        band_cull_active &&
+        band_cull_commands &&
         !semantic_has_materialized_layers &&
         !mapped_presentation &&
         presentation.dpi_scale_x == 1.0F &&
@@ -1143,7 +1151,7 @@ progpu_native_status render_scene(
                 PROGPU_NATIVE_SCENE_COMMAND_DRAW_SOURCE_PATH) {
             continue;
         }
-        if (band_cull_active &&
+        if (band_cull_commands &&
             command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_LINE_3D_BATCH &&
             command.kind != PROGPU_NATIVE_SCENE_COMMAND_DRAW_MESH_3D_BATCH &&
             draw_culled_by_band(command, source_state, target_extent, preflight_target_cursor.current_presentation())) {
