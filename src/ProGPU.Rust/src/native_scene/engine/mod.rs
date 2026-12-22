@@ -4198,7 +4198,13 @@ mod band_tests {
     #[test]
     fn band_scene_recorder_filters_commands_and_recycles_buffers() {
         let mut recorder = NativeBandSceneRecorder::new(500);
-        let rects = [(10.0f32, 20.0f32), (110.0, 20.0), (210.0, 20.0), (310.0, 20.0), (88.0, 24.0)];
+        let rects = [
+            (10.0f32, 20.0f32),
+            (110.0, 20.0),
+            (210.0, 20.0),
+            (310.0, 20.0),
+            (88.0, 24.0),
+        ];
         let bands = recorder
             .record_in_bands(400, 4, 1, None, 16, 64, |_idx, y0, y1, b| {
                 for &(y, h) in &rects {
@@ -4224,13 +4230,29 @@ mod band_tests {
                         },
                         ..Default::default()
                     };
-                    b.draw_analytic(&[prim], &[], wire::ImageRect { x: 8.0, y, width: 32.0, height: h }, crate::native_scene::NO_INDEX)?;
+                    b.draw_analytic(
+                        &[prim],
+                        &[],
+                        wire::ImageRect {
+                            x: 8.0,
+                            y,
+                            width: 32.0,
+                            height: h,
+                        },
+                        crate::native_scene::NO_INDEX,
+                    )?;
                 }
                 Ok(())
             })
             .expect("record 4 bands");
         assert_eq!(bands.len(), 4);
-        assert_eq!(bands.iter().map(|b| b.metrics.command_count).collect::<Vec<_>>(), vec![2, 2, 1, 1]);
+        assert_eq!(
+            bands
+                .iter()
+                .map(|b| b.metrics.command_count)
+                .collect::<Vec<_>>(),
+            vec![2, 2, 1, 1]
+        );
 
         let dirty = recorder
             .record_in_bands(400, 4, 2, Some((220, 280)), 16, 64, |_idx, y0, _y1, b| {
@@ -4240,11 +4262,30 @@ mod band_tests {
                     y: y0 as f32,
                     width: 32.0,
                     height: 16.0,
-                    color: wire::Color { r: 0.2, g: 0.8, b: 0.4, a: 1.0 },
-                    transform: wire::Affine2d { m11: 1.0, m22: 1.0, ..Default::default() },
+                    color: wire::Color {
+                        r: 0.2,
+                        g: 0.8,
+                        b: 0.4,
+                        a: 1.0,
+                    },
+                    transform: wire::Affine2d {
+                        m11: 1.0,
+                        m22: 1.0,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 };
-                b.draw_analytic(&[prim], &[], wire::ImageRect { x: 8.0, y: y0 as f32, width: 32.0, height: 16.0 }, crate::native_scene::NO_INDEX)
+                b.draw_analytic(
+                    &[prim],
+                    &[],
+                    wire::ImageRect {
+                        x: 8.0,
+                        y: y0 as f32,
+                        width: 32.0,
+                        height: 16.0,
+                    },
+                    crate::native_scene::NO_INDEX,
+                )
             })
             .expect("record dirty band");
         assert_eq!(dirty.len(), 1);

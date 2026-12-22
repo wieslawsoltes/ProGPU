@@ -1587,8 +1587,7 @@ fn path_atlas_mid_frame_overflow_preserves_earlier_page_tiles() {
 #[ignore = "requires an actual GPU device"]
 fn per_band_preculled_and_render_scene_bands_match_whole_frame_pixels() {
     use progpu::native_scene::{
-        NativeBandSceneRecorder, NativeSceneBuilder,
-        engine::NativeSceneBand,
+        NativeBandSceneRecorder, NativeSceneBuilder, engine::NativeSceneBand,
     };
 
     let gpu = GpuFixture::new();
@@ -1624,7 +1623,12 @@ fn per_band_preculled_and_render_scene_bands_match_whole_frame_pixels() {
             b.draw_analytic(
                 &[prim],
                 &[],
-                wire::ImageRect { x, y, width: 7.0, height: rh },
+                wire::ImageRect {
+                    x,
+                    y,
+                    width: 7.0,
+                    height: rh,
+                },
                 SCENE_NO_INDEX,
             )
             .unwrap();

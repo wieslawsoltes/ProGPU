@@ -159,7 +159,7 @@ public sealed class NativeScenePresentationTests
             dirtyTop: 220,
             dirtyBottom: 280);
 
-        Assert.Single(dirtyBands);
+        Assert.Equal(1, dirtyBands.Length);
         Assert.True(dirtyBands[0].Y0 <= 220u && dirtyBands[0].Y1 >= 280u);
         Assert.Equal(2UL, dirtyBands[0].Generation);
     }

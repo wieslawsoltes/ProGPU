@@ -598,6 +598,7 @@ impl NativeBandSceneRecorder {
 
     /// Records each active horizontal band overlapping `dirty_rows` via `draw_band`,
     /// recycling builder and byte-buffer capacities from previous frames.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_in_bands<F>(
         &mut self,
         height: u32,
@@ -637,7 +638,9 @@ impl NativeBandSceneRecorder {
         splits.push(height);
 
         while self.builders.len() < bands {
-            let id = self.base_scene_id.saturating_add(self.builders.len() as u64);
+            let id = self
+                .base_scene_id
+                .saturating_add(self.builders.len() as u64);
             self.builders.push(NativeSceneBuilder::new(id, generation)?);
             self.buffers.push(Vec::new());
         }
