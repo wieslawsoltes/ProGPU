@@ -77,6 +77,11 @@ pub struct NativeEngineFrame {
     pub preserve_target: bool,
     /// Optional physical pixel damage/band rectangle (`PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT`).
     pub damage_rect: Option<[u32; 4]>,
+    /// Caller already spatially pre-culled the stream to `damage_rect`
+    /// (`PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED`). Keeps exact hardware band
+    /// scissors while skipping redundant per-command bounding-box culling.
+    /// Requires `damage_rect.is_some()`.
+    pub band_preculled: bool,
 }
 
 impl Default for NativeEngineFrame {
@@ -88,8 +93,88 @@ impl Default for NativeEngineFrame {
             clear_color: [0.0, 0.0, 0.0, 0.0],
             preserve_target: false,
             damage_rect: None,
+            band_preculled: false,
         }
     }
+}
+
+/// One horizontal physical-row strip `[y0, y1)` produced by [`compute_band_splits`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeBandRange {
+    /// Zero-based index of this band from the top of the target.
+    pub band_index: usize,
+    /// Inclusive top physical row of the band.
+    pub y0: u32,
+    /// Exclusive bottom physical row of the band (`y1 > y0`).
+    pub y1: u32,
+}
+
+/// Borrowed descriptor for one pre-culled horizontal render band `[y0, y1)`.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeSceneBand<'a> {
+    /// Inclusive top physical row of the band.
+    pub y0: u32,
+    /// Exclusive bottom physical row of the band (`y1 > y0`).
+    pub y1: u32,
+    /// Caller-owned PGS1 scene stream containing only commands intersecting `[y0, y1)`.
+    pub stream: &'a [u8],
+}
+
+/// Computes monotonic horizontal band split edges covering `[0, height]` with
+/// `splits[0] == 0` and `*splits.last() == height`. Interior splits align to
+/// `align` while guaranteeing every band has at least `min_band_height` rows.
+pub fn compute_band_splits(
+    height: u32,
+    requested_bands: usize,
+    align: u32,
+    min_band_height: u32,
+) -> Vec<u32> {
+    if height == 0 {
+        return vec![0, 0];
+    }
+    let safe_min = min_band_height.max(1);
+    let max_bands = (height / safe_min).max(1) as usize;
+    let bands = requested_bands.max(1).min(max_bands);
+    if bands <= 1 {
+        return vec![0, height];
+    }
+    let safe_align = align.max(1);
+    let mut splits = Vec::with_capacity(bands + 1);
+    splits.push(0);
+    for i in 1..bands {
+        let raw = ((height as u64 * i as u64) / bands as u64) as u32;
+        let aligned = (raw / safe_align) * safe_align;
+        let min_y = splits[i - 1] + safe_min;
+        let remaining = ((bands - i) as u32).saturating_mul(safe_min);
+        let max_y = height.saturating_sub(remaining).max(min_y);
+        splits.push(aligned.clamp(min_y, max_y));
+    }
+    splits.push(height);
+    splits
+}
+
+/// Filters horizontal band splits against an optional dirty row span `[dy0, dy1)`.
+pub fn active_bands_for_dirty_rows(
+    splits: &[u32],
+    dirty_rows: Option<(i32, i32)>,
+) -> Vec<NativeBandRange> {
+    if splits.len() < 2 {
+        return Vec::new();
+    }
+    let mut active = Vec::with_capacity(splits.len() - 1);
+    for (band_index, pair) in splits.windows(2).enumerate() {
+        let (y0, y1) = (pair[0], pair[1]);
+        if y1 <= y0 {
+            continue;
+        }
+        if let Some((dy0, dy1)) = dirty_rows
+            && ((y1 as i64) <= (dy0 as i64) || (y0 as i64) >= (dy1 as i64))
+        {
+            continue;
+        }
+        active.push(NativeBandRange { band_index, y0, y1 });
+    }
+    active
 }
 
 #[derive(Clone, Copy)]
@@ -876,6 +961,44 @@ impl NativeEngine {
         self.render_scene_borrowed(frame, stream, target_view, target_texture)
     }
 
+    /// Zero-copy multi-band borrowed scene render (`progpu_native_engine_render_scene_bands_borrowed`).
+    /// Atomically validates every band descriptor before rendering any band, then renders each
+    /// pre-culled horizontal strip with exact hardware band scissors.
+    pub fn render_scene_bands_borrowed(
+        &mut self,
+        frame: &NativeEngineFrame,
+        bands: &[NativeSceneBand<'_>],
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+    ) -> Result<(), Error> {
+        if frame.width == 0
+            || frame.height == 0
+            || !frame.dpi_scale.is_finite()
+            || frame.dpi_scale <= 0.0
+        {
+            return Err(Error::InvalidInput);
+        }
+        for band in bands {
+            if band.y0 >= band.y1 || band.y1 > frame.height || band.stream.is_empty() {
+                return Err(Error::InvalidInput);
+            }
+            let _ = BorrowedStream::parse(band.stream)?;
+        }
+        for band in bands {
+            let band_frame = NativeEngineFrame {
+                width: frame.width,
+                height: frame.height,
+                dpi_scale: frame.dpi_scale,
+                clear_color: frame.clear_color,
+                preserve_target: true,
+                damage_rect: Some([0, band.y0, frame.width, band.y1 - band.y0]),
+                band_preculled: true,
+            };
+            self.render_scene_borrowed(&band_frame, band.stream, target_view, target_texture)?;
+        }
+        Ok(())
+    }
+
     /// Zero-copy borrowed scene render (`progpu_native_engine_render_scene_borrowed`).
     /// Never copies or retains the input stream bytes.
     pub fn render_scene_borrowed(
@@ -889,6 +1012,7 @@ impl NativeEngine {
             || frame.height == 0
             || !frame.dpi_scale.is_finite()
             || frame.dpi_scale <= 0.0
+            || (frame.band_preculled && frame.damage_rect.is_none())
         {
             return Err(Error::InvalidInput);
         }
@@ -927,6 +1051,7 @@ impl NativeEngine {
             frame.height,
             frame.dpi_scale,
             damage,
+            frame.band_preculled,
             next_frame_index,
             &self.device,
             &self.queue,
@@ -981,6 +1106,7 @@ impl NativeEngine {
             || frame.height == 0
             || !frame.dpi_scale.is_finite()
             || frame.dpi_scale <= 0.0
+            || (frame.band_preculled && frame.damage_rect.is_none())
         {
             return Err(Error::InvalidInput);
         }
@@ -4025,4 +4151,144 @@ fn create_layer_texture(
     });
     let view = tex.create_view(&Default::default());
     (tex, view)
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::*;
+    use crate::native_scene::builder::NativeBandSceneRecorder;
+    use crate::native_scene::wire;
+
+    #[test]
+    fn band_splits_are_monotone_aligned_and_cover_height() {
+        let splits = compute_band_splits(900, 4, 16, 64);
+        assert_eq!(splits.len(), 5);
+        assert_eq!(splits[0], 0);
+        assert_eq!(*splits.last().unwrap(), 900);
+        for w in splits.windows(2) {
+            assert!(w[0] < w[1]);
+        }
+        for &interior in &splits[1..splits.len() - 1] {
+            assert_eq!(interior % 16, 0);
+        }
+        assert_eq!(compute_band_splits(0, 4, 16, 64), vec![0, 0]);
+        assert!(active_bands_for_dirty_rows(&[0, 0], None).is_empty());
+        assert_eq!(compute_band_splits(10, 4, 16, 64), vec![0, 10]);
+    }
+
+    #[test]
+    fn dirty_rows_filter_only_intersecting_bands() {
+        let splits = compute_band_splits(800, 4, 16, 64);
+        assert_eq!(splits, vec![0, 192, 400, 592, 800]);
+        let mid = active_bands_for_dirty_rows(&splits, Some((210, 390)));
+        assert_eq!(
+            mid,
+            vec![NativeBandRange {
+                band_index: 1,
+                y0: 192,
+                y1: 400
+            }]
+        );
+        let edge = active_bands_for_dirty_rows(&splits, Some((399, 401)));
+        assert_eq!(edge.len(), 2);
+        assert_eq!(edge[0].band_index, 1);
+        assert_eq!(edge[1].band_index, 2);
+    }
+
+    #[test]
+    fn band_scene_recorder_filters_commands_and_recycles_buffers() {
+        let mut recorder = NativeBandSceneRecorder::new(500);
+        let rects = [
+            (10.0f32, 20.0f32),
+            (110.0, 20.0),
+            (210.0, 20.0),
+            (310.0, 20.0),
+            (88.0, 24.0),
+        ];
+        let bands = recorder
+            .record_in_bands(400, 4, 1, None, 16, 64, |_idx, y0, y1, b| {
+                for &(y, h) in &rects {
+                    if y + h <= y0 as f32 || y >= y1 as f32 {
+                        continue;
+                    }
+                    let prim = wire::AnalyticPrimitive {
+                        kind: wire::constants::PRIMITIVE_RECTANGLE,
+                        x: 8.0,
+                        y,
+                        width: 32.0,
+                        height: h,
+                        color: wire::Color {
+                            r: 1.0,
+                            g: 0.25,
+                            b: 0.5,
+                            a: 1.0,
+                        },
+                        transform: wire::Affine2d {
+                            m11: 1.0,
+                            m22: 1.0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    b.draw_analytic(
+                        &[prim],
+                        &[],
+                        wire::ImageRect {
+                            x: 8.0,
+                            y,
+                            width: 32.0,
+                            height: h,
+                        },
+                        crate::native_scene::NO_INDEX,
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("record 4 bands");
+        assert_eq!(bands.len(), 4);
+        assert_eq!(
+            bands
+                .iter()
+                .map(|b| b.metrics.command_count)
+                .collect::<Vec<_>>(),
+            vec![2, 2, 1, 1]
+        );
+
+        let dirty = recorder
+            .record_in_bands(400, 4, 2, Some((220, 280)), 16, 64, |_idx, y0, _y1, b| {
+                let prim = wire::AnalyticPrimitive {
+                    kind: wire::constants::PRIMITIVE_RECTANGLE,
+                    x: 8.0,
+                    y: y0 as f32,
+                    width: 32.0,
+                    height: 16.0,
+                    color: wire::Color {
+                        r: 0.2,
+                        g: 0.8,
+                        b: 0.4,
+                        a: 1.0,
+                    },
+                    transform: wire::Affine2d {
+                        m11: 1.0,
+                        m22: 1.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                b.draw_analytic(
+                    &[prim],
+                    &[],
+                    wire::ImageRect {
+                        x: 8.0,
+                        y: y0 as f32,
+                        width: 32.0,
+                        height: 16.0,
+                    },
+                    crate::native_scene::NO_INDEX,
+                )
+            })
+            .expect("record dirty band");
+        assert_eq!(dirty.len(), 1);
+        assert!(dirty[0].y0 <= 220 && dirty[0].y1 >= 280);
+    }
 }

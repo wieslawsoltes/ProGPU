@@ -159,4 +159,22 @@ theorem atlas_empty_shelf_growth_preserves_max_tile_fit (k shelfY : Nat) :
   rw [hinv k engineAtlasGutter]
   decide
 
+/-- Dirty-row band filtering predicate matching `active_bands_for_dirty_rows` in `ProGPU.Rust`
+    (and mirrored in C++ and .NET): band `[y0, y1)` is skipped iff `y1 <= dy0` or `dy1 <= y0`.
+    Proves zero false drops: every band sharing at least one row `r` with `[dy0, dy1)` is kept,
+    and every strictly disjoint band is skipped. -/
+def bandSkippedByDirtyRows (y0 y1 dy0 dy1 : Nat) : Bool :=
+  decide (y1 ≤ dy0 ∨ dy1 ≤ y0)
+
+theorem dirty_row_band_skip_sound_and_exact (y0 y1 dy0 dy1 : Nat) :
+    (∀ r, y0 ≤ r → r < y1 → dy0 ≤ r → r < dy1 → bandSkippedByDirtyRows y0 y1 dy0 dy1 = false) ∧
+    (y1 ≤ dy0 ∨ dy1 ≤ y0 → bandSkippedByDirtyRows y0 y1 dy0 dy1 = true) := by
+  unfold bandSkippedByDirtyRows
+  constructor
+  · intro r h1 h2 h3 h4
+    simp only [decide_eq_false_iff_not]
+    omega
+  · intro hdisj
+    simp [hdisj]
+
 end ProGpuLean.Performance.LevelGridAndRangeUploadPerf

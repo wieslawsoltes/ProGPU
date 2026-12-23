@@ -2039,10 +2039,17 @@ typedef enum progpu_native_scene_frame_flags {
      * opt-in, requires the complete extended metrics structure, and does not
      * claim GPU completion or device residency. */
     /* PROGPU_CSHARP_ULONG: SceneFrameCpuStagesFlag */
-    PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES = 8ULL
+    PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES = 8ULL,
+    /* Caller has already spatially pre-culled the scene stream to the damage
+     * band. The engine still applies exact hardware band scissors while
+     * skipping redundant out-of-band command culling. Requires
+     * PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT. */
+    /* PROGPU_CSHARP_ULONG: SceneFrameBandPreculledFlag */
+    PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED = 16ULL
 } progpu_native_scene_frame_flags;
 
 #define PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT_AVAILABLE 1
+#define PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED_AVAILABLE 1
 
 /* Physical viewport inside the target; scene coordinates remain logical DIPs.
  * Device position = viewport origin + logical position * per-axis scale.
@@ -3806,6 +3813,20 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene(
     progpu_native_engine* engine,
     const progpu_native_scene_frame* frame,
     progpu_native_scene_frame_metrics* metrics);
+/* Descriptor for one pre-culled horizontal render band [y0, y1) in physical
+ * target rows. The stream bytes remain caller-owned for the duration of
+ * progpu_native_engine_render_scene_bands_borrowed. */
+typedef struct progpu_native_scene_band {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint32_t y0;
+    uint32_t y1;
+    const void* stream;
+    size_t stream_size;
+    uint64_t scene_id;
+    uint64_t generation;
+} progpu_native_scene_band;
+
 /* Renders a scene stream directly from caller-owned memory for the duration of the call
  * without copying or retaining the stream bytes inside the engine. */
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene_borrowed(
@@ -3813,6 +3834,16 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene_borrowe
     const progpu_native_scene_frame* frame,
     const void* stream,
     size_t stream_size,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics);
+/* Renders an array of caller-owned pre-culled horizontal band streams into the
+ * target using exact band damage scissors without copying or retaining stream
+ * bytes. Validates all band descriptors before rendering. */
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_render_scene_bands_borrowed(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const progpu_native_scene_band* bands,
+    size_t band_count,
     progpu_native_scene_metrics* scene_metrics,
     progpu_native_scene_frame_metrics* frame_metrics);
 /* Releases retained scene snapshots, compiled staging vectors, upload mirrors, and

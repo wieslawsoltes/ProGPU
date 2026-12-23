@@ -23450,6 +23450,42 @@
       "file": "src/ProGPU.Rust/src/native_scene/engine/pipelines.rs",
       "pattern": "struct PrewarmGuard<'a>[\\s\\S]*?struct WeakPrewarmGuard[\\s\\S]*?struct InFlightShaderGuard<'a>[\\s\\S]*?struct InFlightPipelineGuard<'a>[\\s\\S]*?struct InFlightComputeGuard<'a>",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.AsyncFrameGenerationImmunity.progpu_pipeline_cache_unwind_guard_deadlock_free"
+    },
+    {
+      "id": "bindings.progpu_native_sys.band_preculled_flag_and_bands_entry",
+      "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
+      "pattern": "PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED:[\\s\\S]*?= 16;[\\s\\S]*?pub struct progpu_native_scene_band[\\s\\S]*?progpu_native_engine_render_scene_bands_borrowed",
+      "law": "ProGpuLean.Performance.BatchingAndBandwidth.band_preculled_flag_fail_closed_requires_damage_rect"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.band_preculled_flag_and_recorder_contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
+      "pattern": "SceneFrameBandPreculledFlag = 16UL;",
+      "law": "ProGpuLean.Performance.BatchingAndBandwidth.band_preculled_flag_fail_closed_requires_damage_rect"
+    },
+    {
+      "id": "src.pro_gpu_native_include.band_preculled_flag_and_split_contract",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED = 16ULL[\\s\\S]*?progpu_native_engine_render_scene_bands_borrowed",
+      "law": "ProGpuLean.Performance.BatchingAndBandwidth.band_preculled_flag_fail_closed_requires_damage_rect"
+    },
+    {
+      "id": "src.pro_gpu_native_scene.band_preculled_requires_damage_rect",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_render_execution.cpp",
+      "pattern": "\\(band_preculled_requested && !damage_requested\\)",
+      "law": "ProGpuLean.Performance.BatchingAndBandwidth.band_preculled_flag_fail_closed_requires_damage_rect"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene_reexports_band_recorder",
+      "file": "src/ProGPU.Rust/src/native_scene.rs",
+      "pattern": "NativeBandSceneRecorder[\\s\\S]*?NativeRecordedBand",
+      "law": "ProGpuLean.Performance.LevelGridAndRangeUploadPerf.dirty_row_band_skip_sound_and_exact"
+    },
+    {
+      "id": "src.pro_gpu_scene.band_partitioner_and_preculled_render",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "pattern": "public static class SceneBandPartitioner[\\s\\S]*?public void RenderSceneBands\\(",
+      "law": "ProGpuLean.Performance.BatchingAndBandwidth.band_split_edge_monotone_and_bounded"
     }
   ]
 }

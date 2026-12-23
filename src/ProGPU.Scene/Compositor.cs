@@ -322,6 +322,75 @@ public struct CompositorMetrics
     public string? SceneCacheMissReason;
 }
 
+public readonly record struct SceneBandRange(int BandIndex, uint Y0, uint Y1)
+{
+    public uint Height => Y1 > Y0 ? Y1 - Y0 : 0u;
+}
+
+public static class SceneBandPartitioner
+{
+    public static uint[] ComputeBandSplits(
+        uint height,
+        int requestedBands,
+        uint align = 16u,
+        uint minBandHeight = 64u)
+    {
+        if (height == 0u)
+        {
+            return [0u, 0u];
+        }
+        uint safeMin = minBandHeight == 0u ? 1u : minBandHeight;
+        uint maxBands = height >= safeMin ? height / safeMin : 1u;
+        uint bands = requestedBands <= 1 ? 1u : (uint)requestedBands;
+        if (bands > maxBands)
+        {
+            bands = maxBands;
+        }
+        if (bands <= 1u)
+        {
+            return [0u, height];
+        }
+        uint safeAlign = align == 0u ? 1u : align;
+        var splits = new uint[bands + 1u];
+        splits[0] = 0u;
+        for (uint i = 1u; i < bands; i++)
+        {
+            uint raw = (uint)(((ulong)height * i) / bands);
+            uint aligned = (raw / safeAlign) * safeAlign;
+            uint minY = splits[i - 1u] + safeMin;
+            uint remaining = (bands - i) * safeMin;
+            uint maxY = height > remaining ? height - remaining : minY;
+            splits[i] = aligned < minY ? minY : (aligned > maxY ? maxY : aligned);
+        }
+        splits[bands] = height;
+        return splits;
+    }
+
+    public static List<SceneBandRange> GetActiveBands(
+        ReadOnlySpan<uint> splits,
+        int? dirtyTop = null,
+        int? dirtyBottom = null)
+    {
+        var active = new List<SceneBandRange>(Math.Max(0, splits.Length - 1));
+        for (int i = 0; i + 1 < splits.Length; i++)
+        {
+            uint y0 = splits[i];
+            uint y1 = splits[i + 1];
+            if (y1 <= y0)
+            {
+                continue;
+            }
+            if (dirtyTop.HasValue && dirtyBottom.HasValue &&
+                ((long)y1 <= dirtyTop.Value || (long)y0 >= dirtyBottom.Value))
+            {
+                continue;
+            }
+            active.Add(new SceneBandRange(i, y0, y1));
+        }
+        return active;
+    }
+}
+
 public readonly record struct RenderTargetViewport(float X, float Y, float Width, float Height)
 {
     public bool IsValid =>
@@ -1085,6 +1154,12 @@ public unsafe partial class Compositor : IDisposable
     /// O(1) draw-call culling, matching native <c>DAMAGE_RECT</c>.
     /// </summary>
     public Rect? DamageRect { get; set; }
+
+    /// <summary>
+    /// When true alongside <see cref="DamageRect"/>, indicates the visual tree was already
+    /// pre-culled to the active horizontal band; exact hardware band scissors still apply.
+    /// </summary>
+    public bool BandPreculled { get; set; }
 
     public unsafe BindGroupLayout* VectorUniformBindGroupLayout => _vectorUniformBindGroupLayout;
     public unsafe BindGroupLayout* VectorUniformBindGroupLayoutOffscreen => _vectorUniformBindGroupLayoutOffscreen;
@@ -2939,6 +3014,62 @@ public unsafe partial class Compositor : IDisposable
             _explicitRenderTargetHeight = previousRenderTargetHeight;
             _explicitRenderTargetViewport = previousRenderTargetViewport;
             _explicitDpiScale = previousDpiScale;
+        }
+    }
+
+    /// <summary>
+    /// Renders a managed scene in pre-culled horizontal bands covering <c>[0, height)</c>.
+    /// The caller supplies <paramref name="buildBandRoot"/> which builds or clips visuals for
+    /// each active band; each strip renders with exact hardware <see cref="DamageRect"/> scissors.
+    /// </summary>
+    public void RenderSceneBands(
+        uint width,
+        uint height,
+        float dpiScale,
+        TextureView* targetView,
+        int bandCount,
+        Func<SceneBandRange, Visual> buildBandRoot,
+        int? dirtyTop = null,
+        int? dirtyBottom = null,
+        bool preserveInitialTarget = false,
+        uint align = 16u,
+        uint minBandHeight = 64u)
+    {
+        ArgumentNullException.ThrowIfNull(buildBandRoot);
+        if (width == 0u || height == 0u)
+        {
+            return;
+        }
+        float safeDpi = float.IsFinite(dpiScale) && dpiScale > 0f ? dpiScale : 1f;
+        uint[] splits = SceneBandPartitioner.ComputeBandSplits(height, bandCount, align, minBandHeight);
+        var active = SceneBandPartitioner.GetActiveBands(splits, dirtyTop, dirtyBottom);
+        if (active.Count == 0)
+        {
+            return;
+        }
+
+        bool prevPreserve = PreserveTarget;
+        Rect? prevDamage = DamageRect;
+        bool prevPreculled = BandPreculled;
+        float invScale = 1f / safeDpi;
+        float logicalWidth = width * invScale;
+        try
+        {
+            for (int i = 0; i < active.Count; i++)
+            {
+                var band = active[i];
+                Visual bandRoot = buildBandRoot(band);
+                PreserveTarget = preserveInitialTarget || i > 0;
+                DamageRect = new Rect(0f, band.Y0 * invScale, logicalWidth, band.Height * invScale);
+                BandPreculled = true;
+                RenderScene(bandRoot, width, height, width, height, safeDpi, targetView);
+            }
+        }
+        finally
+        {
+            PreserveTarget = prevPreserve;
+            DamageRect = prevDamage;
+            BandPreculled = prevPreculled;
         }
     }
 

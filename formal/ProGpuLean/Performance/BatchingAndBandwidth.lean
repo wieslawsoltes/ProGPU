@@ -110,4 +110,45 @@ theorem align_256_padding_strictly_bounded (n : Nat) :
         omega
       omega
 
+/-- Horizontal per-band split clamping step matching `compute_band_splits` in C++, Rust, and .NET:
+    clamps the aligned split edge into `[prev + safeMin, h - rem]` when `prev + safeMin + rem <= h`,
+    guaranteeing strict monotonicity (`prev < next`), minimum band height (`safeMin <= next - prev`),
+    and remaining headroom (`next + rem <= h`) so bands partition `[0, h]` cleanly without overlap. -/
+def clampBandEdge (prev safeMin aligned h rem : Nat) : Nat :=
+  let minY := prev + safeMin
+  let maxY := if h > rem then h - rem else minY
+  if aligned < minY then minY else if aligned > maxY then maxY else aligned
+
+theorem band_split_edge_monotone_and_bounded
+    (prev safeMin aligned h rem : Nat)
+    (hmin : 1 ≤ safeMin)
+    (hroom : prev + safeMin + rem ≤ h) :
+    let next := clampBandEdge prev safeMin aligned h rem
+    prev < next ∧ safeMin ≤ next - prev ∧ next + rem ≤ h := by
+  dsimp only [clampBandEdge]
+  have hgt : h > rem := by omega
+  simp only [hgt, ↓reduceIte]
+  by_cases hlo : aligned < prev + safeMin
+  · simp only [hlo, ↓reduceIte]; omega
+  · simp only [hlo, ↓reduceIte]
+    by_cases hhi : aligned > h - rem
+    · simp only [hhi, ↓reduceIte]; omega
+    · simp only [hhi, ↓reduceIte]; omega
+
+/-- Fail-closed `PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED` (`16`) admission matching
+    `valid_scene_frame_flags` (C++), `NativeEngine::render_scene_borrowed` (Rust), and
+    `NativeCompositor.BuildSceneFrame` (.NET): pre-culled band streams are rejected unless
+    `PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT` (`2`) is also active so hardware band scissors
+    always clip primitives straddling band boundaries. -/
+def acceptBandPreculledFlags (hasDamageRect hasBandPreculled : Bool) : Bool :=
+  !hasBandPreculled || hasDamageRect
+
+theorem band_preculled_flag_fail_closed_requires_damage_rect
+    (hasDamageRect hasBandPreculled : Bool) :
+    (hasBandPreculled = true → acceptBandPreculledFlags hasDamageRect hasBandPreculled = true →
+      hasDamageRect = true) ∧
+    acceptBandPreculledFlags false true = false ∧
+    acceptBandPreculledFlags true true = true := by
+  cases hasDamageRect <;> cases hasBandPreculled <;> decide
+
 end ProGpuLean.Performance.BatchingAndBandwidth
