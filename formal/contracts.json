@@ -23542,6 +23542,12 @@
       "law": "ProGpuLean.Src.ProGPUScene.Root.append_context_reserves_capacity_once"
     },
     {
+      "id": "src.pro_gpu_scene.incremental_pages_compile_start_keeps_used_visuals_only",
+      "file": "src/ProGPU.Scene/Compositor.IncrementalPages.cs",
+      "pattern": "if \\(!WasAnyIncrementalScenePageUsedSince\\(entry\\.Key, entry\\.Value, previousCompileFrame\\)\\)\\s+RemoveIncrementalScenePages\\(entry\\.Key\\);[\\s\\S]*?page\\.LastUsedFrame >= frame",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_incremental_pages_compile_start_keeps_used_visuals_only"
+    },
+    {
       "id": "src.pro_gpu_backend.desktop_webgpu_distro_rid_fallback",
       "file": "src/ProGPU.Backend/WgpuContext.cs",
       "pattern": "internal static IEnumerable<string> EnumerateDesktopWebGpuLibraryPaths\\([\\s\\S]*?if \\(portable != runtimeAsset && exists\\(portable\\)\\)",
