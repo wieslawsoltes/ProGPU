@@ -2746,6 +2746,12 @@
       "pattern": "@compute\\ @workgroup_size\\(64\\)"
     },
     {
+      "id": "src.pro_gpu_backend.path_op_geometry_member_wise_segment_store",
+      "file": "src/ProGPU.Backend/Shaders/PathOpGeometry.wgsl",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersFiles.shaders_path_op_geometry_segment_member_store_layout",
+      "pattern": "destSegments\\.segments\\[destIdx\\]\\.p0 = finalSeg\\.p0;[\\s\\S]*?destSegments\\.segments\\[destIdx\\]\\._pad2 = finalSeg\\._pad2;"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_path_signed_winding_coverage",
       "file": "src/ProGPU.Backend/Shaders/PathSignedWindingCoverage.wgsl",
       "law": "ProGpuLean.Src.ProGPUBackend.ShadersFiles.shaders_path_signed_winding_coverage_workgroup_dispatch_bounds",
