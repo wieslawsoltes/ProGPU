@@ -154,6 +154,7 @@ build_android() {
       -DANDROID_ABI="${android_abi}" \
       -DANDROID_PLATFORM=android-30 \
       -DANDROID_STL=c++_static \
+      -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
       -DPROGPU_NATIVE_DAWN_LIBRARY_TYPE=SHARED
     # CMake's bare --parallel maps to an unbounded `make -j` for the Android
     # Unix Makefiles generator. The complete native text stack has enough
@@ -181,6 +182,12 @@ build_android() {
     if "${readelf}" -d "${library}" |
         grep -Eq 'NEEDED.*(dawn|webgpu|wgpu|c\+\+_shared)'; then
       echo "Android provider-resolved renderer has a forbidden private DSO dependency." >&2
+      exit 1
+    fi
+    # Android devices with 16 KB memory pages load only libraries whose segments are aligned to 16 KB.
+    if ! "${readelf}" -lW "${library}" |
+        awk '$1 == "LOAD" { loads++; if ($NF != "0x4000") bad = 1 } END { exit !(loads && !bad) }'; then
+      echo "Android C++ renderer is not aligned for 16 KB memory pages: ${library}" >&2
       exit 1
     fi
     local destination="${output_root}/android/lib/${android_abi}"
