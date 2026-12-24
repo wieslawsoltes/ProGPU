@@ -7190,6 +7190,25 @@ SceneStateUploadComplete:
             return true;
         }
 
+        if (!hasInner && _offscreenRenderDepth == 0 && HasUniformCorners(outer))
+        {
+            // A single-contour rounded rectangle with one uniform circular radius
+            // on all four corners compiles to a single rounded-box SDF quad with
+            // no shared internal triangle edges, preventing coarse varying
+            // interpolation gaps along diagonals while reducing vertex count.
+            RenderCommand roundedCommand = command;
+            roundedCommand.Pen = null;
+            roundedCommand.Rect = new Rect(
+                outer.Left,
+                outer.Top,
+                outer.Width,
+                outer.Height);
+            roundedCommand.RadiusX = outer.CornerRadii.X;
+            roundedCommand.RadiusY = outer.CornerRadii.X;
+            CompileRoundedRectCommand(roundedCommand, transform);
+            return true;
+        }
+
         // Algorithm: recognize the typed line/arc topology of a partial-corner
         // rounded rectangle, sample each quarter arc to a bounded device-space
         // chord error, then emit a balanced convex triangulation or an
@@ -7995,6 +8014,12 @@ SceneStateUploadComplete:
         contour.CornerRadii.Y > 0f ||
         contour.CornerRadii.Z > 0f ||
         contour.CornerRadii.W > 0f;
+
+    private static bool HasUniformCorners(DirectRoundedRectangleContour contour) =>
+        contour.CornerRadii.X > 0f &&
+        MathF.Abs(contour.CornerRadii.Y - contour.CornerRadii.X) <= 0.0001f &&
+        MathF.Abs(contour.CornerRadii.Z - contour.CornerRadii.X) <= 0.0001f &&
+        MathF.Abs(contour.CornerRadii.W - contour.CornerRadii.X) <= 0.0001f;
 
     private PathGeometry? CullPathFiguresOutsideRasterViewport(
         PathGeometry path,
