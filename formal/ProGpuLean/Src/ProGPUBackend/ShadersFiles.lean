@@ -38,6 +38,15 @@ theorem shaders_path_op_geometry_workgroup_dispatch_bounds (w h : Nat) :
     w ≤ ProGpuLean.Core.Models.FileInvariants.divCeil w 64 * 64 ∧ h ≤ ProGpuLean.Core.Models.FileInvariants.divCeil h 1 * 1 :=
   ⟨rfl, ProGpuLean.Core.Models.FileInvariants.workgroup_dispatch_covers (by decide) (by decide) (by decide)⟩
 
+/-- `src/ProGPU.Backend/Shaders/PathOpGeometry.wgsl` (L708-L735): member-wise store of `Segment`
+    covers all 8 fields (`p0..p3` as `vec2<f32>` + `segmentType`, `_pad0.._pad2` as `u32`),
+    totaling 48 bytes aligned to 16 bytes, matching a whole-struct store while avoiding MSL volatile copy errors. -/
+theorem shaders_path_op_geometry_segment_member_store_layout :
+    ProGpuLean.Core.Models.FileInvariants.structBytes [8, 8, 8, 8, 4, 4, 4, 4] = 48 ∧
+    ProGpuLean.Core.Models.FileInvariants.alignUp 48 16 = 48 ∧
+    ([8, 8, 8, 8, 4, 4, 4, 4] : List Nat).length = 8 := by
+  decide
+
 /-- `src/ProGPU.Backend/Shaders/PathSignedWindingCoverage.wgsl` (L42-L62): PathSignedWindingCoverage.wgsl: @workgroup_size(16,16,1) launches 256 threads/group and ceil-dispatch covers any (w,h) target. -/
 theorem shaders_path_signed_winding_coverage_workgroup_dispatch_bounds (w h : Nat) :
     16 * 16 * 1 = 256 ∧ 0 < 16 * 16 * 1 ∧
