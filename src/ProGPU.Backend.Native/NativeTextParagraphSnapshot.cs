@@ -675,9 +675,11 @@ public sealed class NativeTextParagraphSnapshot
         uint metadata = BitConverter.IsLittleEndian ? (uint)length : (uint)length << 16;
         for (int lane = 0; lane < 4; lane++)
         {
-            var record = Vector128.Shuffle(codepoints, Vector128.Create((uint)lane, uint.MaxValue, uint.MaxValue, uint.MaxValue)) |
-                Vector128.Create(0U, (uint)(source + lane * length), metadata, 0U);
-            record.CopyTo(words.Slice(lane * 4, 4));
+            // Not Vector128.Shuffle(codepoints, <lane, MaxValue, MaxValue, MaxValue>): with indexes that are not constant,
+            // the Mono jiterpreter of a published browser page selects element 0 for the indexes out of range, where the
+            // result must be 0 (dotnet/runtime#139852).
+            Vector128.Create(codepoints.GetElement(lane), (uint)(source + lane * length), metadata, 0U)
+                .CopyTo(words.Slice(lane * 4, 4));
         }
     }
 

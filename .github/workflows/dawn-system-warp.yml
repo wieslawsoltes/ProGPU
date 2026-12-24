@@ -5,6 +5,12 @@ on:
   # the same pull-request push. Manual dispatch remains available for diagnosis.
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: Immutable commit SHA or ref to check out.
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -25,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
       - name: Prepare pinned framework sources
         shell: bash
         working-directory: ${{ github.workspace }}

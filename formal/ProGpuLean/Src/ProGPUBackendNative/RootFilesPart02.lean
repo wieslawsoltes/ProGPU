@@ -146,4 +146,21 @@ theorem native_text_styled_paragraph_interop_buffer_capacity_and_subslice_safe (
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `Vector128.Shuffle` on four elements: an index out of range gives 0. -/
+def shuffleElement4 (values : List Nat) (index : Nat) : Nat :=
+  if index < 4 then values.getD index 0 else 0
+
+/-- `src/ProGPU.Backend.Native/NativeTextParagraphSnapshot.cs` (L673-L684): `WriteFour` builds each lane's record
+    `<codepoint, source offset, metadata, 0>` from the lane's element. That equals the documented result of
+    `Shuffle(codepoints, <lane, MaxValue, MaxValue, MaxValue>) | <0, offset, metadata, 0>`, so the record does not
+    depend on how a runtime treats shuffle indexes out of range. -/
+theorem native_text_paragraph_snapshot_write_four_record_equals_shuffle_record
+    (codepoints : List Nat) (lane offset metadata : Nat) (hlane : lane < 4) :
+    [shuffleElement4 codepoints lane ||| 0,
+     shuffleElement4 codepoints 4294967295 ||| offset,
+     shuffleElement4 codepoints 4294967295 ||| metadata,
+     shuffleElement4 codepoints 4294967295 ||| 0] =
+    [codepoints.getD lane 0, offset, metadata, 0] := by
+  simp [shuffleElement4, hlane]
+
 end ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02

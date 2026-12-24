@@ -10,7 +10,7 @@
       "laws": [
         "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_dirty_region_count_bounded"
       ],
-      "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.72; no semantic or behavioral change."
+      "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.73; no semantic or behavioral change."
     },
     {
       "unit": "src/ProGPU.Avalonia.Rendering.V11",
@@ -20,7 +20,7 @@
       "laws": [
         "ProGpuLean.Src.ProGPUAvaloniaRenderingV11.Root.avalonia_rendering_v11_contract_valid"
       ],
-      "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.72; no semantic or behavioral change."
+      "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.73; no semantic or behavioral change."
     },
     {
       "unit": "src/ProGPU.Avalonia.SilkNet",
@@ -30,7 +30,7 @@
       "laws": [
         "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"
       ],
-      "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.72; no semantic or behavioral change."
+      "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.73; no semantic or behavioral change."
     },
     {
       "unit": "src/ProGPU.Avalonia.SilkNet.V11",
@@ -40,7 +40,7 @@
       "laws": [
         "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"
       ],
-      "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.72; no semantic or behavioral change."
+      "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.73; no semantic or behavioral change."
     },
     {
       "unit": "src/ProGPU.Rust/src",
@@ -95,7 +95,7 @@
       "laws": [
         "ProGpuLean.Bindings.Rust.ProGPUNative.Root.scope_save_restore_roundtrip"
       ],
-      "reason": "Coordinated crate version bump from 0.1.0-preview.70 to 0.1.0-preview.72; no semantic or behavioral change."
+      "reason": "Coordinated crate version bump from 0.1.0-preview.70 to 0.1.0-preview.73; no semantic or behavioral change."
     },
     {
       "unit": "bindings/rust/progpu-native-sys",
@@ -105,7 +105,7 @@
       "laws": [
         "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"
       ],
-      "reason": "Coordinated crate version bump from 0.1.0-preview.70 to 0.1.0-preview.72; no semantic or behavioral change."
+      "reason": "Coordinated crate version bump from 0.1.0-preview.70 to 0.1.0-preview.73; no semantic or behavioral change."
     },
     {
       "unit": "src/ProGPU.Rust/freetype/src",
