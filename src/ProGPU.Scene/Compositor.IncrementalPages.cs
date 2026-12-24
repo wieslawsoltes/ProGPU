@@ -15,11 +15,12 @@ public unsafe partial class Compositor
         _incrementalScenePages = new();
     private readonly Dictionary<Visual, List<IncrementalScenePageKey>>
         _incrementalScenePageKeysByVisual = new();
-    private readonly Dictionary<Visual, long>
-        _incrementalScenePageRejectedContentVersions = new();
-    private readonly Dictionary<Visual, IncrementalScenePageBackoff>
-        _incrementalScenePageVolatilityBackoffs = new();
+    // Why a visual gets no page for now. Weak, so that it never keeps a visual alive: a host that replaces a branch
+    // leaves the visuals below the replaced one with their parents, and nothing here could tell that they are gone.
+    private readonly ConditionalWeakTable<Visual, IncrementalScenePageAdmission>
+        _incrementalScenePageAdmissions = new();
     private ulong _incrementalScenePageAdmissionRetryFrame;
+    private ulong _lastIncrementalScenePageCompileFrame;
     private int _incrementalScenePageHits;
     private int _incrementalScenePageMisses;
     private int _incrementalScenePageCompilations;
@@ -69,6 +70,13 @@ public unsafe partial class Compositor
     private readonly record struct IncrementalScenePageLookup(
         Visual Visual,
         IncrementalScenePageKey Key);
+
+    private sealed class IncrementalScenePageAdmission
+    {
+        // The content version whose commands a page cannot hold.
+        public long? RejectedContentVersion;
+        public IncrementalScenePageBackoff? Backoff;
+    }
 
     private readonly record struct IncrementalScenePageBackoff(
         long RenderContentVersion,
@@ -214,27 +222,27 @@ public unsafe partial class Compositor
                 "Command producer is volatile");
         if (node is DrawingVisual)
             return RejectIncrementalScenePage("Mutable drawing visual");
-        if (_incrementalScenePageRejectedContentVersions.TryGetValue(
+        if (_incrementalScenePageAdmissions.TryGetValue(
                 node,
-                out long rejectedContentVersion) &&
-            rejectedContentVersion == node.RenderContentVersion)
+                out IncrementalScenePageAdmission? admission))
         {
-            return RejectIncrementalScenePage(
-                "Command stream is not page-compatible");
-        }
-        if (_incrementalScenePageVolatilityBackoffs.TryGetValue(
-                node,
-                out IncrementalScenePageBackoff backoff))
-        {
-            if (backoff.RenderContentVersion ==
-                    node.RenderContentVersion &&
-                _frameNumber < backoff.RetryFrame)
+            if (admission.RejectedContentVersion == node.RenderContentVersion)
             {
                 return RejectIncrementalScenePage(
-                    "Composition state is volatile");
+                    "Command stream is not page-compatible");
             }
+            if (admission.Backoff is { } backoff)
+            {
+                if (backoff.RenderContentVersion ==
+                        node.RenderContentVersion &&
+                    _frameNumber < backoff.RetryFrame)
+                {
+                    return RejectIncrementalScenePage(
+                        "Composition state is volatile");
+                }
 
-            _incrementalScenePageVolatilityBackoffs.Remove(node);
+                admission.Backoff = null;
+            }
         }
         if (_maskStack.Count != 0 ||
             _maskRenderPasses.Count != 0 ||
@@ -270,7 +278,7 @@ public unsafe partial class Compositor
             if (ShouldBackOffVolatileIncrementalScenePage(node, key))
             {
                 RemoveIncrementalScenePages(node);
-                _incrementalScenePageVolatilityBackoffs[node] =
+                _incrementalScenePageAdmissions.GetOrCreateValue(node).Backoff =
                     new IncrementalScenePageBackoff(
                         node.RenderContentVersion,
                         _frameNumber + (ulong)Options
@@ -427,13 +435,14 @@ public unsafe partial class Compositor
                     command.UseGpuTransforms
                         ? "Command uses GPU transforms"
                         : $"Unsupported command: {command.Type}";
-                _incrementalScenePageRejectedContentVersions[node] =
+                _incrementalScenePageAdmissions.GetOrCreateValue(node).RejectedContentVersion =
                     node.RenderContentVersion;
                 return false;
             }
         }
 
-        _incrementalScenePageRejectedContentVersions.Remove(node);
+        if (_incrementalScenePageAdmissions.TryGetValue(node, out IncrementalScenePageAdmission? accepted))
+            accepted.RejectedContentVersion = null;
         CommitPendingDrawCalls();
         boundary = new IncrementalScenePageBoundary(
             _vectorVerticesList.Count,
@@ -1295,6 +1304,48 @@ public unsafe partial class Compositor
 
         keys.Clear();
         _incrementalScenePageKeysByVisual.Remove(visual);
+    }
+
+    /// <summary>
+    /// Called when a full scene compile starts. Drops the pages of visuals none of whose pages the
+    /// previous full compile replayed or captured.
+    /// A host that replaces retained visuals instead of mutating them (LibreWPF re-records a
+    /// changed branch into new visuals) would otherwise fill the bounded cache with pages of
+    /// detached visuals, keep those visuals alive, and hit the saturation reset.
+    /// </summary>
+    private void BeginIncrementalScenePageCompile()
+    {
+        ulong previousCompileFrame = _lastIncrementalScenePageCompileFrame;
+        _lastIncrementalScenePageCompileFrame = _frameNumber;
+        if (_incrementalScenePageKeysByVisual.Count != 0)
+        {
+            // Judge visuals, not pages: a visual alternating between placement or presentation
+            // variants keeps every variant while any of them was used.
+            foreach (var entry in _incrementalScenePageKeysByVisual)
+            {
+                if (!WasAnyIncrementalScenePageUsedSince(entry.Key, entry.Value, previousCompileFrame))
+                    RemoveIncrementalScenePages(entry.Key);
+            }
+        }
+    }
+
+    private bool WasAnyIncrementalScenePageUsedSince(
+        Visual visual,
+        List<IncrementalScenePageKey> keys,
+        ulong frame)
+    {
+        foreach (IncrementalScenePageKey key in keys)
+        {
+            if (_incrementalScenePages.TryGetValue(
+                    new IncrementalScenePageLookup(visual, key),
+                    out IncrementalScenePage? page) &&
+                page.LastUsedFrame >= frame)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void ClearIncrementalScenePages()
