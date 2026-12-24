@@ -1,5 +1,46 @@
 {
   "schemaVersion": 1,
   "description": "Audited refactor attestations for non-semantic changes to shipped ProGPU packages already covered by existing kernel-audited Lean 4 laws. Every entry is strictly verified by formal/tools/check_change_proof_gate.py.",
-  "attestations": []
+  "attestations": [
+    {
+      "unit": "src/ProGPU.Avalonia.Rendering",
+      "files": [
+        "src/ProGPU.Avalonia.Rendering/ProGPU.Avalonia.Rendering.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_dirty_region_count_bounded"
+      ],
+      "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.71; no semantic or behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Avalonia.Rendering.V11",
+      "files": [
+        "src/ProGPU.Avalonia.Rendering.V11/ProGPU.Avalonia.Rendering.V11.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPUAvaloniaRenderingV11.Root.avalonia_rendering_v11_contract_valid"
+      ],
+      "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.71; no semantic or behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Avalonia.SilkNet",
+      "files": [
+        "src/ProGPU.Avalonia.SilkNet/ProGPU.Avalonia.SilkNet.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"
+      ],
+      "reason": "Coordinated Version/PackageVersion bump from 12.1.1-preview.70 to 12.1.1-preview.71; no semantic or behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Avalonia.SilkNet.V11",
+      "files": [
+        "src/ProGPU.Avalonia.SilkNet.V11/ProGPU.Avalonia.SilkNet.V11.csproj"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"
+      ],
+      "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.71; no semantic or behavioral change."
+    }
+  ]
 }
