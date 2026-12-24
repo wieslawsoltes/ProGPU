@@ -11,6 +11,7 @@ on:
       - 'Cargo.toml'
       - 'eng/**'
       - '.github/workflows/lean-formal-verification.yml'
+      - '.github/workflows/release.yml'
   push:
     branches: [main]
     paths:
@@ -20,6 +21,7 @@ on:
       - 'Cargo.toml'
       - 'eng/**'
       - '.github/workflows/lean-formal-verification.yml'
+      - '.github/workflows/release.yml'
   schedule:
     - cron: '0 4 * * *'
 
