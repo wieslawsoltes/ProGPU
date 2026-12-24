@@ -241,8 +241,14 @@ fn write(
         };
     }
     let byte = |v: f32| ((v.clamp(0.0, 1.0) * 255.0 + 0.5).floor()).clamp(0.0, 255.0) as u8;
-    let [r, g, b, _] = rgb.map(byte);
     let a = if has_alpha { byte(alpha) } else { 255 };
+    let [mut r, mut g, mut b, _] = rgb.map(byte);
+    if target_premul {
+        // ProGPU-Lean: premul_bicubic_clamp_preserves_invariant (rgb <= alpha).
+        r = r.min(a);
+        g = g.min(a);
+        b = b.min(a);
+    }
     if info.color_type == C::Rgb565 {
         destination[..2].copy_from_slice(&color::pack565([r, g, b], execution));
     } else {

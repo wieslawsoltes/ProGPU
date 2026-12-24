@@ -77,6 +77,7 @@ namespace Avalonia.ProGpu
                 ShapingGlyph glyph = glyphs[index];
                 ushort glyphIndex = checked((ushort)glyph.GlyphId);
                 double glyphAdvance = glyph.AdvanceX * textScale + options.LetterSpacing;
+                // OpenTypeTextShaper.ShapeDesignUnitsCore already negates Y-up offsets to Y-down.
                 var glyphOffset = new Vector(
                     glyph.OffsetX * textScale,
                     glyph.OffsetY * textScale);

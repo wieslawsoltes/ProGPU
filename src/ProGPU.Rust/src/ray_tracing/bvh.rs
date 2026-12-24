@@ -850,19 +850,20 @@ fn cpu_trace_bvh(
     if buffers.bvh_nodes.is_empty() || buffers.bvh_triangles.is_empty() {
         return None;
     }
+    // ProGPU-Lean: rt_bvh_negative_tiny_dir_preserves_positive_hit_slab (sign-preserving inv_dir matching WGSL).
     let inv_dir = [
         if dir[0].abs() < 1.0e-8 {
-            1.0e8
+            if dir[0] < 0.0 { -1.0e8 } else { 1.0e8 }
         } else {
             1.0 / dir[0]
         },
         if dir[1].abs() < 1.0e-8 {
-            1.0e8
+            if dir[1] < 0.0 { -1.0e8 } else { 1.0e8 }
         } else {
             1.0 / dir[1]
         },
         if dir[2].abs() < 1.0e-8 {
-            1.0e8
+            if dir[2] < 0.0 { -1.0e8 } else { 1.0e8 }
         } else {
             1.0 / dir[2]
         },

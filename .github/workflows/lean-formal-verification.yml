@@ -1,0 +1,86 @@
+name: Lean Formal Verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'formal/**'
+      - 'src/**'
+      - 'bindings/rust/**'
+      - 'Cargo.toml'
+      - 'eng/**'
+      - '.github/workflows/lean-formal-verification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/**'
+      - 'src/**'
+      - 'bindings/rust/**'
+      - 'Cargo.toml'
+      - 'eng/**'
+      - '.github/workflows/lean-formal-verification.yml'
+  schedule:
+    - cron: '0 4 * * *'
+
+concurrency:
+  group: lean-formal-verification-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lean-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Install Rust MSRV (1.90.0) for live Rust <-> Lean Oracle differential tests
+        run: rustup toolchain install 1.90.0 --profile minimal && rustup override set 1.90.0
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: lean-verify
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Build ProGpuLean, replay kernel (leanchecker), and audit axioms (axiom-audit)
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: formal
+          build-args: '--wfail'
+          # Prevent PR cache pollution of the shared 10 GB repository cache budget
+          use-github-cache: ${{ github.event_name != 'pull_request' }}
+          use-mathlib-cache: 'false'
+          leanchecker: true
+          leanchecker-args: '--fresh ProGpuLean'
+          axiom-audit: true
+          axiom-audit-root: 'ProGpuLean'
+          axiom-audit-allow: 'propext,Classical.choice,Quot.sound'
+      - name: Run ProGPU-Lean audit, conformance fixtures, contracts, 100% coverage, AST parity, cross-lang & oracle tests
+        env:
+          GH_BASE_REF: ${{ github.base_ref }}
+          GH_EVENT_NAME: ${{ github.event_name }}
+          GH_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          BASE_ARGS=()
+          if [ -n "$GH_BASE_REF" ]; then
+            git fetch --no-tags origin "$GH_BASE_REF"
+            BASE_ARGS=(--base-ref "origin/$GH_BASE_REF")
+          elif [ "$GH_EVENT_NAME" = "push" ] && [ -n "$GH_EVENT_BEFORE" ] && [ "$GH_EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            BASE_ARGS=(--base-ref "$GH_EVENT_BEFORE")
+          fi
+          python3 formal/tools/verify.py --all "${BASE_ARGS[@]}"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat formal/build/API_COVERAGE.md >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            head -n 35 formal/build/PROOF_COVERAGE.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run live Rust <-> Lean 4 Oracle & Conformance differential tests
+        env:
+          PROGPU_REQUIRE_LEAN_ORACLE: '1'
+        run: cargo test --locked --features gpu --lib lean_formal_tests -- --nocapture

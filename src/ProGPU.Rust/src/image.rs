@@ -29,6 +29,10 @@ pub use jpeg::{
 pub mod native_codec;
 mod png;
 pub(crate) use png::{inflate_native_deflate, inflate_native_zlib};
+#[cfg(test)]
+pub(crate) fn test_paeth(left: u8, above: u8, upper_left: u8) -> u8 {
+    png::paeth(left, above, upper_left)
+}
 pub mod raster;
 pub use encoded::{
     CodecAnimationBlend, CodecAnimationDisposal, CodecError, CodecFrameInfo, CodecOptions,

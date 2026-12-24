@@ -430,7 +430,10 @@ impl<'t> Executor<'t, '_, '_, '_> {
             return Ok(false);
         }
         let exit = self.word(s + 8 + first_index * 4);
-        require(exit != 0)?;
+        if exit == 0 {
+            // ProGPU-Lean: gpos_cursive_zero_exit_is_nomatch
+            return Ok(false);
+        }
         let entry = self.anchor(relative(s, u32::from(entry))?, p)?;
         let exit = self.anchor(relative(s, u32::from(exit))?, previous)?;
         let (mut first, mut current) = (self.glyphs[previous], self.glyphs[p]);

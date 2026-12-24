@@ -13,8 +13,9 @@
 namespace progpu::native::text {
 namespace {
 
-constexpr std::uint32_t hangul_feature_mask = 0x00001800U;
-constexpr std::uint32_t hangul_feature_shift = 11U;
+// ProGPU-Lean: hangul_flags_disjoint_and_roundtrip — matches progpu_native_open_type_shaper.cpp (bits 28..29).
+constexpr std::uint32_t hangul_feature_mask = 0x30000000U;
+constexpr std::uint32_t hangul_feature_shift = 28U;
 
 enum class hangul_feature : std::uint32_t {
     none = 0U,

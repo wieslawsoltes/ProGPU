@@ -27,12 +27,15 @@ macro_rules! scalar {
         }
         impl Scalar for $ty {
             const SIZE: usize = $size;
+            #[inline(always)]
             fn zero() -> Self {
                 0 as Self
             }
+            #[inline(always)]
             fn read(bytes: &[u8]) -> Option<Self> {
                 Some(Self::from_le_bytes(bytes.get(..$size)?.try_into().ok()?))
             }
+            #[inline(always)]
             fn write(self, bytes: &mut [u8]) {
                 bytes[..$size].copy_from_slice(&self.to_le_bytes());
             }
@@ -112,6 +115,7 @@ macro_rules! record {
             /// Encoded byte width of this record's original fixed prefix.
             pub const WIRE_SIZE: usize = $size;
             /// Read the original fixed prefix, leaving future extension bytes raw.
+            #[inline(always)]
             pub fn read(bytes: &[u8]) -> Option<Self> {
                 if bytes.len() < Self::WIRE_SIZE { return None; }
                 let mut offset = 0;

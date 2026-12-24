@@ -177,7 +177,8 @@ fn state(bounds: [i32; 4], rect: bool) -> ClipState {
     }
 }
 fn axis(matrix: CanvasMatrix) -> bool {
-    matrix.0[3].abs() <= 0.0001 && matrix.0[1].abs() <= 0.0001
+    // ProGPU-Lean: canvas_axis_clip_rejects_perspective
+    !matrix.has_perspective() && matrix.0[3].abs() <= 0.0001 && matrix.0[1].abs() <= 0.0001
 }
 fn device(bounds: [f32; 4], nearest: bool) -> [i32; 4] {
     if !valid(bounds) {
