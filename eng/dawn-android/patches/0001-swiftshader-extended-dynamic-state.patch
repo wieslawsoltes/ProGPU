@@ -1,0 +1,15 @@
+diff --git a/src/dawn/native/vulkan/PhysicalDeviceVk.cpp b/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
+index fc0c67ebd..8eab44a54 100644
+--- a/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
++++ b/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
+@@ -1269,7 +1269,9 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
+     deviceToggles->Default(Toggle::EnableSpirvValidation, true);
+
+     // Use ExtendedDynamicState by default if the corresponding extension is available.
+-    if (!GetDeviceInfo().HasExt(DeviceExt::ExtendedDynamicState) ||
++    if (IsSwiftshader()) {
++        // Already force-set above; a second ForceSet fails a DAWN_CHECK.
++    } else if (!GetDeviceInfo().HasExt(DeviceExt::ExtendedDynamicState) ||
+         GetDeviceInfo().extendedDynamicStateFeatures.extendedDynamicState == VK_FALSE) {
+         deviceToggles->ForceSet(Toggle::VulkanUseExtendedDynamicState, false);
+     } else {
