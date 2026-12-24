@@ -145,6 +145,21 @@ public sealed class DawnNativeWindowSourceTests
     }
 
     [Fact]
+    public void VulkanPresentationAcceptsLoneInheritAlpha()
+    {
+        // SwiftShader's Android surface (the emulator) advertises only Inherit.
+        Assert.Equal(
+            CompositeAlphaMode.Inherit,
+            DawnGpuContext.SelectAlphaMode(
+                new[] { CompositeAlphaMode.Inherit },
+                BackendType.Vulkan));
+        Assert.Throws<NotSupportedException>(
+            () => DawnGpuContext.SelectAlphaMode(
+                new[] { CompositeAlphaMode.Inherit, CompositeAlphaMode.Premultiplied },
+                BackendType.Vulkan));
+    }
+
+    [Fact]
     public void NonVulkanPresentationKeepsPremultipliedPreference()
     {
         CompositeAlphaMode selected = DawnGpuContext.SelectAlphaMode(
