@@ -1249,6 +1249,9 @@ template <std::size_t Capacity>
         }
         return status;
     }
+    if (style != nullptr && style->GetDashStyle() != dash_style::solid) {
+        return not_implemented;
+    }
     const double half_width = static_cast<double>(stroke_width) * 0.5;
     const std::array<double, 4U> expanded{
         static_cast<double>(rectangle.left) - half_width,

@@ -4108,6 +4108,12 @@
       "pattern": "enum\\ class\\ convex_point_relation\\ :\\ std::uint8_t\\ \\{"
     },
     {
+      "id": "src.direct2_d.rectangle_dashed_stroke_selection_fail_closed",
+      "file": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_compat.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_rectangle_stroke_selection_sound",
+      "pattern": "select_rectangle_stroke_path\\([\\s\\S]*?if \\(style != nullptr && style->GetDashStyle\\(\\) != dash_style::solid\\)"
+    },
+    {
       "id": "src.direct2_d.direct2_d_progpu_native_direct2d_core",
       "file": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_core.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Direct2D.RootFilesPart01.progpu_native_direct2d_core_buffer_capacity_and_subslice_safe",

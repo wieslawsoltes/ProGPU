@@ -293,6 +293,34 @@ void verify_rectangle_dashed_strokes(compat::factory* factory, Require require)
             solid_stroke_tolerance, sink.get()) == com::ok && sink->calls != 0U,
             "dashed rectangle widening failed");
     }
+
+    // Dashed zero-width and fixed/hairline styles must fail closed across all
+    // three queries instead of falling back to solid half-width expansion.
+    const compat::stroke_style_properties dashed_props{compat::cap_style::flat,
+        compat::cap_style::flat, compat::cap_style::flat, compat::line_join::miter, 10.0F,
+        compat::dash_style::dash, 0.0F};
+    com::pointer<compat::stroke_style> dashed_normal;
+    require(factory->CreateStrokeStyle(&dashed_props, nullptr, 0U, dashed_normal.put()) == com::ok,
+        "dashed zero-width style creation failed");
+    com::pointer<rectangle_stroke_sink_probe> rejected_sink;
+    rejected_sink.attach(new rectangle_stroke_sink_probe());
+    const auto assert_dashed_rejected = [&](float width, compat::stroke_style* st) {
+        compat::rectangle_f b{99, 98, 97, 96};
+        std::int32_t c = 77;
+        require(rectangle->GetWidenedBounds(width, st, nullptr, solid_stroke_tolerance, &b) == compat::not_implemented &&
+            same_solid_stroke_bounds(b, {}), "non-selected dashed rectangle bounds must fail closed");
+        require(rectangle->StrokeContainsPoint({7, 3}, width, st, nullptr, solid_stroke_tolerance, &c) == compat::not_implemented &&
+            c == 0, "non-selected dashed rectangle hit must fail closed");
+        require(rectangle->Widen(width, st, nullptr, solid_stroke_tolerance, rejected_sink.get()) == compat::not_implemented &&
+            rejected_sink->calls == 0U, "non-selected dashed rectangle widen must fail closed");
+    };
+    assert_dashed_rejected(0.0F, dashed_normal.get());
+    for (const auto mode : {compat::stroke_transform_type::fixed, compat::stroke_transform_type::hairline}) {
+        com::pointer<compat::stroke_style1> extended;
+        require(compat::create_stroke_style1(factory, &dashed_props, mode, nullptr, 0U, extended.put()) == com::ok,
+            "dashed fixed/hairline style creation failed");
+        assert_dashed_rejected(solid_stroke_width, extended.get());
+    }
 }
 
 template<class Require>

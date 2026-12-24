@@ -607,7 +607,7 @@ public sealed class Direct2DInteropContractTests
         Assert.Contains("direct2d_core::valid_stroke_style", provider, StringComparison.Ordinal);
         Assert.Contains("core::rectangle_geometry geometry_", source, StringComparison.Ordinal);
         Assert.Contains("select_rectangle_stroke_path(", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("style->GetDashStyle() != dash_style::solid", source, StringComparison.Ordinal);
+        Assert.Contains("if (style != nullptr && style->GetDashStyle() != dash_style::solid)", source, StringComparison.Ordinal);
         Assert.Contains("verify_rectangle_dashed_strokes(", nativeTest, StringComparison.Ordinal);
         Assert.Contains("rectangle_stroke_contains_point(", source, StringComparison.Ordinal);
         Assert.Contains("widen_rectangle(", source, StringComparison.Ordinal);
