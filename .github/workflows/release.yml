@@ -6,7 +6,7 @@ on:
       version:
         description: NuGet package version to build.
         required: true
-        default: 0.1.0-preview.70
+        default: 0.1.0-preview.71
       publish:
         description: Build the existing version tag and publish after validation.
         required: true
@@ -811,6 +811,10 @@ jobs:
     needs: [source, portable, native-package-consumer, native-dx12-package-consumer, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: nuget-org
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
       - name: Checkout
@@ -873,26 +877,59 @@ jobs:
             artifacts/packages-avalonia/Release/*.snupkg
           if-no-files-found: error
 
+      - name: Authenticate with NuGet.org Trusted Publishing (OIDC)
+        id: nuget_login
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER || 'wieslawsoltes' }}
+
+      - name: Resolve NuGet publish API key
+        id: nuget_auth
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
+        shell: bash
+        env:
+          OIDC_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
+          FALLBACK_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${OIDC_API_KEY}" ]]; then
+            echo "Using short-lived NuGet.org Trusted Publishing (OIDC) API key."
+            echo "::add-mask::${OIDC_API_KEY}"
+            echo "api_key=${OIDC_API_KEY}" >> "${GITHUB_OUTPUT}"
+          elif [[ -n "${FALLBACK_API_KEY}" ]]; then
+            echo "NuGet.org Trusted Publishing policy not yet active; falling back to NUGET_API_KEY secret."
+            echo "api_key=${FALLBACK_API_KEY}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "NuGet.org OIDC login failed and fallback NUGET_API_KEY secret is not configured. Configure Trusted Publishing on nuget.org for environment 'nuget-org' and workflow 'release.yml'." >&2
+            exit 1
+          fi
+
       - name: Publish runtime packages to NuGet.org
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
         shell: bash
+        env:
+          NUGET_PUSH_API_KEY: ${{ steps.nuget_auth.outputs.api_key }}
         run: |
           for package in artifacts/packages/Release/*.nupkg; do
             if [[ "${package}" == *.snupkg ]]; then
               continue
             fi
-            dotnet nuget push "${package}" --api-key "${{ secrets.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+            dotnet nuget push "${package}" --api-key "${NUGET_PUSH_API_KEY}" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
 
       - name: Publish Avalonia integration packages to NuGet.org
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || startsWith(github.ref, 'refs/tags/v') }}
         shell: bash
+        env:
+          NUGET_PUSH_API_KEY: ${{ steps.nuget_auth.outputs.api_key }}
         run: |
           for package in artifacts/packages-avalonia/Release/*.nupkg; do
             if [[ "${package}" == *.snupkg ]]; then
               continue
             fi
-            dotnet nuget push "${package}" --api-key "${{ secrets.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+            dotnet nuget push "${package}" --api-key "${NUGET_PUSH_API_KEY}" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
 
       - name: Create GitHub Release

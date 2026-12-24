@@ -16,10 +16,10 @@ progpu_avalonia_package_projects=(
 )
 
 progpu_avalonia_package_versions=(
-  "12.1.1-preview.70"
-  "12.1.1-preview.70"
-  "11.3.20-preview.70"
-  "11.3.20-preview.70"
+  "12.1.1-preview.71"
+  "12.1.1-preview.71"
+  "11.3.20-preview.71"
+  "11.3.20-preview.71"
 )
 
 if [[ "${#progpu_avalonia_package_ids[@]}" -ne "${#progpu_avalonia_package_projects[@]}" ||

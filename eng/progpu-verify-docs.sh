@@ -16,7 +16,11 @@ require_text() {
 }
 
 require_text ".github/workflows/build.yml" "./eng/progpu-pack.sh"
+require_text ".github/workflows/release.yml" "NuGet/login@v1"
+require_text ".github/workflows/release.yml" "environment: nuget-org"
 require_text ".github/workflows/release.yml" "NUGET_API_KEY"
+require_text ".github/workflows/crates-release.yml" "rust-lang/crates-io-auth-action@v1"
+require_text ".github/workflows/crates-release.yml" "environment: crates-io"
 require_text "docs/release.md" "NuGet"
 
 for package_id in "${progpu_package_ids[@]}"; do

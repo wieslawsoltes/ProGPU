@@ -23528,6 +23528,12 @@
       "file": "src/ProGPU.Backend.Dawn/DawnNativePresentation.cs",
       "pattern": "modes\\.Count == 1 && modes\\[0\\] == W\\.CompositeAlphaMode\\.Inherit",
       "law": "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_vulkan_alpha_mode_accepts_opaque_or_lone_inherit"
+    },
+    {
+      "id": "src.pro_gpu_scene.direct_uniform_rounded_rect_single_quad",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "pattern": "if \\(!hasInner && _offscreenRenderDepth == 0 && HasUniformCorners\\(outer\\)\\)",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.direct_uniform_rounded_rect_single_quad_sound"
     }
   ]
 }

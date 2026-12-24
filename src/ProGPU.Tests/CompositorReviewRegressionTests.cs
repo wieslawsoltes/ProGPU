@@ -1896,6 +1896,64 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
         Assert.True(pixels[(50 * 112 + 50) * 4 + 2] > 180, "The even-odd inner hole should remain blue.");
     }
 
+    [Fact]
+    public void UniformRoundedRectanglePathFillUsesSingleRoundedRectQuad()
+    {
+        using var window = new HeadlessWindow(
+            256,
+            64,
+            CompositorOptions.Default with { PathAtlasSize = 64 });
+        window.Content = new UniformRoundedRectPathVisual();
+
+        window.Render();
+
+        Assert.False(window.Compositor.PathAtlas.CapacityExceeded);
+        Assert.Equal(0, window.Compositor.PathAtlas.CachedPathCount);
+        Assert.DoesNotContain(
+            window.Compositor.VectorVertices,
+            vertex => MathF.Abs(vertex.ShapeType - 13f) < 0.01f);
+        Assert.Equal(
+            4,
+            window.Compositor.VectorVertices.Count(vertex => MathF.Abs(vertex.ShapeType - 2f) < 0.01f));
+
+        byte[] pixels = window.ReadPixels();
+        for (int y = 12; y <= 50; y++)
+        {
+            for (int x = 16; x <= 238; x++)
+            {
+                int offset = (y * 256 + x) * 4;
+                Assert.True(
+                    pixels[offset] > 200 && pixels[offset + 1] < 40 && pixels[offset + 2] < 40,
+                    $"Expected solid red interior at ({x}, {y}), got RGBA=({pixels[offset]},{pixels[offset + 1]},{pixels[offset + 2]},{pixels[offset + 3]}).");
+            }
+        }
+    }
+
+    private sealed class UniformRoundedRectPathVisual : FrameworkElement
+    {
+        public override void OnRender(DrawingContext context)
+        {
+            const float left = 4f;
+            const float top = 6f;
+            const float right = 252f;
+            const float bottom = 58f;
+            const float r = 8f;
+            var figure = new PathFigure(new Vector2(left + r, top), isClosed: true);
+            figure.Segments.Add(new LineSegment(new Vector2(right - r, top)));
+            figure.Segments.Add(new ArcSegment(new Vector2(right, top + r), new Vector2(r), 0f, false, SweepDirection.Clockwise));
+            figure.Segments.Add(new LineSegment(new Vector2(right, bottom - r)));
+            figure.Segments.Add(new ArcSegment(new Vector2(right - r, bottom), new Vector2(r), 0f, false, SweepDirection.Clockwise));
+            figure.Segments.Add(new LineSegment(new Vector2(left + r, bottom)));
+            figure.Segments.Add(new ArcSegment(new Vector2(left, bottom - r), new Vector2(r), 0f, false, SweepDirection.Clockwise));
+            figure.Segments.Add(new LineSegment(new Vector2(left, top + r)));
+            figure.Segments.Add(new ArcSegment(new Vector2(left + r, top), new Vector2(r), 0f, false, SweepDirection.Clockwise));
+            var path = new PathGeometry();
+            path.Figures.Add(figure);
+            context.DrawRectangle(new SolidColorBrush(new Vector4(0f, 0f, 1f, 1f)), null, new Rect(0, 0, 256, 64));
+            context.DrawPath(new SolidColorBrush(new Vector4(1f, 0f, 0f, 1f)), null, path);
+        }
+    }
+
     private static void AssertAtlasRectanglesDoNotOverlap(
         IReadOnlyList<PathAtlas.PathInfo> paths,
         uint atlasSize) =>
