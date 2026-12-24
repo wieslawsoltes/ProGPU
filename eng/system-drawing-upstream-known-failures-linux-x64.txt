@@ -33,8 +33,8 @@
 1|MonoTests.System.Drawing.BitmapTests.SetResolution_PositiveInfinity|System.ArgumentException
 1|MonoTests.System.Drawing.BitmapTests.XmlSerialization|System.InvalidOperationException
 1|MonoTests.System.Drawing.GraphicsTest.DefaultProperties|Xunit.Sdk.EqualException
+1|MonoTests.System.Drawing.GraphicsTest.DrawFillRectangle_Width_2|Xunit.Sdk.EqualException
 1|MonoTests.System.Drawing.GraphicsTest.DrawFillRectangle_Width_3|Xunit.Sdk.EqualException
-1|MonoTests.System.Drawing.GraphicsTest.DrawFillRectangle_Width_Default|Xunit.Sdk.EqualException
 1|MonoTests.System.Drawing.GraphicsTest.DrawImage_ImageFloatFloat_Overflow|Xunit.Sdk.ThrowsException
 1|MonoTests.System.Drawing.GraphicsTest.DrawImage_ImageIntInt_Overflow|Xunit.Sdk.ThrowsException
 1|MonoTests.System.Drawing.GraphicsTest.DrawImage_ImagePoint3RectangleGraphicsUnit|System.ArgumentException
@@ -53,8 +53,8 @@
 1|MonoTests.System.Drawing.GraphicsTest.DrawPath_Pen_Null|Xunit.Sdk.ThrowsException
 1|MonoTests.System.Drawing.GraphicsTest.DrawRectangle_Negative|Xunit.Sdk.FailException
 1|MonoTests.System.Drawing.GraphicsTest.DrawRectangles_Negative|Xunit.Sdk.FailException
+1|MonoTests.System.Drawing.GraphicsTest.FillDrawRectangle_Width_2|Xunit.Sdk.EqualException
 1|MonoTests.System.Drawing.GraphicsTest.FillDrawRectangle_Width_3|Xunit.Sdk.EqualException
-1|MonoTests.System.Drawing.GraphicsTest.FillDrawRectangle_Width_Default|Xunit.Sdk.EqualException
 1|MonoTests.System.Drawing.GraphicsTest.FillPath_Brush_Null|Xunit.Sdk.ThrowsException
 1|MonoTests.System.Drawing.GraphicsTest.FillPath_Path_Null|Xunit.Sdk.ThrowsException
 1|MonoTests.System.Drawing.GraphicsTest.FillRectangle_Negative|Xunit.Sdk.FailException
