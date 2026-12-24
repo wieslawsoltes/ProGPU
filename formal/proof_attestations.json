@@ -41,6 +41,91 @@
         "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"
       ],
       "reason": "Coordinated Version/PackageVersion bump from 11.3.20-preview.70 to 11.3.20-preview.71; no semantic or behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Rust/src",
+      "files": [
+        "src/ProGPU.Rust/src/geometry.rs",
+        "src/ProGPU.Rust/src/lib.rs",
+        "src/ProGPU.Rust/src/ray_tracing.rs"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left",
+        "ProGpuLean.Src.ProGPURust.Root.Files.lib_error_discriminants_valid"
+      ],
+      "reason": "Mechanical crate split: re-export progpu-core geometry/CoreError and progpu-raytracing facade with canonical WGSL shader constants; preserves exact ABI and public API."
+    },
+    {
+      "unit": "src/ProGPU.Rust/src/picture_archive",
+      "files": [
+        "src/ProGPU.Rust/src/picture_archive/geometry_draw/rounded.rs",
+        "src/ProGPU.Rust/src/picture_archive/vector_draw.rs"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPURust.PictureArchive.Root.rust_picture_archive_nullable_count_roundtrip"
+      ],
+      "reason": "Mechanical CoreError-to-Error conversion (.map_err(Error::from)) after extracting progpu-core; identical error variants and runtime behavior."
+    },
+    {
+      "unit": "src/ProGPU.Rust/src/scene",
+      "files": [
+        "src/ProGPU.Rust/src/scene/custom_grid.rs"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPURust.Scene.Root.scene_builder_push_pop_layer_roundtrip"
+      ],
+      "reason": "Mechanical CoreError-to-Error conversion (.map_err(Error::from)) after extracting progpu-core; identical error variants and runtime behavior."
+    },
+    {
+      "unit": "src/ProGPU.Rust/src/vector",
+      "files": [
+        "src/ProGPU.Rust/src/vector/vertex_mesh.rs",
+        "src/ProGPU.Rust/src/vector/stroke_paint/vertices.rs"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPURust.Vector.Root.rust_vector_round_rect_scaled_radii_non_overlap"
+      ],
+      "reason": "Mechanical CoreError-to-Error conversion (.map_err(Error::from)) after extracting progpu-core; identical error variants and runtime behavior."
+    },
+    {
+      "unit": "bindings/rust/progpu-native",
+      "files": [
+        "bindings/rust/progpu-native/Cargo.toml"
+      ],
+      "laws": [
+        "ProGpuLean.Bindings.Rust.ProGPUNative.Root.scope_save_restore_roundtrip"
+      ],
+      "reason": "Coordinated crate version bump from 0.1.0-preview.70 to 0.1.0-preview.71; no semantic or behavioral change."
+    },
+    {
+      "unit": "bindings/rust/progpu-native-sys",
+      "files": [
+        "bindings/rust/progpu-native-sys/Cargo.toml"
+      ],
+      "laws": [
+        "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"
+      ],
+      "reason": "Coordinated crate version bump from 0.1.0-preview.70 to 0.1.0-preview.71; no semantic or behavioral change."
+    },
+    {
+      "unit": "src/ProGPU.Rust/freetype/src",
+      "files": [
+        "src/ProGPU.Rust/freetype/Cargo.toml"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPURust.FreeType.Root.Freetype.rust_freetype_load_flags_injective_and_contains_common"
+      ],
+      "reason": "Add crates.io publishing metadata (homepage, keywords, categories, readme); no semantic or build behavior change."
+    },
+    {
+      "unit": "src/ProGPU.Rust/windows-path",
+      "files": [
+        "src/ProGPU.Rust/windows-path/Cargo.toml"
+      ],
+      "laws": [
+        "ProGpuLean.Src.ProGPURust.WindowsPath.Root.win32_length_ok_iff"
+      ],
+      "reason": "Add crates.io publishing metadata (homepage, keywords, categories, readme); no semantic or behavioral change."
     }
   ]
 }

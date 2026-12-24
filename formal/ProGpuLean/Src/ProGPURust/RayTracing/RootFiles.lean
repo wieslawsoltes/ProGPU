@@ -34,11 +34,18 @@ theorem renderer_clamp_bounds_and_mono (x y : Int) (hxy : x ≤ y) :
     ProGpuLean.Core.Models.FileInvariants.clampInt 1 16 x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 1 16 y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_mono (by omega) hxy⟩
 
-/-- `src/ProGPU.Rust/src/ray_tracing/scene.rs` (L74-L81): scene.rs (`RayTracingMaterial`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent. -/
+/-- `src/ProGPU.Rust/raytracing/src/scene.rs` (L74-L81): scene.rs (`RayTracingMaterial`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent. -/
 theorem scene_ray_tracing_material_discriminants_valid (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1] = true ∧
     (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw ≤ 1) ∧
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw :=
+  ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.Rust/raytracing/src/lib.rs` (`RayTracingError`): 4 error discriminants are pairwise distinct and clamping raw tags into [0, 3] is bounded & idempotent. -/
+theorem lib_ray_tracing_error_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3] = true ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw ≤ 3) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
 end ProGpuLean.Src.ProGPURust.RayTracing.RootFiles

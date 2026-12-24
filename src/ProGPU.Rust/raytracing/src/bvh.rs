@@ -1,6 +1,6 @@
 //! Linear SAH-BVH builder, GPU uniform/storage buffer packing, and deterministic CPU BVH path tracer.
 
-use crate::ray_tracing::scene::{
+use crate::scene::{
     RayTracingMaterial, RayTracingRenderSettings, RayTracingScene, RayTracingToneMapping, add3,
     cross3, dot3, mul3, normalize3, sub3, transform_normal, transform_point,
 };
@@ -123,7 +123,7 @@ pub struct RayTracingSceneBuffers {
     pub bvh_triangles: Vec<GpuTriangle>,
     /// World-space triangles ordered by `(instance_offset + primitive_index)` for compatibility.
     pub hw_triangles: Vec<GpuTriangle>,
-    /// Object-space triangles stored once per unique [`crate::ray_tracing::RayTracingMesh`]
+    /// Object-space triangles stored once per unique [`crate::RayTracingMesh`]
     /// (shared across all TLAS instances referencing the same BLAS).
     pub mesh_triangles: Vec<GpuTriangle>,
     /// Starting triangle offset in `mesh_triangles` for each unique mesh in `scene.meshes`.
@@ -150,7 +150,7 @@ pub fn pack_gpu_materials(materials: &[RayTracingMaterial]) -> Vec<GpuMaterial> 
 }
 
 /// Pack scene point/area lights into GPU storage layout (always non-empty for WebGPU binding rules).
-pub fn pack_gpu_lights(lights: &[crate::ray_tracing::RayTracingPointLight]) -> Vec<GpuPointLight> {
+pub fn pack_gpu_lights(lights: &[crate::RayTracingPointLight]) -> Vec<GpuPointLight> {
     let mut packed: Vec<GpuPointLight> = lights
         .iter()
         .map(|l| GpuPointLight {

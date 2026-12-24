@@ -331,9 +331,11 @@ impl ArchiveVectorDraw {
                 let points = [c.position, c.position2, c.position3, c.position4];
                 let vertices = points.map(|p| vertex(p, p, color, [0.0; 2], 0.0, 0.0, 7.0));
                 if c.kind == FillTriangle {
-                    target.push_indexed(&vertices[..3], &[0, 1, 2])
+                    target
+                        .push_indexed(&vertices[..3], &[0, 1, 2])
+                        .map_err(Error::from)
                 } else {
-                    target.push_quad(vertices)
+                    target.push_quad(vertices).map_err(Error::from)
                 }
             }
             DrawPointBatch => {
@@ -381,7 +383,9 @@ impl ArchiveVectorDraw {
                 });
                 let indices =
                     (0..points.len()).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|n| i as u32 * 4 + n));
-                target.extend_generated(vertices, indices, index_count)
+                target
+                    .extend_generated(vertices, indices, index_count)
+                    .map_err(Error::from)
             }
             DrawDotGrid | DrawDeviceDotGrid => {
                 let [x, y, w, h] = c.rect;
@@ -405,11 +409,11 @@ impl ArchiveVectorDraw {
                         25.0,
                     )
                 };
-                target.push_quad(
-                    local.map(|p| {
+                target
+                    .push_quad(local.map(|p| {
                         vertex(p, p, solid.unwrap_or([1.0; 4]), size, radius, stroke, kind)
-                    }),
-                )
+                    }))
+                    .map_err(Error::from)
             }
             DrawRect | DrawRoundedRect | DrawEllipse | DrawCircle => {
                 let ellipse = matches!(c.kind, DrawEllipse | DrawCircle);
@@ -485,6 +489,7 @@ impl ArchiveVectorDraw {
                         },
                     )
                 }))
+                .map_err(Error::from)
             }
             _ => Err(Error::UnsupportedExecution),
         }

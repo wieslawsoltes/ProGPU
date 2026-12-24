@@ -6,6 +6,9 @@ rust-version = "1.90"
 license = "MIT"
 description = "ProGPU's safe Windows desktop filesystem code-page adapter"
 repository = "https://github.com/wieslawsoltes/ProGPU"
+homepage = "https://github.com/wieslawsoltes/ProGPU"
+keywords = ["windows", "filesystem", "path", "progpu"]
+categories = ["os::windows-apis"]
 include = ["/Cargo.toml", "/src/**", "/LICENSE"]
 
 [lints.rust]

@@ -1,7 +1,7 @@
 //! Safe ProGPU wrappers for wgpu 31 Bottom-Level (BLAS) and Top-Level (TLAS)
 //! hardware ray tracing acceleration structures.
 
-use crate::ray_tracing::RayTracingError;
+use crate::RayTracingError;
 use wgpu::util::DeviceExt;
 
 /// Triangle geometry input for creating and building a hardware [`ProGpuBlas`].

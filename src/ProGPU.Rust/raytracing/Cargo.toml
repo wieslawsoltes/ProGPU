@@ -1,0 +1,29 @@
+[package]
+name = "progpu-raytracing"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT AND Apache-2.0"
+description = "ProGPU multi-tier WebGPU 31 ray tracing engine (RT pipelines, inline ray queries, compute SAH-BVH, and CPU reference)"
+repository = "https://github.com/wieslawsoltes/ProGPU"
+homepage = "https://github.com/wieslawsoltes/ProGPU"
+readme = "README.md"
+keywords = ["raytracing", "wgpu", "webgpu", "bvh", "progpu"]
+categories = ["graphics", "rendering"]
+include = ["/Cargo.toml", "/src/**", "/README.md", "/LICENSE"]
+
+[features]
+default = []
+gpu = ["dep:wgpu"]
+
+[dependencies]
+bytemuck = { version = "1.24", features = ["derive"] }
+thiserror = "2"
+wgpu = { version = "31.0.1", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

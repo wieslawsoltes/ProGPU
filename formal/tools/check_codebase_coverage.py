@@ -83,7 +83,7 @@ def discover_live_units(repo_root: pathlib.Path) -> dict[str, int]:
                     c = count_code_files(sub)
                     if c > 0:
                         units[f"src/ProGPU.Rust/src/{sub.name}"] = c
-            for extra in ("freetype/src", "browser", "windows-path", "tests"):
+            for extra in ("core", "freetype/src", "browser", "raytracing", "windows-path", "tests"):
                 c = count_code_files(p / extra)
                 if c > 0:
                     units[f"src/ProGPU.Rust/{extra}"] = c

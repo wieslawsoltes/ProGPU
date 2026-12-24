@@ -13,27 +13,41 @@
 //! - In-place `queue.write_buffer` material/light/sky updates,
 //! - Cached `wgpu::BindGroup`s and a persistent `MAP_READ` staging buffer.
 
-use crate::ray_tracing::RayTracingError;
-use crate::ray_tracing::acceleration::{
+use crate::RayTracingError;
+use crate::acceleration::{
     ProGpuBlas, ProGpuTlas, TlasInstanceInput, TriangleBlasInput, create_tlas, create_triangle_blas,
 };
-use crate::ray_tracing::bvh::{
+use crate::bvh::{
     CpuRayTracer, GpuBvhNode, GpuInstanceMeta, GpuMaterial, GpuPointLight, GpuRayTracingUniforms,
     GpuTriangle, RayTracingSceneBuffers, pack_gpu_lights, pack_gpu_materials,
 };
-use crate::ray_tracing::capabilities::{RayTracingCapabilities, RayTracingTier};
-use crate::ray_tracing::pipeline::{
+use crate::capabilities::{RayTracingCapabilities, RayTracingTier};
+use crate::pipeline::{
     ProGpuRayTracingPipeline, ProGpuRayTracingPipelineDescriptor, RayTracingCommandEncoderExt,
     RayTracingDeviceExt, RayTracingIntersectionGroup, RayTracingStageDesc,
 };
-use crate::ray_tracing::scene::{
+use crate::scene::{
     RayTracingMaterial, RayTracingPointLight, RayTracingRenderSettings, RayTracingScene,
     RayTracingSky,
 };
-use crate::shaders;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Mutex;
 use wgpu::util::DeviceExt;
+
+/// Canonical WGSL shader sources required to initialize [`RayTracingRenderer`].
+#[derive(Clone, Copy, Debug)]
+pub struct RayTracingShaderSources<'a> {
+    /// Portable compute SAH-BVH path tracing shader (`RayTracingComputeBvh.wgsl`).
+    pub compute_bvh: &'a str,
+    /// Hardware inline ray query shader (`RayTracingQuery.wgsl`).
+    pub query: &'a str,
+    /// Hardware inline ray query shader with vertex-return extension (`RayTracingQueryVertexReturn.wgsl`).
+    pub query_vertex_return: &'a str,
+    /// Hardware ray tracing pipeline shader (`RayTracingPipeline.wgsl`).
+    pub pipeline: &'a str,
+    /// Hardware ray tracing pipeline shader with invocation reorder (`RayTracingPipelineReorder.wgsl`).
+    pub pipeline_reorder: &'a str,
+}
 
 /// Per-frame telemetry produced by [`RayTracingRenderer::render_frame`].
 #[derive(Clone, Debug, PartialEq)]
@@ -158,21 +172,23 @@ pub struct RayTracingRenderer {
 impl RayTracingRenderer {
     /// Initialize a ray tracing renderer on `device` / `queue`, automatically compiling pipelines
     /// for every tier supported by `device` (Compute BVH, Hardware Ray Query, Hardware RT Pipeline).
-    pub fn new(
+    pub fn new_with_shaders(
         device: wgpu::Device,
         queue: wgpu::Queue,
         adapter_summary: impl Into<String>,
+        shaders: RayTracingShaderSources<'_>,
     ) -> Result<Self, RayTracingError> {
         let capabilities = RayTracingCapabilities::from_device(&device, adapter_summary);
-        Self::new_with_capabilities(device, queue, capabilities)
+        Self::new_with_capabilities_and_shaders(device, queue, capabilities, shaders)
     }
 
     /// Initialize a ray tracing renderer using a pre-probed [`RayTracingCapabilities`] snapshot
     /// (preserving adapter-only metadata such as `invocation_reorder_mode`).
-    pub fn new_with_capabilities(
+    pub fn new_with_capabilities_and_shaders(
         device: wgpu::Device,
         queue: wgpu::Queue,
         capabilities: RayTracingCapabilities,
+        shaders: RayTracingShaderSources<'_>,
     ) -> Result<Self, RayTracingError> {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ProGPU RayTracing Uniforms"),
@@ -207,7 +223,7 @@ impl RayTracingRenderer {
         });
         let compute_bvh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ProGPU RayTracingComputeBvh.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(shaders::RAY_TRACING_COMPUTE_BVH.into()),
+            source: wgpu::ShaderSource::Wgsl(shaders.compute_bvh.into()),
         });
         let compute_bvh_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ProGPU RayTracing ComputeBvh Layout"),
@@ -245,10 +261,10 @@ impl RayTracingRenderer {
             let (shader_label, shader_src) = if using_vertex_return {
                 (
                     "ProGPU RayTracingQueryVertexReturn.wgsl",
-                    shaders::RAY_TRACING_QUERY_VERTEX_RETURN,
+                    shaders.query_vertex_return,
                 )
             } else {
-                ("ProGPU RayTracingQuery.wgsl", shaders::RAY_TRACING_QUERY)
+                ("ProGPU RayTracingQuery.wgsl", shaders.query)
             };
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(shader_label),
@@ -297,12 +313,12 @@ impl RayTracingRenderer {
             let (shader_label, shader_src) = if using_invocation_reorder {
                 (
                     "ProGPU RayTracingPipelineReorder.wgsl",
-                    shaders::RAY_TRACING_PIPELINE_REORDER,
+                    shaders.pipeline_reorder,
                 )
             } else {
                 (
                     "ProGPU RayTracingPipeline.wgsl",
-                    shaders::RAY_TRACING_PIPELINE,
+                    shaders.pipeline,
                 )
             };
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -418,7 +434,7 @@ impl RayTracingRenderer {
     }
 
     /// Mutably borrow the loaded scene's camera (resets progressive accumulation with zero AS rebuild).
-    pub fn update_camera(&mut self, camera: crate::ray_tracing::RayTracingCamera) {
+    pub fn update_camera(&mut self, camera: crate::RayTracingCamera) {
         if let Some(scene) = self.scene.as_mut() {
             scene.camera = camera;
             self.reset_accumulation();
@@ -579,7 +595,7 @@ impl RayTracingRenderer {
                 // before populating the TLAS, reducing GPU AS VRAM and improving BVH cache hit rate.
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.prefer_blas_compaction {
-                    let compacted = crate::ray_tracing::acceleration::compact_blases_blocking(
+                    let compacted = crate::acceleration::compact_blases_blocking(
                         &self.device,
                         &self.queue,
                         &mut hw_blases,

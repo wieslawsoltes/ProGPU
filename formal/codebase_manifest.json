@@ -283,10 +283,22 @@
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_queue_diag_conservation"
     },
     {
+      "path": "src/ProGPU.Rust/core",
+      "domain": "coreAbi",
+      "fileCount": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPURust.Core.Root.core_geometry_vertex_abi_and_shape_valid"
+    },
+    {
       "path": "src/ProGPU.Rust/freetype/src",
       "domain": "textStack",
       "fileCount": 3,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.FreeType.Root.Freetype.rust_freetype_load_flags_injective_and_contains_common"
+    },
+    {
+      "path": "src/ProGPU.Rust/raytracing",
+      "domain": "geometryRayTracing",
+      "fileCount": 7,
+      "primaryLaw": "ProGpuLean.Src.ProGPURust.RayTracing.Root.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab"
     },
     {
       "path": "src/ProGPU.Rust/src",
@@ -389,12 +401,6 @@
       "domain": "imagingArchive",
       "fileCount": 44,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.PictureArchive.Root.rust_picture_archive_nullable_count_roundtrip"
-    },
-    {
-      "path": "src/ProGPU.Rust/src/ray_tracing",
-      "domain": "geometryRayTracing",
-      "fileCount": 6,
-      "primaryLaw": "ProGpuLean.Src.ProGPURust.RayTracing.Root.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab"
     },
     {
       "path": "src/ProGPU.Rust/src/renderer",

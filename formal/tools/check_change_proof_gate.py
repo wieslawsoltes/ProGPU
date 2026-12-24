@@ -121,7 +121,7 @@ def discover_shipped_units(repo_root: pathlib.Path) -> set[str]:
             for sub in sorted((rust_root / "src").iterdir()):
                 if sub.is_dir() and sub.name not in SKIP_PARTS:
                     shipped.add(f"src/ProGPU.Rust/src/{sub.name}")
-        for extra in ("freetype/src", "browser", "windows-path"):
+        for extra in ("core", "freetype/src", "browser", "raytracing", "windows-path"):
             if (rust_root / extra).is_dir():
                 shipped.add(f"src/ProGPU.Rust/{extra}")
 
@@ -258,6 +258,8 @@ def infer_unit_for_file(
 
     # Catch brand-new shipped units under src/ or bindings/rust/ not yet in any manifest!
     if len(parts) >= 2 and parts[0] == "src":
+        if parts[1] == "ProGPU.Rust" and len(parts) >= 3 and parts[2] == "freetype" and "src/ProGPU.Rust/freetype/src" in known_units:
+            return "src/ProGPU.Rust/freetype/src"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 4 and parts[2] == "src":
             return f"src/{parts[1]}/src/{parts[3]}"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 3:
@@ -569,7 +571,7 @@ def validate_attestations(
             if not (repo_root / nf).exists():
                 errors.append(f"proof_attestations[{idx}] ({unit}): stale/missing file '{nf}'")
                 entry_ok = False
-            if not (nf == unit or nf.startswith(unit + "/")):
+            if not (nf == unit or nf.startswith(unit + "/") or (unit.endswith("/src") and nf == unit[:-4] + "/Cargo.toml")):
                 errors.append(f"proof_attestations[{idx}] ({unit}): file '{nf}' does not belong to unit '{unit}'")
                 entry_ok = False
 

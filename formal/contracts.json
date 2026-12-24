@@ -446,7 +446,7 @@
     },
     {
       "id": "src.ray_tracing.ray_tracing_bvh",
-      "file": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/bvh.rs",
       "pattern": "if dir\\[0\\] < 0\\.0 \\{ -1\\.0e8 \\} else \\{ 1\\.0e8 \\}",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.Root.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab"
     },
@@ -601,7 +601,7 @@
     },
     {
       "id": "src.ray_tracing.ray_tracing_bvh_max_depth",
-      "file": "src/ProGPU.Rust/src/ray_tracing/bvh.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/bvh.rs",
       "pattern": "const MAX_DEPTH: u32 = (28);",
       "expected": "28",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.Root.rt_bvh_stack_accommodates_max_depth"
@@ -3889,7 +3889,7 @@
       "id": "src.pro_gpu_rust.pro_gpu_rust_ray_tracing",
       "file": "src/ProGPU.Rust/src/ray_tracing.rs",
       "law": "ProGpuLean.Src.ProGPURust.Root.Files.ray_tracing_ray_tracing_error_type_contract",
-      "pattern": "pub\\ enum\\ RayTracingError\\ \\{"
+      "pattern": "RayTracingError,"
     },
     {
       "id": "src.pro_gpu_rust.pro_gpu_rust_renderer",
@@ -4757,31 +4757,31 @@
     },
     {
       "id": "src.ray_tracing.ray_tracing_acceleration",
-      "file": "src/ProGPU.Rust/src/ray_tracing/acceleration.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/acceleration.rs",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.acceleration_owned_blas_geometry_discriminants_valid",
       "pattern": "enum\\ OwnedBlasGeometry\\ \\{"
     },
     {
       "id": "src.ray_tracing.ray_tracing_capabilities",
-      "file": "src/ProGPU.Rust/src/ray_tracing/capabilities.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/capabilities.rs",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.capabilities_ray_tracing_tier_discriminants_valid",
       "pattern": "pub\\ enum\\ RayTracingTier\\ \\{"
     },
     {
       "id": "src.ray_tracing.ray_tracing_pipeline",
-      "file": "src/ProGPU.Rust/src/ray_tracing/pipeline.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/pipeline.rs",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.pipeline_ray_tracing_intersection_group_discriminants_valid",
       "pattern": "pub\\ enum\\ RayTracingIntersectionGroup<'a>\\ \\{"
     },
     {
       "id": "src.ray_tracing.ray_tracing_renderer",
-      "file": "src/ProGPU.Rust/src/ray_tracing/renderer.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/renderer.rs",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.renderer_clamp_bounds_and_mono",
       "pattern": "effective_settings\\.max_bounces\\.clamp\\(1,\\ 16\\)\\ as\\ u64"
     },
     {
       "id": "src.ray_tracing.ray_tracing_scene",
-      "file": "src/ProGPU.Rust/src/ray_tracing/scene.rs",
+      "file": "src/ProGPU.Rust/raytracing/src/scene.rs",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.scene_ray_tracing_material_discriminants_valid",
       "pattern": "pub\\ enum\\ RayTracingMaterial\\ \\{"
     },
@@ -17059,7 +17059,7 @@
       "id": "src.pro_gpu_rust.pro_gpu_rust_geometry",
       "file": "src/ProGPU.Rust/src/geometry.rs",
       "law": "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left",
-      "pattern": "pub\\ fn\\ transform_point\\(self,\\ \\[x,\\ y\\]:\\ \\[f32;\\ 2\\]\\)\\ \\->\\ \\[f32;\\ 2\\]\\ \\{"
+      "pattern": "pub\\ use\\ progpu_core::geometry::\\*;"
     },
     {
       "id": "src.font.font_horizontal",
@@ -23546,6 +23546,24 @@
       "file": "src/ProGPU.Scene/Compositor.cs",
       "pattern": "if \\(!hasInner && _offscreenRenderDepth == 0 && HasUniformCorners\\(outer\\)\\)",
       "law": "ProGpuLean.Src.ProGPUScene.Root.direct_uniform_rounded_rect_single_quad_sound"
+    },
+    {
+      "id": "src.core.core_error",
+      "file": "src/ProGPU.Rust/core/src/lib.rs",
+      "pattern": "pub\\ enum\\ CoreError\\ \\{",
+      "law": "ProGpuLean.Src.ProGPURust.Core.Root.core_error_discriminants_valid"
+    },
+    {
+      "id": "src.core.core_geometry_vertex_abi",
+      "file": "src/ProGPU.Rust/core/src/geometry.rs",
+      "pattern": "pub\\ struct\\ VectorVertex\\ \\{",
+      "law": "ProGpuLean.Src.ProGPURust.Core.Root.core_geometry_vertex_abi_and_shape_valid"
+    },
+    {
+      "id": "src.ray_tracing.ray_tracing_lib_error",
+      "file": "src/ProGPU.Rust/raytracing/src/lib.rs",
+      "pattern": "pub\\ enum\\ RayTracingError\\ \\{",
+      "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.lib_ray_tracing_error_discriminants_valid"
     }
   ]
 }

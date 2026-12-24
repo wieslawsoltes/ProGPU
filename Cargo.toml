@@ -1,5 +1,10 @@
 [workspace]
-members = ["src/ProGPU.Rust/freetype", "src/ProGPU.Rust/windows-path"]
+members = [
+    "src/ProGPU.Rust/core",
+    "src/ProGPU.Rust/raytracing",
+    "src/ProGPU.Rust/freetype",
+    "src/ProGPU.Rust/windows-path",
+]
 default-members = ["."]
 resolver = "3"
 
@@ -11,7 +16,10 @@ rust-version = "1.90"
 license = "MIT AND Apache-2.0 AND Unicode-3.0"
 description = "ProGPU's native Rust rendering engine using canonical WebGPU shaders"
 repository = "https://github.com/wieslawsoltes/ProGPU"
+homepage = "https://github.com/wieslawsoltes/ProGPU"
 readme = "src/ProGPU.Rust/README.md"
+keywords = ["gpu", "wgpu", "graphics", "rendering", "progpu"]
+categories = ["graphics", "rendering"]
 include = [
     "/src/ProGPU.Scene/Shaders/RetainedGlyph.wgsl",
     "/src/ProGPU.Scene/Shaders/Mesh3DSolid.wgsl",
@@ -73,12 +81,14 @@ path = "src/ProGPU.Rust/src/lib.rs"
 
 [features]
 default = ["gpu"]
-gpu = ["dep:naga", "dep:wgpu", "dep:wasm-bindgen-futures"]
+gpu = ["dep:naga", "dep:wgpu", "dep:wasm-bindgen-futures", "progpu-raytracing/gpu"]
 native-freetype = ["dep:progpu-freetype"]
 window = ["gpu", "dep:winit", "dep:pollster"]
 browser = ["gpu", "dep:wasm-bindgen", "dep:js-sys", "dep:web-sys"]
 
 [dependencies]
+progpu-core = { version = "0.1.0", path = "src/ProGPU.Rust/core" }
+progpu-raytracing = { version = "0.1.0", path = "src/ProGPU.Rust/raytracing" }
 bytemuck = { version = "1.24", features = ["derive"] }
 thiserror = "2"
 wgpu = { version = "31.0.1", optional = true }
@@ -88,7 +98,7 @@ pollster = { version = "0.4", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "hdr", "pnm", "tga"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }
-wide = "=0.7.33"
+wide = "0.7.33"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 progpu-freetype = { version = "0.1.0", path = "src/ProGPU.Rust/freetype", optional = true }

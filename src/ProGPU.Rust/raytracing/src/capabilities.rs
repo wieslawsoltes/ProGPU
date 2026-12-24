@@ -1,6 +1,6 @@
 //! Ray tracing capability probing, tier selection, and wgpu 31 device feature negotiation.
 
-use crate::ray_tracing::RayTracingError;
+use crate::RayTracingError;
 
 /// Execution tier used to trace rays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
