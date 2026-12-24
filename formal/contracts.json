@@ -243,6 +243,18 @@
       "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.euclid_fw_axis_x"
     },
     {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_solid_rect_analytic_gradient_fw",
+      "file": "src/ProGPU.Backend/Shaders/Vector.wgsl",
+      "pattern": "let sdx = dot\\(gradient, texDx\\);\\s*let sdy = dot\\(gradient, texDy\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.euclid_fw_axis_x"
+    },
+    {
+      "id": "src.pro_gpu_native.pro_gpu_native_solid_rect_analytic_gradient_fw",
+      "file": "src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl",
+      "pattern": "let sdx = dot\\(gradient, texDx\\);\\s*let sdy = dot\\(gradient, texDy\\);",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.analytic_grad_preserves_fw"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_texture_atlas_unpremul_clamp",
       "file": "src/ProGPU.Backend/Shaders/TextureImageSamplingCommon.wgsl",
       "pattern": "return vec4<f32>\\(clamp\\(color\\.rgb / color\\.a, vec3<f32>\\(0\\.0\\), vec3<f32>\\(1\\.0\\)\\), color\\.a\\);",
