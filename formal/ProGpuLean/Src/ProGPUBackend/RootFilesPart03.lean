@@ -213,4 +213,20 @@ theorem win32_native_window_platform_system_menu_type_contract (s : ProGpuLean.C
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
+/-- `src/ProGPU.Backend/WgpuContext.cs` (L1634-L1661): `EnumerateDesktopWebGpuLibraryPaths`
+    yields the runtime-specific RID asset first (0), inserts the portable Linux RID fallback (1)
+    at most once when Linux + known architecture + distinct + present, and finishes with the
+    base-directory path (2) without duplicates. -/
+def desktopWebGpuCandidates (isLinux hasPortableArch portableDistinct portableExists : Bool) : List Nat :=
+  if isLinux && hasPortableArch && portableDistinct && portableExists then [0, 1, 2] else [0, 2]
+
+theorem wgpu_context_desktop_webgpu_fallback_paths_ordered_and_dedup
+    (isLinux hasPortableArch portableDistinct portableExists : Bool) :
+    let xs := desktopWebGpuCandidates isLinux hasPortableArch portableDistinct portableExists
+    xs.head? = some 0 ∧
+    xs.getLast? = some 2 ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat xs = true ∧
+    (1 ∈ xs ↔ isLinux = true ∧ hasPortableArch = true ∧ portableDistinct = true ∧ portableExists = true) := by
+  cases isLinux <;> cases hasPortableArch <;> cases portableDistinct <;> cases portableExists <;> decide
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart03

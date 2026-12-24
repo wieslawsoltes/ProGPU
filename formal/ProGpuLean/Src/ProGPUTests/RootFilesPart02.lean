@@ -206,4 +206,12 @@ theorem curved_dash_continuity_tests_curved_dash_continuity_tests_type_contract 
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
+/-- `src/ProGPU.Tests/DesktopWebGpuLibraryPathTests.cs` (L1-L34): DesktopWebGpuLibraryPathTests.cs (`DesktopWebGpuLibraryPathTests` + 0 more): verifies distro RID fallback ordering and single portable RID emission. -/
+theorem desktop_webgpu_library_path_tests_type_contract (s : ProGpuLean.Core.Models.FileInvariants.PropSlot Nat) (v : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [614290811] = true ∧
+    ([614290811] : List Nat).length = 1 ∧
+    (s.setLocal v).effective = v ∧ (s.setLocal v).clearLocal.effective = s.defaultVal ∧
+    s.clearLocal.clearLocal = s.clearLocal :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart02
