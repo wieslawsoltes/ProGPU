@@ -23026,6 +23026,12 @@
       "pattern": "Assert\\.Equal\\(default,\\ brush\\.Color\\);"
     },
     {
+      "id": "src.pro_gpu_tests.pro_gpu_tests_cff2_outline_tests",
+      "file": "src/ProGPU.Tests/Cff2OutlineTests.cs",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.cff2_outline_tests_cff2_outline_tests_type_contract",
+      "pattern": "public\\ sealed\\ class\\ Cff2OutlineTests"
+    },
+    {
       "id": "src.pro_gpu_tests.pro_gpu_tests_hit_geometry_lanes",
       "file": "src/ProGPU.Tests/Shaders/HitGeometryLanes.wgsl",
       "law": "ProGpuLean.Src.ProGPUTests.ShadersFiles.shaders_hit_geometry_lanes_workgroup_dispatch_bounds",

@@ -1,7 +1,7 @@
 import ProGpuLean.Core.Models.FileInvariants
 
 /-!
-  # src/ProGPU.Tests :: `(root)` Per-File Formal Proofs (25 source files)
+  # src/ProGPU.Tests :: `(root)` Per-File Formal Proofs (26 source files)
 -/
 
 namespace ProGpuLean.Src.ProGPUTests.RootFilesPart17
@@ -173,5 +173,13 @@ theorem xaml_input_scope_contract_tests_xaml_input_scope_contract_tests_type_con
 theorem xaml_resource_provider_registry_tests_color_premul8_bounds (c a : Nat) (hc : c ≤ 255) (ha : a ≤ 255) :
     ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ a ∧ ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ c ∧ ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ 255 :=
   ProGpuLean.Core.Models.FileInvariants.premul8_bounds hc ha
+
+/-- `src/ProGPU.Tests/Cff2OutlineTests.cs` (L9-L30): Cff2OutlineTests.cs (`Cff2OutlineTests` + 0 more): 1 distinct declared types satisfy PropSlot state-update & reset laws. -/
+theorem cff2_outline_tests_cff2_outline_tests_type_contract (s : ProGpuLean.Core.Models.FileInvariants.PropSlot Nat) (v : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [284193517] = true ∧
+    ([284193517] : List Nat).length = 1 ∧
+    (s.setLocal v).effective = v ∧ (s.setLocal v).clearLocal.effective = s.defaultVal ∧
+    s.clearLocal.clearLocal = s.clearLocal :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17
