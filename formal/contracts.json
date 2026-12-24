@@ -23548,6 +23548,12 @@
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_incremental_pages_compile_start_keeps_used_visuals_only"
     },
     {
+      "id": "src.pro_gpu_backend_native.text_paragraph_snapshot_write_four_from_lane_element",
+      "file": "src/ProGPU.Backend.Native/NativeTextParagraphSnapshot.cs",
+      "pattern": "Vector128\\.Create\\(codepoints\\.GetElement\\(lane\\), \\(uint\\)\\(source \\+ lane \\* length\\), metadata, 0U\\)",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.RootFilesPart02.native_text_paragraph_snapshot_write_four_record_equals_shuffle_record"
+    },
+    {
       "id": "src.pro_gpu_backend.desktop_webgpu_distro_rid_fallback",
       "file": "src/ProGPU.Backend/WgpuContext.cs",
       "pattern": "internal static IEnumerable<string> EnumerateDesktopWebGpuLibraryPaths\\([\\s\\S]*?if \\(portable != runtimeAsset && exists\\(portable\\)\\)",
