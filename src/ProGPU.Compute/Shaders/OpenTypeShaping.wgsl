@@ -3249,6 +3249,7 @@ fn apply_alternate(subtable: u32, position: u32, feature_value: u32, feature_tag
     if (count == 0u) { return false; }
     var selected = min(max(feature_value, 1u), count) - 1u;
     if (feature_tag == 0x72616e64u && feature_value == 65535u) {
+        // Match the 32-bit wrapping LCG used by all 4 CPU shaping stacks (C#, C++, Rust native/managed).
         run_state.random_state = (run_state.random_state * 48271u) % 2147483647u;
         selected = run_state.random_state % count;
     }
@@ -4777,12 +4778,12 @@ fn space_fallback(codepoint: u32) -> u32 {
 @compute @workgroup_size(64)
 fn initialize_glyphs(@builtin(global_invocation_id) id: vec3<u32>) {
     let index = id.x;
-    if (index >= params.input_count) { return; }
     if (index == 0u) {
         run_state = RunState(
             params.input_count, 0u, 0u, params.input_count + 1u, 1u,
             0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     }
+    if (index >= params.input_count) { return; }
     let input = input_scalars[index];
     var glyph_id = nominal_glyph(input.codepoint);
     var fallback = 0u;

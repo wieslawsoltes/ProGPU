@@ -170,7 +170,10 @@ fn evaluateBlend(backdrop: vec3<f32>, source: vec3<f32>) -> vec3<f32> {
 }
 
 fn unpremultiply(color: vec3<f32>, alpha: f32) -> vec3<f32> {
-    return select(vec3<f32>(0.0), color / alpha, alpha > 0.0);
+    return select(
+        vec3<f32>(0.0),
+        clamp(color / alpha, vec3<f32>(0.0), vec3<f32>(1.0)),
+        alpha > 0.0);
 }
 
 @fragment

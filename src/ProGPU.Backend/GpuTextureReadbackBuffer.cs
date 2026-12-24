@@ -12,6 +12,7 @@ public unsafe sealed class GpuTextureReadbackBuffer : IDisposable
 
     private readonly WgpuContext _context;
     private WgpuBuffer* _buffer;
+    private uint _allocatedBufferSize;
     private bool _isMapActive;
 
     public GpuTextureReadbackBuffer(WgpuContext context)
@@ -67,7 +68,7 @@ public unsafe sealed class GpuTextureReadbackBuffer : IDisposable
         uint bytesPerRow = AlignBytesPerRow(width, bytesPerPixel);
         uint bufferSize = checked(bytesPerRow * height * depthOrArrayLayers);
 
-        if (_buffer == null || BufferSize < bufferSize)
+        if (_buffer == null || _allocatedBufferSize < bufferSize)
         {
             QueueBufferDisposal();
 
@@ -83,6 +84,7 @@ public unsafe sealed class GpuTextureReadbackBuffer : IDisposable
             {
                 throw new InvalidOperationException("Failed to create a WebGPU staging buffer for texture readback.");
             }
+            _allocatedBufferSize = bufferSize;
         }
 
         // Retirement clears the previous layout. Publish the complete new layout
@@ -344,13 +346,13 @@ public unsafe sealed class GpuTextureReadbackBuffer : IDisposable
             byte* destinationBytes = (byte*)destination;
             for (uint image = 0; image < images; image++)
             {
-                byte* sourceImage = sourceBytes + (image * rowsPerImage * BytesPerRow);
-                byte* destinationImage = destinationBytes + (image * destinationBytesPerImage);
+                byte* sourceImage = sourceBytes + ((nuint)image * (nuint)rowsPerImage * (nuint)BytesPerRow);
+                byte* destinationImage = destinationBytes + ((nuint)image * (nuint)destinationBytesPerImage);
 
                 for (uint y = 0; y < rowsPerImage; y++)
                 {
-                    byte* sourceRow = sourceImage + (y * BytesPerRow);
-                    byte* destinationRow = destinationImage + (y * destinationBytesPerRow);
+                    byte* sourceRow = sourceImage + ((nuint)y * (nuint)BytesPerRow);
+                    byte* destinationRow = destinationImage + ((nuint)y * (nuint)destinationBytesPerRow);
                     System.Buffer.MemoryCopy(sourceRow, destinationRow, rowBytes, rowBytes);
                 }
             }
@@ -379,6 +381,7 @@ public unsafe sealed class GpuTextureReadbackBuffer : IDisposable
         }
 
         _buffer = null;
+        _allocatedBufferSize = 0;
         Width = 0;
         Height = 0;
         DepthOrArrayLayers = 0;

@@ -74,7 +74,8 @@ progpu_native_status record_semantic_image_draw(
     const semantic_image_draw& draw,
     std::uint32_t target_layer,
     WGPUBindGroup mask_bind_group,
-    WGPUBindGroup mask_chain_bind_group);
+    WGPUBindGroup mask_chain_bind_group,
+    WGPUBuffer batched_vertex_buffer = nullptr);
 
 progpu_native_status record_semantic_layer_composite_draw(
     progpu_native_engine& engine,
@@ -89,6 +90,14 @@ progpu_native_status record_semantic_solid_box_draw(
     const semantic_solid_box_draw& draw,
     std::uint32_t target_layer,
     WGPUBuffer batched_instance_buffer = nullptr);
+
+progpu_native_status record_semantic_ui_batch_draw(
+    progpu_native_engine& engine,
+    semantic_span_command_store& store,
+    std::uint32_t first_instance,
+    std::uint32_t instance_count,
+    std::uint32_t target_layer,
+    WGPUBuffer batched_instance_buffer);
 
 progpu_native_status encode_semantic_solid_box_bundle_draw(
     progpu_native_engine& engine,

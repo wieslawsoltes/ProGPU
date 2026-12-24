@@ -298,6 +298,16 @@ internal static unsafe partial class NativeDawnMethods
         NativeMethods.SceneMetrics* sceneMetrics,
         NativeMethods.SceneFrameMetrics* frameMetrics);
 
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_render_scene_bands_borrowed")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus RenderSceneBandsBorrowed(
+        nint engine,
+        NativeMethods.SceneFrame* frame,
+        NativeMethods.SceneBand* bands,
+        nuint bandCount,
+        NativeMethods.SceneMetrics* sceneMetrics,
+        NativeMethods.SceneFrameMetrics* frameMetrics);
+
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_submit_scene_stream")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial NativeRendererStatus SubmitSceneStream(

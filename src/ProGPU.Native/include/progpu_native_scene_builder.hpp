@@ -669,6 +669,156 @@ private:
     std::unique_ptr<implementation> implementation_;
 };
 
+// One horizontal physical-row strip [y0, y1) produced by band partitioning.
+struct scene_band_range final {
+    std::uint32_t band_index = 0U;
+    std::uint32_t y0 = 0U;
+    std::uint32_t y1 = 0U;
+};
+
+// Computes monotonic horizontal band split edges covering [0, height] with
+// splits[0] == 0 and splits.back() == height. Interior splits snap to `align`
+// while guaranteeing each band has at least `min_band_height` rows.
+inline std::vector<std::uint32_t> compute_band_splits(
+    std::uint32_t height,
+    std::uint32_t requested_bands,
+    std::uint32_t align = 16U,
+    std::uint32_t min_band_height = 64U) {
+    if (height == 0U) {
+        return {0U, 0U};
+    }
+    const std::uint32_t safe_min = min_band_height == 0U ? 1U : min_band_height;
+    const std::uint32_t max_bands = height >= safe_min ? (height / safe_min) : 1U;
+    std::uint32_t bands = requested_bands == 0U ? 1U : requested_bands;
+    if (bands > max_bands) {
+        bands = max_bands;
+    }
+    if (bands <= 1U) {
+        return {0U, height};
+    }
+    const std::uint32_t safe_align = align == 0U ? 1U : align;
+    std::vector<std::uint32_t> splits;
+    splits.reserve(static_cast<std::size_t>(bands) + 1U);
+    splits.push_back(0U);
+    for (std::uint32_t i = 1U; i < bands; ++i) {
+        const std::uint32_t raw = static_cast<std::uint32_t>(
+            (static_cast<std::uint64_t>(height) * static_cast<std::uint64_t>(i)) /
+            static_cast<std::uint64_t>(bands));
+        const std::uint32_t aligned = (raw / safe_align) * safe_align;
+        const std::uint32_t min_y = splits[i - 1U] + safe_min;
+        const std::uint32_t remaining = (bands - i) * safe_min;
+        const std::uint32_t max_y = height > remaining ? (height - remaining) : min_y;
+        const std::uint32_t clamped = aligned < min_y ? min_y : (aligned > max_y ? max_y : aligned);
+        splits.push_back(clamped);
+    }
+    splits.push_back(height);
+    return splits;
+}
+
+// Filters band splits against an optional dirty row span [dirty_y0, dirty_y1).
+inline std::vector<scene_band_range> active_bands_for_dirty_rows(
+    std::span<const std::uint32_t> splits,
+    std::optional<std::pair<std::int32_t, std::int32_t>> dirty_rows = std::nullopt) {
+    std::vector<scene_band_range> active;
+    if (splits.size() < 2U) {
+        return active;
+    }
+    const std::size_t count = splits.size() - 1U;
+    active.reserve(count);
+    for (std::size_t i = 0U; i < count; ++i) {
+        const std::uint32_t y0 = splits[i];
+        const std::uint32_t y1 = splits[i + 1U];
+        if (y1 <= y0) {
+            continue;
+        }
+        if (dirty_rows.has_value()) {
+            const auto [dy0, dy1] = *dirty_rows;
+            if (static_cast<std::int64_t>(y1) <= static_cast<std::int64_t>(dy0) ||
+                static_cast<std::int64_t>(y0) >= static_cast<std::int64_t>(dy1)) {
+                continue;
+            }
+        }
+        active.push_back(scene_band_range{static_cast<std::uint32_t>(i), y0, y1});
+    }
+    return active;
+}
+
+// Reusable multi-band scene recorder that recycles per-band `semantic_scene_builder`
+// instances and backing byte buffers across frames so each band worker receives only
+// the commands intersecting its horizontal strip.
+class band_scene_recorder final {
+public:
+    explicit band_scene_recorder(std::uint64_t base_scene_id = 1U) noexcept
+        : base_scene_id_(base_scene_id == 0U ? 1U : base_scene_id) {}
+
+    template<class DrawBand>
+    bool record_in_bands(
+        std::uint32_t height,
+        std::uint32_t band_count,
+        std::uint64_t generation,
+        DrawBand&& draw_band,
+        std::optional<std::pair<std::int32_t, std::int32_t>> dirty_rows = std::nullopt,
+        std::uint32_t align = 16U,
+        std::uint32_t min_band_height = 64U) {
+        recorded_descriptors_.clear();
+        if (height == 0U || generation == 0U) {
+            return false;
+        }
+        const auto splits = compute_band_splits(height, band_count, align, min_band_height);
+        const auto active = active_bands_for_dirty_rows(splits, dirty_rows);
+        const std::size_t total_bands = splits.size() > 1U ? (splits.size() - 1U) : 0U;
+        while (builders_.size() < total_bands) {
+            const std::uint64_t id = base_scene_id_ + static_cast<std::uint64_t>(builders_.size());
+            builders_.push_back(std::make_unique<semantic_scene_builder>(id, generation));
+            streams_.emplace_back();
+        }
+        recorded_descriptors_.reserve(active.size());
+        for (const auto& band : active) {
+            const std::size_t idx = band.band_index;
+            auto& builder = *builders_[idx];
+            const std::uint64_t id = base_scene_id_ + static_cast<std::uint64_t>(idx);
+            if (!builder.reset(id, generation)) {
+                recorded_descriptors_.clear();
+                return false;
+            }
+            if (!draw_band(band, builder)) {
+                recorded_descriptors_.clear();
+                return false;
+            }
+            const std::size_t needed = builder.required_stream_size();
+            auto& buf = streams_[idx];
+            buf.resize(needed);
+            std::size_t written = 0U;
+            if (!builder.build_into(buf, written)) {
+                recorded_descriptors_.clear();
+                return false;
+            }
+            buf.resize(written);
+            progpu_native_scene_band desc{};
+            desc.struct_size = sizeof(progpu_native_scene_band);
+            desc.flags = 0U;
+            desc.y0 = band.y0;
+            desc.y1 = band.y1;
+            desc.stream = buf.data();
+            desc.stream_size = buf.size();
+            desc.scene_id = id;
+            desc.generation = generation;
+            recorded_descriptors_.push_back(desc);
+        }
+        return true;
+    }
+
+    std::span<const progpu_native_scene_band> bands() const noexcept {
+        return recorded_descriptors_;
+    }
+
+private:
+    std::uint64_t base_scene_id_ = 1U;
+    std::vector<std::unique_ptr<semantic_scene_builder>> builders_;
+    std::vector<std::vector<std::byte>> streams_;
+    std::vector<progpu_native_scene_band> recorded_descriptors_;
+};
+
 } // namespace progpu::native
 
 #endif

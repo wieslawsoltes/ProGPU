@@ -965,6 +965,123 @@ progpu_native_status progpu_native_engine_render_scene_borrowed(
     return progpu::native::execution::render_scene(engine, &target, frame_metrics);
 }
 
+progpu_native_status progpu_native_engine_render_scene_bands_borrowed(
+    progpu_native_engine* engine,
+    const progpu_native_scene_frame* frame,
+    const progpu_native_scene_band* bands,
+    size_t band_count,
+    progpu_native_scene_metrics* scene_metrics,
+    progpu_native_scene_frame_metrics* frame_metrics) {
+    const progpu_native_status status = require_gpu_engine(engine);
+    if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
+        return status;
+    }
+    if (frame == nullptr ||
+        frame->struct_size < offsetof(progpu_native_scene_frame, generation) + sizeof(frame->generation) ||
+        frame->width == 0U || frame->height == 0U ||
+        !std::isfinite(frame->dpi_scale) || frame->dpi_scale <= 0.0F ||
+        (band_count > 0U && bands == nullptr)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            "The multi-band scene frame or bands pointer is invalid.");
+    }
+    // Atomic preflight validation across all bands before executing any GPU work.
+    for (size_t i = 0U; i < band_count; ++i) {
+        const auto& band = bands[i];
+        if (band.struct_size < sizeof(progpu_native_scene_band) ||
+            band.flags != 0U ||
+            band.y0 >= band.y1 ||
+            band.y1 > frame->height ||
+            band.stream == nullptr ||
+            band.stream_size < sizeof(progpu_native_scene_header)) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+                "A multi-band scene descriptor is invalid or out of bounds.");
+        }
+    }
+    progpu_native_scene_metrics total_scene{};
+    total_scene.struct_size = sizeof(progpu_native_scene_metrics);
+    progpu_native_scene_frame_metrics total_frame{};
+    total_frame.struct_size = sizeof(progpu_native_scene_frame_metrics);
+
+    const float inv_scale = 1.0F / frame->dpi_scale;
+    const float logical_w = static_cast<float>(frame->width) * inv_scale;
+    for (size_t i = 0U; i < band_count; ++i) {
+        const auto& band = bands[i];
+        progpu_native_scene_frame band_frame{};
+        std::memcpy(&band_frame, frame, std::min<std::size_t>(frame->struct_size, sizeof(band_frame)));
+        band_frame.struct_size = sizeof(band_frame);
+        band_frame.flags |=
+            PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET |
+            PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT |
+            PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED;
+        band_frame.damage_x = 0.0F;
+        band_frame.damage_y = static_cast<float>(band.y0) * inv_scale;
+        band_frame.damage_width = logical_w;
+        band_frame.damage_height = static_cast<float>(band.y1 - band.y0) * inv_scale;
+        if (band.scene_id != 0U) {
+            band_frame.scene_id = band.scene_id;
+        }
+        if (band.generation != 0U) {
+            band_frame.generation = band.generation;
+        }
+        progpu_native_scene_metrics cur_scene{};
+        cur_scene.struct_size = sizeof(cur_scene);
+        progpu_native_scene_frame_metrics cur_frame{};
+        cur_frame.struct_size = sizeof(cur_frame);
+        const progpu_native_status band_status = progpu_native_engine_render_scene_borrowed(
+            engine,
+            &band_frame,
+            band.stream,
+            band.stream_size,
+            &cur_scene,
+            &cur_frame);
+        if (band_status != PROGPU_NATIVE_STATUS_SUCCESS) {
+            return band_status;
+        }
+        total_scene.scene_id = cur_scene.scene_id;
+        total_scene.generation = cur_scene.generation;
+        total_scene.command_count += cur_scene.command_count;
+        total_scene.resource_count += cur_scene.resource_count;
+        total_scene.draw_count += cur_scene.draw_count;
+        total_scene.payload_bytes += cur_scene.payload_bytes;
+        total_scene.flags |= cur_scene.flags;
+        total_frame.command_count += cur_frame.command_count;
+        total_frame.draw_call_count += cur_frame.draw_call_count;
+        total_frame.family_switch_count += cur_frame.family_switch_count;
+        total_frame.submission_count += cur_frame.submission_count;
+        total_frame.vertex_upload_bytes += cur_frame.vertex_upload_bytes;
+        total_frame.index_upload_bytes += cur_frame.index_upload_bytes;
+        total_frame.texture_upload_bytes += cur_frame.texture_upload_bytes;
+        total_frame.uniform_upload_bytes += cur_frame.uniform_upload_bytes;
+        total_frame.coverage_staging_bytes += cur_frame.coverage_staging_bytes;
+        total_frame.payload_hash ^= cur_frame.payload_hash;
+        total_frame.brush_upload_bytes += cur_frame.brush_upload_bytes;
+        total_frame.gradient_stop_upload_bytes += cur_frame.gradient_stop_upload_bytes;
+        total_frame.text_style_upload_bytes += cur_frame.text_style_upload_bytes;
+        total_frame.color_glyph_upload_bytes += cur_frame.color_glyph_upload_bytes;
+        total_frame.cpu_preflight_nanoseconds += cur_frame.cpu_preflight_nanoseconds;
+        total_frame.cpu_resource_nanoseconds += cur_frame.cpu_resource_nanoseconds;
+        total_frame.cpu_encode_nanoseconds += cur_frame.cpu_encode_nanoseconds;
+        total_frame.cpu_flush_nanoseconds += cur_frame.cpu_flush_nanoseconds;
+        total_frame.cpu_finalize_nanoseconds += cur_frame.cpu_finalize_nanoseconds;
+        total_frame.cpu_total_nanoseconds += cur_frame.cpu_total_nanoseconds;
+    }
+    if (scene_metrics != nullptr &&
+        scene_metrics->struct_size >= sizeof(progpu_native_scene_metrics)) {
+        const std::uint32_t out_size = scene_metrics->struct_size;
+        *scene_metrics = total_scene;
+        scene_metrics->struct_size = out_size;
+    }
+    if (frame_metrics != nullptr &&
+        frame_metrics->struct_size >= offsetof(progpu_native_scene_frame_metrics, payload_hash) + sizeof(std::uint64_t)) {
+        const std::uint32_t out_size = frame_metrics->struct_size;
+        std::memcpy(frame_metrics, &total_frame, std::min<std::size_t>(out_size, sizeof(total_frame)));
+        frame_metrics->struct_size = out_size;
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
 progpu_native_status progpu_native_engine_trim_memory(
     progpu_native_engine* engine) {
     if (engine == nullptr) {

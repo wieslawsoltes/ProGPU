@@ -492,9 +492,19 @@ impl Direct2dScene {
 static NEXT_COMPATIBLE_SCENE_ID: AtomicU64 = AtomicU64::new(0xD2D1_0000_0000_0001);
 
 fn next_compatible_scene_id() -> Direct2dResult<u64> {
-    NEXT_COMPATIBLE_SCENE_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .map_err(|_| D::Failure)
+    let mut current = NEXT_COMPATIBLE_SCENE_ID.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).ok_or(D::Failure)?;
+        match NEXT_COMPATIBLE_SCENE_ID.compare_exchange_weak(
+            current,
+            next,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(prev) => return Ok(prev),
+            Err(actual) => current = actual,
+        }
+    }
 }
 
 impl Direct2dRenderTarget {

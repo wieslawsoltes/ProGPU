@@ -65,7 +65,9 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     let atlasMin = vec2<f32>(f32(input.atlasXY & 0xFFFFu), f32(input.atlasXY >> 16u));
     let atlasSizePx = vec2<f32>(f32(input.atlasWH & 0xFFFFu), f32(input.atlasWH >> 16u));
     let atlasMax = atlasMin + atlasSizePx;
-    let logicalSize = atlasSizePx / uniforms.dpiScale;
+    let scaleX = select(1.0, bitcast<f32>(input.colorRGBA), input.colorRGBA != 0u);
+    let scaleY = select(1.0, bitcast<f32>(input.flags), input.flags != 0u);
+    let logicalSize = (atlasSizePx / uniforms.dpiScale) * vec2<f32>(scaleX, scaleY);
     let finalPosLogical = input.posXY + local_uv * logicalSize;
 
     let styleIndex = input.stylePacked & 0xFFFFFu;

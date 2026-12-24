@@ -211,7 +211,13 @@ fn solve_quadratic(a: f32, b: f32, c: f32, roots: ptr<function, array<f32, 2>>) 
 }
 
 fn signed_cbrt(value: f32) -> f32 {
-    return select(pow(value, 1.0 / 3.0), -pow(-value, 1.0 / 3.0), value < 0.0);
+    if (value == 0.0) {
+        return 0.0;
+    }
+    if (value < 0.0) {
+        return -pow(-value, 1.0 / 3.0);
+    }
+    return pow(value, 1.0 / 3.0);
 }
 
 fn solve_cubic(aIn: f32, bIn: f32, cIn: f32, dIn: f32, roots: ptr<function, array<f32, 3>>) -> u32 {
@@ -234,7 +240,8 @@ fn solve_cubic(aIn: f32, bIn: f32, cIn: f32, dIn: f32, roots: ptr<function, arra
     }
     if (p < 0.0) {
         let radius = 2.0 * sqrt(-p / 3.0);
-        let value = clamp(-q / (2.0 * sqrt(-p * p * p / 27.0)), -1.0, 1.0);
+        let denom = radius * (-p / 3.0);
+        let value = select(0.0, clamp(-q / denom, -1.0, 1.0), denom > 0.0);
         let theta = acos(value);
         let pi = 3.14159265359;
         (*roots)[0] = radius * cos(theta / 3.0) - a / 3.0;

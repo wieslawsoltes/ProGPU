@@ -208,7 +208,7 @@ fn unpremultiply(color: vec3<f32>, alpha: f32) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
 
-    return color / alpha;
+    return clamp(color / alpha, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn normalized_to_byte(color: vec3<f32>) -> vec3<u32> {

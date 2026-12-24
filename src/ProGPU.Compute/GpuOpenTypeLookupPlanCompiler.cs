@@ -276,9 +276,19 @@ public static class GpuOpenTypeLookupPlanCompiler
                     baseValue,
                     requiredFeature,
                     command with { CommandFlags = GetFeatureBehaviorFlags(scriptTag, tag, tableKind) });
-                if (!selected.TryGetValue(lookupIndex, out ResolvedLookup existing) ||
-                    !IsGlobalFeature(existing.FeatureTag) || IsGlobalFeature(tag))
+                if (!selected.TryGetValue(lookupIndex, out ResolvedLookup existing))
+                {
                     selected[lookupIndex] = value;
+                }
+                else if (existing.Required && !requiredFeature)
+                {
+                    // ProGPU-Lean: lookup_plan_preserves_required
+                    continue;
+                }
+                else if (!IsGlobalFeature(existing.FeatureTag) || IsGlobalFeature(tag))
+                {
+                    selected[lookupIndex] = value;
+                }
             }
         }
     }
