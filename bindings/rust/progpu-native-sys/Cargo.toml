@@ -1,6 +1,6 @@
 [package]
 name = "progpu-native-sys"
-version = "0.1.0-preview.72"
+version = "0.1.0-preview.73"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"

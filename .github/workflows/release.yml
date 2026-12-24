@@ -6,7 +6,7 @@ on:
       version:
         description: NuGet package version to build.
         required: true
-        default: 0.1.0-preview.72
+        default: 0.1.0-preview.73
       publish:
         description: Build the existing version tag and publish after validation.
         required: true
@@ -420,9 +420,15 @@ jobs:
           path: artifacts/progpu-native/package
           if-no-files-found: error
 
+  dawn-system-warp:
+    needs: [source]
+    uses: ./.github/workflows/dawn-system-warp.yml
+    with:
+      ref: ${{ needs.source.outputs.commit }}
+
   portable:
     name: Validate and pack portable packages
-    needs: [source, native-runtime, dx12-runtime, xlib-runtime]
+    needs: [source, native-runtime, dx12-runtime, xlib-runtime, dawn-system-warp]
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -500,6 +506,13 @@ jobs:
           path: artifacts/progpu-dx12/package
           merge-multiple: true
 
+      - name: Download checked Windows Dawn companions
+        uses: actions/download-artifact@v8
+        with:
+          pattern: progpu-dawn-warp-runtime-*
+          path: artifacts/dawn-system-warp/payload
+          merge-multiple: true
+
       - name: Verify docs and package manifest
         run: ./eng/progpu-verify-docs.sh
 
@@ -532,7 +545,15 @@ jobs:
           dotnet test src/ProGPU.Tests.Headless/ProGPU.Tests.Headless.csproj --configuration Release --runtime linux-x64 --no-build --verbosity normal
 
       - name: Pack portable packages
-        run: PROGPU_PACKAGE_GROUP=portable ./eng/progpu-pack.sh
+        env:
+          ProGpuIncludeDawnSystemWarp: "true"
+          ProGpuDawnSystemWarpPayloadRoot: ${{ github.workspace }}/artifacts/dawn-system-warp/payload
+        run: |
+          PROGPU_PACKAGE_GROUP=portable ./eng/progpu-pack.sh
+          for dawn_rid in win-x64 win-arm64; do
+            unzip -Z1 "artifacts/packages/Release/ProGPU.Backend.Dawn.${PROGPU_PACKAGE_VERSION}.nupkg" \
+              | grep -Fx "buildTransitive/runtimes/${dawn_rid}/native/progpu_dawn_system_warp.dll" >/dev/null
+          done
 
       - name: Run native package consumer
         run: |
