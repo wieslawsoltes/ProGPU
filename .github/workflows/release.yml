@@ -277,7 +277,17 @@ jobs:
 
       - name: Install macOS native build tools
         if: runner.os == 'macOS'
-        run: brew install ninja gnupg
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          command -v gpg >/dev/null 2>&1 || missing+=(gnupg)
+          if (( ${#missing[@]} > 0 )); then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install "${missing[@]}"
+          else
+            echo "ninja ($(ninja --version)) and gpg ($(gpg --version | head -n 1)) already installed."
+          fi
 
       - name: Verify generated C# native contract
         if: matrix.rid == 'linux-x64'
