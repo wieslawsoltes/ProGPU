@@ -88,7 +88,9 @@ private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Text", .textStack, 200, "ProGpuLean.Src.ProGPUNative.Text.Bidi.reverse_range_length"⟩,
   ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 205, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
   ⟨"src/ProGPU.Rust/browser", .backendsRuntime, 7, "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_queue_diag_conservation"⟩,
+  ⟨"src/ProGPU.Rust/core", .coreAbi, 2, "ProGpuLean.Src.ProGPURust.Core.Root.core_geometry_vertex_abi_and_shape_valid"⟩,
   ⟨"src/ProGPU.Rust/freetype/src", .textStack, 3, "ProGpuLean.Src.ProGPURust.FreeType.Root.Freetype.rust_freetype_load_flags_injective_and_contains_common"⟩,
+  ⟨"src/ProGPU.Rust/raytracing", .geometryRayTracing, 7, "ProGpuLean.Src.ProGPURust.RayTracing.Root.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab"⟩,
   ⟨"src/ProGPU.Rust/src", .coreAbi, 31, "ProGpuLean.Src.ProGPURust.Root.Root.affine_mul_identity_left"⟩,
   ⟨"src/ProGPU.Rust/src/backdrop", .sceneCompositor, 1, "ProGpuLean.Src.ProGPURust.Backdrop.Root.rust_backdrop_extent_positive_and_subrect_in_unit"⟩,
   ⟨"src/ProGPU.Rust/src/canvas", .geometryRayTracing, 15, "ProGpuLean.Src.ProGPURust.Canvas.Root.canvas_axis_clip_rejects_perspective"⟩,
@@ -112,7 +114,6 @@ private def cbChunk4 : List CodebaseUnit := [
 ]
 
 private def cbChunk5 : List CodebaseUnit := [
-  ⟨"src/ProGPU.Rust/src/ray_tracing", .geometryRayTracing, 6, "ProGpuLean.Src.ProGPURust.RayTracing.Root.rt_bvh_negative_tiny_dir_preserves_positive_hit_slab"⟩,
   ⟨"src/ProGPU.Rust/src/renderer", .backendsRuntime, 45, "ProGpuLean.Src.ProGPURust.Renderer.RootPart01.r8unorm_dst_alpha_breaks_all_6_modes"⟩,
   ⟨"src/ProGPU.Rust/src/runtime_effect", .imagingArchive, 4, "ProGpuLean.Src.ProGPURust.RuntimeEffect.Root.rust_runtime_effect_uniform_size_aligned4_and_bounded"⟩,
   ⟨"src/ProGPU.Rust/src/scene", .sceneCompositor, 34, "ProGpuLean.Src.ProGPURust.Scene.Root.scene_builder_push_pop_layer_roundtrip"⟩,
@@ -235,8 +236,8 @@ private theorem cb_prefix5_sorted : strictlySorted ((cbChunk0 ++ cbChunk1 ++ cbC
   have ha_eq : a = "src/ProGPU.Rust/src/picture_archive" := by
     have hlast : ((cbChunk0 ++ cbChunk1 ++ cbChunk2 ++ cbChunk3 ++ cbChunk4).map CodebaseUnit.path).getLast? = some "src/ProGPU.Rust/src/picture_archive" := by decide
     rw [hlast] at ha; injection ha with h; exact h.symm
-  have hb_eq : b = "src/ProGPU.Rust/src/ray_tracing" := by
-    have hhead : (cbChunk5.map CodebaseUnit.path).head? = some "src/ProGPU.Rust/src/ray_tracing" := by decide
+  have hb_eq : b = "src/ProGPU.Rust/src/renderer" := by
+    have hhead : (cbChunk5.map CodebaseUnit.path).head? = some "src/ProGPU.Rust/src/renderer" := by decide
     rw [hhead] at hb; injection hb with h; exact h.symm
   subst ha_eq; subst hb_eq; decide
 
@@ -264,8 +265,8 @@ private theorem cb_prefix7_sorted : strictlySorted ((cbChunk0 ++ cbChunk1 ++ cbC
     rw [hhead] at hb; injection hb with h; exact h.symm
   subst ha_eq; subst hb_eq; decide
 
-/-- Exact count of ALL cataloged ProGPU codebase units (102 units across 10 domains). -/
-theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 102 := by
+/-- Exact count of ALL cataloged ProGPU codebase units (103 units across 10 domains). -/
+theorem progpu_codebase_catalog_count : allProGpuCodebaseUnits.length = 103 := by
   unfold allProGpuCodebaseUnits
   simp only [List.length_append]
   decide

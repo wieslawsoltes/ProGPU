@@ -1,6 +1,6 @@
 //! Scene graph, camera, PBR materials, procedural mesh builders, and curated ray tracing presets.
 
-use crate::ray_tracing::RayTracingBackendPreference;
+use crate::RayTracingBackendPreference;
 use std::f32::consts::PI;
 
 /// Perspective ray tracing camera with optional thin-lens depth of field.

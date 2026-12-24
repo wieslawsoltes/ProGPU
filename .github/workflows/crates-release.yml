@@ -11,7 +11,7 @@ on:
       crates:
         description: Space-separated workspace crate names in dependency order.
         required: true
-        default: progpu-freetype progpu-windows-path progpu
+        default: progpu-core progpu-raytracing progpu-freetype progpu-windows-path progpu
   push:
     tags:
       - rust-v*
@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           if [[ "${EVENT_NAME}" == "push" ]]; then
             publish="true"
-            crates="progpu-freetype progpu-windows-path progpu"
+            crates="progpu-core progpu-raytracing progpu-freetype progpu-windows-path progpu"
           else
             if [[ "${INPUT_DRY_RUN}" == "false" ]]; then
               publish="true"
@@ -72,6 +72,8 @@ jobs:
 
       - name: Run workspace Rust validation
         run: |
+          cargo test --locked --release -p progpu-core
+          cargo test --locked --release -p progpu-raytracing
           cargo test --locked --release --test shader_validation
           cargo test --locked -p progpu-windows-path --lib
 
@@ -83,9 +85,18 @@ jobs:
           set -euo pipefail
           for crate in ${CRATES_LIST}; do
             echo "::group::Packaging ${crate}"
-            if [[ "${crate}" == "progpu" ]]; then
-              # Root crate depends on workspace leaf crates; verify tarball assembly.
+            if [[ "${crate}" == "progpu-freetype" ]]; then
+              # progpu-freetype enforces a signed FreeType manifest at build time.
               cargo package --locked -p "${crate}" --no-verify
+            elif [[ "${crate}" == "progpu" ]]; then
+              ver="$(cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys; m=json.load(sys.stdin); print(next(p['version'] for p in m['packages'] if p['name']=='progpu-core'))")"
+              core_status="$(curl -s -o /dev/null -w '%{http_code}' -A 'ProGPU-crates-release' "https://crates.io/api/v1/crates/progpu-core/${ver}")"
+              if [[ "${core_status}" == "200" ]]; then
+                cargo package --locked -p "${crate}"
+              else
+                echo "progpu-core ${ver} is not yet published on crates.io; validating package file list for progpu."
+                cargo package --list --locked -p "${crate}" | wc -l
+              fi
             else
               cargo package --locked -p "${crate}"
             fi
@@ -149,7 +160,11 @@ jobs:
               continue
             fi
             echo "Publishing ${crate} ${version}..."
-            cargo publish --locked -p "${crate}"
+            if [[ "${crate}" == "progpu-freetype" ]]; then
+              cargo publish --locked -p "${crate}" --no-verify
+            else
+              cargo publish --locked -p "${crate}"
+            fi
             # Give the crates.io sparse index a short moment before dependent crates publish.
             sleep 15
           done

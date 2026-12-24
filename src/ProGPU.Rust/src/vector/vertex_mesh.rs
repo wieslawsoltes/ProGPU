@@ -237,11 +237,13 @@ impl VertexMeshDraw {
             .filter_map(|i| self.mesh.triangle(i))
             .filter(move |triple| triple.iter().all(|&i| i < count))
             .flat_map(|triple| triple.map(|i| i as u32));
-        target.extend_generated(
-            vertices,
-            indices,
-            triangle_count.checked_mul(3).ok_or(Error::Capacity)?,
-        )
+        target
+            .extend_generated(
+                vertices,
+                indices,
+                triangle_count.checked_mul(3).ok_or(Error::Capacity)?,
+            )
+            .map_err(Error::from)
     }
 }
 fn point(matrix: Matrix4, p: [f32; 2]) -> [f32; 2] {

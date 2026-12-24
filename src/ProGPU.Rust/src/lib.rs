@@ -11,6 +11,8 @@ compile_error!(
 #[cfg(feature = "gpu")]
 pub use wgpu;
 
+pub use progpu_core::CoreError;
+
 pub mod canvas;
 pub mod composition;
 pub mod effects;
@@ -65,6 +67,17 @@ pub enum Error {
     #[cfg(feature = "gpu")]
     #[error("WebGPU validation failed: {0}")]
     Gpu(#[from] wgpu::Error),
+}
+
+impl From<CoreError> for Error {
+    fn from(value: CoreError) -> Self {
+        match value {
+            CoreError::InvalidInput => Self::InvalidInput,
+            CoreError::Capacity => Self::Capacity,
+            CoreError::ResourceDomain => Self::ResourceDomain,
+            CoreError::UnsupportedExecution => Self::UnsupportedExecution,
+        }
+    }
 }
 
 /// Original managed backdrop-material extension and retained source descriptors.

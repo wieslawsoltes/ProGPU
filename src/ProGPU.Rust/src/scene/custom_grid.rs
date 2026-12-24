@@ -34,4 +34,5 @@ pub(super) fn append(mesh: &mut Mesh) -> Result<(), Error> {
         stroke_thickness: 0.0,
         shape_type: 7.0,
     }))
+    .map_err(Error::from)
 }

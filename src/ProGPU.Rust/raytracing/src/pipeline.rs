@@ -1,7 +1,7 @@
 //! Safe ProGPU wrappers for wgpu 31 Ray Tracing Pipelines (PR #10144) and Ray Tracing Passes.
 
-use crate::ray_tracing::acceleration::{ProGpuBlas, ProGpuTlas};
-use crate::ray_tracing::{RayTracingCapabilities, RayTracingError};
+use crate::acceleration::{ProGpuBlas, ProGpuTlas};
+use crate::{RayTracingCapabilities, RayTracingError};
 
 /// Single programmable stage in a [`ProGpuRayTracingPipeline`].
 #[derive(Clone, Debug)]
@@ -239,11 +239,11 @@ impl RayTracingCommandEncoderExt for wgpu::CommandEncoder {
         blases: &[&ProGpuBlas],
         tlases: &[&ProGpuTlas],
     ) {
-        crate::ray_tracing::acceleration::build_acceleration_structures(self, blases, tlases);
+        crate::acceleration::build_acceleration_structures(self, blases, tlases);
     }
 
     fn build_progpu_tlas(&mut self, tlas: &ProGpuTlas) {
-        crate::ray_tracing::acceleration::build_tlas(self, tlas);
+        crate::acceleration::build_tlas(self, tlas);
     }
 
     fn begin_progpu_ray_tracing_pass<'a>(

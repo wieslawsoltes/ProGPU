@@ -45,10 +45,14 @@ Then revoke the old API key at [https://www.nuget.org/account/apikeys](https://w
 
 ## Part 2: crates.io Trusted Publishing (`wieslawsoltes/ProGPU`)
 
-The ProGPU Rust workspace publishes three crates in dependency order via `.github/workflows/crates-release.yml`:
-1. `progpu-freetype`
-2. `progpu-windows-path`
-3. `progpu`
+The ProGPU Rust workspace publishes five crates in strict dependency order via `.github/workflows/crates-release.yml`:
+1. `progpu-core` — foundational analytic geometry, 56-byte `VectorVertex` ABI, and `CoreError` (zero GPU/text/image deps)
+2. `progpu-raytracing` — multi-tier WebGPU 31 ray tracing engine (RT pipelines, inline ray queries, compute SAH-BVH, and CPU reference; zero dep on `progpu`)
+3. `progpu-freetype` — exclusive safe binding to ProGPU's verified signed FreeType build (`PROGPU_FREETYPE_MANIFEST`)
+4. `progpu-windows-path` — zero-dependency Windows desktop code-page path adapter
+5. `progpu` — complete pure-Rust ProGPU rendering engine & facade re-exporting `progpu-core` and `progpu-raytracing`
+
+> **Note on C++ FFI binding crates (`progpu-native-sys`, `progpu-native`):** These live under `bindings/rust/` and currently depend on a git pin (`FerroUI/wgpu-native`) for static WebGPU linking, so they are consumed via git/path until `wgpu-native` publishes a crates.io release.
 
 > **Important (first-time crate creation on crates.io):** crates.io Trusted Publishing attaches to existing crates — brand-new crates must be published once manually before their Trusted Publishing settings page appears (or using a temporary scoped `publish-new` token).
 
@@ -58,14 +62,16 @@ If the crates do not exist on crates.io yet, publish their initial version once 
 
 ```bash
 cargo login
-cargo publish --locked -p progpu-freetype
+cargo publish --locked -p progpu-core
+cargo publish --locked -p progpu-raytracing
+cargo publish --locked -p progpu-freetype --no-verify
 cargo publish --locked -p progpu-windows-path
 cargo publish --locked -p progpu
 ```
 
 ### Step 2B: Add Trusted Publishing Policy on crates.io
 
-For **each** of the three crates (`progpu-freetype`, `progpu-windows-path`, `progpu`):
+For **each** of the five crates (`progpu-core`, `progpu-raytracing`, `progpu-freetype`, `progpu-windows-path`, `progpu`):
 
 1. Open `https://crates.io/crates/<crate-name>/settings` (signed in as crate owner).
 2. Under **Trusted Publishing**, click **Add** -> **GitHub Actions**.

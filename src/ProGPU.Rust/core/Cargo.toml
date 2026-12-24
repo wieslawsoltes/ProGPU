@@ -1,0 +1,25 @@
+[package]
+name = "progpu-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT AND Apache-2.0"
+description = "ProGPU foundational analytic geometry, 56-byte GPU vertex ABI, and core error types"
+repository = "https://github.com/wieslawsoltes/ProGPU"
+homepage = "https://github.com/wieslawsoltes/ProGPU"
+readme = "README.md"
+keywords = ["gpu", "graphics", "geometry", "vector", "progpu"]
+categories = ["graphics", "rendering"]
+include = ["/Cargo.toml", "/src/**", "/README.md", "/LICENSE"]
+
+[dependencies]
+bytemuck = { version = "1.24", features = ["derive"] }
+thiserror = "2"
+wide = "0.7.33"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

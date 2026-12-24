@@ -89,6 +89,7 @@ KNOWN_TOKENS: dict[str, str] = {
     "pdfium": "Pdfium",
     "protranslate": "ProTranslate",
     "freetype": "FreeType",
+    "raytracing": "RayTracing",
     "npm": "Npm",
     "llvm": "Llvm",
     "silknet": "SilkNet",

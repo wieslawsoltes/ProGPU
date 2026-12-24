@@ -418,7 +418,7 @@ fn differential_full_codebase_against_lean_oracle() {
 
     // 3. Cross-domain Phase 4-6 Lean oracle vectors across all 10 ProGPU domains.
     for &(q, exp) in &[
-        ("codebase_unit_count", "102"),
+        ("codebase_unit_count", "103"),
         ("effect_ping_pong 3 0", "3 0 1 1"),
         ("effect_ping_pong 1 1", "1 0 2 0"),
         ("buffer_capacity 512 900 256 1000", "1000"),

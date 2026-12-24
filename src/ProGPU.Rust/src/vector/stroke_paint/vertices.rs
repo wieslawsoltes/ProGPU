@@ -54,7 +54,9 @@ impl Compiler<'_> {
                     ..template
                 },
             );
-            self.mesh.push_indexed(&vertices, &[0, 1, 2, 1, 3, 2])
+            self.mesh
+                .push_indexed(&vertices, &[0, 1, 2, 1, 3, 2])
+                .map_err(Error::from)
         }
     }
     fn quadrilateral(&mut self, points: [[f32; 2]; 4], kind: f32) -> Result<(), Error> {
@@ -81,6 +83,7 @@ impl Compiler<'_> {
                 texture_coordinate: position,
                 ..template
             }))
+            .map_err(Error::from)
     }
     fn triangle(&mut self, points: [[f32; 2]; 3], masks: [u32; 2]) -> Result<(), Error> {
         let [a, b, c] = points;
@@ -106,6 +109,7 @@ impl Compiler<'_> {
                 texture_coordinate: position,
                 ..template
             }))
+            .map_err(Error::from)
     }
     pub(super) fn bezier(&mut self, points: &[[f32; 2]]) -> Result<(), Error> {
         let transform = self.draw.frame.transform;
@@ -153,7 +157,9 @@ impl Compiler<'_> {
             let left = (2 * i) as u32;
             output.copy_from_slice(&[left, left + 1, left + 2, left + 1, left + 3, left + 2]);
         }
-        self.mesh.push_indexed(&vertices, &indices)
+        self.mesh
+            .push_indexed(&vertices, &indices)
+            .map_err(Error::from)
     }
     fn curve_section(
         &mut self,
@@ -326,7 +332,7 @@ impl Compiler<'_> {
                 },
                 ..self.descriptor(23.0)
             };
-            return self.mesh.push_quad([vertex; 4]);
+            return self.mesh.push_quad([vertex; 4]).map_err(Error::from);
         }
         let (point, incoming, outgoing, thickness) = if self.stroke.use_affine {
             (point, incoming, outgoing, self.stroke.geometry)
@@ -424,7 +430,7 @@ impl Compiler<'_> {
             stroke_thickness: self.stroke.encoded,
             ..self.descriptor(22.0)
         };
-        self.mesh.push_quad([vertex; 4])
+        self.mesh.push_quad([vertex; 4]).map_err(Error::from)
     }
     fn framed_cap(
         &mut self,
@@ -493,23 +499,25 @@ impl Compiler<'_> {
             corner_radius: PenLineCap::Round as u32 as f32,
             ..self.descriptor(24.0)
         };
-        self.mesh.push_quad(
-            corners(
-                [-padding, -radius - padding],
-                [radius + padding, radius + padding],
+        self.mesh
+            .push_quad(
+                corners(
+                    [-padding, -radius - padding],
+                    [radius + padding, radius + padding],
+                )
+                .map(|coordinate| {
+                    let position = add(
+                        add(center, mul(outward, coordinate[0])),
+                        mul(normal, coordinate[1]),
+                    );
+                    VectorVertex {
+                        position: matrix.transform_point(position),
+                        texture_coordinate: coordinate,
+                        ..template
+                    }
+                }),
             )
-            .map(|coordinate| {
-                let position = add(
-                    add(center, mul(outward, coordinate[0])),
-                    mul(normal, coordinate[1]),
-                );
-                VectorVertex {
-                    position: matrix.transform_point(position),
-                    texture_coordinate: coordinate,
-                    ..template
-                }
-            }),
-        )
+            .map_err(Error::from)
     }
     pub(super) fn degenerate(&mut self, center: [f32; 2]) -> Result<(), Error> {
         let pen = &self.draw.pen;
@@ -564,7 +572,8 @@ impl Compiler<'_> {
                         },
                         ..template
                     }
-                }));
+                }))
+                .map_err(Error::from);
         }
         let center = m.transform_point(center);
         let mut tangent = direction(m, [1.0, 0.0]);

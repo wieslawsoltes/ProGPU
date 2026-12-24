@@ -475,4 +475,5 @@ fn triangle(
             shape_type: if aliased { 1013.0 } else { 13.0 },
         }),
     )
+    .map_err(Error::from)
 }
