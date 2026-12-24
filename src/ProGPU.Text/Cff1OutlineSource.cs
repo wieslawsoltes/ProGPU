@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Threading;
 using ProGPU.Vector;
 
 namespace ProGPU.Text;
@@ -19,11 +20,16 @@ internal sealed class Cff1OutlineSource
     private readonly CffIndex _globalSubroutines;
     private readonly CffIndex _defaultLocalSubroutines;
     private readonly CffIndex _fontDictionaries;
-    private readonly CffIndex?[]? _fontLocalSubroutines;
+    private readonly FontDictionaryPrivateState?[]? _fontPrivateStates;
     private readonly FdSelect? _fdSelect;
     private readonly bool _isCff2;
     private readonly int[]? _regionCounts;
-    private readonly int[]? _fontVariationIndexes;
+
+    private sealed class FontDictionaryPrivateState(CffIndex localSubroutines, int variationIndex)
+    {
+        public CffIndex LocalSubroutines { get; } = localSubroutines;
+        public int VariationIndex { get; } = variationIndex;
+    }
 
     private Cff1OutlineSource(
         ReadOnlyMemory<byte> data,
@@ -43,12 +49,9 @@ internal sealed class Cff1OutlineSource
         _defaultLocalSubroutines = defaultLocalSubroutines;
         _fontDictionaries = fontDictionaries;
         _fdSelect = fdSelect;
-        _fontLocalSubroutines = fontDictionaries.Count == 0
+        _fontPrivateStates = fontDictionaries.Count == 0
             ? null
-            : new CffIndex?[fontDictionaries.Count];
-        _fontVariationIndexes = isCff2 && fontDictionaries.Count != 0
-            ? new int[fontDictionaries.Count]
-            : null;
+            : new FontDictionaryPrivateState?[fontDictionaries.Count];
     }
 
     public int GlyphCount => _charStrings.Count;
@@ -135,9 +138,16 @@ internal sealed class Cff1OutlineSource
         }
 
         FdSelect? fdSelect = null;
-        if (top.FdSelectOffset != 0 &&
-            !FdSelect.TryRead(span, top.FdSelectOffset, charStrings.Count, fontDictionaries.Count, out fdSelect))
+        if (top.FdSelectOffset != 0)
         {
+            if (!FdSelect.TryRead(span, top.FdSelectOffset, charStrings.Count, fontDictionaries.Count, out fdSelect))
+            {
+                return null;
+            }
+        }
+        else if (fontDictionaries.Count > 1)
+        {
+            // OpenType CFF2 requires FDSelect whenever FDArray has more than one Font DICT.
             return null;
         }
 
@@ -183,6 +193,12 @@ internal sealed class Cff1OutlineSource
             int entry = store + 8 + item * 4;
             uint relative = (uint)data[entry] << 24 | (uint)data[entry + 1] << 16 |
                             (uint)data[entry + 2] << 8 | data[entry + 3];
+            if (relative == 0)
+            {
+                // OpenType ItemVariationStore allows NULL (0) ItemVariationData offsets.
+                regionCounts[item] = 0;
+                continue;
+            }
             if (relative > int.MaxValue || store > data.Length - 6 - (int)relative)
             {
                 return false;
@@ -202,6 +218,7 @@ internal sealed class Cff1OutlineSource
         }
 
         CffIndex localSubroutines = _defaultLocalSubroutines;
+        int variationIndex = 0;
         int fontDictionary = _isCff2 ? 0 : -1;
         if (_fdSelect is not null)
         {
@@ -213,7 +230,9 @@ internal sealed class Cff1OutlineSource
         }
         if (fontDictionary >= 0)
         {
-            localSubroutines = GetFontLocalSubroutines(fontDictionary);
+            FontDictionaryPrivateState state = GetFontPrivateState(fontDictionary);
+            localSubroutines = state.LocalSubroutines;
+            variationIndex = state.VariationIndex;
         }
 
         var builder = new OutlineBuilder();
@@ -227,7 +246,7 @@ internal sealed class Cff1OutlineSource
             transient,
             (uint)glyphIndex + 1u,
             _isCff2 ? _regionCounts ?? [] : null,
-            _isCff2 ? _fontVariationIndexes![fontDictionary] : 0);
+            _isCff2 ? variationIndex : 0);
         if (!evaluator.TryEvaluate(_charStrings.GetItem(glyphIndex)))
         {
             return false;
@@ -238,31 +257,34 @@ internal sealed class Cff1OutlineSource
         return true;
     }
 
-    private CffIndex GetFontLocalSubroutines(int fontDictionary)
+    private FontDictionaryPrivateState GetFontPrivateState(int fontDictionary)
     {
-        CffIndex? cached = _fontLocalSubroutines![fontDictionary];
-        if (cached.HasValue)
+        FontDictionaryPrivateState? cached = Volatile.Read(ref _fontPrivateStates![fontDictionary]);
+        if (cached is not null)
         {
-            return cached.Value;
+            return cached;
         }
 
-        CffIndex result = default;
+        CffIndex localSubroutines = default;
+        int variationIndex = 0;
         if (TryReadPrivateDictionary(
                 _fontDictionaries.GetItem(fontDictionary),
                 out int privateSize,
                 out int privateOffset) &&
             privateSize > 0)
         {
-            _ = TryReadLocalSubroutines(_data, privateOffset, privateSize, out result, _isCff2);
-            if (_fontVariationIndexes is not null &&
+            _ = TryReadLocalSubroutines(_data, privateOffset, privateSize, out localSubroutines, _isCff2);
+            if (_isCff2 &&
+                privateOffset >= 0 &&
                 privateOffset <= _data.Length - privateSize)
             {
-                _fontVariationIndexes[fontDictionary] =
+                variationIndex =
                     ReadPrivateVariationIndex(_data.Span.Slice(privateOffset, privateSize));
             }
         }
-        _fontLocalSubroutines[fontDictionary] = result;
-        return result;
+        var state = new FontDictionaryPrivateState(localSubroutines, variationIndex);
+        Volatile.Write(ref _fontPrivateStates[fontDictionary], state);
+        return state;
     }
 
     private static bool TryReadLocalSubroutines(
@@ -889,7 +911,11 @@ internal sealed class Cff1OutlineSource
                             return ExecutionResult.Failed;
                         break;
                     case 15 when _regionCounts is not null:
-                        if (!Pop(out double variationIndex) || (uint)(int)variationIndex >= (uint)_regionCounts.Length)
+                        if (!Pop(out double variationIndex) ||
+                            !double.IsFinite(variationIndex) ||
+                            variationIndex < 0 ||
+                            variationIndex >= _regionCounts.Length ||
+                            Math.Truncate(variationIndex) != variationIndex)
                             return ExecutionResult.Failed;
                         _variationIndex = (int)variationIndex;
                         Clear();
@@ -962,11 +988,18 @@ internal sealed class Cff1OutlineSource
         // blend: n default values, then n times k deltas, then n. The default instance keeps the n values.
         private bool Blend()
         {
-            if (!Pop(out double countValue)) return false;
+            if (!Pop(out double countValue) ||
+                !double.IsFinite(countValue) ||
+                countValue < 0 ||
+                countValue > _operandCount ||
+                Math.Truncate(countValue) != countValue)
+            {
+                return false;
+            }
             int count = (int)countValue;
             int regions = (uint)_variationIndex < (uint)_regionCounts!.Length ? _regionCounts[_variationIndex] : 0;
             long consumed = (long)count * (regions + 1);
-            if (count < 0 || consumed > _operandCount) return false;
+            if (consumed > _operandCount) return false;
             _operandCount -= (int)(consumed - count);
             return true;
         }

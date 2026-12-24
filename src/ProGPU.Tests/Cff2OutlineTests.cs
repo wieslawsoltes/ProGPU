@@ -28,6 +28,79 @@ public sealed class Cff2OutlineTests
         Assert.Null(font.GetGlyphOutline(0));
     }
 
+    [Fact]
+    public void TtfFontAcceptsCff2NullItemVariationDataOffsetAndRejectsMissingFdSelectForMultipleFds()
+    {
+        // A NULL (0) ItemVariationData offset contributes 0 regions instead of reading the store header.
+        byte[] nullVarStoreFont = BuildSfnt(
+            ("head", BuildHead()),
+            ("hhea", BuildHhea(2)),
+            ("maxp", BuildMaxp(2)),
+            ("hmtx", BuildHmtx(2)),
+            ("cmap", BuildCmap()),
+            ("CFF2", BuildCff2TableWithNullVariationEntry()));
+        var font = new TtfFont(nullVarStoreFont);
+        PathGeometry? outline = font.GetGlyphOutline(font.GetGlyphIndex('A'));
+        Assert.NotNull(outline);
+        PathFigure figure = Assert.Single(outline!.Figures);
+        Assert.Equal(new Vector2(100, 0), figure.StartPoint);
+
+        // Multiple Font DICTs without FDSelect violates OpenType CFF2 and must fail closed.
+        byte[] multiFdNoSelectFont = BuildSfnt(
+            ("head", BuildHead()),
+            ("hhea", BuildHhea(2)),
+            ("maxp", BuildMaxp(2)),
+            ("hmtx", BuildHmtx(2)),
+            ("cmap", BuildCmap()),
+            ("CFF2", BuildCff2TableWithTwoFontDictsAndNoFdSelect()));
+        var badFont = new TtfFont(multiFdNoSelectFont);
+        Assert.Null(badFont.GetGlyphOutline(badFont.GetGlyphIndex('A')));
+    }
+
+    private static byte[] BuildCff2TableWithNullVariationEntry()
+    {
+        const int headerSize = 5;
+        const int topDictSize = 19;
+        const int globalSubrsOffset = headerSize + topDictSize;
+        const int variationStoreOffset = globalSubrsOffset + 4;
+        // 1 ItemVariationData offset = 0 (NULL -> 0 regions).
+        byte[] store = [0, 1, .. U32(12), 0, 1, .. U32(0), 0, 1, 0, 0];
+        byte[] variationStore = [.. U16(store.Length), .. store];
+        int charStringsOffset = variationStoreOffset + variationStore.Length;
+        byte[] glyph =
+        [
+            239, 140, 16, // 100 1 blend (0 regions -> 0 deltas popped, keeps 100)
+            139, 21,      // 0 rmoveto
+            247, 192, 6,  // 300 hlineto
+            249, 80, 7,   // 700 vlineto
+        ];
+        byte[] charStrings = BuildIndex([], glyph);
+        int fdArrayOffset = charStringsOffset + charStrings.Length;
+        byte[] privateDict = [139, 22];
+        int privateOffset = fdArrayOffset + 7 + 11;
+        byte[] fontDict = [.. Int(privateDict.Length), .. Int(privateOffset), 18];
+        byte[] fdArray = BuildIndex(fontDict);
+        byte[] topDict = [.. Int(charStringsOffset), 17, .. Int(fdArrayOffset), 12, 36, .. Int(variationStoreOffset), 24];
+        return [2, 0, headerSize, 0, topDictSize, .. topDict, 0, 0, 0, 0, .. variationStore, .. charStrings, .. fdArray, .. privateDict];
+    }
+
+    private static byte[] BuildCff2TableWithTwoFontDictsAndNoFdSelect()
+    {
+        const int headerSize = 5;
+        const int topDictSize = 19;
+        const int globalSubrsOffset = headerSize + topDictSize;
+        const int variationStoreOffset = globalSubrsOffset + 4;
+        byte[] variationStore = BuildVariationStore();
+        int charStringsOffset = variationStoreOffset + variationStore.Length;
+        byte[] glyph = [239, 139, 21, 247, 192, 6];
+        byte[] charStrings = BuildIndex([], glyph);
+        int fdArrayOffset = charStringsOffset + charStrings.Length;
+        byte[] privateDict = [139, 22];
+        byte[] fdArray = BuildIndex([.. Int(privateDict.Length), .. Int(0), 18], [.. Int(privateDict.Length), .. Int(0), 18]);
+        byte[] topDict = [.. Int(charStringsOffset), 17, .. Int(fdArrayOffset), 12, 36, .. Int(variationStoreOffset), 24];
+        return [2, 0, headerSize, 0, topDictSize, .. topDict, 0, 0, 0, 0, .. variationStore, .. charStrings, .. fdArray, .. privateDict];
+    }
+
     private static byte[] BuildCff2Font() =>
         BuildSfnt(
             ("head", BuildHead()),

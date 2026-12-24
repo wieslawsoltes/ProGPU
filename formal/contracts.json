@@ -13708,6 +13708,12 @@
       "pattern": "private\\ enum\\ ExecutionResult"
     },
     {
+      "id": "src.pro_gpu_text.cff2_blend_stack_pop_bounds",
+      "file": "src/ProGPU.Text/Cff1OutlineSource.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.cff2_blend_stack_pop_preserves_defaults",
+      "pattern": "long consumed = \\(long\\)count \\* \\(regions \\+ 1\\);[\\s\\S]*?_operandCount -= \\(int\\)\\(consumed - count\\);"
+    },
+    {
       "id": "src.pro_gpu_text.pro_gpu_text_cpu_open_type_shaper",
       "file": "src/ProGPU.Text/CpuOpenTypeShaper.cs",
       "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.cpu_open_type_shaper_buffer_capacity_and_subslice_safe",
