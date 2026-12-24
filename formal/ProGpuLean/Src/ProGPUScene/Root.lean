@@ -20,6 +20,6 @@ theorem direct_uniform_rounded_rect_single_quad_sound
     (hasInner : Bool) (offscreenDepth r0 r1 r2 r3 : Nat) :
     uniformRoundedRectDirectAdmitted hasInner offscreenDepth r0 r1 r2 r3 = true ↔
       hasInner = false ∧ offscreenDepth = 0 ∧ r0 ≠ 0 ∧ r1 = r0 ∧ r2 = r0 ∧ r3 = r0 := by
-  cases hasInner <;> simp [uniformRoundedRectDirectAdmitted]
+  cases hasInner <;> simp [uniformRoundedRectDirectAdmitted, and_assoc]
 
 end ProGpuLean.Src.ProGPUScene.Root
