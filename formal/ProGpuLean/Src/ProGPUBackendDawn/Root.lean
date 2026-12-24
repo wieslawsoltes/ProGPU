@@ -29,4 +29,28 @@ theorem dawn_present_mode_in_inventory (vsync : Bool) (modes : List Nat) (m : Na
           subst hSel
           simp
 
+/-- Vulkan Dawn surface alpha mode selection (`DawnNativePresentation.cs`):
+    0 = Auto, 1 = Opaque, 2 = Premultiplied, 3 = Inherit.
+    Requires `Opaque` (1), or a lone `[Inherit]` (`[3]`) as advertised by Android SwiftShader. -/
+def selectVulkanAlphaMode (modes : List Nat) : Option Nat :=
+  if modes.contains 1 then some 1
+  else if modes == [3] then some 3
+  else none
+
+theorem dawn_vulkan_alpha_mode_accepts_opaque_or_lone_inherit (modes : List Nat) (m : Nat)
+    (hSel : selectVulkanAlphaMode modes = some m) :
+    modes.contains m = true ∧ (m = 1 ∨ (modes = [3] ∧ m = 3)) := by
+  unfold selectVulkanAlphaMode at hSel
+  split at hSel
+  · rename_i h1
+    cases hSel
+    exact ⟨h1, Or.inl rfl⟩
+  · split at hSel
+    · rename_i h2
+      cases hSel
+      simp only [beq_iff_eq] at h2
+      subst h2
+      exact ⟨by decide, Or.inr ⟨rfl, rfl⟩⟩
+    · cases hSel
+
 end ProGpuLean.Src.ProGPUBackendDawn.Root

@@ -453,6 +453,12 @@ public sealed unsafe partial class DawnGpuContext
             {
                 return W.CompositeAlphaMode.Opaque;
             }
+            // SwiftShader on Android (the emulator) advertises only Inherit: the
+            // platform's own composition, opaque for a SurfaceView.
+            if (modes.Count == 1 && modes[0] == W.CompositeAlphaMode.Inherit)
+            {
+                return W.CompositeAlphaMode.Inherit;
+            }
             throw new NotSupportedException(
                 "The Dawn Vulkan surface does not expose the required opaque " +
                 $"alpha mode. Advertised modes: {string.Join(", ", modes)}.");

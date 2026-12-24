@@ -16,4 +16,15 @@ theorem native_geometry_dash_effective_count_even (n : Nat) (h : 1 ≤ n) :
   · rename_i heq; simp only [beq_iff_eq] at heq; omega
   · omega
 
+/-- Dash subsegment parameter validation (`progpu_native_curve_dash.hpp:try_create_subsegment`):
+    accepts strictly increasing clamped parameters `from < to` (allowing arbitrarily small
+    parameter spans on long segments) and rejects empty/reversed spans `to <= from`. -/
+def dashSubsegmentParamsValid (fromP toP : Nat) : Bool :=
+  fromP < toP
+
+theorem native_geometry_dash_subsegment_strict_order (fromP toP : Nat) :
+    dashSubsegmentParamsValid fromP toP = true ↔ fromP < toP := by
+  unfold dashSubsegmentParamsValid
+  simp
+
 end ProGpuLean.Src.ProGPUNative.Geometry.Root

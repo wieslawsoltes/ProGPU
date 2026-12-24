@@ -78,7 +78,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUIOS.RootFiles.ios_storage_picker_service_lifecycle_close_fail_closed" "backendsRuntime" "src/ProGPU.iOS/IosStoragePickerService.cs" "L12-L32" "IosStoragePickerService.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
   LawEntry.mk "ProGpuLean.Src.ProGPUIOS.RootFiles.ios_text_input_bridge_bounded_clamp_order_safe" "backendsRuntime" "src/ProGPU.iOS/IosTextInputBridge.cs" "L131-L146" "IosTextInputBridge.cs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi.",
   LawEntry.mk "ProGpuLean.Src.ProGPUIOS.RootFiles.ios_window_host_bounded_clamp_order_safe" "backendsRuntime" "src/ProGPU.iOS/IosWindowHost.cs" "L202-L217" "IosWindowHost.cs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi.",
-  LawEntry.mk "ProGpuLean.Src.ProGPUIOS.RootFiles.metal_render_view_bounded_clamp_order_safe" "backendsRuntime" "src/ProGPU.iOS/MetalRenderView.cs" "L146-L161" "MetalRenderView.cs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi."
+  LawEntry.mk "ProGpuLean.Src.ProGPUIOS.RootFiles.metal_render_view_bounded_clamp_order_safe" "backendsRuntime" "src/ProGPU.iOS/MetalRenderView.cs" "L146-L161" "MetalRenderView.cs: bounded arithmetic / clamping preserves [lo, hi] containment, idempotence, and order monotonicity for all lo <= hi.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_vulkan_alpha_mode_accepts_opaque_or_lone_inherit" "Runtime/Dawn" "src/ProGPU.Backend.Dawn/DawnNativePresentation.cs" "L446-L470" "Vulkan Dawn alpha selection accepts Opaque or a lone Inherit surface mode and rejects multi-mode lists lacking Opaque."
 ]
 
 end ProGpuLean.Registry.BackendsRuntimePart02
