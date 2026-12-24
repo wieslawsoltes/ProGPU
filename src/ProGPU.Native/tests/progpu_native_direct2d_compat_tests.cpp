@@ -3380,6 +3380,8 @@ int run_tests()
             factory.get(), require_rectangle_stroke));
         progpu::native::direct2d::tests::verify_rectangle_solid_stroke_rejections(
             factory.get(), second_factory.get(), require_rectangle_stroke);
+        progpu::native::direct2d::tests::verify_rectangle_dashed_strokes(
+            factory.get(), require_rectangle_stroke);
         static_cast<void>(progpu::native::direct2d::tests::verify_default_transformed_strokes(
             factory.get(), require_rectangle_stroke));
         progpu::native::direct2d::tests::verify_default_transformed_stroke_rejections(
