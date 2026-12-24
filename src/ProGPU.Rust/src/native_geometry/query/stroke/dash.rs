@@ -244,7 +244,10 @@ fn subsegment(line: Line, start: f32, end: f32, total: f32) -> Result<Line, E> {
     };
     let from = parameter(start);
     let to = parameter(end);
-    if to <= from + EPSILON {
+    // No parameter-space epsilon: a resolved zero-length dash is a few thousandths of a unit
+    // long, which on a long segment is under any fixed parameter span. The caller already
+    // requires the dash to be longer than EPSILON in space.
+    if to <= from {
         return Err(E::InvalidArgument);
     }
     let evaluate = |t| Point {

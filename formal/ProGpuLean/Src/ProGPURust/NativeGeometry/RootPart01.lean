@@ -11,4 +11,15 @@ theorem rust_native_geometry_two_rect_grid_bounds (w h : Nat)
   have hp : w * h ≤ 9 := Nat.mul_le_mul hw hh
   omega
 
+/-- Rust dash subsegment parameter validation (`query/stroke/dash.rs`, `semantic_stroke/curve_dash.rs`):
+    admits any strictly increasing clamped span `from < to` so resolved zero-length dashes on
+    long segments are preserved rather than dropped by a fixed parameter epsilon. -/
+def rustDashSubsegmentParamsValid (fromP toP : Nat) : Bool :=
+  fromP < toP
+
+theorem rust_native_geometry_dash_subsegment_strict_order (fromP toP : Nat) :
+    rustDashSubsegmentParamsValid fromP toP = true ↔ fromP < toP := by
+  unfold rustDashSubsegmentParamsValid
+  simp
+
 end ProGpuLean.Src.ProGPURust.NativeGeometry.RootPart01
