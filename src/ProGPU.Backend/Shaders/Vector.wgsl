@@ -1067,12 +1067,6 @@ fn vs_solid_rect(input: VertexInput) -> VertexOutput {
     return output;
 }
 
-fn solid_rect_distance(coordinate: vec2<f32>, shapeSize: vec2<f32>) -> f32 {
-    let distanceVector = abs(coordinate) - shapeSize * 0.5;
-    return length(max(distanceVector, vec2<f32>(0.0))) +
-        min(max(distanceVector.x, distanceVector.y), 0.0);
-}
-
 fn solid_rect_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
     let aliasedEdge = input.shapeType >= 1000.0;
     // Fragment derivatives must execute in uniform control flow. Compute both
@@ -1086,12 +1080,19 @@ fn solid_rect_fs_main(input: VertexOutput, maskAlpha: f32) -> vec4<f32> {
             select(length(vec2<f32>(texDx.x, texDy.x)), abs(texDx.x), texDy.x == 0.0),
             select(length(vec2<f32>(texDx.y, texDy.y)), abs(texDy.y), texDx.y == 0.0)),
         vec2<f32>(0.0001));
-    let distance = solid_rect_distance(input.texCoord, input.shapeSize);
+    let distanceGradient = box_distance_gradient(
+        input.texCoord,
+        input.shapeSize * 0.5,
+        0.0);
+    let distance = distanceGradient.x;
+    let gradient = distanceGradient.yz;
     let strokeDistance = abs(distance) - input.strokeThickness * 0.5;
-    // dFdx/dFdy evaluate the exact analytic rectangle distance in screen
-    // space, avoiding the general shader's four extra SDF evaluations.
-    let sdx = dpdx(strokeDistance);
-    let sdy = dpdy(strokeDistance);
+    // ProGPU-Lean: analytic_grad_preserves_fw — project the analytic unit SDF
+    // gradient onto pre-abs texCoord derivatives instead of differentiating
+    // abs(distance), avoiding 2x2 quad cancellation on thin strokes and
+    // matching vector_fs_main / NativeSolidBox.wgsl.
+    let sdx = dot(gradient, texDx);
+    let sdy = dot(gradient, texDy);
     let strokeFilterWidth = max(
         select(select(length(vec2<f32>(sdx, sdy)), abs(sdx), sdy == 0.0), abs(sdy), sdx == 0.0),
         0.0001);

@@ -62,10 +62,27 @@ fn vs_solid_rect(input: VertexInput) -> VertexOutput {
     return output;
 }
 
-fn solid_rect_distance(coordinate: vec2<f32>, shapeSize: vec2<f32>) -> f32 {
-    let distanceVector = abs(coordinate) - shapeSize * 0.5;
-    return length(max(distanceVector, vec2<f32>(0.0))) +
-        min(max(distanceVector.x, distanceVector.y), 0.0);
+fn solid_rect_distance_gradient(
+    coordinate: vec2<f32>,
+    halfSize: vec2<f32>) -> vec3<f32> {
+    let q = abs(coordinate) - halfSize;
+    let outside = max(q, vec2<f32>(0.0));
+    let outsideLength = length(outside);
+    let distance = outsideLength + min(max(q.x, q.y), 0.0);
+    let coordinateSign = select(
+        vec2<f32>(-1.0),
+        vec2<f32>(1.0),
+        coordinate >= vec2<f32>(0.0));
+    var gradient: vec2<f32>;
+    if (outsideLength > 0.000001) {
+        gradient = (outside / outsideLength) * coordinateSign;
+    } else {
+        gradient = select(
+            vec2<f32>(0.0, coordinateSign.y),
+            vec2<f32>(coordinateSign.x, 0.0),
+            q.x >= q.y);
+    }
+    return vec3<f32>(distance, gradient);
 }
 
 @fragment
@@ -79,10 +96,17 @@ fn fs_solid_rect_main_unmasked(input: VertexOutput) -> @location(0) vec4<f32> {
             select(length(vec2<f32>(texDx.x, texDy.x)), abs(texDx.x), texDy.x == 0.0),
             select(length(vec2<f32>(texDx.y, texDy.y)), abs(texDy.y), texDx.y == 0.0)),
         vec2<f32>(0.0001));
-    let distance = solid_rect_distance(input.texCoord, input.shapeSize);
+    let distanceGradient = solid_rect_distance_gradient(
+        input.texCoord,
+        input.shapeSize * 0.5);
+    let distance = distanceGradient.x;
+    let gradient = distanceGradient.yz;
     let strokeDistance = abs(distance) - input.strokeThickness * 0.5;
-    let sdx = dpdx(strokeDistance);
-    let sdy = dpdy(strokeDistance);
+    // ProGPU-Lean: analytic_grad_preserves_fw — project the analytic unit SDF
+    // gradient onto pre-abs texCoord derivatives instead of differentiating
+    // abs(distance), avoiding 2x2 quad cancellation on thin strokes.
+    let sdx = dot(gradient, texDx);
+    let sdy = dot(gradient, texDy);
     let strokeFilterWidth = max(
         select(select(length(vec2<f32>(sdx, sdy)), abs(sdx), sdy == 0.0), abs(sdy), sdx == 0.0),
         0.0001);
