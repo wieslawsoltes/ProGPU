@@ -13732,6 +13732,12 @@
       "pattern": "private\\ enum\\ ExecutionResult"
     },
     {
+      "id": "src.pro_gpu_text.cff2_blend_stack_pop_bounds",
+      "file": "src/ProGPU.Text/Cff1OutlineSource.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.cff2_blend_stack_pop_preserves_defaults",
+      "pattern": "long consumed = \\(long\\)count \\* \\(regions \\+ 1\\);[\\s\\S]*?_operandCount -= \\(int\\)\\(consumed - count\\);"
+    },
+    {
       "id": "src.pro_gpu_text.pro_gpu_text_cpu_open_type_shaper",
       "file": "src/ProGPU.Text/CpuOpenTypeShaper.cs",
       "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.cpu_open_type_shaper_buffer_capacity_and_subslice_safe",
@@ -23018,6 +23024,12 @@
       "file": "src/ProGPU.Tests/XamlResourceProviderRegistryTests.cs",
       "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.xaml_resource_provider_registry_tests_color_premul8_bounds",
       "pattern": "Assert\\.Equal\\(default,\\ brush\\.Color\\);"
+    },
+    {
+      "id": "src.pro_gpu_tests.pro_gpu_tests_cff2_outline_tests",
+      "file": "src/ProGPU.Tests/Cff2OutlineTests.cs",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.cff2_outline_tests_cff2_outline_tests_type_contract",
+      "pattern": "public\\ sealed\\ class\\ Cff2OutlineTests"
     },
     {
       "id": "src.pro_gpu_tests.pro_gpu_tests_hit_geometry_lanes",

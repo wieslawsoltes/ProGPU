@@ -22,4 +22,17 @@ def gsubExtensionTargetValid (extType : Nat) : Bool :=
 theorem gsub_extension_forbids_self_recursion :
     gsubExtensionTargetValid 7 = false := by decide
 
+/-- CFF2 `blend` stack reduction (`Cff1OutlineSource.cs:Blend`):
+    given `operandCount >= count * (regions + 1)`, dropping `count * regions` region deltas
+    never underflows and leaves at least `count` default values on the stack. -/
+def cff2BlendRemaining (operandCount count regions : Nat) : Nat :=
+  operandCount - count * regions
+
+theorem cff2_blend_stack_pop_preserves_defaults (operandCount count regions : Nat)
+    (hBound : count * (regions + 1) ≤ operandCount) :
+    count * regions ≤ operandCount ∧ count ≤ cff2BlendRemaining operandCount count regions := by
+  unfold cff2BlendRemaining
+  have hmul : count * (regions + 1) = count * regions + count := Nat.mul_succ count regions
+  omega
+
 end ProGpuLean.Src.ProGPUText.Root
