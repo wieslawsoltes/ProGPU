@@ -59,8 +59,8 @@ See [publication recovery](https://github.com/wieslawsoltes/ProGPU/issues/369).
 The [native SDK package contract](native-sdk-packages.md) describes restoration,
 manual CMake extraction and the unchanged qualification requirements.
 
-The coordinated release uses ProGPU `0.1.0-preview.70`, Avalonia integration
-versions `12.1.1-preview.70` and `11.3.20-preview.70`, and matching LibreWPF and
+The coordinated release uses ProGPU `0.1.0-preview.71`, Avalonia integration
+versions `12.1.1-preview.71` and `11.3.20-preview.71`, and matching LibreWPF and
 LibreWinForms previews. The package manifests, project defaults and consumer
 examples advance together so newly built integration packages do not reuse an
 already published version or depend on an older ProGPU package set.
@@ -182,19 +182,19 @@ pinned in `docs/WINUI_API_PARITY.md` and `docs/SKIASHARP_API_PARITY.md`.
 
 ## Avalonia Integration Packages
 
-- `ProGPU.Avalonia.Rendering` `12.1.1-preview.70`
-- `ProGPU.Avalonia.SilkNet` `12.1.1-preview.70`
-- `ProGPU.Avalonia.Rendering` `11.3.20-preview.70`
-- `ProGPU.Avalonia.SilkNet` `11.3.20-preview.70`
+- `ProGPU.Avalonia.Rendering` `12.1.1-preview.71`
+- `ProGPU.Avalonia.SilkNet` `12.1.1-preview.71`
+- `ProGPU.Avalonia.Rendering` `11.3.20-preview.71`
+- `ProGPU.Avalonia.SilkNet` `11.3.20-preview.71`
 
 These packages are packed on the portable runner and published after the
-`0.1.0-preview.70` runtime package set so their exact ProGPU dependencies are
+`0.1.0-preview.71` runtime package set so their exact ProGPU dependencies are
 available first.
 
 ## Local Package Build
 
 ```bash
-PROGPU_PACKAGE_VERSION=0.1.0-preview.70 ./eng/progpu-pack.sh
+PROGPU_PACKAGE_VERSION=0.1.0-preview.71 ./eng/progpu-pack.sh
 PROGPU_PACKAGE_OUTPUT=artifacts/packages-avalonia/Release ./scripts/progpu-pack.sh
 ```
 
@@ -212,7 +212,7 @@ release workflow combines and re-verifies both outputs before publishing.
 ```bash
 read -rsp "NuGet API key: " NUGET_API_KEY
 export NUGET_API_KEY
-PROGPU_PACKAGE_VERSION=0.1.0-preview.70 ./eng/progpu-publish.sh
+PROGPU_PACKAGE_VERSION=0.1.0-preview.71 ./eng/progpu-publish.sh
 ./scripts/progpu-publish.sh
 unset NUGET_API_KEY
 ```
@@ -230,7 +230,7 @@ feed.
 - `Release` validates and packs portable packages and the Avalonia integration lanes on Linux, packs mobile packages on macOS, verifies the combined runtime dependency closure, publishes runtime packages followed by Avalonia packages, and creates a tag-driven GitHub Release.
 
 Manual releases use `workflow_dispatch` with a package version. Tag releases use tags named `v*`,
-for example `v0.1.0-preview.70`.
+for example `v0.1.0-preview.71`.
 
 ## NuGet Publishing
 
@@ -238,7 +238,7 @@ Publishing to NuGet.org is intentionally gated:
 
 - Manual workflow runs push only when the `publish` input is true.
 - Tag runs that match `v*` push after validation.
-- The workflow requires the repository secret `NUGET_API_KEY`.
+- The `publish` job uses GitHub Environment `nuget-org` with `id-token: write` and `NuGet/login@v1` (NuGet.org Trusted Publishing OIDC, using `vars.NUGET_USER`), falling back to `secrets.NUGET_API_KEY` only while transitioning to Trusted Publishing. See [docs/nuget-trusted-publishing.md](nuget-trusted-publishing.md).
 
 The publish step uses `dotnet nuget push --skip-duplicate` against `https://api.nuget.org/v3/index.json`.
 Tag runs create the matching GitHub Release with `gh release create --generate-notes` and attach the built `.nupkg` and `.snupkg` assets.

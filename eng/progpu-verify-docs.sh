@@ -16,6 +16,8 @@ require_text() {
 }
 
 require_text ".github/workflows/build.yml" "./eng/progpu-pack.sh"
+require_text ".github/workflows/release.yml" "NuGet/login@v1"
+require_text ".github/workflows/release.yml" "environment: nuget-org"
 require_text ".github/workflows/release.yml" "NUGET_API_KEY"
 require_text "docs/release.md" "NuGet"
 
