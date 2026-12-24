@@ -1040,6 +1040,12 @@
       "law": "ProGpuLean.Src.ProGPUNative.Geometry.Root.native_geometry_dash_effective_count_even"
     },
     {
+      "id": "src.geometry.geometry_dash_subsegment_strict_order",
+      "file": "src/ProGPU.Native/src/Geometry/progpu_native_curve_dash.hpp",
+      "pattern": "if \\(end_parameter <= start_parameter\\) \\{",
+      "law": "ProGpuLean.Src.ProGPUNative.Geometry.Root.native_geometry_dash_subsegment_strict_order"
+    },
+    {
       "id": "src.image.image_native_image_png_paeth",
       "file": "src/ProGPU.Native/src/Image/progpu_native_png_filter.cpp",
       "pattern": "const auto prediction = a \\+ b - c;",
@@ -4640,6 +4646,12 @@
       "file": "src/ProGPU.Rust/src/native_geometry/query/stroke/dash.rs",
       "law": "ProGpuLean.Src.ProGPURust.NativeGeometry.QueryFiles.query_stroke_dash_buffer_capacity_and_subslice_safe",
       "pattern": "let\\ offset\\ =\\ f64::from\\(style\\.offset\\)\\ \\*\\ f64::from\\(style\\.width\\);"
+    },
+    {
+      "id": "src.native_geometry.dash_subsegment_strict_order",
+      "file": "src/ProGPU.Rust/src/native_geometry/query/stroke/dash.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeGeometry.RootPart01.rust_native_geometry_dash_subsegment_strict_order",
+      "pattern": "if to <= from \\{"
     },
     {
       "id": "src.native_geometry.native_geometry_hit",
