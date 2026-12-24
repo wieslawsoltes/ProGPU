@@ -21,6 +21,8 @@ You only need to register the policies in the **NuGet.org** and **crates.io** we
 | **Workflow File** | `release.yml` | `progpu-wpf-release.yml` | `librewinforms-release.yml` |
 | **Environment** | `nuget-org` | `nuget-org` | `nuget-org` |
 
+> **Status:** `ProGPU` NuGet.org Trusted Publishing (OIDC) is **already active and verified live** (confirmed via `Using short-lived NuGet.org Trusted Publishing (OIDC) API key.` during `ProGPU v0.1.0-preview.71`). Ensure Policies 2 (`LibreWPF`) and 3 (`LibreWinForms`) are also registered in the NuGet.org UI below.
+
 > **Important:** Use the workflow filename only (without `.github/workflows/`) and exact repository casing (`ProGPU`, `LibreWPF`, `LibreWinForms`).
 
 ### Verify & Retire Legacy `NUGET_API_KEY` Secrets
@@ -56,18 +58,16 @@ The ProGPU Rust workspace publishes five crates in strict dependency order via `
 
 > **Important (first-time crate creation on crates.io):** crates.io Trusted Publishing attaches to existing crates — brand-new crates must be published once manually before their Trusted Publishing settings page appears (or using a temporary scoped `publish-new` token).
 
-### Step 2A: Initial Publish of New Crates (One-Time Only)
+### Step 2A: Initial Publish of New Crates (Already Completed!)
 
-If the crates do not exist on crates.io yet, publish their initial version once from a local checkout (or via a short-lived `publish-new` token):
+All five crates have **already been published at `0.1.0`** and verified live (HTTP 200) on crates.io:
+- `https://crates.io/crates/progpu-core` (`0.1.0`)
+- `https://crates.io/crates/progpu-raytracing` (`0.1.0`)
+- `https://crates.io/crates/progpu-freetype` (`0.1.0`)
+- `https://crates.io/crates/progpu-windows-path` (`0.1.0`)
+- `https://crates.io/crates/progpu` (`0.1.0`)
 
-```bash
-cargo login
-cargo publish --locked -p progpu-core
-cargo publish --locked -p progpu-raytracing
-cargo publish --locked -p progpu-freetype --no-verify
-cargo publish --locked -p progpu-windows-path
-cargo publish --locked -p progpu
-```
+You can jump straight to **Step 2B** below to attach the GitHub Actions Trusted Publishing policy to each crate.
 
 ### Step 2B: Add Trusted Publishing Policy on crates.io
 

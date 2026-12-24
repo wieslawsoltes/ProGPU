@@ -1607,23 +1607,57 @@ public unsafe class WgpuContext : IDisposable
             : OperatingSystem.IsMacOS()
                 ? "libwgpu_native.dylib"
                 : "libwgpu_native.so";
-        string baseDirectory = AppContext.BaseDirectory;
-        string runtimeAsset = Path.Combine(
-            baseDirectory,
-            "runtimes",
+        string[] candidates = EnumerateDesktopWebGpuLibraryPaths(
+            libraryName,
+            AppContext.BaseDirectory,
             RuntimeInformation.RuntimeIdentifier,
-            "native",
-            libraryName);
-
-        if (NativeLibrary.TryLoad(runtimeAsset, out nint library)
-            || NativeLibrary.TryLoad(Path.Combine(baseDirectory, libraryName), out library)
-            || NativeLibrary.TryLoad(libraryName, out library))
+            OperatingSystem.IsLinux(),
+            RuntimeInformation.ProcessArchitecture,
+            File.Exists).ToArray();
+        foreach (string candidate in candidates)
         {
-            return library;
+            if (NativeLibrary.TryLoad(candidate, out nint library))
+                return library;
         }
 
+        if (NativeLibrary.TryLoad(libraryName, out nint systemLibrary))
+            return systemLibrary;
+
         throw new DllNotFoundException(
-            $"Unable to load {libraryName}. The packaged runtime asset was expected at '{runtimeAsset}'.");
+            $"Unable to load {libraryName}. The packaged runtime asset was expected at '{string.Join("' or '", candidates)}'.");
+    }
+
+    /// <summary>
+    /// The paths of the packaged WebGPU library, in load order. A .NET built by a Linux distribution reports the
+    /// distribution's RID (<c>ubuntu.24.04-x64</c>), while packages carry <c>runtimes/linux-x64/native</c>.
+    /// </summary>
+    internal static IEnumerable<string> EnumerateDesktopWebGpuLibraryPaths(
+        string libraryName,
+        string baseDirectory,
+        string runtimeIdentifier,
+        bool isLinux,
+        Architecture architecture,
+        Func<string, bool> exists)
+    {
+        string runtimeAsset = Path.Combine(baseDirectory, "runtimes", runtimeIdentifier, "native", libraryName);
+        yield return runtimeAsset;
+        string? portableArchitecture = architecture switch
+        {
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "arm64",
+            Architecture.Arm => "arm",
+            Architecture.X86 => "x86",
+            _ => null
+        };
+        if (isLinux && portableArchitecture != null)
+        {
+            string portable = Path.Combine(
+                baseDirectory, "runtimes", "linux-" + portableArchitecture, "native", libraryName);
+            if (portable != runtimeAsset && exists(portable))
+                yield return portable;
+        }
+
+        yield return Path.Combine(baseDirectory, libraryName);
     }
 
     private static readonly object s_androidWebGpuLibraryLock = new();

@@ -23536,6 +23536,18 @@
       "law": "ProGpuLean.Performance.BatchingAndBandwidth.band_split_edge_monotone_and_bounded"
     },
     {
+      "id": "src.pro_gpu_scene.append_context_reserves_capacity_once",
+      "file": "src/ProGPU.Scene/RenderCommand.cs",
+      "pattern": "int requiredCapacity = checked\\(Commands\\.Count \\+ otherCommandCount\\);[\\s\\S]*?Commands\\.EnsureRetainedCapacity\\(requiredCapacity\\);",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.append_context_reserves_capacity_once"
+    },
+    {
+      "id": "src.pro_gpu_backend.desktop_webgpu_distro_rid_fallback",
+      "file": "src/ProGPU.Backend/WgpuContext.cs",
+      "pattern": "internal static IEnumerable<string> EnumerateDesktopWebGpuLibraryPaths\\([\\s\\S]*?if \\(portable != runtimeAsset && exists\\(portable\\)\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart03.wgpu_context_desktop_webgpu_fallback_paths_ordered_and_dedup"
+    },
+    {
       "id": "src.pro_gpu_backend_dawn.vulkan_lone_inherit_alpha_mode",
       "file": "src/ProGPU.Backend.Dawn/DawnNativePresentation.cs",
       "pattern": "modes\\.Count == 1 && modes\\[0\\] == W\\.CompositeAlphaMode\\.Inherit",

@@ -6024,6 +6024,24 @@ public partial class DrawingContext :
 
         var otherCommands = other.Commands;
         int otherCommandCount = otherCommands.Count;
+        // Reserve once. Adding one by one grew an empty context 4, 8, 16, ...
+        // through ArrayPool; a retained copy (the compositor caches each new
+        // visual's commands this way) keeps its arrays, so the pool rarely had
+        // one to hand back and every step allocated. An empty context gets an
+        // exact array of its own, as a trimmed retained recording has.
+        int requiredCapacity = checked(Commands.Count + otherCommandCount);
+        if (Commands.Capacity < requiredCapacity)
+        {
+            if (Commands.Count == 0)
+            {
+                Commands.EnsureRetainedCapacity(requiredCapacity);
+            }
+            else
+            {
+                Commands.EnsureCapacity(requiredCapacity);
+            }
+        }
+
         for (int commandIndex = 0; commandIndex < otherCommandCount; commandIndex++)
         {
             var cmd = otherCommands[commandIndex];

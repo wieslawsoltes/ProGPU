@@ -220,7 +220,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             rid: linux-x64
             host: x86_64-unknown-linux-gnu
             portable_checks: true

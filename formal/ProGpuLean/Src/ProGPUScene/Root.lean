@@ -22,4 +22,30 @@ theorem direct_uniform_rounded_rect_single_quad_sound
       hasInner = false ∧ offscreenDepth = 0 ∧ r0 ≠ 0 ∧ r1 = r0 ∧ r2 = r0 ∧ r3 = r0 := by
   cases hasInner <;> simp [uniformRoundedRectDirectAdmitted, and_assoc]
 
+/-- One-shot command reservation in `DrawingContext.Append` (`src/ProGPU.Scene/RenderCommand.cs`,
+    PR #587): reserving `required = existing + incoming` once before appending guarantees final
+    capacity covers all commands; when `existing = 0` and `capacity < incoming`, the retained
+    exact allocation matches `incoming` identically. -/
+def appendReservedCapacity (existing capacity incoming : Nat) : Nat :=
+  let required := existing + incoming
+  if capacity < required then
+    if existing == 0 then required else max capacity required
+  else
+    capacity
+
+theorem append_context_reserves_capacity_once (existing capacity incoming : Nat) :
+    existing + incoming ≤ appendReservedCapacity existing capacity incoming ∧
+    (existing = 0 → capacity < incoming → appendReservedCapacity existing capacity incoming = incoming) := by
+  dsimp only [appendReservedCapacity]
+  by_cases hcap : capacity < existing + incoming
+  · by_cases hex : existing = 0
+    · subst hex
+      have hlt : capacity < incoming := by omega
+      simp [hlt]
+    · have hb : (existing == 0) = false := beq_false_of_ne hex
+      simp [hcap, hb, hex]
+      exact Nat.le_max_right _ _
+  · simp [hcap]
+    omega
+
 end ProGpuLean.Src.ProGPUScene.Root

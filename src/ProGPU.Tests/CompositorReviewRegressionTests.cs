@@ -157,6 +157,39 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
     }
 
     [Fact]
+    public void AppendReservesTheCommandsOnceAndAnEmptyTargetOwnsAnExactArray()
+    {
+        var source = new DrawingContext();
+        for (int index = 0; index < 300; index++)
+        {
+            source.Commands.Add(new RenderCommand
+            {
+                Type = RenderCommandType.DrawRect,
+                Rect = new Rect(index, 0, 1, 1)
+            });
+        }
+
+        var target = new DrawingContext();
+        target.Append(source, new Vector2(10, 0));
+
+        Assert.Equal(300, target.Commands.Count);
+        Assert.Equal(300, target.Commands.Capacity);
+        Assert.Equal(10f, target.Commands[0].Rect.X);
+        Assert.Equal(309f, target.Commands[^1].Rect.X);
+
+        // Owned, not pooled: clearing keeps it, where a large pooled array is returned.
+        target.Clear();
+        Assert.Equal(300, target.Commands.Capacity);
+
+        var partial = new DrawingContext();
+        partial.Commands.Add(default);
+        partial.Append(source);
+        Assert.Equal(301, partial.Commands.Count);
+        Assert.True(partial.Commands.Capacity >= 301);
+        Assert.Equal(299f, partial.Commands[^1].Rect.X);
+    }
+
+    [Fact]
     public void LargeTransientCommandCapacityReturnsToPoolOnClear()
     {
         var context = new DrawingContext();
