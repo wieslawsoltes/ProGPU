@@ -3432,6 +3432,8 @@ int main() {
         semantic_scene_builder_records_retained_hit_test_index());
     require(progpu::native::tests::
         semantic_scene_content_hashes_isolate_image_updates());
+    require(progpu::native::tests::
+        semantic_scene_builder_band_partitioning_and_recorder_are_sound());
     semantic_text_style_page_is_validated_deduplicated_and_retained();
     semantic_original_glyph_paint_wire_is_exact_and_independent();
     semantic_original_glyph_paint_blending_preserves_alpha_representation();

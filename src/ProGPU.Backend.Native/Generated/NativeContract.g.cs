@@ -59,6 +59,8 @@ internal static unsafe partial class NativeMethods
     internal const ulong SceneFramePresentationFlag = 4UL;
     // Native source: PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES.
     internal const ulong SceneFrameCpuStagesFlag = 8UL;
+    // Native source: PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED.
+    internal const ulong SceneFrameBandPreculledFlag = 16UL;
     // Native source: PROGPU_NATIVE_GEOMETRY_RELATION_UNKNOWN.
     internal const ulong GeometryRelationUnknown = 0UL;
     // Native source: PROGPU_NATIVE_GEOMETRY_RELATION_DISJOINT.

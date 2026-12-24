@@ -1,0 +1,16 @@
+name = "progpulean"
+version = "0.1.0"
+defaultTargets = ["ProGpuLean"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+warn.sorry = true
+
+[[lean_lib]]
+name = "ProGpuLean"
+
+[[lean_exe]]
+name = "export_conformance"
+root = "ExportConformance"

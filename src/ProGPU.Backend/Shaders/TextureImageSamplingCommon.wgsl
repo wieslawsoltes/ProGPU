@@ -240,5 +240,5 @@ fn atlas_unpremultiply(color: vec4<f32>) -> vec4<f32> {
     if (color.a <= 0.0) {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(color.rgb / color.a, color.a);
+    return vec4<f32>(clamp(color.rgb / color.a, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
 }

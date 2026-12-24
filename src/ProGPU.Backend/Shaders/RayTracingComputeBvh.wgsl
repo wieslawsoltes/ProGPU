@@ -158,9 +158,9 @@ fn trace_bvh(origin: vec3<f32>, dir: vec3<f32>, t_limit: f32, any_hit: bool) -> 
     }
 
     let safe_dir = vec3<f32>(
-        select(dir.x, 1.0e-8, abs(dir.x) < 1.0e-8),
-        select(dir.y, 1.0e-8, abs(dir.y) < 1.0e-8),
-        select(dir.z, 1.0e-8, abs(dir.z) < 1.0e-8),
+        select(dir.x, select(-1.0e-8, 1.0e-8, dir.x >= 0.0), abs(dir.x) < 1.0e-8),
+        select(dir.y, select(-1.0e-8, 1.0e-8, dir.y >= 0.0), abs(dir.y) < 1.0e-8),
+        select(dir.z, select(-1.0e-8, 1.0e-8, dir.z >= 0.0), abs(dir.z) < 1.0e-8),
     );
     let inv_dir = vec3<f32>(1.0) / safe_dir;
 

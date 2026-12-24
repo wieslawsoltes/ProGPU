@@ -234,3 +234,243 @@ fn borrowed_scene_and_trim_memory_match_reference_and_release_memory() {
         assert_eq!(reused, expected2, "trimmed engine must render cleanly on reuse");
     }
 }
+
+unsafe fn build_banded_rect_scene(
+    scene_id: u64,
+    generation: u64,
+    y_filter: Option<(u32, u32)>,
+) -> Vec<u8> {
+    let builder = progpu_native_scene_builder_create(scene_id, generation);
+    assert!(!builder.is_null());
+    let state = progpu_native_scene_builder_identity_state();
+    let mut state_index = 0;
+    assert_ne!(0, progpu_native_scene_builder_add_state(builder, &state, &mut state_index));
+    // Opaque black background straddling all bands (verifies band scissor clipping on full-frame draws).
+    let mut bg_brush = 0;
+    assert_ne!(
+        0,
+        progpu_native_scene_builder_add_solid_brush(
+            builder,
+            progpu_native_color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+            1.0,
+            &mut bg_brush,
+        )
+    );
+    let bg_prim = progpu_native_analytic_primitive {
+        kind: PROGPU_NATIVE_PRIMITIVE_RECTANGLE as u32,
+        flags: 0,
+        x: 0.0,
+        y: 0.0,
+        width: WIDTH as f32,
+        height: HEIGHT as f32,
+        corner_radius: 0.0,
+        stroke_thickness: 0.0,
+        color: progpu_native_color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+        transform: progpu_native_scene_builder_identity_transform(),
+    };
+    assert_ne!(
+        0,
+        progpu_native_scene_builder_draw_analytic(
+            builder,
+            &bg_prim,
+            1,
+            &bg_brush,
+            1,
+            progpu_native_image_rect { x: 0.0, y: 0.0, width: WIDTH as f32, height: HEIGHT as f32 },
+            state_index,
+        )
+    );
+    // Include rectangles scattered across all rows plus tall strips straddling every band split.
+    for index in 0..96usize {
+        let x = ((index % 16) as f32) * 8.0;
+        let y = ((index / 16) as f32) * 15.0 + 1.0;
+        let h = if index % 5 == 0 { 18.0 } else { 9.0 };
+        if let Some((y0, y1)) = y_filter {
+            if y + h <= y0 as f32 || y >= y1 as f32 {
+                continue;
+            }
+        }
+        let mut brush = 0;
+        assert_ne!(0, progpu_native_scene_builder_add_solid_brush(builder, color_of(index), 1.0, &mut brush));
+        let primitive = progpu_native_analytic_primitive {
+            kind: PROGPU_NATIVE_PRIMITIVE_RECTANGLE as u32,
+            flags: 0,
+            x,
+            y,
+            width: 7.0,
+            height: h,
+            corner_radius: 0.0,
+            stroke_thickness: 0.0,
+            color: progpu_native_color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+            transform: progpu_native_scene_builder_identity_transform(),
+        };
+        let bounds = progpu_native_image_rect { x, y, width: 7.0, height: h };
+        assert_ne!(
+            0,
+            progpu_native_scene_builder_draw_analytic(
+                builder,
+                &primitive,
+                1,
+                &brush,
+                1,
+                bounds,
+                state_index,
+            )
+        );
+    }
+    let mut stream = vec![0u8; progpu_native_scene_builder_required_stream_size(builder)];
+    let mut written = 0;
+    assert_ne!(
+        0,
+        progpu_native_scene_builder_build_into(
+            builder,
+            stream.as_mut_ptr() as *mut c_void,
+            stream.len(),
+            &mut written,
+        )
+    );
+    stream.truncate(written);
+    progpu_native_scene_builder_destroy(builder);
+    stream
+}
+
+#[test]
+fn per_band_preculled_and_render_scene_bands_match_whole_frame_pixels() {
+    let Some(gpu) = common::Gpu::new() else { return };
+    unsafe {
+        let full_stream = build_banded_rect_scene(101, 1, None);
+        let (ref_tex, ref_view) = gpu.target(WIDTH, HEIGHT);
+        let mut sm: progpu_native_scene_metrics = std::mem::zeroed();
+        sm.struct_size = std::mem::size_of::<progpu_native_scene_metrics>() as u32;
+        let mut fm: progpu_native_scene_frame_metrics = std::mem::zeroed();
+        fm.struct_size = std::mem::size_of::<progpu_native_scene_frame_metrics>() as u32;
+
+        // Fail-closed: BAND_PRECULLED without DAMAGE_RECT must be rejected.
+        let mut bad_frame = make_frame(ref_view as usize, 101, 1);
+        bad_frame.flags = PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED as u32;
+        assert_eq!(
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            progpu_native_engine_render_scene_borrowed(
+                gpu.engine,
+                &bad_frame,
+                full_stream.as_ptr() as *const c_void,
+                full_stream.len(),
+                &mut sm,
+                &mut fm,
+            )
+        );
+
+        // Render whole-frame reference.
+        let ref_frame = make_frame(ref_view as usize, 101, 1);
+        assert_eq!(
+            PROGPU_NATIVE_STATUS_SUCCESS,
+            progpu_native_engine_render_scene_borrowed(
+                gpu.engine,
+                &ref_frame,
+                full_stream.as_ptr() as *const c_void,
+                full_stream.len(),
+                &mut sm,
+                &mut fm,
+            )
+        );
+        let expected = gpu.read_rgba8(ref_tex, WIDTH, HEIGHT);
+
+        // Build 4 pre-culled band streams covering [0, 96).
+        let splits: [(u32, u32); 4] = [(0, 24), (24, 48), (48, 72), (72, 96)];
+        let band_streams: Vec<Vec<u8>> = splits
+            .iter()
+            .enumerate()
+            .map(|(i, &(y0, y1))| build_banded_rect_scene(200 + i as u64, 1, Some((y0, y1))))
+            .collect();
+        for stream in &band_streams {
+            assert!(
+                stream.len() < full_stream.len(),
+                "pre-culled band stream ({} B) should be strictly smaller than whole frame ({} B)",
+                stream.len(),
+                full_stream.len()
+            );
+        }
+
+        // Test A: render each band via render_scene_borrowed with PRESERVE_TARGET | DAMAGE_RECT | BAND_PRECULLED.
+        let (ind_tex, ind_view) = gpu.target(WIDTH, HEIGHT);
+        for (i, &(y0, y1)) in splits.iter().enumerate() {
+            let mut bframe = make_frame(ind_view as usize, 200 + i as u64, 1);
+            bframe.flags = (PROGPU_NATIVE_SCENE_FRAME_PRESERVE_TARGET
+                | PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT
+                | PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED) as u32;
+            bframe.damage_x = 0.0;
+            bframe.damage_y = y0 as f32;
+            bframe.damage_width = WIDTH as f32;
+            bframe.damage_height = (y1 - y0) as f32;
+            assert_eq!(
+                PROGPU_NATIVE_STATUS_SUCCESS,
+                progpu_native_engine_render_scene_borrowed(
+                    gpu.engine,
+                    &bframe,
+                    band_streams[i].as_ptr() as *const c_void,
+                    band_streams[i].len(),
+                    &mut sm,
+                    &mut fm,
+                )
+            );
+        }
+        let actual_individual = gpu.read_rgba8(ind_tex, WIDTH, HEIGHT);
+        assert_eq!(
+            actual_individual, expected,
+            "per-band pre-culled borrowed frames must match whole-frame pixels bit-for-bit"
+        );
+
+        // Test B: render all 4 bands via progpu_native_engine_render_scene_bands_borrowed.
+        let (batch_tex, batch_view) = gpu.target(WIDTH, HEIGHT);
+        let descriptors: Vec<progpu_native_scene_band> = splits
+            .iter()
+            .enumerate()
+            .map(|(i, &(y0, y1))| progpu_native_scene_band {
+                struct_size: std::mem::size_of::<progpu_native_scene_band>() as u32,
+                flags: 0,
+                y0,
+                y1,
+                stream: band_streams[i].as_ptr() as *const c_void,
+                stream_size: band_streams[i].len(),
+                scene_id: 200 + i as u64,
+                generation: 1,
+            })
+            .collect();
+
+        // Invalid descriptor check must fail closed before rendering.
+        let mut bad_desc = descriptors.clone();
+        bad_desc[2].y1 = bad_desc[2].y0;
+        let batch_frame = make_frame(batch_view as usize, 200, 1);
+        assert_eq!(
+            PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
+            progpu_native_engine_render_scene_bands_borrowed(
+                gpu.engine,
+                &batch_frame,
+                bad_desc.as_ptr(),
+                bad_desc.len(),
+                &mut sm,
+                &mut fm,
+            )
+        );
+
+        let mut batch_fm: progpu_native_scene_frame_metrics = std::mem::zeroed();
+        batch_fm.struct_size = std::mem::size_of::<progpu_native_scene_frame_metrics>() as u32;
+        assert_eq!(
+            PROGPU_NATIVE_STATUS_SUCCESS,
+            progpu_native_engine_render_scene_bands_borrowed(
+                gpu.engine,
+                &batch_frame,
+                descriptors.as_ptr(),
+                descriptors.len(),
+                &mut sm,
+                &mut batch_fm,
+            )
+        );
+        assert!(batch_fm.draw_call_count > 0);
+        let actual_batch = gpu.read_rgba8(batch_tex, WIDTH, HEIGHT);
+        assert_eq!(
+            actual_batch, expected,
+            "render_scene_bands_borrowed must match whole-frame pixels bit-for-bit"
+        );
+    }
+}
