@@ -50,6 +50,7 @@ bool semantic_scene_builder_preserves_stable_resource_identities();
 bool semantic_scene_builder_records_retained_3d_families();
 bool semantic_scene_builder_records_retained_hit_test_index();
 bool semantic_scene_content_hashes_isolate_image_updates();
+bool semantic_scene_builder_band_partitioning_and_recorder_are_sound();
 
 } // namespace progpu::native::tests
 

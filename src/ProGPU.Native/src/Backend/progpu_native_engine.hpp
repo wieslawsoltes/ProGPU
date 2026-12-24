@@ -133,6 +133,8 @@ enum class semantic_pending_draw_kind : std::uint8_t {
 
 struct semantic_pending_image {
     std::uint32_t index = 0U;
+    std::uint32_t first_vertex = 0U;
+    std::uint32_t quad_count = 0U;
 };
 
 struct semantic_layer_composite_draw {
@@ -317,6 +319,10 @@ struct semantic_compiled_scene {
     WGPUBuffer batched_solid_box_buffer = nullptr;
     std::uint64_t batched_solid_box_capacity = 0U;
     progpu::native::range_upload_mirror batched_solid_box_mirror;
+    std::vector<progpu::native::gpu_ui_batch_instance, no_init_allocator<progpu::native::gpu_ui_batch_instance>> batched_ui_batch_instances;
+    WGPUBuffer batched_ui_batch_buffer = nullptr;
+    std::uint64_t batched_ui_batch_capacity = 0U;
+    progpu::native::range_upload_mirror batched_ui_batch_mirror;
     std::vector<progpu::native::gpu_stroke_instance, no_init_allocator<progpu::native::gpu_stroke_instance>> stroke_instances;
     WGPUBuffer stroke_buffer = nullptr;
     std::uint64_t stroke_buffer_size = 0U;
@@ -765,6 +771,7 @@ struct progpu_native_engine {
     WGPUShaderModule native_image_clip_shader = nullptr;
     WGPUShaderModule native_text_clip_shader = nullptr;
     WGPUShaderModule native_text_upright_shader = nullptr;
+    WGPUShaderModule native_ui_batch_shader = nullptr;
     WGPUShaderModule solid_rect_shader = nullptr;
     WGPUShaderModule solid_box_family_shader = nullptr;
     WGPUShaderModule image_unmasked_shader = nullptr;
@@ -777,6 +784,7 @@ struct progpu_native_engine {
     WGPURenderPipeline native_image_clip_pipeline = nullptr;
     WGPURenderPipeline native_text_clip_pipeline = nullptr;
     WGPURenderPipeline native_text_upright_pipeline = nullptr;
+    WGPURenderPipeline native_ui_batch_pipeline = nullptr;
     WGPUBindGroupLayout uniform_layout = nullptr;
     WGPUBindGroupLayout analytic_uniform_layout = nullptr;
     WGPUBindGroupLayout analytic_atlas_layout = nullptr;
@@ -1208,8 +1216,11 @@ struct progpu_native_engine {
         free_vec(scene.inline_analytic_clips);
         free_vec(scene.solid_box_instances);
         free_vec(scene.batched_solid_box_instances);
+        free_vec(scene.batched_ui_batch_instances);
         free_vec(scene.stroke_instances);
         free_vec(scene.batched_stroke_instances);
+        free_vec(scene.monotone_area_instances);
+        free_vec(scene.batched_monotone_area_instances);
         free_vec(scene.glyph_instances);
         free_vec(scene.glyph_source_alphas);
         free_vec(scene.render_bundle_spans);
@@ -1262,11 +1273,15 @@ struct progpu_native_engine {
         scene.batched_upright_glyph_mirror.trim();
         scene.inline_analytic_clip_mirror.trim();
         scene.batched_solid_box_mirror.trim();
+        scene.batched_ui_batch_mirror.trim();
         scene.batched_stroke_mirror.trim();
+        scene.batched_monotone_area_mirror.trim();
         scene.analytic_cache.vertex_mirror.trim();
         scene.analytic_cache.index_mirror.trim();
         scene.image_cache.vertex_mirror.trim();
         scene.span_commands.trim();
+        free_vec(glyph_rasters);
+        free_vec(path_rasters);
         free_vec(scratch_span_draws);
         free_vec(scratch_run_sort);
         free_vec(scratch_span_levels);
@@ -1445,6 +1460,14 @@ struct progpu_native_engine {
     std::deque<std::pair<std::uint64_t, std::uint64_t>> raster_submissions;
     static constexpr std::size_t raster_submission_capacity = 256U;
 
+    // Periodic submission retirement watch: tracks every poll_interval submission
+    // individually via nonblocking queue work-done callbacks so `retired_count_`
+    // advances smoothly when earlier frames complete instead of hitting the
+    // 64-submission forced blocking drain while a host keeps frames in flight.
+    progpu::native::webgpu::submission_watch retirement_watch;
+    std::deque<std::pair<std::uint64_t, std::uint64_t>> watched_submissions;
+    static constexpr std::size_t watched_submission_capacity = 64U;
+
     // Before new raster work: the work of earlier submissions that has
     // completed retires now. The periodic poll after a submission learns only
     // that the queue is empty, which a host that keeps a frame or more in
@@ -1452,7 +1475,16 @@ struct progpu_native_engine {
     // drain. Each submission made while raster work is in flight is watched on
     // its own instead, so the work retires once its own submission completes.
     void poll_raster_retirement() noexcept {
-#if !defined(PROGPU_NATIVE_BROWSER)
+#if defined(PROGPU_NATIVE_BROWSER)
+        // WebGPU queue.writeBuffer is strictly ordered on the queue timeline
+        // after all previously submitted command buffers, so staging buffers
+        // from earlier submissions can safely return to the pool once their
+        // submission has been issued (submission_count >= required).
+        if (submission_count > submission_retirement.retired_count()) {
+            submission_retirement.observe_completion(submission_count);
+            retire_raster_resources(submission_count);
+        }
+#else
         if (device_lost || last_submission_index == 0U ||
             !retained_raster_resources.waits_after(submission_retirement.retired_count())) {
             return;
@@ -1514,16 +1546,10 @@ struct progpu_native_engine {
     public:
         raster_resource_lease(progpu_native_engine& owner, bool allocate)
             : owner_(owner), first_submission_(owner.submission_count) {
-#if !defined(PROGPU_NATIVE_BROWSER)
             if (allocate) {
                 owner.poll_raster_retirement();
                 batch_ = &owner.retained_raster_resources.begin();
             }
-#else
-            // Browser WebGPU owns encoded references; no synchronous native
-            // completion poll exists on that provider. Keep its existing path.
-            (void)allocate;
-#endif
         }
         raster_resource_lease(const raster_resource_lease&) = delete;
         raster_resource_lease& operator=(const raster_resource_lease&) = delete;
@@ -1679,8 +1705,35 @@ struct progpu_native_engine {
                 // Its completion is learned with a later one's.
             }
         }
+        // Advance retirement non-blockingly using per-submission completion
+        // callbacks before deciding whether a forced queue drain is needed.
+        if (!watched_submissions.empty()) {
+            std::uint64_t completed = submission_retirement.retired_count();
+            while (!watched_submissions.empty()) {
+                const auto [count, index] = watched_submissions.front();
+                if (count > completed && !retirement_watch.done(instance, device, queue, index, count)) {
+                    break;
+                }
+                completed = std::max(completed, count);
+                watched_submissions.pop_front();
+            }
+            if (completed > submission_retirement.retired_count()) {
+                submission_retirement.observe_completion(completed);
+                retire_raster_resources(completed);
+            }
+        }
         const auto retirement_action =
             submission_retirement.on_submission(submission_count);
+        if (retirement_action ==
+            progpu::native::webgpu::submission_retirement_action::poll) {
+            if (watched_submissions.size() < watched_submission_capacity &&
+                retirement_watch.watch(queue, submission_count)) {
+                try {
+                    watched_submissions.emplace_back(submission_count, last_submission_index);
+                } catch (const std::bad_alloc&) {
+                }
+            }
+        }
         if (retirement_action !=
             progpu::native::webgpu::submission_retirement_action::none) {
             const bool completed =
@@ -1695,6 +1748,7 @@ struct progpu_native_engine {
                 submission_retirement.observe_latest_completion(
                     submission_count);
                 raster_submissions.clear();
+                watched_submissions.clear();
                 retire_raster_resources(submission_count);
             }
         }
@@ -2374,6 +2428,9 @@ struct progpu_native_engine {
         release_buffer(scene.batched_solid_box_buffer);
         scene.batched_solid_box_capacity = 0U;
         scene.batched_solid_box_mirror.invalidate();
+        release_buffer(scene.batched_ui_batch_buffer);
+        scene.batched_ui_batch_capacity = 0U;
+        scene.batched_ui_batch_mirror.invalidate();
         scene.batched_stroke_mirror.invalidate();
         scene.batched_monotone_area_mirror.invalidate();
         scene.batched_upright_glyph_mirror.invalidate();
@@ -2727,6 +2784,15 @@ struct progpu_native_engine {
         page.vertex_buffer_capacity = 0U;
         page.vertex_mirror.invalidate();
         page.vertex_bytes = 0U;
+        page.cpu_vertices.clear();
+        page.batched_vertices.clear();
+        if (page.batched_vertex_buffer != nullptr) {
+            wgpuBufferDestroy(page.batched_vertex_buffer);
+            wgpuBufferRelease(page.batched_vertex_buffer);
+            page.batched_vertex_buffer = nullptr;
+        }
+        page.batched_vertex_buffer_capacity = 0U;
+        page.batched_vertex_mirror.invalidate();
         page.scene_hash = 0U;
         page.dpi_scale = 0.0F;
         page.target_width = 0U;
@@ -3467,6 +3533,9 @@ struct progpu_native_engine {
         if (native_text_upright_pipeline != nullptr) {
             wgpuRenderPipelineRelease(native_text_upright_pipeline);
         }
+        if (native_ui_batch_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(native_ui_batch_pipeline);
+        }
         if (native_fast_uniform_layout != nullptr) {
             wgpuBindGroupLayoutRelease(native_fast_uniform_layout);
         }
@@ -3490,6 +3559,9 @@ struct progpu_native_engine {
         }
         if (native_text_upright_shader != nullptr) {
             wgpuShaderModuleRelease(native_text_upright_shader);
+        }
+        if (native_ui_batch_shader != nullptr) {
+            wgpuShaderModuleRelease(native_ui_batch_shader);
         }
         if (solid_rect_shader != nullptr) {
             wgpuShaderModuleRelease(solid_rect_shader);

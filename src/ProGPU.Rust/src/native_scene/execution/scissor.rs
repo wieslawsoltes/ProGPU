@@ -109,7 +109,13 @@ pub fn resolve_scissor(
     let top = snap(edges[1].clamp(0.0, size[1] as f32));
     let right = snap(edges[2].clamp(0.0, size[0] as f32));
     let bottom = snap(edges[3].clamp(0.0, size[1] as f32));
-    if right <= left || bottom <= top {
+    if !left.is_finite()
+        || !top.is_finite()
+        || !right.is_finite()
+        || !bottom.is_finite()
+        || right <= left
+        || bottom <= top
+    {
         result.width = 0;
         result.height = 0;
         result.drawable = false;
@@ -148,6 +154,19 @@ pub fn resolve_scalar_layer_scissor(
 }
 /// Project a logical damage rectangle and bound it to the physical viewport.
 pub fn resolve_damage_scissor(damage: wire::ImageRect, p: wire::Presentation) -> NativeScissor {
+    if ![
+        damage.x,
+        damage.y,
+        damage.width,
+        damage.height,
+        p.dpi_scale_x,
+        p.dpi_scale_y,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+    {
+        return NativeScissor::empty();
+    }
     let vl = f64::from(p.viewport_x);
     let vt = f64::from(p.viewport_y);
     let vr = vl + f64::from(p.viewport_width);
@@ -241,6 +260,9 @@ pub fn resolve_aliased_composite_scissor(
     p: wire::Presentation,
 ) -> NativeScissor {
     let edges = presentation_edges(bounds, p);
+    if !edges.into_iter().all(f32::is_finite) {
+        return NativeScissor::empty();
+    }
     let boundary = |v: f32| (f64::from(v) - 0.5).ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
     let [left, top, right, bottom] = edges.map(boundary);
     if right <= left || bottom <= top {

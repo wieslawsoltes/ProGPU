@@ -10,6 +10,15 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 mod outlines;
 mod placement;
+#[cfg(test)]
+pub(crate) fn test_placement_flags(
+    mvp: bool,
+    mode: TextRenderingMode,
+    color: bool,
+    transfer: GlyphCoverageTransfer,
+) -> f32 {
+    placement::flags(mvp, mode, color, transfer)
+}
 pub(crate) mod retained;
 mod vector_policy;
 pub(crate) use vector_policy::{VectorGlyphRasterInputs, vector_glyph_raster_policy};

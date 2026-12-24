@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -187,8 +188,10 @@ inline bool upright_glyphs(std::span<const gpu_upright_glyph_instance> instances
     bounds_accumulator bounds;
     for (std::uint32_t index = first; index < first + count; ++index) {
         const auto& g = instances[index];
-        const float w = static_cast<float>(g.atlas_wh & 0xFFFFU) * inv_dpi;
-        const float h = static_cast<float>(g.atlas_wh >> 16U) * inv_dpi;
+        const float sx = g.color_rgba8 != 0U ? std::bit_cast<float>(g.color_rgba8) : 1.0F;
+        const float sy = g.flags != 0U ? std::bit_cast<float>(g.flags) : 1.0F;
+        const float w = static_cast<float>(g.atlas_wh & 0xFFFFU) * inv_dpi * sx;
+        const float h = static_cast<float>(g.atlas_wh >> 16U) * inv_dpi * sy;
         bounds.add(g.pos_xy[0], g.pos_xy[1]);
         bounds.add(g.pos_xy[0] + w, g.pos_xy[1] + h);
     }

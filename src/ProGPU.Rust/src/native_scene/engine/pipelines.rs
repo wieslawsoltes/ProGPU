@@ -240,6 +240,16 @@ impl EngineLayouts {
             },
             count: None,
         };
+        let uniform_entry_dynamic = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: vis,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: NonZeroU64::new(min_size),
+            },
+            count: None,
+        };
         let storage_ro = |binding, vis, min_size: u64| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: vis,
@@ -337,7 +347,7 @@ impl EngineLayouts {
             entries: &[
                 sampler_entry(0, f),
                 tex_entry(1, f, true),
-                uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+                uniform_entry_dynamic(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
             ],
         });
         let mask_chain_binding =
@@ -346,8 +356,8 @@ impl EngineLayouts {
                 entries: &[
                     sampler_entry(0, f),
                     tex_entry(1, f, true),
-                    uniform_entry(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
-                    uniform_entry(3, f, size_of::<GpuMaskChainUniforms>() as u64),
+                    uniform_entry_dynamic(2, f, size_of::<GpuMaskSamplingUniforms>() as u64),
+                    uniform_entry_dynamic(3, f, size_of::<GpuMaskChainUniforms>() as u64),
                 ],
             });
         let text_uniform = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -480,7 +490,7 @@ impl EngineLayouts {
         let glyph_compute = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ProGPU glyph compute"),
             entries: &[
-                uniform_entry(0, c, size_of::<GpuGlyphUniforms>() as u64),
+                uniform_entry_dynamic(0, c, size_of::<GpuGlyphUniforms>() as u64),
                 storage_ro(1, c, size_of::<GpuGlyphRecord>() as u64),
                 storage_ro(2, c, size_of::<GpuSegment>() as u64),
                 storage_rw(3, c, 4),
@@ -797,10 +807,28 @@ impl SharedPipelineCache {
                 nanoseconds: 0,
             };
         }
+        struct PrewarmGuard<'a> {
+            cache: &'a SharedPipelineCache,
+            armed: bool,
+        }
+        impl Drop for PrewarmGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    let mut g = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.prewarm_status.running = false;
+                    self.cache.changed.notify_all();
+                }
+            }
+        }
+        let mut prewarm_guard = PrewarmGuard {
+            cache: self,
+            armed: true,
+        };
         let status = self.run_prewarm_keys(&keys, false);
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.prewarm_status = status;
+            prewarm_guard.armed = false;
             self.changed.notify_all();
         }
         status
@@ -835,12 +863,31 @@ impl SharedPipelineCache {
             let _ = handle.join();
         }
 
+        struct WeakPrewarmGuard {
+            weak: std::sync::Weak<SharedPipelineCache>,
+            armed: bool,
+        }
+        impl Drop for WeakPrewarmGuard {
+            fn drop(&mut self) {
+                if self.armed
+                    && let Some(cache) = self.weak.upgrade()
+                {
+                    let mut g = cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.prewarm_status.running = false;
+                    cache.changed.notify_all();
+                }
+            }
+        }
         let weak = Arc::downgrade(self);
         let stop = Arc::clone(&self.stop);
         let spawned = std::thread::Builder::new()
             .name("progpu-prewarm".to_string())
             .stack_size(PREWARM_STACK_BYTES)
             .spawn(move || {
+                let mut prewarm_guard = WeakPrewarmGuard {
+                    weak: weak.clone(),
+                    armed: true,
+                };
                 let start = Instant::now();
                 let mut made = 0u64;
                 let mut skipped = 0u64;
@@ -850,6 +897,7 @@ impl SharedPipelineCache {
                         break;
                     }
                     let Some(cache) = weak.upgrade() else {
+                        prewarm_guard.armed = false;
                         return;
                     };
                     let existed = {
@@ -881,7 +929,10 @@ impl SharedPipelineCache {
                         skipped,
                         nanoseconds: start.elapsed().as_nanos() as u64,
                     };
+                    prewarm_guard.armed = false;
                     cache.changed.notify_all();
+                } else {
+                    prewarm_guard.armed = false;
                 }
             });
 
@@ -1116,6 +1167,25 @@ impl SharedPipelineCache {
                 counters.prewarm_wait_nanoseconds += wait_start.elapsed().as_nanos() as u64;
             }
         }
+        struct InFlightShaderGuard<'a> {
+            cache: &'a SharedPipelineCache,
+            key: ShaderKey,
+            armed: bool,
+        }
+        impl Drop for InFlightShaderGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    let mut g = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.in_flight_shaders.remove(&self.key);
+                    self.cache.changed.notify_all();
+                }
+            }
+        }
+        let mut guard = InFlightShaderGuard {
+            cache: self,
+            key,
+            armed: true,
+        };
         let (label, source) = shader_source(key);
         let t0 = Instant::now();
         let module = Arc::new(self.create_shader_module(label, source));
@@ -1123,6 +1193,7 @@ impl SharedPipelineCache {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.in_flight_shaders.remove(&key);
         g.shaders.insert(key, module.clone());
+        guard.armed = false;
         counters.shader_modules_created += 1;
         counters.shader_modules_total += 1;
         counters.shader_module_create_nanoseconds += elapsed;
@@ -1166,12 +1237,32 @@ impl SharedPipelineCache {
                 counters.prewarm_wait_nanoseconds += wait_start.elapsed().as_nanos() as u64;
             }
         }
+        struct InFlightPipelineGuard<'a> {
+            cache: &'a SharedPipelineCache,
+            key: PipelineKey,
+            armed: bool,
+        }
+        impl Drop for InFlightPipelineGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    let mut g = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.in_flight_pipelines.remove(&self.key);
+                    self.cache.changed.notify_all();
+                }
+            }
+        }
+        let mut guard = InFlightPipelineGuard {
+            cache: self,
+            key,
+            armed: true,
+        };
         let t0 = Instant::now();
         let pipeline = self.build_render_pipeline(key, counters);
         let elapsed = t0.elapsed().as_nanos() as u64;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.in_flight_pipelines.remove(&key);
         g.render_pipelines.insert(key, pipeline.clone());
+        guard.armed = false;
         if note_used && g.used_keys.len() < PIPELINE_RECORD_CAPACITY && !g.used_keys.contains(&key)
         {
             g.used_keys.push(key);
@@ -1219,12 +1310,32 @@ impl SharedPipelineCache {
                 counters.prewarm_wait_nanoseconds += wait_start.elapsed().as_nanos() as u64;
             }
         }
+        struct InFlightComputeGuard<'a> {
+            cache: &'a SharedPipelineCache,
+            key: PipelineKey,
+            armed: bool,
+        }
+        impl Drop for InFlightComputeGuard<'_> {
+            fn drop(&mut self) {
+                if self.armed {
+                    let mut g = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.in_flight_pipelines.remove(&self.key);
+                    self.cache.changed.notify_all();
+                }
+            }
+        }
+        let mut guard = InFlightComputeGuard {
+            cache: self,
+            key,
+            armed: true,
+        };
         let t0 = Instant::now();
         let pipeline = self.build_compute_pipeline(key, counters);
         let elapsed = t0.elapsed().as_nanos() as u64;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.in_flight_pipelines.remove(&key);
         g.compute_pipelines.insert(key, pipeline.clone());
+        guard.armed = false;
         if note_used && g.used_keys.len() < PIPELINE_RECORD_CAPACITY && !g.used_keys.contains(&key)
         {
             g.used_keys.push(key);
@@ -1300,7 +1411,14 @@ impl SharedPipelineCache {
                 layout: Some(layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                // All internal ProGPU compute shaders explicitly initialize their workgroup memory
+                // before reading (matching `wgpu-native`). Disabling naga's synthetic workgroup
+                // zero-init loop avoids redundant barriers and works around MoltenVK/SPIRV-Cross
+                // failing to declare `gl_WorkGroupSize` on Android Emulator `-gpu host`.
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    zero_initialize_workgroup_memory: false,
+                    ..Default::default()
+                },
                 cache: pipeline_cache.as_deref(),
             })
     }
@@ -1391,14 +1509,19 @@ impl SharedPipelineCache {
                 shader_location: 2,
             },
             wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
+                format: wgpu::VertexFormat::Uint32x2,
                 offset: 48,
                 shader_location: 3,
             },
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Uint32,
-                offset: 60,
+                offset: 56,
                 shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 60,
+                shader_location: 5,
             },
         ];
         let solid_box_layout = wgpu::VertexBufferLayout {

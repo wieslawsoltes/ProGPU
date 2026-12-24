@@ -172,7 +172,7 @@ public unsafe class ComputeAccelerator : IDisposable
         public GaussianBlurParams(float sigma)
         {
             Sigma = float.IsFinite(sigma) ? Math.Max(0f, sigma) : 0f;
-            Radius = (uint)Math.Clamp((int)MathF.Ceiling(Sigma * 3f), 0, 128);
+            Radius = (uint)(int)Math.Clamp(MathF.Ceiling(Sigma * 3f), 0f, 128f);
             KernelType = 0u;
             _padding = 0u;
         }
@@ -181,12 +181,12 @@ public unsafe class ComputeAccelerator : IDisposable
         {
             var result = new GaussianBlurParams(0f)
             {
-                Radius = (uint)Math.Clamp(
-                    (int)MathF.Floor(float.IsFinite(radius)
+                Radius = (uint)(int)Math.Clamp(
+                    MathF.Floor(float.IsFinite(radius)
                         ? Math.Max(0f, radius)
                         : 0f),
-                    0,
-                    128),
+                    0f,
+                    128f),
                 KernelType = 1u
             };
             return result;
@@ -209,7 +209,7 @@ public unsafe class ComputeAccelerator : IDisposable
             _padding0 = Vector2.Zero;
             Color = color;
             Sigma = float.IsFinite(sigma) ? Math.Max(0f, sigma) : 0f;
-            Radius = (uint)Math.Clamp((int)MathF.Ceiling(Sigma * 3f), 0, 64);
+            Radius = (uint)(int)Math.Clamp(MathF.Ceiling(Sigma * 3f), 0f, 64f);
             _padding1 = Vector2.Zero;
         }
     }

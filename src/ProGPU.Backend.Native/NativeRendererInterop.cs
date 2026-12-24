@@ -313,6 +313,18 @@ internal static unsafe class NativeRendererInterop
             ? NativeDawnMethods.RenderSceneBorrowed(engine, frame, stream, streamSize, sceneMetrics, frameMetrics)
             : NativeMethods.RenderSceneBorrowed(engine, frame, stream, streamSize, sceneMetrics, frameMetrics);
 
+    internal static NativeRendererStatus RenderSceneBandsBorrowed(
+        NativeRendererInteropKind kind,
+        nint engine,
+        NativeMethods.SceneFrame* frame,
+        NativeMethods.SceneBand* bands,
+        nuint bandCount,
+        NativeMethods.SceneMetrics* sceneMetrics,
+        NativeMethods.SceneFrameMetrics* frameMetrics) =>
+        kind == NativeRendererInteropKind.Dawn
+            ? NativeDawnMethods.RenderSceneBandsBorrowed(engine, frame, bands, bandCount, sceneMetrics, frameMetrics)
+            : NativeMethods.RenderSceneBandsBorrowed(engine, frame, bands, bandCount, sceneMetrics, frameMetrics);
+
     internal static NativeRendererStatus SubmitSceneStream(
         NativeRendererInteropKind kind,
         nint engine,

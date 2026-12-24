@@ -30,6 +30,7 @@
 #include "NativeTextClipWgsl.generated.hpp"
 #include "NativeTextureRetainedClipWgsl.generated.hpp"
 #include "NativeTextureRetainedUnmaskedWgsl.generated.hpp"
+#include "NativeUiBatchWgsl.generated.hpp"
 #include "NativeVectorSolidBoxFamilyWgsl.generated.hpp"
 #include "NativeVectorSolidRectWgsl.generated.hpp"
 #include "PathRasterizerWgsl.generated.hpp"
@@ -87,6 +88,7 @@ std::uint64_t build_identity() noexcept {
         std::string_view(reinterpret_cast<const char*>(generated::native_text_upright_wgsl), generated::native_text_upright_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_texture_retained_clip_wgsl), generated::native_texture_retained_clip_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_texture_retained_unmasked_wgsl), generated::native_texture_retained_unmasked_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_ui_batch_wgsl), generated::native_ui_batch_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_box_family_wgsl), generated::native_vector_solid_box_family_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_rect_wgsl), generated::native_vector_solid_rect_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_rasterizer_wgsl), generated::path_rasterizer_wgsl_size),
