@@ -662,12 +662,17 @@ public sealed unsafe class NativeCompositor : IDisposable
         ReadOnlySpan<byte> stream,
         out NativeSceneUpdateMetrics sceneMetrics,
         bool preserveTarget = false,
-        NativeSceneDamageRect? damage = null)
+        NativeSceneDamageRect? damage = null,
+        bool bandPreculled = false)
     {
         ValidateTarget(target);
+        if (bandPreculled && !damage.HasValue)
+        {
+            throw new ArgumentException("BandPreculled requires a damage rectangle.", nameof(bandPreculled));
+        }
         var localSceneMetrics = new NativeMethods.SceneMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneMetrics>() };
         var frameMetrics = new NativeMethods.SceneFrameMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneFrameMetrics>() };
-        var frame = BuildSceneFrame(target, dpiScale, clearColor, preserveTarget, damage);
+        var frame = BuildSceneFrame(target, dpiScale, clearColor, preserveTarget, damage, bandPreculled);
         lock (_context.RenderLock)
         {
             ThrowIfGpuUnavailable();
@@ -688,13 +693,95 @@ public sealed unsafe class NativeCompositor : IDisposable
         return ToSceneFrameMetrics(in frameMetrics);
     }
 
+    /// <summary>
+    /// Renders an array of caller-owned pre-culled horizontal band streams into <paramref name="target"/>
+    /// using exact hardware band damage scissors (<c>progpu_native_engine_render_scene_bands_borrowed</c>).
+    /// </summary>
+    public NativeSceneFrameMetrics RenderSceneBandsBorrowed(
+        GpuTexture target,
+        float dpiScale,
+        Vector4 clearColor,
+        ReadOnlySpan<NativeRecordedBand> bands,
+        out NativeSceneUpdateMetrics sceneMetrics,
+        bool preserveTarget = true)
+    {
+        ValidateTarget(target);
+        var localSceneMetrics = new NativeMethods.SceneMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneMetrics>() };
+        var frameMetrics = new NativeMethods.SceneFrameMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneFrameMetrics>() };
+        var frame = BuildSceneFrame(target, dpiScale, clearColor, preserveTarget, damage: null, bandPreculled: false);
+        if (bands.IsEmpty)
+        {
+            sceneMetrics = ToSceneMetrics(localSceneMetrics);
+            return ToSceneFrameMetrics(in frameMetrics);
+        }
+
+        var count = bands.Length;
+        var nativeBands = new NativeMethods.SceneBand[count];
+        var handles = new System.Buffers.MemoryHandle[count];
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var band = bands[i];
+                if (band.Y0 >= band.Y1 || band.Y1 > target.Height || band.Stream.IsEmpty)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(bands), "Band row range or stream is invalid.");
+                }
+                handles[i] = band.Stream.Pin();
+                nativeBands[i] = new NativeMethods.SceneBand
+                {
+                    StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneBand>(),
+                    Flags = 0U,
+                    Y0 = band.Y0,
+                    Y1 = band.Y1,
+                    Stream = handles[i].Pointer,
+                    StreamSize = (nuint)band.Stream.Length,
+                    SceneId = band.SceneId,
+                    Generation = band.Generation
+                };
+            }
+
+            lock (_context.RenderLock)
+            {
+                ThrowIfGpuUnavailable();
+                fixed (NativeMethods.SceneBand* pBands = nativeBands)
+                {
+                    ThrowForStatus(NativeRendererInterop.RenderSceneBandsBorrowed(
+                        _interopKind,
+                        _engine,
+                        &frame,
+                        pBands,
+                        (nuint)count,
+                        &localSceneMetrics,
+                        &frameMetrics));
+                }
+            }
+        }
+        finally
+        {
+            for (var i = 0; i < count; i++)
+            {
+                handles[i].Dispose();
+            }
+        }
+
+        target.NotifyExternalContentChanged();
+        sceneMetrics = ToSceneMetrics(localSceneMetrics);
+        return ToSceneFrameMetrics(in frameMetrics);
+    }
+
     private static NativeMethods.SceneFrame BuildSceneFrame(
         GpuTexture target,
         float dpiScale,
         Vector4 clearColor,
         bool preserveTarget,
-        NativeSceneDamageRect? damage)
+        NativeSceneDamageRect? damage,
+        bool bandPreculled = false)
     {
+        if (bandPreculled && !damage.HasValue)
+        {
+            throw new ArgumentException("BandPreculled requires a damage rectangle.", nameof(bandPreculled));
+        }
         if (damage is { } value &&
             (!float.IsFinite(value.X) || !float.IsFinite(value.Y) ||
              !float.IsFinite(value.Width) || !float.IsFinite(value.Height) ||
@@ -717,7 +804,8 @@ public sealed unsafe class NativeCompositor : IDisposable
                 A = clearColor.W
             },
             Flags = (preserveTarget ? SceneFramePreserveTargetFlag : 0U) |
-                (damage.HasValue ? SceneFrameDamageRectFlag : 0U),
+                (damage.HasValue ? SceneFrameDamageRectFlag : 0U) |
+                (bandPreculled ? (uint)NativeMethods.SceneFrameBandPreculledFlag : 0U),
             DamageX = damage?.X ?? 0f,
             DamageY = damage?.Y ?? 0f,
             DamageWidth = damage?.Width ?? 0f,

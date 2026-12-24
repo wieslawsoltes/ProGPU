@@ -1,0 +1,13 @@
+.lake/
+/build/
+*.olean
+*.ilean
+*.trace
+__pycache__/
+*.pyc
+/LAWS.md
+/laws-manifest.json
+/PROOF_COVERAGE.md
+/proof-coverage.json
+/API_COVERAGE.md
+/api-coverage.json

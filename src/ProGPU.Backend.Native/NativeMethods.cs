@@ -117,6 +117,19 @@ internal static unsafe partial class NativeMethods
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct SceneBand
+    {
+        internal uint StructSize;
+        internal uint Flags;
+        internal uint Y0;
+        internal uint Y1;
+        internal void* Stream;
+        internal nuint StreamSize;
+        internal ulong SceneId;
+        internal ulong Generation;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct ClipChain
     {
         internal uint StructSize;
@@ -847,6 +860,16 @@ internal static unsafe partial class NativeMethods
         SceneFrame* frame,
         void* stream,
         nuint streamSize,
+        SceneMetrics* sceneMetrics,
+        SceneFrameMetrics* frameMetrics);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_render_scene_bands_borrowed")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus RenderSceneBandsBorrowed(
+        nint engine,
+        SceneFrame* frame,
+        SceneBand* bands,
+        nuint bandCount,
         SceneMetrics* sceneMetrics,
         SceneFrameMetrics* frameMetrics);
 

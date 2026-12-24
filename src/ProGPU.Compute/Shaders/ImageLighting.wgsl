@@ -36,20 +36,38 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let surfacePosition = vec3<f32>(vec2<f32>(id.xy), height_at(pixel, size));
 
     let lightType = u32(round(params.lightPositionAndType.w));
-    var lightDirection = normalize(params.lightPositionAndType.xyz);
+    let rawDistant = params.lightPositionAndType.xyz;
+    var lightDirection = vec3<f32>(0.0, 0.0, 0.0);
+    if (dot(rawDistant, rawDistant) > 0.0) {
+        lightDirection = normalize(rawDistant);
+    }
     var attenuation = 1.0;
     if (lightType != 0u) {
-        lightDirection = normalize(params.lightPositionAndType.xyz - surfacePosition);
+        let toLight = params.lightPositionAndType.xyz - surfacePosition;
+        if (dot(toLight, toLight) > 0.0) {
+            lightDirection = normalize(toLight);
+        } else {
+            lightDirection = vec3<f32>(0.0, 0.0, 1.0);
+        }
     }
     if (lightType == 2u) {
-        let lightToSurface = normalize(surfacePosition - params.lightPositionAndType.xyz);
-        let spotDirection = normalize(params.lightTargetAndSpotExponent.xyz - params.lightPositionAndType.xyz);
+        let rawLts = surfacePosition - params.lightPositionAndType.xyz;
+        let rawSpot = params.lightTargetAndSpotExponent.xyz - params.lightPositionAndType.xyz;
+        var lightToSurface = vec3<f32>(0.0, 0.0, -1.0);
+        if (dot(rawLts, rawLts) > 0.0) {
+            lightToSurface = normalize(rawLts);
+        }
+        var spotDirection = vec3<f32>(0.0, 0.0, -1.0);
+        if (dot(rawSpot, rawSpot) > 0.0) {
+            spotDirection = normalize(rawSpot);
+        }
         let coneCosine = dot(lightToSurface, spotDirection);
         let cutoffCosine = cos(radians(clamp(params.surfaceParams.w, 0.0, 90.0)));
-        attenuation = select(
-            0.0,
-            pow(max(coneCosine, 0.0), max(params.lightTargetAndSpotExponent.w, 0.0)),
-            coneCosine >= cutoffCosine);
+        if (coneCosine >= cutoffCosine && coneCosine > 0.0) {
+            attenuation = pow(coneCosine, max(params.lightTargetAndSpotExponent.w, 0.0));
+        } else {
+            attenuation = 0.0;
+        }
     }
 
     let lightColor = clamp(params.lightColor.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -61,10 +79,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
-    let halfVector = normalize(lightDirection + vec3<f32>(0.0, 0.0, 1.0));
-    let specular = lightingConstant *
-        pow(max(dot(normal, halfVector), 0.0), clamp(params.surfaceParams.z, 1.0, 128.0)) *
-        attenuation;
+    let rawHalf = lightDirection + vec3<f32>(0.0, 0.0, 1.0);
+    var specular = 0.0;
+    if (dot(rawHalf, rawHalf) > 0.0) {
+        let halfVector = normalize(rawHalf);
+        specular = lightingConstant *
+            pow(max(dot(normal, halfVector), 0.0), clamp(params.surfaceParams.z, 1.0, 128.0)) *
+            attenuation;
+    }
     let specularColor = clamp(lightColor * specular, vec3<f32>(0.0), vec3<f32>(1.0));
     let outputAlpha = max(max(specularColor.r, specularColor.g), specularColor.b);
     textureStore(outputTex, pixel, vec4<f32>(specularColor, outputAlpha));

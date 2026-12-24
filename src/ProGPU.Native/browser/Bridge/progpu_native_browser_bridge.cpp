@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <unordered_map>
 #include <vector>
 
 #if defined(__EMSCRIPTEN__) && !defined(PROGPU_NATIVE_BROWSER_BRIDGE_EXTERNAL_JS)
@@ -20,6 +20,14 @@ EM_JS(int, progpu_browser_submit_packet, (uint32_t target_id, const uint8_t* dat
         return 0;
     }
     return bridge.submitPacket(target_id >>> 0, data >>> 0, length >>> 0, HEAPU8) ? 1 : 0;
+});
+EM_JS(int, progpu_browser_write_buffer, (uint32_t handle, uint32_t offset_lo, uint32_t offset_hi, const uint8_t* data, size_t size), {
+    var bridge = globalThis.__ferrouiProGpuBridge;
+    if (!bridge || typeof bridge.writeBuffer !== 'function') {
+        return 0;
+    }
+    var offset = (offset_lo >>> 0) + (offset_hi >>> 0) * 0x100000000;
+    return bridge.writeBuffer(handle >>> 0, offset, data >>> 0, size >>> 0, HEAPU8) ? 1 : 0;
 });
 EM_JS(int, progpu_browser_js_is_ready, (), {
     var bridge = globalThis.__ferrouiProGpuBridge;
@@ -55,6 +63,12 @@ EM_JS(uint32_t, progpu_browser_js_max_bind_groups, (), {
 #elif defined(__EMSCRIPTEN__)
 extern "C" {
 int progpu_browser_submit_packet(uint32_t target_id, const uint8_t* data, size_t length);
+int progpu_browser_write_buffer(
+    uint32_t handle,
+    uint32_t offset_lo,
+    uint32_t offset_hi,
+    const uint8_t* data,
+    size_t size);
 int progpu_browser_js_is_ready(void);
 uint32_t progpu_browser_js_preferred_format(void);
 uint32_t progpu_browser_js_max_texture_dim_2d(void);
@@ -68,6 +82,14 @@ static int progpu_browser_submit_packet(
     const uint8_t* /*data*/,
     size_t /*length*/) {
     return 1;
+}
+static int progpu_browser_write_buffer(
+    uint32_t /*handle*/,
+    uint32_t /*offset_lo*/,
+    uint32_t /*offset_hi*/,
+    const uint8_t* /*data*/,
+    size_t /*size*/) {
+    return 0;
 }
 static int progpu_browser_js_is_ready(void) { return 0; }
 static uint32_t progpu_browser_js_preferred_format(void) {
@@ -87,6 +109,9 @@ constexpr uint16_t kPgpuFlagAsyncPipelines = 1U;
 constexpr size_t kPacketHeaderSize = 16U;
 constexpr size_t kCommandHeaderSize = 8U;
 constexpr uint32_t kRenderPipelineFullMagic = 0x4C4C5546U; // "FULL"
+constexpr size_t kPacketInitialCapacity = 262144U;
+constexpr size_t kPacketShrinkThreshold = 1048576U;
+constexpr uint32_t kPacketShrinkIdleFrames = 60U;
 
 constexpr uint32_t kInstanceHandle = 1U;
 constexpr uint32_t kDeviceHandle = 2U;
@@ -108,21 +133,214 @@ struct TextureMeta {
     WGPUTextureFormat format = WGPUTextureFormat_Undefined;
 };
 
-struct HandleEntry {
-    uint32_t ref_count = 1U;
+struct HandleSlot {
+    uint32_t ref_count = 0U;
+    uint32_t queued_write_seq = 0U;
     uint8_t kind = 0U; // 0=generic, 1=buffer, 2=texture
+    bool alive = false;
+    bool committed_to_js = false;
+    BufferMeta buffer{};
+    TextureMeta texture{};
+};
+
+struct PacketBuffer {
+    std::vector<uint8_t> storage;
+    size_t len = 0U;
+
+    void reserve_initial(size_t cap) {
+        if (storage.size() < cap) {
+            storage.resize(cap);
+        }
+    }
+
+    inline void ensure(size_t extra) {
+        if (extra > std::numeric_limits<size_t>::max() - len) {
+            std::abort();
+        }
+        const size_t needed = len + extra;
+        if (needed > storage.size()) {
+            size_t next = storage.empty() ? 262144U : (storage.size() <= std::numeric_limits<size_t>::max() / 2U ? storage.size() * 2U : needed);
+            while (next < needed) {
+                if (next < (16U * 1024U * 1024U)) {
+                    next *= 2U;
+                } else if (needed <= std::numeric_limits<size_t>::max() - 1048576U) {
+                    next = needed + 1048576U;
+                } else {
+                    next = needed;
+                }
+            }
+            storage.resize(next);
+        }
+    }
+
+    inline uint8_t* data() noexcept { return storage.data(); }
+    inline const uint8_t* data() const noexcept { return storage.data(); }
+    inline size_t size() const noexcept { return len; }
+    inline void set_size(size_t new_len) {
+        if (new_len > storage.size()) {
+            ensure(new_len - len);
+        }
+        len = new_len;
+    }
+    inline void append_zeroes(size_t count) {
+        if (count == 0U) {
+            return;
+        }
+        ensure(count);
+        std::memset(storage.data() + len, 0, count);
+        len += count;
+    }
+};
+
+struct RenderShadowState {
+    uint32_t handle = 0U;
+    uint32_t pipeline = 0U;
+    uint32_t ibuf = 0U;
+    uint32_t ifmt = 0U;
+    uint64_t ioff = 0U;
+    uint64_t isize = 0U;
+    bool has_scissor = false;
+    uint32_t sx = 0U, sy = 0U, sw = 0U, sh = 0U;
+    bool has_viewport = false;
+    float vx = 0.0F, vy = 0.0F, vw = 0.0F, vh = 0.0F, vmin = 0.0F, vmax = 0.0F;
+    uint32_t vbuf[8U] = {};
+    uint64_t voff[8U] = {};
+    uint64_t vsize[8U] = {};
+    uint32_t bg[4U] = {};
+    uint32_t bg_dyn_count[4U] = {};
+    uint32_t bg_dyn[4U][4U] = {};
+
+    void reset(uint32_t new_handle = 0U) noexcept {
+        handle = new_handle;
+        pipeline = 0U;
+        ibuf = 0U;
+        ifmt = 0U;
+        ioff = 0U;
+        isize = 0U;
+        has_scissor = false;
+        has_viewport = false;
+        std::memset(vbuf, 0, sizeof(vbuf));
+        std::memset(bg, 0, sizeof(bg));
+        std::memset(bg_dyn_count, 0, sizeof(bg_dyn_count));
+    }
+
+    bool dedup_pipeline(uint32_t pass_h, uint32_t pipe_h) noexcept {
+        if (pass_h != handle || pass_h == 0U) {
+            return false;
+        }
+        if (pipeline == pipe_h && pipe_h != 0U) {
+            return true;
+        }
+        pipeline = pipe_h;
+        return false;
+    }
+
+    bool dedup_bind_group(
+        uint32_t pass_h,
+        uint32_t group_index,
+        uint32_t group_h,
+        size_t dyn_count,
+        uint32_t const* dyn_offsets) noexcept {
+        if (pass_h != handle || pass_h == 0U || group_index >= 4U) {
+            return false;
+        }
+        if (dyn_count > 4U) {
+            bg[group_index] = 0U;
+            return false;
+        }
+        if (bg[group_index] == group_h &&
+            group_h != 0U &&
+            bg_dyn_count[group_index] == dyn_count &&
+            (dyn_count == 0U ||
+             std::memcmp(bg_dyn[group_index], dyn_offsets, dyn_count * sizeof(uint32_t)) == 0)) {
+            return true;
+        }
+        bg[group_index] = group_h;
+        bg_dyn_count[group_index] = static_cast<uint32_t>(dyn_count);
+        if (dyn_count != 0U) {
+            std::memcpy(bg_dyn[group_index], dyn_offsets, dyn_count * sizeof(uint32_t));
+        }
+        return false;
+    }
+
+    bool dedup_vbuf(uint32_t pass_h, uint32_t slot, uint32_t buf_h, uint64_t off, uint64_t sz) noexcept {
+        if (pass_h != handle || pass_h == 0U || slot >= 8U) {
+            return false;
+        }
+        if (vbuf[slot] == buf_h && buf_h != 0U && voff[slot] == off && vsize[slot] == sz) {
+            return true;
+        }
+        vbuf[slot] = buf_h;
+        voff[slot] = off;
+        vsize[slot] = sz;
+        return false;
+    }
+
+    bool dedup_ibuf(uint32_t pass_h, uint32_t buf_h, uint32_t fmt, uint64_t off, uint64_t sz) noexcept {
+        if (pass_h != handle || pass_h == 0U) {
+            return false;
+        }
+        if (ibuf == buf_h && buf_h != 0U && ifmt == fmt && ioff == off && isize == sz) {
+            return true;
+        }
+        ibuf = buf_h;
+        ifmt = fmt;
+        ioff = off;
+        isize = sz;
+        return false;
+    }
+
+    bool dedup_scissor(uint32_t pass_h, uint32_t x, uint32_t y, uint32_t w, uint32_t h) noexcept {
+        if (pass_h != handle || pass_h == 0U) {
+            return false;
+        }
+        if (has_scissor && sx == x && sy == y && sw == w && sh == h) {
+            return true;
+        }
+        has_scissor = true;
+        sx = x;
+        sy = y;
+        sw = w;
+        sh = h;
+        return false;
+    }
+
+    bool dedup_viewport(
+        uint32_t pass_h,
+        float x, float y, float w, float h, float min_d, float max_d) noexcept {
+        if (pass_h != handle || pass_h == 0U) {
+            return false;
+        }
+        if (has_viewport && vx == x && vy == y && vw == w && vh == h && vmin == min_d && vmax == max_d) {
+            return true;
+        }
+        has_viewport = true;
+        vx = x;
+        vy = y;
+        vw = w;
+        vh = h;
+        vmin = min_d;
+        vmax = max_d;
+        return false;
+    }
 };
 
 struct BridgeState {
-    uint32_t next_handle = kFirstDynamicHandle;
     uint32_t active_target_id = 0U;
     uint32_t command_count = 0U;
+    uint32_t packet_seq = 1U;
+    uint32_t oversized_packet_frames = 0U;
     bool async_pipelines = false;
+    bool in_frame = false;
+    bool packet_has_submit = false;
     progpu_browser_submit_packet_fn custom_sink = nullptr;
-    std::vector<uint8_t> packet;
-    std::unordered_map<uint32_t, HandleEntry> handles;
-    std::unordered_map<uint32_t, BufferMeta> buffers;
-    std::unordered_map<uint32_t, TextureMeta> textures;
+    PacketBuffer packet;
+    std::vector<HandleSlot> slots;
+    std::vector<uint32_t> free_handles;
+    std::vector<uint32_t> pending_commit_handles;
+    RenderShadowState render_pass_shadow;
+    RenderShadowState bundle_shadow;
+    RenderShadowState compute_pass_shadow;
 
     uint32_t max_texture_dimension_2d = 8192U;
     uint64_t max_buffer_size = 256ULL * 1024ULL * 1024ULL;
@@ -130,14 +348,41 @@ struct BridgeState {
     uint32_t max_bind_groups = 4U;
 
     BridgeState() {
-        packet.reserve(256U * 1024U);
+        packet.reserve_initial(kPacketInitialCapacity);
+        slots.resize(kFirstDynamicHandle);
+        free_handles.reserve(256U);
+        pending_commit_handles.reserve(256U);
         reset_packet();
     }
 
     void reset_packet() {
-        packet.resize(kPacketHeaderSize);
+        const size_t prev_len = packet.size();
+        if (packet.storage.size() > kPacketShrinkThreshold) {
+            if (prev_len <= kPacketInitialCapacity) {
+                if (++oversized_packet_frames >= kPacketShrinkIdleFrames) {
+                    std::vector<uint8_t>(kPacketInitialCapacity).swap(packet.storage);
+                    oversized_packet_frames = 0U;
+                }
+            } else {
+                oversized_packet_frames = 0U;
+            }
+        } else {
+            oversized_packet_frames = 0U;
+        }
+        packet.set_size(kPacketHeaderSize);
         std::memset(packet.data(), 0, kPacketHeaderSize);
         command_count = 0U;
+        packet_has_submit = false;
+        render_pass_shadow.reset();
+        bundle_shadow.reset();
+        compute_pass_shadow.reset();
+        ++packet_seq;
+        if (packet_seq == 0U) {
+            packet_seq = 1U;
+            for (auto& slot : slots) {
+                slot.queued_write_seq = 0U;
+            }
+        }
     }
 };
 
@@ -178,61 +423,61 @@ inline size_t string_view_len(WGPUStringView sv) noexcept {
     return sv.length;
 }
 
-inline void write_u16_at(std::vector<uint8_t>& buf, size_t off, uint16_t v) noexcept {
+inline void write_u16_at(PacketBuffer& buf, size_t off, uint16_t v) noexcept {
     std::memcpy(buf.data() + off, &v, sizeof(v));
 }
 
-inline void write_u32_at(std::vector<uint8_t>& buf, size_t off, uint32_t v) noexcept {
+inline void write_u32_at(PacketBuffer& buf, size_t off, uint32_t v) noexcept {
     std::memcpy(buf.data() + off, &v, sizeof(v));
 }
 
-inline void append_u32(std::vector<uint8_t>& buf, uint32_t v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_u32(PacketBuffer& buf, uint32_t v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_i32(std::vector<uint8_t>& buf, int32_t v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_i32(PacketBuffer& buf, int32_t v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_u64(std::vector<uint8_t>& buf, uint64_t v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_u64(PacketBuffer& buf, uint64_t v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_f32(std::vector<uint8_t>& buf, float v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_f32(PacketBuffer& buf, float v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_f64(std::vector<uint8_t>& buf, double v) {
-    const size_t off = buf.size();
-    buf.resize(off + sizeof(v));
-    std::memcpy(buf.data() + off, &v, sizeof(v));
+inline void append_f64(PacketBuffer& buf, double v) {
+    buf.ensure(sizeof(v));
+    std::memcpy(buf.data() + buf.len, &v, sizeof(v));
+    buf.len += sizeof(v);
 }
 
-inline void append_bytes(std::vector<uint8_t>& buf, const void* data, size_t len) {
+inline void append_bytes(PacketBuffer& buf, const void* data, size_t len) {
     if (len == 0U || data == nullptr) {
         return;
     }
-    const size_t off = buf.size();
-    buf.resize(off + len);
-    std::memcpy(buf.data() + off, data, len);
+    buf.ensure(len);
+    std::memcpy(buf.data() + buf.len, data, len);
+    buf.len += len;
 }
 
-inline void append_string_padded4(std::vector<uint8_t>& buf, WGPUStringView sv) {
+inline void append_string_padded4(PacketBuffer& buf, WGPUStringView sv) {
     const size_t len = string_view_len(sv);
     append_u32(buf, static_cast<uint32_t>(len));
     if (len != 0U) {
         append_bytes(buf, sv.data, len);
         const size_t padded = align4(len);
         if (padded > len) {
-            buf.resize(buf.size() + (padded - len), 0U);
+            buf.append_zeroes(padded - len);
         }
     }
 }
@@ -241,7 +486,9 @@ class CommandWriter final {
 public:
     explicit CommandWriter(uint16_t opcode, uint16_t flags = 0U)
         : buf_(bridge().packet), start_(buf_.size()) {
-        buf_.resize(start_ + kCommandHeaderSize, 0U);
+        buf_.ensure(kCommandHeaderSize);
+        std::memset(buf_.data() + start_, 0, kCommandHeaderSize);
+        buf_.len += kCommandHeaderSize;
         write_u16_at(buf_, start_, opcode);
         write_u16_at(buf_, start_ + 2U, flags);
     }
@@ -251,65 +498,79 @@ public:
         write_u32_at(buf_, start_ + 4U, static_cast<uint32_t>(cmd_len));
         const size_t aligned = align8(buf_.size());
         if (aligned > buf_.size()) {
-            buf_.resize(aligned, 0U);
+            buf_.append_zeroes(aligned - buf_.size());
         }
         ++bridge().command_count;
     }
 
-    std::vector<uint8_t>& buf() noexcept { return buf_; }
+    PacketBuffer& buf() noexcept { return buf_; }
 
 private:
-    std::vector<uint8_t>& buf_;
+    PacketBuffer& buf_;
     size_t start_;
 };
 
+inline HandleSlot* find_slot(BridgeState& st, uint32_t h) noexcept {
+    if (h < kFirstDynamicHandle || h >= st.slots.size()) {
+        return nullptr;
+    }
+    HandleSlot& slot = st.slots[h];
+    return slot.alive ? &slot : nullptr;
+}
+
 uint32_t alloc_handle(uint8_t kind = 0U) {
     auto& st = bridge();
-    uint32_t h = st.next_handle++;
-    if (h < kFirstDynamicHandle) {
-        h = kFirstDynamicHandle;
-        st.next_handle = kFirstDynamicHandle + 1U;
+    uint32_t h = 0U;
+    if (!st.free_handles.empty()) {
+        h = st.free_handles.back();
+        st.free_handles.pop_back();
+    } else {
+        h = static_cast<uint32_t>(st.slots.size());
+        st.slots.emplace_back();
     }
-    st.handles[h] = HandleEntry{1U, kind};
+    HandleSlot& slot = st.slots[h];
+    slot.ref_count = 1U;
+    slot.queued_write_seq = 0U;
+    slot.kind = kind;
+    slot.alive = true;
+    slot.committed_to_js = false;
+    slot.buffer = BufferMeta{};
+    slot.texture = TextureMeta{};
+    st.pending_commit_handles.push_back(h);
     return h;
 }
 
 void add_ref_handle(uint32_t h) {
-    if (h < kFirstDynamicHandle) {
-        return;
-    }
-    auto& st = bridge();
-    const auto it = st.handles.find(h);
-    if (it != st.handles.end()) {
-        ++it->second.ref_count;
+    if (HandleSlot* slot = find_slot(bridge(), h)) {
+        if (slot->ref_count < std::numeric_limits<uint32_t>::max()) {
+            ++slot->ref_count;
+        }
     }
 }
 
 void release_handle(uint32_t h) {
-    if (h < kFirstDynamicHandle) {
-        return;
-    }
     auto& st = bridge();
-    const auto it = st.handles.find(h);
-    if (it == st.handles.end()) {
+    HandleSlot* slot = find_slot(st, h);
+    if (slot == nullptr) {
         return;
     }
-    if (it->second.ref_count > 1U) {
-        --it->second.ref_count;
+    if (slot->ref_count == std::numeric_limits<uint32_t>::max()) {
         return;
     }
-    const uint8_t kind = it->second.kind;
-    st.handles.erase(it);
-    if (kind == 1U) {
-        st.buffers.erase(h);
-    } else if (kind == 2U) {
-        st.textures.erase(h);
+    if (slot->ref_count > 1U) {
+        --slot->ref_count;
+        return;
     }
+    slot->ref_count = 0U;
+    slot->alive = false;
+    slot->committed_to_js = false;
+    slot->kind = 0U;
+    st.free_handles.push_back(h);
     CommandWriter cmd(20U); // ReleaseResource
     append_u32(cmd.buf(), h);
 }
 
-void append_texel_copy_texture(std::vector<uint8_t>& buf, const WGPUTexelCopyTextureInfo& info) {
+void append_texel_copy_texture(PacketBuffer& buf, const WGPUTexelCopyTextureInfo& info) {
     append_u32(buf, from_handle_ptr(info.texture));
     append_u32(buf, info.mipLevel);
     append_u32(buf, info.origin.x);
@@ -318,7 +579,7 @@ void append_texel_copy_texture(std::vector<uint8_t>& buf, const WGPUTexelCopyTex
     append_u32(buf, static_cast<uint32_t>(info.aspect));
 }
 
-void append_texel_copy_buffer(std::vector<uint8_t>& buf, const WGPUTexelCopyBufferInfo& info) {
+void append_texel_copy_buffer(PacketBuffer& buf, const WGPUTexelCopyBufferInfo& info) {
     append_u32(buf, from_handle_ptr(info.buffer));
     append_u32(buf, 0U);
     append_u64(buf, info.layout.offset);
@@ -326,7 +587,7 @@ void append_texel_copy_buffer(std::vector<uint8_t>& buf, const WGPUTexelCopyBuff
     append_u32(buf, info.layout.rowsPerImage);
 }
 
-void append_extent3d(std::vector<uint8_t>& buf, const WGPUExtent3D& e) {
+void append_extent3d(PacketBuffer& buf, const WGPUExtent3D& e) {
     append_u32(buf, e.width);
     append_u32(buf, e.height);
     append_u32(buf, e.depthOrArrayLayers);
@@ -347,6 +608,14 @@ int flush_packet(uint32_t target_id) {
     const int ok = st.custom_sink != nullptr
         ? st.custom_sink(effective_target, st.packet.data(), st.packet.size())
         : progpu_browser_submit_packet(effective_target, st.packet.data(), st.packet.size());
+    if (ok != 0) {
+        for (const uint32_t h : st.pending_commit_handles) {
+            if (h < st.slots.size() && st.slots[h].alive) {
+                st.slots[h].committed_to_js = true;
+            }
+        }
+    }
+    st.pending_commit_handles.clear();
     st.reset_packet();
     return ok;
 }
@@ -407,11 +676,12 @@ int progpu_native_browser_bridge_begin_frame(
     }
     auto& st = bridge();
     st.active_target_id = target_id;
+    st.in_frame = true;
     const WGPUTextureFormat fmt = native_format == PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM
         ? WGPUTextureFormat_BGRA8Unorm
         : WGPUTextureFormat_RGBA8Unorm;
     const uint32_t tex_h = alloc_handle(2U);
-    st.textures[tex_h] = TextureMeta{width, height, 1U, 1U, 1U, WGPUTextureDimension_2D, fmt};
+    st.slots[tex_h].texture = TextureMeta{width, height, 1U, 1U, 1U, WGPUTextureDimension_2D, fmt};
     {
         CommandWriter cmd(26U); // CreateSurfaceTexture
         append_u32(cmd.buf(), tex_h);
@@ -447,6 +717,7 @@ void progpu_native_browser_bridge_end_frame(
     if (texture != 0U) {
         release_handle(static_cast<uint32_t>(texture));
     }
+    bridge().in_frame = false;
     (void)flush_packet(target_id);
 }
 
@@ -468,11 +739,12 @@ void progpu_native_browser_bridge_set_async_pipelines(int enabled) {
 
 void progpu_native_browser_bridge_reset(void) {
     auto& st = bridge();
-    st.next_handle = kFirstDynamicHandle;
     st.async_pipelines = false;
-    st.handles.clear();
-    st.buffers.clear();
-    st.textures.clear();
+    st.in_frame = false;
+    st.slots.clear();
+    st.slots.resize(kFirstDynamicHandle);
+    st.free_handles.clear();
+    st.pending_commit_handles.clear();
     st.reset_packet();
 }
 
@@ -620,8 +892,26 @@ void wgpuQueueWriteBuffer(
     if (buffer == nullptr || size == 0U || data == nullptr) {
         return;
     }
+    const uint32_t h = from_handle_ptr(buffer);
+    auto& st = bridge();
+    HandleSlot* slot = find_slot(st, h);
+    if (st.custom_sink == nullptr &&
+        !st.packet_has_submit &&
+        slot != nullptr &&
+        slot->committed_to_js &&
+        slot->queued_write_seq != st.packet_seq) {
+        const uint32_t off_lo = static_cast<uint32_t>(bufferOffset & 0xFFFFFFFFULL);
+        const uint32_t off_hi = static_cast<uint32_t>(bufferOffset >> 32U);
+        if (progpu_browser_write_buffer(
+                h, off_lo, off_hi, static_cast<const uint8_t*>(data), size) != 0) {
+            return;
+        }
+    }
+    if (slot != nullptr) {
+        slot->queued_write_seq = st.packet_seq;
+    }
     CommandWriter cmd(71U); // QueueWriteBuffer
-    append_u32(cmd.buf(), from_handle_ptr(buffer));
+    append_u32(cmd.buf(), h);
     append_u32(cmd.buf(), 0U);
     append_u64(cmd.buf(), bufferOffset);
     append_u32(cmd.buf(), static_cast<uint32_t>(size));
@@ -661,7 +951,11 @@ void wgpuQueueSubmit(
             append_u32(cmd.buf(), from_handle_ptr(commands[i]));
         }
     }
-    (void)flush_packet(0U);
+    auto& st = bridge();
+    st.packet_has_submit = true;
+    if (!st.in_frame) {
+        (void)flush_packet(0U);
+    }
 }
 
 WGPUBuffer wgpuDeviceCreateBuffer(
@@ -671,7 +965,7 @@ WGPUBuffer wgpuDeviceCreateBuffer(
         return nullptr;
     }
     const uint32_t h = alloc_handle(1U);
-    bridge().buffers[h] = BufferMeta{descriptor->size, descriptor->usage};
+    bridge().slots[h].buffer = BufferMeta{descriptor->size, descriptor->usage};
     CommandWriter cmd(10U); // CreateBuffer
     append_u32(cmd.buf(), h);
     append_u32(cmd.buf(), 0U);
@@ -694,8 +988,8 @@ void wgpuBufferDestroy(WGPUBuffer buffer) {
 }
 
 uint64_t wgpuBufferGetSize(WGPUBuffer buffer) {
-    const auto it = bridge().buffers.find(from_handle_ptr(buffer));
-    return it != bridge().buffers.end() ? it->second.size : 0U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(buffer));
+    return (slot != nullptr && slot->kind == 1U) ? slot->buffer.size : 0U;
 }
 
 WGPUBufferMapState wgpuBufferGetMapState(WGPUBuffer /*buffer*/) {
@@ -747,7 +1041,7 @@ WGPUTexture wgpuDeviceCreateTexture(
     const uint32_t mips = descriptor->mipLevelCount == 0U ? 1U : descriptor->mipLevelCount;
     const uint32_t samples = descriptor->sampleCount == 0U ? 1U : descriptor->sampleCount;
     const uint32_t depth = descriptor->size.depthOrArrayLayers == 0U ? 1U : descriptor->size.depthOrArrayLayers;
-    bridge().textures[h] = TextureMeta{
+    bridge().slots[h].texture = TextureMeta{
         descriptor->size.width,
         descriptor->size.height,
         depth,
@@ -786,38 +1080,38 @@ void wgpuTextureDestroy(WGPUTexture texture) {
 }
 
 uint32_t wgpuTextureGetWidth(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.width : 0U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.width : 0U;
 }
 
 uint32_t wgpuTextureGetHeight(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.height : 0U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.height : 0U;
 }
 
 uint32_t wgpuTextureGetDepthOrArrayLayers(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.depth_or_array_layers : 1U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.depth_or_array_layers : 1U;
 }
 
 uint32_t wgpuTextureGetMipLevelCount(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.mip_level_count : 1U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.mip_level_count : 1U;
 }
 
 uint32_t wgpuTextureGetSampleCount(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.sample_count : 1U;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.sample_count : 1U;
 }
 
 WGPUTextureDimension wgpuTextureGetDimension(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.dimension : WGPUTextureDimension_2D;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.dimension : WGPUTextureDimension_2D;
 }
 
 WGPUTextureFormat wgpuTextureGetFormat(WGPUTexture texture) {
-    const auto it = bridge().textures.find(from_handle_ptr(texture));
-    return it != bridge().textures.end() ? it->second.format : WGPUTextureFormat_Undefined;
+    const HandleSlot* slot = find_slot(bridge(), from_handle_ptr(texture));
+    return (slot != nullptr && slot->kind == 2U) ? slot->texture.format : WGPUTextureFormat_Undefined;
 }
 
 WGPUTextureView wgpuTextureCreateView(
@@ -1305,20 +1599,31 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(
         append_u32(b, ds.stencilClearValue);
         append_u32(b, ds.stencilReadOnly ? 1U : 0U);
     }
+    bridge().render_pass_shadow.reset(h);
     return to_handle_ptr<WGPURenderPassEncoder>(h);
 }
 
 void wgpuRenderPassEncoderEnd(WGPURenderPassEncoder pass) {
+    const uint32_t h = from_handle_ptr(pass);
+    auto& shadow = bridge().render_pass_shadow;
+    if (shadow.handle == h) {
+        shadow.reset();
+    }
     CommandWriter cmd(31U); // EndRenderPass
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), h);
 }
 
 void wgpuRenderPassEncoderRelease(WGPURenderPassEncoder pass) { release_handle(from_handle_ptr(pass)); }
 
 void wgpuRenderPassEncoderSetPipeline(WGPURenderPassEncoder pass, WGPURenderPipeline pipeline) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    const uint32_t pipe_h = from_handle_ptr(pipeline);
+    if (bridge().render_pass_shadow.dedup_pipeline(pass_h, pipe_h)) {
+        return;
+    }
     CommandWriter cmd(32U); // SetRenderPipeline
-    append_u32(cmd.buf(), from_handle_ptr(pass));
-    append_u32(cmd.buf(), from_handle_ptr(pipeline));
+    append_u32(cmd.buf(), pass_h);
+    append_u32(cmd.buf(), pipe_h);
 }
 
 void wgpuRenderPassEncoderSetBindGroup(
@@ -1327,10 +1632,16 @@ void wgpuRenderPassEncoderSetBindGroup(
     WGPUBindGroup group,
     size_t dynamicOffsetCount,
     uint32_t const* dynamicOffsets) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    const uint32_t group_h = from_handle_ptr(group);
+    if (bridge().render_pass_shadow.dedup_bind_group(
+            pass_h, groupIndex, group_h, dynamicOffsetCount, dynamicOffsets)) {
+        return;
+    }
     CommandWriter cmd(33U); // SetBindGroup
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), pass_h);
     append_u32(cmd.buf(), groupIndex);
-    append_u32(cmd.buf(), from_handle_ptr(group));
+    append_u32(cmd.buf(), group_h);
     append_u32(cmd.buf(), static_cast<uint32_t>(dynamicOffsetCount));
     for (size_t i = 0U; i < dynamicOffsetCount; ++i) {
         append_u32(cmd.buf(), dynamicOffsets[i]);
@@ -1343,10 +1654,15 @@ void wgpuRenderPassEncoderSetVertexBuffer(
     WGPUBuffer buffer,
     uint64_t offset,
     uint64_t size) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    const uint32_t buf_h = from_handle_ptr(buffer);
+    if (bridge().render_pass_shadow.dedup_vbuf(pass_h, slot, buf_h, offset, size)) {
+        return;
+    }
     CommandWriter cmd(34U); // SetVertexBuffer
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), pass_h);
     append_u32(cmd.buf(), slot);
-    append_u32(cmd.buf(), from_handle_ptr(buffer));
+    append_u32(cmd.buf(), buf_h);
     append_u32(cmd.buf(), 0U);
     append_u64(cmd.buf(), offset);
     append_u64(cmd.buf(), size);
@@ -1358,10 +1674,16 @@ void wgpuRenderPassEncoderSetIndexBuffer(
     WGPUIndexFormat format,
     uint64_t offset,
     uint64_t size) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    const uint32_t buf_h = from_handle_ptr(buffer);
+    const uint32_t fmt = static_cast<uint32_t>(format);
+    if (bridge().render_pass_shadow.dedup_ibuf(pass_h, buf_h, fmt, offset, size)) {
+        return;
+    }
     CommandWriter cmd(35U); // SetIndexBuffer
-    append_u32(cmd.buf(), from_handle_ptr(pass));
-    append_u32(cmd.buf(), from_handle_ptr(buffer));
-    append_u32(cmd.buf(), static_cast<uint32_t>(format));
+    append_u32(cmd.buf(), pass_h);
+    append_u32(cmd.buf(), buf_h);
+    append_u32(cmd.buf(), fmt);
     append_u32(cmd.buf(), 0U);
     append_u64(cmd.buf(), offset);
     append_u64(cmd.buf(), size);
@@ -1370,8 +1692,12 @@ void wgpuRenderPassEncoderSetIndexBuffer(
 void wgpuRenderPassEncoderSetViewport(
     WGPURenderPassEncoder pass,
     float x, float y, float width, float height, float minDepth, float maxDepth) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    if (bridge().render_pass_shadow.dedup_viewport(pass_h, x, y, width, height, minDepth, maxDepth)) {
+        return;
+    }
     CommandWriter cmd(36U); // SetViewport
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), pass_h);
     append_f32(cmd.buf(), x);
     append_f32(cmd.buf(), y);
     append_f32(cmd.buf(), width);
@@ -1383,8 +1709,12 @@ void wgpuRenderPassEncoderSetViewport(
 void wgpuRenderPassEncoderSetScissorRect(
     WGPURenderPassEncoder pass,
     uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    if (bridge().render_pass_shadow.dedup_scissor(pass_h, x, y, width, height)) {
+        return;
+    }
     CommandWriter cmd(37U); // SetScissorRect
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), pass_h);
     append_u32(cmd.buf(), x);
     append_u32(cmd.buf(), y);
     append_u32(cmd.buf(), width);
@@ -1418,8 +1748,19 @@ void wgpuRenderPassEncoderExecuteBundles(
     WGPURenderPassEncoder pass,
     size_t bundleCount,
     WGPURenderBundle const* bundles) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    // WebGPU executeBundles resets pipeline, bind groups, vertex & index buffers;
+    // keep scissor/viewport intact (they persist across executeBundles per spec).
+    auto& shadow = bridge().render_pass_shadow;
+    if (shadow.handle == pass_h) {
+        shadow.pipeline = 0U;
+        shadow.ibuf = 0U;
+        std::memset(shadow.vbuf, 0, sizeof(shadow.vbuf));
+        std::memset(shadow.bg, 0, sizeof(shadow.bg));
+        std::memset(shadow.bg_dyn_count, 0, sizeof(shadow.bg_dyn_count));
+    }
     CommandWriter cmd(42U); // ExecuteBundles
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), pass_h);
     append_u32(cmd.buf(), static_cast<uint32_t>(bundleCount));
     for (size_t i = 0U; i < bundleCount; ++i) {
         append_u32(cmd.buf(), from_handle_ptr(bundles[i]));
@@ -1445,16 +1786,21 @@ WGPURenderBundleEncoder wgpuDeviceCreateRenderBundleEncoder(
     for (size_t i = 0U; i < descriptor->colorFormatCount; ++i) {
         append_u32(cmd.buf(), static_cast<uint32_t>(descriptor->colorFormats[i]));
     }
+    bridge().bundle_shadow.reset(h);
     return to_handle_ptr<WGPURenderBundleEncoder>(h);
 }
 
 WGPURenderBundle wgpuRenderBundleEncoderFinish(
     WGPURenderBundleEncoder encoder,
     WGPURenderBundleDescriptor const* /*descriptor*/) {
+    const uint32_t enc_h = from_handle_ptr(encoder);
+    if (bridge().bundle_shadow.handle == enc_h) {
+        bridge().bundle_shadow.reset();
+    }
     const uint32_t h = alloc_handle(0U);
     CommandWriter cmd(28U); // FinishRenderBundleEncoder
     append_u32(cmd.buf(), h);
-    append_u32(cmd.buf(), from_handle_ptr(encoder));
+    append_u32(cmd.buf(), enc_h);
     return to_handle_ptr<WGPURenderBundle>(h);
 }
 
@@ -1463,9 +1809,14 @@ void wgpuRenderBundleAddRef(WGPURenderBundle bundle) { add_ref_handle(from_handl
 void wgpuRenderBundleRelease(WGPURenderBundle bundle) { release_handle(from_handle_ptr(bundle)); }
 
 void wgpuRenderBundleEncoderSetPipeline(WGPURenderBundleEncoder encoder, WGPURenderPipeline pipeline) {
+    const uint32_t enc_h = from_handle_ptr(encoder);
+    const uint32_t pipe_h = from_handle_ptr(pipeline);
+    if (bridge().bundle_shadow.dedup_pipeline(enc_h, pipe_h)) {
+        return;
+    }
     CommandWriter cmd(32U);
-    append_u32(cmd.buf(), from_handle_ptr(encoder));
-    append_u32(cmd.buf(), from_handle_ptr(pipeline));
+    append_u32(cmd.buf(), enc_h);
+    append_u32(cmd.buf(), pipe_h);
 }
 
 void wgpuRenderBundleEncoderSetBindGroup(
@@ -1474,10 +1825,16 @@ void wgpuRenderBundleEncoderSetBindGroup(
     WGPUBindGroup group,
     size_t dynamicOffsetCount,
     uint32_t const* dynamicOffsets) {
+    const uint32_t enc_h = from_handle_ptr(encoder);
+    const uint32_t group_h = from_handle_ptr(group);
+    if (bridge().bundle_shadow.dedup_bind_group(
+            enc_h, groupIndex, group_h, dynamicOffsetCount, dynamicOffsets)) {
+        return;
+    }
     CommandWriter cmd(33U);
-    append_u32(cmd.buf(), from_handle_ptr(encoder));
+    append_u32(cmd.buf(), enc_h);
     append_u32(cmd.buf(), groupIndex);
-    append_u32(cmd.buf(), from_handle_ptr(group));
+    append_u32(cmd.buf(), group_h);
     append_u32(cmd.buf(), static_cast<uint32_t>(dynamicOffsetCount));
     for (size_t i = 0U; i < dynamicOffsetCount; ++i) {
         append_u32(cmd.buf(), dynamicOffsets[i]);
@@ -1490,10 +1847,15 @@ void wgpuRenderBundleEncoderSetVertexBuffer(
     WGPUBuffer buffer,
     uint64_t offset,
     uint64_t size) {
+    const uint32_t enc_h = from_handle_ptr(encoder);
+    const uint32_t buf_h = from_handle_ptr(buffer);
+    if (bridge().bundle_shadow.dedup_vbuf(enc_h, slot, buf_h, offset, size)) {
+        return;
+    }
     CommandWriter cmd(34U);
-    append_u32(cmd.buf(), from_handle_ptr(encoder));
+    append_u32(cmd.buf(), enc_h);
     append_u32(cmd.buf(), slot);
-    append_u32(cmd.buf(), from_handle_ptr(buffer));
+    append_u32(cmd.buf(), buf_h);
     append_u32(cmd.buf(), 0U);
     append_u64(cmd.buf(), offset);
     append_u64(cmd.buf(), size);
@@ -1505,10 +1867,16 @@ void wgpuRenderBundleEncoderSetIndexBuffer(
     WGPUIndexFormat format,
     uint64_t offset,
     uint64_t size) {
+    const uint32_t enc_h = from_handle_ptr(encoder);
+    const uint32_t buf_h = from_handle_ptr(buffer);
+    const uint32_t fmt = static_cast<uint32_t>(format);
+    if (bridge().bundle_shadow.dedup_ibuf(enc_h, buf_h, fmt, offset, size)) {
+        return;
+    }
     CommandWriter cmd(35U);
-    append_u32(cmd.buf(), from_handle_ptr(encoder));
-    append_u32(cmd.buf(), from_handle_ptr(buffer));
-    append_u32(cmd.buf(), static_cast<uint32_t>(format));
+    append_u32(cmd.buf(), enc_h);
+    append_u32(cmd.buf(), buf_h);
+    append_u32(cmd.buf(), fmt);
     append_u32(cmd.buf(), 0U);
     append_u64(cmd.buf(), offset);
     append_u64(cmd.buf(), size);
@@ -1546,20 +1914,30 @@ WGPUComputePassEncoder wgpuCommandEncoderBeginComputePass(
     CommandWriter cmd(50U); // BeginComputePass
     append_u32(cmd.buf(), h);
     append_u32(cmd.buf(), from_handle_ptr(encoder));
+    bridge().compute_pass_shadow.reset(h);
     return to_handle_ptr<WGPUComputePassEncoder>(h);
 }
 
 void wgpuComputePassEncoderEnd(WGPUComputePassEncoder pass) {
+    const uint32_t h = from_handle_ptr(pass);
+    if (bridge().compute_pass_shadow.handle == h) {
+        bridge().compute_pass_shadow.reset();
+    }
     CommandWriter cmd(51U); // EndComputePass
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), h);
 }
 
 void wgpuComputePassEncoderRelease(WGPUComputePassEncoder pass) { release_handle(from_handle_ptr(pass)); }
 
 void wgpuComputePassEncoderSetPipeline(WGPUComputePassEncoder pass, WGPUComputePipeline pipeline) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    const uint32_t pipe_h = from_handle_ptr(pipeline);
+    if (bridge().compute_pass_shadow.dedup_pipeline(pass_h, pipe_h)) {
+        return;
+    }
     CommandWriter cmd(52U); // SetComputePipeline
-    append_u32(cmd.buf(), from_handle_ptr(pass));
-    append_u32(cmd.buf(), from_handle_ptr(pipeline));
+    append_u32(cmd.buf(), pass_h);
+    append_u32(cmd.buf(), pipe_h);
 }
 
 void wgpuComputePassEncoderSetBindGroup(
@@ -1568,10 +1946,16 @@ void wgpuComputePassEncoderSetBindGroup(
     WGPUBindGroup group,
     size_t dynamicOffsetCount,
     uint32_t const* dynamicOffsets) {
+    const uint32_t pass_h = from_handle_ptr(pass);
+    const uint32_t group_h = from_handle_ptr(group);
+    if (bridge().compute_pass_shadow.dedup_bind_group(
+            pass_h, groupIndex, group_h, dynamicOffsetCount, dynamicOffsets)) {
+        return;
+    }
     CommandWriter cmd(33U); // SetBindGroup (polymorphic on compute/render pass)
-    append_u32(cmd.buf(), from_handle_ptr(pass));
+    append_u32(cmd.buf(), pass_h);
     append_u32(cmd.buf(), groupIndex);
-    append_u32(cmd.buf(), from_handle_ptr(group));
+    append_u32(cmd.buf(), group_h);
     append_u32(cmd.buf(), static_cast<uint32_t>(dynamicOffsetCount));
     for (size_t i = 0U; i < dynamicOffsetCount; ++i) {
         append_u32(cmd.buf(), dynamicOffsets[i]);

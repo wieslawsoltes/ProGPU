@@ -2654,7 +2654,8 @@ public static class OpenTypeTextShaper
             if (format != 1 || !CanRead(data, offset, 8)) return GsubApplyResult.NoMatch;
             ushort extensionType = ReadU16(data, offset + 2);
             uint extensionOffset = ReadU32(data, offset + 4);
-            if (extensionOffset > int.MaxValue) return GsubApplyResult.NoMatch;
+            // ProGPU-Lean: gsub_extension_forbids_self_recursion (Type 7 cannot wrap Type 7).
+            if (extensionType == 7 || extensionOffset > int.MaxValue) return GsubApplyResult.NoMatch;
             return ApplyNestedSubtable(data, glyphs, extensionType, offset + (int)extensionOffset, position, lookupFlags);
         }
 

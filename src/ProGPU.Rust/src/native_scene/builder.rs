@@ -558,3 +558,124 @@ fn append_encoded<T: WireRecord>(bytes: &mut Vec<u8>, values: &[T]) -> BuildResu
     bytes.resize(end, 0);
     write_records(values, &mut bytes[old..])
 }
+
+/// One recorded pre-culled horizontal band stream owned by [`NativeBandSceneRecorder`].
+#[derive(Clone, Debug)]
+pub struct NativeRecordedBand {
+    /// Zero-based index of the band from the top of the target.
+    pub band_index: usize,
+    /// Inclusive top physical row.
+    pub y0: u32,
+    /// Exclusive bottom physical row.
+    pub y1: u32,
+    /// Serialized PGS1 binary scene stream for `[y0, y1)`.
+    pub stream: Vec<u8>,
+    /// Build metrics for this band.
+    pub metrics: NativeSceneBuildMetrics,
+}
+
+/// Reusable multi-band scene recorder that recycles per-band [`NativeSceneBuilder`]
+/// instances and byte buffers across frames so each horizontal band records only
+/// commands intersecting its strip.
+#[derive(Debug)]
+pub struct NativeBandSceneRecorder {
+    base_scene_id: u64,
+    builders: Vec<NativeSceneBuilder>,
+    buffers: Vec<Vec<u8>>,
+    recorded: Vec<NativeRecordedBand>,
+}
+
+impl NativeBandSceneRecorder {
+    /// Creates a recorder using scene IDs starting at `base_scene_id` (clamped to `>= 1`).
+    pub fn new(base_scene_id: u64) -> Self {
+        Self {
+            base_scene_id: base_scene_id.max(1),
+            builders: Vec::new(),
+            buffers: Vec::new(),
+            recorded: Vec::new(),
+        }
+    }
+
+    /// Records each active horizontal band overlapping `dirty_rows` via `draw_band`,
+    /// recycling builder and byte-buffer capacities from previous frames.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_in_bands<F>(
+        &mut self,
+        height: u32,
+        band_count: usize,
+        generation: u64,
+        dirty_rows: Option<(i32, i32)>,
+        align: u32,
+        min_band_height: u32,
+        mut draw_band: F,
+    ) -> BuildResult<&[NativeRecordedBand]>
+    where
+        F: FnMut(usize, u32, u32, &mut NativeSceneBuilder) -> BuildResult<()>,
+    {
+        if height == 0 || generation == 0 {
+            return Err(B::InvalidArgument);
+        }
+        // Return previous frame's buffers to the recycling pool.
+        for rec in self.recorded.drain(..) {
+            if rec.band_index < self.buffers.len() {
+                self.buffers[rec.band_index] = rec.stream;
+            }
+        }
+        let safe_min = min_band_height.max(1);
+        let max_bands = (height / safe_min).max(1) as usize;
+        let bands = band_count.max(1).min(max_bands);
+        let safe_align = align.max(1);
+        let mut splits = Vec::with_capacity(bands + 1);
+        splits.push(0u32);
+        for i in 1..bands {
+            let raw = ((height as u64 * i as u64) / bands as u64) as u32;
+            let aligned = (raw / safe_align) * safe_align;
+            let min_y = splits[i - 1] + safe_min;
+            let remaining = ((bands - i) as u32).saturating_mul(safe_min);
+            let max_y = height.saturating_sub(remaining).max(min_y);
+            splits.push(aligned.clamp(min_y, max_y));
+        }
+        splits.push(height);
+
+        while self.builders.len() < bands {
+            let id = self
+                .base_scene_id
+                .saturating_add(self.builders.len() as u64);
+            self.builders.push(NativeSceneBuilder::new(id, generation)?);
+            self.buffers.push(Vec::new());
+        }
+
+        for (band_index, pair) in splits.windows(2).enumerate() {
+            let (y0, y1) = (pair[0], pair[1]);
+            if y1 <= y0 {
+                continue;
+            }
+            if let Some((dy0, dy1)) = dirty_rows
+                && ((y1 as i64) <= (dy0 as i64) || (y0 as i64) >= (dy1 as i64))
+            {
+                continue;
+            }
+            let id = self.base_scene_id.saturating_add(band_index as u64);
+            let builder = &mut self.builders[band_index];
+            builder.reset(id, generation)?;
+            draw_band(band_index, y0, y1, builder)?;
+            let needed = builder.required_stream_size()?;
+            let mut stream = std::mem::take(&mut self.buffers[band_index]);
+            stream.resize(needed, 0);
+            let metrics = builder.build_into(&mut stream)?;
+            self.recorded.push(NativeRecordedBand {
+                band_index,
+                y0,
+                y1,
+                stream,
+                metrics,
+            });
+        }
+        Ok(&self.recorded)
+    }
+
+    /// Returns the bands recorded during the most recent [`record_in_bands`](Self::record_in_bands) call.
+    pub fn bands(&self) -> &[NativeRecordedBand] {
+        &self.recorded
+    }
+}
