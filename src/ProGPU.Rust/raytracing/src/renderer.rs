@@ -316,10 +316,7 @@ impl RayTracingRenderer {
                     shaders.pipeline_reorder,
                 )
             } else {
-                (
-                    "ProGPU RayTracingPipeline.wgsl",
-                    shaders.pipeline,
-                )
+                ("ProGPU RayTracingPipeline.wgsl", shaders.pipeline)
             };
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(shader_label),

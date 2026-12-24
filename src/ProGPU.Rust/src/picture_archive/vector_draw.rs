@@ -464,32 +464,33 @@ impl ArchiveVectorDraw {
                     [-rx - pad, ry + pad],
                 ];
                 let color = solid.unwrap_or([center[0], center[1], 0.0, 0.0]);
-                target.push_quad(std::array::from_fn(|i| {
-                    vertex(
-                        local[i],
-                        uv[i],
-                        color,
-                        if ellipse {
-                            [2.0 * rx, 2.0 * ry]
-                        } else {
-                            [w, h]
-                        },
-                        if c.kind == DrawRoundedRect {
-                            c.radius_x
-                        } else {
-                            0.0
-                        },
-                        shader_thickness,
-                        if ellipse {
-                            1.0
-                        } else if c.kind == DrawRoundedRect {
-                            2.0
-                        } else {
-                            0.0
-                        },
-                    )
-                }))
-                .map_err(Error::from)
+                target
+                    .push_quad(std::array::from_fn(|i| {
+                        vertex(
+                            local[i],
+                            uv[i],
+                            color,
+                            if ellipse {
+                                [2.0 * rx, 2.0 * ry]
+                            } else {
+                                [w, h]
+                            },
+                            if c.kind == DrawRoundedRect {
+                                c.radius_x
+                            } else {
+                                0.0
+                            },
+                            shader_thickness,
+                            if ellipse {
+                                1.0
+                            } else if c.kind == DrawRoundedRect {
+                                2.0
+                            } else {
+                                0.0
+                            },
+                        )
+                    }))
+                    .map_err(Error::from)
             }
             _ => Err(Error::UnsupportedExecution),
         }

@@ -499,24 +499,25 @@ impl Compiler<'_> {
             corner_radius: PenLineCap::Round as u32 as f32,
             ..self.descriptor(24.0)
         };
-        self.mesh.push_quad(
-            corners(
-                [-padding, -radius - padding],
-                [radius + padding, radius + padding],
+        self.mesh
+            .push_quad(
+                corners(
+                    [-padding, -radius - padding],
+                    [radius + padding, radius + padding],
+                )
+                .map(|coordinate| {
+                    let position = add(
+                        add(center, mul(outward, coordinate[0])),
+                        mul(normal, coordinate[1]),
+                    );
+                    VectorVertex {
+                        position: matrix.transform_point(position),
+                        texture_coordinate: coordinate,
+                        ..template
+                    }
+                }),
             )
-            .map(|coordinate| {
-                let position = add(
-                    add(center, mul(outward, coordinate[0])),
-                    mul(normal, coordinate[1]),
-                );
-                VectorVertex {
-                    position: matrix.transform_point(position),
-                    texture_coordinate: coordinate,
-                    ..template
-                }
-            }),
-        )
-        .map_err(Error::from)
+            .map_err(Error::from)
     }
     pub(super) fn degenerate(&mut self, center: [f32; 2]) -> Result<(), Error> {
         let pen = &self.draw.pen;
