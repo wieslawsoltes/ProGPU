@@ -519,7 +519,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 478,
+      "fileCount": 479,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {
@@ -614,5 +614,5 @@
     }
   ],
   "unitCount": 102,
-  "totalSourceFiles": 3853
+  "totalSourceFiles": 3854
 }
