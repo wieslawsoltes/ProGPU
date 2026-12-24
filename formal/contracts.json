@@ -3046,6 +3046,12 @@
       "pattern": "var\\ delta\\ =\\ previousTimestamp\\ ==\\ 0\\ \\?\\ 0\\ :\\ Math\\.Clamp\\(\\(timestamp\\ \\-\\ previousTimestamp\\)\\ /\\ 1000\\.0,\\ 0,\\ 0\\.25\\);"
     },
     {
+      "id": "src.pro_gpu_browser.canvas_metrics_report_framebuffer_scale",
+      "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
+      "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_canvas_metrics_report_framebuffer_scale",
+      "pattern": "state\\.framebufferScale = metrics\\.scale;[\\s\\S]*?view\\.setFloat64\\(8, state\\.framebufferScale, true\\);"
+    },
+    {
       "id": "src.pro_gpu_browser.pro_gpu_browser_progpu_browser",
       "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
       "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_bounded_clamp_order_safe",

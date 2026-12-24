@@ -2120,6 +2120,9 @@ jobs:
       - name: Verify browser indirect command transport
         run: node --experimental-vm-modules eng/progpu-test-browser-indirect-dispatch.mjs
 
+      - name: Verify browser canvas metrics
+        run: node --experimental-vm-modules eng/progpu-test-browser-canvas-metrics.mjs
+
       - name: Compare ordered GPU query stages with original shader
         if: runner.os != 'Windows'
         shell: bash
