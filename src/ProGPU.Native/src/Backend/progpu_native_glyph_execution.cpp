@@ -1559,13 +1559,17 @@ progpu_native_status render_glyphs(
                             const std::size_t index = src_first + offset;
                             const auto& glyph = frame->glyphs[index];
                             const std::uint32_t style_idx = style_indices[index];
+                            const float sx = glyph.basis_x.x * glyph.atlas_to_logical_scale;
+                            const float sy = glyph.basis_y.y * glyph.atlas_to_logical_scale;
                             if (color_bitmaps[index] != PROGPU_NATIVE_SCENE_NO_INDEX ||
                                 paint_indices[index] != PROGPU_NATIVE_SCENE_NO_INDEX ||
                                 style_idx == PROGPU_NATIVE_SCENE_NO_INDEX ||
                                 style_idx >= style_count || style_idx > 0xFFFFFU ||
-                                glyph.basis_x.x != 1.0F || glyph.basis_x.y != 0.0F ||
-                                glyph.basis_y.x != 0.0F || glyph.basis_y.y != 1.0F ||
-                                glyph.atlas_to_logical_scale != 1.0F ||
+                                !(glyph.basis_x.x > 0.0F) || glyph.basis_x.y != 0.0F ||
+                                glyph.basis_y.x != 0.0F || !(glyph.basis_y.y > 0.0F) ||
+                                !(glyph.atlas_to_logical_scale > 0.0F) ||
+                                !std::isfinite(sx) || !std::isfinite(sy) ||
+                                !(sx > 0.0F) || !(sy > 0.0F) ||
                                 glyph.bold_offset != 0.0F || glyph.italic_skew != 0.0F ||
                                 glyph.outline_index >= raster_count ||
                                 (!trusted && (glyph.reserved != 0U || glyph.reserved2 != 0.0F ||
@@ -1587,15 +1591,16 @@ progpu_native_status render_glyphs(
                                 draw_upright_ok = false;
                                 break;
                             }
+                            const bool unit_scale = sx == 1.0F && sy == 1.0F;
                             progpu::native::gpu_upright_glyph_instance u{};
-                            u.pos_xy[0] = glyph.position.x + raster.x_start * inv_dpi;
-                            u.pos_xy[1] = glyph.position.y + raster.y_start * inv_dpi;
+                            u.pos_xy[0] = glyph.position.x + raster.x_start * inv_dpi * sx;
+                            u.pos_xy[1] = glyph.position.y + raster.y_start * inv_dpi * sy;
                             u.atlas_xy = raster.atlas_x | (raster.atlas_y << 16U);
                             u.atlas_wh = raster.width | (raster.height << 16U);
                             u.style_packed = style_idx | (st.coverage_transfer << 20U);
-                            u.color_rgba8 = 0U;
+                            u.color_rgba8 = unit_scale ? 0U : std::bit_cast<std::uint32_t>(sx);
                             u.clip_packed = inline_clips[index];
-                            u.flags = 0U;
+                            u.flags = unit_scale ? 0U : std::bit_cast<std::uint32_t>(sy);
                             dst[offset] = u;
                         }
                         if (draw_upright_ok) {
@@ -1925,39 +1930,32 @@ progpu_native_status render_glyphs(
                 sizeof(gpu_glyph_uniforms));
         }
         raster_segments = work_segments;
-        const auto create_buffer = [&engine](
+        const auto staging_buffer = [&engine, &temporary](
             const char* label,
             std::uint64_t size,
             progpu::native::webgpu::buffer_usage_flags usage) -> WGPUBuffer {
-            WGPUBufferDescriptor descriptor{};
-            descriptor.label = progpu::native::webgpu::string_view(label);
-            descriptor.size = std::max<std::uint64_t>(size, 4U);
-            if (descriptor.size > engine->max_buffer_size) {
-                return nullptr;
-            }
-            descriptor.usage = usage;
-            return wgpuDeviceCreateBuffer(engine->device, &descriptor);
+            return engine->acquire_raster_staging(temporary, label, size, usage);
         };
-        temporary.uniforms = create_buffer(
+        temporary.uniforms = staging_buffer(
             "ProGPU native glyph uniform ring",
             uniform_bytes.size(),
             WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
-        temporary.records = create_buffer(
+        temporary.records = staging_buffer(
             "ProGPU native glyph records",
             work_records.size() * sizeof(gpu_glyph_record),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        temporary.segments = create_buffer(
+        temporary.segments = staging_buffer(
             "ProGPU native glyph segments",
             raster_segments.size() * sizeof(progpu_native_path_segment),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         if (!glyph_raster_shader_fallback) {
-            temporary.coverage = create_buffer(
+            temporary.coverage = staging_buffer(
                 "ProGPU native glyph coverage staging",
                 coverage_staging_bytes,
-                WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
             if (has_binary_glyphs)
-                temporary.binary_horizontal = create_buffer("ProGPU native binary horizontal glyph coverage",
-                    coverage_staging_bytes, WGPUBufferUsage_Storage);
+                temporary.binary_horizontal = staging_buffer("ProGPU native binary horizontal glyph coverage",
+                    coverage_staging_bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         }
         if (temporary.uniforms == nullptr || temporary.records == nullptr ||
             temporary.segments == nullptr ||
@@ -2113,6 +2111,14 @@ progpu_native_status render_glyphs(
             wgpuRenderPassEncoderEnd(render_pass);
             wgpuRenderPassEncoderRelease(render_pass);
         } else {
+        // Pooled coverage staging buffers may hold bytes from an earlier frame;
+        // zero the active range on the GPU before dispatching the glyph passes.
+        if (temporary.coverage != nullptr && coverage_staging_bytes > 0U) {
+            wgpuCommandEncoderClearBuffer(encoder, temporary.coverage, 0U, coverage_staging_bytes);
+        }
+        if (temporary.binary_horizontal != nullptr && coverage_staging_bytes > 0U) {
+            wgpuCommandEncoderClearBuffer(encoder, temporary.binary_horizontal, 0U, coverage_staging_bytes);
+        }
         WGPUComputePassDescriptor compute_descriptor{};
         compute_descriptor.label = progpu::native::webgpu::string_view("ProGPU native glyph coverage pass");
         WGPUComputePassEncoder compute_pass =
@@ -2125,6 +2131,7 @@ progpu_native_status render_glyphs(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The native glyph compute pass could not be created.");
         }
+        WGPUComputePipeline bound_compute_pipeline = nullptr;
         for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
             const auto index = raster_work_indices[work];
             const std::uint32_t dynamic_offset = static_cast<std::uint32_t>(work) * 256U;
@@ -2137,13 +2144,22 @@ progpu_native_status render_glyphs(
                 &dynamic_offset);
             const auto& raster = engine->glyph_rasters[index];
             if (binary) {
-                wgpuComputePassEncoderSetPipeline(compute_pass, engine->binary_glyph_pipelines.horizontal);
+                if (bound_compute_pipeline != engine->binary_glyph_pipelines.horizontal) {
+                    wgpuComputePassEncoderSetPipeline(compute_pass, engine->binary_glyph_pipelines.horizontal);
+                    bound_compute_pipeline = engine->binary_glyph_pipelines.horizontal;
+                }
                 engine->dispatch_compute(compute_pass, engine->binary_glyph_pipelines.horizontal, 1U, raster.height, 1U);
-                wgpuComputePassEncoderSetPipeline(compute_pass, engine->binary_glyph_pipelines.vertical);
+                if (bound_compute_pipeline != engine->binary_glyph_pipelines.vertical) {
+                    wgpuComputePassEncoderSetPipeline(compute_pass, engine->binary_glyph_pipelines.vertical);
+                    bound_compute_pipeline = engine->binary_glyph_pipelines.vertical;
+                }
                 engine->dispatch_compute(compute_pass, engine->binary_glyph_pipelines.vertical, 1U, raster.width, 1U);
                 continue;
             }
-            wgpuComputePassEncoderSetPipeline(compute_pass, engine->glyph_raster_pipeline);
+            if (bound_compute_pipeline != engine->glyph_raster_pipeline) {
+                wgpuComputePassEncoderSetPipeline(compute_pass, engine->glyph_raster_pipeline);
+                bound_compute_pipeline = engine->glyph_raster_pipeline;
+            }
             engine->dispatch_compute(
                 compute_pass,
                 engine->glyph_raster_pipeline,

@@ -75,4 +75,48 @@ public sealed class CompositorHostFrameTests
         Assert.Equal(160u, frame.RenderTargetHeight);
         Assert.Equal(new RenderTargetViewport(10f, 20f, 190f, 10f), frame.RenderTargetViewport);
     }
+
+    [Fact]
+    public void SceneBandPartitionerCoversHeightWithMonotoneAlignedBands()
+    {
+        var splits = SceneBandPartitioner.ComputeBandSplits(900, 4);
+        Assert.Equal(5, splits.Length);
+        Assert.Equal(0u, splits[0]);
+        Assert.Equal(900u, splits[^1]);
+        for (var i = 0; i + 1 < splits.Length; i++)
+        {
+            Assert.True(splits[i] < splits[i + 1]);
+            if (i + 2 < splits.Length)
+            {
+                Assert.Equal(0u, splits[i + 1] % 16u);
+            }
+        }
+
+        Assert.Equal([0u, 0u], SceneBandPartitioner.ComputeBandSplits(0, 4));
+        Assert.Empty(SceneBandPartitioner.GetActiveBands([0u, 0u]));
+        var clamped = SceneBandPartitioner.ComputeBandSplits(10, 4);
+        Assert.Equal([0u, 10u], clamped);
+        var activeClamped = SceneBandPartitioner.GetActiveBands(clamped);
+        Assert.Single(activeClamped);
+        Assert.Equal(new SceneBandRange(0, 0, 10), activeClamped[0]);
+    }
+
+    [Fact]
+    public void SceneBandPartitionerFiltersActiveBandsByDirtyRows()
+    {
+        var splits = SceneBandPartitioner.ComputeBandSplits(800, 4);
+        Assert.Equal([0u, 192u, 400u, 592u, 800u], splits);
+
+        var all = SceneBandPartitioner.GetActiveBands(splits);
+        Assert.Equal(4, all.Count);
+
+        var middle = SceneBandPartitioner.GetActiveBands(splits, 210, 390);
+        Assert.Single(middle);
+        Assert.Equal(new SceneBandRange(1, 192, 400), middle[0]);
+
+        var boundary = SceneBandPartitioner.GetActiveBands(splits, 399, 401);
+        Assert.Equal(2, boundary.Count);
+        Assert.Equal(new SceneBandRange(1, 192, 400), boundary[0]);
+        Assert.Equal(new SceneBandRange(2, 400, 592), boundary[1]);
+    }
 }

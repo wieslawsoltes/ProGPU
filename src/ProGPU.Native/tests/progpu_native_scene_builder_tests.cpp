@@ -4896,4 +4896,68 @@ bool semantic_scene_builder_records_retained_hit_test_index() {
         PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
 }
 
+bool semantic_scene_builder_band_partitioning_and_recorder_are_sound() {
+    const auto splits = compute_band_splits(900U, 4U);
+    if (splits.size() != 5U || splits.front() != 0U || splits.back() != 900U) return false;
+    for (std::size_t i = 0U; i + 1U < splits.size(); ++i) {
+        if (splits[i] >= splits[i + 1U]) return false;
+        if (i + 2U < splits.size() && (splits[i + 1U] % 16U) != 0U) return false;
+    }
+    const auto empty_splits = compute_band_splits(0U, 4U);
+    if (empty_splits.size() != 2U || empty_splits[0] != 0U || empty_splits[1] != 0U) return false;
+    if (!active_bands_for_dirty_rows(empty_splits).empty()) return false;
+
+    const auto splits_800 = compute_band_splits(800U, 4U);
+    const auto dirty_mid = active_bands_for_dirty_rows(splits_800, std::pair<std::int32_t, std::int32_t>{210, 390});
+    if (dirty_mid.size() != 1U || dirty_mid[0].band_index != 1U ||
+        dirty_mid[0].y0 != 192U || dirty_mid[0].y1 != 400U) return false;
+    const auto dirty_edge = active_bands_for_dirty_rows(splits_800, std::pair<std::int32_t, std::int32_t>{399, 401});
+    if (dirty_edge.size() != 2U || dirty_edge[0].band_index != 1U || dirty_edge[1].band_index != 2U) return false;
+
+    // Validate BAND_PRECULLED fails closed when DAMAGE_RECT is absent.
+    progpu_native_scene_frame flag_frame{};
+    flag_frame.struct_size = sizeof(flag_frame);
+    flag_frame.width = 400U;
+    flag_frame.height = 400U;
+    flag_frame.dpi_scale = 1.0F;
+    flag_frame.flags = PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED;
+    progpu_native_scene_presentation resolved{};
+    if (semantic::try_resolve_scene_presentation(flag_frame, resolved)) return false;
+    flag_frame.flags = PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT | PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED;
+    if (!semantic::try_resolve_scene_presentation(flag_frame, resolved)) return false;
+
+    band_scene_recorder recorder(800U);
+    constexpr std::array<std::pair<float, float>, 5U> rects{{{10.F, 20.F}, {110.F, 20.F},
+        {210.F, 20.F}, {310.F, 20.F}, {88.F, 24.F}}};
+    const auto draw_filtered = [&](const scene_band_range& band, semantic_scene_builder& builder) -> bool {
+        for (const auto& [y, h] : rects) {
+            if (y + h <= static_cast<float>(band.y0) || y >= static_cast<float>(band.y1)) continue;
+            const progpu_native_analytic_primitive prim{
+                PROGPU_NATIVE_PRIMITIVE_RECTANGLE, 0U, 8.F, y, 32.F, h, 0.F, 0.F,
+                {1.F, 0.25F, 0.5F, 1.F}, semantic_scene_builder::identity_transform()};
+            if (!builder.draw_analytic({&prim, 1U}, {}, {8.F, y, 32.F, h})) return false;
+        }
+        return true;
+    };
+    if (!recorder.record_in_bands(400U, 4U, 1U, draw_filtered)) return false;
+    const auto bands = recorder.bands();
+    if (bands.size() != 4U || bands[0].y0 != 0U || bands[3].y1 != 400U) return false;
+    constexpr std::array<std::uint32_t, 4U> expected_draws{2U, 2U, 1U, 1U};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        if (bands[i].scene_id != 800U + i || bands[i].generation != 1U) return false;
+        const auto valid = scene::validate(bands[i].stream, bands[i].stream_size);
+        if (valid.status != PROGPU_NATIVE_STATUS_SUCCESS || valid.draw_count != expected_draws[i]) return false;
+    }
+
+    // Dirty-row filter on frame 2 should recycle buffers and emit only the intersecting band.
+    if (!recorder.record_in_bands(400U, 4U, 2U, draw_filtered, std::pair<std::int32_t, std::int32_t>{220, 280})) {
+        return false;
+    }
+    const auto dirty_bands = recorder.bands();
+    if (dirty_bands.size() != 1U || dirty_bands[0].generation != 2U ||
+        dirty_bands[0].y0 > 220U || dirty_bands[0].y1 < 280U) return false;
+    return scene::validate(dirty_bands[0].stream, dirty_bands[0].stream_size).status ==
+        PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
 } // namespace progpu::native::tests

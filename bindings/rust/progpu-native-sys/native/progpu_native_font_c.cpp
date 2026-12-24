@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <new>
 #include <span>
 #include <string_view>
@@ -334,18 +335,17 @@ int progpu_native_font_data_face_count(const void* data, size_t size, uint32_t* 
 progpu_native_font_face* progpu_native_font_face_create(const void* data, size_t size, uint32_t face_index) {
     if (data == nullptr || size == 0U) return nullptr;
     try {
-        auto* face = new (std::nothrow) progpu_native_font_face();
-        if (face == nullptr) return nullptr;
+        std::unique_ptr<progpu_native_font_face> face(new (std::nothrow) progpu_native_font_face());
+        if (!face) return nullptr;
         const auto* bytes = static_cast<const std::byte*>(data);
         face->bytes.assign(bytes, bytes + size);
         face->face_index = face_index;
         text::sfnt_header_metrics header{};
         if (!text::sfnt_font_view::try_create(face->bytes, face_index, face->view) ||
             !face->view.try_get_header_metrics(header) || header.units_per_em == 0U) {
-            delete face;
             return nullptr;
         }
-        return face;
+        return face.release();
     } catch (...) {
         return nullptr;
     }

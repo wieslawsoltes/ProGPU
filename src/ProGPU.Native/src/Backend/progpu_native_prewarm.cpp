@@ -43,8 +43,19 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
                 return create_glyph_resources(engine, false) &&
                     ensure_native_text_clip_pipeline(engine);
             }
+            if (recipe == 2U) {
+                return create_glyph_resources(engine, false) &&
+                    ensure_native_ui_batch_pipeline(engine);
+            }
+            if (recipe == 3U) {
+                return ensure_native_monotone_area_pipeline(engine);
+            }
             return ensure_native_fast_pipelines(engine);
         case pipeline_family::retained_image:
+            if (recipe == 1U) {
+                return create_image_resources(engine) &&
+                    ensure_native_image_clip_pipeline(engine);
+            }
             return create_image_resources(engine);
         case pipeline_family::group_composite:
             return create_layer_resources(engine);
@@ -142,9 +153,12 @@ std::vector<pipeline_key> common_prewarm_keys() {
     return {
         key(pipeline_family::native_fast_ui, 0U),
         key(pipeline_family::native_fast_ui, 1U),
+        key(pipeline_family::native_fast_ui, 2U),
+        key(pipeline_family::native_fast_ui, 3U),
         key(pipeline_family::glyph_raster),
         key(pipeline_family::solid_rectangle),
-        key(pipeline_family::retained_image),
+        key(pipeline_family::retained_image, 0U),
+        key(pipeline_family::retained_image, 1U),
         key(pipeline_family::analytic_primitive),
         key(pipeline_family::group_composite),
         key(pipeline_family::masked_group_composite),

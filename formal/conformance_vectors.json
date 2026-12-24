@@ -1,0 +1,71 @@
+{
+  "suite": "ProGpuLean",
+  "schemaVersion": 1,
+  "damageChunkCullingAndNan": {
+    "collapsed9Count": 1,
+    "collapsed9Rect": {"l": 0, "t": 0, "r": 102, "b": 102},
+    "rangeUploadBlock": 256,
+    "pageHashChunkBytes": 2048,
+    "partialChunkCases": [
+      {"totalLen": 1, "blocks256": 1, "last256End": 1, "pages2048": 1, "last2048End": 1},
+      {"totalLen": 255, "blocks256": 1, "last256End": 255, "pages2048": 1, "last2048End": 255},
+      {"totalLen": 256, "blocks256": 1, "last256End": 256, "pages2048": 1, "last2048End": 256},
+      {"totalLen": 257, "blocks256": 2, "last256End": 257, "pages2048": 1, "last2048End": 257},
+      {"totalLen": 2047, "blocks256": 8, "last256End": 2047, "pages2048": 1, "last2048End": 2047},
+      {"totalLen": 2048, "blocks256": 8, "last256End": 2048, "pages2048": 1, "last2048End": 2048},
+      {"totalLen": 2049, "blocks256": 9, "last256End": 2049, "pages2048": 2, "last2048End": 2049},
+      {"totalLen": 5000, "blocks256": 20, "last256End": 5000, "pages2048": 3, "last2048End": 5000}
+    ],
+    "nanRightFixed": {"drawable": false, "x": 0, "width": 0},
+    "nanLeftFixed": {"drawable": false, "x": 0, "width": 0},
+    "nanRightBuggyWitness": {"drawable": true, "x": 50, "width": 4294967246},
+    "finiteScissor": {"drawable": true, "x": 10, "width": 40},
+    "outwardSnapCases": [
+      {"leftTenths": -8, "rightTenths": -2, "floorLeft": -1, "ceilRight": 0},
+      {"leftTenths": -15, "rightTenths": 15, "floorLeft": -2, "ceilRight": 2},
+      {"leftTenths": 0, "rightTenths": 10, "floorLeft": 0, "ceilRight": 1},
+      {"leftTenths": 12, "rightTenths": 58, "floorLeft": 1, "ceilRight": 6}
+    ]
+  },
+  "nestedLayerReentrancy": {
+    "maxStackDepth": 64,
+    "maxMaterializedLayers": 16,
+    "groupTreeResetBrushGpu": 22,
+    "groupTreeStaleBrushWitness": 11,
+    "layerSlotGrowOnlyWidth": 400
+  },
+  "glyphAtlasIdleDrain": {
+    "perimeter": 2,
+    "gutter": 2,
+    "shelfHeightCases": [
+      {"glyphHeight": 1, "shelfHeight": 8},
+      {"glyphHeight": 8, "shelfHeight": 8},
+      {"glyphHeight": 9, "shelfHeight": 16},
+      {"glyphHeight": 16, "shelfHeight": 16},
+      {"glyphHeight": 17, "shelfHeight": 24},
+      {"glyphHeight": 32, "shelfHeight": 32}
+    ],
+    "abandonPendingCount": 0,
+    "abandonGeneration": 3,
+    "abandonEvictionCount": 1,
+    "abandonPendingDrain": 1
+  },
+  "asyncFrameGenerationImmunity": {
+    "monotonicCompletedTicket": 5,
+    "staleHitQueryAcceptedValue": 200,
+    "terminalDeviceLostGen": 1,
+    "pipelinePanicInFlight": false,
+    "pipelinePanicNotifyCount": 1
+  },
+  "crlfMonoidAndClusterAnchors": {
+    "crlfBoundaryCases": [
+      {"left": [13], "right": [10], "len": 2, "breaks": 1, "matchesFull": true},
+      {"left": [65, 13], "right": [10, 66], "len": 4, "breaks": 1, "matchesFull": true},
+      {"left": [13, 13], "right": [10, 10], "len": 4, "breaks": 3, "matchesFull": true},
+      {"left": [10], "right": [13], "len": 2, "breaks": 2, "matchesFull": true},
+      {"left": [65, 66], "right": [67, 68], "len": 4, "breaks": 0, "matchesFull": true}
+    ],
+    "surrogateClusterEnd": 2,
+    "bmpClusterEnd": 6
+  }
+}

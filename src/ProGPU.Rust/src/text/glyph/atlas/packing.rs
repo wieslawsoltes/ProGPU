@@ -142,7 +142,9 @@ impl GlyphAtlas {
     fn evict(&mut self, size: [u32; 2], color: bool) -> Option<Region> {
         let mut candidate: Option<(&CachedGlyph, u64)> = None;
         for entry in self.cache.iter() {
-            let region = legacy_region(entry.info);
+            let Some(region) = entry.info.region else {
+                continue;
+            };
             if entry.frame == self.frame
                 || entry.info.is_color_bitmap != color
                 || region.size.contains(&0)
@@ -161,7 +163,7 @@ impl GlyphAtlas {
         }
         let (candidate, _) = candidate?;
         let key = candidate.key.clone();
-        let region = legacy_region(candidate.info);
+        let region = candidate.info.region?;
         self.cache.remove(&key);
         self.statistics.eviction_count = self.statistics.eviction_count.wrapping_add(1);
         self.statistics.generation = self.statistics.generation.wrapping_add(1);
@@ -190,13 +192,4 @@ impl GlyphAtlas {
         self.statistics.capacity_exceeded = false;
         Some(region)
     }
-}
-fn legacy_region(info: GlyphInfo) -> Region {
-    // Preserve the original LRU's fallback dimensions separately from strict
-    // retained-residency admission, which requires an actual allocated region.
-    info.region.unwrap_or(Region {
-        origin: info.origin,
-        size: info.size,
-        color: info.is_color_bitmap,
-    })
 }

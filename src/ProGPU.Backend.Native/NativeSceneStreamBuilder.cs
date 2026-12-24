@@ -4294,3 +4294,162 @@ public ref struct NativeSceneStreamBuilder
 
     private static long Align16(long value) => (value + 15L) & ~15L;
 }
+
+/// <summary>
+/// One recorded pre-culled horizontal band stream ready for
+/// <see cref="NativeCompositor.RenderSceneBandsBorrowed"/>.
+/// </summary>
+public readonly record struct NativeRecordedBand(
+    int BandIndex,
+    uint Y0,
+    uint Y1,
+    ReadOnlyMemory<byte> Stream,
+    ulong SceneId = 0,
+    ulong Generation = 0);
+
+/// <summary>
+/// Delegate invoked once per active horizontal band to populate a pre-culled
+/// <see cref="NativeSceneStreamBuilder"/> and return the built byte count.
+/// </summary>
+public delegate int NativeBandRecordCallback(
+    int bandIndex,
+    uint y0,
+    uint y1,
+    ref NativeSceneStreamBuilder builder);
+
+/// <summary>
+/// Reusable managed per-band native scene recorder that recycles per-band stream byte buffers
+/// across frames so each horizontal strip only serializes commands intersecting <c>[y0, y1)</c>.
+/// </summary>
+public sealed class NativeBandSceneRecorder
+{
+    private readonly ulong _baseSceneId;
+    private readonly List<byte[]> _buffers = new();
+    private readonly List<NativeRecordedBand> _recorded = new();
+
+    public NativeBandSceneRecorder(ulong baseSceneId = 1UL)
+    {
+        _baseSceneId = baseSceneId == 0UL ? 1UL : baseSceneId;
+    }
+
+    /// <summary>
+    /// Computes monotonic horizontal band split edges covering <c>[0, height]</c> with interior
+    /// splits aligned to <paramref name="align"/> and every band at least <paramref name="minBandHeight"/> rows tall.
+    /// </summary>
+    public static uint[] ComputeBandSplits(
+        uint height,
+        int requestedBands,
+        uint align = 16U,
+        uint minBandHeight = 64U)
+    {
+        if (height == 0U)
+        {
+            return [0U, 0U];
+        }
+        uint safeMin = minBandHeight == 0U ? 1U : minBandHeight;
+        uint maxBands = height >= safeMin ? height / safeMin : 1U;
+        uint bands = requestedBands <= 1 ? 1U : (uint)requestedBands;
+        if (bands > maxBands)
+        {
+            bands = maxBands;
+        }
+        if (bands <= 1U)
+        {
+            return [0U, height];
+        }
+        uint safeAlign = align == 0U ? 1U : align;
+        var splits = new uint[bands + 1U];
+        splits[0] = 0U;
+        for (uint i = 1U; i < bands; i++)
+        {
+            uint raw = (uint)(((ulong)height * i) / bands);
+            uint aligned = (raw / safeAlign) * safeAlign;
+            uint minY = splits[i - 1U] + safeMin;
+            uint remaining = (bands - i) * safeMin;
+            uint maxY = height > remaining ? height - remaining : minY;
+            splits[i] = aligned < minY ? minY : (aligned > maxY ? maxY : aligned);
+        }
+        splits[bands] = height;
+        return splits;
+    }
+
+    /// <summary>
+    /// Records every active horizontal band intersecting <c>[dirtyTop, dirtyBottom)</c> into
+    /// recycled per-band buffers using caller-provided capacities.
+    /// </summary>
+    public ReadOnlySpan<NativeRecordedBand> RecordInBands(
+        uint height,
+        int bandCount,
+        ulong generation,
+        int commandCapacityPerBand,
+        int resourceCapacityPerBand,
+        int arenaCapacityPerBand,
+        NativeBandRecordCallback recordBand,
+        int? dirtyTop = null,
+        int? dirtyBottom = null,
+        uint align = 16U,
+        uint minBandHeight = 64U)
+    {
+        ArgumentNullException.ThrowIfNull(recordBand);
+        if (height == 0U)
+        {
+            throw new ArgumentOutOfRangeException(nameof(height));
+        }
+        if (generation == 0UL)
+        {
+            throw new ArgumentOutOfRangeException(nameof(generation));
+        }
+        _recorded.Clear();
+        var splits = ComputeBandSplits(height, bandCount, align, minBandHeight);
+        int totalBands = splits.Length - 1;
+        int requiredBytes = NativeSceneStreamBuilder.GetRequiredBufferSize(
+            commandCapacityPerBand,
+            resourceCapacityPerBand,
+            arenaCapacityPerBand);
+
+        while (_buffers.Count < totalBands)
+        {
+            _buffers.Add(new byte[requiredBytes]);
+        }
+
+        for (int i = 0; i < totalBands; i++)
+        {
+            uint y0 = splits[i];
+            uint y1 = splits[i + 1];
+            if (y1 <= y0)
+            {
+                continue;
+            }
+            if (dirtyTop.HasValue && dirtyBottom.HasValue &&
+                ((long)y1 <= dirtyTop.Value || (long)y0 >= dirtyBottom.Value))
+            {
+                continue;
+            }
+            if (_buffers[i].Length < requiredBytes)
+            {
+                _buffers[i] = new byte[requiredBytes];
+            }
+            ulong sceneId = _baseSceneId + (ulong)i;
+            var builder = new NativeSceneStreamBuilder(
+                _buffers[i],
+                sceneId,
+                generation,
+                commandCapacityPerBand,
+                resourceCapacityPerBand);
+            int written = recordBand(i, y0, y1, ref builder);
+            if (written > 0)
+            {
+                _recorded.Add(new NativeRecordedBand(
+                    i,
+                    y0,
+                    y1,
+                    new ReadOnlyMemory<byte>(_buffers[i], 0, written),
+                    sceneId,
+                    generation));
+            }
+        }
+        return CollectionsMarshal.AsSpan(_recorded);
+    }
+
+    public ReadOnlySpan<NativeRecordedBand> Bands => CollectionsMarshal.AsSpan(_recorded);
+}

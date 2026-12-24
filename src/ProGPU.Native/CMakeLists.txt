@@ -842,6 +842,27 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the compact 32-byte upright text shader"
     VERBATIM)
+set(generated_native_ui_batch_shader
+    "${generated_directory}/NativeUiBatchWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_ui_batch_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "-DSECOND_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "-DTHIRD_PREFIX_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeUiBatch.wgsl"
+        "-DOUTPUT=${generated_native_ui_batch_shader}"
+        "-DSYMBOL=native_ui_batch_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/GlyphCoverageTransfer.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeAnalyticClipCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Backend/Shaders/TextGlyphCoverageCommon.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeUiBatch.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the unified 2D UI batch shader"
+    VERBATIM)
 set(generated_native_vector_solid_rect_shader
     "${generated_directory}/NativeVectorSolidRectWgsl.generated.hpp")
 add_custom_command(
@@ -1065,6 +1086,7 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_monotone_area_shader}"
         "${generated_native_text_clip_shader}"
         "${generated_native_text_upright_shader}"
+        "${generated_native_ui_batch_shader}"
         "${generated_native_path_scatter_shader}"
         "${generated_native_vector_solid_rect_shader}"
         "${generated_native_vector_solid_box_family_shader}"

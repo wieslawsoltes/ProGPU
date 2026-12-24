@@ -42,6 +42,11 @@ use range_upload::GrowBuffer;
 use records::*;
 use stream::{BorrowedStream, GroupTree};
 
+#[cfg(test)]
+pub(crate) use range_upload::{align_up_u64, align_up_usize};
+#[cfg(test)]
+pub(crate) use records::pack_f16;
+
 use crate::{
     Error,
     native_scene::{
@@ -72,6 +77,11 @@ pub struct NativeEngineFrame {
     pub preserve_target: bool,
     /// Optional physical pixel damage/band rectangle (`PROGPU_NATIVE_SCENE_FRAME_DAMAGE_RECT`).
     pub damage_rect: Option<[u32; 4]>,
+    /// Caller already spatially pre-culled the stream to `damage_rect`
+    /// (`PROGPU_NATIVE_SCENE_FRAME_BAND_PRECULLED`). Keeps exact hardware band
+    /// scissors while skipping redundant per-command bounding-box culling.
+    /// Requires `damage_rect.is_some()`.
+    pub band_preculled: bool,
 }
 
 impl Default for NativeEngineFrame {
@@ -83,8 +93,88 @@ impl Default for NativeEngineFrame {
             clear_color: [0.0, 0.0, 0.0, 0.0],
             preserve_target: false,
             damage_rect: None,
+            band_preculled: false,
         }
     }
+}
+
+/// One horizontal physical-row strip `[y0, y1)` produced by [`compute_band_splits`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeBandRange {
+    /// Zero-based index of this band from the top of the target.
+    pub band_index: usize,
+    /// Inclusive top physical row of the band.
+    pub y0: u32,
+    /// Exclusive bottom physical row of the band (`y1 > y0`).
+    pub y1: u32,
+}
+
+/// Borrowed descriptor for one pre-culled horizontal render band `[y0, y1)`.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeSceneBand<'a> {
+    /// Inclusive top physical row of the band.
+    pub y0: u32,
+    /// Exclusive bottom physical row of the band (`y1 > y0`).
+    pub y1: u32,
+    /// Caller-owned PGS1 scene stream containing only commands intersecting `[y0, y1)`.
+    pub stream: &'a [u8],
+}
+
+/// Computes monotonic horizontal band split edges covering `[0, height]` with
+/// `splits[0] == 0` and `*splits.last() == height`. Interior splits align to
+/// `align` while guaranteeing every band has at least `min_band_height` rows.
+pub fn compute_band_splits(
+    height: u32,
+    requested_bands: usize,
+    align: u32,
+    min_band_height: u32,
+) -> Vec<u32> {
+    if height == 0 {
+        return vec![0, 0];
+    }
+    let safe_min = min_band_height.max(1);
+    let max_bands = (height / safe_min).max(1) as usize;
+    let bands = requested_bands.max(1).min(max_bands);
+    if bands <= 1 {
+        return vec![0, height];
+    }
+    let safe_align = align.max(1);
+    let mut splits = Vec::with_capacity(bands + 1);
+    splits.push(0);
+    for i in 1..bands {
+        let raw = ((height as u64 * i as u64) / bands as u64) as u32;
+        let aligned = (raw / safe_align) * safe_align;
+        let min_y = splits[i - 1] + safe_min;
+        let remaining = ((bands - i) as u32).saturating_mul(safe_min);
+        let max_y = height.saturating_sub(remaining).max(min_y);
+        splits.push(aligned.clamp(min_y, max_y));
+    }
+    splits.push(height);
+    splits
+}
+
+/// Filters horizontal band splits against an optional dirty row span `[dy0, dy1)`.
+pub fn active_bands_for_dirty_rows(
+    splits: &[u32],
+    dirty_rows: Option<(i32, i32)>,
+) -> Vec<NativeBandRange> {
+    if splits.len() < 2 {
+        return Vec::new();
+    }
+    let mut active = Vec::with_capacity(splits.len() - 1);
+    for (band_index, pair) in splits.windows(2).enumerate() {
+        let (y0, y1) = (pair[0], pair[1]);
+        if y1 <= y0 {
+            continue;
+        }
+        if let Some((dy0, dy1)) = dirty_rows
+            && ((y1 as i64) <= (dy0 as i64) || (y0 as i64) >= (dy1 as i64))
+        {
+            continue;
+        }
+        active.push(NativeBandRange { band_index, y0, y1 });
+    }
+    active
 }
 
 #[derive(Clone, Copy)]
@@ -119,6 +209,8 @@ struct LayerSlot {
     scratch_view: Option<wgpu::TextureView>,
     scratch_tex2: Option<wgpu::Texture>,
     scratch_view2: Option<wgpu::TextureView>,
+    scratch_src_tex: Option<wgpu::Texture>,
+    scratch_src_view: Option<wgpu::TextureView>,
 }
 
 impl LayerSlot {
@@ -178,6 +270,8 @@ impl LayerSlot {
             scratch_view: None,
             scratch_tex2: None,
             scratch_view2: None,
+            scratch_src_tex: None,
+            scratch_src_view: None,
         }
     }
 
@@ -216,6 +310,8 @@ impl LayerSlot {
         self.scratch_view = None;
         self.scratch_tex2 = None;
         self.scratch_view2 = None;
+        self.scratch_src_tex = None;
+        self.scratch_src_view = None;
         true
     }
 
@@ -265,42 +361,83 @@ impl LayerSlot {
         self.scratch_view = None;
         self.scratch_tex2 = None;
         self.scratch_view2 = None;
+        self.scratch_src_tex = None;
+        self.scratch_src_view = None;
         true
     }
 
     fn ensure_effect_scratch(&mut self, device: &wgpu::Device) {
-        if self.scratch_tex.is_some() {
-            return;
+        let req_w = self.width.max(1);
+        let req_h = self.height.max(1);
+        let need_src_crop = self.tex_width != req_w || self.tex_height != req_h;
+        let main_ok = self.scratch_tex.as_ref().is_some_and(|t| {
+            let ext = t.size();
+            ext.width == req_w && ext.height == req_h
+        });
+        if !main_ok {
+            let make = |label| {
+                let t = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: req_w,
+                        height: req_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                let v = t.create_view(&Default::default());
+                (t, v)
+            };
+            let (t1, v1) = make("ProGPU effect scratch 1");
+            let (t2, v2) = make("ProGPU effect scratch 2");
+            self.scratch_tex = Some(t1);
+            self.scratch_view = Some(v1);
+            self.scratch_tex2 = Some(t2);
+            self.scratch_view2 = Some(v2);
         }
-        let make = |label| {
-            let t = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: self.width,
-                    height: self.height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
+        if need_src_crop {
+            let src_ok = self.scratch_src_tex.as_ref().is_some_and(|t| {
+                let ext = t.size();
+                ext.width == req_w && ext.height == req_h
             });
-            let v = t.create_view(&Default::default());
-            (t, v)
-        };
-        let (t1, v1) = make("ProGPU effect scratch 1");
-        let (t2, v2) = make("ProGPU effect scratch 2");
-        self.scratch_tex = Some(t1);
-        self.scratch_view = Some(v1);
-        self.scratch_tex2 = Some(t2);
-        self.scratch_view2 = Some(v2);
+            if !src_ok {
+                let t = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("ProGPU effect scratch src"),
+                    size: wgpu::Extent3d {
+                        width: req_w,
+                        height: req_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                let v = t.create_view(&Default::default());
+                self.scratch_src_tex = Some(t);
+                self.scratch_src_view = Some(v);
+            }
+        }
     }
+}
+
+/// Dynamic-offset uniform binding for a single analytic mask or 2..4 mask chain.
+#[derive(Clone, Copy)]
+enum MaskBinding {
+    Single(u32),
+    Chain(u32, u32),
 }
 
 /// High-performance synchronous pure-Rust ProGPU engine for one `wgpu::TextureFormat`.
@@ -311,6 +448,9 @@ pub struct NativeEngine {
     _engine_flags: u64,
     owner_thread: ThreadId,
     pipelines: Arc<SharedPipelineCache>,
+    /// Thread-local cache of resolved render pipelines so hot span encoding never acquires
+    /// `SharedPipelineCache`'s global mutex after initial warm-up.
+    local_render_pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     glyph_outlines: NativeGlyphOutlineRegistry,
 
     // Persistent atlases and caches
@@ -324,7 +464,15 @@ pub struct NativeEngine {
 
     // Persistent grow-only GPU buffers with dirty-range partial uploads
     root_uniform_buf: wgpu::Buffer,
+    last_root_uniforms: Option<[u8; size_of::<GpuUniforms>()]>,
     root_frame_bg: wgpu::BindGroup,
+    mask_uniform_align: usize,
+    mask_uniform_buf: GrowBuffer,
+    mask_uniform_bytes: Vec<u8>,
+    mask_single_bg: Option<wgpu::BindGroup>,
+    mask_chain_bg: Option<wgpu::BindGroup>,
+    mask_bg_gen: u64,
+    span_mask_bindings: Vec<Option<MaskBinding>>,
     brush_buf: GrowBuffer,
     stop_buf: GrowBuffer,
     style_buf: GrowBuffer,
@@ -467,6 +615,8 @@ impl NativeEngine {
         let small = (engine_flags & u64::from(ENGINE_MEMORY_PROFILE_BROWSER)) != 0;
         let v_init = if small { 16 * 1024 } else { 64 * 1024 };
         let i_init = if small { 4 * 1024 } else { 16 * 1024 };
+        let mask_uniform_align =
+            device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
 
         Ok(Self {
             device: device.clone(),
@@ -475,6 +625,7 @@ impl NativeEngine {
             _engine_flags: engine_flags,
             owner_thread: thread::current().id(),
             pipelines,
+            local_render_pipelines: HashMap::with_capacity(32),
             glyph_outlines: NativeGlyphOutlineRegistry::new(),
             glyph_atlas,
             path_atlas,
@@ -484,7 +635,19 @@ impl NativeEngine {
             sentinel_sampler,
             sentinel_tex_bg,
             root_uniform_buf,
+            last_root_uniforms: None,
             root_frame_bg,
+            mask_uniform_align,
+            mask_uniform_buf: GrowBuffer::new(
+                "ProGPU mask uniforms",
+                wgpu::BufferUsages::UNIFORM,
+                16 * 1024,
+            ),
+            mask_uniform_bytes: Vec::new(),
+            mask_single_bg: None,
+            mask_chain_bg: None,
+            mask_bg_gen: u64::MAX,
+            span_mask_bindings: Vec::new(),
             brush_buf: GrowBuffer::new("ProGPU brushes", wgpu::BufferUsages::STORAGE, 16 * 1024),
             stop_buf: GrowBuffer::new("ProGPU stops", wgpu::BufferUsages::STORAGE, 4 * 1024),
             style_buf: GrowBuffer::new("ProGPU text styles", wgpu::BufferUsages::STORAGE, 4 * 1024),
@@ -798,6 +961,44 @@ impl NativeEngine {
         self.render_scene_borrowed(frame, stream, target_view, target_texture)
     }
 
+    /// Zero-copy multi-band borrowed scene render (`progpu_native_engine_render_scene_bands_borrowed`).
+    /// Atomically validates every band descriptor before rendering any band, then renders each
+    /// pre-culled horizontal strip with exact hardware band scissors.
+    pub fn render_scene_bands_borrowed(
+        &mut self,
+        frame: &NativeEngineFrame,
+        bands: &[NativeSceneBand<'_>],
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+    ) -> Result<(), Error> {
+        if frame.width == 0
+            || frame.height == 0
+            || !frame.dpi_scale.is_finite()
+            || frame.dpi_scale <= 0.0
+        {
+            return Err(Error::InvalidInput);
+        }
+        for band in bands {
+            if band.y0 >= band.y1 || band.y1 > frame.height || band.stream.is_empty() {
+                return Err(Error::InvalidInput);
+            }
+            let _ = BorrowedStream::parse(band.stream)?;
+        }
+        for band in bands {
+            let band_frame = NativeEngineFrame {
+                width: frame.width,
+                height: frame.height,
+                dpi_scale: frame.dpi_scale,
+                clear_color: frame.clear_color,
+                preserve_target: true,
+                damage_rect: Some([0, band.y0, frame.width, band.y1 - band.y0]),
+                band_preculled: true,
+            };
+            self.render_scene_borrowed(&band_frame, band.stream, target_view, target_texture)?;
+        }
+        Ok(())
+    }
+
     /// Zero-copy borrowed scene render (`progpu_native_engine_render_scene_borrowed`).
     /// Never copies or retains the input stream bytes.
     pub fn render_scene_borrowed(
@@ -811,6 +1012,7 @@ impl NativeEngine {
             || frame.height == 0
             || !frame.dpi_scale.is_finite()
             || frame.dpi_scale <= 0.0
+            || (frame.band_preculled && frame.damage_rect.is_none())
         {
             return Err(Error::InvalidInput);
         }
@@ -849,6 +1051,7 @@ impl NativeEngine {
             frame.height,
             frame.dpi_scale,
             damage,
+            frame.band_preculled,
             next_frame_index,
             &self.device,
             &self.queue,
@@ -903,6 +1106,7 @@ impl NativeEngine {
             || frame.height == 0
             || !frame.dpi_scale.is_finite()
             || frame.dpi_scale <= 0.0
+            || (frame.band_preculled && frame.damage_rect.is_none())
         {
             return Err(Error::InvalidInput);
         }
@@ -1011,13 +1215,20 @@ impl NativeEngine {
             &mut self.counters,
         );
 
-        // Upload frame uniforms and prepare layer / group-page slots before uploading buffers.
+        // Upload frame uniforms only when dimensions or DPI changed, avoiding a per-frame StagingBuffer.
         let root_u =
             GpuUniforms::ortho(frame.width, frame.height, frame.dpi_scale, [0.0, 0.0], true);
-        self.queue
-            .write_buffer(&self.root_uniform_buf, 0, bytemuck::bytes_of(&root_u));
-        self.counters.buffer_upload_bytes += size_of::<GpuUniforms>() as u64;
-        self.counters.buffer_write_count += 1;
+        let root_bytes = bytemuck::bytes_of(&root_u);
+        if self.last_root_uniforms.as_ref().map(|b| b.as_slice()) != Some(root_bytes) {
+            self.queue
+                .write_buffer(&self.root_uniform_buf, 0, root_bytes);
+            let mut saved = [0u8; size_of::<GpuUniforms>()];
+            saved.copy_from_slice(root_bytes);
+            self.last_root_uniforms = Some(saved);
+            self.counters.buffer_upload_bytes += size_of::<GpuUniforms>() as u64;
+            self.counters.buffer_write_count += 1;
+        }
+        self.mask_uniform_bytes.clear();
 
         self.last_layer_metrics = wire::LayerMetrics::default();
 
@@ -1082,38 +1293,26 @@ impl NativeEngine {
                 ));
                 self.last_layer_metrics.allocation_count += 1;
             }
-            // Pass 1: size all slots to final frame dimensions (no mid-frame reallocs!).
+            // Pass 1: grow each slot to the high-water mark of every PushLayer targeting it
+            // this frame (never shrink a shared slot for an effect layer, which would make
+            // earlier non-effect layers on the same slot exceed the backing texture size!).
             for op in &self.scratch.ops {
                 if let CompiledOp::PushLayer {
                     slot,
                     width,
                     height,
-                    has_effect,
                     ..
                 } = *op
+                    && self.layer_slots[slot].ensure_capacity(
+                        &self.device,
+                        &self.pipelines,
+                        &self.sentinel_sampler,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                        width,
+                        height,
+                    )
                 {
-                    let alloc = if has_effect {
-                        self.layer_slots[slot].ensure_size(
-                            &self.device,
-                            &self.pipelines,
-                            &self.sentinel_sampler,
-                            wgpu::TextureFormat::Rgba8Unorm,
-                            width,
-                            height,
-                        )
-                    } else {
-                        self.layer_slots[slot].ensure_capacity(
-                            &self.device,
-                            &self.pipelines,
-                            &self.sentinel_sampler,
-                            wgpu::TextureFormat::Rgba8Unorm,
-                            width,
-                            height,
-                        )
-                    };
-                    if alloc {
-                        self.last_layer_metrics.allocation_count += 1;
-                    }
+                    self.last_layer_metrics.allocation_count += 1;
                 }
             }
             // Pass 2: finalize layer uniforms and UV scales against each slot's backing texture size.
@@ -2191,8 +2390,12 @@ impl NativeEngine {
                         }
                     }
 
-                    let mask_bg = self.build_mask_bind_group(mask_clips, mask_clip_count);
-                    let effective_mask_count = if mask_bg.is_some() {
+                    let mask_prev = self.mask_uniform_bytes.len();
+                    let mask_binding = self.stage_mask_binding(mask_clips, mask_clip_count);
+                    if mask_binding.is_some() {
+                        self.flush_mask_uniforms(mask_prev);
+                    }
+                    let effective_mask_count = if mask_binding.is_some() {
                         mask_clip_count
                     } else {
                         0
@@ -2293,8 +2496,14 @@ impl NativeEngine {
                     pass.set_pipeline(&pipe);
                     pass.set_bind_group(0, parent_frame_bg, &[]);
                     pass.set_bind_group(1, &self.layer_slots[slot].sample_bg, &[]);
-                    if let Some(ref mbg) = mask_bg {
-                        pass.set_bind_group(2, mbg, &[]);
+                    if let Some(mb) = mask_binding {
+                        bind_mask(
+                            &mut pass,
+                            2,
+                            mb,
+                            self.mask_single_bg.as_ref(),
+                            self.mask_chain_bg.as_ref(),
+                        );
                     }
                     let v_off = u64::from(first_vertex)
                         * (size_of::<crate::geometry::VectorVertex>() as u64);
@@ -2355,6 +2564,16 @@ impl NativeEngine {
         }
     }
 
+    #[inline]
+    fn get_render_pipeline(&mut self, key: PipelineKey) -> wgpu::RenderPipeline {
+        if let Some(p) = self.local_render_pipelines.get(&key) {
+            return p.clone();
+        }
+        let p = self.pipelines.get_render(key, &mut self.counters);
+        self.local_render_pipelines.insert(key, p.clone());
+        p
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn encode_span_pass(
         &mut self,
@@ -2372,46 +2591,17 @@ impl NativeEngine {
             SpanTarget::Root | SpanTarget::GroupPage(_) => self.format,
         };
 
-        // Pre-fetch needed pipelines before borrowing render pass so we avoid
-        // redundant pipeline lookups inside the inner draw loop!
-        let p_solid_opaque = self
-            .pipelines
-            .get_render(PipelineKey::SolidBoxOpaque(pass_format), &mut self.counters);
-        let p_solid_alpha = self
-            .pipelines
-            .get_render(PipelineKey::SolidBoxAlpha(pass_format), &mut self.counters);
-        let p_stroke = if !self.scratch.batched_strokes.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::Stroke(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_monotone_area = if !self.scratch.batched_monotone_areas.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::MonotoneArea(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_upright = if !self.scratch.batched_upright_glyphs.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::TextUpright(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_clip_glyph = if !self.scratch.batched_clip_glyphs.is_empty() {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::TextClip(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
+        // Pre-fetch needed pipelines from thread-local cache (zero Mutex locks after warmup).
+        let p_solid_opaque = self.get_render_pipeline(PipelineKey::SolidBoxOpaque(pass_format));
+        let p_solid_alpha = self.get_render_pipeline(PipelineKey::SolidBoxAlpha(pass_format));
+        let p_stroke = (!self.scratch.batched_strokes.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::Stroke(pass_format)));
+        let p_monotone_area = (!self.scratch.batched_monotone_areas.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::MonotoneArea(pass_format)));
+        let p_upright = (!self.scratch.batched_upright_glyphs.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TextUpright(pass_format)));
+        let p_clip_glyph = (!self.scratch.batched_clip_glyphs.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TextClip(pass_format)));
 
         // Check if any draw in this span uses inline clips on Vector / Texture pipelines.
         let mut need_vec_masked = false;
@@ -2419,7 +2609,7 @@ impl NativeEngine {
         let mut need_tex_inline_clip = false;
         let mut need_tex_masked = false;
         let mut need_tex_chain = false;
-        let mut span_mask_bgs: Vec<Option<wgpu::BindGroup>> = Vec::new();
+        self.span_mask_bindings.clear();
         for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
             match draw {
                 EncodedDraw::AnalyticGeneral {
@@ -2458,9 +2648,10 @@ impl NativeEngine {
             }
         }
         if need_vec_masked || need_vec_chain || need_tex_masked || need_tex_chain {
-            span_mask_bgs.reserve(draws_end - draws_start);
-            for draw in &self.scratch.encoded_draws[draws_start..draws_end] {
-                let bg = match draw {
+            let mask_prev = self.mask_uniform_bytes.len();
+            self.span_mask_bindings.reserve(draws_end - draws_start);
+            for draw_idx in draws_start..draws_end {
+                let mb = match &self.scratch.encoded_draws[draw_idx] {
                     EncodedDraw::AnalyticGeneral {
                         inline_clips,
                         inline_clip_count,
@@ -2482,80 +2673,34 @@ impl NativeEngine {
                         inline_clip_count,
                         ..
                     } if *inline_clip_count > 0 => {
-                        self.build_mask_bind_group(*inline_clips, *inline_clip_count)
+                        let clips = *inline_clips;
+                        let count = *inline_clip_count;
+                        self.stage_mask_binding(clips, count)
                     }
                     _ => None,
                 };
-                span_mask_bgs.push(bg);
+                self.span_mask_bindings.push(mb);
             }
+            self.flush_mask_uniforms(mask_prev);
         }
 
-        let p_vector = if !self.scratch.batched_vector_indices.is_empty()
-            || !self.scratch.batched_path_indices.is_empty()
-        {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::VectorUnmasked(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_vector_masked = if need_vec_masked {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::VectorMasked(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_vector_chain = if need_vec_chain {
-            Some(
-                self.pipelines
-                    .get_render(PipelineKey::VectorChain(pass_format), &mut self.counters),
-            )
-        } else {
-            None
-        };
-        let p_image_ret = if !self.scratch.batched_image_indices.is_empty() {
-            Some(self.pipelines.get_render(
-                PipelineKey::TextureRetainedUnmasked(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_inline_clip = if need_tex_inline_clip {
-            Some(self.pipelines.get_render(
-                PipelineKey::TextureRetainedClip(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_premul = if !self.scratch.batched_image_indices.is_empty() {
-            Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulUnmasked(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_masked = if need_tex_masked {
-            Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulMasked(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
-        let p_image_chain = if need_tex_chain {
-            Some(self.pipelines.get_render(
-                PipelineKey::TexturePremulChain(pass_format),
-                &mut self.counters,
-            ))
-        } else {
-            None
-        };
+        let p_vector = (!self.scratch.batched_vector_indices.is_empty()
+            || !self.scratch.batched_path_indices.is_empty())
+        .then(|| self.get_render_pipeline(PipelineKey::VectorUnmasked(pass_format)));
+        let p_vector_masked = need_vec_masked
+            .then(|| self.get_render_pipeline(PipelineKey::VectorMasked(pass_format)));
+        let p_vector_chain =
+            need_vec_chain.then(|| self.get_render_pipeline(PipelineKey::VectorChain(pass_format)));
+        let p_image_ret = (!self.scratch.batched_image_indices.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedUnmasked(pass_format)));
+        let p_image_inline_clip = need_tex_inline_clip
+            .then(|| self.get_render_pipeline(PipelineKey::TextureRetainedClip(pass_format)));
+        let p_image_premul = (!self.scratch.batched_image_indices.is_empty())
+            .then(|| self.get_render_pipeline(PipelineKey::TexturePremulUnmasked(pass_format)));
+        let p_image_masked = need_tex_masked
+            .then(|| self.get_render_pipeline(PipelineKey::TexturePremulMasked(pass_format)));
+        let p_image_chain = need_tex_chain
+            .then(|| self.get_render_pipeline(PipelineKey::TexturePremulChain(pass_format)));
 
         let (view, target_w, target_h, fast_bg, text_bg, vec_bg, frame_bg) = match target {
             SpanTarget::Root => (
@@ -2573,8 +2718,10 @@ impl NativeEngine {
             ),
             SpanTarget::LayerSlot(s) => (
                 &self.layer_slots[s].view,
-                self.layer_slots[s].width,
-                self.layer_slots[s].height,
+                self.layer_slots[s].width.min(self.layer_slots[s].tex_width),
+                self.layer_slots[s]
+                    .height
+                    .min(self.layer_slots[s].tex_height),
                 self.layer_slots[s].fast_bg.as_ref(),
                 self.layer_slots[s].text_clip_bg.as_ref(),
                 self.layer_slots[s].vector_bg.as_ref(),
@@ -2582,8 +2729,12 @@ impl NativeEngine {
             ),
             SpanTarget::GroupPage(p) => (
                 &self.group_page_slots[p].view,
-                self.group_page_slots[p].width,
-                self.group_page_slots[p].height,
+                self.group_page_slots[p]
+                    .width
+                    .min(self.group_page_slots[p].tex_width),
+                self.group_page_slots[p]
+                    .height
+                    .min(self.group_page_slots[p].tex_height),
                 self.group_page_slots[p].fast_bg.as_ref(),
                 self.group_page_slots[p].text_clip_bg.as_ref(),
                 self.group_page_slots[p].vector_bg.as_ref(),
@@ -2593,8 +2744,8 @@ impl NativeEngine {
                 let ms = self.mask_slot.as_ref().expect("mask_slot");
                 (
                     &ms.view,
-                    ms.width,
-                    ms.height,
+                    ms.width.min(ms.tex_width),
+                    ms.height.min(ms.tex_height),
                     ms.fast_bg.as_ref(),
                     ms.text_clip_bg.as_ref(),
                     ms.vector_bg.as_ref(),
@@ -2625,6 +2776,7 @@ impl NativeEngine {
 
         let mut last_scissor: Option<ScissorRect> = None;
         let mut last_family: u8 = u8::MAX;
+        let mut last_atlas_page: u16 = u16::MAX;
 
         for (local_i, draw) in self.scratch.encoded_draws[draws_start..draws_end]
             .iter()
@@ -2659,7 +2811,7 @@ impl NativeEngine {
                 last_scissor = Some(clamped);
             }
 
-            let mask_bg = span_mask_bgs.get(local_i).and_then(|o| o.as_ref());
+            let mask_binding = self.span_mask_bindings.get(local_i).copied().flatten();
 
             match draw {
                 EncodedDraw::SolidBox {
@@ -2712,37 +2864,49 @@ impl NativeEngine {
                         self.counters.draw_call_count += 1;
                     }
                 }
-                EncodedDraw::UprightGlyph { first, count, .. } => {
+                EncodedDraw::UprightGlyph {
+                    first,
+                    count,
+                    atlas_page,
+                    ..
+                } => {
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb)) = (
                         &p_upright,
                         text_bg,
-                        self.glyph_atlas.bind_group(),
+                        self.glyph_atlas.bind_group_for_page(*atlas_page),
                         self.upright_glyph_buf.buffer(),
                     ) {
-                        if last_family != 3 {
+                        if last_family != 3 || last_atlas_page != *atlas_page {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = 3;
+                            last_atlas_page = *atlas_page;
                         }
                         pass.draw(0..6, *first..(*first + *count));
                         self.counters.draw_call_count += 1;
                     }
                 }
-                EncodedDraw::ClipGlyph { first, count, .. } => {
+                EncodedDraw::ClipGlyph {
+                    first,
+                    count,
+                    atlas_page,
+                    ..
+                } => {
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb)) = (
                         &p_clip_glyph,
                         text_bg,
-                        self.glyph_atlas.bind_group(),
+                        self.glyph_atlas.bind_group_for_page(*atlas_page),
                         self.clip_glyph_buf.buffer(),
                     ) {
-                        if last_family != 4 {
+                        if last_family != 4 || last_atlas_page != *atlas_page {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
                             pass.set_vertex_buffer(0, vb.slice(..));
                             last_family = 4;
+                            last_atlas_page = *atlas_page;
                         }
                         pass.draw(0..6, *first..(*first + *count));
                         self.counters.draw_call_count += 1;
@@ -2754,7 +2918,7 @@ impl NativeEngine {
                     inline_clip_count,
                     ..
                 } => {
-                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_binding) {
                         (1, Some(_)) => (p_vector_masked.as_ref(), true),
                         (2.., Some(_)) => (p_vector_chain.as_ref(), true),
                         _ => (p_vector.as_ref(), false),
@@ -2769,8 +2933,14 @@ impl NativeEngine {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, &self.sentinel_tex_bg, &[]);
-                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
-                                pass.set_bind_group(2, mbg, &[]);
+                            if let Some(mb) = mask_binding.filter(|_| use_mask) {
+                                bind_mask(
+                                    &mut pass,
+                                    2,
+                                    mb,
+                                    self.mask_single_bg.as_ref(),
+                                    self.mask_chain_bg.as_ref(),
+                                );
                             }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -2783,10 +2953,11 @@ impl NativeEngine {
                 EncodedDraw::Path {
                     first_index,
                     index_count,
+                    atlas_page,
                     inline_clip_count,
                     ..
                 } => {
-                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_binding) {
                         (1, Some(_)) => (p_vector_masked.as_ref(), true),
                         (2.., Some(_)) => (p_vector_chain.as_ref(), true),
                         _ => (p_vector.as_ref(), false),
@@ -2794,20 +2965,27 @@ impl NativeEngine {
                     if let (Some(pipe), Some(bg), Some(atlas_bg), Some(vb), Some(ib)) = (
                         pipe,
                         vec_bg,
-                        self.path_atlas.bind_group(),
+                        self.path_atlas.bind_group_for_page(*atlas_page),
                         self.path_vertex_buf.buffer(),
                         self.path_index_buf.buffer(),
                     ) {
-                        if use_mask || last_family != 6 {
+                        if use_mask || last_family != 6 || last_atlas_page != *atlas_page {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, bg, &[]);
                             pass.set_bind_group(1, atlas_bg, &[]);
-                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
-                                pass.set_bind_group(2, mbg, &[]);
+                            if let Some(mb) = mask_binding.filter(|_| use_mask) {
+                                bind_mask(
+                                    &mut pass,
+                                    2,
+                                    mb,
+                                    self.mask_single_bg.as_ref(),
+                                    self.mask_chain_bg.as_ref(),
+                                );
                             }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                             last_family = if use_mask { u8::MAX } else { 6 };
+                            last_atlas_page = *atlas_page;
                         }
                         pass.draw_indexed(*first_index..(*first_index + *index_count), 0, 0..1);
                         self.counters.draw_call_count += 1;
@@ -2841,7 +3019,7 @@ impl NativeEngine {
                             self.counters.draw_call_count += 1;
                         }
                     } else {
-                        let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                        let (pipe, use_mask) = match (*inline_clip_count, mask_binding) {
                             (1, Some(_)) => (p_image_masked.as_ref(), true),
                             (2.., Some(_)) => (p_image_chain.as_ref(), true),
                             _ if *premultiplied => (p_image_premul.as_ref(), false),
@@ -2855,8 +3033,14 @@ impl NativeEngine {
                             pass.set_pipeline(pipe);
                             pass.set_bind_group(0, frame_bg, &[]);
                             pass.set_bind_group(1, bind_group, &[]);
-                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
-                                pass.set_bind_group(2, mbg, &[]);
+                            if let Some(mb) = mask_binding.filter(|_| use_mask) {
+                                bind_mask(
+                                    &mut pass,
+                                    2,
+                                    mb,
+                                    self.mask_single_bg.as_ref(),
+                                    self.mask_chain_bg.as_ref(),
+                                );
                             }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -2873,7 +3057,7 @@ impl NativeEngine {
                     inline_clip_count,
                     ..
                 } => {
-                    let (pipe, use_mask) = match (*inline_clip_count, mask_bg) {
+                    let (pipe, use_mask) = match (*inline_clip_count, mask_binding) {
                         (1, Some(_)) => (p_image_masked.as_ref(), true),
                         (2.., Some(_)) => (p_image_chain.as_ref(), true),
                         _ => (p_image_premul.as_ref(), false),
@@ -2892,8 +3076,14 @@ impl NativeEngine {
                                 &self.group_page_slots[*page as usize].sample_bg,
                                 &[],
                             );
-                            if let Some(mbg) = mask_bg.filter(|_| use_mask) {
-                                pass.set_bind_group(2, mbg, &[]);
+                            if let Some(mb) = mask_binding.filter(|_| use_mask) {
+                                bind_mask(
+                                    &mut pass,
+                                    2,
+                                    mb,
+                                    self.mask_single_bg.as_ref(),
+                                    self.mask_chain_bg.as_ref(),
+                                );
                             }
                             pass.set_vertex_buffer(0, vb.slice(..));
                             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3019,27 +3209,50 @@ impl NativeEngine {
         }
     }
 
-    fn build_mask_bind_group(&self, clips: [u32; 4], count: u8) -> Option<wgpu::BindGroup> {
+    fn stage_mask_binding(&mut self, clips: [u32; 4], count: u8) -> Option<MaskBinding> {
         let count = (count as usize).min(4);
         if count == 0 {
             return None;
         }
         let first = *self.scratch.inline_clips.get(clips[0] as usize)?;
-        let u0 = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ProGPU mask uniform"),
-            size: size_of::<GpuMaskSamplingUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM,
-            mapped_at_creation: true,
-        });
-        u0.slice(..)
-            .get_mapped_range_mut()
-            .expect("mapped mask uniform")
+        let align = self.mask_uniform_align;
+        let off0 = self.mask_uniform_bytes.len();
+        let stride0 = size_of::<GpuMaskSamplingUniforms>().div_ceil(align) * align;
+        self.mask_uniform_bytes.resize(off0 + stride0, 0);
+        self.mask_uniform_bytes[off0..off0 + size_of::<GpuMaskSamplingUniforms>()]
             .copy_from_slice(bytemuck::bytes_of(&first));
-        u0.unmap();
 
         if count == 1 {
-            return Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("ProGPU single mask bg"),
+            return Some(MaskBinding::Single(off0 as u32));
+        }
+
+        let mut chain = GpuMaskChainUniforms::default();
+        for (dst, &clip_idx) in chain.masks.iter_mut().zip(clips[1..count].iter()) {
+            if let Some(m) = self.scratch.inline_clips.get(clip_idx as usize) {
+                *dst = *m;
+            }
+        }
+        let off1 = self.mask_uniform_bytes.len();
+        let stride1 = size_of::<GpuMaskChainUniforms>().div_ceil(align) * align;
+        self.mask_uniform_bytes.resize(off1 + stride1, 0);
+        self.mask_uniform_bytes[off1..off1 + size_of::<GpuMaskChainUniforms>()]
+            .copy_from_slice(bytemuck::bytes_of(&chain));
+        Some(MaskBinding::Chain(off0 as u32, off1 as u32))
+    }
+
+    fn flush_mask_uniforms(&mut self, prev_len: usize) {
+        let total = self.mask_uniform_bytes.len();
+        if total <= prev_len {
+            return;
+        }
+        let grew = self.mask_uniform_buf.ensure(&self.device, total as u64);
+        let buf = self.mask_uniform_buf.buffer().expect("mask_uniform_buf");
+        if grew || self.mask_bg_gen != self.mask_uniform_buf.generation() {
+            self.queue.write_buffer(buf, 0, &self.mask_uniform_bytes);
+            self.counters.buffer_upload_bytes += total as u64;
+            self.counters.buffer_write_count += 1;
+            self.mask_single_bg = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU single mask dynamic bg"),
                 layout: &self.pipelines.layouts.mask_binding,
                 entries: &[
                     wgpu::BindGroupEntry {
@@ -3052,55 +3265,83 @@ impl NativeEngine {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: u0.as_entire_binding(),
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: buf,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(
+                                size_of::<GpuMaskSamplingUniforms>() as u64
+                            ),
+                        }),
                     },
                 ],
             }));
+            self.mask_chain_bg = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ProGPU chain mask dynamic bg"),
+                layout: &self.pipelines.layouts.mask_chain_binding,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Sampler(&self.sentinel_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self._sentinel_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: buf,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(
+                                size_of::<GpuMaskSamplingUniforms>() as u64
+                            ),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: buf,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(
+                                size_of::<GpuMaskChainUniforms>() as u64
+                            ),
+                        }),
+                    },
+                ],
+            }));
+            self.mask_bg_gen = self.mask_uniform_buf.generation();
+        } else {
+            let slice = &self.mask_uniform_bytes[prev_len..total];
+            self.queue.write_buffer(buf, prev_len as u64, slice);
+            self.counters.buffer_upload_bytes += slice.len() as u64;
+            self.counters.buffer_write_count += 1;
         }
+    }
+}
 
-        let mut chain = GpuMaskChainUniforms::default();
-        for (dst, &clip_idx) in chain.masks.iter_mut().zip(clips[1..count].iter()) {
-            if let Some(m) = self.scratch.inline_clips.get(clip_idx as usize) {
-                *dst = *m;
+#[inline]
+fn bind_mask<'p>(
+    pass: &mut wgpu::RenderPass<'p>,
+    group: u32,
+    binding: MaskBinding,
+    single_bg: Option<&'p wgpu::BindGroup>,
+    chain_bg: Option<&'p wgpu::BindGroup>,
+) {
+    match binding {
+        MaskBinding::Single(off0) => {
+            if let Some(bg) = single_bg {
+                pass.set_bind_group(group, bg, &[off0]);
             }
         }
-        let u_chain = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ProGPU mask chain uniform"),
-            size: size_of::<GpuMaskChainUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM,
-            mapped_at_creation: true,
-        });
-        u_chain
-            .slice(..)
-            .get_mapped_range_mut()
-            .expect("mapped mask chain uniform")
-            .copy_from_slice(bytemuck::bytes_of(&chain));
-        u_chain.unmap();
-
-        Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ProGPU chain mask bg"),
-            layout: &self.pipelines.layouts.mask_chain_binding,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Sampler(&self.sentinel_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self._sentinel_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: u0.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: u_chain.as_entire_binding(),
-                },
-            ],
-        }))
+        MaskBinding::Chain(off0, off1) => {
+            if let Some(bg) = chain_bg {
+                pass.set_bind_group(group, bg, &[off0, off1]);
+            }
+        }
     }
+}
 
+impl NativeEngine {
     #[allow(clippy::too_many_arguments)]
     fn blit_root_dest_to_layer_slot(
         &mut self,
@@ -3432,8 +3673,25 @@ impl NativeEngine {
             return;
         }
         self.layer_slots[slot_idx].ensure_effect_scratch(&self.device);
-        let w = self.layer_slots[slot_idx].width;
-        let h = self.layer_slots[slot_idx].height;
+        let w = self.layer_slots[slot_idx]
+            .width
+            .min(self.layer_slots[slot_idx].tex_width);
+        let h = self.layer_slots[slot_idx]
+            .height
+            .min(self.layer_slots[slot_idx].tex_height);
+        let exact_size =
+            self.layer_slots[slot_idx].tex_width == w && self.layer_slots[slot_idx].tex_height == h;
+        if !exact_size && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex {
+            encoder.copy_texture_to_texture(
+                self.layer_slots[slot_idx].texture.as_image_copy(),
+                src_tex.as_image_copy(),
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let h_pipe = if do_x {
             Some(
                 self.pipelines
@@ -3453,6 +3711,11 @@ impl NativeEngine {
         let u_x = do_x.then(|| self.make_blur_uniform(sigma_x, kernel_type));
         let u_y = do_y.then(|| self.make_blur_uniform(sigma_y, kernel_type));
         let slot = &self.layer_slots[slot_idx];
+        let src_view = if exact_size {
+            &slot.view
+        } else {
+            slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+        };
         let (Some(v1), Some(v2), Some(t1), Some(t2)) = (
             &slot.scratch_view,
             &slot.scratch_view2,
@@ -3470,7 +3733,7 @@ impl NativeEngine {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                            resource: wgpu::BindingResource::TextureView(src_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -3521,7 +3784,7 @@ impl NativeEngine {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                            resource: wgpu::BindingResource::TextureView(src_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -3551,7 +3814,7 @@ impl NativeEngine {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&slot.view),
+                            resource: wgpu::BindingResource::TextureView(src_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -3599,8 +3862,25 @@ impl NativeEngine {
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.layer_slots[slot_idx].ensure_effect_scratch(&self.device);
-        let w = self.layer_slots[slot_idx].width;
-        let h = self.layer_slots[slot_idx].height;
+        let w = self.layer_slots[slot_idx]
+            .width
+            .min(self.layer_slots[slot_idx].tex_width);
+        let h = self.layer_slots[slot_idx]
+            .height
+            .min(self.layer_slots[slot_idx].tex_height);
+        let exact_size =
+            self.layer_slots[slot_idx].tex_width == w && self.layer_slots[slot_idx].tex_height == h;
+        if !exact_size && let Some(src_tex) = &self.layer_slots[slot_idx].scratch_src_tex {
+            encoder.copy_texture_to_texture(
+                self.layer_slots[slot_idx].texture.as_image_copy(),
+                src_tex.as_image_copy(),
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let do_x = sigma_x.is_finite() && sigma_x > 0.0;
         let do_y = sigma_y.is_finite() && sigma_y > 0.0;
 
@@ -3615,6 +3895,11 @@ impl NativeEngine {
                 .pipelines
                 .get_compute(PipelineKey::BlurVertical, &mut self.counters);
             let slot = &self.layer_slots[slot_idx];
+            let src_view = if exact_size {
+                &slot.view
+            } else {
+                slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+            };
             let (Some(v1), Some(v2)) = (&slot.scratch_view, &slot.scratch_view2) else {
                 return;
             };
@@ -3624,7 +3909,7 @@ impl NativeEngine {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                        resource: wgpu::BindingResource::TextureView(src_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3672,6 +3957,11 @@ impl NativeEngine {
                 .pipelines
                 .get_compute(PipelineKey::BlurHorizontal, &mut self.counters);
             let slot = &self.layer_slots[slot_idx];
+            let src_view = if exact_size {
+                &slot.view
+            } else {
+                slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+            };
             let Some(v2) = &slot.scratch_view2 else {
                 return;
             };
@@ -3681,7 +3971,7 @@ impl NativeEngine {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                        resource: wgpu::BindingResource::TextureView(src_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3708,6 +3998,11 @@ impl NativeEngine {
                 .pipelines
                 .get_compute(PipelineKey::BlurVertical, &mut self.counters);
             let slot = &self.layer_slots[slot_idx];
+            let src_view = if exact_size {
+                &slot.view
+            } else {
+                slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+            };
             let Some(v2) = &slot.scratch_view2 else {
                 return;
             };
@@ -3717,7 +4012,7 @@ impl NativeEngine {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&slot.view),
+                        resource: wgpu::BindingResource::TextureView(src_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3774,6 +4069,11 @@ impl NativeEngine {
             .pipelines
             .get_compute(PipelineKey::DropShadowCompose, &mut self.counters);
         let slot = &self.layer_slots[slot_idx];
+        let src_view = if exact_size {
+            &slot.view
+        } else {
+            slot.scratch_src_view.as_ref().unwrap_or(&slot.view)
+        };
         let (Some(v1), Some(v2), Some(t1)) =
             (&slot.scratch_view, &slot.scratch_view2, &slot.scratch_tex)
         else {
@@ -3785,7 +4085,7 @@ impl NativeEngine {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&slot.view),
+                    resource: wgpu::BindingResource::TextureView(src_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -3851,4 +4151,144 @@ fn create_layer_texture(
     });
     let view = tex.create_view(&Default::default());
     (tex, view)
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::*;
+    use crate::native_scene::builder::NativeBandSceneRecorder;
+    use crate::native_scene::wire;
+
+    #[test]
+    fn band_splits_are_monotone_aligned_and_cover_height() {
+        let splits = compute_band_splits(900, 4, 16, 64);
+        assert_eq!(splits.len(), 5);
+        assert_eq!(splits[0], 0);
+        assert_eq!(*splits.last().unwrap(), 900);
+        for w in splits.windows(2) {
+            assert!(w[0] < w[1]);
+        }
+        for &interior in &splits[1..splits.len() - 1] {
+            assert_eq!(interior % 16, 0);
+        }
+        assert_eq!(compute_band_splits(0, 4, 16, 64), vec![0, 0]);
+        assert!(active_bands_for_dirty_rows(&[0, 0], None).is_empty());
+        assert_eq!(compute_band_splits(10, 4, 16, 64), vec![0, 10]);
+    }
+
+    #[test]
+    fn dirty_rows_filter_only_intersecting_bands() {
+        let splits = compute_band_splits(800, 4, 16, 64);
+        assert_eq!(splits, vec![0, 192, 400, 592, 800]);
+        let mid = active_bands_for_dirty_rows(&splits, Some((210, 390)));
+        assert_eq!(
+            mid,
+            vec![NativeBandRange {
+                band_index: 1,
+                y0: 192,
+                y1: 400
+            }]
+        );
+        let edge = active_bands_for_dirty_rows(&splits, Some((399, 401)));
+        assert_eq!(edge.len(), 2);
+        assert_eq!(edge[0].band_index, 1);
+        assert_eq!(edge[1].band_index, 2);
+    }
+
+    #[test]
+    fn band_scene_recorder_filters_commands_and_recycles_buffers() {
+        let mut recorder = NativeBandSceneRecorder::new(500);
+        let rects = [
+            (10.0f32, 20.0f32),
+            (110.0, 20.0),
+            (210.0, 20.0),
+            (310.0, 20.0),
+            (88.0, 24.0),
+        ];
+        let bands = recorder
+            .record_in_bands(400, 4, 1, None, 16, 64, |_idx, y0, y1, b| {
+                for &(y, h) in &rects {
+                    if y + h <= y0 as f32 || y >= y1 as f32 {
+                        continue;
+                    }
+                    let prim = wire::AnalyticPrimitive {
+                        kind: wire::constants::PRIMITIVE_RECTANGLE,
+                        x: 8.0,
+                        y,
+                        width: 32.0,
+                        height: h,
+                        color: wire::Color {
+                            r: 1.0,
+                            g: 0.25,
+                            b: 0.5,
+                            a: 1.0,
+                        },
+                        transform: wire::Affine2d {
+                            m11: 1.0,
+                            m22: 1.0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    b.draw_analytic(
+                        &[prim],
+                        &[],
+                        wire::ImageRect {
+                            x: 8.0,
+                            y,
+                            width: 32.0,
+                            height: h,
+                        },
+                        crate::native_scene::NO_INDEX,
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("record 4 bands");
+        assert_eq!(bands.len(), 4);
+        assert_eq!(
+            bands
+                .iter()
+                .map(|b| b.metrics.command_count)
+                .collect::<Vec<_>>(),
+            vec![2, 2, 1, 1]
+        );
+
+        let dirty = recorder
+            .record_in_bands(400, 4, 2, Some((220, 280)), 16, 64, |_idx, y0, _y1, b| {
+                let prim = wire::AnalyticPrimitive {
+                    kind: wire::constants::PRIMITIVE_RECTANGLE,
+                    x: 8.0,
+                    y: y0 as f32,
+                    width: 32.0,
+                    height: 16.0,
+                    color: wire::Color {
+                        r: 0.2,
+                        g: 0.8,
+                        b: 0.4,
+                        a: 1.0,
+                    },
+                    transform: wire::Affine2d {
+                        m11: 1.0,
+                        m22: 1.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                b.draw_analytic(
+                    &[prim],
+                    &[],
+                    wire::ImageRect {
+                        x: 8.0,
+                        y: y0 as f32,
+                        width: 32.0,
+                        height: 16.0,
+                    },
+                    crate::native_scene::NO_INDEX,
+                )
+            })
+            .expect("record dirty band");
+        assert_eq!(dirty.len(), 1);
+        assert!(dirty[0].y0 <= 220 && dirty[0].y1 >= 280);
+    }
 }

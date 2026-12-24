@@ -174,6 +174,7 @@ public static unsafe class NativeTextShapingInterop
         fixed (NativeTextFeature* features = input.Features)
         fixed (short* coordinates = input.NormalizedCoordinates)
         fixed (byte* normalizationData = input.NormalizationData)
+        fixed (NativeTextShapeRequirements* requirementsPtr = &requirements)
         {
             NativeTextShapeRequest request = CreateRequest(
                 in input,
@@ -186,7 +187,7 @@ public static unsafe class NativeTextShapingInterop
                 normalizationData);
             return NativeMethods.GetTextShapeRequirements(
                 &request,
-                (NativeTextShapeRequirements*)Unsafe.AsPointer(ref requirements));
+                requirementsPtr);
         }
     }
 
@@ -209,6 +210,7 @@ public static unsafe class NativeTextShapingInterop
         fixed (byte* normalizationData = input.NormalizationData)
         fixed (NativeTextShapingGlyph* glyphOutput = glyphs)
         fixed (byte* scratchData = scratch)
+        fixed (NativeTextShapeResult* resultPtr = &result)
         {
             NativeTextShapeRequest request = CreateRequest(
                 in input,
@@ -225,7 +227,7 @@ public static unsafe class NativeTextShapingInterop
                 checked((uint)glyphs.Length),
                 scratchData,
                 checked((nuint)scratch.Length),
-                (NativeTextShapeResult*)Unsafe.AsPointer(ref result));
+                resultPtr);
         }
     }
 
@@ -402,10 +404,13 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
                 coordinates,
                 null,
                 includeOwnedResources: false);
-            return NativeMethods.GetTextContextShapeRequirements(
-                handle,
-                &request,
-                (NativeTextShapeRequirements*)Unsafe.AsPointer(ref requirements));
+            fixed (NativeTextShapeRequirements* requirementsPtr = &requirements)
+            {
+                return NativeMethods.GetTextContextShapeRequirements(
+                    handle,
+                    &request,
+                    requirementsPtr);
+            }
         }
     }
 
@@ -428,6 +433,7 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
         fixed (short* coordinates = input.NormalizedCoordinates)
         fixed (NativeTextShapingGlyph* glyphOutput = glyphs)
         fixed (byte* scratchData = scratch)
+        fixed (NativeTextShapeResult* resultPtr = &result)
         {
             NativeTextShapeRequest request = NativeTextShapingInterop.CreateRequest(
                 in input,
@@ -446,7 +452,7 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
                 checked((uint)glyphs.Length),
                 scratchData,
                 checked((nuint)scratch.Length),
-                (NativeTextShapeResult*)Unsafe.AsPointer(ref result));
+                resultPtr);
         }
     }
 
@@ -466,6 +472,7 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
         fixed (NativeTextScalar* postContext = input.PostContext)
         fixed (NativeTextFeature* features = input.Features)
         fixed (short* coordinates = input.NormalizedCoordinates)
+        fixed (NativeTextParagraphRequirements* requirementsPtr = &requirements)
         {
             NativeTextShapeRequest shaping = NativeTextShapingInterop.CreateRequest(
                 in input,
@@ -483,7 +490,7 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
                 handle,
                 &shaping,
                 &layout,
-                (NativeTextParagraphRequirements*)Unsafe.AsPointer(ref requirements));
+                requirementsPtr);
         }
     }
 
@@ -509,6 +516,7 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
         fixed (NativePositionedTextGlyph* positioned = glyphs)
         fixed (NativePositionedTextLine* positionedLines = lines)
         fixed (byte* scratchData = scratch)
+        fixed (NativeTextParagraphResult* resultPtr = &result)
         {
             NativeTextShapeRequest shaping = NativeTextShapingInterop.CreateRequest(
                 in input,
@@ -532,7 +540,7 @@ public sealed unsafe partial class NativeTextShapingContext : IDisposable
                 checked((uint)lines.Length),
                 scratchData,
                 checked((nuint)scratch.Length),
-                (NativeTextParagraphResult*)Unsafe.AsPointer(ref result));
+                resultPtr);
         }
     }
 
