@@ -1,0 +1,106 @@
+# Trusted Publishing Setup Guide (NuGet.org & crates.io)
+
+All GitHub-side configuration — GitHub Environments (`nuget-org` and `crates-io`) with custom branch/tag deployment protection policies, `NUGET_USER` variables, `id-token: write` OIDC permissions, and release workflows — is **already configured** across `wieslawsoltes/ProGPU`, `wieslawsoltes/LibreWPF`, and `wieslawsoltes/LibreWinForms`.
+
+You only need to register the policies in the **NuGet.org** and **crates.io** web UIs below.
+
+---
+
+## Part 1: NuGet.org Trusted Publishing (All 3 Repositories)
+
+1. Sign in to [https://www.nuget.org](https://www.nuget.org) as **`wieslawsoltes`**.
+2. Open **Account -> Trusted Publishing**: [https://www.nuget.org/account/trustedpublishing](https://www.nuget.org/account/trustedpublishing).
+3. Click **Create** and add each of the three policies below verbatim:
+
+| Field | Policy 1: ProGPU | Policy 2: LibreWPF | Policy 3: LibreWinForms |
+|---|---|---|---|
+| **Policy Name** | `ProGPU GitHub Actions Release` | `LibreWPF GitHub Actions Release` | `LibreWinForms GitHub Actions Release` |
+| **Package Owner** | `wieslawsoltes` | `wieslawsoltes` | `wieslawsoltes` |
+| **Repository Owner** | `wieslawsoltes` | `wieslawsoltes` | `wieslawsoltes` |
+| **Repository** | `ProGPU` | `LibreWPF` | `LibreWinForms` |
+| **Workflow File** | `release.yml` | `progpu-wpf-release.yml` | `librewinforms-release.yml` |
+| **Environment** | `nuget-org` | `nuget-org` | `nuget-org` |
+
+> **Important:** Use the workflow filename only (without `.github/workflows/`) and exact repository casing (`ProGPU`, `LibreWPF`, `LibreWinForms`).
+
+### Verify & Retire Legacy `NUGET_API_KEY` Secrets
+
+On the next tag release (`v*`, `librewpf-v*`, `librewinforms-v*`), check the **Resolve NuGet publish API key** step log for:
+
+```text
+Using short-lived NuGet.org Trusted Publishing (OIDC) API key.
+```
+
+Once confirmed, delete the static `NUGET_API_KEY` secrets so workflows fail closed on OIDC-only authentication:
+
+```bash
+gh secret delete NUGET_API_KEY -R wieslawsoltes/ProGPU
+gh secret delete NUGET_API_KEY -R wieslawsoltes/LibreWPF
+gh secret delete NUGET_API_KEY -R wieslawsoltes/LibreWinForms
+```
+
+Then revoke the old API key at [https://www.nuget.org/account/apikeys](https://www.nuget.org/account/apikeys).
+
+---
+
+## Part 2: crates.io Trusted Publishing (`wieslawsoltes/ProGPU`)
+
+The ProGPU Rust workspace publishes three crates in dependency order via `.github/workflows/crates-release.yml`:
+1. `progpu-freetype`
+2. `progpu-windows-path`
+3. `progpu`
+
+> **Important (first-time crate creation on crates.io):** crates.io Trusted Publishing attaches to existing crates — brand-new crates must be published once manually before their Trusted Publishing settings page appears (or using a temporary scoped `publish-new` token).
+
+### Step 2A: Initial Publish of New Crates (One-Time Only)
+
+If the crates do not exist on crates.io yet, publish their initial version once from a local checkout (or via a short-lived `publish-new` token):
+
+```bash
+cargo login
+cargo publish --locked -p progpu-freetype
+cargo publish --locked -p progpu-windows-path
+cargo publish --locked -p progpu
+```
+
+### Step 2B: Add Trusted Publishing Policy on crates.io
+
+For **each** of the three crates (`progpu-freetype`, `progpu-windows-path`, `progpu`):
+
+1. Open `https://crates.io/crates/<crate-name>/settings` (signed in as crate owner).
+2. Under **Trusted Publishing**, click **Add** -> **GitHub Actions**.
+3. Fill in these exact values:
+
+| Field | Value |
+|---|---|
+| **Repository owner** | `wieslawsoltes` |
+| **Repository name** | `ProGPU` |
+| **Workflow filename** | `crates-release.yml` |
+| **Environment name** | `crates-io` |
+
+4. Save. Subsequent releases triggered via tag `rust-v*` (or `workflow_dispatch` on `main` with `dry_run: false`) will authenticate automatically via `rust-lang/crates-io-auth-action@v1` with **zero static secrets**.
+
+### Optional: Clean Up Any Temporary `CARGO_REGISTRY_TOKEN`
+
+If you added a temporary `CARGO_REGISTRY_TOKEN` secret for initial bootstrap, remove it once Trusted Publishing is active:
+
+```bash
+gh secret delete CARGO_REGISTRY_TOKEN -R wieslawsoltes/ProGPU
+```
+
+---
+
+## Summary of What Was Already Configured Automatically
+
+- **GitHub Environments & Branch/Tag Protection Policies** (created via `gh api`):
+  - `wieslawsoltes/ProGPU` -> `nuget-org` (`branch: main`, `tag: v*`)
+  - `wieslawsoltes/ProGPU` -> `crates-io` (`branch: main`, `tag: rust-v*`, `tag: v*`)
+  - `wieslawsoltes/LibreWPF` -> `nuget-org` (`branch: progpu-rendering-port`, `tag: librewpf-v*`)
+  - `wieslawsoltes/LibreWinForms` -> `nuget-org` (`branch: librewinforms-progpu-port`, `tag: librewinforms-v*`)
+- **GitHub Variables**: `NUGET_USER=wieslawsoltes` set at repo and `nuget-org` environment level on all three repos.
+- **Workflows**:
+  - `wieslawsoltes/ProGPU/.github/workflows/release.yml` (`NuGet/login@v1` + `nuget-org` + `id-token: write`)
+  - `wieslawsoltes/ProGPU/.github/workflows/crates-release.yml` (`rust-lang/crates-io-auth-action@v1` + `crates-io` + `id-token: write`)
+  - `wieslawsoltes/LibreWPF/.github/workflows/progpu-wpf-release.yml` (`NuGet/login@v1` + `nuget-org` + `id-token: write`)
+  - `wieslawsoltes/LibreWinForms/.github/workflows/librewinforms-release.yml` (`NuGet/login@v1` + `nuget-org` + `id-token: write`)
+- **GitHub CLI (`gh`)**: Default repositories configured locally across all three checkouts (`gh repo set-default`).

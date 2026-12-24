@@ -238,7 +238,7 @@ Publishing to NuGet.org is intentionally gated:
 
 - Manual workflow runs push only when the `publish` input is true.
 - Tag runs that match `v*` push after validation.
-- The `publish` job uses GitHub Environment `nuget-org` with `id-token: write` and `NuGet/login@v1` (NuGet.org Trusted Publishing OIDC, using `vars.NUGET_USER`), falling back to `secrets.NUGET_API_KEY` only while transitioning to Trusted Publishing. See [docs/nuget-trusted-publishing.md](nuget-trusted-publishing.md).
+- The `publish` job uses GitHub Environment `nuget-org` with `id-token: write` and `NuGet/login@v1` (NuGet.org Trusted Publishing OIDC, using `vars.NUGET_USER`), falling back to `secrets.NUGET_API_KEY` only while transitioning to Trusted Publishing. Rust crates use `.github/workflows/crates-release.yml` with GitHub Environment `crates-io` and `rust-lang/crates-io-auth-action@v1`. See [docs/trusted-publishing.md](trusted-publishing.md).
 
 The publish step uses `dotnet nuget push --skip-duplicate` against `https://api.nuget.org/v3/index.json`.
 Tag runs create the matching GitHub Release with `gh release create --generate-notes` and attach the built `.nupkg` and `.snupkg` assets.
