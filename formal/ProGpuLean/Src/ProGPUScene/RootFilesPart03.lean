@@ -54,4 +54,37 @@ theorem wpf_shader_effect_params_lifecycle_close_fail_closed (s : ProGpuLean.Cor
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- Model of the incremental scene page cache: each page is `(visual, lastUsedFrame)`. -/
+def incrementalPageVisualUsedSince (pages : List (Nat × Nat)) (visual frame : Nat) : Bool :=
+  pages.any (fun page => page.1 == visual && decide (frame ≤ page.2))
+
+/-- Pages that survive the start of a full compile: those of a visual with at least one page used
+    since the previous full compile. -/
+def incrementalPagesAfterCompileStart (pages : List (Nat × Nat)) (frame : Nat) : List (Nat × Nat) :=
+  pages.filter (fun page => incrementalPageVisualUsedSince pages page.1 frame)
+
+/-- `src/ProGPU.Scene/Compositor.IncrementalPages.cs` (L1316-L1349): `BeginIncrementalScenePageCompile`
+    judges visuals, not pages. A visual with any page used since the previous full compile keeps every
+    variant, and every page that survives belongs to such a visual, so the pages of a replaced branch
+    (never reached again) are all removed. -/
+theorem compositor_incremental_pages_compile_start_keeps_used_visuals_only
+    (pages : List (Nat × Nat)) (frame : Nat) :
+    (∀ used ∈ pages, frame ≤ used.2 → ∀ variant ∈ pages, variant.1 = used.1 →
+      variant ∈ incrementalPagesAfterCompileStart pages frame) ∧
+    (∀ kept ∈ incrementalPagesAfterCompileStart pages frame,
+      ∃ used ∈ pages, used.1 = kept.1 ∧ frame ≤ used.2) := by
+  constructor
+  · intro used hused hframe variant hvariant hsame
+    simp only [incrementalPagesAfterCompileStart, List.mem_filter]
+    refine ⟨hvariant, ?_⟩
+    simp only [incrementalPageVisualUsedSince, List.any_eq_true]
+    exact ⟨used, hused, by simp [hsame, hframe]⟩
+  · intro kept hkept
+    simp only [incrementalPagesAfterCompileStart, List.mem_filter] at hkept
+    obtain ⟨_, hany⟩ := hkept
+    simp only [incrementalPageVisualUsedSince, List.any_eq_true] at hany
+    obtain ⟨used, hused, hcond⟩ := hany
+    simp at hcond
+    exact ⟨used, hused, hcond.1, hcond.2⟩
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03

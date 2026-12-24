@@ -185,6 +185,96 @@ public sealed class LayerRenderTests
     }
 
     [Fact]
+    public void IncrementalPagesDropPagesOfVisualsTheLastCompileDidNotReach()
+    {
+        var options = CompositorOptions.Default with
+        {
+            EnableGpuHitTesting = false,
+            PrimarySampleCount = 1
+        };
+        using var window = new HeadlessWindow(64, 64, options);
+        var kept = new OwnedPageVisual(
+            new Vector4(1f, 0f, 0f, 1f),
+            new Vector2(4f, 4f));
+        var removed = new OwnedPageVisual(
+            new Vector4(0f, 1f, 0f, 1f),
+            new Vector2(36f, 4f));
+        var host = new IncrementalPageHost(kept, removed);
+        window.Content = host;
+
+        try
+        {
+            window.Render();
+            Assert.Equal(2, window.Compositor.Metrics.IncrementalScenePageCount);
+
+            // The removed visual's page was still used by the previous full compile.
+            host.RemoveChild(removed);
+            kept.Invalidate();
+            window.Render();
+            Assert.Equal(2, window.Compositor.Metrics.IncrementalScenePageCount);
+
+            // Now the previous full compile did not reach it: only the kept visual's page stays.
+            kept.Invalidate();
+            window.Render();
+            Assert.Equal(1, window.Compositor.Metrics.IncrementalScenePageCount);
+            byte[] pixels = window.ReadPixels();
+            AssertRed(ReadPixel(pixels, window.Width, 12, 12));
+        }
+        finally
+        {
+            window.Content = null;
+        }
+    }
+
+    [Fact]
+    public void IncrementalPagesDoNotKeepARefusedVisualOfAReplacedBranchAlive()
+    {
+        var options = CompositorOptions.Default with
+        {
+            EnableGpuHitTesting = false,
+            PrimarySampleCount = 1
+        };
+        using var window = new HeadlessWindow(64, 64, options);
+        var kept = new OwnedPageVisual(
+            new Vector4(1f, 0f, 0f, 1f),
+            new Vector2(4f, 4f));
+        var host = new IncrementalPageHost(kept);
+        window.Content = host;
+
+        try
+        {
+            // The host replaces the branch; the refused visual below it keeps its parent.
+            WeakReference refused = RenderAndReplaceRefusedBranch(window, host);
+            for (int frame = 0; frame < 3; frame++)
+            {
+                kept.Invalidate();
+                window.Render();
+            }
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(refused.IsAlive);
+        }
+        finally
+        {
+            window.Content = null;
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference RenderAndReplaceRefusedBranch(HeadlessWindow window, IncrementalPageHost host)
+    {
+        var refused = new RefusedPageVisual();
+        var branch = new IncrementalPageHost(refused);
+        host.AddChild(branch);
+        window.Render();
+        host.RemoveChild(branch);
+        Assert.Same(branch, refused.Parent);
+        return new WeakReference(refused);
+    }
+
+    [Fact]
     public void IncrementalPagesMergeCompatibleRetainedTextureDraws()
     {
         var options = CompositorOptions.Default with
@@ -1443,6 +1533,33 @@ public sealed class LayerRenderTests
                 new SolidColorBrush(color),
                 null,
                 new Rect(0f, 0f, 20f, 20f));
+        }
+
+        public DrawingContext GetOrUpdateRenderCommandCache() => _commands;
+    }
+
+    // Its commands cannot be held by a page, so the compositor notes that it refused this content.
+    private sealed class RefusedPageVisual : FrameworkElement,
+        IIncrementalRenderCommandCache
+    {
+        private readonly DrawingContext _commands = new();
+
+        public RefusedPageVisual()
+        {
+            Width = 20f;
+            Height = 20f;
+            Transform = Matrix4x4.CreateTranslation(36f, 4f, 0f);
+            var clip = new PathGeometry();
+            var figure = new PathFigure(new Vector2(0f, 0f)) { IsClosed = true };
+            figure.Segments.Add(new LineSegment(new Vector2(20f, 0f)));
+            figure.Segments.Add(new LineSegment(new Vector2(0f, 20f)));
+            clip.Figures.Add(figure);
+            _commands.PushGeometryClip(clip);
+            _commands.DrawRectangle(
+                new SolidColorBrush(new Vector4(0f, 1f, 0f, 1f)),
+                null,
+                new Rect(0f, 0f, 20f, 20f));
+            _commands.PopGeometryClip();
         }
 
         public DrawingContext GetOrUpdateRenderCommandCache() => _commands;
