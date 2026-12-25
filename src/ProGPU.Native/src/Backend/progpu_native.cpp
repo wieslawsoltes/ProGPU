@@ -813,7 +813,7 @@ progpu_native_status progpu_native_engine_render_scene(
         engine->has_profiler_hooks ? &engine->profiler_hooks : nullptr;
     const progpu::rhi::profiler_scope frame_scope(hooks, 0xFF2E86C1U, "ProGPU::RenderScene");
     if (engine->zero_alloc_mode) {
-        engine->zero_alloc_ring.begin_frame(engine->frame_counters.current.frame_index + 1U);
+        engine->zero_alloc_ring.begin_frame(engine->frame_counters.frames + 1U);
     }
     const progpu::native::frame_counter_frame counted(
         *engine->webgpu_dispatch.counters);
