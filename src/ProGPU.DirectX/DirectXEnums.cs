@@ -6,7 +6,10 @@ public enum DxFeatureLevel
     Direct3D10_0,
     Direct3D10_1,
     Direct3D11_0,
-    Direct3D11_1
+    Direct3D11_1,
+    Direct3D12_0,
+    Direct3D12_1,
+    Direct3D12_2
 }
 
 public enum DxResourceFormat

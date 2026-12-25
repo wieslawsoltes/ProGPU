@@ -690,6 +690,27 @@
       "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx_scissor_clamp_within_target"
     },
     {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_signature_stride_isg1",
+      "file": "src/ProGPU.DirectX/ProGpuDirectXShaderBytecode.cs",
+      "pattern": "\\(true, true\\) => (32)u,",
+      "expected": "32",
+      "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx_signature_entry_stride_exact"
+    },
+    {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_bytecode_translator_cursor",
+      "file": "src/ProGPU.DirectX/ProGpuDirectXBytecodeTranslator.cs",
+      "pattern": "internal static class (ProGpuDirectXBytecodeTranslator)",
+      "expected": "ProGpuDirectXBytecodeTranslator",
+      "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx_dxbc_token_cursor_progress"
+    },
+    {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x12_fence_signal",
+      "file": "src/ProGPU.DirectX/ProGpuDirectX12.cs",
+      "pattern": "public sealed class (ProGpuDirectX12Fence) : IDisposable",
+      "expected": "ProGpuDirectX12Fence",
+      "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx12_fence_signal_monotonic"
+    },
+    {
       "id": "src.pro_gpu_backend.iwebgpu_render_pass_extended_api",
       "file": "src/ProGPU.Backend/IWebGpuApi.cs",
       "pattern": "public unsafe interface (IWebGpuRenderPassExtendedApi)",
@@ -3217,6 +3238,18 @@
       "file": "src/ProGPU.DirectX/ProGpuDirectXViews.cs",
       "law": "ProGpuLean.Src.ProGPUDirectX.RootFiles.pro_gpu_direct_xviews_lifecycle_close_fail_closed",
       "pattern": "public\\ abstract\\ unsafe\\ class\\ ProGpuDirectXView\\ :\\ IDisposable"
+    },
+    {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_pro_gpu_direct_x_bytecode_translator",
+      "file": "src/ProGPU.DirectX/ProGpuDirectXBytecodeTranslator.cs",
+      "law": "ProGpuLean.Src.ProGPUDirectX.RootFiles.pro_gpu_direct_xbytecode_translator_buffer_capacity_and_subslice_safe",
+      "pattern": "internal\\ static\\ class\\ ProGpuDirectXBytecodeTranslator"
+    },
+    {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_pro_gpu_direct_x_12",
+      "file": "src/ProGPU.DirectX/ProGpuDirectX12.cs",
+      "law": "ProGpuLean.Src.ProGPUDirectX.RootFiles.pro_gpu_direct_x12_lifecycle_close_fail_closed",
+      "pattern": "public\\ sealed\\ class\\ ProGpuDirectX12Device\\ :\\ IDisposable"
     },
     {
       "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_batched_texture_pixel",

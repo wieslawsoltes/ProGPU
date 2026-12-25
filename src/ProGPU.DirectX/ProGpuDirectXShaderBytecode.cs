@@ -56,7 +56,9 @@ public sealed record DxReflectedShaderResourceBinding(
     uint Dimension,
     uint BindPoint,
     uint BindCount,
-    uint Flags);
+    uint Flags,
+    uint Space = 0,
+    uint RangeId = 0);
 
 public sealed record DxReflectedShaderBindingRequirement(
     string Name,
@@ -68,7 +70,8 @@ public sealed record DxReflectedShaderBindingRequirement(
     uint RawType,
     uint RawReturnType,
     uint RawDimension,
-    uint Flags);
+    uint Flags,
+    uint RegisterSpace = 0);
 
 public sealed record ProGpuDirectXShaderBytecodeInfo
 {
@@ -106,9 +109,13 @@ public sealed record ProGpuDirectXShaderBytecodeInfo
 
     public bool HasResourceDefinition => ContainsChunk("RDEF");
 
+    public bool HasPipelineStateValidation => ContainsChunk("PSV0");
+
+    public bool HasRuntimeData => ContainsChunk("RDAT");
+
     public bool HasInputSignature => InputSignature.Count > 0 || ContainsChunk("ISGN", "ISG1");
 
-    public bool HasOutputSignature => OutputSignature.Count > 0 || ContainsChunk("OSGN", "OSG5");
+    public bool HasOutputSignature => OutputSignature.Count > 0 || ContainsChunk("OSGN", "OSG5") || ContainsChunk("OSG1");
 
     public DxShaderBytecodeChunk? GetChunk(string fourCC)
     {
@@ -159,7 +166,8 @@ public sealed record ProGpuDirectXShaderBytecodeInfo
                 resource.Type,
                 resource.ReturnType,
                 resource.Dimension,
-                resource.Flags));
+                resource.Flags,
+                resource.Space));
         }
 
         requirements = entries;
@@ -380,6 +388,7 @@ internal static class ProGpuDirectXShaderBytecodeParser
         var outputs = new List<DxShaderSignatureParameter>();
         var patchConstants = new List<DxShaderSignatureParameter>();
         var resources = new List<DxReflectedShaderResourceBinding>();
+        var psvResources = new List<DxReflectedShaderResourceBinding>();
         var programKind = DxShaderProgramKind.Unknown;
         uint shaderModelMajor = 0;
         uint shaderModelMinor = 0;
@@ -406,20 +415,31 @@ internal static class ProGpuDirectXShaderBytecodeParser
             switch (fourCC)
             {
                 case "ISGN":
+                    inputs.AddRange(ParseSignatureParameters(chunkData, hasStream: false, hasMinPrecision: false));
+                    break;
                 case "ISG1":
-                    inputs.AddRange(ParseSignatureParameters(chunkData, hasStream: false));
+                    inputs.AddRange(ParseSignatureParameters(chunkData, hasStream: true, hasMinPrecision: true));
                     break;
                 case "OSGN":
-                    outputs.AddRange(ParseSignatureParameters(chunkData, hasStream: false));
+                    outputs.AddRange(ParseSignatureParameters(chunkData, hasStream: false, hasMinPrecision: false));
                     break;
                 case "OSG5":
-                    outputs.AddRange(ParseSignatureParameters(chunkData, hasStream: true));
+                    outputs.AddRange(ParseSignatureParameters(chunkData, hasStream: true, hasMinPrecision: false));
+                    break;
+                case "OSG1":
+                    outputs.AddRange(ParseSignatureParameters(chunkData, hasStream: true, hasMinPrecision: true));
                     break;
                 case "PCSG":
-                    patchConstants.AddRange(ParseSignatureParameters(chunkData, hasStream: false));
+                    patchConstants.AddRange(ParseSignatureParameters(chunkData, hasStream: false, hasMinPrecision: false));
+                    break;
+                case "PSG1":
+                    patchConstants.AddRange(ParseSignatureParameters(chunkData, hasStream: true, hasMinPrecision: true));
                     break;
                 case "RDEF":
                     resources.AddRange(ParseResourceBindings(chunkData));
+                    break;
+                case "PSV0":
+                    ParsePipelineStateValidation(chunkData, psvResources, ref programKind);
                     break;
                 case "SHDR":
                 case "SHEX":
@@ -433,6 +453,11 @@ internal static class ProGpuDirectXShaderBytecodeParser
 
                     break;
             }
+        }
+
+        if (resources.Count == 0 && psvResources.Count > 0)
+        {
+            resources.AddRange(psvResources);
         }
 
         return new ProGpuDirectXShaderBytecodeInfo
@@ -451,7 +476,10 @@ internal static class ProGpuDirectXShaderBytecodeParser
         };
     }
 
-    private static List<DxShaderSignatureParameter> ParseSignatureParameters(ReadOnlySpan<byte> chunkData, bool hasStream)
+    private static List<DxShaderSignatureParameter> ParseSignatureParameters(
+        ReadOnlySpan<byte> chunkData,
+        bool hasStream,
+        bool hasMinPrecision)
     {
         var parameters = new List<DxShaderSignatureParameter>();
         if (chunkData.Length < 8)
@@ -461,7 +489,12 @@ internal static class ProGpuDirectXShaderBytecodeParser
 
         var parameterCount = BinaryPrimitives.ReadUInt32LittleEndian(chunkData[..4]);
         var parameterOffset = BinaryPrimitives.ReadUInt32LittleEndian(chunkData[4..8]);
-        var entrySize = hasStream ? 28u : 24u;
+        var entrySize = (hasStream, hasMinPrecision) switch
+        {
+            (true, true) => 32u,
+            (true, false) => 28u,
+            _ => 24u
+        };
         if (parameterCount > 4096 || parameterOffset > chunkData.Length)
         {
             return parameters;
@@ -507,7 +540,12 @@ internal static class ProGpuDirectXShaderBytecodeParser
 
         var resourceCount = BinaryPrimitives.ReadUInt32LittleEndian(chunkData[8..12]);
         var resourceOffset = BinaryPrimitives.ReadUInt32LittleEndian(chunkData[12..16]);
-        const uint entrySize = 32u;
+        var minorVersion = chunkData[16];
+        var majorVersion = chunkData[17];
+        var isSm51 = (majorVersion > 5 || (majorVersion == 5 && minorVersion >= 1)) &&
+            chunkData.Length >= 60 &&
+            string.Equals(ReadFourCC(chunkData, 28), "RD11", StringComparison.Ordinal);
+        var entrySize = isSm51 ? 40u : 32u;
         if (resourceCount > 4096 || resourceOffset > chunkData.Length)
         {
             return resources;
@@ -523,6 +561,8 @@ internal static class ProGpuDirectXShaderBytecodeParser
 
             var entry = chunkData.Slice(checked((int)entryOffset), checked((int)entrySize));
             var nameOffset = BinaryPrimitives.ReadUInt32LittleEndian(entry[..4]);
+            var space = isSm51 ? BinaryPrimitives.ReadUInt32LittleEndian(entry[32..36]) : 0u;
+            var rangeId = isSm51 ? BinaryPrimitives.ReadUInt32LittleEndian(entry[36..40]) : 0u;
             resources.Add(new DxReflectedShaderResourceBinding(
                 ReadNullTerminatedAscii(chunkData, nameOffset),
                 BinaryPrimitives.ReadUInt32LittleEndian(entry[4..8]),
@@ -530,10 +570,145 @@ internal static class ProGpuDirectXShaderBytecodeParser
                 BinaryPrimitives.ReadUInt32LittleEndian(entry[12..16]),
                 BinaryPrimitives.ReadUInt32LittleEndian(entry[20..24]),
                 BinaryPrimitives.ReadUInt32LittleEndian(entry[24..28]),
-                BinaryPrimitives.ReadUInt32LittleEndian(entry[28..32])));
+                BinaryPrimitives.ReadUInt32LittleEndian(entry[28..32]),
+                space,
+                rangeId));
         }
 
         return resources;
+    }
+
+    private static void ParsePipelineStateValidation(
+        ReadOnlySpan<byte> chunkData,
+        List<DxReflectedShaderResourceBinding> resources,
+        ref DxShaderProgramKind programKind)
+    {
+        if (chunkData.Length < 8)
+        {
+            return;
+        }
+
+        var runtimeInfoSize = BinaryPrimitives.ReadUInt32LittleEndian(chunkData[..4]);
+        if (runtimeInfoSize < 24 || 4u + runtimeInfoSize + 4u > chunkData.Length)
+        {
+            return;
+        }
+
+        if (programKind == DxShaderProgramKind.Unknown && runtimeInfoSize >= 36)
+        {
+            var psvShaderStage = chunkData[4 + 24];
+            programKind = psvShaderStage switch
+            {
+                0 => DxShaderProgramKind.Pixel,
+                1 => DxShaderProgramKind.Vertex,
+                2 => DxShaderProgramKind.Geometry,
+                3 => DxShaderProgramKind.Hull,
+                4 => DxShaderProgramKind.Domain,
+                5 => DxShaderProgramKind.Compute,
+                _ => programKind
+            };
+        }
+
+        var cursor = checked((int)(4u + runtimeInfoSize));
+        var resourceCount = BinaryPrimitives.ReadUInt32LittleEndian(chunkData.Slice(cursor, 4));
+        cursor += 4;
+        if (resourceCount == 0 || resourceCount > 4096 || cursor + 4 > chunkData.Length)
+        {
+            return;
+        }
+
+        var bindInfoSize = BinaryPrimitives.ReadUInt32LittleEndian(chunkData.Slice(cursor, 4));
+        cursor += 4;
+        if (bindInfoSize < 16 || bindInfoSize > 256)
+        {
+            return;
+        }
+
+        for (var i = 0u; i < resourceCount; i++)
+        {
+            if (cursor + bindInfoSize > chunkData.Length)
+            {
+                break;
+            }
+
+            var entry = chunkData.Slice(cursor, checked((int)bindInfoSize));
+            var psvResType = BinaryPrimitives.ReadUInt32LittleEndian(entry[..4]);
+            var space = BinaryPrimitives.ReadUInt32LittleEndian(entry[4..8]);
+            var lowerBound = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..12]);
+            var upperBound = BinaryPrimitives.ReadUInt32LittleEndian(entry[12..16]);
+            var resKind = bindInfoSize >= 20 ? BinaryPrimitives.ReadUInt32LittleEndian(entry[16..20]) : 0u;
+            var resFlags = bindInfoSize >= 24 ? BinaryPrimitives.ReadUInt32LittleEndian(entry[20..24]) : 0u;
+            cursor += checked((int)bindInfoSize);
+
+            if (!TryMapPsvResourceType(psvResType, out var reflectedType, out var prefix))
+            {
+                continue;
+            }
+
+            var bindCount = upperBound == uint.MaxValue
+                ? 0u
+                : (upperBound >= lowerBound ? upperBound - lowerBound + 1u : 1u);
+            resources.Add(new DxReflectedShaderResourceBinding(
+                $"{prefix}{lowerBound}_space{space}",
+                (uint)reflectedType,
+                0u,
+                resKind,
+                lowerBound,
+                bindCount,
+                resFlags,
+                space,
+                i));
+        }
+    }
+
+    private static bool TryMapPsvResourceType(
+        uint psvType,
+        out DxReflectedShaderResourceType reflectedType,
+        out string prefix)
+    {
+        switch (psvType)
+        {
+            case 1:
+                reflectedType = DxReflectedShaderResourceType.Sampler;
+                prefix = "s";
+                return true;
+            case 2:
+                reflectedType = DxReflectedShaderResourceType.ConstantBuffer;
+                prefix = "cb";
+                return true;
+            case 3:
+                reflectedType = DxReflectedShaderResourceType.Texture;
+                prefix = "t";
+                return true;
+            case 4:
+                reflectedType = DxReflectedShaderResourceType.ByteAddressBuffer;
+                prefix = "t";
+                return true;
+            case 5:
+                reflectedType = DxReflectedShaderResourceType.StructuredBuffer;
+                prefix = "t";
+                return true;
+            case 6:
+                reflectedType = DxReflectedShaderResourceType.UnorderedAccessTyped;
+                prefix = "u";
+                return true;
+            case 7:
+                reflectedType = DxReflectedShaderResourceType.UnorderedAccessByteAddress;
+                prefix = "u";
+                return true;
+            case 8:
+                reflectedType = DxReflectedShaderResourceType.UnorderedAccessStructured;
+                prefix = "u";
+                return true;
+            case 9:
+                reflectedType = DxReflectedShaderResourceType.UnorderedAccessStructuredWithCounter;
+                prefix = "u";
+                return true;
+            default:
+                reflectedType = default;
+                prefix = string.Empty;
+                return false;
+        }
     }
 
     private static bool TryParseProgramVersion(

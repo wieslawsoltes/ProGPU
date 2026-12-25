@@ -34,7 +34,7 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
             out var reflectedBindingRequirementsFailureReason);
         ReflectedBindingRequirementsSupported = reflectedBindingRequirementsSupported;
         ReflectedBindingRequirementsFailureReason = reflectedBindingRequirementsFailureReason;
-        BackendSource = ResolveBackendSource(Descriptor);
+        BackendSource = ResolveBackendSource(Descriptor, BytecodeInfo);
         DeclaredNativeBindings = ExtractDeclaredNativeBindings(BackendSource);
 
         if (device.Context is { } context &&
@@ -223,11 +223,20 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(descriptor.Source ?? string.Empty)));
     }
 
-    private static string? ResolveBackendSource(DxShaderDescriptor descriptor)
+    private static string? ResolveBackendSource(
+        DxShaderDescriptor descriptor,
+        ProGpuDirectXShaderBytecodeInfo? bytecodeInfo)
     {
         if (descriptor.SourceKind == DxShaderSourceKind.Wgsl)
         {
             return descriptor.Source;
+        }
+
+        if (descriptor.SourceKind == DxShaderSourceKind.HlslBytecode)
+        {
+            return ProGpuDirectXBytecodeTranslator.TryTranslate(descriptor, bytecodeInfo, out var bytecodeWgsl)
+                ? bytecodeWgsl
+                : null;
         }
 
         return ProGpuDirectXHlslTranslator.TryTranslate(descriptor, out var wgsl)

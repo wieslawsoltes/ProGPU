@@ -55,7 +55,7 @@ private def cbChunk1 : List CodebaseUnit := [
   ⟨"src/ProGPU.Browser", .backendsRuntime, 20, "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"⟩,
   ⟨"src/ProGPU.Compute", .geometryRayTracing, 30, "ProGpuLean.Src.ProGPUCompute.Root.wavefront_tile_grid_covers"⟩,
   ⟨"src/ProGPU.Direct2D", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPUDirect2D.Root.direct2d_recorder_target_positive_area"⟩,
-  ⟨"src/ProGPU.DirectX", .backendsRuntime, 32, "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"⟩,
+  ⟨"src/ProGPU.DirectX", .backendsRuntime, 34, "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"⟩,
   ⟨"src/ProGPU.Dxf", .geometryRayTracing, 10, "ProGpuLean.Src.ProGPUDxf.Root.dxf_sab_checked_advance_in_bounds"⟩,
   ⟨"src/ProGPU.Fonts.Inter", .textStack, 1, "ProGpuLean.Src.ProGPUFontsInter.Root.fonts_inter_slant_match_strictly_dominates_weight"⟩,
   ⟨"src/ProGPU.Fonts.Noto", .textStack, 1, "ProGpuLean.Src.ProGPUFontsNoto.Root.fonts_noto_symbols_precedes_cjk"⟩,
