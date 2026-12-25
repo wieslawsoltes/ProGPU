@@ -126,12 +126,20 @@ inline void write_hresult(int32_t* out_hresult, com::result hr) noexcept {
 
 [[nodiscard]] com::guid to_guid(
     const progpu_native_d2d_portable_guid& value) noexcept {
-    com::guid result{};
-    result.data1 = value.data1;
-    result.data2 = value.data2;
-    result.data3 = value.data3;
-    std::memcpy(result.data4, value.data4, sizeof(result.data4));
-    return result;
+    return com::guid{
+        value.data1,
+        value.data2,
+        value.data3,
+        {
+            value.data4[0],
+            value.data4[1],
+            value.data4[2],
+            value.data4[3],
+            value.data4[4],
+            value.data4[5],
+            value.data4[6],
+            value.data4[7],
+        }};
 }
 
 [[nodiscard]] compat::brush_properties to_brush_properties(
