@@ -29,11 +29,16 @@ public sealed class ProGpuDirectXDevice : IDisposable
         var preferredBindingLayoutMode = options.BindingLayoutMode ??
             (maxBindingsPerBindGroup < 2048u ? DxBindingLayoutMode.CompactWebGpu : DxBindingLayoutMode.Flat512);
 
+        // wgpu-native's Naga HLSL (Windows) and MSL (macOS) backends return
+        // Unimplemented("atomic CompareExchange"); Linux Vulkan, Dawn, and Browser support it.
+        var supportsCompareExchange = isGpuBacked &&
+            (isBrowserOrDawn || RuntimeInformation.IsOSPlatform(OSPlatform.Linux));
+
         Capabilities = new ProGpuDirectXCapabilities(
             isGpuBacked: isGpuBacked,
             maxTextureDimension2D: maxTextureDimension2D,
             supportsReadWriteStorageTextures: context?.SupportsReadOnlyAndReadWriteStorageTextures == true,
-            supportsRwByteAddressBufferInterlockedCompareExchange: isGpuBacked,
+            supportsRwByteAddressBufferInterlockedCompareExchange: supportsCompareExchange,
             supportsFragmentFrontFacingBuiltin: options.PreferNativeFrontFacingBuiltin,
             maxBindingsPerBindGroup: maxBindingsPerBindGroup,
             preferredBindingLayoutMode: preferredBindingLayoutMode,
