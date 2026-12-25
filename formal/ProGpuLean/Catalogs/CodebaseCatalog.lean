@@ -73,10 +73,10 @@ private def cbChunk2 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/Shaders", .shaders, 20, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
   ⟨"src/ProGPU.Native/browser", .backendsRuntime, 12, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
   ⟨"src/ProGPU.Native/browser/npm", .backendsRuntime, 8, "ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browser_writer_grow_rejects_over_64mib"⟩,
-  ⟨"src/ProGPU.Native/include", .coreAbi, 26, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
+  ⟨"src/ProGPU.Native/include", .coreAbi, 28, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
   ⟨"src/ProGPU.Native/src/Backend", .sceneCompositor, 79, "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"⟩,
   ⟨"src/ProGPU.Native/src/Compression", .imagingArchive, 6, "ProGpuLean.Src.ProGPUNative.Compression.Root.zlib_standard_headers_valid"⟩,
-  ⟨"src/ProGPU.Native/src/Direct2D", .geometryRayTracing, 30, "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"⟩
+  ⟨"src/ProGPU.Native/src/Direct2D", .geometryRayTracing, 33, "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"⟩
 ]
 
 private def cbChunk3 : List CodebaseUnit := [
@@ -86,7 +86,7 @@ private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Mil", .sceneCompositor, 5, "ProGpuLean.Src.ProGPUNative.Mil.Root.native_mil_cache_raster_axis_bounded"⟩,
   ⟨"src/ProGPU.Native/src/Scene", .sceneCompositor, 82, "ProGpuLean.Src.ProGPUNative.Scene.Root.path_bool_flag_pack_injective"⟩,
   ⟨"src/ProGPU.Native/src/Text", .textStack, 200, "ProGpuLean.Src.ProGPUNative.Text.Bidi.reverse_range_length"⟩,
-  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 205, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
+  ⟨"src/ProGPU.Native/tests", .samplesTestsBench, 206, "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"⟩,
   ⟨"src/ProGPU.Rust/browser", .backendsRuntime, 7, "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_queue_diag_conservation"⟩,
   ⟨"src/ProGPU.Rust/core", .coreAbi, 2, "ProGpuLean.Src.ProGPURust.Core.Root.core_geometry_vertex_abi_and_shape_valid"⟩,
   ⟨"src/ProGPU.Rust/freetype/src", .textStack, 3, "ProGpuLean.Src.ProGPURust.FreeType.Root.Freetype.rust_freetype_load_flags_injective_and_contains_common"⟩,

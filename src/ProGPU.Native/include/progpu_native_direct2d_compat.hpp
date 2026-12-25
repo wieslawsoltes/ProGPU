@@ -333,6 +333,130 @@ inline constexpr com::guid scene_layer_options_native_interface_id{
     0x658A462DU, 0x6C6CU, 0x4771U,
     {0xB4U, 0x9DU, 0x93U, 0xC8U, 0x6FU, 0x04U, 0x6DU, 0xC2U}};
 
+/* Canonical Direct2D 1.1 COM interface IDs (d2d1_1.h). */
+inline constexpr com::guid multithread_interface_id{
+    0x31E6E7BCU, 0xE0FFU, 0x4D46U,
+    {0x8CU, 0x64U, 0xA0U, 0xA8U, 0xC4U, 0x1CU, 0x15U, 0xD3U}};
+inline constexpr com::guid image_interface_id{
+    0x65019F75U, 0x8DA2U, 0x497CU,
+    {0xB3U, 0x2CU, 0xDFU, 0xA3U, 0x4EU, 0x48U, 0xEDU, 0xE6U}};
+inline constexpr com::guid color_context_interface_id{
+    0x1C4820BBU, 0x5771U, 0x4518U,
+    {0xA5U, 0x81U, 0x2FU, 0xE4U, 0xDDU, 0x0EU, 0xC6U, 0x57U}};
+inline constexpr com::guid bitmap1_interface_id{
+    0xA898A84CU, 0x3873U, 0x4588U,
+    {0xB0U, 0x8BU, 0xEBU, 0xBFU, 0x97U, 0x8DU, 0xF0U, 0x41U}};
+inline constexpr com::guid bitmap_brush1_interface_id{
+    0x41343A53U, 0xE41AU, 0x49A2U,
+    {0x91U, 0xCDU, 0x21U, 0x79U, 0x3BU, 0xBBU, 0x62U, 0xE5U}};
+inline constexpr com::guid image_brush_interface_id{
+    0xFE9E984DU, 0x3F95U, 0x407CU,
+    {0xB5U, 0xDBU, 0xCBU, 0x94U, 0xD4U, 0xE8U, 0xF8U, 0x7CU}};
+inline constexpr com::guid gradient_stop_collection1_interface_id{
+    0xAE1572F4U, 0x5DD0U, 0x4777U,
+    {0x99U, 0x8BU, 0x92U, 0x79U, 0x47U, 0x2AU, 0xE6U, 0x3BU}};
+inline constexpr com::guid path_geometry1_interface_id{
+    0x62BAA2D2U, 0xAB54U, 0x41B7U,
+    {0xB8U, 0x72U, 0x78U, 0x7EU, 0x01U, 0x06U, 0xA4U, 0x21U}};
+inline constexpr com::guid properties_interface_id{
+    0x483473D7U, 0xCD46U, 0x4F9DU,
+    {0x9DU, 0x3AU, 0x31U, 0x12U, 0xAAU, 0x80U, 0x15U, 0x9DU}};
+inline constexpr com::guid effect_interface_id{
+    0x28211A43U, 0x7D89U, 0x476FU,
+    {0x81U, 0x81U, 0x2DU, 0x61U, 0x59U, 0xB2U, 0x20U, 0xADU}};
+inline constexpr com::guid command_sink_interface_id{
+    0x54D7898AU, 0xA061U, 0x40A7U,
+    {0xBEU, 0xC7U, 0xE4U, 0x65U, 0xBCU, 0xBAU, 0x2CU, 0x4FU}};
+inline constexpr com::guid command_list_interface_id{
+    0xB4F34A19U, 0x2383U, 0x4D76U,
+    {0x94U, 0xF6U, 0xECU, 0x34U, 0x36U, 0x57U, 0xC3U, 0xDCU}};
+inline constexpr com::guid device_context_interface_id{
+    0xE8F7FE7AU, 0x191CU, 0x466DU,
+    {0xADU, 0x95U, 0x97U, 0x56U, 0x78U, 0xBDU, 0xA9U, 0x98U}};
+inline constexpr com::guid device_interface_id{
+    0x47DD575DU, 0xAC05U, 0x4CDDU,
+    {0x80U, 0x49U, 0x9BU, 0x02U, 0xCDU, 0x16U, 0xF4U, 0x4CU}};
+inline constexpr com::guid factory1_interface_id{
+    0xBB12D362U, 0xDAEEU, 0x4B9AU,
+    {0xAAU, 0x1DU, 0x14U, 0xBAU, 0x40U, 0x1CU, 0xFAU, 0x1FU}};
+
+/* Canonical Direct2D built-in effect CLSIDs (d2d1effects.h / d2d1effects_2.h). */
+inline constexpr com::guid clsid_d2d1_gaussian_blur{
+    0x1FEB6D69U, 0x2FE6U, 0x4AC9U,
+    {0x8CU, 0x58U, 0x1DU, 0x7FU, 0x93U, 0xE7U, 0xA6U, 0xA5U}};
+inline constexpr com::guid clsid_d2d1_directional_blur{
+    0x174319A6U, 0x58E9U, 0x49B2U,
+    {0xBBU, 0x63U, 0xCAU, 0xF2U, 0xC8U, 0x11U, 0xA3U, 0xDBU}};
+inline constexpr com::guid clsid_d2d1_color_matrix{
+    0x921F03D6U, 0x641CU, 0x47DFU,
+    {0x85U, 0x2DU, 0xB4U, 0xBBU, 0x61U, 0x53U, 0xAEU, 0x11U}};
+inline constexpr com::guid clsid_d2d1_affine_transform_2d{
+    0x6AA97485U, 0x6354U, 0x4CFCU,
+    {0x90U, 0x8CU, 0xE4U, 0xA7U, 0x4FU, 0x62U, 0xC9U, 0x6CU}};
+inline constexpr com::guid clsid_d2d1_crop{
+    0xE23F7110U, 0x0E9AU, 0x4324U,
+    {0xAFU, 0x47U, 0x6AU, 0x2CU, 0x0CU, 0x46U, 0xF3U, 0x5BU}};
+inline constexpr com::guid clsid_d2d1_border{
+    0x2A2D49C0U, 0x4ACFU, 0x43C7U,
+    {0x8CU, 0x6AU, 0x7CU, 0x4AU, 0x27U, 0x87U, 0x4DU, 0x27U}};
+inline constexpr com::guid clsid_d2d1_flood{
+    0x61C23C20U, 0xAE69U, 0x4D8EU,
+    {0x94U, 0xCFU, 0x50U, 0x07U, 0x8DU, 0xF6U, 0x38U, 0xF2U}};
+inline constexpr com::guid clsid_d2d1_composite{
+    0x48FC9F51U, 0xF6ACU, 0x48F1U,
+    {0x8BU, 0x58U, 0x3BU, 0x28U, 0xACU, 0x46U, 0xF7U, 0x6DU}};
+inline constexpr com::guid clsid_d2d1_blend{
+    0x81C5B77BU, 0x13F8U, 0x4CDDU,
+    {0xADU, 0x20U, 0xC8U, 0x90U, 0x54U, 0x7AU, 0xC6U, 0x5DU}};
+inline constexpr com::guid clsid_d2d1_shadow{
+    0xC67EA361U, 0x1863U, 0x4E69U,
+    {0x89U, 0xDBU, 0x69U, 0x5DU, 0x3EU, 0x9AU, 0x5BU, 0x6BU}};
+inline constexpr com::guid clsid_d2d1_opacity{
+    0x811D79A4U, 0xDE28U, 0x4454U,
+    {0x80U, 0x94U, 0xC6U, 0x46U, 0x85U, 0xF8U, 0xBDU, 0x4CU}};
+inline constexpr com::guid clsid_d2d1_saturation{
+    0x5CB2D9CFU, 0x327DU, 0x459FU,
+    {0xA0U, 0xCEU, 0x40U, 0xC0U, 0xB2U, 0x08U, 0x6BU, 0xF7U}};
+inline constexpr com::guid clsid_d2d1_hue_rotation{
+    0x0F4458ECU, 0x4B32U, 0x491BU,
+    {0x9EU, 0x85U, 0xBDU, 0x73U, 0xF4U, 0xD3U, 0xEBU, 0x60U}};
+inline constexpr com::guid clsid_d2d1_scale{
+    0x9DAF9369U, 0x3846U, 0x4D0EU,
+    {0xA4U, 0x4EU, 0x0CU, 0x60U, 0x79U, 0x34U, 0xA5U, 0xD7U}};
+inline constexpr com::guid clsid_d2d1_tile{
+    0xB0784138U, 0x3B76U, 0x4BC5U,
+    {0xB1U, 0x3BU, 0x0FU, 0xA2U, 0xADU, 0x02U, 0x65U, 0x9FU}};
+inline constexpr com::guid clsid_d2d1_convolve_matrix{
+    0x407F8C08U, 0x5533U, 0x4331U,
+    {0xA3U, 0x41U, 0x23U, 0xCCU, 0x38U, 0x77U, 0x84U, 0x3EU}};
+inline constexpr com::guid clsid_d2d1_brightness{
+    0x8CEA8D1EU, 0x77B0U, 0x4986U,
+    {0xB3U, 0xB9U, 0x2FU, 0x0CU, 0x0EU, 0xAEU, 0x78U, 0x87U}};
+inline constexpr com::guid clsid_d2d1_contrast{
+    0xB648A78AU, 0x0ED5U, 0x4F80U,
+    {0xA9U, 0x4AU, 0x8EU, 0x82U, 0x5AU, 0xCAU, 0x6BU, 0x77U}};
+inline constexpr com::guid clsid_d2d1_exposure{
+    0xB56C8CFAU, 0xF634U, 0x41EEU,
+    {0xBEU, 0xE0U, 0xFFU, 0xA6U, 0x17U, 0x10U, 0x60U, 0x04U}};
+inline constexpr com::guid clsid_d2d1_tint{
+    0x36312B17U, 0xF7DDU, 0x4014U,
+    {0x91U, 0x5DU, 0xFFU, 0xCAU, 0x76U, 0x8CU, 0xF2U, 0x11U}};
+inline constexpr com::guid clsid_d2d1_grayscale{
+    0x36DDE0EBU, 0x3725U, 0x42E0U,
+    {0x83U, 0x6DU, 0x52U, 0xFBU, 0x20U, 0xAEU, 0xE6U, 0x44U}};
+inline constexpr com::guid clsid_d2d1_invert{
+    0xE0C3784DU, 0xCB39U, 0x4E84U,
+    {0xB6U, 0xFDU, 0x6BU, 0x72U, 0xF0U, 0x81U, 0x02U, 0x63U}};
+inline constexpr com::guid clsid_d2d1_sepia{
+    0x3A1AF410U, 0x5F1DU, 0x4DBEU,
+    {0x84U, 0xDFU, 0x91U, 0x5DU, 0xA7U, 0x9BU, 0x71U, 0x53U}};
+inline constexpr com::guid clsid_d2d1_vignette{
+    0xC00C40BEU, 0x5E67U, 0x4CA3U,
+    {0x95U, 0xB4U, 0xF4U, 0xB0U, 0x2CU, 0x11U, 0x51U, 0x35U}};
+inline constexpr com::guid clsid_d2d1_opacity_metadata{
+    0x6C53006AU, 0x4450U, 0x4199U,
+    {0xAAU, 0x5BU, 0xADU, 0x16U, 0x56U, 0xFEU, 0xCEU, 0x5EU}};
+
 /* The path enums are the neutral Geometry module's types (same values). */
 using fill_mode = ::progpu::native::geometry::fill_mode;
 using path_segment = ::progpu::native::geometry::path_segment;
@@ -564,6 +688,254 @@ struct text_format;
 struct text_layout;
 struct rendering_parameters;
 struct font_face;
+
+/* Direct2D 1.1 forward declarations and value types. */
+struct multithread;
+struct image;
+struct color_context;
+struct bitmap1;
+struct bitmap_brush1;
+struct image_brush;
+struct gradient_stop_collection1;
+struct path_geometry1;
+struct properties;
+struct effect;
+struct command_sink;
+struct command_list;
+struct device_context;
+struct device;
+struct factory1;
+
+enum class interpolation_mode : std::uint32_t {
+    nearest_neighbor = 0U,
+    linear = 1U,
+    cubic = 2U,
+    multi_sample_linear = 3U,
+    anisotropic = 4U,
+    high_quality_cubic = 5U
+};
+
+enum class composite_mode : std::uint32_t {
+    source_over = 0U,
+    destination_over = 1U,
+    source_in = 2U,
+    destination_in = 3U,
+    source_out = 4U,
+    destination_out = 5U,
+    source_atop = 6U,
+    destination_atop = 7U,
+    xor_mode = 8U,
+    plus = 9U,
+    source_copy = 10U,
+    bounded_source_copy = 11U,
+    mask_invert = 12U
+};
+
+enum class blend_mode : std::uint32_t {
+    multiply = 0U,
+    screen = 1U,
+    darken = 2U,
+    lighten = 3U,
+    dissolve = 4U,
+    color_burn = 5U,
+    linear_burn = 6U,
+    darker_color = 7U,
+    lighter_color = 8U,
+    color_dodge = 9U,
+    linear_dodge = 10U,
+    overlay = 11U,
+    soft_light = 12U,
+    hard_light = 13U,
+    vivid_light = 14U,
+    linear_light = 15U,
+    pin_light = 16U,
+    hard_mix = 17U,
+    difference = 18U,
+    exclusion = 19U,
+    hue = 20U,
+    saturation = 21U,
+    color = 22U,
+    luminosity = 23U,
+    subtract = 24U,
+    division = 25U
+};
+
+enum class bitmap_options : std::uint32_t {
+    none = 0U,
+    target = 1U,
+    cannot_draw = 2U,
+    cpu_read = 4U,
+    gdi_compatible = 8U
+};
+
+enum class map_options : std::uint32_t {
+    none = 0U,
+    read = 1U,
+    write = 2U,
+    discard = 4U
+};
+
+enum class color_space : std::uint32_t {
+    custom = 0U,
+    srgb = 1U,
+    scrgb = 2U
+};
+
+enum class buffer_precision : std::uint32_t {
+    unknown = 0U,
+    precision_8bpc_unorm = 1U,
+    precision_8bpc_unorm_srgb = 2U,
+    precision_16bpc_unorm = 3U,
+    precision_16bpc_float = 4U,
+    precision_32bpc_float = 5U
+};
+
+enum class color_interpolation_mode : std::uint32_t {
+    straight = 0U,
+    premultiplied = 1U
+};
+
+enum class property_type : std::uint32_t {
+    unknown = 0U,
+    string = 1U,
+    boolean = 2U,
+    uint32 = 3U,
+    int32 = 4U,
+    float_value = 5U,
+    vector2 = 6U,
+    vector3 = 7U,
+    vector4 = 8U,
+    blob = 9U,
+    iunknown = 10U,
+    enum_value = 11U,
+    array = 12U,
+    clsid = 13U,
+    matrix_3x2 = 14U,
+    matrix_4x3 = 15U,
+    matrix_4x4 = 16U,
+    matrix_5x4 = 17U,
+    color_context = 18U
+};
+
+inline constexpr std::uint32_t invalid_property_index = 0xFFFFFFFFU;
+
+enum class device_context_options : std::uint32_t {
+    none = 0U,
+    enable_multithreaded_optimizations = 1U
+};
+
+struct vector_2f final {
+    float x;
+    float y;
+};
+
+struct vector_3f final {
+    float x;
+    float y;
+    float z;
+};
+
+struct vector_4f final {
+    float x;
+    float y;
+    float z;
+    float w;
+};
+
+struct matrix_4x3_f final {
+    float m[4][3];
+};
+
+struct matrix_4x4_f final {
+    float m[4][4];
+};
+
+struct matrix_5x4_f final {
+    float m[5][4];
+};
+
+struct mapped_rect final {
+    std::uint32_t pitch;
+    std::uint8_t* bits;
+};
+
+struct bitmap_properties1 final {
+    pixel_format pixel_format_value;
+    float dpi_x;
+    float dpi_y;
+    bitmap_options options;
+    color_context* color_context_value;
+};
+
+struct bitmap_brush_properties1 final {
+    extend_mode extend_mode_x;
+    extend_mode extend_mode_y;
+    interpolation_mode interpolation;
+};
+
+struct image_brush_properties final {
+    rectangle_f source_rectangle;
+    extend_mode extend_mode_x;
+    extend_mode extend_mode_y;
+    interpolation_mode interpolation;
+};
+
+struct stroke_style_properties1 final {
+    cap_style start_cap;
+    cap_style end_cap;
+    cap_style dash_cap;
+    line_join line_join_value;
+    float miter_limit;
+    dash_style dash_style_value;
+    float dash_offset;
+    stroke_transform_type transform_type;
+};
+
+struct rendering_controls final {
+    buffer_precision precision;
+    size_u tile_size;
+};
+
+struct point_description final {
+    point_2f point;
+    point_2f unit_tangent_vector;
+    std::uint32_t end_segment;
+    std::uint32_t end_figure;
+    float length_to_end_segment;
+};
+
+struct glyph_run_description final {
+    const wchar_t* locale_name;
+    const wchar_t* string;
+    std::uint32_t string_length;
+    const std::uint16_t* cluster_map;
+    std::uint32_t text_position;
+};
+
+struct effect_input_description final {
+    effect* effect_value;
+    std::uint32_t input_index;
+    rectangle_f input_rectangle;
+};
+
+using property_set_function = com::result (PROGPU_NATIVE_COM_CALL*)(
+    com::unknown* effect,
+    const std::uint8_t* data,
+    std::uint32_t data_size) noexcept;
+using property_get_function = com::result (PROGPU_NATIVE_COM_CALL*)(
+    const com::unknown* effect,
+    std::uint8_t* data,
+    std::uint32_t data_size,
+    std::uint32_t* actual_size) noexcept;
+
+struct property_binding final {
+    const wchar_t* property_name;
+    property_set_function set_function;
+    property_get_function get_function;
+};
+
+using effect_factory_callback = com::result (PROGPU_NATIVE_COM_CALL*)(
+    com::unknown** effect_impl) noexcept;
 
 /* Canonical DirectWrite glyph ABI used by ID2D1RenderTarget::DrawGlyphRun.
  * These shapes intentionally stop at the already-shaped glyph boundary: the
@@ -982,7 +1354,9 @@ struct solid_color_brush : brush {
     virtual color_f PROGPU_NATIVE_COM_CALL GetColor() const noexcept = 0;
 };
 
-struct bitmap : resource {
+struct image : resource {};
+
+struct bitmap : image {
     virtual size_f PROGPU_NATIVE_COM_CALL GetSize() const noexcept = 0;
     virtual size_u PROGPU_NATIVE_COM_CALL GetPixelSize() const noexcept = 0;
     virtual pixel_format PROGPU_NATIVE_COM_CALL GetPixelFormat()
@@ -1370,9 +1744,438 @@ struct factory : com::unknown {
         dc_render_target** value) noexcept = 0;
 };
 
+/* Canonical Direct2D 1.1 COM interfaces matching d2d1_1.h vtable layouts. */
+struct multithread : com::unknown {
+    virtual std::int32_t PROGPU_NATIVE_COM_CALL GetMultithreadProtected()
+        const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL Enter() noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL Leave() noexcept = 0;
+};
+
+struct color_context : resource {
+    virtual color_space PROGPU_NATIVE_COM_CALL GetColorSpace()
+        const noexcept = 0;
+    virtual std::uint32_t PROGPU_NATIVE_COM_CALL GetProfileSize()
+        const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetProfile(
+        std::uint8_t* profile,
+        std::uint32_t profile_size) const noexcept = 0;
+};
+
+struct bitmap1 : bitmap {
+    virtual void PROGPU_NATIVE_COM_CALL GetColorContext(
+        color_context** value) const noexcept = 0;
+    virtual bitmap_options PROGPU_NATIVE_COM_CALL GetOptions()
+        const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetSurface(
+        com::unknown** dxgi_surface) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL Map(
+        map_options options,
+        mapped_rect* mapped_rect_value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL Unmap() noexcept = 0;
+};
+
+struct bitmap_brush1 : bitmap_brush {
+    virtual void PROGPU_NATIVE_COM_CALL SetInterpolationMode1(
+        interpolation_mode interpolation) noexcept = 0;
+    virtual interpolation_mode PROGPU_NATIVE_COM_CALL GetInterpolationMode1()
+        const noexcept = 0;
+};
+
+struct image_brush : brush {
+    virtual void PROGPU_NATIVE_COM_CALL SetImage(image* value) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetExtendModeX(
+        extend_mode extend) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetExtendModeY(
+        extend_mode extend) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetInterpolationMode(
+        interpolation_mode interpolation) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetSourceRectangle(
+        const rectangle_f* source_rectangle) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetImage(image** value)
+        const noexcept = 0;
+    virtual extend_mode PROGPU_NATIVE_COM_CALL GetExtendModeX()
+        const noexcept = 0;
+    virtual extend_mode PROGPU_NATIVE_COM_CALL GetExtendModeY()
+        const noexcept = 0;
+    virtual interpolation_mode PROGPU_NATIVE_COM_CALL GetInterpolationMode()
+        const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetSourceRectangle(
+        rectangle_f* source_rectangle) const noexcept = 0;
+};
+
+struct gradient_stop_collection1 : gradient_stop_collection {
+    virtual void PROGPU_NATIVE_COM_CALL GetGradientStops1(
+        gradient_stop* gradient_stops,
+        std::uint32_t gradient_stop_count) const noexcept = 0;
+    virtual color_space PROGPU_NATIVE_COM_CALL GetPreInterpolationSpace()
+        const noexcept = 0;
+    virtual color_space PROGPU_NATIVE_COM_CALL GetPostInterpolationSpace()
+        const noexcept = 0;
+    virtual buffer_precision PROGPU_NATIVE_COM_CALL GetBufferPrecision()
+        const noexcept = 0;
+    virtual color_interpolation_mode PROGPU_NATIVE_COM_CALL
+        GetColorInterpolationMode() const noexcept = 0;
+};
+
+struct path_geometry1 : path_geometry {
+    virtual com::result PROGPU_NATIVE_COM_CALL ComputePointAndSegmentAtLength(
+        float length,
+        std::uint32_t start_segment,
+        const matrix_3x2_f* world_transform,
+        float flattening_tolerance,
+        point_description* point_description_value) const noexcept = 0;
+};
+
+struct properties : com::unknown {
+    virtual std::uint32_t PROGPU_NATIVE_COM_CALL GetPropertyCount()
+        const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetPropertyName(
+        std::uint32_t index,
+        wchar_t* name,
+        std::uint32_t name_count) const noexcept = 0;
+    virtual std::uint32_t PROGPU_NATIVE_COM_CALL GetPropertyNameLength(
+        std::uint32_t index) const noexcept = 0;
+    virtual property_type PROGPU_NATIVE_COM_CALL GetType(
+        std::uint32_t index) const noexcept = 0;
+    virtual std::uint32_t PROGPU_NATIVE_COM_CALL GetPropertyIndex(
+        const wchar_t* name) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetValueByName(
+        const wchar_t* name,
+        property_type type,
+        const std::uint8_t* data,
+        std::uint32_t data_size) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetValue(
+        std::uint32_t index,
+        property_type type,
+        const std::uint8_t* data,
+        std::uint32_t data_size) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetValueByName(
+        const wchar_t* name,
+        property_type type,
+        std::uint8_t* data,
+        std::uint32_t data_size) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetValue(
+        std::uint32_t index,
+        property_type type,
+        std::uint8_t* data,
+        std::uint32_t data_size) const noexcept = 0;
+    virtual std::uint32_t PROGPU_NATIVE_COM_CALL GetValueSize(
+        std::uint32_t index) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetSubProperties(
+        std::uint32_t index,
+        properties** sub_properties) const noexcept = 0;
+};
+
+struct effect : properties {
+    virtual void PROGPU_NATIVE_COM_CALL SetInput(
+        std::uint32_t index,
+        image* input,
+        std::int32_t invalidate) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetInputCount(
+        std::uint32_t input_count) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetInput(
+        std::uint32_t index,
+        image** input) const noexcept = 0;
+    virtual std::uint32_t PROGPU_NATIVE_COM_CALL GetInputCount()
+        const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetOutput(
+        image** output_image) const noexcept = 0;
+};
+
+struct command_sink : com::unknown {
+    virtual com::result PROGPU_NATIVE_COM_CALL BeginDraw() noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL EndDraw() noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetAntialiasMode(
+        antialias_mode mode) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetTags(
+        std::uint64_t tag1,
+        std::uint64_t tag2) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetTextAntialiasMode(
+        text_antialias_mode mode) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetTextRenderingParams(
+        rendering_parameters* parameters) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetTransform(
+        const matrix_3x2_f* transform) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetPrimitiveBlend(
+        primitive_blend blend) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL SetUnitMode(
+        unit_mode mode) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL Clear(
+        const color_f* color) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawGlyphRun(
+        point_2f baseline_origin,
+        const glyph_run* glyphs,
+        const glyph_run_description* description,
+        brush* foreground_brush,
+        measuring_mode measuring) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawLine(
+        point_2f point0,
+        point_2f point1,
+        brush* brush_value,
+        float stroke_width,
+        stroke_style* style) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawGeometry(
+        geometry* geometry_value,
+        brush* brush_value,
+        float stroke_width,
+        stroke_style* style) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawRectangle(
+        const rectangle_f* rectangle,
+        brush* brush_value,
+        float stroke_width,
+        stroke_style* style) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawBitmap(
+        bitmap* bitmap_value,
+        const rectangle_f* destination_rectangle,
+        float opacity,
+        interpolation_mode interpolation,
+        const rectangle_f* source_rectangle,
+        const matrix_4x4_f* perspective_transform) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawImage(
+        image* image_value,
+        const point_2f* target_offset,
+        const rectangle_f* image_rectangle,
+        interpolation_mode interpolation,
+        composite_mode composite) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL DrawGdiMetafile(
+        com::unknown* gdi_metafile,
+        const point_2f* target_offset) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL FillMesh(
+        mesh* mesh_value,
+        brush* brush_value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL FillOpacityMask(
+        bitmap* opacity_mask,
+        brush* brush_value,
+        const rectangle_f* destination_rectangle,
+        const rectangle_f* source_rectangle) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL FillGeometry(
+        geometry* geometry_value,
+        brush* brush_value,
+        brush* opacity_brush) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL FillRectangle(
+        const rectangle_f* rectangle,
+        brush* brush_value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL PushAxisAlignedClip(
+        const rectangle_f* clip_rectangle,
+        antialias_mode mode) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL PushLayer(
+        const layer_parameters1* parameters,
+        layer* layer_value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL PopAxisAlignedClip() noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL PopLayer() noexcept = 0;
+};
+
+struct command_list : image {
+    virtual com::result PROGPU_NATIVE_COM_CALL Stream(
+        command_sink* sink) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL Close() noexcept = 0;
+};
+
+/* Method suffixes distinguish overloaded ID2D1RenderTarget slots while
+ * preserving the exact ID2D1DeviceContext binary COM vtable layout. */
+struct device_context : render_target {
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateBitmap1(
+        size_u size,
+        const void* source_data,
+        std::uint32_t pitch,
+        const bitmap_properties1* properties,
+        bitmap1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateBitmapFromWicBitmap1(
+        com::unknown* wic_source,
+        const bitmap_properties1* properties,
+        bitmap1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateColorContext(
+        color_space space,
+        const std::uint8_t* profile,
+        std::uint32_t profile_size,
+        color_context** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateColorContextFromFilename(
+        const wchar_t* filename,
+        color_context** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL
+        CreateColorContextFromWicColorContext(
+            com::unknown* wic_color_context,
+            color_context** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateBitmapFromDxgiSurface(
+        com::unknown* surface,
+        const bitmap_properties1* properties,
+        bitmap1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateEffect(
+        com::guid_ref effect_id,
+        effect** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateGradientStopCollection1(
+        const gradient_stop* straight_alpha_gradient_stops,
+        std::uint32_t straight_alpha_gradient_stops_count,
+        color_space pre_interpolation_space,
+        color_space post_interpolation_space,
+        buffer_precision precision,
+        extend_mode extend_mode_value,
+        color_interpolation_mode interpolation_mode_value,
+        gradient_stop_collection1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateImageBrush(
+        image* image_value,
+        const image_brush_properties* image_brush_properties_value,
+        const brush_properties* brush_properties_value,
+        image_brush** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateBitmapBrush1(
+        bitmap* bitmap_value,
+        const bitmap_brush_properties1* bitmap_brush_properties_value,
+        const brush_properties* brush_properties_value,
+        bitmap_brush1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateCommandList(
+        command_list** value) noexcept = 0;
+    virtual std::int32_t PROGPU_NATIVE_COM_CALL IsDxgiFormatSupported(
+        std::uint32_t format) const noexcept = 0;
+    virtual std::int32_t PROGPU_NATIVE_COM_CALL IsBufferPrecisionSupported(
+        buffer_precision precision) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetImageLocalBounds(
+        image* image_value,
+        rectangle_f* local_bounds) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetImageWorldBounds(
+        image* image_value,
+        rectangle_f* world_bounds) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetGlyphRunWorldBounds(
+        point_2f baseline_origin,
+        const glyph_run* glyphs,
+        measuring_mode measuring,
+        rectangle_f* bounds) const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetDevice(
+        device** value) const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetTarget(
+        image* target_image) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetTarget(
+        image** target_image) const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetRenderingControls(
+        const rendering_controls* controls) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL GetRenderingControls(
+        rendering_controls* controls) const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetPrimitiveBlend(
+        primitive_blend blend) noexcept = 0;
+    virtual primitive_blend PROGPU_NATIVE_COM_CALL GetPrimitiveBlend()
+        const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetUnitMode(
+        unit_mode mode) noexcept = 0;
+    virtual unit_mode PROGPU_NATIVE_COM_CALL GetUnitMode()
+        const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL DrawGlyphRun1(
+        point_2f baseline_origin,
+        const glyph_run* glyphs,
+        const glyph_run_description* description,
+        brush* foreground_brush,
+        measuring_mode measuring) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL DrawImage(
+        image* image_value,
+        const point_2f* target_offset,
+        const rectangle_f* image_rectangle,
+        interpolation_mode interpolation,
+        composite_mode composite) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL DrawGdiMetafile(
+        com::unknown* gdi_metafile,
+        const point_2f* target_offset) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL DrawBitmap1(
+        bitmap* bitmap_value,
+        const rectangle_f* destination_rectangle,
+        float opacity,
+        interpolation_mode interpolation,
+        const rectangle_f* source_rectangle,
+        const matrix_4x4_f* perspective_transform) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL PushLayer1(
+        const layer_parameters1* parameters,
+        layer* layer_value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL InvalidateEffectInputRectangle(
+        effect* effect_value,
+        std::uint32_t input,
+        const rectangle_f* input_rectangle) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetEffectInvalidRectangleCount(
+        effect* effect_value,
+        std::uint32_t* rectangle_count) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetEffectInvalidRectangles(
+        effect* effect_value,
+        rectangle_f* rectangles,
+        std::uint32_t rectangles_count) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetEffectRequiredInputRectangles(
+        effect* render_effect,
+        const rectangle_f* render_image_rectangle,
+        const effect_input_description* input_descriptions,
+        rectangle_f* required_input_rects,
+        std::uint32_t input_count) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL FillOpacityMask1(
+        bitmap* opacity_mask,
+        brush* brush_value,
+        const rectangle_f* destination_rectangle,
+        const rectangle_f* source_rectangle) noexcept = 0;
+};
+
+struct device : resource {
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateDeviceContext(
+        device_context_options options,
+        device_context** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreatePrintControl(
+        com::unknown* wic_factory,
+        com::unknown* document_target,
+        const void* print_control_properties,
+        com::unknown** print_control) noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL SetMaximumTextureMemory(
+        std::uint64_t maximum_in_bytes) noexcept = 0;
+    virtual std::uint64_t PROGPU_NATIVE_COM_CALL GetMaximumTextureMemory()
+        const noexcept = 0;
+    virtual void PROGPU_NATIVE_COM_CALL ClearResources(
+        std::uint32_t milliseconds_since_use) noexcept = 0;
+};
+
+struct factory1 : factory {
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateDevice(
+        com::unknown* dxgi_device,
+        device** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateStrokeStyle1(
+        const stroke_style_properties1* properties,
+        const float* dashes,
+        std::uint32_t dash_count,
+        stroke_style1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreatePathGeometry1(
+        path_geometry1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateDrawingStateBlock1(
+        const drawing_state_description1* description,
+        rendering_parameters* text_rendering_parameters,
+        drawing_state_block1** value) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL CreateGdiMetafile(
+        com::unknown* metafile_stream,
+        com::unknown** metafile) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL RegisterEffectFromStream(
+        com::guid_ref class_id,
+        com::unknown* property_xml,
+        const property_binding* bindings,
+        std::uint32_t bindings_count,
+        effect_factory_callback effect_factory) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL RegisterEffectFromString(
+        com::guid_ref class_id,
+        const wchar_t* property_xml,
+        const property_binding* bindings,
+        std::uint32_t bindings_count,
+        effect_factory_callback effect_factory) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL UnregisterEffect(
+        com::guid_ref class_id) noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetRegisteredEffects(
+        com::guid* effects,
+        std::uint32_t effects_count,
+        std::uint32_t* effects_returned,
+        std::uint32_t* effects_registered) const noexcept = 0;
+    virtual com::result PROGPU_NATIVE_COM_CALL GetEffectProperties(
+        com::guid_ref effect_id,
+        properties** value) const noexcept = 0;
+};
+
 [[nodiscard]] com::result create_factory(factory** value) noexcept;
 
-// Typed portable construction; does not advertise the separate Factory1 ABI.
+[[nodiscard]] com::result create_factory1(factory1** value) noexcept;
+
+[[nodiscard]] com::result create_scene_device_context(
+    device* owner,
+    const scene_render_target_properties* properties,
+    const pixel_format* format,
+    device_context** value) noexcept;
+
 [[nodiscard]] com::result create_stroke_style1(
     factory* owner,
     const stroke_style_properties* properties,

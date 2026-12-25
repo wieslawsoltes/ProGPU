@@ -23686,6 +23686,18 @@
       "file": "src/ProGPU.Rust/raytracing/src/lib.rs",
       "pattern": "pub\\ enum\\ RayTracingError\\ \\{",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.lib_ray_tracing_error_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_native.direct2d.command_list_close_and_stream",
+      "file": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_1_1.cpp",
+      "pattern": "class portable_command_list final",
+      "law": "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d11_command_list_close_and_stream_sound"
+    },
+    {
+      "id": "src.pro_gpu_native.direct2d.vertical_decoration_orientation",
+      "file": "src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_render_target.cpp",
+      "pattern": "const bool vertical = reading_direction == 2U \\|\\| reading_direction == 3U;",
+      "law": "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d11_vertical_decoration_orientation_sound"
     }
   ]
 }
