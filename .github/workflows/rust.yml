@@ -397,6 +397,7 @@ jobs:
       - name: Install Rust
         run: |
           rustup toolchain install 1.90.0 --profile minimal
+          rustup toolchain install stable --profile minimal
           rustup override set 1.90.0
       - name: Verify VROOOM builder and profile controls
         run: |
@@ -410,6 +411,8 @@ jobs:
           key: vrooom-linux-x64-${{ hashFiles('eng/progpu-native-vrooom.version.json', 'eng/build-vrooom-linux.sh') }}
       - name: Build and verify pinned VROOOM release and hardened ICDs
         if: steps.vrooom-cache.outputs.cache-hit != 'true'
+        env:
+          RUSTUP_TOOLCHAIN: stable
         run: ./eng/build-vrooom-linux.sh --rid linux-x64 --variant all
       - name: Verify VROOOM SHA-256 receipts and vulkaninfo enumeration
         run: |

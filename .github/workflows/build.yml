@@ -1707,6 +1707,7 @@ jobs:
           PROGPU_AVALONIA_EFFECT_FIXTURE: 1
           PROGPU_AVALONIA_OPACITY_MASK_FIXTURE: 1
           PROGPU_AVALONIA_INHERITED_DRAWING_OPTIONS_FIXTURE: 1
+          PROGPU_AVALONIA_ALLOW_SOFTWARE_PRESENTATION: 1
           LIBGL_ALWAYS_SOFTWARE: 1
         run: |
           xvfb-run -a \
@@ -1805,7 +1806,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: 1
         run: |
           if [[ "${RUNNER_OS}" == "Linux" ]]; then
-            xvfb-run -a \
+            xvfb-run -a env PROGPU_AVALONIA_ALLOW_SOFTWARE_PRESENTATION=1 \
               ./tools/profile-avalonia-controlcatalog.sh \
               artifacts/avalonia-device-loss-recovery
           else

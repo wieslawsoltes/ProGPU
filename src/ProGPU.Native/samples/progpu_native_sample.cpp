@@ -163,24 +163,37 @@ bool request_device(
             default: return PROGPU_NATIVE_ADAPTER_UNKNOWN;
         }
     };
-    const char* sw_env = std::getenv("PROGPU_SOFTWARE_ADAPTER");
+    auto read_env_string = [](const char* name) -> std::string {
+#ifdef _WIN32
+        char* raw = nullptr;
+        std::size_t length = 0U;
+        if (_dupenv_s(&raw, &length, name) != 0 || raw == nullptr) {
+            return {};
+        }
+        std::string value(raw);
+        std::free(raw);
+        return value;
+#else
+        const char* raw = std::getenv(name);
+        return raw != nullptr ? std::string(raw) : std::string{};
+#endif
+    };
+    const std::string sw_env = read_env_string("PROGPU_SOFTWARE_ADAPTER");
     const uint8_t force_fallback =
-        (sw_env != nullptr && *sw_env != '\0' && std::strcmp(sw_env, "0") != 0 &&
-         std::strcmp(sw_env, "false") != 0 && std::strcmp(sw_env, "off") != 0)
+        (!sw_env.empty() && sw_env != "0" && sw_env != "false" && sw_env != "off")
             ? 1U
             : 0U;
     uint32_t sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO;
-    const char* pref_env = std::getenv("PROGPU_SOFTWARE_DRIVER");
-    if (pref_env == nullptr || *pref_env == '\0') {
+    std::string pref_env = read_env_string("PROGPU_SOFTWARE_DRIVER");
+    if (pref_env.empty()) {
         pref_env = sw_env;
     }
-    if (pref_env != nullptr) {
-        if (std::strcmp(pref_env, "vrooom") == 0) {
+    if (!pref_env.empty()) {
+        if (pref_env == "vrooom") {
             sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM;
-        } else if (std::strcmp(pref_env, "lavapipe") == 0 ||
-                   std::strcmp(pref_env, "llvmpipe") == 0) {
+        } else if (pref_env == "lavapipe" || pref_env == "llvmpipe") {
             sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE;
-        } else if (std::strcmp(pref_env, "disallow") == 0) {
+        } else if (pref_env == "disallow") {
             sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW;
         }
     }
@@ -726,8 +739,10 @@ int main(int argc, char** argv) {
     WGPUInstanceExtras extras{};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
     extras.backends = platform_backends();
-    extras.flags = WGPUInstanceFlag_Validation
-        | WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter;
+    // Bit 3 = WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter in wgpu-native.
+    constexpr auto kAllowUnderlyingNoncompliantAdapter =
+        static_cast<decltype(extras.flags)>(1U << 3);
+    extras.flags = WGPUInstanceFlag_Validation | kAllowUnderlyingNoncompliantAdapter;
     WGPUInstanceDescriptor instance_descriptor{};
     instance_descriptor.nextInChain = &extras.chain;
     std::cerr << "[ProGPUNative] creating WebGPU instance." << std::endl;
