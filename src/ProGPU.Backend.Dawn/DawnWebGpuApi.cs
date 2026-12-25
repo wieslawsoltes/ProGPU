@@ -20,6 +20,7 @@ namespace ProGPU.Backend.Dawn;
 public sealed unsafe class DawnWebGpuApi :
     IWebGpuApi,
     IWebGpuRenderBundleApi,
+    IWebGpuRenderPassExtendedApi,
     IWebGpuExternalSurfaceApi,
     IWebGpuExternalSurfacePresentationApi,
     IWebGpuTextureLimitsSource
@@ -850,6 +851,31 @@ public sealed unsafe class DawnWebGpuApi :
             firstIndex,
             baseVertex,
             firstInstance);
+
+    public void RenderPassEncoderSetBlendConstant(
+        SW.RenderPassEncoder* pass,
+        SW.Color* color)
+    {
+        ArgumentNullException.ThrowIfNull(color);
+        var dawnColor = Color(*color);
+        RenderPassEncoderHandle(pass).SetBlendConstant(&dawnColor);
+    }
+
+    public void RenderPassEncoderDrawIndirect(
+        SW.RenderPassEncoder* pass,
+        SilkBuffer* indirectBuffer,
+        ulong indirectOffset) =>
+        RenderPassEncoderHandle(pass).DrawIndirect(
+            BufferHandle(indirectBuffer),
+            indirectOffset);
+
+    public void RenderPassEncoderDrawIndexedIndirect(
+        SW.RenderPassEncoder* pass,
+        SilkBuffer* indirectBuffer,
+        ulong indirectOffset) =>
+        RenderPassEncoderHandle(pass).DrawIndexedIndirect(
+            BufferHandle(indirectBuffer),
+            indirectOffset);
 
     public void RenderBundleEncoderSetPipeline(
         SW.RenderBundleEncoder* encoder,

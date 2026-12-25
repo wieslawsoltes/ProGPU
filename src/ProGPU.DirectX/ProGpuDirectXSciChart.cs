@@ -865,14 +865,22 @@ public sealed class ProGpuDirectXSciChartRenderContext2D : IDisposable
                 "DejaVu Sans",
                 ".SF NS Text",
                 "San Francisco")
-            ?? FontApi.GetSystemFonts().FirstOrDefault(font => File.Exists(font.FilePath))
-            ?? throw new FileNotFoundException("No system font was found for the SciChart DirectX shim.");
+            ?? FontApi.GetSystemFonts().FirstOrDefault(font => File.Exists(font.FilePath));
+
+        if (systemFont is not null)
+        {
+            return new ProGpuDirectXSciChartFont(
+                new TtfFont(systemFont.FilePath, systemFont.FaceIndex),
+                systemFont.FamilyName,
+                systemFont.FilePath,
+                systemFont.FaceIndex);
+        }
 
         return new ProGpuDirectXSciChartFont(
-            new TtfFont(systemFont.FilePath, systemFont.FaceIndex),
-            systemFont.FamilyName,
-            systemFont.FilePath,
-            systemFont.FaceIndex);
+            ProGPU.Fonts.Inter.InterFontFamily.Regular,
+            ProGPU.Fonts.Inter.InterFontFamily.TextFamilyName,
+            string.Empty,
+            0);
     }
 
     public void Clear(DxColor color)

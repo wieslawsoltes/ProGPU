@@ -21,6 +21,8 @@ public sealed record ProGpuDirectXDeviceOptions
     public DxFeatureLevel MinimumFeatureLevel { get; init; } = DxFeatureLevel.Direct3D9_3;
     public bool RequireGpuBackedResources { get; init; }
     public bool EnableValidation { get; init; }
+    public DxBindingLayoutMode? BindingLayoutMode { get; init; }
+    public bool PreferNativeFrontFacingBuiltin { get; init; }
     public string Label { get; init; } = "ProGPU DirectX Device";
 }
 
@@ -37,6 +39,17 @@ public sealed record DxVertexBufferBinding(
     ProGpuDirectXBuffer Buffer,
     uint StrideInBytes,
     ulong OffsetBytes);
+
+public sealed record DxTexture1DDescriptor
+{
+    public required uint Width { get; init; }
+    public DxResourceFormat Format { get; init; } = DxResourceFormat.R8G8B8A8Unorm;
+    public DxTextureUsage Usage { get; init; } = DxTextureUsage.ShaderResource | DxTextureUsage.CopyDestination;
+    public DxCpuAccessFlags CpuAccess { get; init; } = DxCpuAccessFlags.None;
+    public uint MipLevels { get; init; } = 1;
+    public uint ArraySize { get; init; } = 1;
+    public string Label { get; init; } = "DirectXTexture1D";
+}
 
 public sealed record DxTexture2DDescriptor
 {
@@ -69,7 +82,24 @@ public sealed record DxSwapChainDescriptor
     public required uint Height { get; init; }
     public DxResourceFormat Format { get; init; } = DxResourceFormat.B8G8R8A8Unorm;
     public DxPresentMode PresentMode { get; init; } = DxPresentMode.Immediate;
+    public uint BufferCount { get; init; } = 2;
+    public bool AllowTearing { get; init; }
+    public DxSwapChainColorSpace ColorSpace { get; init; } = DxSwapChainColorSpace.Srgb;
+    public IntPtr SurfaceHandle { get; init; }
     public string Label { get; init; } = "DirectXSwapChain";
+}
+
+public readonly record struct DxBox(
+    uint Left,
+    uint Top,
+    uint Front,
+    uint Right,
+    uint Bottom,
+    uint Back)
+{
+    public uint Width => Right > Left ? Right - Left : 0;
+    public uint Height => Bottom > Top ? Bottom - Top : 0;
+    public uint Depth => Back > Front ? Back - Front : 0;
 }
 
 public sealed record DxDrawCall(
@@ -88,6 +118,27 @@ public sealed record DxDrawIndexedCall(
     uint StartInstanceLocation,
     DxIndexFormat IndexFormat);
 
+public sealed record DxDrawIndirectCall(
+    DxPrimitiveTopology Topology,
+    bool IsIndexed,
+    ulong AlignedByteOffsetForArgs,
+    DxIndexFormat IndexFormat = DxIndexFormat.UInt32);
+
+public sealed record DxDispatchIndirectCall(ulong AlignedByteOffsetForArgs);
+
+public sealed record DxCopyBufferRegionCall(
+    ulong DestinationOffsetBytes,
+    ulong SourceOffsetBytes,
+    ulong SizeInBytes);
+
+public sealed record DxCopySubresourceRegionCall(
+    uint DestinationSubresource,
+    uint DestinationX,
+    uint DestinationY,
+    uint DestinationZ,
+    uint SourceSubresource,
+    DxBox? SourceBox);
+
 public sealed record DxShaderDescriptor
 {
     public required DxShaderStage Stage { get; init; }
@@ -95,6 +146,7 @@ public sealed record DxShaderDescriptor
     public string? Source { get; init; }
     public ReadOnlyMemory<byte> Bytecode { get; init; } = ReadOnlyMemory<byte>.Empty;
     public string? EntryPoint { get; init; }
+    public DxBindingLayoutMode? BindingLayoutMode { get; init; }
     public string Label { get; init; } = "DirectXShader";
 }
 
@@ -137,6 +189,9 @@ public sealed record DxBlendStateDescriptor
     public DxBlendFactor DestinationAlpha { get; init; } = DxBlendFactor.InverseSourceAlpha;
     public DxBlendOperation AlphaOperation { get; init; } = DxBlendOperation.Add;
     public DxColorWriteMask WriteMask { get; init; } = DxColorWriteMask.All;
+    public bool AlphaToCoverageEnable { get; init; }
+    public bool IndependentBlendEnable { get; init; }
+    public IReadOnlyList<DxBlendStateDescriptor>? RenderTargetBlendStates { get; init; }
 }
 
 public sealed record DxDepthStencilStateDescriptor
@@ -166,9 +221,12 @@ public sealed record DxGraphicsPipelineDescriptor
     public ProGpuDirectXShader? PixelShader { get; init; }
     public ProGpuDirectXInputLayout? InputLayout { get; init; }
     public DxPrimitiveTopology Topology { get; init; } = DxPrimitiveTopology.TriangleList;
+    public DxIndexFormat? StripIndexFormat { get; init; }
     public DxResourceFormat RenderTargetFormat { get; init; } = DxResourceFormat.B8G8R8A8Unorm;
+    public IReadOnlyList<DxResourceFormat>? RenderTargetFormats { get; init; }
     public DxResourceFormat DepthStencilFormat { get; init; } = DxResourceFormat.Unknown;
     public uint SampleCount { get; init; } = 1;
+    public uint SampleMask { get; init; } = 0xFFFFFFFF;
     public DxRasterizerStateDescriptor RasterizerState { get; init; } = new();
     public DxBlendStateDescriptor BlendState { get; init; } = new();
     public DxDepthStencilStateDescriptor DepthStencilState { get; init; } = new();
@@ -241,6 +299,7 @@ public sealed record DxSamplerDescriptor
     public float MinimumLod { get; init; }
     public float MaximumLod { get; init; } = 32f;
     public ushort MaximumAnisotropy { get; init; } = 1;
+    public bool NonFiltering { get; init; }
     public string Label { get; init; } = "DirectXSamplerState";
 }
 

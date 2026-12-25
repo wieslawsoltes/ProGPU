@@ -16,13 +16,19 @@ public sealed class ProGpuDirectXCapabilities
         uint maxTextureDimension2D,
         bool supportsReadWriteStorageTextures,
         bool supportsRwByteAddressBufferInterlockedCompareExchange,
-        bool supportsFragmentFrontFacingBuiltin)
+        bool supportsFragmentFrontFacingBuiltin,
+        uint maxBindingsPerBindGroup = 2048,
+        DxBindingLayoutMode preferredBindingLayoutMode = DxBindingLayoutMode.Flat512,
+        bool supportsNativeSwapChainPresentation = false)
     {
         IsGpuBacked = isGpuBacked;
         MaxTextureDimension2D = maxTextureDimension2D;
         SupportsReadWriteStorageTextures = supportsReadWriteStorageTextures;
         SupportsRwByteAddressBufferInterlockedCompareExchange = supportsRwByteAddressBufferInterlockedCompareExchange;
         SupportsFragmentFrontFacingBuiltin = supportsFragmentFrontFacingBuiltin;
+        MaxBindingsPerBindGroup = maxBindingsPerBindGroup;
+        PreferredBindingLayoutMode = preferredBindingLayoutMode;
+        SupportsNativeSwapChainPresentation = supportsNativeSwapChainPresentation;
     }
 
     public bool IsGpuBacked { get; }
@@ -32,6 +38,20 @@ public sealed class ProGpuDirectXCapabilities
     public DxFeatureLevel HighestFeatureLevel => s_featureLevels[0];
 
     public uint MaxTextureDimension2D { get; }
+
+    public uint MaxBindingsPerBindGroup { get; }
+
+    public DxBindingLayoutMode PreferredBindingLayoutMode { get; }
+
+    public uint MaxRenderTargets => 8;
+
+    public bool SupportsMultiRenderTargets => true;
+
+    public bool SupportsIndirectDrawAndDispatch => true;
+
+    public bool SupportsAsyncReadback => true;
+
+    public bool SupportsNativeSwapChainPresentation { get; }
 
     public bool SupportsReadWriteStorageTextures { get; }
 

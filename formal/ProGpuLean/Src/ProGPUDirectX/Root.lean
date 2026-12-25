@@ -90,4 +90,83 @@ theorem dx_native_binding_injective
 theorem dx_native_binding_overflow_collides :
     dxNativeBinding .vs .cbv 64 = dxNativeBinding .vs .srv 0 := by decide
 
+/-- Compact WebGPU binding layout (`CompactStageStride = 240`, `MaxWebGpuBindingsPerBindGroup = 1000`):
+    keeps every stage × kind × slot strictly `< 1000` for Browser WebGPU and Dawn devices. -/
+def dxCompactStageBase : DxStage → Nat
+  | .vs => 0
+  | .ps => 240
+  | .gs => 480
+  | .cs => 720
+
+def dxCompactKindBase : DxKind → Nat
+  | .cbv     => 0
+  | .srv     => 32
+  | .sampler => 128
+  | .uav     => 160
+
+def dxCompactKindLimit : DxKind → Nat
+  | .cbv     => 32
+  | .srv     => 96
+  | .sampler => 32
+  | .uav     => 80
+
+def dxCompactBinding (st : DxStage) (k : DxKind) (slot : Nat) : Nat :=
+  dxCompactStageBase st + dxCompactKindBase k + slot
+
+/-- **Compact WebGPU Limit Theorem**: every valid `(stage, kind, slot)` maps strictly below
+    WebGPU's 1000-binding limit (maximum valid index is `720 + 160 + 79 = 959 < 1000`). -/
+theorem dx_compact_binding_under_webgpu_limit
+    (st : DxStage) (k : DxKind) (slot : Nat)
+    (hs : slot < dxCompactKindLimit k) :
+    dxCompactBinding st k slot < 1000 := by
+  unfold dxCompactBinding
+  cases st <;> cases k <;>
+    simp only [dxCompactStageBase, dxCompactKindBase, dxCompactKindLimit] at hs ⊢ <;> omega
+
+/-- **Compact WebGPU Global Injectivity Theorem**: distinct valid `(stage, kind, slot)` triples
+    NEVER collide under `DxBindingLayoutMode.CompactWebGpu`. -/
+theorem dx_compact_binding_injective
+    (st1 st2 : DxStage) (k1 k2 : DxKind) (s1 s2 : Nat)
+    (hs1 : s1 < dxCompactKindLimit k1) (hs2 : s2 < dxCompactKindLimit k2)
+    (heq : dxCompactBinding st1 k1 s1 = dxCompactBinding st2 k2 s2) :
+    st1 = st2 ∧ k1 = k2 ∧ s1 = s2 := by
+  unfold dxCompactBinding at heq
+  cases st1 <;> cases st2 <;> cases k1 <;> cases k2 <;>
+    simp only [dxCompactStageBase, dxCompactKindBase, dxCompactKindLimit] at hs1 hs2 heq <;>
+    first | (exact ⟨rfl, rfl, by omega⟩) | omega
+
+/-- Models `ProGpuDirectXDeviceContext.ClampScissorRect` along one axis. -/
+def clampInt (v lo hi : Int) : Int :=
+  if v < lo then lo else if v > hi then hi else v
+
+def dxClampScissor1D (origin extent : Int) (target : Nat) : Nat × Nat :=
+  let t : Int := target
+  let left := clampInt origin 0 t
+  let right := clampInt (origin + extent) left t
+  (left.toNat, (right - left).toNat)
+
+theorem dx_clamp_int_bounds (v lo hi : Int) (h : lo ≤ hi) :
+    lo ≤ clampInt v lo hi ∧ clampInt v lo hi ≤ hi := by
+  unfold clampInt
+  split
+  · omega
+  · split <;> omega
+
+/-- **WebGPU Scissor Bounds Safety Theorem**: for arbitrary signed origin/extent (including negative
+    origins or extents exceeding the render target), `ClampScissorRect` ALWAYS guarantees
+    `x + width ≤ target`. -/
+theorem dx_scissor_clamp_within_target (origin extent : Int) (target : Nat) :
+    let res := dxClampScissor1D origin extent target
+    res.1 + res.2 ≤ target := by
+  dsimp only [dxClampScissor1D]
+  have h1 := dx_clamp_int_bounds origin 0 (target : Int) (by omega)
+  have h2 := dx_clamp_int_bounds (origin + extent) (clampInt origin 0 (target : Int)) (target : Int) h1.2
+  omega
+
+/-- Models depth-only stencil load/store policy in `ExecuteGpuBackedClearDepthStencilCommand`. -/
+def dxStencilReadOnly (hasStencil : Bool) : Bool := !hasStencil
+
+theorem dx_depth_only_stencil_readonly :
+    dxStencilReadOnly false = true ∧ dxStencilReadOnly true = false := by decide
+
 end ProGpuLean.Src.ProGPUDirectX.Root
