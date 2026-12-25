@@ -114,31 +114,156 @@ impl Direct2dEffectKind {
     /// Return the canonical Microsoft Direct2D CLSID in `(data1, data2, data3, data4)` form.
     pub const fn clsid(self) -> (u32, u16, u16, [u8; 8]) {
         match self {
-            Self::GaussianBlur => (0x1FEB6D69, 0x2FE6, 0x4AC9, [0x8C, 0x58, 0x1D, 0x7F, 0x93, 0xE7, 0xA6, 0xA5]),
-            Self::DirectionalBlur => (0x174319A6, 0x58E9, 0x49B2, [0xBB, 0x63, 0xCA, 0xF2, 0xC8, 0x11, 0xA3, 0xDB]),
-            Self::ColorMatrix => (0x921F03D6, 0x641C, 0x47DF, [0x85, 0x2D, 0xB4, 0xBB, 0x61, 0x53, 0xAE, 0x11]),
-            Self::AffineTransform2D => (0x6AA97485, 0x6354, 0x4CFC, [0x90, 0x8C, 0xE4, 0xA7, 0x4F, 0x62, 0xC9, 0x6C]),
-            Self::Crop => (0xE23F7110, 0x0E9A, 0x4324, [0xAF, 0x47, 0x6A, 0x2C, 0x0C, 0x46, 0xF3, 0x5B]),
-            Self::Border => (0x2A2D49C0, 0x4ACF, 0x43C7, [0x8C, 0x6A, 0x7C, 0x4A, 0x27, 0x87, 0x4D, 0x27]),
-            Self::Flood => (0x61C23C20, 0xAE69, 0x4D8E, [0x94, 0xCF, 0x50, 0x07, 0x8D, 0xF6, 0x38, 0xF2]),
-            Self::Composite => (0x48FC9F51, 0xF6AC, 0x48F1, [0x8B, 0x58, 0x3B, 0x28, 0xAC, 0x46, 0xF7, 0x6D]),
-            Self::Blend => (0x81C5B77B, 0x13F8, 0x4CDD, [0xAD, 0x20, 0xC8, 0x90, 0x54, 0x7A, 0xC6, 0x5D]),
-            Self::Shadow => (0xC67EA361, 0x1863, 0x4E69, [0x89, 0xDB, 0x69, 0x5D, 0x3E, 0x9A, 0x5B, 0x6B]),
-            Self::Opacity => (0x811D79A4, 0xDE28, 0x4454, [0x80, 0x94, 0xC6, 0x46, 0x85, 0xF8, 0xBD, 0x4C]),
-            Self::Saturation => (0x5CB2D9CF, 0x327D, 0x459F, [0xA0, 0xCE, 0x40, 0xC0, 0xB2, 0x08, 0x6B, 0xF7]),
-            Self::HueRotation => (0x0F4458EC, 0x4B32, 0x491B, [0x9E, 0x85, 0xBD, 0x73, 0xF4, 0xD3, 0xEB, 0x60]),
-            Self::Scale => (0x9DAF9369, 0x3846, 0x4D0E, [0xA4, 0x4E, 0x0C, 0x60, 0x79, 0x34, 0xA5, 0xD7]),
-            Self::Tile => (0xB0784138, 0x3B76, 0x4BC5, [0xB1, 0x3B, 0x0F, 0xA2, 0xAD, 0x02, 0x65, 0x9F]),
-            Self::ConvolveMatrix => (0x407F8C08, 0x5533, 0x4331, [0xA3, 0x41, 0x23, 0xCC, 0x38, 0x77, 0x84, 0x3E]),
-            Self::Brightness => (0x8CEA8D1E, 0x77B0, 0x4986, [0xB3, 0xB9, 0x2F, 0x0C, 0x0E, 0xAE, 0x78, 0x87]),
-            Self::Contrast => (0xB648A78A, 0x0ED5, 0x4F80, [0xA9, 0x4A, 0x8E, 0x82, 0x5A, 0xCA, 0x6B, 0x77]),
-            Self::Exposure => (0xB56C8CFA, 0xF634, 0x41EE, [0xBE, 0xE0, 0xFF, 0xA6, 0x17, 0x10, 0x60, 0x04]),
-            Self::Tint => (0x36312B17, 0xF7DD, 0x4014, [0x91, 0x5D, 0xFF, 0xCA, 0x76, 0x8C, 0xF2, 0x11]),
-            Self::Grayscale => (0x36DDE0EB, 0x3725, 0x42E0, [0x83, 0x6D, 0x52, 0xFB, 0x20, 0xAE, 0xE6, 0x44]),
-            Self::Invert => (0xE0C3784D, 0xCB39, 0x4E84, [0xB6, 0xFD, 0x6B, 0x72, 0xF0, 0x81, 0x02, 0x63]),
-            Self::Sepia => (0x3A1AF410, 0x5F1D, 0x4DBE, [0x84, 0xDF, 0x91, 0x5D, 0xA7, 0x9B, 0x71, 0x53]),
-            Self::Vignette => (0xC00C40BE, 0x5E67, 0x4CA3, [0x95, 0xB4, 0xF4, 0xB0, 0x2C, 0x11, 0x51, 0x35]),
-            Self::OpacityMetadata => (0x6C53006A, 0x4450, 0x4199, [0xAA, 0x5B, 0xAD, 0x16, 0x56, 0xFE, 0xCE, 0x5E]),
+            Self::GaussianBlur => (
+                0x1FEB6D69,
+                0x2FE6,
+                0x4AC9,
+                [0x8C, 0x58, 0x1D, 0x7F, 0x93, 0xE7, 0xA6, 0xA5],
+            ),
+            Self::DirectionalBlur => (
+                0x174319A6,
+                0x58E9,
+                0x49B2,
+                [0xBB, 0x63, 0xCA, 0xF2, 0xC8, 0x11, 0xA3, 0xDB],
+            ),
+            Self::ColorMatrix => (
+                0x921F03D6,
+                0x641C,
+                0x47DF,
+                [0x85, 0x2D, 0xB4, 0xBB, 0x61, 0x53, 0xAE, 0x11],
+            ),
+            Self::AffineTransform2D => (
+                0x6AA97485,
+                0x6354,
+                0x4CFC,
+                [0x90, 0x8C, 0xE4, 0xA7, 0x4F, 0x62, 0xC9, 0x6C],
+            ),
+            Self::Crop => (
+                0xE23F7110,
+                0x0E9A,
+                0x4324,
+                [0xAF, 0x47, 0x6A, 0x2C, 0x0C, 0x46, 0xF3, 0x5B],
+            ),
+            Self::Border => (
+                0x2A2D49C0,
+                0x4ACF,
+                0x43C7,
+                [0x8C, 0x6A, 0x7C, 0x4A, 0x27, 0x87, 0x4D, 0x27],
+            ),
+            Self::Flood => (
+                0x61C23C20,
+                0xAE69,
+                0x4D8E,
+                [0x94, 0xCF, 0x50, 0x07, 0x8D, 0xF6, 0x38, 0xF2],
+            ),
+            Self::Composite => (
+                0x48FC9F51,
+                0xF6AC,
+                0x48F1,
+                [0x8B, 0x58, 0x3B, 0x28, 0xAC, 0x46, 0xF7, 0x6D],
+            ),
+            Self::Blend => (
+                0x81C5B77B,
+                0x13F8,
+                0x4CDD,
+                [0xAD, 0x20, 0xC8, 0x90, 0x54, 0x7A, 0xC6, 0x5D],
+            ),
+            Self::Shadow => (
+                0xC67EA361,
+                0x1863,
+                0x4E69,
+                [0x89, 0xDB, 0x69, 0x5D, 0x3E, 0x9A, 0x5B, 0x6B],
+            ),
+            Self::Opacity => (
+                0x811D79A4,
+                0xDE28,
+                0x4454,
+                [0x80, 0x94, 0xC6, 0x46, 0x85, 0xF8, 0xBD, 0x4C],
+            ),
+            Self::Saturation => (
+                0x5CB2D9CF,
+                0x327D,
+                0x459F,
+                [0xA0, 0xCE, 0x40, 0xC0, 0xB2, 0x08, 0x6B, 0xF7],
+            ),
+            Self::HueRotation => (
+                0x0F4458EC,
+                0x4B32,
+                0x491B,
+                [0x9E, 0x85, 0xBD, 0x73, 0xF4, 0xD3, 0xEB, 0x60],
+            ),
+            Self::Scale => (
+                0x9DAF9369,
+                0x3846,
+                0x4D0E,
+                [0xA4, 0x4E, 0x0C, 0x60, 0x79, 0x34, 0xA5, 0xD7],
+            ),
+            Self::Tile => (
+                0xB0784138,
+                0x3B76,
+                0x4BC5,
+                [0xB1, 0x3B, 0x0F, 0xA2, 0xAD, 0x02, 0x65, 0x9F],
+            ),
+            Self::ConvolveMatrix => (
+                0x407F8C08,
+                0x5533,
+                0x4331,
+                [0xA3, 0x41, 0x23, 0xCC, 0x38, 0x77, 0x84, 0x3E],
+            ),
+            Self::Brightness => (
+                0x8CEA8D1E,
+                0x77B0,
+                0x4986,
+                [0xB3, 0xB9, 0x2F, 0x0C, 0x0E, 0xAE, 0x78, 0x87],
+            ),
+            Self::Contrast => (
+                0xB648A78A,
+                0x0ED5,
+                0x4F80,
+                [0xA9, 0x4A, 0x8E, 0x82, 0x5A, 0xCA, 0x6B, 0x77],
+            ),
+            Self::Exposure => (
+                0xB56C8CFA,
+                0xF634,
+                0x41EE,
+                [0xBE, 0xE0, 0xFF, 0xA6, 0x17, 0x10, 0x60, 0x04],
+            ),
+            Self::Tint => (
+                0x36312B17,
+                0xF7DD,
+                0x4014,
+                [0x91, 0x5D, 0xFF, 0xCA, 0x76, 0x8C, 0xF2, 0x11],
+            ),
+            Self::Grayscale => (
+                0x36DDE0EB,
+                0x3725,
+                0x42E0,
+                [0x83, 0x6D, 0x52, 0xFB, 0x20, 0xAE, 0xE6, 0x44],
+            ),
+            Self::Invert => (
+                0xE0C3784D,
+                0xCB39,
+                0x4E84,
+                [0xB6, 0xFD, 0x6B, 0x72, 0xF0, 0x81, 0x02, 0x63],
+            ),
+            Self::Sepia => (
+                0x3A1AF410,
+                0x5F1D,
+                0x4DBE,
+                [0x84, 0xDF, 0x91, 0x5D, 0xA7, 0x9B, 0x71, 0x53],
+            ),
+            Self::Vignette => (
+                0xC00C40BE,
+                0x5E67,
+                0x4CA3,
+                [0x95, 0xB4, 0xF4, 0xB0, 0x2C, 0x11, 0x51, 0x35],
+            ),
+            Self::OpacityMetadata => (
+                0x6C53006A,
+                0x4450,
+                0x4199,
+                [0xAA, 0x5B, 0xAD, 0x16, 0x56, 0xFE, 0xCE, 0x5E],
+            ),
         }
     }
 
@@ -222,7 +347,11 @@ impl Direct2dPathGeometry {
         world_transform: Option<Affine>,
         flattening_tolerance: f32,
     ) -> Direct2dResult<Direct2dPointDescription> {
-        if !length.is_finite() || length < 0.0 || !flattening_tolerance.is_finite() || flattening_tolerance <= 0.0 {
+        if !length.is_finite()
+            || length < 0.0
+            || !flattening_tolerance.is_finite()
+            || flattening_tolerance <= 0.0
+        {
             return Err(D::InvalidArgument);
         }
         if world_transform.is_some_and(|t| !finite_transform(t)) {
@@ -302,6 +431,7 @@ impl Direct2dImage {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 enum RecordedCommand {
     Clear(Option<wire::Color>),
     SetTransform(Affine),
@@ -656,11 +786,7 @@ impl Direct2dEffect {
     }
 
     /// Set a typed effect property by index.
-    pub fn set_property(
-        &self,
-        index: u32,
-        value: Direct2dEffectProperty,
-    ) -> Direct2dResult<()> {
+    pub fn set_property(&self, index: u32, value: Direct2dEffectProperty) -> Direct2dResult<()> {
         locked(&self.state)?.properties.insert(index, value);
         Ok(())
     }
@@ -672,10 +798,10 @@ impl Direct2dEffect {
 
     /// Attach or detach an input image slot.
     pub fn set_input(&self, index: usize, input: Option<Direct2dImage>) -> Direct2dResult<()> {
-        if let Some(image) = &input {
-            if !self.factory.same(image.factory()) {
-                return Err(D::WrongFactory);
-            }
+        if let Some(image) = &input
+            && !self.factory.same(image.factory())
+        {
+            return Err(D::WrongFactory);
         }
         let mut state = locked(&self.state)?;
         if index >= state.inputs.len() {
@@ -798,7 +924,8 @@ impl Direct2dEffect {
                 };
                 let [w, h] = target.size()?;
                 let rect = image_rect.unwrap_or_else(|| Direct2dRect::new(0.0, 0.0, w, h));
-                let brush = target.create_solid_color_brush(color, Direct2dBrushProperties::default())?;
+                let brush =
+                    target.create_solid_color_brush(color, Direct2dBrushProperties::default())?;
                 let saved = target.drawing_state()?.transform;
                 target.set_transform(base_transform)?;
                 let res = target.fill_rectangle(rect, &brush);
@@ -1030,7 +1157,10 @@ impl Direct2dDeviceContext {
         if !self.target.factory().same(image.factory()) {
             return Err(D::WrongFactory);
         }
-        if !source_rect.valid() || !valid_opacity(properties.opacity) || !finite_transform(properties.transform) {
+        if !source_rect.valid()
+            || !valid_opacity(properties.opacity)
+            || !finite_transform(properties.transform)
+        {
             return Err(D::InvalidArgument);
         }
         Ok(Direct2dImageBrush {
@@ -1200,11 +1330,7 @@ impl Direct2dDeviceContext {
     }
 
     /// Fill a rectangle on the active target or command list.
-    pub fn fill_rectangle(
-        &self,
-        rect: Direct2dRect,
-        brush: &Direct2dBrush,
-    ) -> Direct2dResult<()> {
+    pub fn fill_rectangle(&self, rect: Direct2dRect, brush: &Direct2dBrush) -> Direct2dResult<()> {
         if let Some(list) = self.active_command_list()? {
             let transform = self.transform()?;
             let bounds = rect.transformed_edges(transform)?;
@@ -1473,9 +1599,14 @@ fn draw_image_onto_target(
             res
         }
         Direct2dImage::CommandList(list) => list.replay_inner(target, translated, depth + 1),
-        Direct2dImage::Effect(effect) => {
-            effect.render_into(target, translated, image_rect, interpolation, composite, depth + 1)
-        }
+        Direct2dImage::Effect(effect) => effect.render_into(
+            target,
+            translated,
+            image_rect,
+            interpolation,
+            composite,
+            depth + 1,
+        ),
     }
 }
 

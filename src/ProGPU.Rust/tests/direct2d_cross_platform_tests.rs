@@ -1,9 +1,7 @@
 //! Cross-platform Direct2D 1.1 integration tests.
 
 use progpu::geometry::Affine;
-use progpu::native_geometry::{
-    NativeFillMode, NativePathEdge, NativeStrokeProperties,
-};
+use progpu::native_geometry::{NativeFillMode, NativePathEdge, NativeStrokeProperties};
 use progpu::native_scene::direct2d::*;
 use progpu::native_scene::wire;
 
@@ -45,7 +43,8 @@ fn direct2d_1_1_device_context_command_list_effect_and_image_brush_pipeline() {
     // Record a Direct2D 1.1 command list
     let list = dc.create_command_list();
     assert!(!list.is_closed().unwrap());
-    dc.set_target(Some(list.clone())).expect("set command list target");
+    dc.set_target(Some(list.clone()))
+        .expect("set command list target");
     dc.begin_draw().expect("begin command list draw");
     dc.fill_rectangle(Direct2dRect::new(4.0, 4.0, 64.0, 44.0), &red)
         .expect("fill rect into command list");
@@ -127,11 +126,8 @@ fn direct2d_1_1_device_context_command_list_effect_and_image_brush_pipeline() {
         Direct2dCompositeMode::SourceOver,
     )
     .expect("draw effect DAG");
-    dc.fill_rectangle_with_image_brush(
-        Direct2dRect::new(10.0, 100.0, 90.0, 150.0),
-        &image_brush,
-    )
-    .expect("fill rectangle with image brush");
+    dc.fill_rectangle_with_image_brush(Direct2dRect::new(10.0, 100.0, 90.0, 150.0), &image_brush)
+        .expect("fill rectangle with image brush");
 
     let report = dc.end_draw().expect("end scene draw");
     assert!(report.status.is_ok());
@@ -160,7 +156,8 @@ fn direct2d_1_1_unit_mode_state_block1_and_path_point_and_segment() {
     // UnitMode::Pixels scales logical coordinates by 96 / dpi (= 0.5 at 192 DPI)
     dc.set_unit_mode(Direct2dUnitMode::Pixels).unwrap();
     dc.set_primitive_blend(Direct2dPrimitiveBlend::Add).unwrap();
-    dc.set_transform(Affine([1.0, 0.0, 0.0, 1.0, 20.0, 40.0])).unwrap();
+    dc.set_transform(Affine([1.0, 0.0, 0.0, 1.0, 20.0, 40.0]))
+        .unwrap();
 
     let state_block = factory
         .create_drawing_state_block1(None, None)
@@ -169,20 +166,29 @@ fn direct2d_1_1_unit_mode_state_block1_and_path_point_and_segment() {
 
     // Mutate state, then restore
     dc.set_unit_mode(Direct2dUnitMode::Dips).unwrap();
-    dc.set_primitive_blend(Direct2dPrimitiveBlend::SourceOver).unwrap();
+    dc.set_primitive_blend(Direct2dPrimitiveBlend::SourceOver)
+        .unwrap();
     dc.set_transform(Affine::IDENTITY).unwrap();
 
     dc.restore_drawing_state1(&state_block).unwrap();
     assert_eq!(dc.unit_mode().unwrap(), Direct2dUnitMode::Pixels);
     assert_eq!(dc.primitive_blend().unwrap(), Direct2dPrimitiveBlend::Add);
-    assert_eq!(dc.transform().unwrap(), Affine([1.0, 0.0, 0.0, 1.0, 20.0, 40.0]));
+    assert_eq!(
+        dc.transform().unwrap(),
+        Affine([1.0, 0.0, 0.0, 1.0, 20.0, 40.0])
+    );
 
     // Check world bounds respect UnitMode::Pixels scaling (0.5x at 192 DPI)
     let list = dc.create_command_list();
     let brush = dc
         .render_target()
         .create_solid_color_brush(
-            wire::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
+            wire::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            },
             Direct2dBrushProperties::default(),
         )
         .unwrap();
@@ -206,7 +212,8 @@ fn direct2d_1_1_unit_mode_state_block1_and_path_point_and_segment() {
     {
         let mut sink = path.open().expect("open path sink");
         sink.set_fill_mode(NativeFillMode::Alternate).unwrap();
-        sink.begin_figure(wire::Point { x: 0.0, y: 0.0 }, true).unwrap();
+        sink.begin_figure(wire::Point { x: 0.0, y: 0.0 }, true)
+            .unwrap();
         sink.add_edges(&[
             NativePathEdge::Line(wire::Point { x: 100.0, y: 0.0 }),
             NativePathEdge::Line(wire::Point { x: 100.0, y: 100.0 }),
