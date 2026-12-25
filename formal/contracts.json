@@ -2170,6 +2170,12 @@
       "pattern": "private\\ sealed\\ class\\ OwnedInputRegistration\\(nint\\ panel,\\ nint\\ view,\\ CocoaPopupInputQueue\\ input\\)\\ :\\ IDisposable"
     },
     {
+      "id": "src.pro_gpu_backend.cocoa_native_popup_window_owned_frame_constraint",
+      "file": "src/ProGPU.Backend/CocoaNativePopupWindow.Input.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart01.cocoa_native_popup_window_input_owned_frame_constraint_keeps_placed_frame",
+      "pattern": "Selector\\(\"constrainFrameRect:toScreen:\\\\0\"u8\\),\\s*\\(nint\\)OwnedConstrainFrameCallback[\\s\\S]*?OwnedConstrainFrame\\(nint receiver, nint selector, CocoaMenuRect frame, nint screen\\) => frame;"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_cocoa_native_popup_window_owned_surface",
       "file": "src/ProGPU.Backend/CocoaNativePopupWindow.OwnedSurface.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart01.cocoa_native_popup_window_owned_surface_lifecycle_close_fail_closed",
