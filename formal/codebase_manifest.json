@@ -195,7 +195,7 @@
     {
       "path": "src/ProGPU.Native/Shaders",
       "domain": "shaders",
-      "fileCount": 23,
+      "fileCount": 24,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"
     },
     {
@@ -381,7 +381,7 @@
     {
       "path": "src/ProGPU.Rust/src/native_scene",
       "domain": "sceneCompositor",
-      "fileCount": 316,
+      "fileCount": 317,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"
     },
     {

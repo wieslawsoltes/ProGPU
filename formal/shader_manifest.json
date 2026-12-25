@@ -1,7 +1,7 @@
 {
   "suite": "ProGpuLean",
-  "totalShaders": 139,
-  "fileShaders": 137,
+  "totalShaders": 140,
+  "fileShaders": 138,
   "inlineShaders": 2,
   "shaders": [
     {
@@ -2311,6 +2311,33 @@
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeVideoYuvSurface.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "texture_media_charts",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.video_yuv_420_plane_bytes_and_range_bounds"
     },
     {
       "path": "src/ProGPU.Native/Shaders/TextUpright.wgsl",

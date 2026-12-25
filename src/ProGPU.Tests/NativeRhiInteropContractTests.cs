@@ -72,4 +72,15 @@ public sealed class NativeRhiInteropContractTests
         Assert.Equal(40, Marshal.SizeOf<NativeMethods.UpscaleOptions>());
         Assert.Equal(20, Marshal.SizeOf<NativeMethods.ColorVisionOptions>());
     }
+
+    [Fact]
+    public void Nv12P010VideoContracts_HaveExpectedAbiSizeAndValues()
+    {
+        Assert.Equal(1UL << 63, NativeGamingCapabilities.Nv12P010VideoImport);
+        Assert.Equal(1U, (uint)NativeVideoPixelFormat.Nv12);
+        Assert.Equal(2U, (uint)NativeVideoPixelFormat.P010);
+        Assert.Equal(2U, (uint)NativeVideoColorMatrix.Bt2020);
+        Assert.Equal(1U, (uint)NativeVideoTransfer.St2084Pq);
+        Assert.Equal(80, Marshal.SizeOf<NativeMethods.VideoSurfaceDesc>());
+    }
 }

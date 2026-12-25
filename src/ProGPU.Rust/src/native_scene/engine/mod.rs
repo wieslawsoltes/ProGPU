@@ -24,6 +24,7 @@ mod range_upload;
 mod records;
 pub mod rhi;
 mod stream;
+pub mod video;
 
 pub use asd::{
     ASD_SCHEMA_VERSION, ASD_SODB_MAGIC, AcoShaderAudit, CLOSED_PSO_FAMILY_COUNT, COOKED_PACK_MAGIC,
@@ -35,6 +36,10 @@ pub use hdr::{
     ColorVisionMode, ColorVisionOptions, FsrUpscaleMode, HdrColorSpace, HdrCompositeMode,
     HdrOptions, UpscaleOptions, apply_color_vision_rgb, bt709_to_bt2020, linear_nits_to_st2084_pq,
     scrgb_from_srgb_nits, srgb_to_linear,
+};
+pub use video::{
+    VideoColorMatrix, VideoPixelFormat, VideoSurfaceDescriptor, VideoTransferFunction,
+    st2084_pq_to_linear_nits, ycbcr_to_rgb,
 };
 pub use layer_effects_gpu::{
     LAYER_EFFECT_MAX_KERNEL_SIDE, LAYER_EFFECT_MAX_LIGHTS, LAYER_EFFECT_MAX_PROGRAM_IMAGES,

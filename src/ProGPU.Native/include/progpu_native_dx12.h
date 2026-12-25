@@ -284,6 +284,14 @@ PROGPU_NATIVE_API uint8_t progpu_native_dx12_should_skip_hudless_frame(
     const progpu_native_dx12_engine* engine,
     uint64_t hud_layer_generation);
 
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_import_shared_video_surface(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_video_surface_desc* video);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_unbind_video_surface(
+    progpu_native_dx12_engine* engine,
+    uint64_t resource_id);
+
 #ifdef __cplusplus
 }
 #endif

@@ -57,4 +57,12 @@ theorem engine_hdr_fsr_color_vision_discriminants_valid (pw : Nat) :
      ProGpuLean.Core.Models.FileInvariants.clampNat 80 1000 pw ≤ 1000) :=
   ⟨by decide, by decide, by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega)⟩
 
+/-- `src/ProGPU.Rust/src/native_scene/engine/video.rs`: NV12/P010 pixel formats (`1..2`),
+    BT.601/709/2020 matrices (`0..2`), and transfer functions (`0..2`) are pairwise distinct. -/
+theorem engine_video_nv12_p010_discriminants_valid :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2] = true ∧
+    (1 <<< 9) ≠ (1 <<< 10) :=
+  ⟨by decide, by decide, by decide⟩
+
 end ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles

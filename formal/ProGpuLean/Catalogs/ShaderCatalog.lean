@@ -90,8 +90,8 @@ private theorem chunk5_props :
     countFamily .scene3dRtEffects shaderChunk5 = 0 := by decide
 
 private theorem chunk6_props :
-    shaderChunk6.length = 16 ∧
-    (shaderChunk6.filter (fun s => !s.isInline)).length = 15 ∧
+    shaderChunk6.length = 17 ∧
+    (shaderChunk6.filter (fun s => !s.isInline)).length = 16 ∧
     (shaderChunk6.filter (fun s => s.isInline)).length = 1 ∧
     shaderChunk6.all ShaderCatalogEntry.satisfiesWgpuLimits = true ∧
     strictlySorted (shaderChunk6.map (·.path)) = true ∧
@@ -99,7 +99,7 @@ private theorem chunk6_props :
     countFamily .effectsFilters shaderChunk6 = 1 ∧
     countFamily .vectorPath shaderChunk6 = 8 ∧
     countFamily .textGlyph shaderChunk6 = 2 ∧
-    countFamily .textureMediaCharts shaderChunk6 = 2 ∧
+    countFamily .textureMediaCharts shaderChunk6 = 3 ∧
     countFamily .scene3dRtEffects shaderChunk6 = 3 := by decide
 
 private theorem chunk7_props :
@@ -141,10 +141,10 @@ private theorem count_family_append (f : ShaderFamily) (xs ys : List ShaderCatal
     countFamily f (xs ++ ys) = countFamily f xs + countFamily f ys := by
   simp [countFamily, List.filter_append, List.length_append]
 
-/-- **100% ProGPU Shader Catalog Cardinality**: 137 shader files + 2 inline generators = 139 shaders. -/
+/-- **100% ProGPU Shader Catalog Cardinality**: 138 shader files + 2 inline generators = 140 shaders. -/
 theorem progpu_shader_catalog_count :
-    allProGpuShaders.length = 139 ∧
-    (allProGpuShaders.filter (fun s => !s.isInline)).length = 137 ∧
+    allProGpuShaders.length = 140 ∧
+    (allProGpuShaders.filter (fun s => !s.isInline)).length = 138 ∧
     (allProGpuShaders.filter (fun s => s.isInline)).length = 2 := by
   simp only [allProGpuShaders, List.filter_append, List.length_append,
     chunk0_props.1, chunk1_props.1, chunk2_props.1, chunk3_props.1, chunk4_props.1,
@@ -155,7 +155,7 @@ theorem progpu_shader_catalog_count :
     chunk5_props.2.2.1, chunk6_props.2.2.1, chunk7_props.2.2.1, chunk8_props.2.2.1]
   decide
 
-/-- **WebGPU Limit & Proof-Mapping Soundness**: All 139 shaders obey `group < 4`,
+/-- **WebGPU Limit & Proof-Mapping Soundness**: All 140 shaders obey `group < 4`,
     `workgroupInvocations ≤ 256`, and map to a non-empty kernel-audited theorem. -/
 theorem progpu_shader_catalog_wgpu_limits :
     allProGpuShaders.all ShaderCatalogEntry.satisfiesWgpuLimits = true := by
@@ -164,13 +164,13 @@ theorem progpu_shader_catalog_wgpu_limits :
     chunk4_props.2.2.2.1, chunk5_props.2.2.2.1, chunk6_props.2.2.2.1, chunk7_props.2.2.2.1,
     chunk8_props.2.2.2.1, Bool.and_self]
 
-/-- **Complete 6-Family Partition**: Exact shader counts per proof family sum to 139. -/
+/-- **Complete 6-Family Partition**: Exact shader counts per proof family sum to 140. -/
 theorem progpu_shader_catalog_family_partition :
     countFamily .blendColor allProGpuShaders = 15 ∧
     countFamily .effectsFilters allProGpuShaders = 22 ∧
     countFamily .vectorPath allProGpuShaders = 27 ∧
     countFamily .textGlyph allProGpuShaders = 14 ∧
-    countFamily .textureMediaCharts allProGpuShaders = 29 ∧
+    countFamily .textureMediaCharts allProGpuShaders = 30 ∧
     countFamily .scene3dRtEffects allProGpuShaders = 32 := by
   simp only [allProGpuShaders, count_family_append,
     chunk0_props.2.2.2.2.2.1, chunk1_props.2.2.2.2.2.1, chunk2_props.2.2.2.2.2.1,

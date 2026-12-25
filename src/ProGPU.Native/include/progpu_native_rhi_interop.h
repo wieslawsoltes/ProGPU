@@ -267,6 +267,14 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_custom_rhi_get_stats(
     const progpu_native_custom_rhi_engine* engine,
     progpu_native_rhi_interop_stats* stats);
 
+/* Dual-plane zero-copy NV12/P010 video import for Vulkan & Metal (E6.3) */
+PROGPU_NATIVE_API progpu_native_status progpu_native_vk_import_external_video_surface(
+    progpu_native_vk_engine* engine,
+    const progpu_native_video_surface_desc* video);
+PROGPU_NATIVE_API progpu_native_status progpu_native_mtl_import_iosurface_video(
+    progpu_native_mtl_engine* engine,
+    const progpu_native_video_surface_desc* video);
+
 #ifdef __cplusplus
 }
 #endif

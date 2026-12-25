@@ -23714,6 +23714,20 @@
       "law": "ProGpuLean.Src.ProGPURust.Root.Files.shaders_lifecycle_close_fail_closed",
       "pattern": "pub\\s+const\\s+NATIVE_HDR_COMPOSITE:\\s*&str\\s*=\\s*native_shader!\\(\"NativeHdrComposite\"\\)",
       "description": "Rust canonical shader registry includes NativeHdrComposite, NativeFsrReactiveMask, and NativeColorVisionPostProcess."
+    },
+    {
+      "id": "native_shaders.video_yuv_nv12_p010",
+      "file": "src/ProGPU.Native/Shaders/NativeVideoYuvSurface.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.video_yuv_420_plane_bytes_and_range_bounds",
+      "pattern": "fn\\s+ycbcr_to_rgb\\(",
+      "description": "NativeVideoYuvSurface decodes dual-plane NV12 and P010 BT.601/709/2020 PQ video without CPU readback."
+    },
+    {
+      "id": "rust_engine.video_nv12_p010_surface",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/video.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_video_nv12_p010_discriminants_valid",
+      "pattern": "pub\\s+fn\\s+st2084_pq_to_linear_nits\\(",
+      "description": "Pure-Rust video.rs enforces even 4:2:0 plane sizing, BT.601/709/2020 YCbCr conversion, and ST.2084 PQ EOTF."
     }
   ]
 }

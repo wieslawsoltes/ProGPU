@@ -76,6 +76,7 @@ struct progpu_native_dx12_engine final {
         1.0F,
         0U};
     std::uint64_t last_rendered_hud_generation = 0U;
+    std::unordered_map<std::uint64_t, progpu_native_video_surface_desc> video_surfaces;
 };
 
 namespace {
@@ -722,6 +723,43 @@ uint8_t progpu_native_dx12_should_skip_hudless_frame(
     const bool hudless = engine->upscale_options.mode == PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS &&
         engine->upscale_options.skip_clean_frames != 0U;
     return (hudless && engine->last_rendered_hud_generation == hud_layer_generation) ? 1U : 0U;
+}
+
+progpu_native_status progpu_native_dx12_import_shared_video_surface(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_video_surface_desc* video) {
+    if (engine == nullptr || video == nullptr ||
+        video->struct_size < sizeof(progpu_native_video_surface_desc) ||
+        video->resource_id == 0U ||
+        (video->pixel_format != PROGPU_NATIVE_VIDEO_FORMAT_NV12 &&
+         video->pixel_format != PROGPU_NATIVE_VIDEO_FORMAT_P010) ||
+        video->color_matrix > PROGPU_NATIVE_VIDEO_MATRIX_BT2020 ||
+        video->transfer_function > PROGPU_NATIVE_VIDEO_TRANSFER_HLG ||
+        video->full_range > 1U ||
+        video->width < 2U || video->height < 2U ||
+        (video->width & 1U) != 0U || (video->height & 1U) != 0U ||
+        !std::isfinite(video->max_cll_nits) || !std::isfinite(video->max_fall_nits) ||
+        video->max_cll_nits < 0.0F || video->max_fall_nits < 0.0F ||
+        (video->shared_handle_or_fd == 0U &&
+         (video->y_plane_handle == 0U || video->uv_plane_handle == 0U))) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        engine->video_surfaces[video->resource_id] = *video;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_unbind_video_surface(
+    progpu_native_dx12_engine* engine,
+    uint64_t resource_id) {
+    if (engine == nullptr || resource_id == 0U) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    engine->video_surfaces.erase(resource_id);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
 } // extern "C"

@@ -421,6 +421,57 @@ extern "C" {
         engine: *const progpu_native_dx12_engine,
         hud_layer_generation: u64,
     ) -> u8;
+    pub fn progpu_native_dx12_import_shared_video_surface(
+        engine: *mut progpu_native_dx12_engine,
+        video: *const progpu_native_video_surface_desc,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_unbind_video_surface(
+        engine: *mut progpu_native_dx12_engine,
+        resource_id: u64,
+    ) -> progpu_native_status;
+    pub fn progpu_native_vk_import_external_video_surface(
+        engine: *mut progpu_native_vk_engine,
+        video: *const progpu_native_video_surface_desc,
+    ) -> progpu_native_status;
+    pub fn progpu_native_mtl_import_iosurface_video(
+        engine: *mut progpu_native_mtl_engine,
+        video: *const progpu_native_video_surface_desc,
+    ) -> progpu_native_status;
 
     pub fn progpu_native_rhi_interop_get_abi_version() -> u32;
+}
+
+pub const PROGPU_NATIVE_CAPABILITY_NV12_P010_VIDEO_IMPORT: u64 = 1u64 << 63;
+pub const PROGPU_NATIVE_SCENE_IMAGE_NV12: u32 = 1 << 9;
+pub const PROGPU_NATIVE_SCENE_IMAGE_P010: u32 = 1 << 10;
+
+pub const PROGPU_NATIVE_VIDEO_FORMAT_NV12: u32 = 1;
+pub const PROGPU_NATIVE_VIDEO_FORMAT_P010: u32 = 2;
+
+pub const PROGPU_NATIVE_VIDEO_MATRIX_BT601: u32 = 0;
+pub const PROGPU_NATIVE_VIDEO_MATRIX_BT709: u32 = 1;
+pub const PROGPU_NATIVE_VIDEO_MATRIX_BT2020: u32 = 2;
+
+pub const PROGPU_NATIVE_VIDEO_TRANSFER_SDR_BT709: u32 = 0;
+pub const PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ: u32 = 1;
+pub const PROGPU_NATIVE_VIDEO_TRANSFER_HLG: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_video_surface_desc {
+    pub struct_size: u32,
+    pub pixel_format: u32,
+    pub color_matrix: u32,
+    pub transfer_function: u32,
+    pub full_range: u32,
+    pub width: u32,
+    pub height: u32,
+    pub flags: u32,
+    pub max_cll_nits: f32,
+    pub max_fall_nits: f32,
+    pub resource_id: u64,
+    pub generation: u64,
+    pub shared_handle_or_fd: u64,
+    pub y_plane_handle: u64,
+    pub uv_plane_handle: u64,
 }

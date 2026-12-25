@@ -965,3 +965,9 @@ pub const TEXTURE_FORMAT_RGB10A2_UNORM: u32 = 6;
 pub const CAPABILITY_HDR_COMPOSITING: u64 = 1u64 << 61;
 /// Native engine capability mask for AMD FSR 4.1.2 / Lite & Frame-Gen HUD-less overlay.
 pub const CAPABILITY_FSR_UPSCALING_OVERLAY: u64 = 1u64 << 62;
+/// Native engine capability mask for zero-copy dual-plane NV12 & P010 HDR10 video import.
+pub const CAPABILITY_NV12_P010_VIDEO_IMPORT: u64 = 1u64 << 63;
+/// Scene image flag selecting dual-plane 8-bit 4:2:0 NV12 video sampling.
+pub const SCENE_IMAGE_NV12: u32 = 1u32 << 9;
+/// Scene image flag selecting dual-plane 10-bit HDR10 4:2:0 P010 video sampling.
+pub const SCENE_IMAGE_P010: u32 = 1u32 << 10;
