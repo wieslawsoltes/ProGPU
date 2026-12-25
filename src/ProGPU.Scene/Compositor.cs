@@ -863,6 +863,52 @@ public unsafe partial class Compositor : IDisposable
         LastHitTestIndex = null;
     }
 
+    // The index the last compiled frame published, set aside while the next frame compiles: nothing is published
+    // during compilation (or after a frame that fails), and a frame that collects exactly the same hit-test content
+    // publishes this one again instead of building and uploading a copy.
+    private GpuHitTestIndex? _reusableHitTestIndex;
+    private GpuHitTestDeviceIndex? _reusableHitTestDeviceIndex;
+
+    private void SetAsideLastHitTestIndex()
+    {
+        if (LastHitTestIndex == null)
+        {
+            // Nothing was published since the last set-aside (a failed or retried frame): keep that one.
+            ClearLastHitTestIndex();
+            return;
+        }
+
+        ReleaseReusableHitTestIndex();
+        _reusableHitTestIndex = LastHitTestIndex;
+        _reusableHitTestDeviceIndex = _lastHitTestDeviceIndex;
+        _lastHitTestDeviceIndex = null;
+        LastHitTestIndex = null;
+    }
+
+    private void ReleaseReusableHitTestIndex()
+    {
+        _reusableHitTestDeviceIndex?.Dispose();
+        _reusableHitTestDeviceIndex = null;
+        _reusableHitTestIndex = null;
+    }
+
+    private void PublishHitTestIndex()
+    {
+        // Most frames while typing or blinking the caret hit-test exactly what the last one did.
+        if (_reusableHitTestDeviceIndex != null && _hitTestCacheBuilder.Describes(_reusableHitTestIndex))
+        {
+            ClearLastHitTestIndex();
+            LastHitTestIndex = _reusableHitTestIndex;
+            _lastHitTestDeviceIndex = _reusableHitTestDeviceIndex;
+            _reusableHitTestIndex = null;
+            _reusableHitTestDeviceIndex = null;
+            return;
+        }
+
+        ReleaseReusableHitTestIndex();
+        SetLastHitTestIndex(_hitTestCacheBuilder.BuildIndex());
+    }
+
     private void AddHitTestCommand(RenderCommand command, Matrix4x4 transform)
     {
         if (Options.EnableGpuHitTesting && !_suspendHitTestCacheWrites)
@@ -3334,7 +3380,7 @@ public unsafe partial class Compositor : IDisposable
             _textureIndicesList.Clear();
             _drawCalls.Clear();
             _hitTestCacheBuilder.Clear();
-            ClearLastHitTestIndex();
+            SetAsideLastHitTestIndex();
 
             _clipStack.Clear();
             _clipScopeIsGeometryMask.Clear();
@@ -3456,7 +3502,7 @@ public unsafe partial class Compositor : IDisposable
 
         if (Options.EnableGpuHitTesting)
         {
-            SetLastHitTestIndex(_hitTestCacheBuilder.BuildIndex());
+            PublishHitTestIndex();
         }
 
         // 6. Compile Layer 3: Adorner / DevTools bounds highlights
@@ -15862,6 +15908,7 @@ CompilePathStroke:
             _textureVertexBuffer.Dispose();
             _textureIndexBuffer.Dispose();
             _lastHitTestDeviceIndex?.Dispose();
+            ReleaseReusableHitTestIndex();
             _hitTestCacheBuilder.Dispose();
             _lastHitTestDeviceIndex = null;
             LastHitTestIndex = null;
