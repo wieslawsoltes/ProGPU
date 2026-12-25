@@ -144,6 +144,16 @@ public unsafe interface IWebGpuRenderBundleApi
 }
 
 /// <summary>
+/// Optional render-pass extension operations for blend constants and GPU-driven indirect draws.
+/// </summary>
+public unsafe interface IWebGpuRenderPassExtendedApi
+{
+    void RenderPassEncoderSetBlendConstant(RenderPassEncoder* pass, Color* color);
+    void RenderPassEncoderDrawIndirect(RenderPassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset);
+    void RenderPassEncoderDrawIndexedIndirect(RenderPassEncoder* pass, WgpuBuffer* indirectBuffer, ulong indirectOffset);
+}
+
+/// <summary>
 /// Optional native-presentation contract for an exact-ABI external WebGPU
 /// backend. It lets a host resize an already selected external device without
 /// routing surface descriptors through a second ABI.
@@ -190,7 +200,7 @@ public interface IWebGpuExternalDeviceLifetime : IDisposable
 
 internal unsafe sealed class SilkWebGpuApi(
     WebGPU api,
-    object synchronizationRoot) : IWebGpuApi, IWebGpuRenderBundleApi, IWebGpuTextureLimitsSource
+    object synchronizationRoot) : IWebGpuApi, IWebGpuRenderBundleApi, IWebGpuRenderPassExtendedApi, IWebGpuTextureLimitsSource
 {
     public bool TryGetTextureLimits(Device* device, out uint maximumTextureWidth, out uint maximumTextureHeight)
     {
@@ -312,6 +322,9 @@ internal unsafe sealed class SilkWebGpuApi(
     public void RenderPassEncoderSetViewport(RenderPassEncoder* p, float x, float y, float w, float h, float n, float f) => api.RenderPassEncoderSetViewport(p, x, y, w, h, n, f);
     public void RenderPassEncoderDraw(RenderPassEncoder* p, uint v, uint i, uint fv, uint fi) => api.RenderPassEncoderDraw(p, v, i, fv, fi);
     public void RenderPassEncoderDrawIndexed(RenderPassEncoder* p, uint i, uint c, uint f, int b, uint fi) => api.RenderPassEncoderDrawIndexed(p, i, c, f, b, fi);
+    public void RenderPassEncoderSetBlendConstant(RenderPassEncoder* p, Color* c) => api.RenderPassEncoderSetBlendConstant(p, c);
+    public void RenderPassEncoderDrawIndirect(RenderPassEncoder* p, WgpuBuffer* b, ulong o) => api.RenderPassEncoderDrawIndirect(p, b, o);
+    public void RenderPassEncoderDrawIndexedIndirect(RenderPassEncoder* p, WgpuBuffer* b, ulong o) => api.RenderPassEncoderDrawIndexedIndirect(p, b, o);
     public void RenderPassEncoderEnd(RenderPassEncoder* p) => api.RenderPassEncoderEnd(p);
     public void RenderBundleEncoderSetPipeline(RenderBundleEncoder* e, RenderPipeline* p) => api.RenderBundleEncoderSetPipeline(e, p);
     public void RenderBundleEncoderSetBindGroup(RenderBundleEncoder* e, uint i, BindGroup* g, nuint c, uint* o) => api.RenderBundleEncoderSetBindGroup(e, i, g, c, o);

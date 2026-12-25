@@ -669,6 +669,41 @@
       "law": "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"
     },
     {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_compact_stage_stride",
+      "file": "src/ProGPU.DirectX/ProGpuDirectXNativeBindingMap.cs",
+      "pattern": "internal const uint CompactStageStride = (\\d+);",
+      "expected": "240",
+      "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx_compact_binding_under_webgpu_limit"
+    },
+    {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_compact_max_bindings",
+      "file": "src/ProGPU.DirectX/ProGpuDirectXNativeBindingMap.cs",
+      "pattern": "internal const uint MaxWebGpuBindingsPerBindGroup = (\\d+);",
+      "expected": "1000",
+      "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx_compact_binding_injective"
+    },
+    {
+      "id": "src.pro_gpu_direct_x.pro_gpu_direct_x_scissor_clamp",
+      "file": "src/ProGPU.DirectX/ProGpuDirectXDeviceContext.cs",
+      "pattern": "internal static \\(uint X, uint Y, uint Width, uint Height\\) (ClampScissorRect)\\(",
+      "expected": "ClampScissorRect",
+      "law": "ProGpuLean.Src.ProGPUDirectX.Root.dx_scissor_clamp_within_target"
+    },
+    {
+      "id": "src.pro_gpu_backend.iwebgpu_render_pass_extended_api",
+      "file": "src/ProGPU.Backend/IWebGpuApi.cs",
+      "pattern": "public unsafe interface (IWebGpuRenderPassExtendedApi)",
+      "expected": "IWebGpuRenderPassExtendedApi",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.webgpu_indirect_args_bounds_valid"
+    },
+    {
+      "id": "src.pro_gpu_backend_dawn.dawn_render_pass_extended_api",
+      "file": "src/ProGPU.Backend.Dawn/DawnWebGpuApi.cs",
+      "pattern": "public void (RenderPassEncoderDrawIndexedIndirect)\\(",
+      "expected": "RenderPassEncoderDrawIndexedIndirect",
+      "law": "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_render_pass_extended_indirect_stride_aligned"
+    },
+    {
       "id": "src.pro_gpu_media.pro_gpu_media_us_per_sec",
       "file": "src/ProGPU.Media/Audio/MediaPcmTimelineMath.cs",
       "pattern": "MicrosecondsPerSecond =\\s*(1_000_000L);",

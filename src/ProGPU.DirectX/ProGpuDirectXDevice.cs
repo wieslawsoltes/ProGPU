@@ -11,13 +11,38 @@ public sealed class ProGpuDirectXDevice : IDisposable
     {
         Context = context;
         Options = options;
+        var isGpuBacked = context is { IsDisposed: false, Device: not null, Queue: not null };
+        uint maxTextureDimension2D = 16384;
+        if (isGpuBacked && context!.TryGetCacheRasterLimits(out var queriedWidth, out var queriedHeight))
+        {
+            var queriedMax = Math.Min(queriedWidth, queriedHeight);
+            if (queriedMax > 0)
+            {
+                maxTextureDimension2D = queriedMax;
+            }
+        }
+
+        var isBrowserOrDawn = context is { BackendKind: WgpuBackendKind.BrowserWebGpu or WgpuBackendKind.DawnNative };
+        var maxBindingsPerBindGroup = isBrowserOrDawn
+            ? ProGpuDirectXNativeBindingMap.MaxWebGpuBindingsPerBindGroup
+            : 2048u;
+        var preferredBindingLayoutMode = options.BindingLayoutMode ??
+            (maxBindingsPerBindGroup < 2048u ? DxBindingLayoutMode.CompactWebGpu : DxBindingLayoutMode.Flat512);
+
+        // wgpu-native's Naga HLSL (Windows) and MSL (macOS) backends return
+        // Unimplemented("atomic CompareExchange"); Linux Vulkan, Dawn, and Browser support it.
+        var supportsCompareExchange = isGpuBacked &&
+            (isBrowserOrDawn || RuntimeInformation.IsOSPlatform(OSPlatform.Linux));
+
         Capabilities = new ProGpuDirectXCapabilities(
-            isGpuBacked: context is { IsDisposed: false, Device: not null, Queue: not null },
-            maxTextureDimension2D: 16384,
+            isGpuBacked: isGpuBacked,
+            maxTextureDimension2D: maxTextureDimension2D,
             supportsReadWriteStorageTextures: context?.SupportsReadOnlyAndReadWriteStorageTextures == true,
-            supportsRwByteAddressBufferInterlockedCompareExchange: context is { IsDisposed: false, Device: not null, Queue: not null } &&
-                !RuntimeInformation.IsOSPlatform(OSPlatform.OSX),
-            supportsFragmentFrontFacingBuiltin: false);
+            supportsRwByteAddressBufferInterlockedCompareExchange: supportsCompareExchange,
+            supportsFragmentFrontFacingBuiltin: options.PreferNativeFrontFacingBuiltin,
+            maxBindingsPerBindGroup: maxBindingsPerBindGroup,
+            preferredBindingLayoutMode: preferredBindingLayoutMode,
+            supportsNativeSwapChainPresentation: isGpuBacked);
 
         if (options.RequireGpuBackedResources && !Capabilities.IsGpuBacked)
         {
@@ -56,7 +81,13 @@ public sealed class ProGpuDirectXDevice : IDisposable
     public ProGpuDirectXDeviceContext CreateImmediateContext()
     {
         ThrowIfDisposed();
-        return new ProGpuDirectXDeviceContext(this);
+        return new ProGpuDirectXDeviceContext(this, isDeferred: false);
+    }
+
+    public ProGpuDirectXDeviceContext CreateDeferredContext()
+    {
+        ThrowIfDisposed();
+        return new ProGpuDirectXDeviceContext(this, isDeferred: true);
     }
 
     public ProGpuDirectXBuffer CreateBuffer(DxBufferDescriptor descriptor)
@@ -65,10 +96,34 @@ public sealed class ProGpuDirectXDevice : IDisposable
         return new ProGpuDirectXBuffer(this, descriptor);
     }
 
+    public ProGpuDirectXTexture1D CreateTexture1D(DxTexture1DDescriptor descriptor)
+    {
+        ThrowIfDisposed();
+        return new ProGpuDirectXTexture1D(this, descriptor);
+    }
+
     public ProGpuDirectXTexture2D CreateTexture2D(DxTexture2DDescriptor descriptor)
     {
         ThrowIfDisposed();
         return new ProGpuDirectXTexture2D(this, descriptor);
+    }
+
+    public ProGpuDirectXTexture2D CreateTextureCube(DxTexture2DDescriptor descriptor)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(descriptor);
+        if (descriptor.Width != descriptor.Height)
+        {
+            throw new ArgumentOutOfRangeException(nameof(descriptor), "Cube textures require equal width and height.");
+        }
+
+        var arraySize = descriptor.ArraySize < 6 ? 6u : descriptor.ArraySize;
+        if (arraySize % 6 != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(descriptor), "Cube texture array size must be a multiple of 6.");
+        }
+
+        return new ProGpuDirectXTexture2D(this, descriptor with { ArraySize = arraySize });
     }
 
     public ProGpuDirectXTexture3D CreateTexture3D(DxTexture3DDescriptor descriptor)
@@ -108,6 +163,15 @@ public sealed class ProGpuDirectXDevice : IDisposable
     }
 
     public ProGpuDirectXShaderResourceView CreateShaderResourceView(
+        ProGpuDirectXTexture1D texture,
+        DxShaderResourceViewDescriptor? descriptor = null)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(texture);
+        return new ProGpuDirectXShaderResourceView(this, texture, descriptor ?? CreateDefaultShaderResourceViewDescriptor(texture));
+    }
+
+    public ProGpuDirectXShaderResourceView CreateShaderResourceView(
         ProGpuDirectXTexture2D texture,
         DxShaderResourceViewDescriptor? descriptor = null)
     {
@@ -136,6 +200,16 @@ public sealed class ProGpuDirectXDevice : IDisposable
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(descriptor);
         return new ProGpuDirectXShaderResourceView(this, buffer, descriptor);
+    }
+
+    private static DxShaderResourceViewDescriptor CreateDefaultShaderResourceViewDescriptor(ProGpuDirectXTexture1D texture)
+    {
+        return new DxShaderResourceViewDescriptor
+        {
+            Dimension = DxResourceViewDimension.Texture1D,
+            MipLevels = texture.Descriptor.MipLevels,
+            ArraySize = texture.Descriptor.ArraySize
+        };
     }
 
     private static DxShaderResourceViewDescriptor CreateDefaultShaderResourceViewDescriptor(ProGpuDirectXTexture2D texture)

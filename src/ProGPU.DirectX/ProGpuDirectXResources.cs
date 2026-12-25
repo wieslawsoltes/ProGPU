@@ -1,4 +1,7 @@
 using ProGPU.Backend;
+using Silk.NET.Core.Native;
+using Silk.NET.WebGPU;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace ProGPU.DirectX;
@@ -240,6 +243,276 @@ public sealed class ProGpuDirectXBuffer : ProGpuDirectXResource
         ReadBytes(MemoryMarshal.AsBytes(destination), offsetBytes);
     }
 
+    public async Task<byte[]> ReadBytesAsync(
+        uint offsetBytes = 0,
+        uint? sizeInBytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if ((Descriptor.CpuAccess & DxCpuAccessFlags.Read) == 0)
+        {
+            throw new InvalidOperationException("Buffer was not created with CPU read access.");
+        }
+
+        var readSize = sizeInBytes ?? (Descriptor.SizeInBytes - offsetBytes);
+        ValidateReadRange(offsetBytes, readSize);
+        if (readSize == 0)
+        {
+            return [];
+        }
+
+        if (_backendBuffer is { BufferPtr: not null } && Device.Context is { IsDisposed: false } context)
+        {
+            return await ReadBackendBytesAsync(context, _backendBuffer, offsetBytes, readSize, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (_cpuShadow is null)
+        {
+            throw new InvalidOperationException("Buffer does not have readable CPU storage.");
+        }
+
+        var result = new byte[checked((int)readSize)];
+        _cpuShadow.AsSpan(checked((int)offsetBytes), checked((int)readSize)).CopyTo(result);
+        return result;
+    }
+
+    public async Task<T[]> ReadAsync<T>(
+        uint elementCount,
+        uint offsetBytes = 0,
+        CancellationToken cancellationToken = default) where T : unmanaged
+    {
+        var byteCount = checked(elementCount * (uint)Unsafe.SizeOf<T>());
+        var bytes = await ReadBytesAsync(offsetBytes, byteCount, cancellationToken).ConfigureAwait(false);
+        var values = new T[checked((int)elementCount)];
+        bytes.AsSpan().CopyTo(MemoryMarshal.AsBytes(values.AsSpan()));
+        return values;
+    }
+
+    public async Task<ProGpuDirectXMappedSubresource> MapAsync(
+        DxMapMode mode,
+        DxMapFlags flags = DxMapFlags.None,
+        uint offsetBytes = 0,
+        uint? sizeInBytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        var mappedSize = sizeInBytes ?? (Descriptor.SizeInBytes - offsetBytes);
+        if (mode is DxMapMode.Read or DxMapMode.ReadWrite &&
+            _backendBuffer is { BufferPtr: not null } &&
+            Device.Context is { IsDisposed: false } context)
+        {
+            ValidateReadRange(offsetBytes, mappedSize);
+            if (mappedSize > 0)
+            {
+                var readBytes = await ReadBackendBytesAsync(context, _backendBuffer, offsetBytes, mappedSize, cancellationToken)
+                    .ConfigureAwait(false);
+                readBytes.AsSpan().CopyTo(_writeShadow.AsSpan(checked((int)offsetBytes), checked((int)mappedSize)));
+                if (_cpuShadow is not null && !ReferenceEquals(_cpuShadow, _writeShadow))
+                {
+                    readBytes.AsSpan().CopyTo(_cpuShadow.AsSpan(checked((int)offsetBytes), checked((int)mappedSize)));
+                }
+            }
+
+            if (_activeMapping is not null)
+            {
+                throw new InvalidOperationException("DirectX buffer is already mapped.");
+            }
+
+            var mapping = new ProGpuDirectXMappedSubresource(
+                this,
+                mode,
+                flags,
+                offsetBytes,
+                mappedSize,
+                _writeShadow,
+                uploadOnUnmap: mode == DxMapMode.ReadWrite);
+            _activeMapping = mapping;
+            return mapping;
+        }
+
+        return Map(mode, flags, offsetBytes, sizeInBytes);
+    }
+
+    private static async Task<byte[]> ReadBackendBytesAsync(
+        WgpuContext context,
+        GpuBuffer backendBuffer,
+        uint offsetBytes,
+        uint readSize,
+        CancellationToken cancellationToken)
+    {
+        var alignedOffset = AlignDown(offsetBytes, 4);
+        var leadingBytes = offsetBytes - alignedOffset;
+        var alignedSize = AlignToWebGpuBufferCopySize(leadingBytes + readSize);
+
+        if ((backendBuffer.Usage & BufferUsage.MapRead) != 0)
+        {
+            return await MapBufferNonBlockingAsync(
+                context,
+                GetBackendBufferHandle(backendBuffer),
+                alignedOffset,
+                alignedSize,
+                leadingBytes,
+                readSize,
+                destroyAfterRead: false,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var stagingHandle = CreateStagingReadbackBuffer(context, backendBuffer, alignedOffset, alignedSize);
+        return await MapBufferNonBlockingAsync(
+            context,
+            stagingHandle,
+            0,
+            alignedSize,
+            leadingBytes,
+            readSize,
+            destroyAfterRead: true,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static unsafe IntPtr GetBackendBufferHandle(GpuBuffer buffer) => (IntPtr)buffer.BufferPtr;
+
+    private static unsafe Task<BufferMapAsyncStatus> StartBufferMapTask(
+        WgpuContext context,
+        IntPtr bufferHandle,
+        uint mapOffset,
+        uint mapSize)
+    {
+        return context.Api.BufferMapAsyncTask((Silk.NET.WebGPU.Buffer*)bufferHandle, MapMode.Read, mapOffset, (nuint)mapSize);
+    }
+
+    private static unsafe IntPtr CreateStagingReadbackBuffer(
+        WgpuContext context,
+        GpuBuffer source,
+        uint alignedOffset,
+        uint alignedSize)
+    {
+        var labelPtr = SilkMarshal.StringToPtr("DirectX Async Buffer Readback");
+        Silk.NET.WebGPU.Buffer* staging = null;
+        CommandEncoder* encoder = null;
+        CommandBuffer* commandBuffer = null;
+        try
+        {
+            var bufDesc = new BufferDescriptor
+            {
+                Label = (byte*)labelPtr,
+                Size = alignedSize,
+                Usage = BufferUsage.MapRead | BufferUsage.CopyDst,
+                MappedAtCreation = false
+            };
+            staging = context.Api.DeviceCreateBuffer(context.Device, &bufDesc);
+            if (staging == null)
+            {
+                throw new InvalidOperationException("Failed to create async readback buffer.");
+            }
+
+            var encDesc = new CommandEncoderDescriptor { Label = (byte*)labelPtr };
+            encoder = context.Api.DeviceCreateCommandEncoder(context.Device, &encDesc);
+            if (encoder == null)
+            {
+                throw new InvalidOperationException("Failed to create async readback encoder.");
+            }
+
+            context.Api.CommandEncoderCopyBufferToBuffer(encoder, source.BufferPtr, alignedOffset, staging, 0, alignedSize);
+            var cmdDesc = new CommandBufferDescriptor();
+            commandBuffer = context.Api.CommandEncoderFinish(encoder, &cmdDesc);
+            if (commandBuffer == null)
+            {
+                throw new InvalidOperationException("Failed to finish async readback encoder.");
+            }
+
+            context.Submit(1, &commandBuffer);
+            var result = (IntPtr)staging;
+            staging = null;
+            return result;
+        }
+        finally
+        {
+            if (commandBuffer != null)
+            {
+                context.Api.CommandBufferRelease(commandBuffer);
+            }
+
+            if (encoder != null)
+            {
+                context.Api.CommandEncoderRelease(encoder);
+            }
+
+            if (staging != null && !context.IsDisposed)
+            {
+                context.QueueBufferDisposal((IntPtr)staging);
+            }
+
+            SilkMarshal.Free(labelPtr);
+        }
+    }
+
+    private static async Task<byte[]> MapBufferNonBlockingAsync(
+        WgpuContext context,
+        IntPtr bufferHandle,
+        uint mapOffset,
+        uint mapSize,
+        uint leadingBytes,
+        uint readSize,
+        bool destroyAfterRead,
+        CancellationToken cancellationToken)
+    {
+        var mapTask = StartBufferMapTask(context, bufferHandle, mapOffset, mapSize);
+        if (context.BackendKind == WgpuBackendKind.BrowserWebGpu)
+        {
+            var status = await mapTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return CompleteAsyncBufferRead(context, bufferHandle, mapOffset, mapSize, leadingBytes, readSize, status, destroyAfterRead);
+        }
+
+        while (!mapTask.IsCompleted)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            context.PollDevice(wait: false);
+            await Task.Yield();
+        }
+
+        var completedStatus = await mapTask.ConfigureAwait(false);
+        return CompleteAsyncBufferRead(context, bufferHandle, mapOffset, mapSize, leadingBytes, readSize, completedStatus, destroyAfterRead);
+    }
+
+    private static unsafe byte[] CompleteAsyncBufferRead(
+        WgpuContext context,
+        IntPtr bufferHandle,
+        uint mapOffset,
+        uint mapSize,
+        uint leadingBytes,
+        uint readSize,
+        BufferMapAsyncStatus status,
+        bool destroyAfterRead)
+    {
+        var buffer = (Silk.NET.WebGPU.Buffer*)bufferHandle;
+        try
+        {
+            if (status != BufferMapAsyncStatus.Success)
+            {
+                throw new InvalidOperationException($"Async WebGPU buffer map failed with status {status}.");
+            }
+
+            var output = new byte[checked((int)readSize)];
+            var ptr = context.Api.BufferGetConstMappedRange(buffer, mapOffset, (nuint)mapSize);
+            if (ptr != null)
+            {
+                new ReadOnlySpan<byte>((byte*)ptr + checked((int)leadingBytes), output.Length).CopyTo(output);
+            }
+
+            context.Api.BufferUnmap(buffer);
+            return output;
+        }
+        finally
+        {
+            if (destroyAfterRead && !context.IsDisposed)
+            {
+                context.QueueBufferDisposal((IntPtr)buffer);
+                context.CleanupPendingResources();
+            }
+        }
+    }
+
     internal void CopyCpuShadowFrom(ProGpuDirectXBuffer source)
     {
         var copySize = checked((int)Math.Min(Descriptor.SizeInBytes, source.Descriptor.SizeInBytes));
@@ -252,6 +525,32 @@ public sealed class ProGpuDirectXBuffer : ProGpuDirectXResource
 
         LastWriteSizeInBytes = Math.Min(source.LastWriteSizeInBytes, Descriptor.SizeInBytes);
         LastWriteOffsetInBytes = 0;
+        Generation++;
+    }
+
+    internal void CopyCpuShadowRegionFrom(
+        ProGpuDirectXBuffer source,
+        ulong destinationOffsetBytes,
+        ulong sourceOffsetBytes,
+        ulong sizeInBytes)
+    {
+        var dstOffset = checked((int)destinationOffsetBytes);
+        var srcOffset = checked((int)sourceOffsetBytes);
+        var copySize = checked((int)sizeInBytes);
+        if (srcOffset + copySize <= source._writeShadow.Length &&
+            dstOffset + copySize <= _writeShadow.Length)
+        {
+            source._writeShadow.AsSpan(srcOffset, copySize).CopyTo(_writeShadow.AsSpan(dstOffset, copySize));
+            if (_cpuShadow is not null &&
+                !ReferenceEquals(_cpuShadow, _writeShadow) &&
+                dstOffset + copySize <= _cpuShadow.Length)
+            {
+                _writeShadow.AsSpan(dstOffset, copySize).CopyTo(_cpuShadow.AsSpan(dstOffset, copySize));
+            }
+        }
+
+        LastWriteSizeInBytes = checked((uint)sizeInBytes);
+        LastWriteOffsetInBytes = checked((uint)destinationOffsetBytes);
         Generation++;
     }
 
@@ -745,10 +1044,83 @@ public sealed class ProGpuDirectXTexture2D :
         AdvanceGeneration();
     }
 
+    public unsafe void WritePixels<T>(ReadOnlySpan<T> pixels, uint subresource) where T : unmanaged
+    {
+        ThrowIfDisposed();
+        var subresourceInfo = GetSubresourceInfo(Descriptor, subresource);
+        var bytes = MemoryMarshal.AsBytes(pixels);
+        if (bytes.Length < subresourceInfo.SizeInBytes)
+        {
+            throw new ArgumentException($"Pixel span is too small ({bytes.Length} bytes, expected {subresourceInfo.SizeInBytes} bytes).", nameof(pixels));
+        }
+
+        var subBytes = bytes.Slice(0, checked((int)subresourceInfo.SizeInBytes));
+        var backendTexture = GetBackendTexture(subresourceInfo.ArraySlice);
+        if (backendTexture is { IsDisposed: false })
+        {
+            backendTexture.WritePixelsSubRect(
+                subBytes,
+                x: 0,
+                y: 0,
+                subWidth: subresourceInfo.Width,
+                subHeight: subresourceInfo.Height,
+                arrayLayer: GetNativeArrayLayer(subresourceInfo.ArraySlice),
+                mipLevel: subresourceInfo.MipLevel);
+        }
+
+        if (_writeShadow.Length > 0)
+        {
+            subBytes.CopyTo(_writeShadow.AsSpan(
+                checked((int)subresourceInfo.OffsetBytes),
+                checked((int)subresourceInfo.SizeInBytes)));
+            if (_cpuShadow is not null && !ReferenceEquals(_cpuShadow, _writeShadow))
+            {
+                subBytes.CopyTo(_cpuShadow.AsSpan(
+                    checked((int)subresourceInfo.OffsetBytes),
+                    checked((int)subresourceInfo.SizeInBytes)));
+            }
+
+            MarkShadowSubresourceCurrent(subresource);
+        }
+
+        LastWriteSizeInBytes = subresourceInfo.SizeInBytes;
+        AdvanceGeneration();
+    }
+
     public byte[] ReadPixels()
     {
         var pixels = new byte[checked((int)GetTextureSizeInBytes(Descriptor))];
         ReadPixels(pixels);
+        return pixels;
+    }
+
+    public byte[] ReadPixels(uint subresource)
+    {
+        ThrowIfDisposed();
+        if ((Descriptor.CpuAccess & DxCpuAccessFlags.Read) == 0)
+        {
+            throw new InvalidOperationException("Texture was not created with CPU read access.");
+        }
+
+        var subresourceInfo = GetSubresourceInfo(Descriptor, subresource);
+        var pixels = new byte[checked((int)subresourceInfo.SizeInBytes)];
+        if (GetBackendTexture(subresourceInfo.ArraySlice) is { IsDisposed: false })
+        {
+            SynchronizeShadowForRead(subresource);
+            _writeShadow.AsSpan(
+                checked((int)subresourceInfo.OffsetBytes),
+                checked((int)subresourceInfo.SizeInBytes)).CopyTo(pixels);
+            return pixels;
+        }
+
+        if (_cpuShadow is null)
+        {
+            throw new InvalidOperationException("Texture readback requires a GPU-backed texture.");
+        }
+
+        _cpuShadow.AsSpan(
+            checked((int)subresourceInfo.OffsetBytes),
+            checked((int)subresourceInfo.SizeInBytes)).CopyTo(pixels);
         return pixels;
     }
 
@@ -836,7 +1208,7 @@ public sealed class ProGpuDirectXTexture2D :
                     checked((int)destinationInfo.OffsetBytes),
                     checked((int)destinationInfo.SizeInBytes));
 
-                DownsampleColorMip(source, destination, sourceInfo, destinationInfo);
+                DownsampleColorMip(source, destination, sourceInfo, destinationInfo, Descriptor.Format);
                 var destinationSubresource = GetSubresourceIndex(mipLevel, arraySlice);
                 MarkShadowSubresourceCurrent(destinationSubresource);
                 generatedBytes = checked(generatedBytes + destinationInfo.SizeInBytes);
@@ -935,6 +1307,281 @@ public sealed class ProGpuDirectXTexture2D :
             subresourceInfo.MipLevel,
             GetNativeArrayLayer(subresourceInfo.ArraySlice),
             depthOrArrayLayers: 1);
+    }
+
+    public async Task<byte[]> ReadPixelsAsync(uint subresource = 0, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if ((Descriptor.CpuAccess & DxCpuAccessFlags.Read) == 0)
+        {
+            throw new InvalidOperationException("Texture2D was not created with CPU read access.");
+        }
+
+        ValidateMappableSubresource(subresource);
+        var subresourceInfo = GetSubresourceInfo(Descriptor, subresource);
+        var backendTexture = GetBackendTexture(subresourceInfo.ArraySlice);
+        if (backendTexture is { IsDisposed: false, TexturePtr: not null } &&
+            Device.Context is { IsDisposed: false } context)
+        {
+            var pixels = await ReadTextureSubresourceNonBlockingAsync(
+                context,
+                backendTexture,
+                subresourceInfo.Width,
+                subresourceInfo.Height,
+                depthOrArrayLayers: 1,
+                subresourceInfo.MipLevel,
+                GetNativeArrayLayer(subresourceInfo.ArraySlice),
+                GetBytesPerPixel(Descriptor.Format),
+                cancellationToken).ConfigureAwait(false);
+            if (_writeShadow.Length >= subresourceInfo.OffsetBytes + subresourceInfo.SizeInBytes)
+            {
+                pixels.AsSpan().CopyTo(_writeShadow.AsSpan(
+                    checked((int)subresourceInfo.OffsetBytes),
+                    checked((int)subresourceInfo.SizeInBytes)));
+                MarkShadowSubresourceCurrent(subresource);
+                if (_cpuShadow is not null && !ReferenceEquals(_cpuShadow, _writeShadow))
+                {
+                    pixels.AsSpan().CopyTo(_cpuShadow.AsSpan(
+                        checked((int)subresourceInfo.OffsetBytes),
+                        checked((int)subresourceInfo.SizeInBytes)));
+                }
+            }
+
+            return pixels;
+        }
+
+        if (_cpuShadow is null)
+        {
+            throw new InvalidOperationException("Texture2D does not have readable CPU storage.");
+        }
+
+        var result = new byte[checked((int)subresourceInfo.SizeInBytes)];
+        _cpuShadow.AsSpan(
+            checked((int)subresourceInfo.OffsetBytes),
+            checked((int)subresourceInfo.SizeInBytes)).CopyTo(result);
+        return result;
+    }
+
+    public async Task<ProGpuDirectXMappedSubresource> MapAsync(
+        DxMapMode mode,
+        DxMapFlags flags = DxMapFlags.None,
+        uint subresource = 0,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if (mode is DxMapMode.Read or DxMapMode.ReadWrite &&
+            Device.Context is { IsDisposed: false } &&
+            GetBackendTexture(GetSubresourceInfo(Descriptor, subresource).ArraySlice) is { IsDisposed: false })
+        {
+            _ = await ReadPixelsAsync(subresource, cancellationToken).ConfigureAwait(false);
+        }
+
+        return Map(mode, flags, subresource);
+    }
+
+    internal static async Task<byte[]> ReadTextureSubresourceNonBlockingAsync(
+        WgpuContext context,
+        GpuTexture texture,
+        uint width,
+        uint height,
+        uint depthOrArrayLayers,
+        uint mipLevel,
+        uint arrayLayerOrOriginZ,
+        uint bytesPerPixel,
+        CancellationToken cancellationToken)
+    {
+        var unpaddedRowPitch = checked(width * bytesPerPixel);
+        var paddedRowPitch = checked((unpaddedRowPitch + 255u) & ~255u);
+        var totalBufferSize = checked((ulong)paddedRowPitch * height * depthOrArrayLayers);
+        var alignedBufferSize = checked((totalBufferSize + 3UL) & ~3UL);
+        var stagingHandle = CreateTextureReadbackBuffer(
+            context,
+            texture,
+            width,
+            height,
+            depthOrArrayLayers,
+            mipLevel,
+            arrayLayerOrOriginZ,
+            paddedRowPitch,
+            alignedBufferSize);
+
+        var mapTask = StartTextureReadbackMapTask(context, stagingHandle, alignedBufferSize);
+        BufferMapAsyncStatus status;
+        if (context.BackendKind == WgpuBackendKind.BrowserWebGpu)
+        {
+            status = await mapTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            while (!mapTask.IsCompleted)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                context.PollDevice(wait: false);
+                await Task.Yield();
+            }
+
+            status = await mapTask.ConfigureAwait(false);
+        }
+
+        return CompleteTextureReadback(
+            context,
+            stagingHandle,
+            height,
+            depthOrArrayLayers,
+            unpaddedRowPitch,
+            paddedRowPitch,
+            alignedBufferSize,
+            status);
+    }
+
+    private static unsafe Task<BufferMapAsyncStatus> StartTextureReadbackMapTask(
+        WgpuContext context,
+        IntPtr stagingHandle,
+        ulong alignedBufferSize)
+    {
+        return context.Api.BufferMapAsyncTask(
+            (Silk.NET.WebGPU.Buffer*)stagingHandle,
+            MapMode.Read,
+            0,
+            (nuint)alignedBufferSize);
+    }
+
+    private static unsafe byte[] CompleteTextureReadback(
+        WgpuContext context,
+        IntPtr stagingHandle,
+        uint height,
+        uint depthOrArrayLayers,
+        uint unpaddedRowPitch,
+        uint paddedRowPitch,
+        ulong alignedBufferSize,
+        BufferMapAsyncStatus status)
+    {
+        var staging = (Silk.NET.WebGPU.Buffer*)stagingHandle;
+        try
+        {
+            if (status != BufferMapAsyncStatus.Success)
+            {
+                throw new InvalidOperationException($"Async WebGPU texture readback failed with status {status}.");
+            }
+
+            var output = new byte[checked((int)(unpaddedRowPitch * height * depthOrArrayLayers))];
+            var mapped = context.Api.BufferGetConstMappedRange(staging, 0, (nuint)alignedBufferSize);
+            if (mapped != null)
+            {
+                var srcPtr = (byte*)mapped;
+                for (uint z = 0; z < depthOrArrayLayers; z++)
+                {
+                    for (uint y = 0; y < height; y++)
+                    {
+                        var srcOffset = checked((int)((z * height + y) * paddedRowPitch));
+                        var dstOffset = checked((int)((z * height + y) * unpaddedRowPitch));
+                        new ReadOnlySpan<byte>(srcPtr + srcOffset, checked((int)unpaddedRowPitch))
+                            .CopyTo(output.AsSpan(dstOffset, checked((int)unpaddedRowPitch)));
+                    }
+                }
+            }
+
+            context.Api.BufferUnmap(staging);
+            return output;
+        }
+        finally
+        {
+            if (!context.IsDisposed)
+            {
+                context.QueueBufferDisposal((IntPtr)staging);
+                context.CleanupPendingResources();
+            }
+        }
+    }
+
+    private static unsafe IntPtr CreateTextureReadbackBuffer(
+        WgpuContext context,
+        GpuTexture texture,
+        uint width,
+        uint height,
+        uint depthOrArrayLayers,
+        uint mipLevel,
+        uint arrayLayerOrOriginZ,
+        uint paddedRowPitch,
+        ulong alignedBufferSize)
+    {
+        var labelPtr = SilkMarshal.StringToPtr("DirectX Async Texture Readback");
+        Silk.NET.WebGPU.Buffer* staging = null;
+        CommandEncoder* encoder = null;
+        CommandBuffer* commandBuffer = null;
+        try
+        {
+            var bufDesc = new BufferDescriptor
+            {
+                Label = (byte*)labelPtr,
+                Size = alignedBufferSize,
+                Usage = BufferUsage.MapRead | BufferUsage.CopyDst,
+                MappedAtCreation = false
+            };
+            staging = context.Api.DeviceCreateBuffer(context.Device, &bufDesc);
+            if (staging == null)
+            {
+                throw new InvalidOperationException("Failed to create async texture readback buffer.");
+            }
+
+            var encDesc = new CommandEncoderDescriptor { Label = (byte*)labelPtr };
+            encoder = context.Api.DeviceCreateCommandEncoder(context.Device, &encDesc);
+            if (encoder == null)
+            {
+                throw new InvalidOperationException("Failed to create async texture readback encoder.");
+            }
+
+            var srcCopy = new ImageCopyTexture
+            {
+                Texture = texture.TexturePtr,
+                MipLevel = mipLevel,
+                Origin = new Origin3D { X = 0, Y = 0, Z = arrayLayerOrOriginZ },
+                Aspect = TextureAspect.All
+            };
+            var dstCopy = new ImageCopyBuffer
+            {
+                Buffer = staging,
+                Layout = new TextureDataLayout
+                {
+                    Offset = 0,
+                    BytesPerRow = paddedRowPitch,
+                    RowsPerImage = height
+                }
+            };
+            var extent = new Extent3D { Width = width, Height = height, DepthOrArrayLayers = depthOrArrayLayers };
+            context.Api.CommandEncoderCopyTextureToBuffer(encoder, &srcCopy, &dstCopy, &extent);
+
+            var cmdDesc = new CommandBufferDescriptor();
+            commandBuffer = context.Api.CommandEncoderFinish(encoder, &cmdDesc);
+            if (commandBuffer == null)
+            {
+                throw new InvalidOperationException("Failed to finish async texture readback encoder.");
+            }
+
+            context.Submit(1, &commandBuffer);
+            var result = (IntPtr)staging;
+            staging = null;
+            return result;
+        }
+        finally
+        {
+            if (commandBuffer != null)
+            {
+                context.Api.CommandBufferRelease(commandBuffer);
+            }
+
+            if (encoder != null)
+            {
+                context.Api.CommandEncoderRelease(encoder);
+            }
+
+            if (staging != null && !context.IsDisposed)
+            {
+                context.QueueBufferDisposal((IntPtr)staging);
+            }
+
+            SilkMarshal.Free(labelPtr);
+        }
     }
 
     public ProGpuDirectXMappedSubresource Map(
@@ -1384,9 +2031,11 @@ public sealed class ProGpuDirectXTexture2D :
         ReadOnlySpan<byte> source,
         Span<byte> destination,
         SubresourceInfo sourceInfo,
-        SubresourceInfo destinationInfo)
+        SubresourceInfo destinationInfo,
+        DxResourceFormat format)
     {
         const uint BytesPerPixel = 4;
+        var isSrgb = ProGpuDirectXFormatConverter.IsSrgbFormat(format);
         for (uint y = 0; y < destinationInfo.Height; y++)
         {
             for (uint x = 0; x < destinationInfo.Width; x++)
@@ -1397,6 +2046,9 @@ public sealed class ProGpuDirectXTexture2D :
                 var green = 0u;
                 var blue = 0u;
                 var alpha = 0u;
+                var linearRed = 0f;
+                var linearGreen = 0f;
+                var linearBlue = 0f;
                 var count = 0u;
 
                 for (var offsetY = 0u; offsetY < 2; offsetY++)
@@ -1416,21 +2068,59 @@ public sealed class ProGpuDirectXTexture2D :
                         }
 
                         var sourceOffset = checked((int)(sampleY * sourceInfo.RowPitch + sampleX * BytesPerPixel));
-                        red += source[sourceOffset];
-                        green += source[sourceOffset + 1];
-                        blue += source[sourceOffset + 2];
+                        if (isSrgb)
+                        {
+                            linearRed += SrgbByteToLinear(source[sourceOffset]);
+                            linearGreen += SrgbByteToLinear(source[sourceOffset + 1]);
+                            linearBlue += SrgbByteToLinear(source[sourceOffset + 2]);
+                        }
+                        else
+                        {
+                            red += source[sourceOffset];
+                            green += source[sourceOffset + 1];
+                            blue += source[sourceOffset + 2];
+                        }
+
                         alpha += source[sourceOffset + 3];
                         count++;
                     }
                 }
 
                 var destinationOffset = checked((int)(y * destinationInfo.RowPitch + x * BytesPerPixel));
-                destination[destinationOffset] = AverageByte(red, count);
-                destination[destinationOffset + 1] = AverageByte(green, count);
-                destination[destinationOffset + 2] = AverageByte(blue, count);
+                if (isSrgb)
+                {
+                    var invCount = 1f / count;
+                    destination[destinationOffset] = LinearToSrgbByte(linearRed * invCount);
+                    destination[destinationOffset + 1] = LinearToSrgbByte(linearGreen * invCount);
+                    destination[destinationOffset + 2] = LinearToSrgbByte(linearBlue * invCount);
+                }
+                else
+                {
+                    destination[destinationOffset] = AverageByte(red, count);
+                    destination[destinationOffset + 1] = AverageByte(green, count);
+                    destination[destinationOffset + 2] = AverageByte(blue, count);
+                }
+
                 destination[destinationOffset + 3] = AverageByte(alpha, count);
             }
         }
+    }
+
+    private static float SrgbByteToLinear(byte value)
+    {
+        var s = value / 255f;
+        return s <= 0.04045f
+            ? s / 12.92f
+            : MathF.Pow((s + 0.055f) / 1.055f, 2.4f);
+    }
+
+    private static byte LinearToSrgbByte(float linear)
+    {
+        var clamped = Math.Clamp(linear, 0f, 1f);
+        var s = clamped <= 0.0031308f
+            ? clamped * 12.92f
+            : 1.055f * MathF.Pow(clamped, 1f / 2.4f) - 0.055f;
+        return (byte)Math.Clamp((int)MathF.Round(s * 255f), 0, 255);
     }
 
     private static byte AverageByte(uint total, uint count)
@@ -1443,7 +2133,15 @@ public sealed class ProGpuDirectXTexture2D :
         return format switch
         {
             DxResourceFormat.R8Unorm => 1,
-            DxResourceFormat.R16Float => 2,
+            DxResourceFormat.R8G8Unorm or
+            DxResourceFormat.R16Float or
+            DxResourceFormat.R16Unorm or
+            DxResourceFormat.R16UInt or
+            DxResourceFormat.R16SInt or
+            DxResourceFormat.D16Unorm => 2,
+            DxResourceFormat.R16G16Float or
+            DxResourceFormat.R10G10B10A2Unorm or
+            DxResourceFormat.R11G11B10Float or
             DxResourceFormat.R32Float or
             DxResourceFormat.R32UInt or
             DxResourceFormat.R32SInt => 4,
@@ -1451,9 +2149,12 @@ public sealed class ProGpuDirectXTexture2D :
             DxResourceFormat.R8G8B8A8UnormSrgb or
             DxResourceFormat.B8G8R8A8Unorm or
             DxResourceFormat.B8G8R8A8UnormSrgb => 4,
+            DxResourceFormat.R16G16B16A16Float or
+            DxResourceFormat.R16G16B16A16Unorm or
             DxResourceFormat.R32G32Float or
             DxResourceFormat.R32G32UInt or
-            DxResourceFormat.R32G32SInt => 8,
+            DxResourceFormat.R32G32SInt or
+            DxResourceFormat.D32FloatS8X24UInt => 8,
             DxResourceFormat.R32G32B32A32Float or
             DxResourceFormat.R32G32B32A32UInt or
             DxResourceFormat.R32G32B32A32SInt => 16,
@@ -1465,7 +2166,7 @@ public sealed class ProGpuDirectXTexture2D :
 
     private static bool IsDepthStencilFormat(DxResourceFormat format)
     {
-        return format is DxResourceFormat.D24UnormS8UInt or DxResourceFormat.D32Float;
+        return ProGpuDirectXFormatConverter.IsDepthFormat(format);
     }
 
     private static bool IsMipGenerationFormat(DxResourceFormat format)
@@ -1926,12 +2627,89 @@ public sealed class ProGpuDirectXTexture3D : ProGpuDirectXResource
         return Math.Max(1u, shifted);
     }
 
+    public async Task<byte[]> ReadPixelsAsync(uint mipLevel = 0, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if ((Descriptor.CpuAccess & DxCpuAccessFlags.Read) == 0)
+        {
+            throw new InvalidOperationException("Texture3D was not created with CPU read access.");
+        }
+
+        if (mipLevel >= Descriptor.MipLevels)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mipLevel));
+        }
+
+        var info = GetSubresourceInfo(Descriptor, mipLevel);
+        if (_backendTexture is { IsDisposed: false, TexturePtr: not null } &&
+            Device.Context is { IsDisposed: false } context)
+        {
+            var pixels = await ProGpuDirectXTexture2D.ReadTextureSubresourceNonBlockingAsync(
+                context,
+                _backendTexture,
+                info.Width,
+                info.Height,
+                info.Depth,
+                info.MipLevel,
+                arrayLayerOrOriginZ: 0,
+                GetBytesPerPixel(Descriptor.Format),
+                cancellationToken).ConfigureAwait(false);
+            if (_writeShadow.Length >= info.OffsetBytes + info.SizeInBytes)
+            {
+                pixels.AsSpan().CopyTo(_writeShadow.AsSpan(
+                    checked((int)info.OffsetBytes),
+                    checked((int)info.SizeInBytes)));
+                if (_cpuShadow is not null && !ReferenceEquals(_cpuShadow, _writeShadow))
+                {
+                    pixels.AsSpan().CopyTo(_cpuShadow.AsSpan(
+                        checked((int)info.OffsetBytes),
+                        checked((int)info.SizeInBytes)));
+                }
+            }
+
+            return pixels;
+        }
+
+        if (_cpuShadow is null)
+        {
+            throw new InvalidOperationException("Texture3D does not have readable CPU storage.");
+        }
+
+        var result = new byte[checked((int)info.SizeInBytes)];
+        _cpuShadow.AsSpan(checked((int)info.OffsetBytes), checked((int)info.SizeInBytes)).CopyTo(result);
+        return result;
+    }
+
+    public async Task<ProGpuDirectXMappedSubresource> MapAsync(
+        DxMapMode mode,
+        DxMapFlags flags = DxMapFlags.None,
+        uint subresource = 0,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if (mode is DxMapMode.Read or DxMapMode.ReadWrite &&
+            _backendTexture is { IsDisposed: false } &&
+            Device.Context is { IsDisposed: false })
+        {
+            _ = await ReadPixelsAsync(subresource, cancellationToken).ConfigureAwait(false);
+        }
+
+        return Map(mode, flags, subresource);
+    }
+
     private static uint GetBytesPerPixel(DxResourceFormat format)
     {
         return format switch
         {
             DxResourceFormat.R8Unorm => 1,
-            DxResourceFormat.R16Float => 2,
+            DxResourceFormat.R8G8Unorm or
+            DxResourceFormat.R16Float or
+            DxResourceFormat.R16Unorm or
+            DxResourceFormat.R16UInt or
+            DxResourceFormat.R16SInt => 2,
+            DxResourceFormat.R16G16Float or
+            DxResourceFormat.R10G10B10A2Unorm or
+            DxResourceFormat.R11G11B10Float or
             DxResourceFormat.R32Float or
             DxResourceFormat.R32UInt or
             DxResourceFormat.R32SInt => 4,
@@ -1939,6 +2717,8 @@ public sealed class ProGpuDirectXTexture3D : ProGpuDirectXResource
             DxResourceFormat.R8G8B8A8UnormSrgb or
             DxResourceFormat.B8G8R8A8Unorm or
             DxResourceFormat.B8G8R8A8UnormSrgb => 4,
+            DxResourceFormat.R16G16B16A16Float or
+            DxResourceFormat.R16G16B16A16Unorm or
             DxResourceFormat.R32G32Float or
             DxResourceFormat.R32G32UInt or
             DxResourceFormat.R32G32SInt => 8,
@@ -1951,7 +2731,7 @@ public sealed class ProGpuDirectXTexture3D : ProGpuDirectXResource
 
     private static bool IsDepthStencilFormat(DxResourceFormat format)
     {
-        return format is DxResourceFormat.D24UnormS8UInt or DxResourceFormat.D32Float;
+        return ProGpuDirectXFormatConverter.IsDepthFormat(format);
     }
 
     private readonly record struct Subresource3DInfo(
@@ -1973,16 +2753,80 @@ public sealed class ProGpuDirectXTexture3D : ProGpuDirectXResource
     }
 }
 
+public sealed class ProGpuDirectXTexture1D : ProGpuDirectXResource
+{
+    internal ProGpuDirectXTexture1D(ProGpuDirectXDevice device, DxTexture1DDescriptor descriptor)
+        : base(device, descriptor.Label)
+    {
+        if (descriptor.Width == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(descriptor), "DirectX 1D textures must have a non-zero width.");
+        }
+
+        if (descriptor.MipLevels == 0 || descriptor.ArraySize == 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(descriptor), "DirectX 1D textures must have non-zero mip levels and array size.");
+        }
+
+        Descriptor = descriptor;
+        BackingTexture = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = descriptor.Width,
+            Height = 1,
+            Format = descriptor.Format,
+            Usage = descriptor.Usage,
+            CpuAccess = descriptor.CpuAccess,
+            MipLevels = descriptor.MipLevels,
+            ArraySize = descriptor.ArraySize,
+            SampleCount = 1,
+            Label = descriptor.Label
+        });
+    }
+
+    public DxTexture1DDescriptor Descriptor { get; }
+
+    public uint Width => Descriptor.Width;
+
+    internal ProGpuDirectXTexture2D BackingTexture { get; }
+
+    public ulong Generation => BackingTexture.Generation;
+
+    public void WritePixels<T>(ReadOnlySpan<T> pixels, uint subresource = 0) where T : unmanaged
+    {
+        ThrowIfDisposed();
+        BackingTexture.WritePixels(pixels, subresource);
+    }
+
+    public byte[] ReadPixels(uint subresource = 0)
+    {
+        ThrowIfDisposed();
+        return BackingTexture.ReadPixels(subresource);
+    }
+
+    public Task<byte[]> ReadPixelsAsync(uint subresource = 0, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        return BackingTexture.ReadPixelsAsync(subresource, cancellationToken);
+    }
+
+    protected override void DisposeCore()
+    {
+        BackingTexture.Dispose();
+    }
+}
+
 public sealed class ProGpuDirectXSwapChain : IDisposable
 {
     private readonly ProGpuDirectXDevice _device;
     private ProGpuDirectXTexture2D _backBuffer;
+    private IntPtr _surfaceHandle;
     private bool _isDisposed;
 
     internal ProGpuDirectXSwapChain(ProGpuDirectXDevice device, DxSwapChainDescriptor descriptor)
     {
         _device = device;
         Descriptor = descriptor;
+        _surfaceHandle = descriptor.SurfaceHandle;
         _backBuffer = CreateBackBuffer(device, descriptor);
     }
 
@@ -1992,6 +2836,34 @@ public sealed class ProGpuDirectXSwapChain : IDisposable
 
     public ulong PresentCount { get; private set; }
 
+    public ulong NativeSurfacePresentCount { get; private set; }
+
+    public IntPtr SurfaceHandle => _surfaceHandle;
+
+    public bool HasAttachedSurface => _surfaceHandle != IntPtr.Zero;
+
+    public DxSwapChainColorSpace ColorSpace => Descriptor.ColorSpace;
+
+    public void AttachSurface(IntPtr surfaceHandle)
+    {
+        ThrowIfDisposed();
+        _surfaceHandle = surfaceHandle;
+        Descriptor = Descriptor with { SurfaceHandle = surfaceHandle };
+    }
+
+    public void DetachSurface()
+    {
+        ThrowIfDisposed();
+        _surfaceHandle = IntPtr.Zero;
+        Descriptor = Descriptor with { SurfaceHandle = IntPtr.Zero };
+    }
+
+    public void SetColorSpace(DxSwapChainColorSpace colorSpace)
+    {
+        ThrowIfDisposed();
+        Descriptor = Descriptor with { ColorSpace = colorSpace };
+    }
+
     public ProGpuDirectXTexture2D AcquireBackBuffer()
     {
         ThrowIfDisposed();
@@ -1999,6 +2871,11 @@ public sealed class ProGpuDirectXSwapChain : IDisposable
     }
 
     public void Resize(uint width, uint height)
+    {
+        Resize(width, height, null);
+    }
+
+    public void Resize(uint width, uint height, DxResourceFormat? format)
     {
         ThrowIfDisposed();
         if (width == 0)
@@ -2011,13 +2888,39 @@ public sealed class ProGpuDirectXSwapChain : IDisposable
             throw new ArgumentOutOfRangeException(nameof(height));
         }
 
-        Descriptor = Descriptor with { Width = width, Height = height };
-        _backBuffer.Resize(width, height);
+        var nextFormat = format ?? Descriptor.Format;
+        var formatChanged = nextFormat != Descriptor.Format;
+        Descriptor = Descriptor with { Width = width, Height = height, Format = nextFormat };
+        if (formatChanged)
+        {
+            _backBuffer.Dispose();
+            _backBuffer = CreateBackBuffer(_device, Descriptor);
+        }
+        else
+        {
+            _backBuffer.Resize(width, height);
+        }
+
+        if (_surfaceHandle != IntPtr.Zero &&
+            _device.Context is { IsDisposed: false } context &&
+            _device.IsGpuBacked)
+        {
+            _ = context.TryConfigureSwapChain(width, height);
+        }
     }
 
-    public void Present()
+    public void Present(uint syncInterval = 0)
     {
         ThrowIfDisposed();
+        if (_surfaceHandle != IntPtr.Zero &&
+            _device.Context is { IsDisposed: false } &&
+            _device.IsGpuBacked &&
+            _backBuffer.BackendTexture is { IsDisposed: false } backendTexture)
+        {
+            GpuTextureSurfacePresenter.Present(backendTexture, _surfaceHandle);
+            NativeSurfacePresentCount++;
+        }
+
         PresentCount++;
     }
 
@@ -2028,7 +2931,7 @@ public sealed class ProGpuDirectXSwapChain : IDisposable
             Width = descriptor.Width,
             Height = descriptor.Height,
             Format = descriptor.Format,
-            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.Present | DxTextureUsage.CopyDestination,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.ShaderResource | DxTextureUsage.Present | DxTextureUsage.CopyDestination,
             Label = descriptor.Label + ".BackBuffer"
         });
     }

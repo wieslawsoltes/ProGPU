@@ -110,17 +110,24 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
     internal BindGroup* CreateBackendBindGroupFromLayout(
         WgpuContext context,
         BindGroupLayout* layout,
-        string label)
+        string label,
+        IReadOnlySet<uint>? requiredNativeBindings = null)
     {
-        if (layout == null || !CanCreateBackendBindGroup(Entries))
+        if (layout == null)
         {
             return null;
         }
 
-        var bindGroupEntries = stackalloc BindGroupEntry[Entries.Count];
-        for (var i = 0; i < Entries.Count; i++)
+        var selectedEntries = FilterEntries(Entries, requiredNativeBindings);
+        if (selectedEntries.Count == 0 || !CanCreateBackendBindGroup(selectedEntries))
         {
-            bindGroupEntries[i] = CreateBindGroupEntry(Entries[i]);
+            return null;
+        }
+
+        var bindGroupEntries = stackalloc BindGroupEntry[selectedEntries.Count];
+        for (var i = 0; i < selectedEntries.Count; i++)
+        {
+            bindGroupEntries[i] = CreateBindGroupEntry(selectedEntries[i]);
         }
 
         var bindGroupLabelPtr = SilkMarshal.StringToPtr(label);
@@ -130,7 +137,7 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
             {
                 Label = (byte*)bindGroupLabelPtr,
                 Layout = layout,
-                EntryCount = (uint)Entries.Count,
+                EntryCount = (uint)selectedEntries.Count,
                 Entries = bindGroupEntries
             };
 
@@ -140,6 +147,71 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
         {
             SilkMarshal.Free(bindGroupLabelPtr);
         }
+    }
+
+    internal string BuildFilteredBackendBindingKey(IReadOnlySet<uint>? requiredNativeBindings)
+    {
+        if (requiredNativeBindings is null)
+        {
+            return BackendBindingKey;
+        }
+
+        if (requiredNativeBindings.Count == 0)
+        {
+            return "empty";
+        }
+
+        var filtered = FilterEntries(Entries, requiredNativeBindings);
+        return BuildBackendBindingKey(filtered);
+    }
+
+    internal bool HasMatchingEntries(IReadOnlySet<uint>? requiredNativeBindings)
+    {
+        if (requiredNativeBindings is null)
+        {
+            return Entries.Count > 0;
+        }
+
+        if (requiredNativeBindings.Count == 0)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (requiredNativeBindings.Contains(Entries[i].NativeBinding))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IReadOnlyList<ProGpuDirectXBindingEntry> FilterEntries(
+        IReadOnlyList<ProGpuDirectXBindingEntry> entries,
+        IReadOnlySet<uint>? requiredNativeBindings)
+    {
+        if (requiredNativeBindings is null)
+        {
+            return entries;
+        }
+
+        if (requiredNativeBindings.Count == 0)
+        {
+            return Array.Empty<ProGpuDirectXBindingEntry>();
+        }
+
+        var filtered = new List<ProGpuDirectXBindingEntry>(entries.Count);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (requiredNativeBindings.Contains(entries[i].NativeBinding))
+            {
+                filtered.Add(entries[i]);
+            }
+        }
+
+        return filtered;
     }
 
     internal string DescribeEntries()
@@ -371,7 +443,11 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
                 Texture = new TextureBindingLayout
                 {
                     SampleType = ToTextureSampleType(entry.ShaderResourceView.Format),
-                    ViewDimension = ToTextureViewDimension(entry.ShaderResourceView.Dimension),
+                    ViewDimension = view.Texture1D is not null
+                        ? (view.Texture1D.Descriptor.ArraySize > 1
+                            ? TextureViewDimension.Dimension2DArray
+                            : TextureViewDimension.Dimension2D)
+                        : ToTextureViewDimension(view.Dimension),
                     Multisampled = view.TextureSampleCount > 1
                 }
             },
@@ -394,7 +470,9 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
                 {
                     Type = entry.Sampler?.Descriptor.ComparisonFunction.HasValue == true
                         ? SamplerBindingType.Comparison
-                        : SamplerBindingType.Filtering
+                        : entry.Sampler?.Descriptor.NonFiltering == true
+                            ? SamplerBindingType.NonFiltering
+                            : SamplerBindingType.Filtering
                 }
             },
             ProGpuDirectXBindingKind.UnorderedAccessView when entry.UnorderedAccessView?.Texture is not null => new BindGroupLayoutEntry
@@ -461,12 +539,12 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
                 Binding = entry.NativeBinding,
                 TextureView = entry.UnorderedAccessView.BackendTextureView
             },
-            ProGpuDirectXBindingKind.UnorderedAccessView when entry.UnorderedAccessView is { Buffer.BackendBuffer: { } buffer } view => new BindGroupEntry
+            ProGpuDirectXBindingKind.UnorderedAccessView when entry.UnorderedAccessView is { Buffer: { BackendBuffer: { } buffer } uavBuffer } uavView => new BindGroupEntry
             {
                 Binding = entry.NativeBinding,
                 Buffer = buffer.BufferPtr,
-                Offset = GetBufferViewOffset(view.Descriptor.FirstElement, view.Descriptor.ElementStrideInBytes, view.Buffer.Descriptor.StrideInBytes),
-                Size = GetBufferViewSize(view.Descriptor.ElementCount, view.Descriptor.ElementStrideInBytes, view.Buffer.Descriptor.StrideInBytes, buffer.Size)
+                Offset = GetBufferViewOffset(uavView.Descriptor.FirstElement, uavView.Descriptor.ElementStrideInBytes, uavBuffer.Descriptor.StrideInBytes),
+                Size = GetBufferViewSize(uavView.Descriptor.ElementCount, uavView.Descriptor.ElementStrideInBytes, uavBuffer.Descriptor.StrideInBytes, buffer.Size)
             },
             _ => throw new InvalidOperationException($"Unsupported DirectX binding entry '{entry.Kind}'.")
         };
@@ -497,18 +575,39 @@ public sealed unsafe class ProGpuDirectXBindingSnapshot : IDisposable
         };
     }
 
-    private static TextureSampleType ToTextureSampleType(DxResourceFormat format)
+    internal static TextureSampleType ToTextureSampleType(DxResourceFormat format)
     {
-        return format is DxResourceFormat.D24UnormS8UInt or DxResourceFormat.D32Float
-            ? TextureSampleType.Depth
-            : TextureSampleType.Float;
+        if (ProGpuDirectXFormatConverter.IsDepthFormat(format))
+        {
+            return TextureSampleType.Depth;
+        }
+
+        if (ProGpuDirectXFormatConverter.IsUnsignedIntegerFormat(format))
+        {
+            return TextureSampleType.Uint;
+        }
+
+        if (ProGpuDirectXFormatConverter.IsSignedIntegerFormat(format))
+        {
+            return TextureSampleType.Sint;
+        }
+
+        if (ProGpuDirectXFormatConverter.IsUnfilterableFloatFormat(format))
+        {
+            return TextureSampleType.UnfilterableFloat;
+        }
+
+        return TextureSampleType.Float;
     }
 
     private static TextureViewDimension ToTextureViewDimension(DxResourceViewDimension dimension)
     {
         return dimension switch
         {
+            DxResourceViewDimension.Texture1D => TextureViewDimension.Dimension1D,
             DxResourceViewDimension.Texture2DArray => TextureViewDimension.Dimension2DArray,
+            DxResourceViewDimension.TextureCube => TextureViewDimension.DimensionCube,
+            DxResourceViewDimension.TextureCubeArray => TextureViewDimension.DimensionCubeArray,
             DxResourceViewDimension.Texture3D => TextureViewDimension.Dimension3D,
             _ => TextureViewDimension.Dimension2D
         };

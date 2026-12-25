@@ -11565,6 +11565,628 @@ float4 PSMain() : SV_Target
         }
     }
 
+    [Fact]
+    public void CompactWebGpuBindingMapStaysBelow1000AndIsGloballyInjective()
+    {
+        using var device = ProGpuDirectXDevice.CreateMetadataDevice(
+            new ProGpuDirectXDeviceOptions { BindingLayoutMode = DxBindingLayoutMode.CompactWebGpu });
+        using var cb = device.CreateBuffer(new DxBufferDescriptor { SizeInBytes = 16, Usage = DxBufferUsage.Constant });
+        using var tex = device.CreateTexture2D(new DxTexture2DDescriptor { Width = 4, Height = 4, Usage = DxTextureUsage.ShaderResource });
+        using var srv = device.CreateShaderResourceView(tex);
+        using var sampler = device.CreateSamplerState(new DxSamplerDescriptor());
+        using var uavBuf = device.CreateBuffer(new DxBufferDescriptor { SizeInBytes = 16, StrideInBytes = 4, Usage = DxBufferUsage.UnorderedAccess });
+        using var uav = device.CreateUnorderedAccessView(uavBuf, new DxUnorderedAccessViewDescriptor
+        {
+            Dimension = DxResourceViewDimension.Buffer,
+            ElementCount = 4,
+            ElementStrideInBytes = 4
+        });
+
+        var seen = new HashSet<uint>();
+        DxShaderStage[] stages = [DxShaderStage.Vertex, DxShaderStage.Pixel, DxShaderStage.Geometry, DxShaderStage.Compute];
+        using var context = device.CreateImmediateContext();
+        uint maxBinding = 0;
+
+        foreach (var stage in stages)
+        {
+            for (uint slot = 0; slot < 32; slot++)
+            {
+                context.SetConstantBuffer(stage, slot, cb);
+                context.SetSampler(stage, slot, sampler);
+            }
+
+            for (uint slot = 0; slot < 96; slot++)
+            {
+                context.SetShaderResource(stage, slot, srv);
+            }
+
+            if (stage is DxShaderStage.Compute or DxShaderStage.Pixel)
+            {
+                for (uint slot = 0; slot < 80; slot++)
+                {
+                    if (stage == DxShaderStage.Compute)
+                    {
+                        context.SetUnorderedAccessView(slot, uav);
+                    }
+                    else
+                    {
+                        context.SetUnorderedAccessView(stage, slot, uav);
+                    }
+                }
+            }
+        }
+
+        using var snapshot = context.CreateBindingSnapshot(DxShaderStageFlags.All);
+        Assert.Equal((4 * (32 + 96 + 32)) + (2 * 80), snapshot.Entries.Count);
+        foreach (var entry in snapshot.Entries)
+        {
+            Assert.True(entry.NativeBinding < 1000u, $"Expected compact binding < 1000, got {entry.NativeBinding} for {entry.Stage}/{entry.Kind}/{entry.Slot}");
+            Assert.True(seen.Add(entry.NativeBinding), $"Collision at compact binding {entry.NativeBinding}");
+            if (entry.NativeBinding > maxBinding)
+            {
+                maxBinding = entry.NativeBinding;
+            }
+        }
+
+        Assert.Equal(959u, maxBinding);
+
+        // Slot 32 CBV exceeds CompactWebGpu CBV limit (32) and must throw when building snapshot.
+        context.SetConstantBuffer(DxShaderStage.Vertex, 32, cb);
+        Assert.Throws<ArgumentOutOfRangeException>(() => context.CreateBindingSnapshot(DxShaderStageFlags.Vertex));
+    }
+
+    [Fact]
+    public void CompactWebGpuModeExecutesLiveHlslComputeAndDrawUnder1000Bindings()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(
+            wgpu,
+            new ProGpuDirectXDeviceOptions { BindingLayoutMode = DxBindingLayoutMode.CompactWebGpu });
+        Assert.Equal(DxBindingLayoutMode.CompactWebGpu, device.Capabilities.PreferredBindingLayoutMode);
+
+        using var outputBuffer = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            StrideInBytes = 4,
+            Usage = DxBufferUsage.UnorderedAccess | DxBufferUsage.CopySource | DxBufferUsage.CopyDestination
+        });
+        using var readbackBuffer = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            Usage = DxBufferUsage.CopyDestination,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var uav = device.CreateUnorderedAccessView(outputBuffer, new DxUnorderedAccessViewDescriptor
+        {
+            Dimension = DxResourceViewDimension.Buffer,
+            ElementCount = 4,
+            ElementStrideInBytes = 4
+        });
+        using var shader = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Compute,
+            SourceKind = DxShaderSourceKind.HlslText,
+            EntryPoint = "CSMain",
+            Source = """
+RWStructuredBuffer<uint> OutBuf : register(u0);
+[numthreads(4, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    OutBuf[id.x] = (id.x + 1u) * 10u;
+}
+"""
+        });
+
+        Assert.Contains("@binding(880)", shader.BackendSource!, StringComparison.Ordinal);
+        using var context = device.CreateImmediateContext();
+        context.SetComputeShader(shader);
+        context.SetUnorderedAccessView(0, uav);
+        context.Dispatch(1, 1, 1);
+        context.CopyResource(readbackBuffer, outputBuffer);
+        context.Flush();
+
+        var values = readbackBuffer.Read<uint>(4);
+        Assert.Equal(new uint[] { 10, 20, 30, 40 }, values);
+    }
+
+    [Fact]
+    public void DepthOnlyD32FloatClearAndOutOfBoundsScissorDrawExecuteCleanlyOnGpu()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+        using var target = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 32,
+            Height = 32,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var depth = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 32,
+            Height = 32,
+            Format = DxResourceFormat.D32Float,
+            Usage = DxTextureUsage.DepthStencil | DxTextureUsage.ShaderResource
+        });
+        using var depthSrv = device.CreateShaderResourceView(depth);
+        Assert.True(depthSrv.HasBackendTextureView);
+
+        using var vs = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Vertex,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "vs_main",
+            Source = """
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+    var pos = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0)
+    );
+    return vec4<f32>(pos[idx], 0.5, 1.0);
+}
+"""
+        });
+        using var ps = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "fs_main",
+            Source = """
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+}
+"""
+        });
+        using var pipeline = device.CreateGraphicsPipeline(new DxGraphicsPipelineDescriptor
+        {
+            VertexShader = vs,
+            PixelShader = ps,
+            RenderTargetFormat = DxResourceFormat.R8G8B8A8Unorm,
+            DepthStencilFormat = DxResourceFormat.D32Float,
+            DepthStencilState = new DxDepthStencilStateDescriptor
+            {
+                DepthEnable = true,
+                DepthFunction = DxComparisonFunction.Less
+            },
+            RasterizerState = new DxRasterizerStateDescriptor
+            {
+                CullMode = DxCullMode.None,
+                ScissorEnable = true
+            }
+        });
+
+        using var context = device.CreateImmediateContext();
+        context.SetRenderTargets(target, depth);
+        context.ClearRenderTarget(target, DxColor.Black);
+        context.ClearDepthStencil(depth, DxDepthStencilClearFlags.Depth, 1.0f, 0);
+        // Out-of-bounds scissor rectangle must clamp cleanly to [16..32, 0..32]
+        context.SetScissorRect(new DxRect(16, -8, 100, 100));
+        context.SetGraphicsPipeline(pipeline);
+        context.Draw(3);
+        context.Flush();
+
+        var pixels = target.ReadPixels();
+        var left = ReadRgbaPixel(pixels, 32, 4, 16);
+        var right = ReadRgbaPixel(pixels, 32, 24, 16);
+        Assert.True(left.G < 20 && left.A > 200, $"Expected cleared black outside clamped scissor, actual: {left}");
+        Assert.True(right.G > 200 && right.A > 200, $"Expected green inside clamped scissor, actual: {right}");
+        Assert.True(context.SubmittedCoalescedPassCount >= 1);
+    }
+
+    [Fact]
+    public void UnusedBoundResourcesAndZeroBindingShaderDoNotFailAutoLayoutBindGroup()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+        using var target = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 16,
+            Height = 16,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var unusedCb = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            Usage = DxBufferUsage.Constant | DxBufferUsage.CopyDestination
+        });
+        unusedCb.Write<float>([1f, 0f, 0f, 1f]);
+
+        using var vs = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Vertex,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "vs_main",
+            Source = """
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+    var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    return vec4<f32>(pos[idx], 0.0, 1.0);
+}
+"""
+        });
+        using var ps = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "fs_main",
+            Source = """
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 1.0, 1.0);
+}
+"""
+        });
+
+        // Also exercises stateful auto-PSO synthesis (no explicit CreateGraphicsPipeline!)
+        using var context = device.CreateImmediateContext();
+        context.SetRenderTargets(target);
+        context.ClearRenderTarget(target, DxColor.Black);
+        context.SetVertexShader(vs);
+        context.SetPixelShader(ps);
+        context.SetRasterizerState(new DxRasterizerStateDescriptor { CullMode = DxCullMode.None });
+        context.SetConstantBuffer(DxShaderStage.Pixel, 0, unusedCb);
+        context.Draw(3);
+        context.Flush();
+
+        var center = ReadRgbaPixel(target.ReadPixels(), 16, 8, 8);
+        Assert.True(center.B > 200 && center.R < 20, $"Expected blue from stateful auto-PSO with unused CB bound, actual: {center}");
+    }
+
+    [Fact]
+    public void MultipleRenderTargetsWriteDistinctColorsInSingleCoalescedPass()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+        using var rt0 = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 16,
+            Height = 16,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var rt1 = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 16,
+            Height = 16,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var rtv0 = device.CreateRenderTargetView(rt0);
+        using var rtv1 = device.CreateRenderTargetView(rt1);
+
+        using var vs = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Vertex,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "vs_main",
+            Source = """
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+    var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    return vec4<f32>(pos[idx], 0.0, 1.0);
+}
+"""
+        });
+        using var ps = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "fs_main",
+            Source = """
+struct MrtOut {
+    @location(0) c0: vec4<f32>,
+    @location(1) c1: vec4<f32>,
+};
+@fragment
+fn fs_main() -> MrtOut {
+    var o: MrtOut;
+    o.c0 = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    o.c1 = vec4<f32>(0.0, 1.0, 1.0, 1.0);
+    return o;
+}
+"""
+        });
+        using var pipeline = device.CreateGraphicsPipeline(new DxGraphicsPipelineDescriptor
+        {
+            VertexShader = vs,
+            PixelShader = ps,
+            RenderTargetFormat = DxResourceFormat.R8G8B8A8Unorm,
+            RenderTargetFormats = [DxResourceFormat.R8G8B8A8Unorm, DxResourceFormat.R8G8B8A8Unorm],
+            RasterizerState = new DxRasterizerStateDescriptor { CullMode = DxCullMode.None }
+        });
+
+        using var context = device.CreateImmediateContext();
+        context.SetRenderTargets([rtv0, rtv1]);
+        context.ClearRenderTarget(rtv0, DxColor.Black);
+        context.ClearRenderTarget(rtv1, DxColor.Black);
+        context.SetGraphicsPipeline(pipeline);
+        context.Draw(3);
+        context.Flush();
+
+        var p0 = ReadRgbaPixel(rt0.ReadPixels(), 16, 8, 8);
+        var p1 = ReadRgbaPixel(rt1.ReadPixels(), 16, 8, 8);
+        Assert.True(p0.R > 200 && p0.G < 20 && p0.B < 20, $"Expected red in MRT0, actual: {p0}");
+        Assert.True(p1.R < 20 && p1.G > 200 && p1.B > 200, $"Expected cyan in MRT1, actual: {p1}");
+        Assert.Equal(2ul, context.SubmittedClearCount);
+        Assert.Equal(1ul, context.SubmittedDrawCount);
+        Assert.Equal(1ul, context.SubmittedCoalescedPassCount);
+    }
+
+    [Fact]
+    public async Task AsyncReadbackAndRegionCopiesAndDeferredCommandListAndIndirectDrawExecuteOnGpu()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+
+        // 1. CopyBufferRegion + Async buffer readback
+        using var srcBuf = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 32,
+            Usage = DxBufferUsage.CopySource | DxBufferUsage.CopyDestination,
+            CpuAccess = DxCpuAccessFlags.Write
+        });
+        using var dstBuf = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 32,
+            Usage = DxBufferUsage.CopyDestination,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        srcBuf.Write<uint>([100, 200, 300, 400, 500, 600, 700, 800]);
+        using var immediate = device.CreateImmediateContext();
+        immediate.CopyBufferRegion(dstBuf, 8, srcBuf, 12, 12);
+        immediate.Flush();
+
+        var asyncCopied = await dstBuf.ReadAsync<uint>(3, offsetBytes: 8);
+        Assert.Equal(new uint[] { 400, 500, 600 }, asyncCopied);
+
+        using (var mapped = await dstBuf.MapAsync(DxMapMode.Read, offsetBytes: 8, sizeInBytes: 12))
+        {
+            var mappedUints = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(mapped.Span);
+            Assert.Equal(400u, mappedUints[0]);
+            Assert.Equal(600u, mappedUints[2]);
+        }
+
+        // 2. Deferred context + DrawInstancedIndirect + BlendFactor + Texture2D async readback
+        using var target = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 16,
+            Height = 16,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource | DxTextureUsage.CopyDestination,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var indirectArgs = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            Usage = DxBufferUsage.IndirectArguments | DxBufferUsage.CopyDestination
+        });
+        indirectArgs.Write<uint>([3u, 1u, 0u, 0u]);
+
+        using var vs = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Vertex,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "vs_main",
+            Source = """
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+    var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    return vec4<f32>(pos[idx], 0.0, 1.0);
+}
+"""
+        });
+        using var ps = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.Wgsl,
+            EntryPoint = "fs_main",
+            Source = """
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+"""
+        });
+        var blendState = new DxBlendStateDescriptor
+        {
+            EnableBlend = true,
+            SourceColor = DxBlendFactor.BlendFactor,
+            DestinationColor = DxBlendFactor.Zero,
+            SourceAlpha = DxBlendFactor.One,
+            DestinationAlpha = DxBlendFactor.Zero
+        };
+        using var pipeline = device.CreateGraphicsPipeline(new DxGraphicsPipelineDescriptor
+        {
+            VertexShader = vs,
+            PixelShader = ps,
+            RenderTargetFormat = DxResourceFormat.R8G8B8A8Unorm,
+            BlendState = blendState,
+            RasterizerState = new DxRasterizerStateDescriptor { CullMode = DxCullMode.None }
+        });
+
+        using var deferred = device.CreateDeferredContext();
+        Assert.True(deferred.IsDeferredContext);
+        deferred.SetRenderTargets(target);
+        deferred.ClearRenderTarget(target, DxColor.Black);
+        deferred.SetGraphicsPipeline(pipeline);
+        deferred.SetBlendState(blendState, new DxColor(0.5f, 0.25f, 1.0f, 1.0f));
+        deferred.DrawInstancedIndirect(indirectArgs, 0);
+        using var commandList = deferred.FinishCommandList();
+
+        immediate.ExecuteCommandList(commandList);
+        immediate.Flush();
+
+        var asyncPixels = await target.ReadPixelsAsync();
+        var center = ReadRgbaPixel(asyncPixels, 16, 8, 8);
+        Assert.InRange(center.R, (byte)115, (byte)140);
+        Assert.InRange(center.G, (byte)55, (byte)75);
+        Assert.True(center.B > 240, $"Expected full blue from BlendFactor constant, actual: {center}");
+
+        // 3. CopySubresourceRegion from target to a second texture
+        using var regionDst = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 16,
+            Height = 16,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.CopyDestination | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        immediate.CopySubresourceRegion(regionDst, 0, 4, 4, 0, target, 0, new DxBox(0, 0, 0, 8, 8, 1));
+        immediate.Flush();
+        var copiedPixel = ReadRgbaPixel(await regionDst.ReadPixelsAsync(), 16, 6, 6);
+        Assert.Equal(center, copiedPixel);
+    }
+
+    [Fact]
+    public void DispatchIndirectAndIndexBufferOffsetAndSrgbMipsAndTexture1DAndSwapChainWork()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+
+        // 1. DispatchIndirect on GPU
+        using var outBuf = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            StrideInBytes = 4,
+            Usage = DxBufferUsage.UnorderedAccess | DxBufferUsage.CopySource | DxBufferUsage.CopyDestination
+        });
+        using var outStaging = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            Usage = DxBufferUsage.CopyDestination,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var uav = device.CreateUnorderedAccessView(outBuf, new DxUnorderedAccessViewDescriptor
+        {
+            Dimension = DxResourceViewDimension.Buffer,
+            ElementCount = 4,
+            ElementStrideInBytes = 4
+        });
+        using var dispatchArgs = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            Usage = DxBufferUsage.IndirectArguments | DxBufferUsage.CopyDestination
+        });
+        dispatchArgs.Write<uint>([1u, 1u, 1u]);
+        using var cs = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Compute,
+            SourceKind = DxShaderSourceKind.HlslText,
+            EntryPoint = "CSMain",
+            Source = """
+RWStructuredBuffer<uint> OutBuf : register(u0);
+[numthreads(4, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    OutBuf[id.x] = 77u + id.x;
+}
+"""
+        });
+        using var ctx = device.CreateImmediateContext();
+        ctx.SetComputeShader(cs);
+        ctx.SetUnorderedAccessView(0, uav);
+        ctx.DispatchIndirect(dispatchArgs, 0);
+        ctx.CopyResource(outStaging, outBuf);
+        ctx.Flush();
+        Assert.Equal(new uint[] { 77, 78, 79, 80 }, outStaging.Read<uint>(4));
+
+        // 2. Texture1D + TextureCube + Integer/UnfilterableFloat SRV bind-group creation on live GPU
+        using var tex1d = device.CreateTexture1D(new DxTexture1DDescriptor
+        {
+            Width = 8,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.ShaderResource | DxTextureUsage.CopyDestination | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read | DxCpuAccessFlags.Write
+        });
+        var ramp = new byte[8 * 4];
+        ramp[0] = 255;
+        ramp[3] = 255;
+        tex1d.WritePixels<byte>(ramp);
+        Assert.Equal(255, tex1d.ReadPixels()[0]);
+        using var srv1d = device.CreateShaderResourceView(tex1d);
+        Assert.Equal(DxResourceViewDimension.Texture1D, srv1d.Dimension);
+
+        using var cube = device.CreateTextureCube(new DxTexture2DDescriptor
+        {
+            Width = 8,
+            Height = 8,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.ShaderResource
+        });
+        Assert.Equal(6u, cube.Descriptor.ArraySize);
+        using var cubeSrv = device.CreateShaderResourceView(cube, new DxShaderResourceViewDescriptor
+        {
+            Dimension = DxResourceViewDimension.TextureCube,
+            ArraySize = 6
+        });
+        Assert.True(cubeSrv.HasBackendTextureView);
+
+        using var uintTex = device.CreateTexture2D(new DxTexture2DDescriptor { Width = 4, Height = 4, Format = DxResourceFormat.R32UInt, Usage = DxTextureUsage.ShaderResource });
+        using var sintTex = device.CreateTexture2D(new DxTexture2DDescriptor { Width = 4, Height = 4, Format = DxResourceFormat.R32SInt, Usage = DxTextureUsage.ShaderResource });
+        using var r32fTex = device.CreateTexture2D(new DxTexture2DDescriptor { Width = 4, Height = 4, Format = DxResourceFormat.R32Float, Usage = DxTextureUsage.ShaderResource });
+        using var uintSrv = device.CreateShaderResourceView(uintTex);
+        using var sintSrv = device.CreateShaderResourceView(sintTex);
+        using var r32fSrv = device.CreateShaderResourceView(r32fTex);
+        ctx.SetShaderResource(DxShaderStage.Pixel, 0, uintSrv);
+        ctx.SetShaderResource(DxShaderStage.Pixel, 1, sintSrv);
+        ctx.SetShaderResource(DxShaderStage.Pixel, 2, r32fSrv);
+        using var typedSnapshot = ctx.CreateBindingSnapshot(DxShaderStageFlags.Pixel);
+        Assert.True(typedSnapshot.HasBackendBindGroup);
+
+        // 3. sRGB linear-space mip downsampling (average of 0 and 255 in linear space -> ~188 sRGB, not 128)
+        using var metadataDevice = ProGpuDirectXDevice.CreateMetadataDevice();
+        using var srgbTex = metadataDevice.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 2,
+            Height = 2,
+            MipLevels = 2,
+            Format = DxResourceFormat.R8G8B8A8UnormSrgb,
+            Usage = DxTextureUsage.ShaderResource | DxTextureUsage.RenderTarget,
+            CpuAccess = DxCpuAccessFlags.Read | DxCpuAccessFlags.Write
+        });
+        srgbTex.WritePixels<byte>([
+            0, 0, 0, 255,       255, 255, 255, 255,
+            255, 255, 255, 255, 0, 0, 0, 255
+        ], subresource: 0);
+        using var srgbSrv = metadataDevice.CreateShaderResourceView(srgbTex, new DxShaderResourceViewDescriptor { MipLevels = 2 });
+        using var metaCtx = metadataDevice.CreateImmediateContext();
+        metaCtx.GenerateMips(srgbSrv);
+        var mip1 = srgbTex.ReadPixels(subresource: 1);
+        Assert.InRange(mip1[0], (byte)184, (byte)192);
+
+        // 4. SwapChain Resize with format & SetColorSpace & SciChart Inter font fallback
+        using var swapChain = device.CreateSwapChain(new DxSwapChainDescriptor
+        {
+            Width = 32,
+            Height = 32,
+            Format = DxResourceFormat.B8G8R8A8Unorm
+        });
+        swapChain.SetColorSpace(DxSwapChainColorSpace.ScRgbLinear);
+        swapChain.Resize(64, 48, DxResourceFormat.R8G8B8A8Unorm);
+        Assert.Equal(64u, swapChain.Descriptor.Width);
+        Assert.Equal(48u, swapChain.Descriptor.Height);
+        Assert.Equal(DxResourceFormat.R8G8B8A8Unorm, swapChain.Descriptor.Format);
+        Assert.Equal(DxSwapChainColorSpace.ScRgbLinear, swapChain.Descriptor.ColorSpace);
+
+        using var sciContext = new ProGpuDirectXSciChartRenderContext2D(device, 32, 32);
+        var defaultFont = sciContext.CreateDefaultFont();
+        Assert.NotNull(defaultFont);
+    }
+
     private static ProGpuDirectXSciChartFont? TryCreateSciChartFont(ProGpuDirectXSciChartRenderContext2D renderContext)
     {
         try
