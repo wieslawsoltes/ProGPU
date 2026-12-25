@@ -1,5 +1,5 @@
-//! Raw C ABI bindings for ProGPU Gaming / RHI / DX12 / Vulkan / Metal / Custom SPI
-//! and Memory Budget / Zero-Alloc / Profiler hooks (Issue #1731, Epic E1).
+// Raw C ABI bindings for ProGPU Gaming / RHI / DX12 / Vulkan / Metal / Custom SPI
+// and Memory Budget / Zero-Alloc / Profiler hooks (Issue #1731, Epic E1).
 
 use super::progpu::{progpu_native_engine, progpu_native_scene_frame_metrics, progpu_native_status};
 use core::ffi::{c_char, c_void};
@@ -170,7 +170,7 @@ pub struct progpu_native_rhi_interop_stats {
     pub upload_ring_peak_bytes: u64,
 }
 
-unsafe extern "C" {
+extern "C" {
     pub fn progpu_native_engine_set_memory_budget(
         engine: *mut progpu_native_engine,
         options: *const progpu_native_memory_budget_options,
