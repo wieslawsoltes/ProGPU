@@ -337,10 +337,11 @@ from pathlib import Path
 Path(sys.argv[1]).write_text(
     json.dumps(
         {
-            "file_format_version": "1.0.0",
+            "file_format_version": "1.0.1",
             "ICD": {
                 "library_path": "./libvulkan_vrooom.so",
                 "api_version": sys.argv[2],
+                "library_arch": "64",
             },
         },
         indent=2,
