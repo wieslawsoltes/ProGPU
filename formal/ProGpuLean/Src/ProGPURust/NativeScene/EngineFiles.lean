@@ -27,4 +27,12 @@ theorem engine_stream_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi)
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- `src/ProGPU.Rust/src/native_scene/engine/rhi.rs`: pure-Rust `UploadRingArena` 256-byte
+    alignment encloses `size`, stays multiple of 256, and slot rotation stays `< 3`. -/
+theorem engine_rhi_upload_ring_and_memory_budget_bounds (size frame : Nat) :
+    let aligned := ((size + 255) / 256) * 256
+    size ≤ aligned ∧ 256 ∣ aligned ∧ frame % 3 < 3 := by
+  dsimp only
+  refine ⟨by omega, ⟨(size + 255) / 256, by omega⟩, Nat.mod_lt _ (by decide)⟩
+
 end ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles

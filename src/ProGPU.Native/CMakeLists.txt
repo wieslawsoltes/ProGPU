@@ -1161,6 +1161,10 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_webgpu_compat.hpp
     src/Backend/progpu_native_frame_counters.hpp
     src/Backend/progpu_native_pipeline_trace.hpp
+    src/Backend/progpu_native_rhi.hpp
+    src/Backend/progpu_native_rhi.cpp
+    src/Backend/progpu_native_dx12.cpp
+    src/Backend/progpu_native_rhi_interop.cpp
     src/HitTesting/progpu_native_hit_testing_execution.cpp
     src/HitTesting/progpu_native_hit_testing_execution.hpp)
 
@@ -1239,6 +1243,8 @@ set(PROGPU_NATIVE_RENDERER_SOURCES
     src/Text/Interop/progpu_native_document_flow_interop.cpp
     src/Text/Interop/progpu_native_edit_word_interop.cpp
     include/progpu_native.h
+    include/progpu_native_dx12.h
+    include/progpu_native_rhi_interop.h
     include/progpu_native_mil.h)
 
 # Mirror the managed ProGPU project boundaries in the native source tree while
@@ -2276,6 +2282,21 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
     progpu_native_enable_sanitizers(progpu_native_com_tests)
     add_test(NAME progpu_native_com_tests COMMAND progpu_native_com_tests)
     set_tests_properties(progpu_native_com_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_rhi_interop_tests
+        tests/progpu_native_rhi_interop_tests.cpp
+        src/Backend/progpu_native_rhi.cpp
+        src/Backend/progpu_native_dx12.cpp
+        src/Backend/progpu_native_rhi_interop.cpp)
+    target_compile_features(progpu_native_rhi_interop_tests PRIVATE cxx_std_20)
+    target_compile_definitions(progpu_native_rhi_interop_tests PRIVATE PROGPU_NATIVE_BUILD=1)
+    target_include_directories(progpu_native_rhi_interop_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Backend")
+    progpu_native_enable_warnings(progpu_native_rhi_interop_tests)
+    progpu_native_enable_sanitizers(progpu_native_rhi_interop_tests)
+    add_test(NAME progpu_native_rhi_interop_tests COMMAND progpu_native_rhi_interop_tests)
+    set_tests_properties(progpu_native_rhi_interop_tests PROPERTIES TIMEOUT 60)
 
     find_package(Threads REQUIRED)
     add_executable(progpu_native_process_synchronization_tests

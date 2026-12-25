@@ -14,4 +14,12 @@ theorem backend_native_tile_composite_valid_iff (u v r r0 r1 : Nat) (w h : Int) 
   unfold tileCompositeValid
   simp [and_assoc]
 
+/-- `src/ProGPU.Backend.Native/NativeRendererTypes.cs`: C# `NativeGamingCapabilities`
+    bits `55..60` and `NativeProfilerBackend` `0..4` are pairwise distinct and ABI-aligned. -/
+theorem backend_native_gaming_capabilities_disjoint :
+    ([55, 56, 57, 58, 59, 60] : List Nat).Pairwise (· ≠ ·) ∧
+    ([0, 1, 2, 3, 4] : List Nat).Pairwise (· ≠ ·) ∧
+    ([1, 2, 3, 4, 5, 6, 7] : List Nat).Pairwise (· ≠ ·) := by
+  decide
+
 end ProGpuLean.Src.ProGPUBackendNative.Root

@@ -50,4 +50,13 @@ theorem webgpu_header_pin_sha256_valid :
     isValidSha256Hex webgpuHeaderSha256 = true := by
   decide
 
+/-- `bindings/rust/progpu-native-sys/src/gaming.rs`: backend ABI ids `4..7`, profiler ids `0..4`,
+    and gaming capability bits `55..60` are distinct and fit inside 64-bit unsigned masks. -/
+theorem gaming_abi_constants_and_capabilities_disjoint :
+    ([4, 5, 6, 7] : List Nat).Pairwise (· ≠ ·) ∧
+    ([0, 1, 2, 3, 4] : List Nat).Pairwise (· ≠ ·) ∧
+    ([55, 56, 57, 58, 59, 60] : List Nat).Pairwise (· ≠ ·) ∧
+    60 < 64 := by
+  decide
+
 end ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root

@@ -1,0 +1,229 @@
+//! Raw C ABI bindings for ProGPU Gaming / RHI / DX12 / Vulkan / Metal / Custom SPI
+//! and Memory Budget / Zero-Alloc / Profiler hooks (Issue #1731, Epic E1).
+
+use super::progpu::{progpu_native_engine, progpu_native_scene_frame_metrics, progpu_native_status};
+use core::ffi::{c_char, c_void};
+
+pub const PROGPU_NATIVE_BACKEND_ABI_D3D12_2026_12: u32 = 4;
+pub const PROGPU_NATIVE_BACKEND_ABI_VULKAN_2026_12: u32 = 5;
+pub const PROGPU_NATIVE_BACKEND_ABI_METAL_2026_12: u32 = 6;
+pub const PROGPU_NATIVE_BACKEND_ABI_CUSTOM_SPI_2026_12: u32 = 7;
+
+pub const PROGPU_NATIVE_CAPABILITY_D3D12_NATIVE: u64 = 1u64 << 55;
+pub const PROGPU_NATIVE_CAPABILITY_EXTERNAL_COMMAND_LIST: u64 = 1u64 << 56;
+pub const PROGPU_NATIVE_CAPABILITY_XBOX_GDKX_SHIM: u64 = 1u64 << 57;
+pub const PROGPU_NATIVE_CAPABILITY_MEMORY_BUDGET_GOVERNANCE: u64 = 1u64 << 58;
+pub const PROGPU_NATIVE_CAPABILITY_ZERO_ALLOC_FRAME_MODE: u64 = 1u64 << 59;
+pub const PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI: u64 = 1u64 << 60;
+
+pub const PROGPU_NATIVE_DX12_ADAPTER_ABI_VERSION: u32 = 1;
+pub const PROGPU_NATIVE_RHI_INTEROP_ABI_VERSION: u32 = 1;
+pub const PROGPU_RHI_CUSTOM_SPI_VERSION: u32 = 1;
+
+pub const PROGPU_NATIVE_PROFILER_NONE: u32 = 0;
+pub const PROGPU_NATIVE_PROFILER_PIX: u32 = 1;
+pub const PROGPU_NATIVE_PROFILER_RENDERDOC: u32 = 2;
+pub const PROGPU_NATIVE_PROFILER_TRACY: u32 = 3;
+pub const PROGPU_NATIVE_PROFILER_CUSTOM: u32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_memory_budget_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub max_gpu_bytes: u64,
+    pub max_staging_bytes: u64,
+    pub suspend_target_bytes: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_frame_alloc_stats {
+    pub struct_size: u32,
+    pub zero_alloc_enabled: u32,
+    pub steady_state_frames: u64,
+    pub heap_allocs_last_frame: u64,
+    pub heap_allocs_total: u64,
+    pub ring_buffer_capacity_bytes: u64,
+    pub ring_buffer_peak_bytes: u64,
+    pub ring_slot_count: u32,
+    pub active_ring_slot: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct progpu_native_profiler_hooks {
+    pub struct_size: u32,
+    pub backend: u32,
+    pub flags: u32,
+    pub reserved: u32,
+    pub user_data: *mut c_void,
+    pub begin_event: Option<unsafe extern "C" fn(*mut c_void, u32, *const c_char)>,
+    pub end_event: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub set_marker: Option<unsafe extern "C" fn(*mut c_void, u32, *const c_char)>,
+}
+
+#[repr(C)]
+pub struct progpu_native_dx12_engine {
+    _unused: [u8; 0],
+}
+
+#[repr(C)]
+pub struct progpu_native_vk_engine {
+    _unused: [u8; 0],
+}
+
+#[repr(C)]
+pub struct progpu_native_mtl_engine {
+    _unused: [u8; 0],
+}
+
+#[repr(C)]
+pub struct progpu_native_custom_rhi_engine {
+    _unused: [u8; 0],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_dx12_swapchain_options {
+    pub struct_size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub buffer_count: u32,
+    pub target_format: u32,
+    pub allow_tearing: u32,
+    pub refresh_rate_hz: u32,
+    pub enable_presentx: u32,
+    pub frame_pipeline_token: u64,
+    pub hwnd_or_swapchain: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_dx12_engine_options {
+    pub struct_size: u32,
+    pub native_abi_version: u32,
+    pub adapter_abi_version: u32,
+    pub target_format: u32,
+    pub feature_flags: u32,
+    pub frames_in_flight: u32,
+    pub d3d12_device: usize,
+    pub d3d12_command_queue: usize,
+    pub descriptor_heap: usize,
+    pub descriptor_heap_offset: u32,
+    pub descriptor_heap_count: u32,
+    pub upload_ring_bytes_per_frame: u64,
+    pub flags: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_dx12_command_list_params {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub command_list: usize,
+    pub rtv_cpu_descriptor: u64,
+    pub dsv_cpu_descriptor: u64,
+    pub target_resource: usize,
+    pub initial_resource_state: u32,
+    pub final_resource_state: u32,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+    pub dpi_scale: f32,
+    pub preserve_target: u32,
+    pub frame_index: u64,
+    pub clear_color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_dx12_rhi_diagnostics {
+    pub struct_size: u32,
+    pub is_external_device: u32,
+    pub is_xbox_gdkx: u32,
+    pub enhanced_barriers_active: u32,
+    pub frames_in_flight: u32,
+    pub active_ring_slot: u32,
+    pub execute_command_lists_count: u64,
+    pub recorded_barrier_count: u64,
+    pub recorded_draw_packets: u64,
+    pub upload_ring_capacity_bytes: u64,
+    pub upload_ring_used_bytes: u64,
+    pub descriptor_watermark: u64,
+    pub bound_external_resources: u64,
+    pub presentx_tokens_submitted: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_rhi_interop_stats {
+    pub struct_size: u32,
+    pub backend_abi: u32,
+    pub frames_in_flight: u32,
+    pub active_ring_slot: u32,
+    pub recorded_frames: u64,
+    pub recorded_barriers: u64,
+    pub recorded_draw_packets: u64,
+    pub extra_queue_submissions: u64,
+    pub bound_external_images: u64,
+    pub upload_ring_capacity_bytes: u64,
+    pub upload_ring_peak_bytes: u64,
+}
+
+unsafe extern "C" {
+    pub fn progpu_native_engine_set_memory_budget(
+        engine: *mut progpu_native_engine,
+        options: *const progpu_native_memory_budget_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_memory_budget(
+        engine: *const progpu_native_engine,
+        options: *mut progpu_native_memory_budget_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_trim_for_suspend(
+        engine: *mut progpu_native_engine,
+        freed_bytes: *mut u64,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_set_zero_alloc_mode(
+        engine: *mut progpu_native_engine,
+        enabled: u8,
+        ring_capacity_bytes: u64,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_frame_alloc_stats(
+        engine: *const progpu_native_engine,
+        stats: *mut progpu_native_frame_alloc_stats,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_set_profiler_hooks(
+        engine: *mut progpu_native_engine,
+        hooks: *const progpu_native_profiler_hooks,
+    ) -> progpu_native_status;
+
+    pub fn progpu_native_dx12_get_adapter_abi_version() -> u32;
+    pub fn progpu_native_dx12_is_xbox_gdkx_build() -> u8;
+    pub fn progpu_native_dx12_engine_create(
+        options: *const progpu_native_dx12_engine_options,
+        swapchain: *const progpu_native_dx12_swapchain_options,
+        engine: *mut *mut progpu_native_dx12_engine,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_engine_create_external(
+        options: *const progpu_native_dx12_engine_options,
+        engine: *mut *mut progpu_native_dx12_engine,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_engine_destroy(engine: *mut progpu_native_dx12_engine);
+    pub fn progpu_native_dx12_render_into_command_list(
+        engine: *mut progpu_native_dx12_engine,
+        params: *const progpu_native_dx12_command_list_params,
+        scene_stream: *const c_void,
+        scene_stream_size: usize,
+        metrics: *mut progpu_native_scene_frame_metrics,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_trim_for_suspend(
+        engine: *mut progpu_native_dx12_engine,
+        freed_bytes: *mut u64,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_get_rhi_diagnostics(
+        engine: *const progpu_native_dx12_engine,
+        diagnostics: *mut progpu_native_dx12_rhi_diagnostics,
+    ) -> progpu_native_status;
+
+    pub fn progpu_native_rhi_interop_get_abi_version() -> u32;
+}

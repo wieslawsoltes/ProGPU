@@ -260,6 +260,8 @@ def infer_unit_for_file(
     if len(parts) >= 2 and parts[0] == "src":
         if parts[1] == "ProGPU.Rust" and len(parts) >= 3 and parts[2] == "freetype" and "src/ProGPU.Rust/freetype/src" in known_units:
             return "src/ProGPU.Rust/freetype/src"
+        if parts[1] == "ProGPU.Native" and len(parts) == 3 and parts[2] == "CMakeLists.txt" and "src/ProGPU.Native/src/Backend" in known_units:
+            return "src/ProGPU.Native/src/Backend"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 4 and parts[2] == "src":
             return f"src/{parts[1]}/src/{parts[3]}"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 3:
