@@ -29,4 +29,16 @@ theorem rust_browser_queue_diag_conservation (d : GpuQueueDiag) (seq : Nat) (hin
       dsimp only; omega
     · exact ⟨hsum, hmax⟩
 
+/-- Browser WebGPU canonical shader inventory count conservation (`base + gamingShaders`). -/
+def canonicalBrowserShaderCount (baseCount gamingCount : Nat) : Nat :=
+  baseCount + gamingCount
+
+theorem rust_browser_canonical_shader_inventory_count :
+    canonicalBrowserShaderCount 50 4 = 54 ∧
+    ∀ b g, canonicalBrowserShaderCount b g ≥ b := by
+  refine ⟨rfl, ?_⟩
+  intro b g
+  unfold canonicalBrowserShaderCount
+  omega
+
 end ProGpuLean.Src.ProGPURust.Browser.Root

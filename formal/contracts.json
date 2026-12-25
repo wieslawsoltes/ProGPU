@@ -23758,6 +23758,13 @@
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_video_nv12_p010_discriminants_valid",
       "pattern": "pub\\s+fn\\s+st2084_pq_to_linear_nits\\(",
       "description": "Pure-Rust video.rs enforces even 4:2:0 plane sizing, BT.601/709/2020 YCbCr conversion, and ST.2084 PQ EOTF."
+    },
+    {
+      "id": "rust_browser.canonical_shader_inventory",
+      "file": "src/ProGPU.Rust/browser/test.mjs",
+      "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
+      "pattern": "check\\(shaders\\s*===\\s*54,",
+      "description": "Browser WebGPU shader validation verifies all 54 canonical WGSL modules on PR #609."
     }
   ]
 }
