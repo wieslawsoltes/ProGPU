@@ -3046,6 +3046,12 @@
       "pattern": "var\\ delta\\ =\\ previousTimestamp\\ ==\\ 0\\ \\?\\ 0\\ :\\ Math\\.Clamp\\(\\(timestamp\\ \\-\\ previousTimestamp\\)\\ /\\ 1000\\.0,\\ 0,\\ 0\\.25\\);"
     },
     {
+      "id": "src.pro_gpu_browser.canvas_metrics_report_framebuffer_scale",
+      "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
+      "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_canvas_metrics_report_framebuffer_scale",
+      "pattern": "state\\.framebufferScale = metrics\\.scale;[\\s\\S]*?view\\.setFloat64\\(8, state\\.framebufferScale, true\\);"
+    },
+    {
       "id": "src.pro_gpu_browser.pro_gpu_browser_progpu_browser",
       "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
       "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_bounded_clamp_order_safe",
@@ -10580,6 +10586,30 @@
       "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.SourceVisual.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart02.gpu_render_command_hit_test_cache_source_visual_buffer_capacity_and_subslice_safe",
       "pattern": "ReadOnlySpan<VisualCompositeClip>\\ outerClips\\ =\\ visual\\.OuterCompositeClips;"
+    },
+    {
+      "id": "src.pro_gpu_scene.hit_test_index_publish_reuse",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_hit_test_index_publish_holds_collected_content",
+      "pattern": "_hitTestCacheBuilder\\.Describes\\(_reusableHitTestIndex\\)[\\s\\S]*?SetLastHitTestIndex\\(_hitTestCacheBuilder\\.BuildIndex\\(\\)\\);"
+    },
+    {
+      "id": "src.pro_gpu_scene.hit_test_index_describes",
+      "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_hit_test_index_publish_holds_collected_content",
+      "pattern": "public bool Describes\\(GpuHitTestIndex\\? index\\)[\\s\\S]*?index\\.PrimitiveSpan[\\s\\S]*?index\\.PathSegmentSpan"
+    },
+    {
+      "id": "src.pro_gpu_scene.hit_test_triangle_path",
+      "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.gpu_render_command_hit_test_cache_triangle_edges_equal_compiled_figure",
+      "pattern": "private CompiledHitTestPath CompileTrianglePath\\([\\s\\S]*?if \\(p3 != p1\\)"
+    },
+    {
+      "id": "src.pro_gpu_scene.hit_test_join_triangle_path",
+      "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.SourceJoins.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.gpu_render_command_hit_test_cache_triangle_edges_equal_compiled_figure",
+      "pattern": "AddPathFillPrimitive\\(CompileTrianglePath\\(world0, world1, world2\\), Matrix4x4\\.Identity, id, zIndex\\);"
     },
     {
       "id": "src.pro_gpu_scene.pro_gpu_scene_gpu_render_command_hit_test_cache",

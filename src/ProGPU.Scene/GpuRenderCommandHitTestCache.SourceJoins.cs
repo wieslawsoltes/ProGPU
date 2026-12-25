@@ -184,10 +184,7 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder
             var a = world1 - world0; var b = world2 - world0;
             // Match emitted triangle coverage, not its padded raster quad.
             if (MathF.Abs(a.X * b.Y - a.Y * b.X) <= 0.0001f) continue;
-            var path = RenderCommandGeometryCache.CreateTrianglePath(world0, world1, world2);
-            if (!TryCompileHitTestPath(path, out var compiled))
-                throw new NotSupportedException("Source stroke input join could not be compiled.");
-            AddPathFillPrimitive(compiled, Matrix4x4.Identity, id, zIndex);
+            AddPathFillPrimitive(CompileTrianglePath(world0, world1, world2), Matrix4x4.Identity, id, zIndex);
         }
     }
 }
