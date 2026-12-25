@@ -13,6 +13,7 @@
 //!   `DAMAGE_RECT` band rendering, `set_present_copy` encoder fusion, retained group-tree deltas,
 //!   and GPU `NativeLayerEffects` (`NativeLayerEffect*.wgsl`).
 
+pub mod asd;
 mod atlas;
 mod compiler;
 mod draw_bounds;
@@ -23,6 +24,11 @@ mod records;
 pub mod rhi;
 mod stream;
 
+pub use asd::{
+    ASD_SCHEMA_VERSION, ASD_SODB_MAGIC, AcoShaderAudit, CLOSED_PSO_FAMILY_COUNT, COOKED_PACK_MAGIC,
+    CookedShaderFormat, DX12_PIPELINE_LIB_MAGIC, SodbPsoEntry, audit_wgsl_for_aco,
+    decode_asd_archive, encode_asd_archive, enumerate_closed_pso_matrix,
+};
 pub use compiler::NativeExternalImageView;
 pub use layer_effects_gpu::{
     LAYER_EFFECT_MAX_KERNEL_SIDE, LAYER_EFFECT_MAX_LIGHTS, LAYER_EFFECT_MAX_PROGRAM_IMAGES,

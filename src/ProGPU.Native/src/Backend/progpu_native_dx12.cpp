@@ -42,6 +42,14 @@ struct progpu_native_dx12_engine final {
     std::uint64_t execute_command_lists_count = 0U;
     std::uint64_t recorded_draw_packets = 0U;
     std::uint64_t presentx_tokens_submitted = 0U;
+
+    bool cooked_pack_loaded = false;
+    bool pipeline_library_loaded = false;
+    std::uint64_t cooked_shader_count = 0U;
+    std::uint64_t cached_pso_count = 0U;
+    std::uint64_t cold_pso_stalls = 0U;
+    std::uint64_t cooked_pack_hash = 0U;
+    std::vector<progpu_native_sodb_entry> cached_psos;
 };
 
 namespace {
@@ -386,6 +394,241 @@ progpu_native_status progpu_native_dx12_get_rhi_diagnostics(
     diagnostics->descriptor_watermark = engine->descriptors.watermark();
     diagnostics->bound_external_resources = engine->external_resources.size();
     diagnostics->presentx_tokens_submitted = engine->presentx_tokens_submitted;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+namespace {
+
+std::uint64_t fnv1a_64(const void* data, std::size_t size, std::uint64_t seed = 0xCBF29CE484222325ULL) noexcept {
+    std::uint64_t h = seed;
+    const auto* p = static_cast<const std::uint8_t*>(data);
+    for (std::size_t i = 0U; i < size; ++i) {
+        h ^= p[i];
+        h *= 0x100000001B3ULL;
+    }
+    return h;
+}
+
+std::vector<progpu_native_sodb_entry> build_closed_pso_entries(
+    std::uint32_t target_format,
+    std::uint64_t pack_hash) {
+    std::vector<progpu_native_sodb_entry> entries;
+    entries.reserve(PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT);
+    const std::uint32_t aco_all =
+        PROGPU_NATIVE_ACO_FP16_MATH |
+        PROGPU_NATIVE_ACO_SCALARIZED_UNIFORMS |
+        PROGPU_NATIVE_ACO_STATIC_ROOT_SIGNATURE |
+        PROGPU_NATIVE_ACO_BRANCHLESS_SDF;
+    for (std::uint16_t fam = 1U; fam <= PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT; ++fam) {
+        progpu_native_sodb_entry e{};
+        e.struct_size = sizeof(e);
+        e.family = fam;
+        e.blend_flags = (fam == 1U || fam == 17U) ? 0U : 1U;
+        e.variant = static_cast<std::uint32_t>(fam) * 2654435761U;
+        e.color_format = target_format;
+        e.recipe = static_cast<std::uint32_t>(fam);
+        e.aco_flags = aco_all;
+        e.aco_vgpr_estimate = (fam == 32U || fam == 1U || fam == 22U) ? 24U : 32U;
+        e.root_constant_dwords = 8U;
+        const std::uint64_t salt = (static_cast<std::uint64_t>(fam) << 32U) | target_format;
+        e.root_signature_hash = fnv1a_64(&salt, sizeof(salt), pack_hash ^ 0xA11CE001ULL);
+        e.vs_dxil_hash = fnv1a_64(&salt, sizeof(salt), pack_hash ^ 0xB22CE002ULL);
+        e.ps_dxil_hash = fnv1a_64(&salt, sizeof(salt), pack_hash ^ 0xC33CE003ULL);
+        e.cs_dxil_hash = (fam == 8U || fam == 10U || fam == 18U || fam == 30U)
+            ? fnv1a_64(&salt, sizeof(salt), pack_hash ^ 0xD44CE004ULL)
+            : 0U;
+        entries.push_back(e);
+    }
+    return entries;
+}
+
+struct binary_pack_header final {
+    std::uint32_t magic;
+    std::uint32_t version;
+    std::uint32_t count;
+    std::uint32_t format;
+    std::uint64_t payload_hash;
+};
+
+} // namespace
+
+progpu_native_status progpu_native_dx12_load_cooked_shader_pack(
+    progpu_native_dx12_engine* engine,
+    const void* pack_bytes,
+    size_t pack_size,
+    uint32_t* loaded_shader_count) {
+    if (engine == nullptr || pack_bytes == nullptr || pack_size < sizeof(binary_pack_header)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    binary_pack_header hdr{};
+    std::memcpy(&hdr, pack_bytes, sizeof(hdr));
+    if (hdr.magic != PROGPU_NATIVE_COOKED_PACK_MAGIC ||
+        hdr.version != PROGPU_NATIVE_ASD_SCHEMA_VERSION ||
+        hdr.count == 0U ||
+        hdr.format < PROGPU_NATIVE_COOKED_FORMAT_DXIL_SM66 ||
+        hdr.format > PROGPU_NATIVE_COOKED_FORMAT_HLSL_SM66) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    engine->cooked_pack_loaded = true;
+    engine->cooked_shader_count = hdr.count;
+    engine->cooked_pack_hash = fnv1a_64(pack_bytes, pack_size);
+    if (loaded_shader_count != nullptr) {
+        *loaded_shader_count = hdr.count;
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_enumerate_closed_pso_set(
+    const progpu_native_dx12_engine* engine,
+    uint32_t target_format,
+    progpu_native_sodb_entry* entries,
+    size_t entry_capacity,
+    size_t* total_count) {
+    if (engine == nullptr || total_count == nullptr ||
+        !progpu::rhi::is_valid_rhi_texture_format(target_format)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto matrix = build_closed_pso_entries(target_format, engine->cooked_pack_hash);
+    *total_count = matrix.size();
+    if (entries == nullptr) {
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    if (entry_capacity < matrix.size()) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    std::memcpy(entries, matrix.data(), matrix.size() * sizeof(progpu_native_sodb_entry));
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_export_sodb(
+    const progpu_native_dx12_engine* engine,
+    uint32_t target_format,
+    void* buffer,
+    size_t capacity,
+    size_t* written,
+    progpu_native_sodb_summary* summary) {
+    if (engine == nullptr || written == nullptr ||
+        !progpu::rhi::is_valid_rhi_texture_format(target_format)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto matrix = build_closed_pso_entries(target_format, engine->cooked_pack_hash);
+    const std::size_t payload_bytes = matrix.size() * sizeof(progpu_native_sodb_entry);
+    const std::size_t total_bytes = sizeof(binary_pack_header) + payload_bytes;
+    *written = total_bytes;
+
+    const std::uint64_t payload_hash = fnv1a_64(matrix.data(), payload_bytes);
+    if (summary != nullptr && summary->struct_size >= sizeof(progpu_native_sodb_summary)) {
+        const std::uint32_t out_sz = summary->struct_size;
+        *summary = {};
+        summary->struct_size = out_sz;
+        summary->schema_version = PROGPU_NATIVE_ASD_SCHEMA_VERSION;
+        summary->entry_count = static_cast<std::uint32_t>(matrix.size());
+        summary->closed_set_complete = 1U;
+        summary->total_bytes = total_bytes;
+        summary->build_identity = engine->cooked_pack_hash ^ 0x50524F4750550002ULL;
+        summary->sodb_hash = payload_hash;
+    }
+    if (buffer == nullptr || capacity < total_bytes) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    binary_pack_header hdr{};
+    hdr.magic = PROGPU_NATIVE_ASD_SODB_MAGIC;
+    hdr.version = PROGPU_NATIVE_ASD_SCHEMA_VERSION;
+    hdr.count = static_cast<std::uint32_t>(matrix.size());
+    hdr.format = target_format;
+    hdr.payload_hash = payload_hash;
+    auto* dst = static_cast<std::byte*>(buffer);
+    std::memcpy(dst, &hdr, sizeof(hdr));
+    std::memcpy(dst + sizeof(hdr), matrix.data(), payload_bytes);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_export_pipeline_library(
+    const progpu_native_dx12_engine* engine,
+    void* buffer,
+    size_t capacity,
+    size_t* written) {
+    if (engine == nullptr || written == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto matrix = engine->cached_psos.empty()
+        ? build_closed_pso_entries(engine->target_format, engine->cooked_pack_hash)
+        : engine->cached_psos;
+    const std::size_t payload_bytes = matrix.size() * sizeof(progpu_native_sodb_entry);
+    const std::size_t total_bytes = sizeof(binary_pack_header) + payload_bytes;
+    *written = total_bytes;
+    if (buffer == nullptr || capacity < total_bytes) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    binary_pack_header hdr{};
+    hdr.magic = PROGPU_NATIVE_DX12_PIPELINE_LIB_MAGIC;
+    hdr.version = PROGPU_NATIVE_ASD_SCHEMA_VERSION;
+    hdr.count = static_cast<std::uint32_t>(matrix.size());
+    hdr.format = engine->target_format;
+    hdr.payload_hash = fnv1a_64(matrix.data(), payload_bytes);
+    auto* dst = static_cast<std::byte*>(buffer);
+    std::memcpy(dst, &hdr, sizeof(hdr));
+    std::memcpy(dst + sizeof(hdr), matrix.data(), payload_bytes);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_import_pipeline_library(
+    progpu_native_dx12_engine* engine,
+    const void* bytes,
+    size_t byte_size,
+    uint32_t* imported_pso_count) {
+    if (engine == nullptr || bytes == nullptr || byte_size < sizeof(binary_pack_header)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    binary_pack_header hdr{};
+    std::memcpy(&hdr, bytes, sizeof(hdr));
+    if (hdr.magic != PROGPU_NATIVE_DX12_PIPELINE_LIB_MAGIC ||
+        hdr.version != PROGPU_NATIVE_ASD_SCHEMA_VERSION ||
+        hdr.count == 0U ||
+        hdr.count > 4096U) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const std::size_t expected_bytes =
+        sizeof(binary_pack_header) + static_cast<std::size_t>(hdr.count) * sizeof(progpu_native_sodb_entry);
+    if (byte_size < expected_bytes) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const auto* payload = static_cast<const std::byte*>(bytes) + sizeof(binary_pack_header);
+    const std::size_t payload_bytes = expected_bytes - sizeof(binary_pack_header);
+    if (fnv1a_64(payload, payload_bytes) != hdr.payload_hash) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        engine->cached_psos.resize(hdr.count);
+        std::memcpy(engine->cached_psos.data(), payload, payload_bytes);
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    }
+    engine->pipeline_library_loaded = true;
+    engine->cached_pso_count = hdr.count;
+    engine->cold_pso_stalls = 0U;
+    if (imported_pso_count != nullptr) {
+        *imported_pso_count = hdr.count;
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_get_asd_stats(
+    const progpu_native_dx12_engine* engine,
+    progpu_native_asd_stats* stats) {
+    if (engine == nullptr || stats == nullptr ||
+        stats->struct_size < sizeof(progpu_native_asd_stats)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    const std::uint32_t out_sz = stats->struct_size;
+    *stats = {};
+    stats->struct_size = out_sz;
+    stats->cooked_pack_loaded = engine->cooked_pack_loaded ? 1U : 0U;
+    stats->pipeline_library_loaded = engine->pipeline_library_loaded ? 1U : 0U;
+    stats->zero_runtime_wgsl_translation = engine->cooked_pack_loaded ? 1U : 0U;
+    stats->cooked_shader_count = engine->cooked_shader_count;
+    stats->cached_pso_count = engine->cached_pso_count;
+    stats->cold_pso_stalls = engine->cold_pso_stalls;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 

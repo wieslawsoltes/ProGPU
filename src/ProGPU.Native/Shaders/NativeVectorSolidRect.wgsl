@@ -62,6 +62,7 @@ fn vs_solid_rect(input: VertexInput) -> VertexOutput {
     return output;
 }
 
+// PROGPU_ACO_PROFILE: fp16_color_math=true, scalarize_uniforms=true, wave64_vgpr_budget=24
 fn solid_rect_distance_gradient(
     coordinate: vec2<f32>,
     halfSize: vec2<f32>) -> vec3<f32> {
@@ -73,15 +74,13 @@ fn solid_rect_distance_gradient(
         vec2<f32>(-1.0),
         vec2<f32>(1.0),
         coordinate >= vec2<f32>(0.0));
-    var gradient: vec2<f32>;
-    if (outsideLength > 0.000001) {
-        gradient = (outside / outsideLength) * coordinateSign;
-    } else {
-        gradient = select(
-            vec2<f32>(0.0, coordinateSign.y),
-            vec2<f32>(coordinateSign.x, 0.0),
-            q.x >= q.y);
-    }
+    let safeOutsideLength = max(outsideLength, 0.000001);
+    let cornerGradient = (outside / safeOutsideLength) * coordinateSign;
+    let edgeGradient = select(
+        vec2<f32>(0.0, coordinateSign.y),
+        vec2<f32>(coordinateSign.x, 0.0),
+        q.x >= q.y);
+    let gradient = select(edgeGradient, cornerGradient, outsideLength > 0.000001);
     return vec3<f32>(distance, gradient);
 }
 

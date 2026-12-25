@@ -68,18 +68,17 @@ fn blurred_rounded_box_coverage(point: vec2<f32>, halfSize: vec2<f32>, corner: f
     return clamp(value, 0.0, 1.0);
 }
 
+// PROGPU_ACO_PROFILE: fp16_color_math=true, scalarize_uniforms=true, wave64_vgpr_budget=28
 fn box_distance_gradient(coordinate: vec2<f32>, halfSize: vec2<f32>, cornerRadius: f32) -> vec3<f32> {
     let q = abs(coordinate) - (halfSize - vec2<f32>(cornerRadius));
     let outside = max(q, vec2<f32>(0.0));
     let outsideLength = length(outside);
     let distance = outsideLength + min(max(q.x, q.y), 0.0) - cornerRadius;
     let coordinateSign = select(vec2<f32>(-1.0), vec2<f32>(1.0), coordinate >= vec2<f32>(0.0));
-    var gradient: vec2<f32>;
-    if (outsideLength > 0.000001) {
-        gradient = (outside / outsideLength) * coordinateSign;
-    } else {
-        gradient = select(vec2<f32>(0.0, coordinateSign.y), vec2<f32>(coordinateSign.x, 0.0), q.x >= q.y);
-    }
+    let safeOutsideLength = max(outsideLength, 0.000001);
+    let cornerGradient = (outside / safeOutsideLength) * coordinateSign;
+    let edgeGradient = select(vec2<f32>(0.0, coordinateSign.y), vec2<f32>(coordinateSign.x, 0.0), q.x >= q.y);
+    let gradient = select(edgeGradient, cornerGradient, outsideLength > 0.000001);
     return vec3<f32>(distance, gradient);
 }
 
@@ -104,14 +103,9 @@ fn ellipse_distance_gradient(coordinate: vec2<f32>, halfSize: vec2<f32>) -> vec3
 
 @vertex
 fn vs_main(input: BoxInstance) -> BoxVertexOutput {
-    var sign = vec2<f32>(-1.0, -1.0);
-    if (input.vertexIndex == 1u) {
-        sign = vec2<f32>(1.0, -1.0);
-    } else if (input.vertexIndex == 2u || input.vertexIndex == 3u) {
-        sign = vec2<f32>(1.0, 1.0);
-    } else if (input.vertexIndex == 4u) {
-        sign = vec2<f32>(-1.0, 1.0);
-    }
+    let sx = select(-1.0, 1.0, input.vertexIndex == 1u || input.vertexIndex == 2u || input.vertexIndex == 3u);
+    let sy = select(-1.0, 1.0, input.vertexIndex >= 2u && input.vertexIndex <= 4u);
+    let sign = vec2<f32>(sx, sy);
 
     let halfSize = input.centerHalf.zw;
     let params = unpack2x16float(input.paramsPacked);

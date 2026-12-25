@@ -23644,6 +23644,41 @@
       "law": "ProGpuLean.Src.ProGPUBackendNative.Root.backend_native_gaming_capabilities_disjoint",
       "pattern": "public\\s+const\\s+ulong\\s+CustomRhiSpi\\s*=\\s*1UL\\s*<<\\s*60",
       "description": "C# NativeGamingCapabilities matches native C ABI capability bits 55..60."
+    },
+    {
+      "id": "native_dx12.asd_sodb_closed_pso_matrix",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_dx12.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.dx12_external_command_list_zero_extra_submissions",
+      "pattern": "progpu_native_dx12_export_sodb\\(",
+      "description": "Native DX12 backend exports deterministic 32-family closed PSO SODB and pipeline library archives."
+    },
+    {
+      "id": "rust_engine.asd_closed_pso_matrix",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/asd.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_asd_closed_pso_matrix_and_archive_bounds",
+      "pattern": "pub\\s+const\\s+CLOSED_PSO_FAMILY_COUNT:\\s*usize\\s*=\\s*32",
+      "description": "Pure-Rust ASD module enumerates the closed 32-family PSO matrix and verifies 24-byte SCPK/SODB/DPLB archives."
+    },
+    {
+      "id": "native_shaders.aco_branchless_solid_box",
+      "file": "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact",
+      "pattern": "let\\s+safeOutsideLength\\s*=\\s*max\\(outsideLength,\\s*0\\.000001\\)",
+      "description": "NativeSolidBox uses branchless SDF gradient and vertex quad select mapping for Xbox Mesa ACO."
+    },
+    {
+      "id": "native_shaders.aco_branchless_solid_rect",
+      "file": "src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact",
+      "pattern": "let\\s+safeOutsideLength\\s*=\\s*max\\(outsideLength,\\s*0\\.000001\\)",
+      "description": "NativeVectorSolidRect uses branchless SDF gradient selection for Xbox Mesa ACO."
+    },
+    {
+      "id": "native_shaders.aco_branchless_text_upright",
+      "file": "src/ProGPU.Native/Shaders/TextUpright.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact",
+      "pattern": "let\\s+u\\s*=\\s*select\\(0\\.0,\\s*1\\.0,",
+      "description": "TextUpright uses branchless quad UV selection matching all 6 triangle-list vertices identically."
     }
   ]
 }

@@ -178,7 +178,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Backend.Root.rhi_barrier_coalesce_and_zero_alloc_invariant" "Backend/Rhi" "src/ProGPU.Native/src/Backend/progpu_native_rhi.cpp" "L1-L260" "RHI barrier tracker suppresses null-resource and self-state no-op transitions cleanly.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Backend.Root.dx12_external_command_list_zero_extra_submissions" "Backend/Dx12" "src/ProGPU.Native/src/Backend/progpu_native_dx12.cpp" "L1-L320" "External DX12 command-list injection performs zero extra ExecuteCommandLists submissions and enforces memory budget bounds.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Backend.Root.rhi_interop_custom_spi_vtable_fail_closed" "Backend/RhiInterop" "src/ProGPU.Native/src/Backend/progpu_native_rhi_interop.cpp" "L1-L400" "Vulkan/Metal external command-buffer recording issues zero extra queue submissions and custom RHI SPI validates non-zero handles.",
-  LawEntry.mk "ProGpuLean.Src.ProGPUBackendNative.Root.backend_native_gaming_capabilities_disjoint" "Backend/NativeCSharp" "src/ProGPU.Backend.Native/NativeRendererTypes.cs" "L20-L50" "C# NativeGamingCapabilities bits 55..60 and NativeProfilerBackend 0..4 match native C ABI."
+  LawEntry.mk "ProGpuLean.Src.ProGPUBackendNative.Root.backend_native_gaming_capabilities_disjoint" "Backend/NativeCSharp" "src/ProGPU.Backend.Native/NativeRendererTypes.cs" "L20-L50" "C# NativeGamingCapabilities bits 55..60 and NativeProfilerBackend 0..4 match native C ABI.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_asd_closed_pso_matrix_and_archive_bounds" "NativeScene/Asd" "src/ProGPU.Rust/src/native_scene/engine/asd.rs" "L1-L224" "Pure-Rust ASD SODB closed 32-family PSO matrix and 24-byte SCPK/SODB/DPLB archive header invariants."
 ]
 
 end ProGpuLean.Registry.SceneCompositorPart03

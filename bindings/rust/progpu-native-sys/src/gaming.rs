@@ -1,7 +1,9 @@
-//! Raw C ABI bindings for ProGPU Gaming / RHI / DX12 / Vulkan / Metal / Custom SPI
-//! and Memory Budget / Zero-Alloc / Profiler hooks (Issue #1731, Epic E1).
+// Raw C ABI bindings for ProGPU Gaming / RHI / DX12 / Vulkan / Metal / Custom SPI
+// and Memory Budget / Zero-Alloc / Profiler hooks (Issue #1731, Epic E1-E2).
 
-use super::progpu::{progpu_native_engine, progpu_native_scene_frame_metrics, progpu_native_status};
+use super::progpu::{
+    progpu_native_engine, progpu_native_scene_frame_metrics, progpu_native_status,
+};
 use core::ffi::{c_char, c_void};
 
 pub const PROGPU_NATIVE_BACKEND_ABI_D3D12_2026_12: u32 = 4;
@@ -170,7 +172,65 @@ pub struct progpu_native_rhi_interop_stats {
     pub upload_ring_peak_bytes: u64,
 }
 
-unsafe extern "C" {
+pub const PROGPU_NATIVE_COOKED_PACK_MAGIC: u32 = 0x4B50_4353;
+pub const PROGPU_NATIVE_ASD_SODB_MAGIC: u32 = 0x4244_4F53;
+pub const PROGPU_NATIVE_DX12_PIPELINE_LIB_MAGIC: u32 = 0x424C_5044;
+pub const PROGPU_NATIVE_ASD_SCHEMA_VERSION: u32 = 1;
+pub const PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT: u32 = 32;
+
+pub const PROGPU_NATIVE_COOKED_FORMAT_DXIL_SM66: u32 = 1;
+pub const PROGPU_NATIVE_COOKED_FORMAT_SPIRV: u32 = 2;
+pub const PROGPU_NATIVE_COOKED_FORMAT_METALLIB: u32 = 3;
+pub const PROGPU_NATIVE_COOKED_FORMAT_HLSL_SM66: u32 = 4;
+
+pub const PROGPU_NATIVE_ACO_FP16_MATH: u32 = 1 << 0;
+pub const PROGPU_NATIVE_ACO_SCALARIZED_UNIFORMS: u32 = 1 << 1;
+pub const PROGPU_NATIVE_ACO_STATIC_ROOT_SIGNATURE: u32 = 1 << 2;
+pub const PROGPU_NATIVE_ACO_BRANCHLESS_SDF: u32 = 1 << 3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_sodb_entry {
+    pub struct_size: u32,
+    pub family: u16,
+    pub blend_flags: u16,
+    pub variant: u32,
+    pub color_format: u32,
+    pub recipe: u32,
+    pub aco_flags: u32,
+    pub aco_vgpr_estimate: u32,
+    pub root_constant_dwords: u32,
+    pub root_signature_hash: u64,
+    pub vs_dxil_hash: u64,
+    pub ps_dxil_hash: u64,
+    pub cs_dxil_hash: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_sodb_summary {
+    pub struct_size: u32,
+    pub schema_version: u32,
+    pub entry_count: u32,
+    pub closed_set_complete: u32,
+    pub total_bytes: u64,
+    pub build_identity: u64,
+    pub sodb_hash: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_asd_stats {
+    pub struct_size: u32,
+    pub cooked_pack_loaded: u32,
+    pub pipeline_library_loaded: u32,
+    pub zero_runtime_wgsl_translation: u32,
+    pub cooked_shader_count: u64,
+    pub cached_pso_count: u64,
+    pub cold_pso_stalls: u64,
+}
+
+extern "C" {
     pub fn progpu_native_engine_set_memory_budget(
         engine: *mut progpu_native_engine,
         options: *const progpu_native_memory_budget_options,
@@ -223,6 +283,43 @@ unsafe extern "C" {
     pub fn progpu_native_dx12_get_rhi_diagnostics(
         engine: *const progpu_native_dx12_engine,
         diagnostics: *mut progpu_native_dx12_rhi_diagnostics,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_load_cooked_shader_pack(
+        engine: *mut progpu_native_dx12_engine,
+        pack_bytes: *const c_void,
+        pack_size: usize,
+        loaded_shader_count: *mut u32,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_enumerate_closed_pso_set(
+        engine: *const progpu_native_dx12_engine,
+        target_format: u32,
+        entries: *mut progpu_native_sodb_entry,
+        entry_capacity: usize,
+        total_count: *mut usize,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_export_sodb(
+        engine: *const progpu_native_dx12_engine,
+        target_format: u32,
+        buffer: *mut c_void,
+        capacity: usize,
+        written: *mut usize,
+        summary: *mut progpu_native_sodb_summary,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_export_pipeline_library(
+        engine: *const progpu_native_dx12_engine,
+        buffer: *mut c_void,
+        capacity: usize,
+        written: *mut usize,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_import_pipeline_library(
+        engine: *mut progpu_native_dx12_engine,
+        bytes: *const c_void,
+        byte_size: usize,
+        imported_pso_count: *mut u32,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_get_asd_stats(
+        engine: *const progpu_native_dx12_engine,
+        stats: *mut progpu_native_asd_stats,
     ) -> progpu_native_status;
 
     pub fn progpu_native_rhi_interop_get_abi_version() -> u32;
