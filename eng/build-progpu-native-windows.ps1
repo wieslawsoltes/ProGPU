@@ -489,7 +489,7 @@ if ($CurrentArchitecture -eq $RunnableArchitecture) {
             --directx-hello-texture-oracle `
             --directx-oracle-output $DirectXOracleDirectory
         dotnet test (Join-Path $RepoRoot "tests/ProGPU.Win2D.Tests/ProGPU.Win2D.Tests.csproj") `
-            -c Release --filter FullyQualifiedName~Win2DCanvasCompatibilityTests
+            -c Release
         if ($LASTEXITCODE -ne 0) {
             throw "The portable Win2D Canvas contract tests failed."
         }

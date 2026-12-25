@@ -1,35 +1,54 @@
+using System.Collections.Generic;
 using System.Numerics;
 using ProGPU.Backend;
 using ProGPU.Backend.Native;
 using ProGPU.Scene;
 using ProGPU.Scene.Native;
 using Silk.NET.WebGPU;
+using Windows.Foundation;
+using Windows.Graphics.DirectX;
 
 namespace Microsoft.Graphics.Canvas;
 
 /// <summary>
-/// Win2D-shaped device whose portable drawing path targets the ProGPU C++
-/// semantic renderer over the caller's WebGPU device.
+/// Cross-platform Win2D device whose portable drawing path targets the ProGPU
+/// native C++ WebGPU renderer when available and falls back cleanly to the
+/// managed ProGPU WebGPU compositor across Dawn, Browser, and HDR target formats.
 /// </summary>
 public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
 {
     private static readonly object SharedLock = new();
     private static CanvasDevice? s_sharedDevice;
+    private static CanvasDevice? s_sharedSoftwareDevice;
+    private static CanvasDeviceDebugLevel s_debugLevel = CanvasDeviceDebugLevel.None;
     private static long s_sceneId;
 
     private readonly bool _ownsContext;
+    private readonly bool _forceSoftwareRenderer;
     private readonly object _renderLock = new();
-    private NativeCompositor? _bgraCompositor;
+    private readonly Dictionary<TextureFormat, NativeCompositor> _nativeCompositors = new();
+    private readonly Dictionary<TextureFormat, Compositor> _managedCompositors = new();
     private int _pixelConversionMode;
     private int _lastPixelConversionPath;
+    private ulong _maximumCacheSize = 128UL * 1024UL * 1024UL;
+    private bool _nativeCompositorUnavailable;
+    private bool _isLost;
     private bool _isDisposed;
 
     public CanvasDevice()
-        : this(CreateContext(), ownsContext: true)
+        : this(forceSoftwareRenderer: false)
     {
     }
 
-    private CanvasDevice(WgpuContext context, bool ownsContext)
+    public CanvasDevice(bool forceSoftwareRenderer)
+        : this(CreateContext(), ownsContext: true, forceSoftwareRenderer)
+    {
+    }
+
+    private CanvasDevice(
+        WgpuContext context,
+        bool ownsContext,
+        bool forceSoftwareRenderer)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (!context.IsInitialized || context.IsDisposed)
@@ -38,27 +57,56 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
                 "CanvasDevice requires a live initialized WebGPU context.",
                 nameof(context));
         }
-        if (context.BackendKind != WgpuBackendKind.SilkNative)
-        {
-            throw new NotSupportedException(
-                "The portable native Canvas lane currently requires the exact Silk.NET wgpu-native ABI. Dawn and browser adapters fail closed until their typed Canvas device factories are available.");
-        }
 
         Context = context;
         _ownsContext = ownsContext;
+        _forceSoftwareRenderer = forceSoftwareRenderer;
+    }
+
+    public event TypedEventHandler<CanvasDevice, object>? DeviceLost;
+
+    public static CanvasDeviceDebugLevel DebugLevel
+    {
+        get => s_debugLevel;
+        set
+        {
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            s_debugLevel = value;
+        }
     }
 
     public CanvasDevice Device => this;
 
     public WgpuContext Context { get; }
 
-    public bool ForceSoftwareRenderer => false;
+    public bool ForceSoftwareRenderer => _forceSoftwareRenderer;
+
+    public bool LowPower => _forceSoftwareRenderer;
+
+    public ulong MaximumCacheSize
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _maximumCacheSize;
+        }
+        set
+        {
+            ThrowIfDisposed();
+            _maximumCacheSize = value;
+        }
+    }
 
     public int MaximumBitmapSizeInPixels =>
         CanvasContract.MaximumBitmapSizeInPixels;
 
     public ProGpuCanvasExecutionPath ExecutionPath =>
-        ProGpuCanvasExecutionPath.NativeCppWebGpu;
+        Context.BackendKind == WgpuBackendKind.SilkNative
+            ? ProGpuCanvasExecutionPath.NativeCppWebGpu
+            : ProGpuCanvasExecutionPath.ManagedWebGpu;
 
     public ProGpuCanvasCpuConversionMode PixelConversionMode
     {
@@ -87,17 +135,20 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
 
     public static CanvasDevice GetSharedDevice(bool forceSoftwareRenderer)
     {
-        if (forceSoftwareRenderer)
-        {
-            throw new NotSupportedException(
-                "Portable CanvasDevice does not silently replace the GPU path with a software renderer.");
-        }
-
         lock (SharedLock)
         {
-            if (s_sharedDevice is not { IsDisposed: false })
+            if (forceSoftwareRenderer)
             {
-                s_sharedDevice = new CanvasDevice();
+                if (s_sharedSoftwareDevice is not { IsDisposed: false, _isLost: false })
+                {
+                    s_sharedSoftwareDevice = new CanvasDevice(forceSoftwareRenderer: true);
+                }
+                return s_sharedSoftwareDevice;
+            }
+
+            if (s_sharedDevice is not { IsDisposed: false, _isLost: false })
+            {
+                s_sharedDevice = new CanvasDevice(forceSoftwareRenderer: false);
             }
 
             return s_sharedDevice;
@@ -105,7 +156,63 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
     }
 
     public static CanvasDevice FromContext(WgpuContext context) =>
-        new(context, ownsContext: false);
+        new(context, ownsContext: false, forceSoftwareRenderer: false);
+
+    public bool IsPixelFormatSupported(DirectXPixelFormat pixelFormat)
+    {
+        ThrowIfDisposed();
+        return CanvasContract.IsFormatSupported(pixelFormat);
+    }
+
+    public bool IsBufferPrecisionSupported(CanvasBufferPrecision bufferPrecision)
+    {
+        ThrowIfDisposed();
+        return Enum.IsDefined(bufferPrecision);
+    }
+
+    public bool IsDeviceLost(int hresult)
+    {
+        if (_isLost)
+        {
+            return true;
+        }
+
+        const int DxgiErrorDeviceRemoved = unchecked((int)0x887A0005);
+        const int DxgiErrorDeviceHung = unchecked((int)0x887A0006);
+        const int DxgiErrorDeviceReset = unchecked((int)0x887A0007);
+        const int DxgiErrorDriverInternalError = unchecked((int)0x887A0020);
+        const int D2dErrRecreateTarget = unchecked((int)0x8899000C);
+        return hresult is
+            DxgiErrorDeviceRemoved or
+            DxgiErrorDeviceHung or
+            DxgiErrorDeviceReset or
+            DxgiErrorDriverInternalError or
+            D2dErrRecreateTarget;
+    }
+
+    public void RaiseDeviceLost()
+    {
+        ThrowIfDisposed();
+        lock (_renderLock)
+        {
+            if (_isLost)
+            {
+                return;
+            }
+            _isLost = true;
+            DisposeCompositorsLocked();
+        }
+        DeviceLost?.Invoke(this, new object());
+    }
+
+    public void Trim()
+    {
+        ThrowIfDisposed();
+        lock (_renderLock)
+        {
+            DisposeCompositorsLocked();
+        }
+    }
 
     internal ulong AllocateSceneId()
     {
@@ -140,51 +247,120 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
         }
 
         float dpiScale = dpi / CanvasContract.DefaultDpi;
-        if (!GpuPictureNativeSceneCompiler.TryCompile(
+        TextureFormat targetFormat = target.Format;
+
+        bool tryNative = !_nativeCompositorUnavailable &&
+            Context.BackendKind == WgpuBackendKind.SilkNative &&
+            CanvasContract.IsNativeCompositorSupportedFormat(targetFormat);
+        if (tryNative &&
+            GpuPictureNativeSceneCompiler.TryCompile(
                 picture,
                 sceneId,
                 generation,
                 new NativePictureCompileOptions(dpiScale),
                 out NativeCompiledPicture? compiled,
-                out NativePictureCompileFailure failure) ||
-            compiled is null)
+                out _) &&
+            compiled is not null)
         {
-            throw new NotSupportedException(
-                $"The Canvas display list cannot be represented by the native scene ABI: {failure}.");
+            lock (_renderLock)
+            {
+                NativeCompositor? compositor = null;
+                if (!_nativeCompositorUnavailable &&
+                    !_nativeCompositors.TryGetValue(targetFormat, out compositor))
+                {
+                    try
+                    {
+                        compositor = new NativeCompositor(Context, targetFormat);
+                        _nativeCompositors.Add(targetFormat, compositor);
+                    }
+                    catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+                    {
+                        _nativeCompositorUnavailable = true;
+                        compositor = null;
+                    }
+                }
+
+                if (compositor is not null)
+                {
+                    NativeSceneUpdateMetrics update = compositor.UpdateScene(compiled);
+                    if (update.ValidationError != NativeSceneValidationError.None)
+                    {
+                        throw new InvalidOperationException(
+                            $"The native Canvas scene was rejected: {update}.");
+                    }
+
+                    NativeSceneFrameMetrics frame = preserveTarget
+                        ? compositor.RenderScenePreservingTarget(
+                            target,
+                            dpiScale,
+                            sceneId,
+                            generation,
+                            clearColor)
+                        : compositor.RenderScene(
+                            target,
+                            dpiScale,
+                            sceneId,
+                            generation,
+                            clearColor);
+                    return new ProGpuCanvasRenderMetrics(
+                        ProGpuCanvasExecutionPath.NativeCppWebGpu,
+                        compiled.SourceCommandCount,
+                        compiled.NativeCommandCount,
+                        compiled.NativeDrawCount,
+                        frame.SubmissionCount,
+                        frame.DrawCallCount,
+                        frame.PayloadHash);
+                }
+            }
         }
 
+        // Portable managed WebGPU compositor fallback for Dawn, Browser, HDR formats,
+        // or commands outside the native semantic ABI subset (e.g. vertex meshes / custom blends).
         lock (_renderLock)
         {
-            NativeCompositor compositor = _bgraCompositor ??=
-                new NativeCompositor(Context, TextureFormat.Bgra8Unorm);
-            NativeSceneUpdateMetrics update = compositor.UpdateScene(compiled);
-            if (update.ValidationError != NativeSceneValidationError.None)
+            if (!_managedCompositors.TryGetValue(targetFormat, out Compositor? managed))
             {
-                throw new InvalidOperationException(
-                    $"The native Canvas scene was rejected: {update}.");
+                managed = new Compositor(Context, targetFormat);
+                _managedCompositors.Add(targetFormat, managed);
             }
 
-            NativeSceneFrameMetrics frame = preserveTarget
-                ? compositor.RenderScenePreservingTarget(
+            if (!preserveTarget)
+            {
+                GpuTextureClearer.Clear(
                     target,
+                    new Silk.NET.WebGPU.Color(
+                        clearColor.X,
+                        clearColor.Y,
+                        clearColor.Z,
+                        clearColor.W));
+            }
+
+            var visual = new DrawingVisual();
+            visual.Context.DrawPicture(picture);
+            managed.PreserveTarget = true;
+            uint logicalWidth = Math.Max(1U, (uint)MathF.Round(target.Width / dpiScale));
+            uint logicalHeight = Math.Max(1U, (uint)MathF.Round(target.Height / dpiScale));
+            unsafe
+            {
+                managed.RenderScene(
+                    visual,
+                    logicalWidth,
+                    logicalHeight,
+                    target.Width,
+                    target.Height,
                     dpiScale,
-                    sceneId,
-                    generation,
-                    clearColor)
-                : compositor.RenderScene(
-                    target,
-                    dpiScale,
-                    sceneId,
-                    generation,
-                    clearColor);
+                    target.ViewPtr);
+            }
+
+            int cmdCount = picture.Commands.Length;
             return new ProGpuCanvasRenderMetrics(
-                ProGpuCanvasExecutionPath.NativeCppWebGpu,
-                compiled.SourceCommandCount,
-                compiled.NativeCommandCount,
-                compiled.NativeDrawCount,
-                frame.SubmissionCount,
-                frame.DrawCallCount,
-                frame.PayloadHash);
+                ProGpuCanvasExecutionPath.ManagedWebGpu,
+                cmdCount,
+                cmdCount,
+                cmdCount,
+                1UL,
+                (uint)cmdCount,
+                0UL);
         }
     }
 
@@ -201,6 +377,21 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
             context.Dispose();
             throw;
         }
+    }
+
+    private void DisposeCompositorsLocked()
+    {
+        foreach (NativeCompositor compositor in _nativeCompositors.Values)
+        {
+            compositor.Dispose();
+        }
+        _nativeCompositors.Clear();
+
+        foreach (Compositor managed in _managedCompositors.Values)
+        {
+            managed.Dispose();
+        }
+        _managedCompositors.Clear();
     }
 
     private void ThrowIfDisposed()
@@ -225,8 +416,7 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
                 return;
             }
 
-            _bgraCompositor?.Dispose();
-            _bgraCompositor = null;
+            DisposeCompositorsLocked();
             if (_ownsContext)
             {
                 Context.Dispose();

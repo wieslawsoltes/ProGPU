@@ -9,7 +9,8 @@ namespace Microsoft.Graphics.Canvas;
 
 /// <summary>
 /// GPU-resident Canvas render target. Drawing sessions are compiled to the
-/// retained native C++ scene stream when they close or flush.
+/// retained native C++ scene stream (or managed WebGPU compositor for HDR/Dawn/Browser)
+/// when they close or flush.
 /// </summary>
 public sealed class CanvasRenderTarget :
     CanvasBitmap,
@@ -37,6 +38,14 @@ public sealed class CanvasRenderTarget :
             height,
             resourceCreator?.Dpi ?? throw new ArgumentNullException(
                 nameof(resourceCreator)))
+    {
+    }
+
+    public CanvasRenderTarget(
+        ICanvasResourceCreator resourceCreator,
+        Size size,
+        float dpi)
+        : this(resourceCreator, (float)size.Width, (float)size.Height, dpi)
     {
     }
 
@@ -150,6 +159,19 @@ public sealed class CanvasRenderTarget :
         }
     }
 
+    protected override void ValidateCanRead()
+    {
+        base.ValidateCanRead();
+        lock (_sessionLock)
+        {
+            if (_hasActiveSession)
+            {
+                throw new InvalidOperationException(
+                    "Canvas render-target pixels cannot be read while a drawing session is active.");
+            }
+        }
+    }
+
     protected override void ValidateCanMutate()
     {
         base.ValidateCanMutate();
@@ -205,17 +227,18 @@ public sealed class CanvasRenderTarget :
         CanvasContract.ValidateAlphaMode(alphaMode);
         uint pixelWidth = CanvasContract.SizeDipsToPixels(width, dpi);
         uint pixelHeight = CanvasContract.SizeDipsToPixels(height, dpi);
+        TextureFormat wgpuFormat = CanvasContract.ToWebGpuTextureFormat(format);
         var texture = new GpuTexture(
             device.Context,
             pixelWidth,
             pixelHeight,
-            TextureFormat.Bgra8Unorm,
+            wgpuFormat,
             TextureUsage.RenderAttachment |
             TextureUsage.TextureBinding |
             TextureUsage.CopySrc |
             TextureUsage.CopyDst,
             "ProGPU Win2D CanvasRenderTarget",
-            alphaMode: GpuTextureAlphaMode.Premultiplied);
+            alphaMode: CanvasContract.ToGpuAlphaMode(alphaMode));
         GpuTextureClearer.Clear(texture, default);
         return texture;
     }

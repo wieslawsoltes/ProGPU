@@ -21,6 +21,7 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
         CanvasImageInterpolation.Linear;
     private NativeBrush? _cachedBrush;
     private ProGPU.Backend.GpuTexture? _cachedTexture;
+    private CanvasBitmap? _rasterizedImage;
     private int _cachedVersion = -1;
 
     public CanvasImageBrush(ICanvasResourceCreator resourceCreator)
@@ -63,6 +64,8 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
             if (!ReferenceEquals(_image, value))
             {
                 _image = value;
+                _rasterizedImage?.Dispose();
+                _rasterizedImage = null;
                 _state.Changed();
             }
         }
@@ -97,6 +100,8 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
             if (_sourceRectangle != value)
             {
                 _sourceRectangle = value;
+                _rasterizedImage?.Dispose();
+                _rasterizedImage = null;
                 _state.Changed();
             }
         }
@@ -118,6 +123,8 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
         _image = null;
         _cachedBrush = null;
         _cachedTexture = null;
+        _rasterizedImage?.Dispose();
+        _rasterizedImage = null;
         GC.SuppressFinalize(this);
     }
 
@@ -139,11 +146,32 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
             _cachedVersion = _state.Version;
             return _cachedBrush;
         }
-        if (_image is not CanvasBitmap bitmap)
+
+        CanvasBitmap bitmap;
+        Windows.Foundation.Rect sourceDips;
+        if (_image is CanvasBitmap directBitmap)
+        {
+            bitmap = directBitmap;
+            sourceDips = _sourceRectangle ?? bitmap.Bounds;
+        }
+        else if (_image is ICanvasImageRasterizer rasterizer)
+        {
+            if (_rasterizedImage is null || _rasterizedImage.IsDisposed)
+            {
+                _rasterizedImage = rasterizer.RasterizeToBitmap(
+                    requiredDevice,
+                    CanvasContract.DefaultDpi,
+                    _sourceRectangle);
+            }
+            bitmap = _rasterizedImage;
+            sourceDips = bitmap.Bounds;
+        }
+        else
         {
             throw new NotSupportedException(
-                "The portable CanvasImageBrush lane currently accepts CanvasBitmap and CanvasRenderTarget images. Command lists and effect graphs require the retained render-to-texture lane.");
+                $"CanvasImageBrush image type '{_image.GetType().Name}' cannot be rasterized.");
         }
+
         if (!ReferenceEquals(bitmap.Device, requiredDevice))
         {
             throw new ArgumentException(
@@ -163,7 +191,6 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
             return cached;
         }
 
-        Windows.Foundation.Rect sourceDips = _sourceRectangle ?? bitmap.Bounds;
         ValidateRectangle(sourceDips);
         float pixelScale = bitmap.Dpi / CanvasContract.DefaultDpi;
         var sourcePixels = new Rect(
@@ -232,12 +259,6 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
 
     private static void ValidateInterpolation(CanvasImageInterpolation value)
     {
-        if (value is CanvasImageInterpolation.Anisotropic or
-            CanvasImageInterpolation.HighQualityCubic)
-        {
-            throw new NotSupportedException(
-                $"Canvas image-brush interpolation {value} is not qualified by the portable texture lane.");
-        }
         if ((uint)value > (uint)CanvasImageInterpolation.HighQualityCubic)
         {
             throw new ArgumentOutOfRangeException(nameof(value));
@@ -252,9 +273,12 @@ public sealed class CanvasImageBrush : ICanvasBrush, ICanvasBrushInternal
             CanvasImageInterpolation.Linear or
             CanvasImageInterpolation.MultiSampleLinear =>
                 TextureSamplingMode.Linear,
-            CanvasImageInterpolation.Cubic => TextureSamplingMode.Cubic,
-            _ => throw new NotSupportedException(
-                $"Canvas image-brush interpolation {value} is not qualified by the portable texture lane.")
+            CanvasImageInterpolation.Cubic or
+            CanvasImageInterpolation.HighQualityCubic =>
+                TextureSamplingMode.Cubic,
+            CanvasImageInterpolation.Anisotropic =>
+                TextureSamplingMode.LinearMipmap,
+            _ => throw new ArgumentOutOfRangeException(nameof(value))
         };
 
     private static TextureAddressMode MapEdgeBehavior(

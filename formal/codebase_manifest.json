@@ -573,13 +573,13 @@
     {
       "path": "src/ProGPU.Win2D",
       "domain": "backendsRuntime",
-      "fileCount": 14,
+      "fileCount": 24,
       "primaryLaw": "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"
     },
     {
       "path": "src/ProGPU.WinRT",
       "domain": "winuiFramework",
-      "fileCount": 23,
+      "fileCount": 27,
       "primaryLaw": "ProGpuLean.Src.ProGPUWinRT.RootPart01.winrt_software_bitmap_valid_and_monotone_dispose"
     },
     {

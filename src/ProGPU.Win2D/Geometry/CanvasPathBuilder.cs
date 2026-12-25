@@ -41,10 +41,43 @@ public enum CanvasSweepDirection
     Clockwise = 1
 }
 
-public sealed class CanvasPathBuilder : IDisposable
+public interface ICanvasPathReceiver
+{
+    void BeginFigure(Vector2 startPoint, CanvasFigureFill figureFill);
+
+    void AddArc(
+        Vector2 endPoint,
+        float radiusX,
+        float radiusY,
+        float rotationAngle,
+        CanvasSweepDirection sweepDirection,
+        CanvasArcSize arcSize);
+
+    void AddCubicBezier(
+        Vector2 controlPoint1,
+        Vector2 controlPoint2,
+        Vector2 endPoint);
+
+    void AddLine(Vector2 endPoint);
+
+    void AddQuadraticBezier(
+        Vector2 controlPoint,
+        Vector2 endPoint);
+
+    void SetFilledRegionDetermination(
+        CanvasFilledRegionDetermination filledRegionDetermination);
+
+    void SetSegmentOptions(
+        CanvasFigureSegmentOptions figureSegmentOptions);
+
+    void EndFigure(CanvasFigureLoop figureLoop);
+}
+
+public sealed class CanvasPathBuilder : ICanvasPathReceiver, IDisposable
 {
     private PathGeometry? _path = new();
     private PathFigure? _figure;
+    private Vector2 _currentPoint;
     private CanvasFigureSegmentOptions _segmentOptions;
     private bool _beginFigureOccurred;
 
@@ -84,7 +117,8 @@ public sealed class CanvasPathBuilder : IDisposable
             throw new ArgumentOutOfRangeException(nameof(figureFill));
         }
 
-        _figure = new PathFigure(new Vector2(startX, startY))
+        _currentPoint = new Vector2(startX, startY);
+        _figure = new PathFigure(_currentPoint)
         {
             IsFilled = figureFill == CanvasFigureFill.Default
         };
@@ -125,6 +159,7 @@ public sealed class CanvasPathBuilder : IDisposable
                 : SweepDirection.Counterclockwise,
             IsSmoothJoin,
             IsStroked));
+        _currentPoint = endPoint;
     }
 
     public void AddArc(
@@ -139,8 +174,9 @@ public sealed class CanvasPathBuilder : IDisposable
         ValidateFinite(startAngle, sweepAngle);
         PathFigure figure = GetFigure();
 
+        const float FullCircleEpsilon = 1e-5f;
         bool isFullCircle =
-            MathF.Abs(sweepAngle) >= MathF.Tau - float.Epsilon;
+            MathF.Abs(sweepAngle) >= MathF.Tau - FullCircleEpsilon;
         if (isFullCircle)
         {
             sweepAngle = MathF.CopySign(MathF.PI, sweepAngle);
@@ -153,10 +189,13 @@ public sealed class CanvasPathBuilder : IDisposable
             centerPoint.X + MathF.Cos(startAngle + sweepAngle) * radiusX,
             centerPoint.Y + MathF.Sin(startAngle + sweepAngle) * radiusY);
 
-        figure.Segments.Add(new LineSegment(
-            startPoint,
-            IsSmoothJoin,
-            IsStroked));
+        if (Vector2.DistanceSquared(_currentPoint, startPoint) > 1e-10f)
+        {
+            figure.Segments.Add(new LineSegment(
+                startPoint,
+                IsSmoothJoin,
+                IsStroked));
+        }
         ArcSegment arc = new(
             endPoint,
             new Vector2(radiusX, radiusY),
@@ -178,6 +217,11 @@ public sealed class CanvasPathBuilder : IDisposable
                 arc.SweepDirection,
                 arc.IsSmoothJoin,
                 arc.IsStroked));
+            _currentPoint = startPoint;
+        }
+        else
+        {
+            _currentPoint = endPoint;
         }
     }
 
@@ -195,6 +239,7 @@ public sealed class CanvasPathBuilder : IDisposable
             endPoint,
             IsSmoothJoin,
             IsStroked));
+        _currentPoint = endPoint;
     }
 
     public void AddLine(Vector2 endPoint) =>
@@ -203,10 +248,12 @@ public sealed class CanvasPathBuilder : IDisposable
     public void AddLine(float x, float y)
     {
         ValidateFinite(x, y);
+        Vector2 pt = new(x, y);
         AddSegment(new LineSegment(
-            new Vector2(x, y),
+            pt,
             IsSmoothJoin,
             IsStroked));
+        _currentPoint = pt;
     }
 
     public void AddQuadraticBezier(
@@ -220,6 +267,7 @@ public sealed class CanvasPathBuilder : IDisposable
             endPoint,
             IsSmoothJoin,
             IsStroked));
+        _currentPoint = endPoint;
     }
 
     public void SetFilledRegionDetermination(

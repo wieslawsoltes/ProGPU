@@ -1,6 +1,8 @@
 using System.Numerics;
+using Microsoft.Graphics.Canvas.Text;
 using ProGPU.Vector;
 using Windows.Foundation;
+using Windows.Graphics;
 
 namespace Microsoft.Graphics.Canvas.Geometry;
 
@@ -12,11 +14,11 @@ public enum CanvasGeometryCombine
     Exclude = 3
 }
 
-public sealed class CanvasGeometry : IDisposable
+public sealed class CanvasGeometry : IGeometrySource2D, IDisposable
 {
     private bool _isDisposed;
 
-    private CanvasGeometry(CanvasDevice device, PathGeometry path)
+    internal CanvasGeometry(CanvasDevice device, PathGeometry path)
     {
         Device = device;
         Path = path;
@@ -215,6 +217,42 @@ public sealed class CanvasGeometry : IDisposable
         return new CanvasGeometry(device, path);
     }
 
+    public static CanvasGeometry CreateText(CanvasTextLayout textLayout)
+    {
+        ArgumentNullException.ThrowIfNull(textLayout);
+        return new CanvasGeometry(
+            textLayout.Device,
+            CanvasGeometryMath.CreateTextPath(textLayout));
+    }
+
+    public static CanvasGeometry CreateGlyphRun(
+        ICanvasResourceCreator resourceCreator,
+        Vector2 point,
+        CanvasFontFace fontFace,
+        float fontSize,
+        CanvasGlyph[] glyphs,
+        bool isSideways,
+        uint bidiLevel,
+        CanvasTextMeasuringMode measuringMode,
+        CanvasGlyphOrientation glyphOrientation)
+    {
+        CanvasDevice device = GetDevice(resourceCreator);
+        ArgumentNullException.ThrowIfNull(fontFace);
+        ArgumentNullException.ThrowIfNull(glyphs);
+        ValidateFinite(point.X, point.Y);
+        if (!float.IsFinite(fontSize) || fontSize <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(fontSize));
+        }
+        _ = isSideways;
+        _ = bidiLevel;
+        _ = measuringMode;
+        _ = glyphOrientation;
+        return new CanvasGeometry(
+            device,
+            CanvasGeometryMath.CreateGlyphRunPath(fontFace, fontSize, point, glyphs));
+    }
+
     public CanvasGeometry CombineWith(
         CanvasGeometry otherGeometry,
         Matrix3x2 otherGeometryTransform,
@@ -235,10 +273,7 @@ public sealed class CanvasGeometry : IDisposable
         ArgumentNullException.ThrowIfNull(otherGeometry);
         otherGeometry.ValidateDevice(Device);
         ValidateMatrix(otherGeometryTransform);
-        if (!float.IsFinite(flatteningTolerance) || flatteningTolerance <= 0f)
-        {
-            throw new ArgumentOutOfRangeException(nameof(flatteningTolerance));
-        }
+        ValidateFlatteningTolerance(flatteningTolerance);
 
         int operation = combine switch
         {
@@ -276,6 +311,228 @@ public sealed class CanvasGeometry : IDisposable
             Path.CreateTransformed(ToMatrix4x4(transform)));
     }
 
+    public Rect ComputeBounds() => ComputeBounds(Matrix3x2.Identity);
+
+    public Rect ComputeBounds(Matrix3x2 transform)
+    {
+        ThrowIfDisposed();
+        ValidateMatrix(transform);
+        return CanvasGeometryMath.ComputeBounds(Path, transform, DefaultFlatteningTolerance);
+    }
+
+    public Rect ComputeStrokeBounds(float strokeWidth) =>
+        ComputeStrokeBounds(strokeWidth, null, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public Rect ComputeStrokeBounds(float strokeWidth, CanvasStrokeStyle? strokeStyle) =>
+        ComputeStrokeBounds(strokeWidth, strokeStyle, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public Rect ComputeStrokeBounds(
+        float strokeWidth,
+        CanvasStrokeStyle? strokeStyle,
+        Matrix3x2 transform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateStrokeWidth(strokeWidth);
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        if (strokeWidth == 0f)
+        {
+            return ComputeBounds(transform);
+        }
+        PathGeometry widened = CanvasGeometryMath.Stroke(
+            Path,
+            strokeWidth,
+            strokeStyle,
+            transform,
+            flatteningTolerance);
+        return CanvasGeometryMath.ComputeBounds(widened, Matrix3x2.Identity, flatteningTolerance);
+    }
+
+    public float ComputeArea() => ComputeArea(Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public float ComputeArea(Matrix3x2 transform, float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.ComputeArea(Path, transform, flatteningTolerance);
+    }
+
+    public float ComputePathLength() => ComputePathLength(Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public float ComputePathLength(Matrix3x2 transform, float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.ComputePathLength(Path, transform, flatteningTolerance);
+    }
+
+    public Vector2 ComputePointOnPath(float distance) =>
+        ComputePointOnPath(distance, Matrix3x2.Identity, DefaultFlatteningTolerance, out _);
+
+    public Vector2 ComputePointOnPath(float distance, out Vector2 tangent) =>
+        ComputePointOnPath(distance, Matrix3x2.Identity, DefaultFlatteningTolerance, out tangent);
+
+    public Vector2 ComputePointOnPath(
+        float distance,
+        Matrix3x2 transform,
+        float flatteningTolerance,
+        out Vector2 tangent)
+    {
+        ThrowIfDisposed();
+        if (!float.IsFinite(distance))
+        {
+            throw new ArgumentOutOfRangeException(nameof(distance));
+        }
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.ComputePointOnPath(
+            Path,
+            distance,
+            transform,
+            flatteningTolerance,
+            out tangent);
+    }
+
+    public bool FillContainsPoint(Vector2 point) =>
+        FillContainsPoint(point, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public bool FillContainsPoint(
+        Vector2 point,
+        Matrix3x2 transform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateFinite(point.X, point.Y);
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.FillContainsPoint(Path, point, transform, flatteningTolerance);
+    }
+
+    public bool StrokeContainsPoint(Vector2 point, float strokeWidth) =>
+        StrokeContainsPoint(point, strokeWidth, null, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public bool StrokeContainsPoint(
+        Vector2 point,
+        float strokeWidth,
+        CanvasStrokeStyle? strokeStyle) =>
+        StrokeContainsPoint(point, strokeWidth, strokeStyle, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public bool StrokeContainsPoint(
+        Vector2 point,
+        float strokeWidth,
+        CanvasStrokeStyle? strokeStyle,
+        Matrix3x2 transform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateFinite(point.X, point.Y);
+        ValidateStrokeWidth(strokeWidth);
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.StrokeContainsPoint(
+            Path,
+            point,
+            strokeWidth,
+            strokeStyle,
+            transform,
+            flatteningTolerance);
+    }
+
+    public CanvasGeometryRelation CompareWith(CanvasGeometry otherGeometry) =>
+        CompareWith(otherGeometry, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public CanvasGeometryRelation CompareWith(
+        CanvasGeometry otherGeometry,
+        Matrix3x2 otherGeometryTransform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(otherGeometry);
+        otherGeometry.ValidateDevice(Device);
+        ValidateMatrix(otherGeometryTransform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.CompareWith(
+            Path,
+            otherGeometry.Path,
+            otherGeometryTransform,
+            flatteningTolerance);
+    }
+
+    public CanvasGeometry Simplify(CanvasGeometrySimplification simplification) =>
+        Simplify(simplification, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public CanvasGeometry Simplify(
+        CanvasGeometrySimplification simplification,
+        Matrix3x2 transform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        if (!Enum.IsDefined(simplification))
+        {
+            throw new ArgumentOutOfRangeException(nameof(simplification));
+        }
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return new CanvasGeometry(
+            Device,
+            CanvasGeometryMath.Simplify(Path, simplification, transform, flatteningTolerance));
+    }
+
+    public CanvasGeometry Outline() => Outline(Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public CanvasGeometry Outline(Matrix3x2 transform, float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return new CanvasGeometry(
+            Device,
+            CanvasGeometryMath.Outline(Path, transform, flatteningTolerance));
+    }
+
+    public CanvasGeometry Stroke(float strokeWidth) =>
+        Stroke(strokeWidth, null, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public CanvasGeometry Stroke(float strokeWidth, CanvasStrokeStyle? strokeStyle) =>
+        Stroke(strokeWidth, strokeStyle, Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public CanvasGeometry Stroke(
+        float strokeWidth,
+        CanvasStrokeStyle? strokeStyle,
+        Matrix3x2 transform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateStrokeWidth(strokeWidth);
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return new CanvasGeometry(
+            Device,
+            CanvasGeometryMath.Stroke(Path, strokeWidth, strokeStyle, transform, flatteningTolerance));
+    }
+
+    public CanvasTriangleVertices[] Tessellate() =>
+        Tessellate(Matrix3x2.Identity, DefaultFlatteningTolerance);
+
+    public CanvasTriangleVertices[] Tessellate(
+        Matrix3x2 transform,
+        float flatteningTolerance)
+    {
+        ThrowIfDisposed();
+        ValidateMatrix(transform);
+        ValidateFlatteningTolerance(flatteningTolerance);
+        return CanvasGeometryMath.Tessellate(Path, transform, flatteningTolerance);
+    }
+
+    public void SendPathTo(ICanvasPathReceiver pathReceiver)
+    {
+        ThrowIfDisposed();
+        CanvasGeometryMath.SendPathTo(Path, pathReceiver);
+    }
+
     public void Dispose()
     {
         _isDisposed = true;
@@ -294,16 +551,14 @@ public sealed class CanvasGeometry : IDisposable
 
     internal static PathGeometry ClonePath(PathGeometry source)
     {
-        var clone = new PathGeometry { FillRule = source.FillRule };
-        if (source.IsCombined)
-        {
-            throw new NotSupportedException(
-                "Appending combined Canvas geometry is not yet supported by the portable path builder.");
-        }
+        PathGeometry resolved = source.IsCombined
+            ? CanvasGeometryMath.ResolvePath(source)
+            : source;
+        var clone = new PathGeometry { FillRule = resolved.FillRule };
 
-        for (int figureIndex = 0; figureIndex < source.Figures.Count; figureIndex++)
+        for (int figureIndex = 0; figureIndex < resolved.Figures.Count; figureIndex++)
         {
-            PathFigure sourceFigure = source.Figures[figureIndex];
+            PathFigure sourceFigure = resolved.Figures[figureIndex];
             var figure = new PathFigure(sourceFigure.StartPoint, sourceFigure.IsClosed)
             {
                 IsFilled = sourceFigure.IsFilled,
@@ -349,14 +604,21 @@ public sealed class CanvasGeometry : IDisposable
                 arc.IsSmoothJoin,
                 arc.IsStroked),
             _ => throw new NotSupportedException(
-                $"Unsupported portable path segment {segment.GetType().Name}.")
+                $"Path segment type {segment.GetType().Name} is not supported.")
         };
 
-    private static CanvasDevice GetDevice(
-        ICanvasResourceCreator resourceCreator)
+    private static CanvasDevice GetDevice(ICanvasResourceCreator resourceCreator)
     {
         ArgumentNullException.ThrowIfNull(resourceCreator);
-        return resourceCreator.Device;
+        CanvasDevice device = resourceCreator.Device ??
+            throw new ArgumentException(
+                "The resource creator did not provide a CanvasDevice.",
+                nameof(resourceCreator));
+        if (device.IsDisposed)
+        {
+            throw new ObjectDisposedException(nameof(resourceCreator));
+        }
+        return device;
     }
 
     private static void ValidateRectangle(
@@ -382,6 +644,22 @@ public sealed class CanvasGeometry : IDisposable
         }
     }
 
+    private static void ValidateStrokeWidth(float strokeWidth)
+    {
+        if (!float.IsFinite(strokeWidth) || strokeWidth < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(strokeWidth));
+        }
+    }
+
+    private static void ValidateFlatteningTolerance(float tolerance)
+    {
+        if (!float.IsFinite(tolerance) || tolerance <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(tolerance));
+        }
+    }
+
     private static void ValidateFinite(float first, float second)
     {
         if (!float.IsFinite(first) || !float.IsFinite(second))
@@ -392,20 +670,17 @@ public sealed class CanvasGeometry : IDisposable
 
     private static void ValidateMatrix(in Matrix3x2 value)
     {
-        if (!float.IsFinite(value.M11) || !float.IsFinite(value.M12) ||
-            !float.IsFinite(value.M21) || !float.IsFinite(value.M22) ||
-            !float.IsFinite(value.M31) || !float.IsFinite(value.M32))
+        if (!CanvasContract.IsFinite(value))
         {
             throw new ArgumentOutOfRangeException(nameof(value));
         }
     }
 
-    private static Matrix4x4 ToMatrix4x4(in Matrix3x2 value) =>
-        new(
-            value.M11, value.M12, 0f, 0f,
-            value.M21, value.M22, 0f, 0f,
-            0f, 0f, 1f, 0f,
-            value.M31, value.M32, 0f, 1f);
+    private static Matrix4x4 ToMatrix4x4(in Matrix3x2 value) => new(
+        value.M11, value.M12, 0f, 0f,
+        value.M21, value.M22, 0f, 0f,
+        0f, 0f, 1f, 0f,
+        value.M31, value.M32, 0f, 1f);
 
     private void ThrowIfDisposed()
     {

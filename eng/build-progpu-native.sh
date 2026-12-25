@@ -771,7 +771,7 @@ run_common_mask_benchmark \
 # render the portable Canvas contract through the retained native C++ engine.
 dotnet test \
   "${repo_root}/tests/ProGPU.Win2D.Tests/ProGPU.Win2D.Tests.csproj" \
-  -c Release --filter FullyQualifiedName~Win2DCanvasCompatibilityTests
+  -c Release
 win2d_oracle_dir="${repo_root}/artifacts/progpu-native/win2d-oracle"
 run_common_mask_benchmark \
   --win2d-canvas \
