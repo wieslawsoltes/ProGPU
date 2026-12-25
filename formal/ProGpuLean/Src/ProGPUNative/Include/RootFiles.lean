@@ -183,4 +183,20 @@ theorem progpu_native_text_styles_stride_align_idempotent (n a : Nat) (ha : 0 < 
     ProGpuLean.Core.Models.FileInvariants.alignUp (ProGpuLean.Core.Models.FileInvariants.alignUp n a) a = ProGpuLean.Core.Models.FileInvariants.alignUp n a :=
   ⟨ProGpuLean.Core.Models.FileInvariants.align_up_ge ha, ProGpuLean.Core.Models.FileInvariants.align_up_dvd ha, ProGpuLean.Core.Models.FileInvariants.align_up_idempotent ha⟩
 
+/-- `src/ProGPU.Native/include/progpu_native_direct2d_adapters.hpp` (L1-L78): progpu_native_direct2d_adapters.hpp: portable WIC and DirectWrite adapter entry points have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem progpu_native_direct2d_adapters_hpp_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [204920201, 204920202, 204920203, 204920204] = true ∧
+    ([204920201, 204920202, 204920203, 204920204] : List Nat).length = 4 ∧
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Native/include/progpu_native_direct2d_sdk_shim.hpp` (L1-L215): progpu_native_direct2d_sdk_shim.hpp: cross-platform Direct2D SDK compatibility aliases have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem progpu_native_direct2d_sdk_shim_hpp_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [204920301, 204920302, 204920303] = true ∧
+    ([204920301, 204920302, 204920303] : List Nat).length = 3 ∧
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
+
 end ProGpuLean.Src.ProGPUNative.Include.RootFiles

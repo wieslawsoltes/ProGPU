@@ -1624,8 +1624,13 @@ progpu_native_enable_warnings(progpu_native_mil)
 progpu_native_enable_sanitizers(progpu_native_mil)
 
 add_library(progpu_native_direct2d_core STATIC
+    include/progpu_native_direct2d_adapters.hpp
     include/progpu_native_direct2d_compat.hpp
     include/progpu_native_direct2d_core.hpp
+    include/progpu_native_direct2d_sdk_shim.hpp
+    src/Direct2D/progpu_native_direct2d_1_1.cpp
+    src/Direct2D/progpu_native_direct2d_1_1.hpp
+    src/Direct2D/progpu_native_direct2d_adapters.cpp
     src/Direct2D/progpu_native_direct2d_compat.cpp
     src/Direct2D/progpu_native_direct2d_core.cpp
     src/Direct2D/progpu_native_direct2d_drawing_state.cpp
@@ -1657,7 +1662,7 @@ target_include_directories(progpu_native_direct2d_core PUBLIC
 target_link_libraries(progpu_native_direct2d_core PUBLIC
     progpu_native_scene_builder
     progpu_native_geometry
-    PRIVATE progpu_native_text)
+    PRIVATE progpu_native_text progpu_native_image)
 if(WIN32)
     target_compile_definitions(progpu_native_direct2d_core PUBLIC
         NOMINMAX
@@ -2396,6 +2401,25 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
         COMMAND progpu_native_direct2d_compat_tests)
     set_tests_properties(
         progpu_native_direct2d_compat_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_direct2d_1_1_tests
+        tests/progpu_native_direct2d_1_1_tests.cpp)
+    target_compile_features(
+        progpu_native_direct2d_1_1_tests PRIVATE cxx_std_20)
+    target_link_libraries(
+        progpu_native_direct2d_1_1_tests PRIVATE
+        progpu_native_direct2d_core
+        progpu_native_image)
+    if(WIN32)
+        target_link_libraries(progpu_native_direct2d_1_1_tests PRIVATE d2d1 dwrite)
+    endif()
+    progpu_native_enable_warnings(progpu_native_direct2d_1_1_tests)
+    progpu_native_enable_sanitizers(progpu_native_direct2d_1_1_tests)
+    add_test(
+        NAME progpu_native_direct2d_1_1_tests
+        COMMAND progpu_native_direct2d_1_1_tests)
+    set_tests_properties(
+        progpu_native_direct2d_1_1_tests PROPERTIES TIMEOUT 60)
 
     add_executable(progpu_native_mil_tests
         tests/progpu_native_mil_tests.cpp
@@ -3147,8 +3171,10 @@ if(NOT EMSCRIPTEN)
     install(FILES
         include/progpu_native.h
         include/progpu_native_com.hpp
+        include/progpu_native_direct2d_adapters.hpp
         include/progpu_native_direct2d_compat.hpp
         include/progpu_native_direct2d_core.hpp
+        include/progpu_native_direct2d_sdk_shim.hpp
         include/progpu_native_direct2d_scene_submission.hpp
         include/progpu_native_geometry_types.hpp
         include/progpu_native_dawn.h

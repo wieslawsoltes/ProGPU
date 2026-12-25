@@ -960,19 +960,23 @@ private:
     bool closed_ = false;
 };
 
-class portable_bitmap final : public bitmap, public scene_bitmap_native {
+class portable_bitmap final : public bitmap1, public scene_bitmap_native {
 public:
     portable_bitmap(
         factory* owner,
         size_u size,
         const bitmap_properties& properties,
         std::uint32_t row_bytes,
-        std::vector<std::byte> pixels) noexcept
+        std::vector<std::byte> pixels,
+        bitmap_options options = bitmap_options::none,
+        color_context* color_ctx = nullptr) noexcept
         : owner_(owner),
           size_(size),
           properties_(properties),
           row_bytes_(row_bytes),
-          pixels_(std::move(pixels))
+          pixels_(std::move(pixels)),
+          options_(options),
+          color_context_(color_ctx)
     {
     }
 
@@ -986,8 +990,11 @@ public:
         *value = nullptr;
         if (com::guid_equal(interface_id, com::unknown_interface_id()) ||
             com::guid_equal(interface_id, resource_interface_id) ||
+            com::guid_equal(interface_id, image_interface_id) ||
             com::guid_equal(interface_id, bitmap_interface_id)) {
             *value = static_cast<bitmap*>(this);
+        } else if (com::guid_equal(interface_id, bitmap1_interface_id)) {
+            *value = static_cast<bitmap1*>(this);
         } else if (com::guid_equal(
                 interface_id, scene_bitmap_native_interface_id)) {
             *value = static_cast<scene_bitmap_native*>(this);
@@ -1307,6 +1314,87 @@ public:
         return AddToScene(builder, resource_index, snapshot);
     }
 
+    void PROGPU_NATIVE_COM_CALL GetColorContext(
+        color_context** value) const noexcept override
+    {
+        if (value == nullptr) {
+            return;
+        }
+        const std::lock_guard lock(mutex_);
+        *value = color_context_.get();
+        if (*value != nullptr) {
+            (*value)->AddRef();
+        }
+    }
+
+    bitmap_options PROGPU_NATIVE_COM_CALL GetOptions() const noexcept override
+    {
+        return options_;
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL GetSurface(
+        com::unknown** dxgi_surface) const noexcept override
+    {
+        if (dxgi_surface == nullptr) {
+            return com::pointer_error;
+        }
+        *dxgi_surface = nullptr;
+        return not_implemented;
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL Map(
+        map_options options,
+        mapped_rect* mapped_rect_value) noexcept override
+    {
+        if (mapped_rect_value == nullptr) {
+            return com::pointer_error;
+        }
+        mapped_rect_value->pitch = 0U;
+        mapped_rect_value->bits = nullptr;
+        const std::uint32_t map_bits = static_cast<std::uint32_t>(options);
+        const std::uint32_t known_bits =
+            static_cast<std::uint32_t>(map_options::read) |
+            static_cast<std::uint32_t>(map_options::write) |
+            static_cast<std::uint32_t>(map_options::discard);
+        if ((map_bits & ~known_bits) != 0U) {
+            return com::invalid_argument;
+        }
+        const std::uint32_t opt_bits = static_cast<std::uint32_t>(options_);
+        if ((map_bits & static_cast<std::uint32_t>(map_options::read)) != 0U &&
+            (opt_bits & static_cast<std::uint32_t>(bitmap_options::cpu_read)) == 0U) {
+            return com::invalid_argument;
+        }
+        const std::lock_guard lock(mutex_);
+        if (mapped_) {
+            return wrong_state;
+        }
+        if (retained_) {
+            return not_implemented;
+        }
+        mapped_ = true;
+        mapped_write_ =
+            (map_bits & (static_cast<std::uint32_t>(map_options::write) |
+                         static_cast<std::uint32_t>(map_options::discard))) != 0U;
+        mapped_rect_value->pitch = row_bytes_;
+        mapped_rect_value->bits =
+            reinterpret_cast<std::uint8_t*>(pixels_.data());
+        return com::ok;
+    }
+
+    com::result PROGPU_NATIVE_COM_CALL Unmap() noexcept override
+    {
+        const std::lock_guard lock(mutex_);
+        if (!mapped_) {
+            return wrong_state;
+        }
+        mapped_ = false;
+        if (mapped_write_) {
+            mapped_write_ = false;
+            ++generation_;
+        }
+        return com::ok;
+    }
+
 private:
     static com::result recording_error(const semantic_scene_builder& builder) noexcept
     {
@@ -1496,6 +1584,10 @@ private:
     std::uint64_t generation_ = 1U;
     std::unique_ptr<semantic_scene_builder> retained_;
     std::uint64_t scene_id_ = 0U;
+    bitmap_options options_ = bitmap_options::none;
+    com::pointer<color_context> color_context_;
+    bool mapped_ = false;
+    bool mapped_write_ = false;
 };
 
 class portable_wic_lock_bitmap final :
@@ -1530,6 +1622,7 @@ public:
         *value = nullptr;
         if (com::guid_equal(interface_id, com::unknown_interface_id()) ||
             com::guid_equal(interface_id, resource_interface_id) ||
+            com::guid_equal(interface_id, image_interface_id) ||
             com::guid_equal(interface_id, bitmap_interface_id)) {
             *value = static_cast<bitmap*>(this);
         } else if (com::guid_equal(
@@ -1879,6 +1972,7 @@ public:
         *value = nullptr;
         if (com::guid_equal(interface_id, com::unknown_interface_id()) ||
             com::guid_equal(interface_id, resource_interface_id) ||
+            com::guid_equal(interface_id, image_interface_id) ||
             com::guid_equal(interface_id, bitmap_interface_id)) {
             *value = static_cast<bitmap*>(this);
         } else if (com::guid_equal(
@@ -2080,19 +2174,26 @@ private:
 };
 
 class portable_bitmap_brush final :
-    public bitmap_brush,
+    public bitmap_brush1,
     public scene_bitmap_brush_native {
 public:
     portable_bitmap_brush(
         factory* owner,
         bitmap* source,
         const bitmap_brush_properties& bitmap_properties_value,
-        const brush_properties& properties) noexcept
+        const brush_properties& properties,
+        interpolation_mode interpolation1 = interpolation_mode::linear) noexcept
         : owner_(owner),
           source_(source),
           extend_x_(bitmap_properties_value.extend_mode_x),
           extend_y_(bitmap_properties_value.extend_mode_y),
           interpolation_(bitmap_properties_value.interpolation_mode),
+          interpolation1_(
+              bitmap_properties_value.interpolation_mode ==
+                      bitmap_interpolation_mode::nearest_neighbor &&
+                  interpolation1 == interpolation_mode::linear
+                  ? interpolation_mode::nearest_neighbor
+                  : interpolation1),
           opacity_(properties.opacity),
           transform_(properties.transform)
     {
@@ -2111,6 +2212,9 @@ public:
             com::guid_equal(interface_id, brush_interface_id) ||
             com::guid_equal(interface_id, bitmap_brush_interface_id)) {
             *value = static_cast<bitmap_brush*>(this);
+        } else if (com::guid_equal(
+                interface_id, bitmap_brush1_interface_id)) {
+            *value = static_cast<bitmap_brush1*>(this);
         } else if (com::guid_equal(
                 interface_id, scene_bitmap_brush_native_interface_id)) {
             *value = static_cast<scene_bitmap_brush_native*>(this);
@@ -2201,6 +2305,10 @@ public:
         if (valid_bitmap_interpolation_mode(interpolation)) {
             const std::lock_guard lock(mutex_);
             interpolation_ = interpolation;
+            interpolation1_ =
+                interpolation == bitmap_interpolation_mode::nearest_neighbor
+                    ? interpolation_mode::nearest_neighbor
+                    : interpolation_mode::linear;
         }
     }
 
@@ -2253,6 +2361,27 @@ public:
         }
     }
 
+    void PROGPU_NATIVE_COM_CALL SetInterpolationMode1(
+        interpolation_mode interpolation) noexcept override
+    {
+        if (static_cast<std::uint32_t>(interpolation) <=
+            static_cast<std::uint32_t>(interpolation_mode::high_quality_cubic)) {
+            const std::lock_guard lock(mutex_);
+            interpolation1_ = interpolation;
+            interpolation_ =
+                interpolation == interpolation_mode::nearest_neighbor
+                    ? bitmap_interpolation_mode::nearest_neighbor
+                    : bitmap_interpolation_mode::linear;
+        }
+    }
+
+    interpolation_mode PROGPU_NATIVE_COM_CALL GetInterpolationMode1()
+        const noexcept override
+    {
+        const std::lock_guard lock(mutex_);
+        return interpolation1_;
+    }
+
     com::result PROGPU_NATIVE_COM_CALL GetSceneSnapshot(
         bitmap** source,
         extend_mode* extend_x,
@@ -2291,22 +2420,32 @@ private:
     extend_mode extend_y_ = extend_mode::clamp;
     bitmap_interpolation_mode interpolation_ =
         bitmap_interpolation_mode::linear;
+    interpolation_mode interpolation1_ = interpolation_mode::linear;
     float opacity_ = 1.0F;
     matrix_3x2_f transform_ = identity_transform;
 };
 
 class portable_gradient_stop_collection final :
-    public gradient_stop_collection {
+    public gradient_stop_collection1 {
 public:
     portable_gradient_stop_collection(
         factory* owner,
         std::vector<gradient_stop> stops,
         gamma interpolation_gamma,
-        extend_mode extend) noexcept
+        extend_mode extend,
+        color_space pre_interpolation_space = color_space::srgb,
+        color_space post_interpolation_space = color_space::srgb,
+        buffer_precision precision = buffer_precision::precision_8bpc_unorm,
+        color_interpolation_mode interpolation_mode_value =
+            color_interpolation_mode::premultiplied) noexcept
         : owner_(owner),
           stops_(std::move(stops)),
           interpolation_gamma_(interpolation_gamma),
-          extend_(extend)
+          extend_(extend),
+          pre_interpolation_space_(pre_interpolation_space),
+          post_interpolation_space_(post_interpolation_space),
+          precision_(precision),
+          interpolation_mode_(interpolation_mode_value)
     {
     }
 
@@ -2323,6 +2462,12 @@ public:
             com::guid_equal(
                 interface_id, gradient_stop_collection_interface_id)) {
             *value = static_cast<gradient_stop_collection*>(this);
+            AddRef();
+            return com::ok;
+        }
+        if (com::guid_equal(
+                interface_id, gradient_stop_collection1_interface_id)) {
+            *value = static_cast<gradient_stop_collection1*>(this);
             AddRef();
             return com::ok;
         }
@@ -2383,6 +2528,37 @@ public:
         return extend_;
     }
 
+    void PROGPU_NATIVE_COM_CALL GetGradientStops1(
+        gradient_stop* gradient_stops,
+        std::uint32_t gradient_stop_count) const noexcept override
+    {
+        GetGradientStops(gradient_stops, gradient_stop_count);
+    }
+
+    color_space PROGPU_NATIVE_COM_CALL GetPreInterpolationSpace()
+        const noexcept override
+    {
+        return pre_interpolation_space_;
+    }
+
+    color_space PROGPU_NATIVE_COM_CALL GetPostInterpolationSpace()
+        const noexcept override
+    {
+        return post_interpolation_space_;
+    }
+
+    buffer_precision PROGPU_NATIVE_COM_CALL GetBufferPrecision()
+        const noexcept override
+    {
+        return precision_;
+    }
+
+    color_interpolation_mode PROGPU_NATIVE_COM_CALL GetColorInterpolationMode()
+        const noexcept override
+    {
+        return interpolation_mode_;
+    }
+
 private:
     friend class com::atomic_reference_count<
         portable_gradient_stop_collection>;
@@ -2394,6 +2570,11 @@ private:
     std::vector<gradient_stop> stops_;
     gamma interpolation_gamma_ = gamma::gamma_2_2;
     extend_mode extend_ = extend_mode::clamp;
+    color_space pre_interpolation_space_ = color_space::srgb;
+    color_space post_interpolation_space_ = color_space::srgb;
+    buffer_precision precision_ = buffer_precision::precision_8bpc_unorm;
+    color_interpolation_mode interpolation_mode_ =
+        color_interpolation_mode::premultiplied;
 };
 
 class portable_linear_gradient_brush final :
@@ -3094,6 +3275,7 @@ public:
         *value = nullptr;
         if (com::guid_equal(interface_id, com::unknown_interface_id()) ||
             com::guid_equal(interface_id, resource_interface_id) ||
+            com::guid_equal(interface_id, image_interface_id) ||
             com::guid_equal(interface_id, bitmap_interface_id)) {
             *value = static_cast<bitmap*>(this);
         } else if (com::guid_equal(
@@ -3280,6 +3462,7 @@ public:
         *value = nullptr;
         if (com::guid_equal(interface_id, com::unknown_interface_id()) ||
             com::guid_equal(interface_id, resource_interface_id) ||
+            com::guid_equal(interface_id, image_interface_id) ||
             com::guid_equal(interface_id, bitmap_interface_id)) {
             *value = static_cast<bitmap*>(this);
         } else if (com::guid_equal(
@@ -3600,6 +3783,8 @@ public:
             underline_value == nullptr ? 0.0F : underline_value->width,
             underline_value == nullptr ? 0.0F : underline_value->thickness,
             underline_value == nullptr ? 0.0F : underline_value->offset,
+            underline_value == nullptr ? 0U : underline_value->reading_direction,
+            underline_value == nullptr ? 0U : underline_value->flow_direction,
             underline_value != nullptr,
             client_drawing_effect);
     }
@@ -3623,6 +3808,12 @@ public:
             strikethrough_value == nullptr
                 ? 0.0F
                 : strikethrough_value->offset,
+            strikethrough_value == nullptr
+                ? 0U
+                : strikethrough_value->reading_direction,
+            strikethrough_value == nullptr
+                ? 0U
+                : strikethrough_value->flow_direction,
             strikethrough_value != nullptr,
             client_drawing_effect);
     }
@@ -3683,6 +3874,8 @@ private:
         float width,
         float thickness,
         float offset,
+        std::uint32_t reading_direction,
+        std::uint32_t flow_direction,
         bool has_value,
         com::unknown* effect) noexcept
     {
@@ -3700,11 +3893,28 @@ private:
         if (com::failed(result)) {
             return result;
         }
-        const rectangle_f rectangle{
-            baseline_origin_x,
-            baseline_origin_y + offset,
-            baseline_origin_x + width,
-            baseline_origin_y + offset + thickness};
+        // DWRITE_READING_DIRECTION: 0=LTR, 1=RTL, 2=TTB, 3=BTT.
+        // DWRITE_FLOW_DIRECTION: 0=TTB, 1=BTT, 2=LTR, 3=RTL.
+        const bool vertical = reading_direction == 2U || reading_direction == 3U;
+        rectangle_f rectangle{};
+        if (vertical) {
+            const float x0 = flow_direction == 3U
+                ? baseline_origin_x - offset - thickness
+                : baseline_origin_x + offset;
+            const float y0 = reading_direction == 3U
+                ? baseline_origin_y - width
+                : baseline_origin_y;
+            rectangle = {x0, y0, x0 + thickness, y0 + width};
+        } else {
+            const float y0 = flow_direction == 1U
+                ? baseline_origin_y - offset - thickness
+                : baseline_origin_y + offset;
+            rectangle = {
+                baseline_origin_x,
+                y0,
+                baseline_origin_x + width,
+                y0 + thickness};
+        }
         if (!valid_rectangle(rectangle)) {
             return com::invalid_argument;
         }
@@ -9230,10 +9440,13 @@ private:
         if (!can_draw()) {
             return;
         }
-        if (!valid_rectangle(rectangle->rectangle) ||
-            !std::isfinite(stroke_width) || stroke_width < 0.0F ||
-            (!fill && stroke_width == 0.0F)) {
+        if (brush_value == nullptr || !valid_rectangle(rectangle->rectangle) ||
+            !std::isfinite(stroke_width) || stroke_width < 0.0F) {
             latch(com::invalid_argument);
+            return;
+        }
+        if (!fill && stroke_width == 0.0F) {
+            ++draw_count_;
             return;
         }
         progpu_native_analytic_primitive primitive{};
@@ -9389,14 +9602,18 @@ private:
         if (!can_draw()) {
             return;
         }
-        if (ellipse_value == nullptr || !valid_point(ellipse_value->point) ||
+        if (brush_value == nullptr || ellipse_value == nullptr ||
+            !valid_point(ellipse_value->point) ||
             !std::isfinite(ellipse_value->radius_x) ||
             !std::isfinite(ellipse_value->radius_y) ||
             ellipse_value->radius_x < 0.0F ||
             ellipse_value->radius_y < 0.0F ||
-            !std::isfinite(stroke_width) || stroke_width < 0.0F ||
-            (!fill && stroke_width == 0.0F)) {
+            !std::isfinite(stroke_width) || stroke_width < 0.0F) {
             latch(com::invalid_argument);
+            return;
+        }
+        if (!fill && stroke_width == 0.0F) {
+            ++draw_count_;
             return;
         }
         progpu_native_analytic_primitive primitive{};
@@ -9598,6 +9815,328 @@ com::result create_formatted_scene_render_target(
     if (created == nullptr) return com::out_of_memory;
     *value = created;
     return com::ok;
+}
+
+com::result create_bitmap1(
+    factory* owner,
+    float default_dpi_x,
+    float default_dpi_y,
+    size_u size,
+    const void* source_data,
+    std::uint32_t pitch,
+    const bitmap_properties1* properties,
+    bitmap1** value) noexcept
+{
+    if (value == nullptr) {
+        return com::pointer_error;
+    }
+    *value = nullptr;
+    if (owner == nullptr || properties == nullptr ||
+        size.width == 0U || size.height == 0U ||
+        size.width > 16384U || size.height > 16384U) {
+        return com::invalid_argument;
+    }
+    bitmap_properties actual{
+        properties->pixel_format_value,
+        properties->dpi_x,
+        properties->dpi_y};
+    if (actual.pixel_format_value.format == 0U) {
+        actual.pixel_format_value.format = dxgi_format_b8g8r8a8_unorm;
+    }
+    if (actual.pixel_format_value.alpha == alpha_mode::unknown) {
+        actual.pixel_format_value.alpha = alpha_mode::premultiplied;
+    }
+    const bool alpha_only =
+        actual.pixel_format_value.format == dxgi_format_a8_unorm;
+    if ((!alpha_only &&
+         actual.pixel_format_value.format != dxgi_format_r8g8b8a8_unorm &&
+         actual.pixel_format_value.format != dxgi_format_b8g8r8a8_unorm) ||
+        (actual.pixel_format_value.alpha != alpha_mode::premultiplied &&
+         actual.pixel_format_value.alpha !=
+             (alpha_only ? alpha_mode::straight : alpha_mode::ignore))) {
+        return not_implemented;
+    }
+    if (actual.dpi_x == 0.0F && actual.dpi_y == 0.0F) {
+        actual.dpi_x = default_dpi_x;
+        actual.dpi_y = default_dpi_y;
+    } else if (!valid_dpi(actual.dpi_x, actual.dpi_y)) {
+        return com::invalid_argument;
+    }
+    const std::uint64_t minimum_row_bytes =
+        static_cast<std::uint64_t>(size.width) *
+        bitmap_pixel_bytes(actual.pixel_format_value);
+    const std::uint32_t stored_pitch = source_data == nullptr
+        ? static_cast<std::uint32_t>(minimum_row_bytes)
+        : pitch;
+    const std::uint64_t required_bytes =
+        static_cast<std::uint64_t>(stored_pitch) * (size.height - 1U) +
+        minimum_row_bytes;
+    if ((source_data != nullptr && pitch < minimum_row_bytes) ||
+        required_bytes > PROGPU_NATIVE_SCENE_MAX_STREAM_BYTES ||
+        required_bytes > std::numeric_limits<std::size_t>::max()) {
+        return com::invalid_argument;
+    }
+    try {
+        std::vector<std::byte> pixels(
+            static_cast<std::size_t>(required_bytes));
+        if (source_data != nullptr) {
+            std::memcpy(pixels.data(), source_data, pixels.size());
+        }
+        auto* created = new (std::nothrow) portable_bitmap(
+            owner,
+            size,
+            actual,
+            stored_pitch,
+            std::move(pixels),
+            properties->options,
+            properties->color_context_value);
+        if (created == nullptr) {
+            return com::out_of_memory;
+        }
+        *value = created;
+        return com::ok;
+    } catch (const std::bad_alloc&) {
+        return com::out_of_memory;
+    } catch (...) {
+        return failure;
+    }
+}
+
+com::result create_bitmap_from_wic_bitmap1(
+    factory* owner,
+    float default_dpi_x,
+    float default_dpi_y,
+    com::unknown* source,
+    const bitmap_properties1* properties,
+    bitmap1** value) noexcept
+{
+    if (value == nullptr) {
+        return com::pointer_error;
+    }
+    *value = nullptr;
+    if (owner == nullptr || source == nullptr) {
+        return com::invalid_argument;
+    }
+    wic_bitmap_source* raw_wic_source = nullptr;
+    const com::result query_result = source->QueryInterface(
+        wic_bitmap_source_interface_id,
+        reinterpret_cast<void**>(&raw_wic_source));
+    com::pointer<wic_bitmap_source> wic_source;
+    wic_source.attach(raw_wic_source);
+    if (com::failed(query_result) || !wic_source) {
+        return com::failed(query_result) ? query_result : failure;
+    }
+    size_u size{};
+    const com::result size_result =
+        wic_source->GetSize(&size.width, &size.height);
+    if (com::failed(size_result)) {
+        return size_result;
+    }
+    if (size.width == 0U || size.height == 0U ||
+        size.width > 16384U || size.height > 16384U) {
+        return com::invalid_argument;
+    }
+    com::guid wic_format{};
+    const com::result format_result = wic_source->GetPixelFormat(&wic_format);
+    if (com::failed(format_result)) {
+        return format_result;
+    }
+    std::uint32_t dxgi_format = 0U;
+    bool requires_premultiplication = false;
+    if (!try_map_wic_pixel_format(
+            wic_format, dxgi_format, requires_premultiplication)) {
+        return not_implemented;
+    }
+    bitmap_properties actual = properties == nullptr
+        ? bitmap_properties{
+              {dxgi_format, alpha_mode::premultiplied},
+              default_dpi_x,
+              default_dpi_y}
+        : bitmap_properties{
+              properties->pixel_format_value,
+              properties->dpi_x,
+              properties->dpi_y};
+    if (actual.pixel_format_value.format == 0U) {
+        actual.pixel_format_value.format = dxgi_format;
+    }
+    if (actual.pixel_format_value.alpha == alpha_mode::unknown) {
+        actual.pixel_format_value.alpha = alpha_mode::premultiplied;
+    }
+    if (actual.pixel_format_value.format != dxgi_format ||
+        (actual.pixel_format_value.alpha != alpha_mode::premultiplied &&
+         actual.pixel_format_value.alpha !=
+             (dxgi_format == dxgi_format_a8_unorm ? alpha_mode::straight
+                                                  : alpha_mode::ignore))) {
+        return not_implemented;
+    }
+    if (actual.dpi_x == 0.0F && actual.dpi_y == 0.0F) {
+        actual.dpi_x = default_dpi_x;
+        actual.dpi_y = default_dpi_y;
+    } else if (!valid_dpi(actual.dpi_x, actual.dpi_y)) {
+        return com::invalid_argument;
+    }
+    const std::uint64_t row_bytes_64 =
+        static_cast<std::uint64_t>(size.width) *
+        bitmap_pixel_bytes(actual.pixel_format_value);
+    const std::uint64_t required_bytes =
+        row_bytes_64 * static_cast<std::uint64_t>(size.height);
+    if (row_bytes_64 > std::numeric_limits<std::uint32_t>::max() ||
+        required_bytes > PROGPU_NATIVE_SCENE_MAX_STREAM_BYTES ||
+        required_bytes > std::numeric_limits<std::uint32_t>::max() ||
+        required_bytes > std::numeric_limits<std::size_t>::max()) {
+        return com::invalid_argument;
+    }
+    const auto row_bytes = static_cast<std::uint32_t>(row_bytes_64);
+    try {
+        std::vector<std::byte> pixels(
+            static_cast<std::size_t>(required_bytes));
+        const com::result copy_result = wic_source->CopyPixels(
+            nullptr,
+            row_bytes,
+            static_cast<std::uint32_t>(required_bytes),
+            reinterpret_cast<std::uint8_t*>(pixels.data()));
+        if (com::failed(copy_result)) {
+            return copy_result;
+        }
+        if (requires_premultiplication &&
+            actual.pixel_format_value.alpha == alpha_mode::premultiplied) {
+            premultiply_rgba8(pixels);
+        }
+        auto* created = new (std::nothrow) portable_bitmap(
+            owner,
+            size,
+            actual,
+            row_bytes,
+            std::move(pixels),
+            properties == nullptr ? bitmap_options::none : properties->options,
+            properties == nullptr ? nullptr : properties->color_context_value);
+        if (created == nullptr) {
+            return com::out_of_memory;
+        }
+        *value = created;
+        return com::ok;
+    } catch (const std::bad_alloc&) {
+        return com::out_of_memory;
+    } catch (...) {
+        return failure;
+    }
+}
+
+com::result create_bitmap_brush1(
+    factory* owner,
+    bitmap* source,
+    const bitmap_brush_properties1* bitmap_properties_value,
+    const brush_properties* properties,
+    bitmap_brush1** value) noexcept
+{
+    if (value == nullptr) {
+        return com::pointer_error;
+    }
+    *value = nullptr;
+    if (owner == nullptr) {
+        return com::invalid_argument;
+    }
+    const bitmap_brush_properties1 actual_bp1 =
+        bitmap_properties_value == nullptr
+            ? bitmap_brush_properties1{
+                  extend_mode::clamp,
+                  extend_mode::clamp,
+                  interpolation_mode::linear}
+            : *bitmap_properties_value;
+    const brush_properties actual_properties = properties == nullptr
+        ? brush_properties{1.0F, identity_transform}
+        : *properties;
+    if (!valid_extend_mode(actual_bp1.extend_mode_x) ||
+        !valid_extend_mode(actual_bp1.extend_mode_y) ||
+        static_cast<std::uint32_t>(actual_bp1.interpolation) >
+            static_cast<std::uint32_t>(interpolation_mode::high_quality_cubic) ||
+        !valid_brush_properties(actual_properties)) {
+        return com::invalid_argument;
+    }
+    if (source != nullptr) {
+        factory* raw_factory = nullptr;
+        source->GetFactory(&raw_factory);
+        com::pointer<factory> bitmap_factory;
+        bitmap_factory.attach(raw_factory);
+        if (bitmap_factory.get() != owner) {
+            return wrong_factory;
+        }
+    }
+    const bitmap_brush_properties base_bp{
+        actual_bp1.extend_mode_x,
+        actual_bp1.extend_mode_y,
+        actual_bp1.interpolation == interpolation_mode::nearest_neighbor
+            ? bitmap_interpolation_mode::nearest_neighbor
+            : bitmap_interpolation_mode::linear};
+    auto* created = new (std::nothrow) portable_bitmap_brush(
+        owner, source, base_bp, actual_properties, actual_bp1.interpolation);
+    if (created == nullptr) {
+        return com::out_of_memory;
+    }
+    *value = created;
+    return com::ok;
+}
+
+com::result create_gradient_stop_collection1(
+    factory* owner,
+    const gradient_stop* stops,
+    std::uint32_t stop_count,
+    color_space pre_interpolation_space,
+    color_space post_interpolation_space,
+    buffer_precision precision,
+    extend_mode extend,
+    color_interpolation_mode interpolation_mode_value,
+    gradient_stop_collection1** value) noexcept
+{
+    if (value == nullptr) {
+        return com::pointer_error;
+    }
+    *value = nullptr;
+    if (owner == nullptr || stops == nullptr || stop_count == 0U ||
+        stop_count > PROGPU_NATIVE_SCENE_MAX_GRADIENT_STOPS ||
+        (extend != extend_mode::clamp &&
+         extend != extend_mode::wrap &&
+         extend != extend_mode::mirror) ||
+        static_cast<std::uint32_t>(pre_interpolation_space) >
+            static_cast<std::uint32_t>(color_space::scrgb) ||
+        static_cast<std::uint32_t>(post_interpolation_space) >
+            static_cast<std::uint32_t>(color_space::scrgb) ||
+        static_cast<std::uint32_t>(precision) >
+            static_cast<std::uint32_t>(buffer_precision::precision_32bpc_float) ||
+        static_cast<std::uint32_t>(interpolation_mode_value) >
+            static_cast<std::uint32_t>(color_interpolation_mode::premultiplied)) {
+        return com::invalid_argument;
+    }
+    for (std::uint32_t index = 0U; index < stop_count; ++index) {
+        if (!std::isfinite(stops[index].position) ||
+            !valid_color(stops[index].color)) {
+            return com::invalid_argument;
+        }
+    }
+    const gamma g = pre_interpolation_space == color_space::scrgb
+        ? gamma::gamma_1_0
+        : gamma::gamma_2_2;
+    try {
+        std::vector<gradient_stop> copy(stops, stops + stop_count);
+        auto* created = new (std::nothrow) portable_gradient_stop_collection(
+            owner,
+            std::move(copy),
+            g,
+            extend,
+            pre_interpolation_space,
+            post_interpolation_space,
+            precision,
+            interpolation_mode_value);
+        if (created == nullptr) {
+            return com::out_of_memory;
+        }
+        *value = created;
+        return com::ok;
+    } catch (const std::bad_alloc&) {
+        return com::out_of_memory;
+    } catch (...) {
+        return failure;
+    }
 }
 
 } // namespace progpu::native::direct2d::compat::detail

@@ -213,7 +213,7 @@
     {
       "path": "src/ProGPU.Native/include",
       "domain": "coreAbi",
-      "fileCount": 26,
+      "fileCount": 28,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
     },
     {
@@ -231,7 +231,7 @@
     {
       "path": "src/ProGPU.Native/src/Direct2D",
       "domain": "geometryRayTracing",
-      "fileCount": 30,
+      "fileCount": 33,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"
     },
     {
@@ -273,7 +273,7 @@
     {
       "path": "src/ProGPU.Native/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 205,
+      "fileCount": 206,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {

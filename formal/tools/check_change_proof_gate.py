@@ -258,6 +258,10 @@ def infer_unit_for_file(
 
     # Catch brand-new shipped units under src/ or bindings/rust/ not yet in any manifest!
     if len(parts) >= 2 and parts[0] == "src":
+        if parts[1] == "ProGPU.Native" and len(parts) == 3 and parts[2] == "CMakeLists.txt" and "src/ProGPU.Native/include" in known_units:
+            return "src/ProGPU.Native/include"
+        if parts[1] == "ProGPU.Rust" and len(parts) == 3 and parts[2] == "Cargo.toml" and "src/ProGPU.Rust/src" in known_units:
+            return "src/ProGPU.Rust/src"
         if parts[1] == "ProGPU.Rust" and len(parts) >= 3 and parts[2] == "freetype" and "src/ProGPU.Rust/freetype/src" in known_units:
             return "src/ProGPU.Rust/freetype/src"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 4 and parts[2] == "src":
