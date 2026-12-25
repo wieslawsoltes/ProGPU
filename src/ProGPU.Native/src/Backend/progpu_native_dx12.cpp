@@ -424,6 +424,8 @@ progpu_native_status progpu_native_dx12_get_rhi_diagnostics(
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 
+} // extern "C"
+
 namespace {
 
 std::uint64_t fnv1a_64(const void* data, std::size_t size, std::uint64_t seed = 0xCBF29CE484222325ULL) noexcept {
@@ -478,6 +480,8 @@ struct binary_pack_header final {
 };
 
 } // namespace
+
+extern "C" {
 
 progpu_native_status progpu_native_dx12_load_cooked_shader_pack(
     progpu_native_dx12_engine* engine,
