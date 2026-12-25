@@ -36,7 +36,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.upright_style_roundtrip" "GPU ABI" "src/ProGPU.Native/Shaders/TextUpright.wgsl" "L1-L60" "GpuUprightGlyphInstance.stylePacked packs 20-bit style index + 8-bit coverageTransfer losslessly.",
   LawEntry.mk "ProGpuLean.Src.ProGPURust.Shader.RootFiles.brush_clamp_bounds_and_mono" "shaders" "src/ProGPU.Rust/src/shader/brush.rs" "L74-L77" "brush.rs: clamping into [0, 255] (scale 1x) preserves interval bounds, idempotence, and monotonicity.",
   LawEntry.mk "ProGpuLean.Src.ProGPURust.Shader.RootFiles.gpu_buffer_capacity_and_subslice_safe" "shaders" "src/ProGPU.Rust/src/shader/gpu.rs" "L83-L103" "gpu.rs: capped geometric buffer growth satisfies req <= cap <= maxCap and nested subslices stay within buffer bounds.",
-  LawEntry.mk "ProGpuLean.Src.ProGPURust.Shader.Root.rust_shader_gradient_weights_partition_of_unity" "Rust/Shader" "src/ProGPU.Rust/src/shader/gradient.rs" "L96-L111" "Clamped monotone gradient average_color stop intervals telescope to exact partition of unity."
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Shader.Root.rust_shader_gradient_weights_partition_of_unity" "Rust/Shader" "src/ProGPU.Rust/src/shader/gradient.rs" "L96-L111" "Clamped monotone gradient average_color stop intervals telescope to exact partition of unity.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact" "Shaders/Aco" "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl" "L68-L112" "Branchless Xbox Mesa ACO quad corner/UV select formulas match branched vertex mappings identically for all 6 vertices."
 ]
 
 end ProGpuLean.Registry.Shaders

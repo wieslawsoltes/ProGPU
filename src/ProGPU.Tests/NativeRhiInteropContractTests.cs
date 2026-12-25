@@ -45,4 +45,19 @@ public sealed class NativeRhiInteropContractTests
         Assert.Equal(32, Marshal.SizeOf<NativeMethods.MemoryBudgetOptions>());
         Assert.Equal(56, Marshal.SizeOf<NativeMethods.FrameAllocStats>());
     }
+
+    [Fact]
+    public void AsdSodbAndCookedShaderStructs_HaveExpectedAbiSizes()
+    {
+        Assert.Equal(64, Marshal.SizeOf<NativeSodbEntry>());
+        Assert.Equal(40, Marshal.SizeOf<NativeSodbSummary>());
+        Assert.Equal(40, Marshal.SizeOf<NativeAsdStats>());
+        Assert.Equal(1U, (uint)NativeCookedShaderFormat.DxilSm66);
+        Assert.Equal(4U, (uint)NativeCookedShaderFormat.HlslSm66);
+        Assert.Equal(0x0FU, (uint)(
+            NativeAcoOptimizationFlags.Fp16Math |
+            NativeAcoOptimizationFlags.ScalarizedUniforms |
+            NativeAcoOptimizationFlags.StaticRootSignature |
+            NativeAcoOptimizationFlags.BranchlessSdf));
+    }
 }
