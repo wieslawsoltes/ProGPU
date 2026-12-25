@@ -87,4 +87,51 @@ theorem compositor_incremental_pages_compile_start_keeps_used_visuals_only
     simp at hcond
     exact ⟨used, hused, hcond.1, hcond.2⟩
 
+/-- What a frame publishes for hit testing. `setAside` is the content of the index the last compiled
+    frame published (none after a failed frame used it up or before the first frame); `collected` is what
+    this frame collected. The index set aside is published again only when it holds the same content. -/
+def publishedHitTestContent {α : Type} [DecidableEq α] (setAside : Option α) (collected : α) : α :=
+  match setAside with
+  | some last => if last = collected then last else collected
+  | none => collected
+
+/-- `src/ProGPU.Scene/Compositor.cs` (L872-L910): `PublishHitTestIndex` publishes the index of the last
+    frame again or builds a new one, and either way the published index holds exactly what this frame
+    collected (`src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs` L349-L358, `Describes`, compares
+    all primitives and all path segments). -/
+theorem compositor_hit_test_index_publish_holds_collected_content
+    {α : Type} [DecidableEq α] (setAside : Option α) (collected : α) :
+    publishedHitTestContent setAside collected = collected := by
+  cases setAside with
+  | none => rfl
+  | some last =>
+    by_cases hsame : last = collected
+    · simp [publishedHitTestContent, hsame]
+    · simp [publishedHitTestContent, hsame]
+
+/-- The edges `PathAtlas.CompilePath` gives a closed figure of line segments: one per segment, then a
+    closing edge when the figure does not already end at its start. -/
+def closedLineFigureEdges {α : Type} [DecidableEq α] (start : α) (points : List α) : List (α × α) :=
+  let rec edges (current : α) : List α → List (α × α) × α
+    | [] => ([], current)
+    | point :: rest => let (tail, last) := edges point rest; ((current, point) :: tail, last)
+  let (body, last) := edges start points
+  if last = start then body else body ++ [(last, start)]
+
+/-- The edges `CompileTrianglePath` writes without building a path. -/
+def triangleEdges {α : Type} [DecidableEq α] (p1 p2 p3 : α) : List (α × α) :=
+  if p3 = p1 then [(p1, p2), (p2, p3)] else [(p1, p2), (p2, p3), (p3, p1)]
+
+/-- `src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs` (L917-L937): `CompileTrianglePath` writes the edges that
+    compiling the closed figure `p1 -> p2 -> p3` (`RenderCommandGeometryCache.CreateTrianglePath`) gives,
+    two when the triangle ends where it starts and three otherwise. Used for uncached quad triangles and for
+    the join triangles of `src/ProGPU.Scene/GpuRenderCommandHitTestCache.SourceJoins.cs` (L187). -/
+theorem gpu_render_command_hit_test_cache_triangle_edges_equal_compiled_figure
+    {α : Type} [DecidableEq α] (p1 p2 p3 : α) :
+    triangleEdges p1 p2 p3 = closedLineFigureEdges p1 [p2, p3] ∧
+    2 ≤ (triangleEdges p1 p2 p3).length ∧ (triangleEdges p1 p2 p3).length ≤ 3 := by
+  by_cases hclosed : p3 = p1
+  · simp [triangleEdges, closedLineFigureEdges, closedLineFigureEdges.edges, hclosed]
+  · simp [triangleEdges, closedLineFigureEdges, closedLineFigureEdges.edges, hclosed]
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03
