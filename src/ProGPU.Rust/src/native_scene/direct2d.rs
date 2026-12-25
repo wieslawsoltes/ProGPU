@@ -7,6 +7,7 @@ use wire::constants::{SCENE_NO_INDEX as NO_INDEX, *};
 
 mod bitmap;
 mod brush;
+mod device_context;
 mod drawing;
 mod geometry_objects;
 mod glyph_outline_target;
@@ -18,6 +19,7 @@ mod text;
 mod text_layout;
 pub use bitmap::*;
 pub use brush::*;
+pub use device_context::*;
 pub use drawing::{Direct2dGeometry, Direct2dStrokeStyle};
 pub use geometry_objects::*;
 pub use layers::*;

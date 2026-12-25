@@ -117,7 +117,7 @@
     {
       "path": "src/ProGPU.Direct2D",
       "domain": "geometryRayTracing",
-      "fileCount": 5,
+      "fileCount": 7,
       "primaryLaw": "ProGpuLean.Src.ProGPUDirect2D.Root.direct2d_recorder_target_positive_area"
     },
     {
@@ -213,7 +213,7 @@
     {
       "path": "src/ProGPU.Native/include",
       "domain": "coreAbi",
-      "fileCount": 28,
+      "fileCount": 29,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
     },
     {
@@ -231,7 +231,7 @@
     {
       "path": "src/ProGPU.Native/src/Direct2D",
       "domain": "geometryRayTracing",
-      "fileCount": 33,
+      "fileCount": 34,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Direct2D.Root.d2d_scope_rejects_mismatch"
     },
     {
@@ -273,7 +273,7 @@
     {
       "path": "src/ProGPU.Native/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 206,
+      "fileCount": 207,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {
@@ -381,7 +381,7 @@
     {
       "path": "src/ProGPU.Rust/src/native_scene",
       "domain": "sceneCompositor",
-      "fileCount": 313,
+      "fileCount": 314,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"
     },
     {
@@ -453,7 +453,7 @@
     {
       "path": "src/ProGPU.Rust/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 149,
+      "fileCount": 150,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.Tests.Root.rust_tests_ray_tracing_luma_bounds"
     },
     {

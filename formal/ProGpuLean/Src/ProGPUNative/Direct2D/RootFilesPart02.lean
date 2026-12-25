@@ -35,4 +35,11 @@ theorem progpu_native_direct2d_adapters_stride_align_idempotent (n a : Nat) (ha 
     ProGpuLean.Core.Models.FileInvariants.alignUp (ProGpuLean.Core.Models.FileInvariants.alignUp n a) a = ProGpuLean.Core.Models.FileInvariants.alignUp n a :=
   ⟨ProGpuLean.Core.Models.FileInvariants.align_up_ge ha, ProGpuLean.Core.Models.FileInvariants.align_up_dvd ha, ProGpuLean.Core.Models.FileInvariants.align_up_idempotent ha⟩
 
+/-- `src/ProGPU.Native/src/Direct2D/progpu_native_direct2d_portable.cpp` (L150-L210): progpu_native_direct2d_portable.cpp: portable Direct2D 1.1 C ABI wrapper handles close fail-closed, strictly advance generation, and keep repeated close closed. -/
+theorem progpu_native_direct2d_portable_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUNative.Direct2D.RootFilesPart02

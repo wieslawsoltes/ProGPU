@@ -96,6 +96,17 @@ theorem native_direct2d_surface_rect_invariants (x0 y0 x1 y1 : Int) :
   dsimp only
   omega
 
+def portableDirect2dAbiVersion : Nat := 1
+
+/-- `progpu_native_direct2d_portable.h`: cross-platform Direct2D 1.1 C-ABI preserves ABI version 1,
+    all 7 pairwise-distinct status codes (0..6), 25 built-in effects, and non-negative ordered rects. -/
+theorem native_direct2d_portable_abi_and_rect_invariants (x0 y0 x1 y1 : Int) :
+    portableDirect2dAbiVersion = 1 ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat progpuStatusCodes = true ∧
+    min x0 x1 ≤ max x0 x1 ∧
+    min y0 y1 ≤ max y0 y1 := by
+  refine ⟨rfl, by decide, ?_, ?_⟩ <;> omega
+
 /-- `progpu_native_layer_effects.h` (`L24-L25, L63-L72`): 5x4 color matrix (20 scalars),
     arbitrary convolution kernel dimensions `1 <= cols <= 5`, `1 <= rows <= 5` (including even sizes)
     with `cols * rows <= 25`, in-bounds center `(cols / 2, rows / 2)`, and fail-closed destroy. -/

@@ -89,6 +89,23 @@ public sealed unsafe class ProGpuDirect2DSceneRecorder : SafeHandleZeroOrMinusOn
     }
 
     /// <summary>
+    /// Creates a cross-platform portable Direct2D 1.1 scene device context
+    /// backed by <c>progpu_native_direct2d_portable</c> on Linux, macOS, and Windows.
+    /// </summary>
+    public static ProGpuPortableDirect2DDeviceContext CreatePortable(
+        ulong sceneId,
+        ulong generation,
+        ProGpuDirect2DRecorderTarget target,
+        uint dxgiFormat = 87U,
+        uint alphaMode = 1U) =>
+        ProGpuPortableDirect2DDeviceContext.CreateStandalone(
+            sceneId,
+            generation,
+            target,
+            dxgiFormat,
+            alphaMode);
+
+    /// <summary>
     /// Returns one caller-owned ID2D1CommandSink1 reference for native COM calls or
     /// ID2D1CommandList::Stream. The returned reference has its own lifetime; it
     /// does not grant concurrent mutation permission. Balance BeginDraw/EndDraw
