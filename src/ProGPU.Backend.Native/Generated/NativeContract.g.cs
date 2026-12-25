@@ -1204,4 +1204,30 @@ internal static unsafe partial class NativeMethods
         internal SceneShaderAffineFrame Frame;
         internal SceneShaderEffect Program;
     }
+
+    // Native source: progpu_native_memory_budget_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct MemoryBudgetOptions
+    {
+        internal uint StructSize;
+        internal uint Flags;
+        internal ulong MaxGpuBytes;
+        internal ulong MaxStagingBytes;
+        internal ulong SuspendTargetBytes;
+    }
+
+    // Native source: progpu_native_frame_alloc_stats.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct FrameAllocStats
+    {
+        internal uint StructSize;
+        internal uint ZeroAllocEnabled;
+        internal ulong SteadyStateFrames;
+        internal ulong HeapAllocsLastFrame;
+        internal ulong HeapAllocsTotal;
+        internal ulong RingBufferCapacityBytes;
+        internal ulong RingBufferPeakBytes;
+        internal uint RingSlotCount;
+        internal uint ActiveRingSlot;
+    }
 }

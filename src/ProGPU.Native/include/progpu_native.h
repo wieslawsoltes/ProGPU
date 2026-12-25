@@ -23,7 +23,11 @@ enum {
     PROGPU_NATIVE_ABI_VERSION = 5U,
     PROGPU_NATIVE_BACKEND_ABI_WGPU_NATIVE_2024_05 = 1U,
     PROGPU_NATIVE_BACKEND_ABI_DAWN_WEBSCENE_2026_07 = 2U,
-    PROGPU_NATIVE_BACKEND_ABI_BROWSER_WEBGPU_2025_10 = 3U
+    PROGPU_NATIVE_BACKEND_ABI_BROWSER_WEBGPU_2025_10 = 3U,
+    PROGPU_NATIVE_BACKEND_ABI_D3D12_2026_12 = 4U,
+    PROGPU_NATIVE_BACKEND_ABI_VULKAN_2026_12 = 5U,
+    PROGPU_NATIVE_BACKEND_ABI_METAL_2026_12 = 6U,
+    PROGPU_NATIVE_BACKEND_ABI_CUSTOM_SPI_2026_12 = 7U
 };
 
 /* Capability masks are explicitly 64-bit C constants. Anonymous enum
@@ -84,6 +88,12 @@ enum {
 #define PROGPU_NATIVE_CAPABILITY_WPF_MIL_CHANNEL (UINT64_C(1) << 52U)
 #define PROGPU_NATIVE_CAPABILITY_GROUP_BOX_BLUR (UINT64_C(1) << 53U)
 #define PROGPU_NATIVE_CAPABILITY_SEMANTIC_MESH_3D_MATERIALS (UINT64_C(1) << 54U)
+#define PROGPU_NATIVE_CAPABILITY_D3D12_NATIVE (UINT64_C(1) << 55U)
+#define PROGPU_NATIVE_CAPABILITY_EXTERNAL_COMMAND_LIST (UINT64_C(1) << 56U)
+#define PROGPU_NATIVE_CAPABILITY_XBOX_GDKX_SHIM (UINT64_C(1) << 57U)
+#define PROGPU_NATIVE_CAPABILITY_MEMORY_BUDGET_GOVERNANCE (UINT64_C(1) << 58U)
+#define PROGPU_NATIVE_CAPABILITY_ZERO_ALLOC_FRAME_MODE (UINT64_C(1) << 59U)
+#define PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI (UINT64_C(1) << 60U)
 
 #if defined(__cplusplus)
 enum : uint32_t {
@@ -4330,6 +4340,72 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_wait_prewarm(
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_gpu_memory_snapshot(
     progpu_native_engine* engine,
     progpu_native_gpu_memory_snapshot* snapshot);
+
+/*
+ * VRAM budget governance, Xbox Suspend/Constrained trim, zero-allocation steady-state
+ * frame mode, and PIX / RenderDoc / Tracy GPU profiler marker hooks (Epic E1.6).
+ */
+/* PROGPU_CSHARP_STRUCT: NativeMethods.MemoryBudgetOptions */
+typedef struct progpu_native_memory_budget_options {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t max_gpu_bytes;
+    uint64_t max_staging_bytes;
+    uint64_t suspend_target_bytes;
+} progpu_native_memory_budget_options;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.FrameAllocStats */
+typedef struct progpu_native_frame_alloc_stats {
+    uint32_t struct_size;
+    uint32_t zero_alloc_enabled;
+    uint64_t steady_state_frames;
+    uint64_t heap_allocs_last_frame;
+    uint64_t heap_allocs_total;
+    uint64_t ring_buffer_capacity_bytes;
+    uint64_t ring_buffer_peak_bytes;
+    uint32_t ring_slot_count;
+    uint32_t active_ring_slot;
+} progpu_native_frame_alloc_stats;
+
+typedef enum progpu_native_profiler_backend {
+    PROGPU_NATIVE_PROFILER_NONE = 0U,
+    PROGPU_NATIVE_PROFILER_PIX = 1U,
+    PROGPU_NATIVE_PROFILER_RENDERDOC = 2U,
+    PROGPU_NATIVE_PROFILER_TRACY = 3U,
+    PROGPU_NATIVE_PROFILER_CUSTOM = 4U
+} progpu_native_profiler_backend;
+
+typedef struct progpu_native_profiler_hooks {
+    uint32_t struct_size;
+    uint32_t backend;
+    uint32_t flags;
+    uint32_t reserved;
+    void* user_data;
+    void (*begin_event)(void* user_data, uint32_t color_rgba, const char* label);
+    void (*end_event)(void* user_data);
+    void (*set_marker)(void* user_data, uint32_t color_rgba, const char* label);
+} progpu_native_profiler_hooks;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_memory_budget(
+    progpu_native_engine* engine,
+    const progpu_native_memory_budget_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_memory_budget(
+    const progpu_native_engine* engine,
+    progpu_native_memory_budget_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_trim_for_suspend(
+    progpu_native_engine* engine,
+    uint64_t* freed_bytes);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_zero_alloc_mode(
+    progpu_native_engine* engine,
+    uint8_t enabled,
+    uint64_t ring_capacity_bytes);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_frame_alloc_stats(
+    const progpu_native_engine* engine,
+    progpu_native_frame_alloc_stats* stats);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_profiler_hooks(
+    progpu_native_engine* engine,
+    const progpu_native_profiler_hooks* hooks);
+
 /* Owner-thread query of this engine's actual live device. Caller initializes
  * exact struct_size and version 1. Failure leaves all output bytes unchanged. */
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_cache_raster_limits(

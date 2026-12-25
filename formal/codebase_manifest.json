@@ -3,13 +3,13 @@
     {
       "path": "bindings/rust/progpu-native",
       "domain": "backendsRuntime",
-      "fileCount": 7,
+      "fileCount": 8,
       "primaryLaw": "ProGpuLean.Bindings.Rust.ProGPUNative.Root.scope_save_restore_roundtrip"
     },
     {
       "path": "bindings/rust/progpu-native-sys",
       "domain": "backendsRuntime",
-      "fileCount": 47,
+      "fileCount": 48,
       "primaryLaw": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"
     },
     {
@@ -213,13 +213,13 @@
     {
       "path": "src/ProGPU.Native/include",
       "domain": "coreAbi",
-      "fileCount": 26,
+      "fileCount": 28,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
     },
     {
       "path": "src/ProGPU.Native/src/Backend",
       "domain": "sceneCompositor",
-      "fileCount": 79,
+      "fileCount": 83,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"
     },
     {
@@ -273,7 +273,7 @@
     {
       "path": "src/ProGPU.Native/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 205,
+      "fileCount": 206,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {
@@ -381,7 +381,7 @@
     {
       "path": "src/ProGPU.Rust/src/native_scene",
       "domain": "sceneCompositor",
-      "fileCount": 313,
+      "fileCount": 314,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"
     },
     {
@@ -525,7 +525,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 479,
+      "fileCount": 480,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {

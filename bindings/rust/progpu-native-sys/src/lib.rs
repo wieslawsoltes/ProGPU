@@ -61,6 +61,11 @@ pub mod pipelines {
     include!("pipelines.rs");
 }
 
+/// Gaming / DX12 / Vulkan / Metal / Custom RHI SPI & memory-budget / profiler C ABI bindings.
+pub mod gaming {
+    include!("gaming.rs");
+}
+
 /// The JS-WebGPU binary bridge and canvas swap chain on wasm32-unknown-emscripten
 /// (zero `wgpu` crate, zero `emdawnwebgpu`).
 #[cfg(target_os = "emscripten")]

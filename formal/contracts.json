@@ -23618,6 +23618,62 @@
       "file": "src/ProGPU.Rust/raytracing/src/lib.rs",
       "pattern": "pub\\ enum\\ RayTracingError\\ \\{",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.lib_ray_tracing_error_discriminants_valid"
+    },
+    {
+      "id": "native_dx12.adapter_abi_and_frames",
+      "file": "src/ProGPU.Native/include/progpu_native_dx12.h",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_dx12_adapter_and_frames_in_flight",
+      "pattern": "PROGPU_NATIVE_DX12_ADAPTER_ABI_VERSION\\s*=\\s*1U",
+      "description": "Native DX12 adapter header declares ABI v1 and 3-frame ring constant."
+    },
+    {
+      "id": "native_rhi_interop.custom_spi_version",
+      "file": "src/ProGPU.Native/include/progpu_native_rhi_interop.h",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_rhi_interop_and_custom_spi_gate",
+      "pattern": "PROGPU_RHI_CUSTOM_SPI_VERSION\\s*=\\s*1U",
+      "description": "RHI interop header declares Vulkan/Metal external interop and Custom Partner RHI SPI v1."
+    },
+    {
+      "id": "native_backend.rhi_upload_ring",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_rhi.hpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.rhi_upload_ring_alignment_and_slot_bounds",
+      "pattern": "kMinUploadAlignment\\s*=\\s*256U",
+      "description": "Internal RHI upload ring enforces 256-byte alignment and 3-frame max slots."
+    },
+    {
+      "id": "native_backend.dx12_external_zero_submit",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_dx12.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.dx12_external_command_list_zero_extra_submissions",
+      "pattern": "metrics->submission_count\\s*=\\s*engine->is_external\\s*\\?\\s*0U\\s*:\\s*1U",
+      "description": "External DX12 command-list injection performs zero extra ExecuteCommandLists submissions."
+    },
+    {
+      "id": "rust_engine.rhi_ring_alignment",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/rhi.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_rhi_upload_ring_and_memory_budget_bounds",
+      "pattern": "pub\\s+const\\s+RHI_MIN_UPLOAD_ALIGNMENT:\\s*u64\\s*=\\s*256",
+      "description": "Pure-Rust RHI upload ring enforces 256-byte upload alignment and 3-frame slot rotation."
+    },
+    {
+      "id": "rust_sys.gaming_capabilities",
+      "file": "bindings/rust/progpu-native-sys/src/gaming.rs",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.gaming_abi_constants_and_capabilities_disjoint",
+      "pattern": "PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI:\\s*u64\\s*=\\s*1u64\\s*<<\\s*60",
+      "description": "Rust progpu-native-sys gaming bindings declare disjoint capability bitmasks 55..60."
+    },
+    {
+      "id": "rust_native.gaming_memory_budget",
+      "file": "bindings/rust/progpu-native/src/gaming.rs",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNative.Root.gaming_memory_budget_valid_iff",
+      "pattern": "pub\\s+const\\s+fn\\s+is_valid\\(&self\\)\\s*->\\s*bool",
+      "description": "Safe Rust MemoryBudget wrapper enforces suspend_target_bytes <= max_gpu_bytes."
+    },
+    {
+      "id": "csharp_native.gaming_capabilities",
+      "file": "src/ProGPU.Backend.Native/NativeRendererTypes.cs",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.Root.backend_native_gaming_capabilities_disjoint",
+      "pattern": "public\\s+const\\s+ulong\\s+CustomRhiSpi\\s*=\\s*1UL\\s*<<\\s*60",
+      "description": "C# NativeGamingCapabilities matches native C ABI capability bits 55..60."
     }
   ]
 }
