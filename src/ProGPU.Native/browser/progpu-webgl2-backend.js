@@ -431,9 +431,13 @@ class GlTexture {
     constructor(device, desc, surfaceEntry = null) {
         this.id = _nextObjectId++;
         this.device = device;
-        this.width = Math.max(1, desc.size?.width ?? desc.width ?? 1);
-        this.height = Math.max(1, desc.size?.height ?? desc.height ?? 1);
-        this.depthOrArrayLayers = Math.max(1, desc.size?.depthOrArrayLayers ?? 1);
+        const sz = desc.size;
+        const sw = Array.isArray(sz) ? sz[0] : (sz?.width ?? desc.width ?? 1);
+        const sh = Array.isArray(sz) ? (sz[1] ?? 1) : (sz?.height ?? desc.height ?? 1);
+        const sd = Array.isArray(sz) ? (sz[2] ?? 1) : (sz?.depthOrArrayLayers ?? 1);
+        this.width = Math.max(1, sw);
+        this.height = Math.max(1, sh);
+        this.depthOrArrayLayers = Math.max(1, sd);
         this.mipLevelCount = Math.max(1, desc.mipLevelCount ?? 1);
         this.sampleCount = Math.max(1, desc.sampleCount ?? 1);
         this.format = desc.format || "rgba8unorm";
@@ -912,8 +916,25 @@ class GlRenderPassRecorder {
     setPipeline(pipeline) {
         this.cmds.push(CMD_SET_PIPELINE, pipeline);
     }
-    setBindGroup(groupIndex, bindGroup, dynamicOffsets) {
-        const offs = dynamicOffsets && dynamicOffsets.length > 0 ? dynamicOffsets.slice() : null;
+    setBindGroup(groupIndex, bindGroup, dynamicOffsets, dynamicOffsetsDataStart, dynamicOffsetsDataLength) {
+        let offs = null;
+        if (dynamicOffsets) {
+            if (dynamicOffsetsDataStart !== undefined) {
+                const len = dynamicOffsetsDataLength ?? 0;
+                if (len > 0) {
+                    offs = new Array(len);
+                    for (let i = 0; i < len; i++) {
+                        offs[i] = dynamicOffsets[dynamicOffsetsDataStart + i] >>> 0;
+                    }
+                }
+            } else if (dynamicOffsets.length > 0) {
+                const len = dynamicOffsets.length;
+                offs = new Array(len);
+                for (let i = 0; i < len; i++) {
+                    offs[i] = dynamicOffsets[i] >>> 0;
+                }
+            }
+        }
         this.cmds.push(CMD_SET_BIND_GROUP, groupIndex, bindGroup, offs);
     }
     setVertexBuffer(slot, buffer, offset = 0, size = undefined) {
@@ -1685,10 +1706,11 @@ export class WebGL2GpuDevice {
         if (!tex || tex.destroyed || !tex.glTex) return;
         const gl = this.gl;
         const mip = destination.mipLevel || 0;
-        const ox = destination.origin?.x || 0;
-        const oy = destination.origin?.y || 0;
-        const w = copySize?.width ?? tex.width;
-        const h = copySize?.height ?? tex.height;
+        const orig = destination.origin;
+        const ox = Array.isArray(orig) ? (orig[0] || 0) : (orig?.x || 0);
+        const oy = Array.isArray(orig) ? (orig[1] || 0) : (orig?.y || 0);
+        const w = Array.isArray(copySize) ? (copySize[0] ?? tex.width) : (copySize?.width ?? tex.width);
+        const h = Array.isArray(copySize) ? (copySize[1] ?? tex.height) : (copySize?.height ?? tex.height);
         if (w <= 0 || h <= 0) return;
 
         const dataOff = dataLayout?.offset || 0;
@@ -1746,8 +1768,9 @@ export class WebGL2GpuDevice {
         if (!tex || tex.destroyed || !tex.glTex || !source?.source) return;
         const gl = this.gl;
         const mip = destination.mipLevel || 0;
-        const ox = destination.origin?.x || 0;
-        const oy = destination.origin?.y || 0;
+        const orig = destination.origin;
+        const ox = Array.isArray(orig) ? (orig[0] || 0) : (orig?.x || 0);
+        const oy = Array.isArray(orig) ? (orig[1] || 0) : (orig?.y || 0);
         this._bindTempTex(tex.glTex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
@@ -2254,10 +2277,11 @@ export class WebGL2GpuDevice {
         const buf = dst?.buffer;
         if (!tex || !buf || tex.destroyed) return;
         const gl = this.gl;
-        const w = extent?.width ?? tex.width;
-        const h = extent?.height ?? tex.height;
-        const sx = src.origin?.x || 0;
-        const sy = src.origin?.y || 0;
+        const w = Array.isArray(extent) ? (extent[0] ?? tex.width) : (extent?.width ?? tex.width);
+        const h = Array.isArray(extent) ? (extent[1] ?? tex.height) : (extent?.height ?? tex.height);
+        const orig = src.origin;
+        const sx = Array.isArray(orig) ? (orig[0] || 0) : (orig?.x || 0);
+        const sy = Array.isArray(orig) ? (orig[1] || 0) : (orig?.y || 0);
         const bpp = tex.fmtInfo.bpp;
         const bytesPerRow = dst.bytesPerRow || (w * bpp);
         const rowLenPx = Math.floor(bytesPerRow / bpp);
@@ -2295,12 +2319,14 @@ export class WebGL2GpuDevice {
         const dTex = dst?.texture;
         if (!sTex || !dTex || sTex.destroyed || dTex.destroyed) return;
         const gl = this.gl;
-        const w = extent?.width ?? sTex.width;
-        const h = extent?.height ?? sTex.height;
-        const sx = src.origin?.x || 0;
-        const sy = src.origin?.y || 0;
-        const dx = dst.origin?.x || 0;
-        const dy = dst.origin?.y || 0;
+        const w = Array.isArray(extent) ? (extent[0] ?? sTex.width) : (extent?.width ?? sTex.width);
+        const h = Array.isArray(extent) ? (extent[1] ?? sTex.height) : (extent?.height ?? sTex.height);
+        const sOrig = src.origin;
+        const dOrig = dst.origin;
+        const sx = Array.isArray(sOrig) ? (sOrig[0] || 0) : (sOrig?.x || 0);
+        const sy = Array.isArray(sOrig) ? (sOrig[1] || 0) : (sOrig?.y || 0);
+        const dx = Array.isArray(dOrig) ? (dOrig[0] || 0) : (dOrig?.x || 0);
+        const dy = Array.isArray(dOrig) ? (dOrig[1] || 0) : (dOrig?.y || 0);
         const sMip = src.mipLevel || 0;
         const dMip = dst.mipLevel || 0;
 
