@@ -3613,11 +3613,12 @@ whole-frame limit is consequently 320 changed pixels while retaining a strict
 2. **Implemented:** add the minimal portable Canvas
    device/render-target/drawing-session API and pass pinned SimpleSample source
    plus live headless native pixels on Metal and D3D12.
-3. **Geometry analysis and realization implemented:** add image and
-   layer-opacity brushes,
-   bitmap file/buffer APIs, text-format/layout, and existing-effect
-   adapters;
-   promote each pinned ExampleGallery group only after differential parity.
+3. **Implemented:** image and layer-opacity brushes, multi-format/alpha
+   bitmap file/buffer APIs (`StbImageSharp` + PNG/BMP codec),
+   `Microsoft.Graphics.Canvas.Text` (`CanvasTextFormat`, `CanvasTextLayout`,
+   `CanvasFontFace`, `CanvasTypography`), full `CanvasGeometry` analysis and
+   realization (`CanvasCachedGeometry`, `CanvasGradientMesh`), and
+   `Microsoft.Graphics.Canvas.Effects`.
 4. **Foundation and typed loss domain implemented:** create the genuine Windows
    Direct2D COM resource domain and synchronized shared-DXGI target, bind its
    producer lifecycle to Dawn import and Win2D factory/resource-wrapper
@@ -3626,10 +3627,14 @@ whole-frame limit is consequently 320 changed pixels while retaining a strict
    new-device reconstruction in the Windows VM.
 5. Add WinUI, LibreWPF, and Avalonia controls as host adapters over the same
    Canvas/scene core.
-6. Expand effects, sprite batching, SVG/ink/virtual bitmap, and custom effects
-   according to measured application demand. Native custom COM effects remain
-   Windows-only; portable custom effects use typed WGSL/HLSL-translated ProGPU
-   shader contracts.
+6. **Implemented:** full cross-platform `Microsoft.Graphics.Canvas.Effects`
+   graph (color, tone, transfer, blur, morphology, convolution, shadow,
+   26-mode blend, composite, transform, displacement, turbulence, diffuse &
+   specular lighting, and portable `PixelShaderEffect`), `CanvasSpriteBatch`,
+   `CanvasSwapChain`, `CanvasVirtualBitmap`, `CanvasImage` histogram/save
+   helpers, and `Microsoft.Graphics.Canvas.Svg` DOM & vector rendering. Native
+   custom COM effects remain Windows-only; portable custom effects use typed
+   WGSL/HLSL-translated ProGPU shader contracts.
 
 The `Microsoft.Direct3D.D3D12` NuGet package remains useful for the native
 Windows D3D12/Agility SDK oracle lane. It does not provide Direct2D or make

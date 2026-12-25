@@ -320,24 +320,18 @@ public sealed class CanvasDevice : ICanvasResourceCreator, IDisposable
         {
             if (!_managedCompositors.TryGetValue(targetFormat, out Compositor? managed))
             {
-                managed = new Compositor(Context, targetFormat);
+                managed = new Compositor(
+                    Context,
+                    targetFormat,
+                    new CompositorOptions { PrimarySampleCount = 1 });
                 _managedCompositors.Add(targetFormat, managed);
             }
 
-            if (!preserveTarget)
-            {
-                GpuTextureClearer.Clear(
-                    target,
-                    new Silk.NET.WebGPU.Color(
-                        clearColor.X,
-                        clearColor.Y,
-                        clearColor.Z,
-                        clearColor.W));
-            }
+            managed.ClearColor = clearColor;
+            managed.PreserveTarget = preserveTarget;
 
             var visual = new DrawingVisual();
             visual.Context.DrawPicture(picture);
-            managed.PreserveTarget = true;
             uint logicalWidth = Math.Max(1U, (uint)MathF.Round(target.Width / dpiScale));
             uint logicalHeight = Math.Max(1U, (uint)MathF.Round(target.Height / dpiScale));
             unsafe
