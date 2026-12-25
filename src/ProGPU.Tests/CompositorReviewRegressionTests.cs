@@ -6708,6 +6708,63 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
         Assert.True(compositor.TryHitTestPoint(new Vector2(25f, 25f), out hit) && hit.HasHit);
     }
 
+    [Fact]
+    public unsafe void CompositorSharesTheUnchangedArraysOfTheLastIndexWhenHitContentChanges()
+    {
+        using var window = new HeadlessWindow(60, 60);
+        using var target = new GpuTexture(window.Context, 60, 60, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "GPU Hit Test Share Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var brush = new SolidColorBrush(Vector4.One);
+        var visual = new DrawingVisual();
+        void Draw(bool otherHalf, float rectangleSize)
+        {
+            visual.Context.Clear();
+            visual.Context.DrawPath(brush, null, otherHalf
+                ? HitTestTriangle(new(20f, 20f), new(0f, 20f), new(20f, 0f))
+                : HitTestTriangle(new(0f, 0f), new(20f, 0f), new(0f, 20f)));
+            visual.Context.DrawRectangle(brush, null, new Rect(30f, 30f, rectangleSize, rectangleSize));
+        }
+
+        Draw(otherHalf: false, rectangleSize: 10f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var first = compositor.LastHitTestIndex!;
+        Assert.NotEqual(0, first.PathSegmentSpan.Length);
+
+        // Only the rectangle changed: other primitives, the same path segments.
+        Draw(otherHalf: false, rectangleSize: 20f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var second = compositor.LastHitTestIndex!;
+        Assert.NotSame(first, second);
+        Assert.False(first.PrimitiveSpan == second.PrimitiveSpan);
+        Assert.True(first.PathSegmentSpan == second.PathSegmentSpan);
+        Assert.True(HitsAt(compositor, 3f, 3f));
+        Assert.False(HitsAt(compositor, 17f, 17f));
+        Assert.True(HitsAt(compositor, 45f, 45f));
+
+        // Only the triangle's edges changed: the same primitives and tree, other path segments.
+        Draw(otherHalf: true, rectangleSize: 20f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var third = compositor.LastHitTestIndex!;
+        Assert.NotSame(second, third);
+        Assert.True(second.PrimitiveSpan == third.PrimitiveSpan);
+        Assert.True(second.NodeSpan == third.NodeSpan);
+        Assert.True(second.PrimitiveIndexSpan == third.PrimitiveIndexSpan);
+        Assert.False(second.PathSegmentSpan == third.PathSegmentSpan);
+        Assert.False(HitsAt(compositor, 3f, 3f));
+        Assert.True(HitsAt(compositor, 17f, 17f));
+        Assert.True(HitsAt(compositor, 45f, 45f));
+
+        // Both changed: nothing to take.
+        Draw(otherHalf: false, rectangleSize: 10f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var fourth = compositor.LastHitTestIndex!;
+        Assert.False(third.PrimitiveSpan == fourth.PrimitiveSpan);
+        Assert.False(third.PathSegmentSpan == fourth.PathSegmentSpan);
+        Assert.True(HitsAt(compositor, 3f, 3f));
+        Assert.False(HitsAt(compositor, 45f, 45f));
+    }
+
     private static PathGeometry HitTestTriangle(Vector2 a, Vector2 b, Vector2 c)
     {
         var path = new PathGeometry();
