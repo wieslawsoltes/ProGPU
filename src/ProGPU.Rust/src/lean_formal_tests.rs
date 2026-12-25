@@ -234,7 +234,7 @@ fn differential_native_scissor_intersection_against_lean_oracle() {
 }
 
 /// Cross-validates shader proofs (Schrage 32-bit MINSTD PRNG from `OpenTypeShaping.wgsl`,
-/// DirectX binding map injectivity, and 136-shader catalog completeness) against `ProGpuLean` oracle.
+/// DirectX binding map injectivity, and 139-shader catalog completeness) against `ProGpuLean` oracle.
 #[test]
 fn differential_shader_invariants_against_lean_oracle() {
     let seeds: &[u32] = &[
@@ -267,7 +267,7 @@ fn differential_shader_invariants_against_lean_oracle() {
     }
 
     queries.push("shader_count".to_string());
-    expected.push("136".to_string());
+    expected.push("139".to_string());
 
     if let Some(lines) = query_lean_oracle(&queries) {
         for (exp, got) in expected.iter().zip(lines.iter()) {
