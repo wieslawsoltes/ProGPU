@@ -23588,6 +23588,84 @@
       "file": "src/ProGPU.Rust/raytracing/src/lib.rs",
       "pattern": "pub\\ enum\\ RayTracingError\\ \\{",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.lib_ray_tracing_error_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_backend.adapter_policy_score_candidate",
+      "file": "src/ProGPU.Backend/WgpuAdapterSelectionDiagnostics.cs",
+      "pattern": "public static int ScoreCandidate\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.adapter_rank_hardware_strictly_above_cpu"
+    },
+    {
+      "id": "src.pro_gpu_backend.adapter_policy_hardware_qualification_disjoint",
+      "file": "src/ProGPU.Backend/WgpuAdapterSelectionDiagnostics.cs",
+      "pattern": "public static bool IsHardwareQualificationAdmissible\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.software_telemetry_disjoint_from_hardware_qualification"
+    },
+    {
+      "id": "src.pro_gpu_backend.wgpu_context_validate_selected_adapter",
+      "file": "src/ProGPU.Backend/WgpuContext.cs",
+      "pattern": "WgpuAdapterSelectionPolicy\\.ValidateSelectedAdapter\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.Root.adapter_forced_fallback_selects_cpu_only"
+    },
+    {
+      "id": "src.pro_gpu_backend_dawn.offscreen_validate_selected_adapter",
+      "file": "src/ProGPU.Backend.Dawn/DawnGpuContext.Offscreen.cs",
+      "pattern": "WgpuAdapterSelectionPolicy\\.ValidateSelectedAdapter\\(",
+      "law": "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_software_adapter_policy_sound"
+    },
+    {
+      "id": "src.pro_gpu_backend_dawn.presentation_validate_selected_adapter",
+      "file": "src/ProGPU.Backend.Dawn/DawnNativePresentation.cs",
+      "pattern": "WgpuAdapterSelectionPolicy\\.ValidateSelectedAdapter\\(",
+      "law": "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_software_adapter_policy_sound"
+    },
+    {
+      "id": "src.pro_gpu_avalonia_rendering.dawn_target_observed_presentation_path",
+      "file": "src/ProGPU.Avalonia.Rendering/DawnNativeWindowRenderTarget.cs",
+      "pattern": "WgpuAdapterSelectionPolicy\\.FormatObservedPresentationPath\\(",
+      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_observed_presentation_path_software_tag"
+    },
+    {
+      "id": "src.pro_gpu_avalonia_rendering.drawing_context_observed_presentation_path",
+      "file": "src/ProGPU.Avalonia.Rendering/AvaloniaDrawingContext.cs",
+      "pattern": "WgpuAdapterSelectionPolicy\\.FormatObservedPresentationPath\\(",
+      "law": "ProGpuLean.Src.ProGPUAvaloniaRendering.Root.avalonia_observed_presentation_path_software_tag"
+    },
+    {
+      "id": "src.pro_gpu_android.targets_progpuandroid004_rejects_vrooom",
+      "file": "src/ProGPU.Android/buildTransitive/ProGPU.Android.targets",
+      "pattern": "Code=\"PROGPUANDROID004\"",
+      "law": "ProGpuLean.Src.ProGPUAndroid.Root.android_progpuandroid004_rejects_app_bundled_vrooom"
+    },
+    {
+      "id": "src.pro_gpu_rust.renderer_score_adapter_candidate",
+      "file": "src/ProGPU.Rust/src/renderer.rs",
+      "pattern": "pub fn score_adapter_candidate\\(",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Root.rust_adapter_policy_hardware_precedence_and_telemetry"
+    },
+    {
+      "id": "src.pro_gpu_native.header_adapter_score_candidate",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "progpu_native_adapter_score_candidate\\(",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_core_adapter_policy_abi_parity"
+    },
+    {
+      "id": "src.pro_gpu_native.impl_adapter_score_candidate",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native.cpp",
+      "pattern": "progpu_native_adapter_score_candidate\\(",
+      "law": "ProGpuLean.Api.NativeCoreCApi.native_core_adapter_policy_abi_parity"
+    },
+    {
+      "id": "bindings.progpu_native_sys.adapter_score_candidate_ffi",
+      "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
+      "pattern": "pub fn progpu_native_adapter_score_candidate\\(",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.native_sys_adapter_policy_ffi_symbols_distinct"
+    },
+    {
+      "id": "src.pro_gpu_native_benchmarks.vrooom_diagnostics_apply_cli_flags",
+      "file": "src/ProGPU.Native.Benchmarks/Program.cs",
+      "pattern": "VrooomBenchmarkDiagnostics\\.ApplyCliFlags\\(args\\)",
+      "law": "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_vrooom_kill_stages_and_pgpr_magic_valid"
     }
   ]
 }

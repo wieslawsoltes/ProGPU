@@ -50,4 +50,16 @@ theorem webgpu_header_pin_sha256_valid :
     isValidSha256Hex webgpuHeaderSha256 = true := by
   decide
 
+def adapterPolicyFfiSymbols : List String := [
+  "progpu_native_adapter_identify_software_driver",
+  "progpu_native_adapter_score_candidate",
+  "progpu_native_adapter_format_software_telemetry",
+  "progpu_native_adapter_is_hardware_qualified"
+]
+
+theorem native_sys_adapter_policy_ffi_symbols_distinct :
+    adapterPolicyFfiSymbols.length = 4 ∧
+    adapterPolicyFfiSymbols.Pairwise (· ≠ ·) := by
+  decide
+
 end ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root

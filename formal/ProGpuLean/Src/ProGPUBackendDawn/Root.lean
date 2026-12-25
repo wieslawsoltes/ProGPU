@@ -53,4 +53,26 @@ theorem dawn_vulkan_alpha_mode_accepts_opaque_or_lone_inherit (modes : List Nat)
       exact ⟨by decide, Or.inr ⟨rfl, rfl⟩⟩
     · cases hSel
 
+/-- Dawn offscreen & native presentation software-driver policy validation
+    (`DawnGpuContext.Offscreen.cs`, `DawnNativePresentation.cs`).
+    `pref`: 0=Auto, 1=PreferVrooom, 2=PreferLavapipe, 3=DisallowSoftware;
+    `kind`: 0=None, 1=GoogleVrooom, 2=MesaLavapipe, 3=OtherSoftware. -/
+def dawnValidateSoftwareAdapter (isCpu : Bool) (kind : Nat) (forceFallback : Bool) (pref : Nat) : Bool :=
+  if forceFallback && !isCpu then false
+  else if !isCpu then true
+  else if pref == 3 then false
+  else if pref == 1 then kind == 1
+  else if pref == 2 then kind == 2
+  else true
+
+theorem dawn_software_adapter_policy_sound (kind : Nat) :
+    dawnValidateSoftwareAdapter true kind false 3 = false ∧
+    dawnValidateSoftwareAdapter false kind true 0 = false ∧
+    dawnValidateSoftwareAdapter true 1 true 1 = true ∧
+    dawnValidateSoftwareAdapter true 2 true 1 = false ∧
+    dawnValidateSoftwareAdapter true 2 true 2 = true ∧
+    dawnValidateSoftwareAdapter true 1 true 2 = false := by
+  unfold dawnValidateSoftwareAdapter
+  simp
+
 end ProGpuLean.Src.ProGPUBackendDawn.Root

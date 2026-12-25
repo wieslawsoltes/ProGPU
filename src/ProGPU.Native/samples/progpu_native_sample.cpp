@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -154,9 +155,38 @@ bool request_device(
         std::cerr << "WebGPU adapter enumeration failed.\n";
         return false;
     }
-    std::size_t selected = 0U;
+    auto to_native_adapter_type = [](WGPUAdapterType t) noexcept -> uint32_t {
+        switch (t) {
+            case WGPUAdapterType_DiscreteGPU: return PROGPU_NATIVE_ADAPTER_DISCRETE_GPU;
+            case WGPUAdapterType_IntegratedGPU: return PROGPU_NATIVE_ADAPTER_INTEGRATED_GPU;
+            case WGPUAdapterType_CPU: return PROGPU_NATIVE_ADAPTER_CPU;
+            default: return PROGPU_NATIVE_ADAPTER_UNKNOWN;
+        }
+    };
+    const char* sw_env = std::getenv("PROGPU_SOFTWARE_ADAPTER");
+    const uint8_t force_fallback =
+        (sw_env != nullptr && *sw_env != '\0' && std::strcmp(sw_env, "0") != 0 &&
+         std::strcmp(sw_env, "false") != 0 && std::strcmp(sw_env, "off") != 0)
+            ? 1U
+            : 0U;
+    uint32_t sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO;
+    const char* pref_env = std::getenv("PROGPU_SOFTWARE_DRIVER");
+    if (pref_env == nullptr || *pref_env == '\0') {
+        pref_env = sw_env;
+    }
+    if (pref_env != nullptr) {
+        if (std::strcmp(pref_env, "vrooom") == 0) {
+            sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM;
+        } else if (std::strcmp(pref_env, "lavapipe") == 0 ||
+                   std::strcmp(pref_env, "llvmpipe") == 0) {
+            sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE;
+        } else if (std::strcmp(pref_env, "disallow") == 0) {
+            sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW;
+        }
+    }
+
+    std::size_t selected = written;
     if (!adapter_filter.empty()) {
-        selected = written;
         for (std::size_t index = 0U; index < written; ++index) {
             if (adapters[index] == nullptr) continue;
             WGPUAdapterProperties properties{};
@@ -164,6 +194,24 @@ bool request_device(
             if (properties.name != nullptr && adapter_filter == properties.name) {
                 selected = index;
                 break;
+            }
+        }
+    } else {
+        int32_t best_score = -1;
+        for (std::size_t index = 0U; index < written; ++index) {
+            if (adapters[index] == nullptr) continue;
+            WGPUAdapterProperties properties{};
+            wgpuAdapterGetProperties(adapters[index], &properties);
+            const int32_t score = progpu_native_adapter_score_candidate(
+                to_native_adapter_type(properties.adapterType),
+                properties.name,
+                properties.driverDescription,
+                0U,
+                force_fallback,
+                sw_pref);
+            if (score > best_score) {
+                best_score = score;
+                selected = index;
             }
         }
     }
@@ -176,6 +224,21 @@ bool request_device(
         return false;
     }
     adapter = adapters[selected];
+    {
+        WGPUAdapterProperties selected_props{};
+        wgpuAdapterGetProperties(adapter, &selected_props);
+        char tag[96]{};
+        progpu_native_adapter_format_software_telemetry(
+            to_native_adapter_type(selected_props.adapterType),
+            selected_props.name,
+            selected_props.driverDescription,
+            0U,
+            tag,
+            sizeof(tag));
+        std::cerr << "[ProGPUNative] selected adapter='"
+                  << (selected_props.name ? selected_props.name : "")
+                  << "' telemetry='" << tag << "'." << std::endl;
+    }
 
     WGPUDeviceDescriptor descriptor{};
     descriptor.label = "ProGPU native sample device";
@@ -663,7 +726,8 @@ int main(int argc, char** argv) {
     WGPUInstanceExtras extras{};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
     extras.backends = platform_backends();
-    extras.flags = WGPUInstanceFlag_Validation;
+    extras.flags = WGPUInstanceFlag_Validation
+        | WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter;
     WGPUInstanceDescriptor instance_descriptor{};
     instance_descriptor.nextInChain = &extras.chain;
     std::cerr << "[ProGPUNative] creating WebGPU instance." << std::endl;

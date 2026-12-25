@@ -18,9 +18,23 @@ public sealed unsafe partial class DawnGpuContext
     /// keeps presentation on D3D12 (Win32) or Vulkan (Xlib/Wayland).
     /// </remarks>
     public static DawnGpuContext CreateNativePresentation(
-        DawnNativeWindowSource source)
+        DawnNativeWindowSource source) =>
+        CreateNativePresentation(
+            source,
+            forceFallbackAdapter: WgpuAdapterSelectionPolicy.ReadForceFallbackAdapterFromEnvironment(),
+            softwareDriverPreference: WgpuAdapterSelectionPolicy.ReadSoftwareDriverPreferenceFromEnvironment());
+
+    public static DawnGpuContext CreateNativePresentation(
+        DawnNativeWindowSource source,
+        bool forceFallbackAdapter,
+        WgpuSoftwareDriverPreference softwareDriverPreference = WgpuSoftwareDriverPreference.Auto)
     {
         ArgumentNullException.ThrowIfNull(source);
+        if (forceFallbackAdapter && softwareDriverPreference == WgpuSoftwareDriverPreference.DisallowSoftware)
+        {
+            throw new NotSupportedException(
+                "ForceFallbackAdapter cannot be combined with WgpuSoftwareDriverPreference.DisallowSoftware.");
+        }
 
         W.InstanceFeatureName timedWaitAny =
             W.InstanceFeatureName.TimedWaitAny;
@@ -58,7 +72,45 @@ public sealed unsafe partial class DawnGpuContext
                 instance,
                 source.BackendType,
                 compatibilitySurface,
-                source.BackendName);
+                source.BackendName,
+                forceFallbackAdapter);
+            string adapterName = source.BackendName;
+            string adapterDescription = string.Empty;
+            SW.AdapterType adapterType = SW.AdapterType.Unknown;
+            uint vendorId = 0;
+            uint deviceId = 0;
+            var information = new AdapterInfoFFI();
+            try
+            {
+                if (adapter.GetInfo(&information) == W.Status.Success)
+                {
+                    adapterType = information.AdapterType switch
+                    {
+                        W.AdapterType.DiscreteGPU => SW.AdapterType.DiscreteGpu,
+                        W.AdapterType.IntegratedGPU => SW.AdapterType.IntegratedGpu,
+                        W.AdapterType.CPU => SW.AdapterType.Cpu,
+                        _ => SW.AdapterType.Unknown
+                    };
+                    string queriedName = Message(information.Device);
+                    if (!string.IsNullOrEmpty(queriedName))
+                    {
+                        adapterName = queriedName;
+                    }
+                    adapterDescription = Message(information.Description);
+                    vendorId = information.VendorID;
+                    deviceId = information.DeviceID;
+                }
+            }
+            finally
+            {
+                WebGPU_FFI.AdapterInfoFreeMembers(information);
+            }
+            WgpuAdapterSelectionPolicy.ValidateSelectedAdapter(
+                adapterType,
+                adapterName,
+                adapterDescription,
+                forceFallbackAdapter,
+                softwareDriverPreference);
             NativeSurfaceCapabilities capabilities =
                 QuerySurfaceCapabilities(
                     compatibilitySurface,
@@ -222,7 +274,11 @@ public sealed unsafe partial class DawnGpuContext
                     supportsTextureFormatsTier1,
                 adapterBackendType:
                     ToSilkBackendType(source.BackendType),
-                adapterName: source.BackendName);
+                adapterName: adapterName,
+                adapterType: adapterType,
+                adapterDriverDescription: adapterDescription,
+                adapterVendorId: vendorId,
+                adapterDeviceId: deviceId);
             if (context.IsDeviceLost)
                 throw new InvalidOperationException("The requested Dawn device was lost during initialization.");
             lifetime = null;
@@ -359,11 +415,13 @@ public sealed unsafe partial class DawnGpuContext
         InstanceHandle instance,
         W.BackendType backendType,
         SurfaceHandle compatibleSurface,
-        string backendName)
+        string backendName,
+        bool forceFallbackAdapter = false)
     {
         var options = new RequestAdapterOptionsFFI
         {
             BackendType = backendType,
+            ForceFallbackAdapter = forceFallbackAdapter,
             PowerPreference = W.PowerPreference.HighPerformance,
             CompatibleSurface = compatibleSurface
         };

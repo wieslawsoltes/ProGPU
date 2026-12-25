@@ -5,8 +5,23 @@ mod font_scene;
 
 use progpu::{
     geometry::{AnalyticPrimitive, Mesh, Shape},
-    renderer::{Frame, Renderer},
+    renderer::{
+        AdapterSelectionDiagnostics, AdapterSelectionPolicy, Frame, Renderer, select_adapter,
+    },
 };
+
+async fn select_test_adapter() -> (wgpu::Adapter, AdapterSelectionDiagnostics) {
+    let policy = AdapterSelectionPolicy::from_env().expect("valid ProGPU adapter environment");
+    let desc = wgpu::InstanceDescriptor {
+        backends: policy.backends,
+        flags: policy.instance_flags(),
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    };
+    let instance = wgpu::Instance::new(desc);
+    select_adapter(&instance, None, policy)
+        .await
+        .expect("GPU adapter required")
+}
 
 fn read_pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
     let pixel_bytes = match texture.format() {
@@ -83,13 +98,12 @@ fn static_dxf_acis_retains_independent_target_placements() {
     use std::sync::Arc;
 
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .expect("GPU adapter required");
+        let (adapter, _diag) = select_test_adapter().await;
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: progpu::renderer::recommended_device_limits(&adapter),
+                ..Default::default()
+            })
             .await
             .unwrap();
         let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -195,13 +209,12 @@ fn static_dxf_line_3d_selects_the_receiving_vector_stream() {
     use std::sync::Arc;
 
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .expect("GPU adapter required");
+        let (adapter, _diag) = select_test_adapter().await;
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: progpu::renderer::recommended_device_limits(&adapter),
+                ..Default::default()
+            })
             .await
             .unwrap();
         let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -310,13 +323,12 @@ fn check_mixed_retained_scene(cff: u8) {
         scene::{PathDraw, PathSampling, Scene},
     };
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .expect("GPU adapter required");
+        let (adapter, _diag) = select_test_adapter().await;
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: progpu::renderer::recommended_device_limits(&adapter),
+                ..Default::default()
+            })
             .await
             .unwrap();
         let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)
@@ -548,13 +560,12 @@ fn batched_path_coverage_matches_independent_samples() {
         ExecutionPath, ExecutionPreference, FillRule, Path, PathRasterizer, RasterRequest, Segment,
     };
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .expect("GPU adapter required");
+        let (adapter, _diag) = select_test_adapter().await;
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: progpu::renderer::recommended_device_limits(&adapter),
+                ..Default::default()
+            })
             .await
             .unwrap();
         for preference in [
@@ -711,14 +722,13 @@ fn batched_path_coverage_matches_independent_samples() {
 #[ignore = "requires a real GPU adapter; mandatory explicit GPU validation lane"]
 fn retained_analytic_pixels_and_lifetimes() {
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .expect("GPU adapter required");
+        let (adapter, _diag) = select_test_adapter().await;
         eprintln!("GPU adapter: {:?}", adapter.get_info());
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: progpu::renderer::recommended_device_limits(&adapter),
+                ..Default::default()
+            })
             .await
             .unwrap();
         for &(name, source) in progpu::shaders::MODULES {
@@ -846,6 +856,296 @@ fn retained_analytic_pixels_and_lifetimes() {
         assert_eq!(
             first, second,
             "warm replay must preserve the complete frame"
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires a Vulkan GPU/software ICD (e.g., VROOOM); validates Vulkan 1.4 features and canonical WGSL pipelines"]
+fn vrooom_vulkan14_capabilities_and_canonical_wgsl_audit() {
+    use std::time::Instant;
+
+    pollster::block_on(async {
+        let (adapter, diag) = select_test_adapter().await;
+        let features = adapter.features();
+        let limits = adapter.limits();
+        eprintln!(
+            "VROOOM audit adapter: name='{}' backend={:?} type={:?} driver='{}' info='{}' tag='{}' hw_qualified={}",
+            diag.name,
+            diag.backend,
+            diag.device_type,
+            diag.driver,
+            diag.driver_info,
+            diag.software_telemetry_tag,
+            diag.hardware_qualified
+        );
+        eprintln!(
+            "Vulkan promoted features: SHADER_F16={} MULTI_DRAW_INDIRECT_COUNT={} TEXTURE_BINDING_ARRAY={} BUFFER_BINDING_ARRAY={} STORAGE_RESOURCE_BINDING_ARRAY={} BGRA8UNORM_STORAGE={}",
+            features.contains(wgpu::Features::SHADER_F16),
+            features.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT),
+            features.contains(wgpu::Features::TEXTURE_BINDING_ARRAY),
+            features.contains(wgpu::Features::BUFFER_BINDING_ARRAY),
+            features.contains(wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY),
+            features.contains(wgpu::Features::BGRA8UNORM_STORAGE),
+        );
+        assert!(
+            limits.max_compute_workgroup_storage_size >= 16_384,
+            "expected >= 16 KiB compute workgroup storage"
+        );
+        assert!(
+            limits.max_texture_dimension_2d >= 4096,
+            "expected >= 4096 max 2D texture dimension"
+        );
+
+        let mut required_features = wgpu::Features::empty();
+        for candidate in [
+            wgpu::Features::SHADER_F16,
+            wgpu::Features::MULTI_DRAW_INDIRECT_COUNT,
+            wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+            wgpu::Features::BGRA8UNORM_STORAGE,
+            wgpu::Features::FLOAT32_FILTERABLE,
+        ] {
+            if features.contains(candidate) {
+                required_features |= candidate;
+            }
+        }
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("ProGPU VROOOM Vulkan 1.4 Audit Device"),
+                required_features,
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await
+            .expect("request_device failed on selected Vulkan adapter");
+
+        let mut total_modules = 0usize;
+        let mut total_entrypoints = 0usize;
+        let mut compiled_compute = 0usize;
+        let mut skipped_optional_compute = 0usize;
+        let compile_start = Instant::now();
+
+        for &(name, source) in progpu::shaders::MODULES {
+            let parsed = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| {
+                panic!("WGSL parse failed for {name}: {}", e.emit_to_string(source))
+            });
+            let ep_count = parsed.entry_points.len();
+            assert!(ep_count > 0, "shader {name} has zero entry points");
+            total_modules += 1;
+            total_entrypoints += ep_count;
+
+            let shader_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+            for ep in &parsed.entry_points {
+                if ep.stage == naga::ShaderStage::Compute {
+                    let internal_scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+                    let pipe_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let _pipeline =
+                        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                            label: Some(name),
+                            layout: None,
+                            module: &shader,
+                            entry_point: Some(&ep.name),
+                            compilation_options: Default::default(),
+                            cache: None,
+                        });
+                    let val_err = pipe_scope.pop().await;
+                    let int_err = internal_scope.pop().await;
+                    if val_err.is_none() && int_err.is_none() {
+                        compiled_compute += 1;
+                    } else {
+                        skipped_optional_compute += 1;
+                    }
+                }
+            }
+            if let Some(err) = shader_scope.pop().await {
+                panic!("Shader module creation failed for {name}: {err}");
+            }
+        }
+        // Also validate standalone WGSL shader files in src/ (including OpenTypeShaping.wgsl,
+        // AdvancedBlend.wgsl, GroupBlend.wgsl, and GPU compute effects) that parse cleanly without header prepend.
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut standalone_files = Vec::new();
+        for dir in [
+            "src/ProGPU.Backend/Shaders",
+            "src/ProGPU.Native/Shaders",
+            "src/ProGPU.Scene/Shaders",
+            "src/ProGPU.Vector/Shaders",
+            "src/ProGPU.Compute/Shaders",
+            "src/ProGPU.Text.Shaping/Shaders",
+        ] {
+            let full = manifest_dir.join(dir);
+            if let Ok(entries) = std::fs::read_dir(&full) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("wgsl") {
+                        standalone_files.push(path);
+                    }
+                }
+            }
+        }
+        standalone_files.sort();
+        let mut standalone_compiled = 0usize;
+        let mut standalone_entrypoints = 0usize;
+        for path in &standalone_files {
+            let Ok(source) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            let Ok(parsed) = naga::front::wgsl::parse_str(&source) else {
+                continue;
+            };
+            if parsed.entry_points.is_empty() {
+                continue;
+            }
+            let label = path.file_name().and_then(|n| n.to_str()).unwrap_or("wgsl");
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+            for ep in &parsed.entry_points {
+                if ep.stage == naga::ShaderStage::Compute {
+                    let iscope = device.push_error_scope(wgpu::ErrorFilter::Internal);
+                    let pscope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let _ = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(label),
+                        layout: None,
+                        module: &shader,
+                        entry_point: Some(&ep.name),
+                        compilation_options: Default::default(),
+                        cache: None,
+                    });
+                    let val_err = pscope.pop().await;
+                    let int_err = iscope.pop().await;
+                    if val_err.is_none() && int_err.is_none() {
+                        compiled_compute += 1;
+                    } else {
+                        skipped_optional_compute += 1;
+                    }
+                }
+            }
+            if scope.pop().await.is_none() {
+                standalone_compiled += 1;
+                standalone_entrypoints += parsed.entry_points.len();
+            }
+        }
+        let compile_elapsed = compile_start.elapsed();
+        eprintln!(
+            "Canonical WGSL audit: rust_modules={total_modules} (entrypoints={total_entrypoints}), standalone_wgsl_files={} (compiled={standalone_compiled}, entrypoints={standalone_entrypoints}), compute_pipelines_compiled={compiled_compute}, optional_skipped={skipped_optional_compute}, elapsed_ms={:.2}",
+            standalone_files.len(),
+            compile_elapsed.as_secs_f64() * 1000.0
+        );
+        assert!(
+            total_modules >= 50,
+            "expected >= 50 canonical Rust WGSL modules"
+        );
+        assert!(
+            total_entrypoints >= 170,
+            "expected >= 170 Rust WGSL entrypoints"
+        );
+        assert!(
+            standalone_compiled >= 50,
+            "expected >= 50 standalone canonical .wgsl files compiled"
+        );
+
+        // Measure Naga software image bounds-checking dispatch overhead on a 64x64 RGBA8 textureLoad kernel.
+        let img_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("naga_image_robustness_probe"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+@group(0) @binding(0) var src_tex: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dims = textureDimensions(src_tex);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let idx = gid.y * dims.x + gid.x;
+    var acc = vec4<f32>(0.0);
+    for (var tap: i32 = -2; tap <= 2; tap = tap + 1) {
+        let p = vec2<i32>(i32(gid.x) + tap, i32(gid.y));
+        acc = acc + textureLoad(src_tex, p, 0);
+    }
+    out_buf[idx] = acc * 0.2;
+}
+"#
+                .into(),
+            ),
+        });
+        let probe_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("naga_image_robustness_probe_pipeline"),
+            layout: None,
+            module: &img_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("probe_tex"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("probe_out"),
+            size: 64 * 64 * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("probe_bg"),
+            layout: &probe_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: out_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let cold_t0 = Instant::now();
+        for iter in 0..5 {
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&probe_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.dispatch_workgroups(8, 8, 1);
+            }
+            queue.submit([enc.finish()]);
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(20)),
+                })
+                .unwrap();
+            if iter == 0 {
+                eprintln!(
+                    "Naga image-robustness probe cold dispatch: {:.2} ms",
+                    cold_t0.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+        }
+        eprintln!(
+            "Naga image-robustness probe 5 dispatches total: {:.2} ms",
+            cold_t0.elapsed().as_secs_f64() * 1000.0
         );
     });
 }

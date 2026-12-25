@@ -278,6 +278,25 @@ public sealed class AndroidNativeLibraryStagingTests
         Assert.DoesNotContain("PROGPUANDROID", result.Output, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("vulkan.vrooom.so", "android-arm64")]
+    [InlineData("vulkan.vrooom.so", "android-x64")]
+    [InlineData("libvulkan_vrooom.so", "android-x64")]
+    public async Task RejectsAppBundledVrooomSoftwareVulkanLibrary(string libraryFileName, string rid)
+    {
+        using StagingFixture fixture = new();
+        fixture.Properties["RuntimeIdentifier"] = rid;
+        fixture.AddLibrary("dawn", "source", rid);
+        string disallowed = fixture.AddMarker(Path.Combine(fixture.Root, "vendor", Abi(rid), libraryFileName));
+        fixture.AddExistingLibrary(disallowed, rid, "disallowed-vrooom");
+
+        BuildResult result = await fixture.RunAsync();
+
+        result.RequireFailure("PROGPUANDROID004");
+        Assert.Contains(libraryFileName, result.Output, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("execmem", result.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string Abi(string rid) => rid == "android-arm64" ? "arm64-v8a" : "x86_64";
     private static string OtherRid(string rid) => rid == "android-arm64" ? "android-x64" : "android-arm64";
     private static bool SamePath(string left, string right) => string.Equals(

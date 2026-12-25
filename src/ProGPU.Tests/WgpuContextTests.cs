@@ -1154,4 +1154,80 @@ public sealed class WgpuContextTests
             SilkMarshal.Free(labelPtr);
         }
     }
+
+    [Fact]
+    public void AdapterSelectionPolicyRanksHardwareStrictlyAboveCpuAndTagsSoftwareTelemetry()
+    {
+        var candidates = new (AdapterType Type, string Name, string Driver, uint DriverId)[]
+        {
+            (AdapterType.Cpu, "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)", "VROOOM", WgpuAdapterSelectionPolicy.GoogleVrooomDriverId),
+            (AdapterType.Cpu, "llvmpipe (LLVM 20.1.2, 256 bits)", "Mesa", 0u),
+            (AdapterType.IntegratedGpu, "Intel Iris Xe", "Intel", 0u),
+            (AdapterType.DiscreteGpu, "NVIDIA RTX 4090", "NVIDIA", 0u),
+        };
+
+        // Default discovery must rank DiscreteGpu > IntegratedGpu > Cpu (VK_ADD_DRIVER_FILES safety).
+        int bestDefault = WgpuAdapterSelectionPolicy.SelectBestCandidateIndex(
+            candidates,
+            static c => (c.Type, c.Name, c.Driver, c.DriverId),
+            forceFallbackAdapter: false,
+            WgpuSoftwareDriverPreference.Auto);
+        Assert.Equal(3, bestDefault);
+
+        int discreteScore = WgpuAdapterSelectionPolicy.ScoreCandidate(
+            AdapterType.DiscreteGpu, "NVIDIA", "NVIDIA", forceFallbackAdapter: false);
+        int integratedScore = WgpuAdapterSelectionPolicy.ScoreCandidate(
+            AdapterType.IntegratedGpu, "Intel", "Intel", forceFallbackAdapter: false);
+        int vrooomDefaultScore = WgpuAdapterSelectionPolicy.ScoreCandidate(
+            AdapterType.Cpu, "VROOOM", "VROOOM", forceFallbackAdapter: false, WgpuSoftwareDriverPreference.PreferVrooom, 39u);
+        Assert.True(discreteScore > integratedScore);
+        Assert.True(integratedScore > vrooomDefaultScore);
+
+        // Forced software selection filters strictly to CPU and selects explicit VROOOM vs Lavapipe.
+        int bestVrooom = WgpuAdapterSelectionPolicy.SelectBestCandidateIndex(
+            candidates,
+            static c => (c.Type, c.Name, c.Driver, c.DriverId),
+            forceFallbackAdapter: true,
+            WgpuSoftwareDriverPreference.PreferVrooom);
+        Assert.Equal(0, bestVrooom);
+
+        int bestLavapipe = WgpuAdapterSelectionPolicy.SelectBestCandidateIndex(
+            candidates,
+            static c => (c.Type, c.Name, c.Driver, c.DriverId),
+            forceFallbackAdapter: true,
+            WgpuSoftwareDriverPreference.PreferLavapipe);
+        Assert.Equal(1, bestLavapipe);
+
+        Assert.Equal(-1, WgpuAdapterSelectionPolicy.ScoreCandidate(
+            AdapterType.DiscreteGpu, "NVIDIA", "NVIDIA", forceFallbackAdapter: true));
+        Assert.Equal(-1, WgpuAdapterSelectionPolicy.ScoreCandidate(
+            AdapterType.Cpu, "VROOOM", "VROOOM", forceFallbackAdapter: false, WgpuSoftwareDriverPreference.DisallowSoftware, 39u));
+
+        // Software telemetry labels are disjoint from hardware qualification admission.
+        var vrooomDiag = new WgpuAdapterSelectionDiagnostics(
+            "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)",
+            BackendType.Vulkan,
+            AdapterType.Cpu,
+            "Vulkan Rust Out-of-Order Machine v0.1 (Cranelift Wave=64)",
+            WgpuAdapterSelectionPolicy.GoogleVrooomVendorId,
+            0x56520001u,
+            false,
+            WgpuAdapterSelectionReason.RequiredFallback);
+        Assert.True(vrooomDiag.IsSoftwareAdapter);
+        Assert.Equal(WgpuSoftwareDriverKind.GoogleVrooom, vrooomDiag.SoftwareDriverKind);
+        Assert.Equal("[Software: Google VROOOM CPU 0.0.0.0]", vrooomDiag.SoftwareTelemetryTag);
+        Assert.False(vrooomDiag.IsHardwareQualified);
+
+        string observed = WgpuAdapterSelectionPolicy.FormatObservedPresentationPath("DawnVulkanXlib", vrooomDiag);
+        Assert.Equal("DawnVulkanXlib [Software: Google VROOOM CPU 0.0.0.0]", observed);
+        Assert.False(WgpuAdapterSelectionPolicy.IsHardwareQualificationAdmissible(observed, AdapterType.Cpu));
+        Assert.False(WgpuAdapterSelectionPolicy.IsHardwareQualificationAdmissible(observed, AdapterType.DiscreteGpu));
+        Assert.True(WgpuAdapterSelectionPolicy.IsHardwareQualificationAdmissible("DawnVulkanXlib", AdapterType.DiscreteGpu));
+
+        // CLI argument parsing for --software-adapter and --software-driver.
+        Assert.True(WgpuAdapterSelectionPolicy.TryParseCommandLineArguments(
+            ["--software-adapter=vrooom"], out bool forced, out WgpuSoftwareDriverPreference pref));
+        Assert.True(forced);
+        Assert.Equal(WgpuSoftwareDriverPreference.PreferVrooom, pref);
+    }
 }

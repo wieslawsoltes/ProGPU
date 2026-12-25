@@ -33,4 +33,17 @@ theorem avalonia_y_offset_negation_involution (y : Int) :
   unfold openTypeYUpToAvaloniaYDown
   omega
 
+/-- Observed presentation path formatter (`DawnNativeWindowRenderTarget.cs`,
+    `AvaloniaDrawingContext.cs`): empty tag preserves hardware path verbatim;
+    non-empty software telemetry tag strictly appends `" " ++ tag`. -/
+def formatObservedPresentationPath (basePath tag : String) : String :=
+  if tag.isEmpty then basePath else basePath ++ (" " ++ tag)
+
+theorem avalonia_observed_presentation_path_software_tag (basePath : String) :
+    formatObservedPresentationPath basePath "" = basePath ∧
+    formatObservedPresentationPath basePath "[Software: Google VROOOM CPU 0.0.0.0]" =
+      basePath ++ " [Software: Google VROOOM CPU 0.0.0.0]" := by
+  unfold formatObservedPresentationPath
+  simp
+
 end ProGpuLean.Src.ProGPUAvaloniaRendering.Root

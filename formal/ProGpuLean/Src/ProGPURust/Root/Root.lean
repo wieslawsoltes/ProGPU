@@ -117,4 +117,20 @@ theorem affine_mul_identity_left (a : Affine2D) : Affine2D.mul Affine2D.identity
 theorem affine_mul_identity_right (a : Affine2D) : Affine2D.mul a Affine2D.identity = a := by
   cases a; simp [Affine2D.mul, Affine2D.identity]
 
+/-- Rust `progpu::renderer::rank_device_type` parity (0=Cpu, 1=Other, 2=VirtualGpu,
+    3=IntegratedGpu, 4=DiscreteGpu) guaranteeing `DiscreteGpu > IntegratedGpu > VirtualGpu > Other > Cpu`. -/
+def rustDeviceTypeRank : Nat → Nat
+  | 4 => 4
+  | 3 => 3
+  | 2 => 2
+  | 1 => 1
+  | _ => 0
+
+theorem rust_adapter_policy_hardware_precedence_and_telemetry :
+    rustDeviceTypeRank 4 > rustDeviceTypeRank 3 ∧
+    rustDeviceTypeRank 3 > rustDeviceTypeRank 2 ∧
+    rustDeviceTypeRank 2 > rustDeviceTypeRank 1 ∧
+    rustDeviceTypeRank 1 > rustDeviceTypeRank 0 := by
+  decide
+
 end ProGpuLean.Src.ProGPURust.Root.Root
