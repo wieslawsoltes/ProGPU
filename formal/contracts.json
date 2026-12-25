@@ -23744,6 +23744,13 @@
       "law": "ProGpuLean.Src.ProGPURust.Root.Files.shaders_lifecycle_close_fail_closed",
       "pattern": "pub\\s+const\\s+NATIVE_HDR_COMPOSITE:\\s*&str\\s*=\\s*native_shader!\\(\"NativeHdrComposite\"\\)",
       "description": "Rust canonical shader registry includes NativeHdrComposite, NativeFsrReactiveMask, and NativeColorVisionPostProcess."
+    },
+    {
+      "id": "rust_browser.canonical_shader_inventory",
+      "file": "src/ProGPU.Rust/browser/test.mjs",
+      "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
+      "pattern": "check\\(shaders\\s*===\\s*53,",
+      "description": "Browser WebGPU shader validation verifies all 53 canonical WGSL modules on PR #608."
     }
   ]
 }
