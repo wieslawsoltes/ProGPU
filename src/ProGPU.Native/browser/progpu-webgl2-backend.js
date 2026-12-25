@@ -353,20 +353,31 @@ class GlBuffer {
             } else {
                 const y0 = Math.floor(dStart / SB_ROW_BYTES);
                 const y1 = Math.min(this.sbHeight, Math.ceil(dEnd / SB_ROW_BYTES));
-                const fullEndRow = Math.min(y1, Math.floor(shadow.byteLength / SB_ROW_BYTES));
-                if (fullEndRow > y0) {
-                    const rows = fullEndRow - y0;
-                    const u32 = new Uint32Array(shadow.buffer, shadow.byteOffset + y0 * SB_ROW_BYTES, rows * SB_ROW_TEXELS * 4);
-                    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, SB_ROW_TEXELS, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, u32);
-                }
-                if (y1 > fullEndRow) {
-                    // Partial final row: copy into reusable 32KB row scratch
-                    const rowOff = fullEndRow * SB_ROW_BYTES;
-                    const rem = Math.max(0, shadow.byteLength - rowOff);
-                    const scratchU8 = this.device._sbRowScratchU8;
-                    if (rem > 0) scratchU8.set(shadow.subarray(rowOff, rowOff + rem), 0);
-                    if (rem < SB_ROW_BYTES) scratchU8.fill(0, rem, SB_ROW_BYTES);
-                    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, fullEndRow, SB_ROW_TEXELS, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, this.device._sbRowScratchU32);
+                if (y1 - y0 === 1) {
+                    const rowOff = y0 * SB_ROW_BYTES;
+                    const x0 = (dStart - rowOff) >> 4;
+                    const x1 = Math.min(SB_ROW_TEXELS, (dEnd - rowOff) >> 4);
+                    const w = x1 - x0;
+                    if (w > 0) {
+                        const u32 = new Uint32Array(shadow.buffer, shadow.byteOffset + dStart, w * 4);
+                        gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, w, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, u32);
+                    }
+                } else {
+                    const fullEndRow = Math.min(y1, Math.floor(shadow.byteLength / SB_ROW_BYTES));
+                    if (fullEndRow > y0) {
+                        const rows = fullEndRow - y0;
+                        const u32 = new Uint32Array(shadow.buffer, shadow.byteOffset + y0 * SB_ROW_BYTES, rows * SB_ROW_TEXELS * 4);
+                        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, SB_ROW_TEXELS, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, u32);
+                    }
+                    if (y1 > fullEndRow) {
+                        // Partial final row: copy into reusable 32KB row scratch
+                        const rowOff = fullEndRow * SB_ROW_BYTES;
+                        const rem = Math.max(0, shadow.byteLength - rowOff);
+                        const scratchU8 = this.device._sbRowScratchU8;
+                        if (rem > 0) scratchU8.set(shadow.subarray(rowOff, rowOff + rem), 0);
+                        if (rem < SB_ROW_BYTES) scratchU8.fill(0, rem, SB_ROW_BYTES);
+                        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, fullEndRow, SB_ROW_TEXELS, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, this.device._sbRowScratchU32);
+                    }
                 }
             }
             this.dirtyStart = 0;
@@ -416,7 +427,20 @@ class GlBuffer {
         if (this.destroyed) return;
         this.destroyed = true;
         const gl = this.device.gl;
-        if (this.arrayBuf) { gl.deleteBuffer(this.arrayBuf); this.arrayBuf = null; }
+        if (this.arrayBuf) {
+            const uboBufs = this.device._boundUboBuf;
+            if (uboBufs) {
+                for (let s = 0; s < uboBufs.length; s++) {
+                    if (uboBufs[s] === this.arrayBuf) {
+                        uboBufs[s] = null;
+                        this.device._boundUboOff[s] = -1;
+                        this.device._boundUboSz[s] = -1;
+                    }
+                }
+            }
+            gl.deleteBuffer(this.arrayBuf);
+            this.arrayBuf = null;
+        }
         if (this.indexBuf) { gl.deleteBuffer(this.indexBuf); this.indexBuf = null; }
         if (this.storageTex) {
             this.device._forgetTexture(this.storageTex);
@@ -830,6 +854,20 @@ class GlRenderPipeline {
     getOrCreateVao(vbufs, voffs, ibuf, firstInstance, baseVertex) {
         const gl = this.device.gl;
         const vbCount = this.vertexBuffers.length;
+        if (vbCount === 0 && !ibuf) {
+            if (!this._emptyVao) this._emptyVao = gl.createVertexArray();
+            return this._emptyVao;
+        }
+        if (vbCount === 1) {
+            const vb0 = vbufs[0];
+            const layout0 = this.vertexBuffers[0];
+            const eff0 = (voffs[0] || 0) + (layout0.isInstance ? firstInstance : baseVertex) * layout0.arrayStride;
+            const iId = ibuf ? ibuf.id : 0;
+            const vId = vb0 ? vb0.id : 0;
+            if (this._lastVao && this._lastVaoI === iId && this._lastVaoV0 === vId && this._lastVaoO0 === eff0) {
+                return this._lastVao;
+            }
+        }
         let key = ibuf ? String(ibuf.id) : "0";
         for (let slot = 0; slot < vbCount; slot++) {
             const vb = vbufs[slot];
@@ -841,12 +879,25 @@ class GlRenderPipeline {
             key += `|${vb ? vb.id : 0}:${effOff}`;
         }
         let vao = this.vaoCache.get(key);
-        if (vao !== undefined) return vao;
+        if (vao !== undefined) {
+            if (vbCount === 1) {
+                const vb0 = vbufs[0];
+                const layout0 = this.vertexBuffers[0];
+                this._lastVao = vao;
+                this._lastVaoI = ibuf ? ibuf.id : 0;
+                this._lastVaoV0 = vb0 ? vb0.id : 0;
+                this._lastVaoO0 = (voffs[0] || 0) + (layout0.isInstance ? firstInstance : baseVertex) * layout0.arrayStride;
+            }
+            return vao;
+        }
 
-        if (this._vaoOrder.length >= 32) {
+        if (this._vaoOrder.length >= 256) {
             const oldestKey = this._vaoOrder.shift();
             const oldVao = this.vaoCache.get(oldestKey);
-            if (oldVao) gl.deleteVertexArray(oldVao);
+            if (oldVao) {
+                if (this._lastVao === oldVao) this._lastVao = null;
+                gl.deleteVertexArray(oldVao);
+            }
             this.vaoCache.delete(oldestKey);
         }
 
@@ -1367,6 +1418,11 @@ export class WebGL2GpuDevice {
         this._curDepthWrite = null;
         this._curDepthFunc = -1;
         this._curStencilTest = null;
+        this._curPolyOffsetEnabled = false;
+        this._curPolyFactor = 0;
+        this._curPolyUnits = 0;
+        this._curMinD = 0;
+        this._curMaxD = 1;
         this._curScissorEnabled = false;
         this._curScissorX = -1;
         this._curScissorY = -1;
@@ -1378,6 +1434,9 @@ export class WebGL2GpuDevice {
         this._curVpH = -1;
         this._boundTextures = new Array(this._maxTexUnits).fill(null);
         this._boundSamplers = new Array(this._maxTexUnits).fill(undefined);
+        this._boundUboBuf = new Array(16).fill(null);
+        this._boundUboOff = new Int32Array(16).fill(-1);
+        this._boundUboSz = new Int32Array(16).fill(-1);
         this._activeTexUnit = 0;
         gl.activeTexture(gl.TEXTURE0);
     }
@@ -1623,6 +1682,10 @@ export class WebGL2GpuDevice {
     }
 
     _getRenderPassFbo(colorAttachments, dsAtt) {
+        if (colorAttachments.length === 1 && !dsAtt && colorAttachments[0]?.view?.texture) {
+            const v0 = colorAttachments[0].view;
+            return this._getSingleTextureFbo(v0.texture, v0.baseMipLevel || 0);
+        }
         let key = "";
         for (let i = 0; i < colorAttachments.length; i++) {
             const v = colorAttachments[i]?.view;
@@ -2027,7 +2090,11 @@ export class WebGL2GpuDevice {
             this._curVpW = iw;
             this._curVpH = ih;
         }
-        gl.depthRange(minD, maxD);
+        if (this._curMinD !== minD || this._curMaxD !== maxD) {
+            gl.depthRange(minD, maxD);
+            this._curMinD = minD;
+            this._curMaxD = maxD;
+        }
     }
 
     _setScissor(x, y, w, h) {
@@ -2108,10 +2175,18 @@ export class WebGL2GpuDevice {
             gl.stencilMask(pipeline.stencilWriteMask);
         }
         if (pipeline.polygonOffsetFactor !== 0 || pipeline.polygonOffsetUnits !== 0) {
-            gl.enable(gl.POLYGON_OFFSET_FILL);
-            gl.polygonOffset(pipeline.polygonOffsetFactor, pipeline.polygonOffsetUnits);
-        } else {
+            if (!this._curPolyOffsetEnabled) {
+                gl.enable(gl.POLYGON_OFFSET_FILL);
+                this._curPolyOffsetEnabled = true;
+            }
+            if (this._curPolyFactor !== pipeline.polygonOffsetFactor || this._curPolyUnits !== pipeline.polygonOffsetUnits) {
+                gl.polygonOffset(pipeline.polygonOffsetFactor, pipeline.polygonOffsetUnits);
+                this._curPolyFactor = pipeline.polygonOffsetFactor;
+                this._curPolyUnits = pipeline.polygonOffsetUnits;
+            }
+        } else if (this._curPolyOffsetEnabled) {
             gl.disable(gl.POLYGON_OFFSET_FILL);
+            this._curPolyOffsetEnabled = false;
         }
 
         // Base-instance / base-vertex uniforms
@@ -2124,30 +2199,35 @@ export class WebGL2GpuDevice {
             pipeline.curBaseVertex = baseVertex;
         }
 
-        // Helper to resolve dynamic offset for (group, binding)
-        const getDynOff = (group, binding) => {
-            const dynOffs = this._bindGroupDynOffs[group];
-            if (!dynOffs) return 0;
-            const bg = this._bindGroups[group];
-            const dynList = bg?.layout?.dynamicBindings;
-            if (!dynList || dynList.length === 0) {
-                return dynOffs[0] || 0;
-            }
-            const idx = dynList.indexOf(binding);
-            return idx >= 0 ? (dynOffs[idx] || 0) : 0;
-        };
-
-        // Bind UBOs
+        // Bind UBOs (shadow-cached per block slot)
         for (let i = 0; i < pipeline.uboBindings.length; i++) {
             const u = pipeline.uboBindings[i];
             const bg = this._bindGroups[u.group];
             const res = bg?.byBinding.get(u.binding);
             if (!res?.buffer) continue;
             const buf = res.buffer;
-            const off = (res.offset || 0) + getDynOff(u.group, u.binding);
+            let dyn = 0;
+            const dynOffs = this._bindGroupDynOffs[u.group];
+            if (dynOffs) {
+                const dynList = bg.layout?.dynamicBindings;
+                if (!dynList || dynList.length === 0) {
+                    dyn = dynOffs[0] || 0;
+                } else {
+                    const di = dynList.indexOf(u.binding);
+                    if (di >= 0) dyn = dynOffs[di] || 0;
+                }
+            }
+            const off = (res.offset || 0) + dyn;
             const sz = Math.min(buf.size - off, res.size ?? buf.size);
             if (sz > 0) {
-                gl.bindBufferRange(gl.UNIFORM_BUFFER, u.blockSlot, buf.ensureArrayBuf(), off, sz);
+                const glBuf = buf.ensureArrayBuf();
+                const slot = u.blockSlot;
+                if (this._boundUboBuf[slot] !== glBuf || this._boundUboOff[slot] !== off || this._boundUboSz[slot] !== sz) {
+                    gl.bindBufferRange(gl.UNIFORM_BUFFER, slot, glBuf, off, sz);
+                    this._boundUboBuf[slot] = glBuf;
+                    this._boundUboOff[slot] = off;
+                    this._boundUboSz[slot] = sz;
+                }
             }
         }
 
@@ -2173,7 +2253,18 @@ export class WebGL2GpuDevice {
                 this._boundSamplers[unit] = null;
             }
             if (sb.locBaseWord !== null) {
-                const baseWord = ((res.offset || 0) + getDynOff(sb.group, sb.binding)) >>> 2;
+                let dyn = 0;
+                const dynOffs = this._bindGroupDynOffs[sb.group];
+                if (dynOffs) {
+                    const dynList = bg.layout?.dynamicBindings;
+                    if (!dynList || dynList.length === 0) {
+                        dyn = dynOffs[0] || 0;
+                    } else {
+                        const di = dynList.indexOf(sb.binding);
+                        if (di >= 0) dyn = dynOffs[di] || 0;
+                    }
+                }
+                const baseWord = ((res.offset || 0) + dyn) >>> 2;
                 if (sb.curBaseWord !== baseWord) {
                     gl.uniform1ui(sb.locBaseWord, baseWord);
                     sb.curBaseWord = baseWord;
