@@ -13,6 +13,93 @@ namespace ProGPU.Tests;
 
 public sealed class GpuHitTestingTests
 {
+    private static RenderCommand ReuseQuad(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, bool withPaths) => new()
+    {
+        Type = RenderCommandType.FillQuad,
+        HitTestId = 7,
+        Position = p1,
+        Position2 = p2,
+        Position3 = p3,
+        Position4 = p4,
+        Brush = new SolidColorBrush(Vector4.One),
+        GeometryCache = withPaths
+            ? RenderCommandGeometryCache.ForFillPaths(
+                RenderCommandGeometryCache.CreateTrianglePath(p1, p2, p3),
+                RenderCommandGeometryCache.CreateTrianglePath(p1, p3, p4))
+            : null
+    };
+
+    private static GpuHitTestIndex ReuseIndex(RenderCommand command, Matrix4x4 transform)
+    {
+        using var builder = new GpuRenderCommandHitTestCacheBuilder();
+        builder.AddCommand(command, transform);
+        return builder.BuildIndex();
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, 10f, 0f, 2f, 2f, 0f, 10f)]
+    [InlineData(-3.5f, 1.25f, 40f, -7f, 12f, 30f, -20f, 9f)]
+    // The second triangle ends where it starts (p4 == p1), so its figure gets no closing edge.
+    [InlineData(0f, 0f, 10f, 0f, 2f, 2f, 0f, 0f)]
+    public void TriangleFillsMatchTheCompiledTrianglePath(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4)
+    {
+        var p1 = new Vector2(x1, y1);
+        var p2 = new Vector2(x2, y2);
+        var p3 = new Vector2(x3, y3);
+        var p4 = new Vector2(x4, y4);
+        var transform = Matrix4x4.CreateScale(1.5f) * Matrix4x4.CreateTranslation(3f, -2f, 0f);
+
+        var direct = ReuseIndex(ReuseQuad(p1, p2, p3, p4, withPaths: false), transform);
+        var compiled = ReuseIndex(ReuseQuad(p1, p2, p3, p4, withPaths: true), transform);
+
+        Assert.Equal(2, direct.PrimitiveSpan.Length);
+        Assert.True(MemoryMarshal.AsBytes(direct.PrimitiveSpan).SequenceEqual(MemoryMarshal.AsBytes(compiled.PrimitiveSpan)));
+        Assert.True(MemoryMarshal.AsBytes(direct.PathSegmentSpan).SequenceEqual(MemoryMarshal.AsBytes(compiled.PathSegmentSpan)));
+    }
+
+    [Fact]
+    public void TriangleFillsMatchTheCompiledTrianglePathOnACoarseGrid()
+    {
+        // A coarse grid gives many quads with coincident and collinear corners.
+        var random = new Random(20261225);
+        Vector2 Next() => new(random.Next(-2, 3) * 4f, random.Next(-2, 3) * 4f);
+        var transform = Matrix4x4.CreateRotationZ(0.3f) * Matrix4x4.CreateTranslation(5f, 7f, 0f);
+        for (int i = 0; i < 500; i++)
+        {
+            Vector2 p1 = Next(), p2 = Next(), p3 = Next(), p4 = Next();
+            var direct = ReuseIndex(ReuseQuad(p1, p2, p3, p4, withPaths: false), transform);
+            var compiled = ReuseIndex(ReuseQuad(p1, p2, p3, p4, withPaths: true), transform);
+
+            Assert.True(
+                MemoryMarshal.AsBytes(direct.PrimitiveSpan).SequenceEqual(MemoryMarshal.AsBytes(compiled.PrimitiveSpan)) &&
+                MemoryMarshal.AsBytes(direct.PathSegmentSpan).SequenceEqual(MemoryMarshal.AsBytes(compiled.PathSegmentSpan)),
+                $"quad {i}: {p1} {p2} {p3} {p4}");
+        }
+    }
+
+    [Fact]
+    public void DescribesOnlyAnIndexOfTheSameContent()
+    {
+        using var builder = new GpuRenderCommandHitTestCacheBuilder();
+        var quad = ReuseQuad(new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new Vector2(0, 10), withPaths: false);
+        builder.AddCommand(quad, Matrix4x4.Identity);
+        var index = builder.BuildIndex();
+
+        Assert.False(builder.Describes(null));
+        Assert.True(builder.Describes(index));
+
+        builder.Clear();
+        builder.AddCommand(quad, Matrix4x4.Identity);
+        Assert.True(builder.Describes(index));
+
+        builder.Clear();
+        builder.AddCommand(quad, Matrix4x4.CreateTranslation(1f, 0f, 0f));
+        Assert.False(builder.Describes(index));
+
+        builder.Clear();
+        Assert.False(builder.Describes(index));
+    }
+
     [Theory]
     [InlineData(GpuHitTestPrimitiveFlags.None, true, true)]
     [InlineData(GpuHitTestPrimitiveFlags.PointOnly, true, false)]
