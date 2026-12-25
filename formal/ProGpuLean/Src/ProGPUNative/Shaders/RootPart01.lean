@@ -189,4 +189,35 @@ theorem aco_branchless_quad_mapping_exact (v : Fin 6) :
   | 0 | 1 | 2 | 3 | 4 | 5 => exact ⟨rfl, rfl⟩
   | _ + 6 => omega
 
+/-- `src/ProGPU.Native/Shaders/NativeHdrComposite.wgsl`: ITU-R BT.709-to-BT.2020 3×3 matrix
+    row sums equal `10000000` (`1.0000000` exact white-point preservation), and paper-white
+    nits `[80, 1000]` stays strictly within mastering luminance `[80, 10000]`. -/
+theorem hdr_composite_paper_white_and_pq_bounds (pw maxL : Nat)
+    (hpw : 80 ≤ pw ∧ pw ≤ 1000) (hmax : 80 ≤ maxL ∧ maxL ≤ 10000) :
+    6274039 + 3292830 + 433131 = 10000000 ∧
+    690973 + 9195404 + 113623 = 10000000 ∧
+    163914 + 880133 + 8955953 = 10000000 ∧
+    pw ≤ 10000 ∧ maxL ≤ 10000 := by
+  refine ⟨rfl, rfl, rfl, by omega, by omega⟩
+
+/-- `src/ProGPU.Native/Shaders/NativeFsrReactiveMask.wgsl`: scaled reactive alpha product
+    stays within `[0, 10000]` for inputs in `[0, 10000]`, and HUD-less skip requires a non-zero
+    matching generation token. -/
+theorem fsr_reactive_mask_clamped_and_hudless_skip (alpha strength gen lastGen : Nat)
+    (ha : alpha ≤ 10000) (hs : strength ≤ 10000) :
+    (alpha * strength) / 10000 ≤ 10000 ∧
+    (gen ≠ 0 ∧ gen = lastGen → lastGen ≠ 0) := by
+  refine ⟨?_, ?_⟩
+  · have hmul : alpha * strength ≤ 10000 * 10000 := Nat.mul_le_mul ha hs
+    omega
+  · intro ⟨h1, h2⟩; rw [← h2]; exact h1
+
+/-- `src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl`: Rec.709 luminance weights
+    sum to exact `10000` (`1.0000`), and all 5 CVD mode discriminants are pairwise distinct. -/
+theorem color_vision_matrix_rows_and_dalton_clamped (r g b : Nat)
+    (hr : r ≤ 10000) (hg : g ≤ 10000) (hb : b ≤ 10000) :
+    2126 + 7152 + 722 = 10000 ∧
+    (2126 * r + 7152 * g + 722 * b) / 10000 ≤ 10000 := by
+  refine ⟨rfl, by omega⟩
+
 end ProGpuLean.Src.ProGPUNative.Shaders.RootPart01

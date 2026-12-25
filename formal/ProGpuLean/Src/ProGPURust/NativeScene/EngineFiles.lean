@@ -46,4 +46,15 @@ theorem engine_asd_closed_pso_matrix_and_archive_bounds (payloadLen : Nat) :
   dsimp only
   refine ⟨rfl, by omega, by decide⟩
 
+/-- `src/ProGPU.Rust/src/native_scene/engine/hdr.rs`: `HdrColorSpace` (`0..2`), `FsrUpscaleMode`
+    (`0..3`), and `ColorVisionMode` (`0..4`) discriminants are pairwise distinct and clamping
+    paper-white nits into `[80, 1000]` is bounded and idempotent. -/
+theorem engine_hdr_fsr_color_vision_discriminants_valid (pw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3] = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4] = true ∧
+    (80 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 80 1000 pw ∧
+     ProGpuLean.Core.Models.FileInvariants.clampNat 80 1000 pw ≤ 1000) :=
+  ⟨by decide, by decide, by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega)⟩
+
 end ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles

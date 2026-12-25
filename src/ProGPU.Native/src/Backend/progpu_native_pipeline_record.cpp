@@ -17,6 +17,9 @@
 #include "ImageEffectWgsl.generated.hpp"
 #include "LayerEffectsWgsl.generated.hpp"
 #include "Native3DWgsl.generated.hpp"
+#include "NativeColorVisionPostProcessWgsl.generated.hpp"
+#include "NativeFsrReactiveMaskWgsl.generated.hpp"
+#include "NativeHdrCompositeWgsl.generated.hpp"
 #include "NativeLayerEffectColorMatrixWgsl.generated.hpp"
 #include "NativeLayerEffectCompositeWgsl.generated.hpp"
 #include "NativeLayerEffectConvolutionWgsl.generated.hpp"
@@ -74,6 +77,9 @@ std::uint64_t build_identity() noexcept {
         std::string_view(reinterpret_cast<const char*>(generated::image_effect_wgsl), generated::image_effect_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::layer_effects_wgsl), generated::layer_effects_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_3d_wgsl), generated::native_3d_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_color_vision_post_process_wgsl), generated::native_color_vision_post_process_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_fsr_reactive_mask_wgsl), generated::native_fsr_reactive_mask_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_hdr_composite_wgsl), generated::native_hdr_composite_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_color_matrix_wgsl), generated::native_layer_effect_color_matrix_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_composite_wgsl), generated::native_layer_effect_composite_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_convolution_wgsl), generated::native_layer_effect_convolution_wgsl_size),

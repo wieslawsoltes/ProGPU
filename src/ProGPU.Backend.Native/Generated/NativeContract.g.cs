@@ -1230,4 +1230,43 @@ internal static unsafe partial class NativeMethods
         internal uint RingSlotCount;
         internal uint ActiveRingSlot;
     }
+
+    // Native source: progpu_native_hdr_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct HdrOptions
+    {
+        internal uint StructSize;
+        internal uint ColorSpace;
+        internal uint CompositeMode;
+        internal float PaperWhiteNits;
+        internal float MaxLuminanceNits;
+        internal float MinLuminanceNits;
+        internal float SdrWhiteScaleOverride;
+        internal uint Flags;
+    }
+
+    // Native source: progpu_native_upscale_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct UpscaleOptions
+    {
+        internal uint StructSize;
+        internal uint Mode;
+        internal uint EmitReactiveMask;
+        internal uint SkipCleanFrames;
+        internal uint PreserveUpscaledTarget;
+        internal float ReactiveMaskStrength;
+        internal ulong HudLayerGeneration;
+        internal ulong Reserved;
+    }
+
+    // Native source: progpu_native_color_vision_options.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct ColorVisionOptions
+    {
+        internal uint StructSize;
+        internal uint Mode;
+        internal uint Simulate;
+        internal float Severity;
+        internal uint Flags;
+    }
 }

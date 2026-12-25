@@ -230,6 +230,66 @@ pub struct progpu_native_asd_stats {
     pub cold_pso_stalls: u64,
 }
 
+pub const PROGPU_NATIVE_CAPABILITY_HDR_COMPOSITING: u64 = 1u64 << 61;
+pub const PROGPU_NATIVE_CAPABILITY_FSR_UPSCALING_OVERLAY: u64 = 1u64 << 62;
+
+pub const PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT: u32 = 5;
+pub const PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM: u32 = 6;
+
+pub const PROGPU_NATIVE_HDR_COLOR_SPACE_SDR_SRGB: u32 = 0;
+pub const PROGPU_NATIVE_HDR_COLOR_SPACE_SCRGB_LINEAR: u32 = 1;
+pub const PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020: u32 = 2;
+
+pub const PROGPU_NATIVE_HDR_COMPOSITE_POST_TONEMAP: u32 = 0;
+pub const PROGPU_NATIVE_HDR_COMPOSITE_PRE_TONEMAP_DIEGETIC: u32 = 1;
+
+pub const PROGPU_NATIVE_FSR_MODE_OFF: u32 = 0;
+pub const PROGPU_NATIVE_FSR_MODE_4_1_2_POST_UPSCALE: u32 = 1;
+pub const PROGPU_NATIVE_FSR_MODE_4_1_2_LITE_HANDHELD: u32 = 2;
+pub const PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS: u32 = 3;
+
+pub const PROGPU_NATIVE_COLOR_VISION_NONE: u32 = 0;
+pub const PROGPU_NATIVE_COLOR_VISION_PROTANOPIA: u32 = 1;
+pub const PROGPU_NATIVE_COLOR_VISION_DEUTERANOPIA: u32 = 2;
+pub const PROGPU_NATIVE_COLOR_VISION_TRITANOPIA: u32 = 3;
+pub const PROGPU_NATIVE_COLOR_VISION_ACHROMATOPSIA: u32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_hdr_options {
+    pub struct_size: u32,
+    pub color_space: u32,
+    pub composite_mode: u32,
+    pub paper_white_nits: f32,
+    pub max_luminance_nits: f32,
+    pub min_luminance_nits: f32,
+    pub sdr_white_scale_override: f32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_upscale_options {
+    pub struct_size: u32,
+    pub mode: u32,
+    pub emit_reactive_mask: u32,
+    pub skip_clean_frames: u32,
+    pub preserve_upscaled_target: u32,
+    pub reactive_mask_strength: f32,
+    pub hud_layer_generation: u64,
+    pub reserved: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct progpu_native_color_vision_options {
+    pub struct_size: u32,
+    pub mode: u32,
+    pub simulate: u32,
+    pub severity: f32,
+    pub flags: u32,
+}
+
 extern "C" {
     pub fn progpu_native_engine_set_memory_budget(
         engine: *mut progpu_native_engine,
@@ -255,6 +315,30 @@ extern "C" {
     pub fn progpu_native_engine_set_profiler_hooks(
         engine: *mut progpu_native_engine,
         hooks: *const progpu_native_profiler_hooks,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_set_hdr_options(
+        engine: *mut progpu_native_engine,
+        options: *const progpu_native_hdr_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_hdr_options(
+        engine: *const progpu_native_engine,
+        options: *mut progpu_native_hdr_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_set_upscale_options(
+        engine: *mut progpu_native_engine,
+        options: *const progpu_native_upscale_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_upscale_options(
+        engine: *const progpu_native_engine,
+        options: *mut progpu_native_upscale_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_set_color_vision_options(
+        engine: *mut progpu_native_engine,
+        options: *const progpu_native_color_vision_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_engine_get_color_vision_options(
+        engine: *const progpu_native_engine,
+        options: *mut progpu_native_color_vision_options,
     ) -> progpu_native_status;
 
     pub fn progpu_native_dx12_get_adapter_abi_version() -> u32;
@@ -321,6 +405,22 @@ extern "C" {
         engine: *const progpu_native_dx12_engine,
         stats: *mut progpu_native_asd_stats,
     ) -> progpu_native_status;
+    pub fn progpu_native_dx12_set_hdr_options(
+        engine: *mut progpu_native_dx12_engine,
+        options: *const progpu_native_hdr_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_set_upscale_options(
+        engine: *mut progpu_native_dx12_engine,
+        options: *const progpu_native_upscale_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_set_color_vision_options(
+        engine: *mut progpu_native_dx12_engine,
+        options: *const progpu_native_color_vision_options,
+    ) -> progpu_native_status;
+    pub fn progpu_native_dx12_should_skip_hudless_frame(
+        engine: *const progpu_native_dx12_engine,
+        hud_layer_generation: u64,
+    ) -> u8;
 
     pub fn progpu_native_rhi_interop_get_abi_version() -> u32;
 }

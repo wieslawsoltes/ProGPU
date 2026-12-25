@@ -957,3 +957,11 @@ pub const PATH_BOOLEAN_WINDING_ADD: u32 = 8;
 pub const PATH_BOOLEAN_WINDING_NEGATE: u32 = 9;
 /// Begin-frame availability flag for a valid damage rectangle.
 pub const SCENE_FRAME_DAMAGE_RECT_AVAILABLE: u32 = 1;
+/// Native target format identifier for linear extended-range scRGB (`RGBA16_FLOAT`).
+pub const TEXTURE_FORMAT_RGBA16_FLOAT: u32 = 5;
+/// Native target format identifier for HDR10 ST.2084 PQ BT.2020 (`RGB10A2_UNORM`).
+pub const TEXTURE_FORMAT_RGB10A2_UNORM: u32 = 6;
+/// Native engine capability mask for HDR compositing (`scRGB` & `HDR10 PQ`).
+pub const CAPABILITY_HDR_COMPOSITING: u64 = 1u64 << 61;
+/// Native engine capability mask for AMD FSR 4.1.2 / Lite & Frame-Gen HUD-less overlay.
+pub const CAPABILITY_FSR_UPSCALING_OVERLAY: u64 = 1u64 << 62;

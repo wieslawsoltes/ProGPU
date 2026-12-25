@@ -94,6 +94,8 @@ enum {
 #define PROGPU_NATIVE_CAPABILITY_MEMORY_BUDGET_GOVERNANCE (UINT64_C(1) << 58U)
 #define PROGPU_NATIVE_CAPABILITY_ZERO_ALLOC_FRAME_MODE (UINT64_C(1) << 59U)
 #define PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI (UINT64_C(1) << 60U)
+#define PROGPU_NATIVE_CAPABILITY_HDR_COMPOSITING (UINT64_C(1) << 61U)
+#define PROGPU_NATIVE_CAPABILITY_FSR_UPSCALING_OVERLAY (UINT64_C(1) << 62U)
 
 #if defined(__cplusplus)
 enum : uint32_t {
@@ -924,7 +926,9 @@ typedef enum progpu_native_texture_format {
     PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM = 1,
     PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM = 2,
     PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM_SRGB = 3,
-    PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM_SRGB = 4
+    PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM_SRGB = 4,
+    PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT = 5,
+    PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM = 6
 } progpu_native_texture_format;
 
 typedef struct progpu_native_engine_info {
@@ -4405,6 +4409,88 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_frame_alloc_stat
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_profiler_hooks(
     progpu_native_engine* engine,
     const progpu_native_profiler_hooks* hooks);
+
+/*
+ * HDR compositing (scRGB FP16 & HDR10 ST.2084 PQ BT.2020), AMD FSR 4.1.2 / Lite
+ * & Frame-Gen HUD-less overlay, and colorblind Daltonization/Simulation (Epic E3).
+ */
+typedef enum progpu_native_hdr_color_space {
+    PROGPU_NATIVE_HDR_COLOR_SPACE_SDR_SRGB = 0U,
+    PROGPU_NATIVE_HDR_COLOR_SPACE_SCRGB_LINEAR = 1U,
+    PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020 = 2U
+} progpu_native_hdr_color_space;
+
+typedef enum progpu_native_hdr_composite_mode {
+    PROGPU_NATIVE_HDR_COMPOSITE_POST_TONEMAP = 0U,
+    PROGPU_NATIVE_HDR_COMPOSITE_PRE_TONEMAP_DIEGETIC = 1U
+} progpu_native_hdr_composite_mode;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.HdrOptions */
+typedef struct progpu_native_hdr_options {
+    uint32_t struct_size;
+    uint32_t color_space;
+    uint32_t composite_mode;
+    float paper_white_nits;
+    float max_luminance_nits;
+    float min_luminance_nits;
+    float sdr_white_scale_override;
+    uint32_t flags;
+} progpu_native_hdr_options;
+
+typedef enum progpu_native_fsr_mode {
+    PROGPU_NATIVE_FSR_MODE_OFF = 0U,
+    PROGPU_NATIVE_FSR_MODE_4_1_2_POST_UPSCALE = 1U,
+    PROGPU_NATIVE_FSR_MODE_4_1_2_LITE_HANDHELD = 2U,
+    PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS = 3U
+} progpu_native_fsr_mode;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.UpscaleOptions */
+typedef struct progpu_native_upscale_options {
+    uint32_t struct_size;
+    uint32_t mode;
+    uint32_t emit_reactive_mask;
+    uint32_t skip_clean_frames;
+    uint32_t preserve_upscaled_target;
+    float reactive_mask_strength;
+    uint64_t hud_layer_generation;
+    uint64_t reserved;
+} progpu_native_upscale_options;
+
+typedef enum progpu_native_color_vision_mode {
+    PROGPU_NATIVE_COLOR_VISION_NONE = 0U,
+    PROGPU_NATIVE_COLOR_VISION_PROTANOPIA = 1U,
+    PROGPU_NATIVE_COLOR_VISION_DEUTERANOPIA = 2U,
+    PROGPU_NATIVE_COLOR_VISION_TRITANOPIA = 3U,
+    PROGPU_NATIVE_COLOR_VISION_ACHROMATOPSIA = 4U
+} progpu_native_color_vision_mode;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.ColorVisionOptions */
+typedef struct progpu_native_color_vision_options {
+    uint32_t struct_size;
+    uint32_t mode;
+    uint32_t simulate;
+    float severity;
+    uint32_t flags;
+} progpu_native_color_vision_options;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_hdr_options(
+    progpu_native_engine* engine,
+    const progpu_native_hdr_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_hdr_options(
+    const progpu_native_engine* engine,
+    progpu_native_hdr_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_upscale_options(
+    progpu_native_engine* engine,
+    const progpu_native_upscale_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_upscale_options(
+    const progpu_native_engine* engine,
+    progpu_native_upscale_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_color_vision_options(
+    progpu_native_engine* engine,
+    const progpu_native_color_vision_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_color_vision_options(
+    const progpu_native_engine* engine,
+    progpu_native_color_vision_options* options);
 
 /* Owner-thread query of this engine's actual live device. Caller initializes
  * exact struct_size and version 1. Failure leaves all output bytes unchanged. */

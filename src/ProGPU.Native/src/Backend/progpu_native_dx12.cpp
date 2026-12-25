@@ -50,6 +50,32 @@ struct progpu_native_dx12_engine final {
     std::uint64_t cold_pso_stalls = 0U;
     std::uint64_t cooked_pack_hash = 0U;
     std::vector<progpu_native_sodb_entry> cached_psos;
+
+    progpu_native_hdr_options hdr_options{
+        sizeof(progpu_native_hdr_options),
+        PROGPU_NATIVE_HDR_COLOR_SPACE_SDR_SRGB,
+        PROGPU_NATIVE_HDR_COMPOSITE_POST_TONEMAP,
+        200.0F,
+        1000.0F,
+        0.005F,
+        0.0F,
+        0U};
+    progpu_native_upscale_options upscale_options{
+        sizeof(progpu_native_upscale_options),
+        PROGPU_NATIVE_FSR_MODE_OFF,
+        0U,
+        0U,
+        1U,
+        1.0F,
+        0U,
+        0U};
+    progpu_native_color_vision_options color_vision_options{
+        sizeof(progpu_native_color_vision_options),
+        PROGPU_NATIVE_COLOR_VISION_NONE,
+        0U,
+        1.0F,
+        0U};
+    std::uint64_t last_rendered_hud_generation = 0U;
 };
 
 namespace {
@@ -630,6 +656,72 @@ progpu_native_status progpu_native_dx12_get_asd_stats(
     stats->cached_pso_count = engine->cached_pso_count;
     stats->cold_pso_stalls = engine->cold_pso_stalls;
     return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_set_hdr_options(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_hdr_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_hdr_options) ||
+        options->color_space > PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020 ||
+        options->composite_mode > PROGPU_NATIVE_HDR_COMPOSITE_PRE_TONEMAP_DIEGETIC ||
+        !std::isfinite(options->paper_white_nits) ||
+        !std::isfinite(options->max_luminance_nits) ||
+        !std::isfinite(options->min_luminance_nits) ||
+        !std::isfinite(options->sdr_white_scale_override) ||
+        options->paper_white_nits < 80.0F || options->paper_white_nits > 1000.0F ||
+        options->max_luminance_nits < 80.0F || options->max_luminance_nits > 10000.0F ||
+        options->min_luminance_nits < 0.0F ||
+        options->min_luminance_nits >= options->max_luminance_nits ||
+        options->sdr_white_scale_override < 0.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    engine->hdr_options = *options;
+    engine->hdr_options.struct_size = sizeof(progpu_native_hdr_options);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_set_upscale_options(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_upscale_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_upscale_options) ||
+        options->mode > PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS ||
+        !std::isfinite(options->reactive_mask_strength) ||
+        options->reactive_mask_strength < 0.0F || options->reactive_mask_strength > 1.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    engine->upscale_options = *options;
+    engine->upscale_options.struct_size = sizeof(progpu_native_upscale_options);
+    engine->last_rendered_hud_generation = options->hud_layer_generation;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_dx12_set_color_vision_options(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_color_vision_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_color_vision_options) ||
+        options->mode > PROGPU_NATIVE_COLOR_VISION_ACHROMATOPSIA ||
+        options->simulate > 1U ||
+        !std::isfinite(options->severity) ||
+        options->severity < 0.0F || options->severity > 1.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    engine->color_vision_options = *options;
+    engine->color_vision_options.struct_size = sizeof(progpu_native_color_vision_options);
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+uint8_t progpu_native_dx12_should_skip_hudless_frame(
+    const progpu_native_dx12_engine* engine,
+    uint64_t hud_layer_generation) {
+    if (engine == nullptr || hud_layer_generation == 0U) {
+        return 0U;
+    }
+    const bool hudless = engine->upscale_options.mode == PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS &&
+        engine->upscale_options.skip_clean_frames != 0U;
+    return (hudless && engine->last_rendered_hud_generation == hud_layer_generation) ? 1U : 0U;
 }
 
 } // extern "C"

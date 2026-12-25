@@ -342,7 +342,9 @@ uint8_t progpu_native_get_info(progpu_native_engine_info* info) {
         PROGPU_NATIVE_CAPABILITY_XBOX_GDKX_SHIM |
         PROGPU_NATIVE_CAPABILITY_MEMORY_BUDGET_GOVERNANCE |
         PROGPU_NATIVE_CAPABILITY_ZERO_ALLOC_FRAME_MODE |
-        PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI;
+        PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI |
+        PROGPU_NATIVE_CAPABILITY_HDR_COMPOSITING |
+        PROGPU_NATIVE_CAPABILITY_FSR_UPSCALING_OVERLAY;
 #if defined(PROGPU_NATIVE_BROWSER)
     constexpr char name[] = "ProGPU C++ core renderer / browser WebGPU";
 #elif defined(PROGPU_NATIVE_DAWN_ABI)
@@ -1278,6 +1280,126 @@ progpu_native_status progpu_native_engine_set_profiler_hooks(
         engine->has_profiler_hooks = hooks->backend != PROGPU_NATIVE_PROFILER_NONE;
     }
     engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_hdr_options(
+    progpu_native_engine* engine,
+    const progpu_native_hdr_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_hdr_options) ||
+        options->color_space > PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020 ||
+        options->composite_mode > PROGPU_NATIVE_HDR_COMPOSITE_PRE_TONEMAP_DIEGETIC ||
+        !std::isfinite(options->paper_white_nits) ||
+        !std::isfinite(options->max_luminance_nits) ||
+        !std::isfinite(options->min_luminance_nits) ||
+        !std::isfinite(options->sdr_white_scale_override) ||
+        options->paper_white_nits < 80.0F || options->paper_white_nits > 1000.0F ||
+        options->max_luminance_nits < 80.0F || options->max_luminance_nits > 10000.0F ||
+        options->min_luminance_nits < 0.0F ||
+        options->min_luminance_nits >= options->max_luminance_nits ||
+        options->sdr_white_scale_override < 0.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "HDR configuration is owner-thread affine.");
+    }
+    engine->hdr_options = *options;
+    engine->hdr_options.struct_size = sizeof(progpu_native_hdr_options);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_hdr_options(
+    const progpu_native_engine* engine,
+    progpu_native_hdr_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_hdr_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->hdr_options;
+    options->struct_size = out_size;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_upscale_options(
+    progpu_native_engine* engine,
+    const progpu_native_upscale_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_upscale_options) ||
+        options->mode > PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS ||
+        !std::isfinite(options->reactive_mask_strength) ||
+        options->reactive_mask_strength < 0.0F || options->reactive_mask_strength > 1.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Upscale configuration is owner-thread affine.");
+    }
+    engine->upscale_options = *options;
+    engine->upscale_options.struct_size = sizeof(progpu_native_upscale_options);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_upscale_options(
+    const progpu_native_engine* engine,
+    progpu_native_upscale_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_upscale_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->upscale_options;
+    options->struct_size = out_size;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_color_vision_options(
+    progpu_native_engine* engine,
+    const progpu_native_color_vision_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_color_vision_options) ||
+        options->mode > PROGPU_NATIVE_COLOR_VISION_ACHROMATOPSIA ||
+        options->simulate > 1U ||
+        !std::isfinite(options->severity) ||
+        options->severity < 0.0F || options->severity > 1.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Color-vision accessibility configuration is owner-thread affine.");
+    }
+    engine->color_vision_options = *options;
+    engine->color_vision_options.struct_size = sizeof(progpu_native_color_vision_options);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_color_vision_options(
+    const progpu_native_engine* engine,
+    progpu_native_color_vision_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_color_vision_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->color_vision_options;
+    options->struct_size = out_size;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 

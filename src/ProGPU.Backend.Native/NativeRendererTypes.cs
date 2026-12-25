@@ -20,7 +20,9 @@ public enum NativeRendererTextureFormat : uint
     Rgba8Unorm = 1,
     Bgra8Unorm = 2,
     Rgba8UnormSrgb = 3,
-    Bgra8UnormSrgb = 4
+    Bgra8UnormSrgb = 4,
+    Rgba16Float = 5,
+    Rgb10A2Unorm = 6
 }
 
 /// <summary>GPU profiler marker backend selector (Epic E1.6).</summary>
@@ -33,7 +35,7 @@ public enum NativeProfilerBackend : uint
     Custom = 4
 }
 
-/// <summary>Gaming RHI capability masks matching progpu_native.h bits 55..60.</summary>
+/// <summary>Gaming RHI capability masks matching progpu_native.h bits 55..62.</summary>
 public static class NativeGamingCapabilities
 {
     public const ulong D3d12Native = 1UL << 55;
@@ -42,6 +44,42 @@ public static class NativeGamingCapabilities
     public const ulong MemoryBudgetGovernance = 1UL << 58;
     public const ulong ZeroAllocFrameMode = 1UL << 59;
     public const ulong CustomRhiSpi = 1UL << 60;
+    public const ulong HdrCompositing = 1UL << 61;
+    public const ulong FsrUpscalingOverlay = 1UL << 62;
+}
+
+/// <summary>HDR target color space selector (Epic E3.1-E3.2).</summary>
+public enum NativeHdrColorSpace : uint
+{
+    SdrSrgb = 0,
+    ScRgbLinear = 1,
+    Hdr10PqBt2020 = 2
+}
+
+/// <summary>UI compositing order relative to game tonemapping (Epic E3.2).</summary>
+public enum NativeHdrCompositeMode : uint
+{
+    PostTonemap = 0,
+    PreTonemapDiegetic = 1
+}
+
+/// <summary>AMD FSR 4.1.2 / Lite and Frame-Generation HUD overlay mode (Epic E3.4).</summary>
+public enum NativeFsrMode : uint
+{
+    Off = 0,
+    Fsr412PostUpscale = 1,
+    Fsr412LiteHandheld = 2,
+    FrameGenHudless = 3
+}
+
+/// <summary>Color-vision deficiency accessibility filter mode (Epic E3.5).</summary>
+public enum NativeColorVisionMode : uint
+{
+    None = 0,
+    Protanopia = 1,
+    Deuteranopia = 2,
+    Tritanopia = 3,
+    Achromatopsia = 4
 }
 
 /// <summary>Offline cooked shader target format (Epic E2.1).</summary>
