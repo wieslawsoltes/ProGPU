@@ -720,6 +720,10 @@ bool render_browser_frame(double, void*) {
     // (solid-box fast path), a line geometry primitive (vector path), an undashed
     // polyline stroke (stroke fast path), a boolean path fill (coverage), an image,
     // a grayscale glyph run, and a color glyph run.
+    const bool device_supports_compute = EM_ASM_INT({
+        return (Module.preinitializedWebGPUDevice &&
+                Module.preinitializedWebGPUDevice.supportsCompute === false) ? 0 : 1;
+    }) != 0;
     if (progpu_native_engine_render_scene(
             resources.engine,
             &semantic_frame,
@@ -732,7 +736,8 @@ bool render_browser_frame(double, void*) {
         builder_frame_metrics.texture_upload_bytes != 32U ||
         builder_frame_metrics.color_glyph_upload_bytes != 16U ||
         builder_frame_metrics.text_style_upload_bytes == 0U ||
-        builder_frame_metrics.coverage_staging_bytes == 0U) {
+        (device_supports_compute &&
+            builder_frame_metrics.coverage_staging_bytes == 0U)) {
         std::fprintf(
             stderr,
             "C++ builder metrics: commands=%" PRIu32

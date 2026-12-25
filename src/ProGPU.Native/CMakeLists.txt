@@ -2215,7 +2215,7 @@ if(EMSCRIPTEN)
         -sEXIT_RUNTIME=0
         -sENVIRONMENT=web
         -sFILESYSTEM=0
-        "-sEXPORTED_RUNTIME_METHODS=['HEAPU8']"
+        "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','addRunDependency','removeRunDependency']"
         $<$<CONFIG:Release>:-O3>
         $<$<CONFIG:Release>:-flto>
         $<$<CONFIG:Release>:-sASSERTIONS=0>)
