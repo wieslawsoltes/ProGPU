@@ -1,7 +1,7 @@
 {
   "suite": "ProGpuLean",
-  "totalShaders": 136,
-  "fileShaders": 134,
+  "totalShaders": 139,
+  "fileShaders": 137,
   "inlineShaders": 2,
   "shaders": [
     {
@@ -1925,6 +1925,75 @@
       "maxWorkgroupInvocations": 0,
       "entryPoints": 0,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.color_vision_matrix_rows_and_dalton_clamped"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeFsrReactiveMask.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.fsr_reactive_mask_clamped_and_hudless_skip"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativeHdrComposite.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "blend_color",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 2,
+      "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.hdr_composite_paper_white_and_pq_bounds"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectColorMatrix.wgsl",

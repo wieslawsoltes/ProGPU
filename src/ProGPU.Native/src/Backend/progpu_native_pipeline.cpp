@@ -39,6 +39,10 @@ WGPUTextureFormat texture_format(std::uint32_t value) noexcept {
             return WGPUTextureFormat_RGBA8UnormSrgb;
         case PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM_SRGB:
             return WGPUTextureFormat_BGRA8UnormSrgb;
+        case PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT:
+            return WGPUTextureFormat_RGBA16Float;
+        case PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM:
+            return WGPUTextureFormat_RGB10A2Unorm;
         default:
             return WGPUTextureFormat_Undefined;
     }

@@ -224,3 +224,54 @@ pub unsafe fn dx12_import_pipeline_library(
         Err(status)
     }
 }
+
+/// Configures HDR compositing (`scRGB` FP16 / `HDR10` ST.2084 PQ BT.2020) on a live native engine.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn set_hdr_options(
+    engine: *mut progpu::progpu_native_engine,
+    mut options: gaming::progpu_native_hdr_options,
+) -> progpu::progpu_native_status {
+    options.struct_size = core::mem::size_of::<gaming::progpu_native_hdr_options>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    unsafe { gaming::progpu_native_engine_set_hdr_options(engine, &options) }
+}
+
+/// Configures AMD FSR 4.1.2 / Lite & Frame-Gen HUD-less overlay coordination on a live native engine.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn set_upscale_options(
+    engine: *mut progpu::progpu_native_engine,
+    mut options: gaming::progpu_native_upscale_options,
+) -> progpu::progpu_native_status {
+    options.struct_size = core::mem::size_of::<gaming::progpu_native_upscale_options>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    unsafe { gaming::progpu_native_engine_set_upscale_options(engine, &options) }
+}
+
+/// Configures accessibility color-vision Daltonization or Simulation on a live native engine.
+///
+/// # Safety
+/// `engine` must be a live owner-thread `progpu_native_engine` pointer.
+pub unsafe fn set_color_vision_options(
+    engine: *mut progpu::progpu_native_engine,
+    mut options: gaming::progpu_native_color_vision_options,
+) -> progpu::progpu_native_status {
+    options.struct_size = core::mem::size_of::<gaming::progpu_native_color_vision_options>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid and owner-thread affine.
+    unsafe { gaming::progpu_native_engine_set_color_vision_options(engine, &options) }
+}
+
+/// Returns true when a Frame-Gen HUD-less DX12 frame can reuse the last HUD surface without re-drawing.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_dx12_engine` pointer.
+pub unsafe fn dx12_should_skip_hudless_frame(
+    engine: *const gaming::progpu_native_dx12_engine,
+    hud_layer_generation: u64,
+) -> bool {
+    // SAFETY: Caller guarantees `engine` is valid.
+    unsafe { gaming::progpu_native_dx12_should_skip_hudless_frame(engine, hud_layer_generation) != 0 }
+}

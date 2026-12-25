@@ -17,6 +17,7 @@ pub mod asd;
 mod atlas;
 mod compiler;
 mod draw_bounds;
+pub mod hdr;
 pub mod layer_effects_gpu;
 mod pipelines;
 mod range_upload;
@@ -30,6 +31,11 @@ pub use asd::{
     decode_asd_archive, encode_asd_archive, enumerate_closed_pso_matrix,
 };
 pub use compiler::NativeExternalImageView;
+pub use hdr::{
+    ColorVisionMode, ColorVisionOptions, FsrUpscaleMode, HdrColorSpace, HdrCompositeMode,
+    HdrOptions, UpscaleOptions, apply_color_vision_rgb, bt709_to_bt2020, linear_nits_to_st2084_pq,
+    scrgb_from_srgb_nits, srgb_to_linear,
+};
 pub use layer_effects_gpu::{
     LAYER_EFFECT_MAX_KERNEL_SIDE, LAYER_EFFECT_MAX_LIGHTS, LAYER_EFFECT_MAX_PROGRAM_IMAGES,
     LayerColorMatrixParams, LayerCompositeParams, LayerConvolutionParams, LayerEffectTarget,

@@ -1031,6 +1031,51 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the split native layer-effect material-noise shader"
     VERBATIM)
+set(generated_native_hdr_composite_shader
+    "${generated_directory}/NativeHdrCompositeWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_hdr_composite_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeHdrComposite.wgsl"
+        "-DOUTPUT=${generated_native_hdr_composite_shader}"
+        "-DSYMBOL=native_hdr_composite_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeHdrComposite.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native HDR compositing shader"
+    VERBATIM)
+set(generated_native_fsr_reactive_mask_shader
+    "${generated_directory}/NativeFsrReactiveMaskWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_fsr_reactive_mask_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeFsrReactiveMask.wgsl"
+        "-DOUTPUT=${generated_native_fsr_reactive_mask_shader}"
+        "-DSYMBOL=native_fsr_reactive_mask_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeFsrReactiveMask.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native FSR reactive-mask shader"
+    VERBATIM)
+set(generated_native_color_vision_post_process_shader
+    "${generated_directory}/NativeColorVisionPostProcessWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_color_vision_post_process_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeColorVisionPostProcess.wgsl"
+        "-DOUTPUT=${generated_native_color_vision_post_process_shader}"
+        "-DSYMBOL=native_color_vision_post_process_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeColorVisionPostProcess.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native color-vision accessibility shader"
+    VERBATIM)
 set(generated_native_path_scatter_shader
     "${generated_directory}/NativePathScatterWgsl.generated.hpp")
 add_custom_command(
@@ -1097,7 +1142,10 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_layer_effect_composite_shader}"
         "${generated_native_layer_effect_lighting_shader}"
         "${generated_native_layer_effect_factor_multiply_shader}"
-        "${generated_native_layer_effect_material_noise_shader}")
+        "${generated_native_layer_effect_material_noise_shader}"
+        "${generated_native_hdr_composite_shader}"
+        "${generated_native_fsr_reactive_mask_shader}"
+        "${generated_native_color_vision_post_process_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp

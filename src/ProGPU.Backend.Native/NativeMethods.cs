@@ -1030,6 +1030,66 @@ internal static unsafe partial class NativeMethods
         nint engine,
         NativeAsdStats* stats);
 
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_hdr_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetHdrOptions(
+        nint engine,
+        HdrOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_hdr_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetHdrOptions(
+        nint engine,
+        HdrOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_upscale_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetUpscaleOptions(
+        nint engine,
+        UpscaleOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_upscale_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetUpscaleOptions(
+        nint engine,
+        UpscaleOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_color_vision_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetColorVisionOptions(
+        nint engine,
+        ColorVisionOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_color_vision_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetColorVisionOptions(
+        nint engine,
+        ColorVisionOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_set_hdr_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12SetHdrOptions(
+        nint engine,
+        HdrOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_set_upscale_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12SetUpscaleOptions(
+        nint engine,
+        UpscaleOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_set_color_vision_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12SetColorVisionOptions(
+        nint engine,
+        ColorVisionOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_should_skip_hudless_frame")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial byte Dx12ShouldSkipHudlessFrame(
+        nint engine,
+        ulong hudLayerGeneration);
+
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_rhi_interop_get_abi_version")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint GetRhiInteropAbiVersion();

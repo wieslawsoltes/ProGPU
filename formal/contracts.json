@@ -23709,6 +23709,48 @@
       "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact",
       "pattern": "let\\s+u\\s*=\\s*select\\(0\\.0,\\s*1\\.0,",
       "description": "TextUpright uses branchless quad UV selection matching all 6 triangle-list vertices identically."
+    },
+    {
+      "id": "native_shaders.hdr_composite_bt2020_pq",
+      "file": "src/ProGPU.Native/Shaders/NativeHdrComposite.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.hdr_composite_paper_white_and_pq_bounds",
+      "pattern": "fn\\s+linear_to_st2084_pq\\(",
+      "description": "NativeHdrComposite implements exact BT.709-to-BT.2020 and SMPTE ST.2084 PQ encoding."
+    },
+    {
+      "id": "native_shaders.fsr_reactive_mask_clamped",
+      "file": "src/ProGPU.Native/Shaders/NativeFsrReactiveMask.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.fsr_reactive_mask_clamped_and_hudless_skip",
+      "pattern": "let\\s+reactive\\s*=\\s*select\\(0\\.0,\\s*clamp\\(alpha\\s*\\*\\s*strength",
+      "description": "NativeFsrReactiveMask clamps reactive output in [0, 1] for FSR 4.1.2/Lite."
+    },
+    {
+      "id": "native_shaders.color_vision_daltonize",
+      "file": "src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.color_vision_matrix_rows_and_dalton_clamped",
+      "pattern": "fn\\s+simulate_cvd\\(",
+      "description": "NativeColorVisionPostProcess implements Vienot/Brettel CVD simulation and Daltonization."
+    },
+    {
+      "id": "rust_engine.hdr_fsr_color_vision",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/hdr.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_hdr_fsr_color_vision_discriminants_valid",
+      "pattern": "pub\\s+fn\\s+linear_nits_to_st2084_pq\\(",
+      "description": "Pure-Rust hdr.rs provides scRGB, HDR10 PQ, FSR HUD-less skip, and CVD parity."
+    },
+    {
+      "id": "rust_shaders.hdr_fsr_color_vision_modules",
+      "file": "src/ProGPU.Rust/src/shaders.rs",
+      "law": "ProGpuLean.Src.ProGPURust.Root.Files.shaders_lifecycle_close_fail_closed",
+      "pattern": "pub\\s+const\\s+NATIVE_HDR_COMPOSITE:\\s*&str\\s*=\\s*native_shader!\\(\"NativeHdrComposite\"\\)",
+      "description": "Rust canonical shader registry includes NativeHdrComposite, NativeFsrReactiveMask, and NativeColorVisionPostProcess."
+    },
+    {
+      "id": "rust_browser.canonical_shader_inventory",
+      "file": "src/ProGPU.Rust/browser/test.mjs",
+      "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
+      "pattern": "check\\(shaders\\s*===\\s*53,",
+      "description": "Browser WebGPU shader validation verifies all 53 canonical WGSL modules on PR #608."
     }
   ]
 }
