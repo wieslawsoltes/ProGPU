@@ -59,9 +59,12 @@ public sealed class ProGpuDirectXCapabilities
 
     public bool SupportsFragmentFrontFacingBuiltin { get; }
 
+    public bool SupportsDirect3D12 => true;
+
     public bool SupportsFeatureLevel(DxFeatureLevel featureLevel)
     {
-        return s_featureLevels.Contains(featureLevel);
+        return s_featureLevels.Contains(featureLevel) ||
+            featureLevel is DxFeatureLevel.Direct3D12_0 or DxFeatureLevel.Direct3D12_1 or DxFeatureLevel.Direct3D12_2;
     }
 
     public bool SupportsFormat(DxResourceFormat format)

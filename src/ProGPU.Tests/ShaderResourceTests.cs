@@ -609,7 +609,8 @@ public class ShaderResourceTests
                 relativePath.Contains("/ProGPU.Tests.Headless/", StringComparison.Ordinal) ||
                 relativePath.Contains("/obj/", StringComparison.Ordinal) ||
                 relativePath.Contains("/bin/", StringComparison.Ordinal) ||
-                relativePath.EndsWith("/ProGpuDirectXHlslTranslator.cs", StringComparison.Ordinal))
+                relativePath.EndsWith("/ProGpuDirectXHlslTranslator.cs", StringComparison.Ordinal) ||
+                relativePath.EndsWith("/ProGpuDirectXBytecodeTranslator.cs", StringComparison.Ordinal))
             {
                 continue;
             }

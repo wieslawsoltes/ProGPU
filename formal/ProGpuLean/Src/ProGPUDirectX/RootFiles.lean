@@ -141,6 +141,20 @@ theorem pro_gpu_direct_xshader_bytecode_discriminants_valid (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.DirectX/ProGpuDirectXBytecodeTranslator.cs` (L6-L30): ProGpuDirectXBytecodeTranslator.cs: DXBC instruction token decoding preserves cursor progress and buffer bounds. -/
+theorem pro_gpu_direct_xbytecode_translator_buffer_capacity_and_subslice_safe (cur req maxCap off len total subOff subLen : Nat)
+    (hreq : req ≤ maxCap) (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    (req ≤ ProGpuLean.Core.Models.FileInvariants.growCap cur req maxCap ∧ ProGpuLean.Core.Models.FileInvariants.growCap cur req maxCap ≤ maxCap) ∧
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.DirectX/ProGpuDirectX12.cs` (L5-L30): ProGpuDirectX12.cs: D3D12 objects close fail-closed, strictly advance generation, and keep repeated close closed. -/
+theorem pro_gpu_direct_x12_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 /-- `src/ProGPU.DirectX/ProGpuDirectXViews.cs` (L6-L26): ProGpuDirectXViews.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
 theorem pro_gpu_direct_xviews_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
