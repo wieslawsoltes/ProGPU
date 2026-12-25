@@ -2163,7 +2163,7 @@ if(EMSCRIPTEN)
     set_target_properties(progpu_native_browser_smoke PROPERTIES
         SUFFIX ".html"
         LINK_DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/browser/pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/shell.html")
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/shell.html;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-webgl2-backend.js")
     add_custom_command(TARGET progpu_native_browser_smoke POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js"
@@ -2223,7 +2223,7 @@ if(EMSCRIPTEN)
     set_target_properties(progpu_native_browser_gallery PROPERTIES
         SUFFIX ".html"
         LINK_DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_shell.html;${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Browser/BrowserAssets/progpu-browser-host.js")
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_shell.html;${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Browser/BrowserAssets/progpu-browser-host.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-webgl2-backend.js")
     add_custom_command(TARGET progpu_native_browser_gallery POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Browser/BrowserAssets/progpu-browser-host.js"
