@@ -1269,4 +1269,25 @@ internal static unsafe partial class NativeMethods
         internal float Severity;
         internal uint Flags;
     }
+
+    // Native source: progpu_native_video_surface_desc.
+    [StructLayout(LayoutKind.Sequential)]
+    internal partial struct VideoSurfaceDesc
+    {
+        internal uint StructSize;
+        internal uint PixelFormat;
+        internal uint ColorMatrix;
+        internal uint TransferFunction;
+        internal uint FullRange;
+        internal uint Width;
+        internal uint Height;
+        internal uint Flags;
+        internal float MaxCllNits;
+        internal float MaxFallNits;
+        internal ulong ResourceId;
+        internal ulong Generation;
+        internal ulong SharedHandleOrFd;
+        internal ulong YPlaneHandle;
+        internal ulong UvPlaneHandle;
+    }
 }

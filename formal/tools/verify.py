@@ -62,7 +62,7 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("tile_addr 3 5 4", "none"),
     ("shadow_pack 15", "3 3"),
     ("halfplane_cross -16383 16383 16383", "1073610756"),
-    ("shader_count", "139"),
+    ("shader_count", "140"),
     ("text_unit_count", "58"),
     ("bidi_visual_valid 126", "1"),
     ("bidi_visual_valid 127", "0"),

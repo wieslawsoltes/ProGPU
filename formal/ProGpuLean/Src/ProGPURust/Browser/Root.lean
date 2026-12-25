@@ -34,7 +34,7 @@ def canonicalBrowserShaderCount (baseCount gamingCount : Nat) : Nat :=
   baseCount + gamingCount
 
 theorem rust_browser_canonical_shader_inventory_count :
-    canonicalBrowserShaderCount 50 3 = 53 ∧
+    canonicalBrowserShaderCount 50 4 = 54 ∧
     ∀ b g, canonicalBrowserShaderCount b g ≥ b := by
   refine ⟨rfl, ?_⟩
   intro b g

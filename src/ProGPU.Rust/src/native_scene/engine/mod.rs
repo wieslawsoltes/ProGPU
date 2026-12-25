@@ -24,6 +24,7 @@ mod range_upload;
 mod records;
 pub mod rhi;
 mod stream;
+pub mod video;
 
 pub use asd::{
     ASD_SCHEMA_VERSION, ASD_SODB_MAGIC, AcoShaderAudit, CLOSED_PSO_FAMILY_COUNT, COOKED_PACK_MAGIC,
@@ -52,6 +53,10 @@ pub use rhi::{
     RHI_MIN_UPLOAD_ALIGNMENT, ResourceBarrierTracker, RingSlice, TrackedBarrier, UploadRingArena,
 };
 pub use stream::{NativeGroupDeltaMetrics, NativeGroupInfo};
+pub use video::{
+    VideoColorMatrix, VideoPixelFormat, VideoSurfaceDescriptor, VideoTransferFunction,
+    st2084_pq_to_linear_nits, ycbcr_to_rgb,
+};
 
 use atlas::{GlyphAtlas, ImageTextureCache, PathAtlas, build_texture_bind_group};
 use compiler::{CompiledLayerEffect, CompiledOp, CompilerScratch, EncodedDraw, ScissorRect};

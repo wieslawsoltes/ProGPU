@@ -96,6 +96,7 @@ enum {
 #define PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI (UINT64_C(1) << 60U)
 #define PROGPU_NATIVE_CAPABILITY_HDR_COMPOSITING (UINT64_C(1) << 61U)
 #define PROGPU_NATIVE_CAPABILITY_FSR_UPSCALING_OVERLAY (UINT64_C(1) << 62U)
+#define PROGPU_NATIVE_CAPABILITY_NV12_P010_VIDEO_IMPORT (UINT64_C(1) << 63U)
 
 #if defined(__cplusplus)
 enum : uint32_t {
@@ -136,6 +137,10 @@ enum {
      * glyph_count 12-byte progpu_native_compact_glyph records (upright unit
      * basis, zero bold/italic, atlas_to_logical_scale bits in reserved0). */
     PROGPU_NATIVE_SCENE_GLYPH_COMPACT = 1U << 8U,
+    /* Dual-plane 8-bit 4:2:0 hardware video surface (Y=R8_UNORM, UV=RG8_UNORM). */
+    PROGPU_NATIVE_SCENE_IMAGE_NV12 = 1U << 9U,
+    /* Dual-plane 10-bit HDR10 4:2:0 hardware video surface (Y=R16_UNORM, UV=RG16_UNORM). */
+    PROGPU_NATIVE_SCENE_IMAGE_P010 = 1U << 10U,
     /* Exact full-viewport per-axis presentation suffix on a picture payload. */
     PROGPU_NATIVE_SCENE_PICTURE_IMAGE_PRESENTATION = 1U << 0U,
     /* Picture-mask stream renders at the source extent carried in reserved0/1. */
@@ -4491,6 +4496,46 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_color_vision_opt
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_color_vision_options(
     const progpu_native_engine* engine,
     progpu_native_color_vision_options* options);
+
+/*
+ * Zero-copy dual-plane hardware video import (NV12 8-bit 4:2:0 & P010 10-bit HDR10)
+ * for Media Foundation D3D12/D3D11 shared handles, Vulkan DMA-BUF, and Metal IOSurface (Epic E6.3).
+ */
+typedef enum progpu_native_video_pixel_format {
+    PROGPU_NATIVE_VIDEO_FORMAT_NV12 = 1U,
+    PROGPU_NATIVE_VIDEO_FORMAT_P010 = 2U
+} progpu_native_video_pixel_format;
+
+typedef enum progpu_native_video_color_matrix {
+    PROGPU_NATIVE_VIDEO_MATRIX_BT601 = 0U,
+    PROGPU_NATIVE_VIDEO_MATRIX_BT709 = 1U,
+    PROGPU_NATIVE_VIDEO_MATRIX_BT2020 = 2U
+} progpu_native_video_color_matrix;
+
+typedef enum progpu_native_video_transfer {
+    PROGPU_NATIVE_VIDEO_TRANSFER_SDR_BT709 = 0U,
+    PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ = 1U,
+    PROGPU_NATIVE_VIDEO_TRANSFER_HLG = 2U
+} progpu_native_video_transfer;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.VideoSurfaceDesc */
+typedef struct progpu_native_video_surface_desc {
+    uint32_t struct_size;
+    uint32_t pixel_format;
+    uint32_t color_matrix;
+    uint32_t transfer_function;
+    uint32_t full_range;
+    uint32_t width;
+    uint32_t height;
+    uint32_t flags;
+    float max_cll_nits;
+    float max_fall_nits;
+    uint64_t resource_id;
+    uint64_t generation;
+    uint64_t shared_handle_or_fd;
+    uint64_t y_plane_handle;
+    uint64_t uv_plane_handle;
+} progpu_native_video_surface_desc;
 
 /* Owner-thread query of this engine's actual live device. Caller initializes
  * exact struct_size and version 1. Failure leaves all output bytes unchanged. */

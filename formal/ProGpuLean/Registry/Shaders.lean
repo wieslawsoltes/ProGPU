@@ -40,7 +40,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact" "Shaders/Aco" "src/ProGPU.Native/Shaders/NativeSolidBox.wgsl" "L68-L112" "Branchless Xbox Mesa ACO quad corner/UV select formulas match branched vertex mappings identically for all 6 vertices.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.hdr_composite_paper_white_and_pq_bounds" "Shaders/Hdr" "src/ProGPU.Native/Shaders/NativeHdrComposite.wgsl" "L1-L108" "NativeHdrComposite BT.709-to-BT.2020 matrix preserves exact white point (sum = 1.0) and paper-white/max-luminance bounds.",
   LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.fsr_reactive_mask_clamped_and_hudless_skip" "Shaders/Fsr" "src/ProGPU.Native/Shaders/NativeFsrReactiveMask.wgsl" "L1-L46" "NativeFsrReactiveMask keeps reactive output bounded in [0,1] and Frame-Gen HUD-less skip enforces non-zero generation matching.",
-  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.color_vision_matrix_rows_and_dalton_clamped" "Shaders/ColorVision" "src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl" "L1-L86" "NativeColorVisionPostProcess Rec.709 achromatopsia weights sum to exact 1.0 with bounded [0,1] output."
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.color_vision_matrix_rows_and_dalton_clamped" "Shaders/ColorVision" "src/ProGPU.Native/Shaders/NativeColorVisionPostProcess.wgsl" "L1-L86" "NativeColorVisionPostProcess Rec.709 achromatopsia weights sum to exact 1.0 with bounded [0,1] output.",
+  LawEntry.mk "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.video_yuv_420_plane_bytes_and_range_bounds" "Shaders/Video" "src/ProGPU.Native/Shaders/NativeVideoYuvSurface.wgsl" "L1-L108" "NativeVideoYuvSurface enforces even 4:2:0 luma/chroma sizing and exact 1.5x/3x NV12/P010 plane memory footprints."
 ]
 
 end ProGpuLean.Registry.Shaders

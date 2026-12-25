@@ -53,6 +53,7 @@ def shaderChunk6 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Native/Shaders/NativeUiBatch.wgsl", false, .vectorPath, 1, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.NativeUiBatch.native_ui_batch_abi_layout_and_clip_flags_partition"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeVectorSolidBoxFamily.wgsl", false, .vectorPath, 0, 0, 3, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.solid_box_clip_flags_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeVectorSolidRect.wgsl", false, .vectorPath, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeVideoYuvSurface.wgsl", false, .textureMediaCharts, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.video_yuv_420_plane_bytes_and_range_bounds"⟩,
   ⟨"src/ProGPU.Native/Shaders/TextUpright.wgsl", false, .textGlyph, 1, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.upright_style_roundtrip"⟩,
   ⟨"src/ProGPU.Rust/src/renderer/bounded_mask/pipeline.rs", true, .vectorPath, 0, 0, 3, "ProGpuLean.Src.ProGPURust.Renderer.RootPart01.r8unorm_dst_alpha_breaks_all_6_modes"⟩,
   ⟨"src/ProGPU.Samples/Shaders/CosmicWaves.wgsl", false, .scene3dRtEffects, 0, 0, 0, "ProGpuLean.Src.ProGPUSamples.Root.cosmic_waves_smoothstep_bug_and_fix"⟩,

@@ -1076,6 +1076,21 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native color-vision accessibility shader"
     VERBATIM)
+set(generated_native_video_yuv_surface_shader
+    "${generated_directory}/NativeVideoYuvSurfaceWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_video_yuv_surface_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVideoYuvSurface.wgsl"
+        "-DOUTPUT=${generated_native_video_yuv_surface_shader}"
+        "-DSYMBOL=native_video_yuv_surface_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVideoYuvSurface.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native NV12/P010 YUV video surface shader"
+    VERBATIM)
 set(generated_native_path_scatter_shader
     "${generated_directory}/NativePathScatterWgsl.generated.hpp")
 add_custom_command(
@@ -1145,7 +1160,8 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_layer_effect_material_noise_shader}"
         "${generated_native_hdr_composite_shader}"
         "${generated_native_fsr_reactive_mask_shader}"
-        "${generated_native_color_vision_post_process_shader}")
+        "${generated_native_color_vision_post_process_shader}"
+        "${generated_native_video_yuv_surface_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp

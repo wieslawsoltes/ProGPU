@@ -281,6 +281,8 @@ pub const NATIVE_HDR_COMPOSITE: &str = native_shader!("NativeHdrComposite");
 pub const NATIVE_FSR_REACTIVE_MASK: &str = native_shader!("NativeFsrReactiveMask");
 /// Accessibility color-vision Daltonization and Simulation post-process pass.
 pub const NATIVE_COLOR_VISION_POST_PROCESS: &str = native_shader!("NativeColorVisionPostProcess");
+/// Zero-copy NV12 & P010 HDR10 dual-plane hardware video surface sampling shader.
+pub const NATIVE_VIDEO_YUV_SURFACE: &str = native_shader!("NativeVideoYuvSurface");
 
 /// Named modules available for validation. Inclusion does not qualify host replay.
 pub const MODULES: &[(&str, &str)] = &[
@@ -328,6 +330,7 @@ pub const MODULES: &[(&str, &str)] = &[
         "native_color_vision_post_process",
         NATIVE_COLOR_VISION_POST_PROCESS,
     ),
+    ("native_video_yuv_surface", NATIVE_VIDEO_YUV_SURFACE),
     ("mesh3d_solid", MESH_3D_SOLID),
     ("mesh3d_wireframe", MESH_3D_WIREFRAME),
     ("mesh3d_edges", MESH_3D_EDGES),
