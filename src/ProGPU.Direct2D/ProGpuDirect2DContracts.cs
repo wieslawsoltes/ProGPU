@@ -145,8 +145,77 @@ public static class ProGpuDirect2DBuiltInEffects
     public static readonly Guid GaussianBlur =
         new("1FEB6D69-2FE6-4AC9-8C58-1D7F93E7A6A5");
 
+    public static readonly Guid DirectionalBlur =
+        new("174319A6-58E9-49B2-BB63-CAF2C811A3DB");
+
+    public static readonly Guid ColorMatrix =
+        new("921F03D6-641C-47DF-852D-B4BB6153AE11");
+
+    public static readonly Guid AffineTransform2D =
+        new("6AA97485-6354-4CFC-908C-E4A74F62C96C");
+
+    public static readonly Guid Crop =
+        new("E23F7110-0E9A-4324-AF47-6A2C0C46F35B");
+
+    public static readonly Guid Border =
+        new("2A2D49C0-4ACF-43C7-8C6A-7C4A27874D27");
+
+    public static readonly Guid Flood =
+        new("61C23C20-AE69-4D8E-94CF-50078DF638F2");
+
+    public static readonly Guid Composite =
+        new("48FC9F51-F6AC-48F1-8B58-3B28AC46F76D");
+
+    public static readonly Guid Blend =
+        new("81C5B77B-13F8-4CDD-AD20-C890547AC65D");
+
     public static readonly Guid Shadow =
         new("C67EA361-1863-4E69-89DB-695D3E9A5B6B");
+
+    public static readonly Guid Opacity =
+        new("811D79A4-DE28-4454-8094-C64685F8BD4C");
+
+    public static readonly Guid Saturation =
+        new("5CB2D9CF-327D-459F-A0CE-40C0B2086BF7");
+
+    public static readonly Guid HueRotation =
+        new("0F4458EC-4B32-491B-9E85-BD73F4D3EB60");
+
+    public static readonly Guid Scale =
+        new("9DAF9369-3846-4D0E-A44E-0C607934A5D7");
+
+    public static readonly Guid Tile =
+        new("B0784138-3B76-4BC5-B13B-0FA2AD02659F");
+
+    public static readonly Guid ConvolveMatrix =
+        new("407F8C08-5533-4331-A341-23CC3877843E");
+
+    public static readonly Guid Brightness =
+        new("8CEA8D1E-77B0-4986-B3B9-2F0C0EAE7887");
+
+    public static readonly Guid Contrast =
+        new("B648A78A-0ED5-4F80-A94A-8E825ACA6B77");
+
+    public static readonly Guid Exposure =
+        new("B56C8CFA-F634-41EE-BEE0-FFA617106004");
+
+    public static readonly Guid Tint =
+        new("36312B17-F7DD-4014-915D-FFCA768CF211");
+
+    public static readonly Guid Grayscale =
+        new("36DDE0EB-3725-42E0-836D-52FB20AEE644");
+
+    public static readonly Guid Invert =
+        new("E0C3784D-CB39-4E84-B6FD-6B72F0810263");
+
+    public static readonly Guid Sepia =
+        new("3A1AF410-5F1D-4DBE-84DF-915DA79B7153");
+
+    public static readonly Guid Vignette =
+        new("C00C40BE-5E67-4CA3-95B4-F4B02C115135");
+
+    public static readonly Guid OpacityMetadata =
+        new("6C53006A-4450-4199-AA5B-AD1656FECE5E");
 }
 
 public enum ProGpuDirect2DFillMode

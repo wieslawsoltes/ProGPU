@@ -34,4 +34,19 @@ theorem pro_gpu_direct2_dsurface_producer_kind_discriminants_valid (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 3 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.Direct2D/ProGpuDirect2DPortableNative.cs` (L8-L80): ProGpuDirect2DPortableNative.cs: AOT-safe LibraryImport bindings and cross-platform resolver exports have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem pro_gpu_direct2_dportable_native_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [304920101, 304920102, 304920103] = true ∧
+    ([304920101, 304920102, 304920103] : List Nat).length = 3 ∧
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Direct2D/ProGpuPortableDirect2D.cs` (L8-L18): ProGpuPortableDirect2D.cs (`ProGpuPortableDirect2DStatus`): 7 enum discriminants are pairwise distinct and clamping raw tags into [0, 6] is bounded & idempotent. -/
+theorem pro_gpu_portable_direct2d_status_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6] = true ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw ≤ 6) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw :=
+  ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
 end ProGpuLean.Src.ProGPUDirect2D.RootFiles

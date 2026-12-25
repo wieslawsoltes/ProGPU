@@ -2107,6 +2107,135 @@ public sealed class Direct2DInteropContractTests
         Assert.Contains("PROGPU_RUN_REAL_WIN2D_INTEGRATION", windowsBuild, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void PortableDirect2D11CApiAndManagedContractIsCrossPlatform()
+    {
+        string portableHeader = ReadRepoFile("src", "ProGPU.Native", "include", "progpu_native_direct2d_portable.h");
+        string portableSource = ReadRepoFile("src", "ProGPU.Native", "src", "Direct2D", "progpu_native_direct2d_portable.cpp");
+        string managedNative = ReadRepoFile("src", "ProGPU.Direct2D", "ProGpuDirect2DPortableNative.cs");
+        string managedApi = ReadRepoFile("src", "ProGPU.Direct2D", "ProGpuPortableDirect2D.cs");
+        string cmake = ReadRepoFile("src", "ProGPU.Native", "CMakeLists.txt");
+
+        Assert.Contains("PROGPU_NATIVE_DIRECT2D_PORTABLE_ABI_VERSION 1U", portableHeader, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_direct2d_portable_get_abi_version", portableHeader, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_d2d_portable_dc_create_for_scene", portableSource, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_d2d_portable_dc_create_effect", portableSource, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_d2d_portable_dc_create_command_list", portableSource, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_d2d_portable_path_compute_point_and_segment_at_length", portableSource, StringComparison.Ordinal);
+        Assert.Contains("[LibraryImport(LibraryName,", managedNative, StringComparison.Ordinal);
+        Assert.Contains("NativeLibrary.SetDllImportResolver(", managedNative, StringComparison.Ordinal);
+        Assert.Contains("ProGpuPortableDirect2DDeviceContext", managedApi, StringComparison.Ordinal);
+        Assert.Contains("add_library(progpu_native_direct2d_portable", cmake, StringComparison.Ordinal);
+        Assert.Contains("progpu_native_direct2d_portable_capi_tests", cmake, StringComparison.Ordinal);
+
+        // Built-in effect CLSIDs are populated and distinct.
+        var clsids = new[]
+        {
+            ProGpuDirect2DBuiltInEffects.GaussianBlur,
+            ProGpuDirect2DBuiltInEffects.DirectionalBlur,
+            ProGpuDirect2DBuiltInEffects.ColorMatrix,
+            ProGpuDirect2DBuiltInEffects.AffineTransform2D,
+            ProGpuDirect2DBuiltInEffects.Crop,
+            ProGpuDirect2DBuiltInEffects.Border,
+            ProGpuDirect2DBuiltInEffects.Flood,
+            ProGpuDirect2DBuiltInEffects.Composite,
+            ProGpuDirect2DBuiltInEffects.Blend,
+            ProGpuDirect2DBuiltInEffects.Shadow,
+            ProGpuDirect2DBuiltInEffects.Opacity,
+            ProGpuDirect2DBuiltInEffects.Saturation,
+            ProGpuDirect2DBuiltInEffects.HueRotation,
+            ProGpuDirect2DBuiltInEffects.Scale,
+            ProGpuDirect2DBuiltInEffects.Tile,
+            ProGpuDirect2DBuiltInEffects.ConvolveMatrix,
+            ProGpuDirect2DBuiltInEffects.Brightness,
+            ProGpuDirect2DBuiltInEffects.Contrast,
+            ProGpuDirect2DBuiltInEffects.Exposure,
+            ProGpuDirect2DBuiltInEffects.Tint,
+            ProGpuDirect2DBuiltInEffects.Grayscale,
+            ProGpuDirect2DBuiltInEffects.Invert,
+            ProGpuDirect2DBuiltInEffects.Sepia,
+            ProGpuDirect2DBuiltInEffects.Vignette,
+            ProGpuDirect2DBuiltInEffects.OpacityMetadata
+        };
+        Assert.Equal(25, clsids.Distinct().Count());
+
+        // Validation fails closed before attempting native library load.
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ProGpuDirect2DSceneRecorder.CreatePortable(0U, 1U, new ProGpuDirect2DRecorderTarget(64U, 64U)));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ProGpuDirect2DSceneRecorder.CreatePortable(1U, 0U, new ProGpuDirect2DRecorderTarget(64U, 64U)));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ProGpuDirect2DSceneRecorder.CreatePortable(1U, 1U, new ProGpuDirect2DRecorderTarget(0U, 64U)));
+    }
+
+    [Fact]
+    public void PortableDirect2D11LiveSceneRecordingWorksWhenNativeLibraryAvailable()
+    {
+        string? configuredLibrary = Environment.GetEnvironmentVariable(
+            "PROGPU_NATIVE_DIRECT2D_PORTABLE_LIBRARY");
+        if (string.IsNullOrWhiteSpace(configuredLibrary) || !File.Exists(configuredLibrary))
+        {
+            // Native portable library is built in the C++ / native CI lane; skip live P/Invoke
+            // only when this managed-only test run did not stage the native shared library.
+            return;
+        }
+
+        using var factory = ProGpuPortableDirect2DFactory.Create();
+        using var device = factory.CreateDevice();
+        using var dc = device.CreateSceneDeviceContext(
+            777U,
+            1U,
+            new ProGpuDirect2DRecorderTarget(128U, 128U, 96.0F, 96.0F));
+
+        dc.SetUnitMode(ProGpuDirect2DUnitMode.Pixels);
+        Assert.Equal(ProGpuDirect2DUnitMode.Pixels, dc.GetUnitMode());
+        dc.SetUnitMode(ProGpuDirect2DUnitMode.Dips);
+
+        dc.SetPrimitiveBlend(ProGpuDirect2DPrimitiveBlend.Add);
+        Assert.Equal(ProGpuDirect2DPrimitiveBlend.Add, dc.GetPrimitiveBlend());
+        dc.SetPrimitiveBlend(ProGpuDirect2DPrimitiveBlend.SourceOver);
+
+        using var brush = dc.CreateSolidColorBrush(new ProGpuDirect2DColor(0.2F, 0.7F, 0.9F, 1.0F));
+        using var path = factory.CreatePathGeometry();
+        path.Open(ProGpuDirect2DFillMode.Alternate);
+        path.BeginFigure(new System.Numerics.Vector2(0.0F, 0.0F), filled: true);
+        path.AddLine(new System.Numerics.Vector2(60.0F, 0.0F));
+        path.AddLine(new System.Numerics.Vector2(60.0F, 40.0F));
+        path.EndFigure(closed: true);
+        path.CloseSink();
+
+        Assert.True(path.ComputeLength() > 150.0F);
+        var pt = path.ComputePointAndSegmentAtLength(30.0F);
+        Assert.InRange(pt.Point.X, 29.5F, 30.5F);
+
+        using var cmdList = dc.CreateCommandList();
+        dc.SetTarget(cmdList);
+        dc.BeginDraw();
+        dc.FillRectangle(new ProGpuDirect2DRect(4.0F, 4.0F, 40.0F, 24.0F), brush);
+        dc.EndDraw();
+        cmdList.CloseRecording();
+        dc.SetTarget(null);
+
+        using var blur = dc.CreateEffect(ProGpuDirect2DBuiltInEffects.GaussianBlur);
+        blur.SetInput(0U, cmdList);
+        blur.SetFloat((uint)ProGpuDirect2DGaussianBlurProperty.StandardDeviation, 2.0F);
+
+        dc.BeginDraw();
+        dc.Clear(new ProGpuDirect2DColor(0.0F, 0.0F, 0.0F, 1.0F));
+        dc.FillPathGeometry(path, brush);
+        dc.DrawCommandList(cmdList, new System.Numerics.Vector2(10.0F, 50.0F));
+        dc.DrawEffect(blur, new System.Numerics.Vector2(60.0F, 50.0F));
+        dc.EndDraw();
+
+        byte[] scene = dc.BuildScene();
+        Assert.NotEmpty(scene);
+        var summary = dc.GetSummary();
+        Assert.Equal(777UL, summary.SceneId);
+        Assert.Equal(1UL, summary.Generation);
+        Assert.True(summary.HasClear);
+        Assert.True(summary.DrawCount >= 3U);
+    }
+
     private static string ReadRepoFile(params string[] pathParts)
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory);

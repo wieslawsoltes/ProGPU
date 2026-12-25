@@ -440,6 +440,10 @@ path = "src/ProGPU.Rust/examples/managed_mapping_benchmark.rs"
 name = "ray_tracing"
 path = "src/ProGPU.Rust/tests/ray_tracing.rs"
 
+[[test]]
+name = "direct2d_cross_platform_tests"
+path = "src/ProGPU.Rust/tests/direct2d_cross_platform_tests.rs"
+
 [[example]]
 name = "ray_tracing"
 path = "src/ProGPU.Rust/examples/ray_tracing.rs"

@@ -141,4 +141,11 @@ theorem direct2d_text_layout_direct2d_wide_text_discriminants_valid (raw : Nat) 
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 1 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.Rust/src/native_scene/direct2d/device_context.rs` (L56-L110): device_context.rs (`Direct2dEffectKind`): 25 built-in Direct2D 1.1 effect discriminants are pairwise distinct and clamping raw tags into [0, 24] is bounded & idempotent. -/
+theorem direct2d_device_context_direct2d_effect_kind_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] = true ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 24 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 24 raw ≤ 24) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 24 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 24 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 24 raw :=
+  ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
 end ProGpuLean.Src.ProGPURust.NativeScene.Direct2dFiles

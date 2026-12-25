@@ -15,4 +15,21 @@ theorem direct2d_recorder_target_positive_area (w h dpiX dpiY : Int)
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hval
   exact ⟨hval.1.1.1, hval.1.1.2, hval.1.2, hval.2⟩
 
+/-- Portable Direct2D 1.1 scene build status: 0=Success, 3=WrongState, 5=InsufficientBuffer. -/
+def portableSceneBuildStatus (required capacity : Nat) : Nat :=
+  if required = 0 then 3
+  else if capacity < required then 5
+  else 0
+
+theorem portable_direct2d_scene_buffer_admission_sound (required capacity : Nat) :
+    (portableSceneBuildStatus required capacity = 0 ↔ 0 < required ∧ required ≤ capacity) ∧
+    (portableSceneBuildStatus required capacity = 5 ↔ 0 < required ∧ capacity < required) ∧
+    (portableSceneBuildStatus required capacity = 3 ↔ required = 0) := by
+  unfold portableSceneBuildStatus
+  by_cases h1 : required = 0
+  · simp [h1]
+  · by_cases h2 : capacity < required
+    · simp [h1, h2]; omega
+    · simp [h1, h2]; omega
+
 end ProGpuLean.Src.ProGPUDirect2D.Root

@@ -1675,6 +1675,32 @@ set_target_properties(progpu_native_direct2d_core PROPERTIES
 progpu_native_enable_warnings(progpu_native_direct2d_core)
 progpu_native_enable_sanitizers(progpu_native_direct2d_core)
 
+if(EMSCRIPTEN)
+    add_library(progpu_native_direct2d_portable STATIC
+        include/progpu_native_direct2d_portable.h
+        src/Direct2D/progpu_native_direct2d_portable.cpp)
+    target_compile_definitions(progpu_native_direct2d_portable PUBLIC
+        PROGPU_NATIVE_DIRECT2D_PORTABLE_STATIC=1)
+else()
+    add_library(progpu_native_direct2d_portable SHARED
+        include/progpu_native_direct2d_portable.h
+        src/Direct2D/progpu_native_direct2d_portable.cpp)
+    target_compile_definitions(progpu_native_direct2d_portable PRIVATE
+        PROGPU_NATIVE_DIRECT2D_PORTABLE_BUILD=1)
+endif()
+target_compile_features(progpu_native_direct2d_portable PUBLIC cxx_std_20)
+target_include_directories(progpu_native_direct2d_portable PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_link_libraries(progpu_native_direct2d_portable PRIVATE
+    progpu_native_direct2d_core)
+set_target_properties(progpu_native_direct2d_portable PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES)
+progpu_native_enable_warnings(progpu_native_direct2d_portable)
+progpu_native_enable_sanitizers(progpu_native_direct2d_portable)
+
 if(WIN32)
     add_library(progpu_native_direct2d SHARED
         include/progpu_native_direct2d.h
@@ -2420,6 +2446,22 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
         COMMAND progpu_native_direct2d_1_1_tests)
     set_tests_properties(
         progpu_native_direct2d_1_1_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_direct2d_portable_capi_tests
+        tests/progpu_native_direct2d_portable_capi_tests.cpp)
+    target_compile_features(
+        progpu_native_direct2d_portable_capi_tests PRIVATE cxx_std_20)
+    target_link_libraries(
+        progpu_native_direct2d_portable_capi_tests PRIVATE
+        progpu_native_direct2d_portable
+        progpu_native_image)
+    progpu_native_enable_warnings(progpu_native_direct2d_portable_capi_tests)
+    progpu_native_enable_sanitizers(progpu_native_direct2d_portable_capi_tests)
+    add_test(
+        NAME progpu_native_direct2d_portable_capi_tests
+        COMMAND progpu_native_direct2d_portable_capi_tests)
+    set_tests_properties(
+        progpu_native_direct2d_portable_capi_tests PROPERTIES TIMEOUT 60)
 
     add_executable(progpu_native_mil_tests
         tests/progpu_native_mil_tests.cpp
@@ -3174,6 +3216,7 @@ if(NOT EMSCRIPTEN)
         include/progpu_native_direct2d_adapters.hpp
         include/progpu_native_direct2d_compat.hpp
         include/progpu_native_direct2d_core.hpp
+        include/progpu_native_direct2d_portable.h
         include/progpu_native_direct2d_sdk_shim.hpp
         include/progpu_native_direct2d_scene_submission.hpp
         include/progpu_native_geometry_types.hpp
@@ -3202,6 +3245,13 @@ if(NOT EMSCRIPTEN)
     endif()
     install(FILES include/progpu_native_direct2d.h
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+    if(TARGET progpu_native_direct2d_portable)
+        install(TARGETS progpu_native_direct2d_portable
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+            LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    endif()
 
     if(TARGET progpu_native_direct2d)
         install(TARGETS progpu_native_direct2d
