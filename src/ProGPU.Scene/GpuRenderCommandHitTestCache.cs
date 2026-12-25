@@ -341,6 +341,22 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="index"/> already holds exactly the primitives and path segments collected so far,
+    /// so publishing it again would build the same index. Returns false whenever <see cref="BuildIndex"/> would
+    /// throw, so the caller still reaches that diagnostic.
+    /// </summary>
+    public bool Describes(GpuHitTestIndex? index)
+    {
+        if (index == null || _sourceCaptureFailed || _imageHitClipDepth != 0 || _pointRegionStack.Count != 0)
+            return false;
+        // Equal bytes are equal content. Neither struct has padding, so the same content also has the same bytes.
+        return MemoryMarshal.AsBytes(index.PrimitiveSpan).SequenceEqual(
+                   MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_primitives))) &&
+               MemoryMarshal.AsBytes(index.PathSegmentSpan).SequenceEqual(
+                   MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_pathSegments)));
+    }
+
     public GpuHitTestIndex BuildIndex(int maxDepth = 8, int maxPrimitivesPerNode = 32)
     {
         if (_sourceCaptureFailed)
@@ -892,6 +908,32 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             segmentCount,
             GpuPathFillRuleEncoding.Decode(records[0].FillRule));
         return true;
+    }
+
+    /// <summary>
+    /// Appends what compiling <see cref="RenderCommandGeometryCache.CreateTrianglePath"/> would give (the same
+    /// segments, bounds and fill rule), without allocating the geometry for every triangle of every frame.
+    /// </summary>
+    private CompiledHitTestPath CompileTrianglePath(Vector2 p1, Vector2 p2, Vector2 p3)
+    {
+        Span<GpuPathSegment> segments = stackalloc GpuPathSegment[3];
+        segments[0] = new GpuPathSegment { P0 = p1, P1 = p2, SegmentType = 0 };
+        segments[1] = new GpuPathSegment { P0 = p2, P1 = p3, SegmentType = 0 };
+        int count = 2;
+        // A closed figure gets its closing edge only when it does not already end at its start.
+        if (p3 != p1)
+            segments[count++] = new GpuPathSegment { P0 = p3, P1 = p1, SegmentType = 0 };
+        float minX = Math.Min(Math.Min(Math.Min(float.MaxValue, p1.X), p2.X), p3.X);
+        float minY = Math.Min(Math.Min(Math.Min(float.MaxValue, p1.Y), p2.Y), p3.Y);
+        float maxX = Math.Max(Math.Max(Math.Max(float.MinValue, p1.X), p2.X), p3.X);
+        float maxY = Math.Max(Math.Max(Math.Max(float.MinValue, p1.Y), p2.Y), p3.Y);
+        uint startSegment = AppendPathSegments(segments[..count]);
+        return new CompiledHitTestPath(
+            new Vector2(minX, minY),
+            new Vector2(maxX, maxY),
+            startSegment,
+            (uint)count,
+            GpuPathFillRuleEncoding.Decode(GpuPathFillRuleEncoding.Encode(FillRule.Nonzero)));
     }
 
     private uint AppendPathSegments(ReadOnlySpan<GpuPathSegment> segments)
@@ -1699,8 +1741,11 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
             return;
         }
 
-        var path = cachedPath ?? RenderCommandGeometryCache.CreateTrianglePath(p1, p2, p3);
-        if (TryCompileHitTestPath(path, out var compiledPath))
+        if (cachedPath == null)
+        {
+            AddPathFillPrimitive(CompileTrianglePath(p1, p2, p3), transform, id, zIndex);
+        }
+        else if (TryCompileHitTestPath(cachedPath, out var compiledPath))
         {
             AddPathFillPrimitive(compiledPath, transform, id, zIndex);
         }
