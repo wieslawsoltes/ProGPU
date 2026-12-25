@@ -155,6 +155,7 @@ public static class WgpuAdapterSelectionPolicy
         if (string.IsNullOrEmpty(softwareFlag) ||
             string.Equals(softwareFlag, "0", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(softwareFlag, "false", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(softwareFlag, "off", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(softwareFlag, "1", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(softwareFlag, "true", StringComparison.OrdinalIgnoreCase))
         {
@@ -171,7 +172,12 @@ public static class WgpuAdapterSelectionPolicy
             string.Equals(value, "0", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(value, "off", StringComparison.OrdinalIgnoreCase))
+            string.Equals(value, "automatic", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "off", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "disallow", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "disallow-software", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "hardware-only", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "none", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -200,8 +206,8 @@ public static class WgpuAdapterSelectionPolicy
             else if (arg.StartsWith("--software-adapter=", StringComparison.OrdinalIgnoreCase))
             {
                 string value = arg["--software-adapter=".Length..];
-                forceFallbackAdapter = true;
                 softwarePreference = ParseSoftwareDriverPreference(value);
+                forceFallbackAdapter = softwarePreference != WgpuSoftwareDriverPreference.DisallowSoftware;
                 matched = true;
             }
             else if (arg.StartsWith("--software-driver=", StringComparison.OrdinalIgnoreCase))

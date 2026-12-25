@@ -61,8 +61,8 @@ def dawnValidateSoftwareAdapter (isCpu : Bool) (kind : Nat) (forceFallback : Boo
   if forceFallback && !isCpu then false
   else if !isCpu then true
   else if pref == 3 then false
-  else if pref == 1 then kind == 1
-  else if pref == 2 then kind == 2
+  else if forceFallback && pref == 1 then kind == 1
+  else if forceFallback && pref == 2 then kind == 2
   else true
 
 theorem dawn_software_adapter_policy_sound (kind : Nat) :
@@ -71,7 +71,8 @@ theorem dawn_software_adapter_policy_sound (kind : Nat) :
     dawnValidateSoftwareAdapter true 1 true 1 = true ∧
     dawnValidateSoftwareAdapter true 2 true 1 = false ∧
     dawnValidateSoftwareAdapter true 2 true 2 = true ∧
-    dawnValidateSoftwareAdapter true 1 true 2 = false := by
+    dawnValidateSoftwareAdapter true 1 true 2 = false ∧
+    dawnValidateSoftwareAdapter true 2 false 1 = true := by
   unfold dawnValidateSoftwareAdapter
   simp
 

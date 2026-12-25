@@ -1903,10 +1903,18 @@ impl AdapterSelectionPolicy {
 
         let sw_adapter_raw = std::env::var("PROGPU_SOFTWARE_ADAPTER").ok();
         let sw_trimmed = sw_adapter_raw.as_deref().map(str::trim).unwrap_or("");
-        let force_fallback_adapter = !sw_trimmed.is_empty()
+        let sw_lower = sw_trimmed.to_ascii_lowercase();
+        let force_fallback_adapter = !sw_lower.is_empty()
             && !matches!(
-                sw_trimmed.to_ascii_lowercase().as_str(),
-                "0" | "false" | "auto" | "off"
+                sw_lower.as_str(),
+                "0" | "false"
+                    | "auto"
+                    | "automatic"
+                    | "off"
+                    | "disallow"
+                    | "disallow-software"
+                    | "hardware-only"
+                    | "none"
             );
 
         let sw_driver_raw = std::env::var("PROGPU_SOFTWARE_DRIVER")
@@ -1914,10 +1922,7 @@ impl AdapterSelectionPolicy {
             .filter(|s| !s.trim().is_empty());
         let software_driver = if let Some(explicit) = sw_driver_raw.as_deref() {
             parse_software_driver_preference(Some(explicit))?
-        } else if matches!(
-            sw_trimmed.to_ascii_lowercase().as_str(),
-            "" | "0" | "false" | "1" | "true" | "off"
-        ) {
+        } else if matches!(sw_lower.as_str(), "" | "0" | "false" | "1" | "true" | "off") {
             SoftwareDriverPreference::Auto
         } else {
             parse_software_driver_preference(Some(sw_trimmed))?
@@ -1943,8 +1948,9 @@ impl AdapterSelectionPolicy {
                 .strip_prefix("--software-adapter=")
                 .or_else(|| arg.strip_prefix("--SOFTWARE-ADAPTER="))
             {
-                self.force_fallback_adapter = true;
-                self.software_driver = parse_software_driver_preference(Some(value))?;
+                let pref = parse_software_driver_preference(Some(value))?;
+                self.software_driver = pref;
+                self.force_fallback_adapter = pref != SoftwareDriverPreference::DisallowSoftware;
             } else if let Some(value) = arg.strip_prefix("--software-driver=") {
                 self.software_driver = parse_software_driver_preference(Some(value))?;
             } else if arg.eq_ignore_ascii_case("--software-driver")
@@ -2022,6 +2028,8 @@ pub fn identify_software_driver(
     }
     if contains_ascii_ci(name, "warp")
         || contains_ascii_ci(name, "microsoft basic render")
+        || contains_ascii_ci(driver, "warp")
+        || contains_ascii_ci(driver, "microsoft basic render")
         || contains_ascii_ci(driver_info, "warp")
         || contains_ascii_ci(driver_info, "microsoft basic render")
     {

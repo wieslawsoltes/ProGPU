@@ -178,22 +178,45 @@ bool request_device(
         return raw != nullptr ? std::string(raw) : std::string{};
 #endif
     };
-    const std::string sw_env = read_env_string("PROGPU_SOFTWARE_ADAPTER");
+    auto normalize_env = [](std::string value) -> std::string {
+        std::size_t start = 0U;
+        while (start < value.size() &&
+               (value[start] == ' ' || value[start] == '\t' || value[start] == '\r' || value[start] == '\n')) {
+            ++start;
+        }
+        std::size_t end = value.size();
+        while (end > start &&
+               (value[end - 1U] == ' ' || value[end - 1U] == '\t' || value[end - 1U] == '\r' || value[end - 1U] == '\n')) {
+            --end;
+        }
+        std::string out = value.substr(start, end - start);
+        for (char& ch : out) {
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+        }
+        return out;
+    };
+    const std::string sw_env = normalize_env(read_env_string("PROGPU_SOFTWARE_ADAPTER"));
     const uint8_t force_fallback =
-        (!sw_env.empty() && sw_env != "0" && sw_env != "false" && sw_env != "off")
+        (!sw_env.empty() && sw_env != "0" && sw_env != "false" && sw_env != "off" &&
+         sw_env != "auto" && sw_env != "automatic" && sw_env != "disallow" &&
+         sw_env != "disallow-software" && sw_env != "hardware-only" && sw_env != "none")
             ? 1U
             : 0U;
     uint32_t sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO;
-    std::string pref_env = read_env_string("PROGPU_SOFTWARE_DRIVER");
+    std::string pref_env = normalize_env(read_env_string("PROGPU_SOFTWARE_DRIVER"));
     if (pref_env.empty()) {
         pref_env = sw_env;
     }
     if (!pref_env.empty()) {
-        if (pref_env == "vrooom") {
+        if (pref_env == "vrooom" || pref_env == "google-vrooom" || pref_env == "google_vrooom") {
             sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM;
-        } else if (pref_env == "lavapipe" || pref_env == "llvmpipe") {
+        } else if (pref_env == "lavapipe" || pref_env == "llvmpipe" ||
+                   pref_env == "mesa" || pref_env == "mesa-lavapipe") {
             sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE;
-        } else if (pref_env == "disallow") {
+        } else if (pref_env == "disallow" || pref_env == "disallow-software" ||
+                   pref_env == "hardware-only" || pref_env == "none") {
             sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW;
         }
     }

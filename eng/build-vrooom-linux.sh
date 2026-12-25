@@ -331,11 +331,24 @@ build_variant() {
     exit 1
   fi
   install -m 0755 "${built_so}" "${variant_dir}/libvulkan_vrooom.so"
-  local abs_so
-  abs_so="$(cd "${variant_dir}" && pwd)/libvulkan_vrooom.so"
-  sed -e "s|@LIBRARY_PATH@|${abs_so}|g" \
-      -e "s|@API_VERSION@|${api_version}|g" \
-      "${source_dir}/vrooom_icd.json.in" > "${variant_dir}/vrooom_icd.json"
+  python3 - "${variant_dir}/vrooom_icd.json" "${api_version}" <<'PY'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(
+    json.dumps(
+        {
+            "file_format_version": "1.0.0",
+            "ICD": {
+                "library_path": "./libvulkan_vrooom.so",
+                "api_version": sys.argv[2],
+            },
+        },
+        indent=2,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+PY
   chmod 0644 "${variant_dir}/vrooom_icd.json"
 }
 

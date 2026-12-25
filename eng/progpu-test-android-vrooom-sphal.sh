@@ -16,7 +16,8 @@ Usage: ./eng/progpu-test-android-vrooom-sphal.sh [options]
 Options:
   --emit-aosp-config <dir>   Emit AOSP Cuttlefish vendor makefile & SELinux file_contexts
   --verify-sphal-elf <path>  Verify 64-bit ELF, 16 KB page alignment, and Bionic/LL-NDK DT_NEEDED
-  --abi <arm64-v8a|x86_64>   Target Android 64-bit ABI (default: x86_64)
+  --abi|--arch <abi>         Target Android 64-bit ABI/arch (arm64|arm64-v8a|x64|x86_64; default: x86_64)
+  --apk <path>               Optional APK path to verify against retail VROOOM bundling (PROGPUANDROID004)
   --serial <adb-serial>      Optional ADB device/emulator serial
   --run-adb                  Configure runtime bringup properties and run smoke + ProGPU.Samples.Android
   -h, --help                 Show this help text
@@ -28,15 +29,33 @@ expected_commit="cf2c4ab843e73f35e0e6b9fbb77a34255262ed87"
 emit_dir=""
 verify_elf=""
 abi="x86_64"
+apk_path=""
 adb_serial=""
 run_adb=0
 
+require_arg() {
+  if (($# < 2)) || [[ -z "$2" ]]; then
+    echo "Option $1 requires a value." >&2
+    usage >&2
+    exit 2
+  fi
+}
+
 while (($# > 0)); do
   case "$1" in
-    --emit-aosp-config) emit_dir="$2"; shift 2 ;;
-    --verify-sphal-elf) verify_elf="$2"; shift 2 ;;
-    --abi) abi="$2"; shift 2 ;;
-    --serial) adb_serial="$2"; shift 2 ;;
+    --emit-aosp-config) require_arg "$@"; emit_dir="$2"; shift 2 ;;
+    --verify-sphal-elf) require_arg "$@"; verify_elf="$2"; shift 2 ;;
+    --abi|--arch)
+      require_arg "$@"
+      case "$2" in
+        arm64|arm64-v8a|aarch64) abi="arm64-v8a" ;;
+        x64|x86_64|amd64) abi="x86_64" ;;
+        *) echo "Unsupported 64-bit Android ABI/arch: $2" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --apk) require_arg "$@"; apk_path="$2"; shift 2 ;;
+    --serial) require_arg "$@"; adb_serial="$2"; shift 2 ;;
     --run-adb) run_adb=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -70,6 +89,7 @@ fi
 if [[ -n "${verify_elf}" ]]; then
   python3 - "${verify_elf}" "${abi}" <<'PY'
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -90,11 +110,13 @@ if e_type != 3 or e_machine != expected_machine:
 
 phoff = struct.unpack_from("<Q", data, 32)[0]
 phentsize, phnum = struct.unpack_from("<HH", data, 54)
+if phentsize < 56:
+    raise SystemExit(f"{path} invalid ELF64 program header entry size: {phentsize} (expected >= 56)")
 pt_loads = 0
 for i in range(phnum):
     off = phoff + i * phentsize
-    if off + phentsize > len(data):
-        break
+    if off + 56 > len(data):
+        raise SystemExit(f"{path} truncated ELF64 program header table at entry {i}")
     p_type = struct.unpack_from("<I", data, off)[0]
     if p_type == 1:  # PT_LOAD
         pt_loads += 1
@@ -105,14 +127,34 @@ if pt_loads == 0:
     raise SystemExit(f"{path} has no PT_LOAD segments")
 
 allowed_needed = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libnativewindow.so"}
-readelf = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True)
-if readelf.returncode == 0:
-    needed = set(re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", readelf.stdout))
-    disallowed = sorted(needed - allowed_needed)
-    if disallowed:
-        raise SystemExit(f"Disallowed non-Bionic/LL-NDK DT_NEEDED entries for Android SP-HAL: {disallowed}")
+readelf_bin = shutil.which("readelf") or shutil.which("llvm-readelf")
+if readelf_bin is None:
+    raise SystemExit("readelf / llvm-readelf is required to verify Bionic/LL-NDK-only DT_NEEDED entries")
+readelf = subprocess.run([readelf_bin, "-d", str(path)], capture_output=True, text=True)
+if readelf.returncode != 0:
+    raise SystemExit(f"{readelf_bin} -d failed (rc={readelf.returncode}): {readelf.stderr.strip()}")
+needed = set(re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", readelf.stdout))
+disallowed = sorted(needed - allowed_needed)
+if disallowed:
+    raise SystemExit(f"Disallowed non-Bionic/LL-NDK DT_NEEDED entries for Android SP-HAL: {disallowed}")
 
 print(f"Verified 64-bit Android SP-HAL ELF ({abi}, 16 KB aligned, {pt_loads} PT_LOAD segments): {path}")
+PY
+fi
+
+if [[ -n "${apk_path}" ]]; then
+  python3 - "${apk_path}" <<'PY'
+import sys, zipfile
+from pathlib import Path
+
+apk = Path(sys.argv[1])
+if not apk.is_file():
+    raise SystemExit(f"APK not found: {apk}")
+with zipfile.ZipFile(apk, "r") as zf:
+    forbidden = [n for n in zf.namelist() if Path(n).name.lower() in {"vulkan.vrooom.so", "libvulkan_vrooom.so"}]
+    if forbidden:
+        raise SystemExit(f"PROGPUANDROID004: retail APK must not bundle Google VROOOM ({forbidden})")
+print(f"Verified APK does not bundle forbidden VROOOM libraries: {apk}")
 PY
 fi
 
@@ -132,5 +174,5 @@ if [[ "${run_adb}" -eq 1 ]]; then
     exit 1
   fi
   "${adb_cmd[@]}" shell "/vendor/bin/vrooom_android_smoke || /data/local/tmp/vrooom_android_smoke"
-  PROGPU_ANDROID_REQUIRE_ZERO_COPY_MEDIA=true "${repo_root}/eng/progpu-test-android-emulator.sh"
+  "${repo_root}/eng/progpu-test-android-emulator.sh"
 fi

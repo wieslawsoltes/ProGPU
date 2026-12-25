@@ -159,8 +159,13 @@ def validate_vrooom_payload(
     icd_rel = f"{variant}/vrooom_icd.json"
     require(so_rel in sums and icd_rel in sums, f"SHA256SUMS missing {so_rel} or {icd_rel}")
 
+    artifact_root_resolved = artifact_root.resolve()
     for rel_path, expected_hash in sums.items():
-        target = artifact_root / rel_path
+        target = (artifact_root / rel_path).resolve()
+        require(
+            artifact_root_resolved in target.parents,
+            f"SHA256SUMS path escapes artifact root: {rel_path}",
+        )
         require(target.is_file(), f"SHA256SUMS target missing: {rel_path}")
         actual_hash = sha256_file(target)
         require(
@@ -175,10 +180,12 @@ def validate_vrooom_payload(
     icd_json = json.loads(icd_path.read_text(encoding="utf-8"))
     icd = icd_json.get("ICD", {})
     require(icd.get("api_version") == expected_api, f"ICD api_version mismatch: {icd.get('api_version')!r}")
-    lib_path = Path(icd.get("library_path", ""))
+    lib_path_raw = icd.get("library_path", "")
+    lib_path = Path(lib_path_raw)
+    resolved_lib = lib_path.resolve() if lib_path.is_absolute() else (icd_path.parent / lib_path).resolve()
     require(
-        lib_path.name == "libvulkan_vrooom.so",
-        f"Unexpected ICD library_path: {icd.get('library_path')!r}",
+        lib_path.name == "libvulkan_vrooom.so" and resolved_lib == so_path.resolve(),
+        f"Unexpected ICD library_path: {lib_path_raw!r} (expected {so_path.resolve()})",
     )
 
     return {
