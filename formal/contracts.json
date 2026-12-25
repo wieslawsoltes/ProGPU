@@ -16827,19 +16827,19 @@
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_font_stretch",
       "file": "src/ProGPU.WinUI/Windows/UI/Text/FontStretch.cs",
       "law": "ProGpuLean.Src.ProGPUWinUI.WindowsFiles.windows_ui_text_font_stretch_font_stretch_discriminants_valid",
-      "pattern": "public\\ enum\\ FontStretch"
+      "pattern": "TypeForwardedTo\\(typeof\\(Windows\\.UI\\.Text\\.FontStretch\\)\\)"
     },
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_font_style",
       "file": "src/ProGPU.WinUI/Windows/UI/Text/FontStyle.cs",
       "law": "ProGpuLean.Src.ProGPUWinUI.WindowsFiles.windows_ui_text_font_style_font_style_discriminants_valid",
-      "pattern": "public\\ enum\\ FontStyle"
+      "pattern": "TypeForwardedTo\\(typeof\\(Windows\\.UI\\.Text\\.FontStyle\\)\\)"
     },
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_font_weight",
       "file": "src/ProGPU.WinUI/Windows/UI/Text/FontWeight.cs",
       "law": "ProGpuLean.Src.ProGPUWinUI.WindowsFiles.windows_ui_text_font_weight_font_weight_type_contract",
-      "pattern": "public\\ struct\\ FontWeight\\ :\\ IEquatable<FontWeight>"
+      "pattern": "TypeForwardedTo\\(typeof\\(Windows\\.UI\\.Text\\.FontWeight\\)\\)"
     },
     {
       "id": "src.pro_gpu_win_ui_charts.pro_gpu_win_ui_charts_chart_config",
@@ -23724,6 +23724,96 @@
       "file": "src/ProGPU.Rust/src/native_scene/direct2d/device_context.rs",
       "pattern": "pub enum Direct2dEffectKind",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.Direct2dFiles.direct2d_device_context_direct2d_effect_kind_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_winrt.graphics_effects",
+      "file": "src/ProGPU.WinRT/Windows/Graphics/Effects/GraphicsEffects.cs",
+      "pattern": "public interface IGraphicsEffectSource",
+      "law": "ProGpuLean.Src.ProGPUWinRT.WindowsFiles.windows_graphics_effects_graphics_effects_type_contract"
+    },
+    {
+      "id": "src.pro_gpu_winrt.font_stretch",
+      "file": "src/ProGPU.WinRT/Windows/UI/Text/FontStretch.cs",
+      "pattern": "public enum FontStretch",
+      "law": "ProGpuLean.Src.ProGPUWinRT.WindowsFiles.windows_ui_text_font_stretch_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_winrt.font_style",
+      "file": "src/ProGPU.WinRT/Windows/UI/Text/FontStyle.cs",
+      "pattern": "public enum FontStyle",
+      "law": "ProGpuLean.Src.ProGPUWinRT.WindowsFiles.windows_ui_text_font_style_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_winrt.font_weight",
+      "file": "src/ProGPU.WinRT/Windows/UI/Text/FontWeight.cs",
+      "pattern": "public struct FontWeight : IEquatable<FontWeight>",
+      "law": "ProGpuLean.Src.ProGPUWinRT.WindowsFiles.windows_ui_text_font_weight_type_contract"
+    },
+    {
+      "id": "src.pro_gpu_win2d.format_bytes_per_pixel",
+      "file": "src/ProGPU.Win2D/CanvasContracts.cs",
+      "pattern": "public static int GetBytesPerPixel\\(DirectXPixelFormat format\\)",
+      "law": "ProGpuLean.Src.ProGPUWin2D.Root.win2d_format_bytes_per_pixel_pos_and_bounded"
+    },
+    {
+      "id": "src.pro_gpu_win2d.canvas_bitmap_codec",
+      "file": "src/ProGPU.Win2D/CanvasBitmapCodec.cs",
+      "pattern": "internal static class CanvasBitmapCodec",
+      "law": "ProGpuLean.Src.ProGPUWin2D.RootFiles.canvas_bitmap_codec_color_premul8_bounds"
+    },
+    {
+      "id": "src.pro_gpu_win2d.canvas_drawing_session_extended",
+      "file": "src/ProGPU.Win2D/CanvasDrawingSession.Extended.cs",
+      "pattern": "public sealed partial class CanvasDrawingSession",
+      "law": "ProGpuLean.Src.ProGPUWin2D.RootFiles.canvas_drawing_session_extended_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.geometry_cached_geometry",
+      "file": "src/ProGPU.Win2D/Geometry/CanvasCachedGeometry.cs",
+      "pattern": "public sealed class CanvasCachedGeometry : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.GeometryFiles.geometry_canvas_cached_geometry_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.geometry_operations",
+      "file": "src/ProGPU.Win2D/Geometry/CanvasGeometryOperations.cs",
+      "pattern": "public enum CanvasGeometryRelation",
+      "law": "ProGpuLean.Src.ProGPUWin2D.GeometryFiles.geometry_canvas_geometry_operations_relation_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_win2d.geometry_gradient_mesh",
+      "file": "src/ProGPU.Win2D/Geometry/CanvasGradientMesh.cs",
+      "pattern": "public enum CanvasGradientMeshPatchEdge",
+      "law": "ProGpuLean.Src.ProGPUWin2D.GeometryFiles.geometry_canvas_gradient_mesh_patch_edge_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_win2d.text_font_face",
+      "file": "src/ProGPU.Win2D/Text/CanvasFontFace.cs",
+      "pattern": "public sealed class CanvasFontFace : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.TextFiles.text_canvas_font_face_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.text_enums",
+      "file": "src/ProGPU.Win2D/Text/CanvasTextEnums.cs",
+      "pattern": "public enum CanvasWordWrapping",
+      "law": "ProGpuLean.Src.ProGPUWin2D.TextFiles.text_canvas_text_enums_word_wrapping_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_win2d.text_format",
+      "file": "src/ProGPU.Win2D/Text/CanvasTextFormat.cs",
+      "pattern": "public sealed class CanvasTextFormat : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.TextFiles.text_canvas_text_format_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.text_layout",
+      "file": "src/ProGPU.Win2D/Text/CanvasTextLayout.cs",
+      "pattern": "public sealed class CanvasTextLayout : ICanvasResourceCreator, IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.TextFiles.text_canvas_text_layout_rect_extents_nonneg"
+    },
+    {
+      "id": "src.pro_gpu_win2d.text_typography",
+      "file": "src/ProGPU.Win2D/Text/CanvasTypography.cs",
+      "pattern": "public sealed class CanvasTypography : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.TextFiles.text_canvas_typography_lifecycle_close_fail_closed"
     }
   ]
 }

@@ -1,14 +1,18 @@
 using System.Buffers;
+using System.IO;
 using System.Numerics;
 using ProGPU.Backend;
+using Silk.NET.WebGPU;
 using Windows.Foundation;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using Windows.UI;
+using Color = Windows.UI.Color;
 
 namespace Microsoft.Graphics.Canvas;
 
-/// <summary>GPU-resident Win2D-shaped bitmap resource.</summary>
+/// <summary>GPU-resident cross-platform Win2D bitmap resource.</summary>
 public abstract class CanvasBitmap :
     ICanvasImage,
     ICanvasResourceCreatorWithDpi,
@@ -75,9 +79,57 @@ public abstract class CanvasBitmap :
 
     public byte[] GetPixelBytes()
     {
-        ThrowIfDisposed();
+        ValidateCanRead();
         Device.Context.WaitIdle();
         return Texture.ReadPixels();
+    }
+
+    public byte[] GetPixelBytes(int left, int top, int width, int height)
+    {
+        ValidateCanRead();
+        ValidatePixelSubrectangle(
+            left,
+            top,
+            width,
+            height,
+            Texture.Width,
+            Texture.Height);
+        Device.Context.WaitIdle();
+        byte[] all = Texture.ReadPixels();
+        int bpp = CanvasContract.GetBytesPerPixel(Format);
+        int fullRow = checked((int)Texture.Width * bpp);
+        int subRow = checked(width * bpp);
+        byte[] result = new byte[checked(subRow * height)];
+        for (int row = 0; row < height; row++)
+        {
+            System.Buffer.BlockCopy(
+                all,
+                (top + row) * fullRow + left * bpp,
+                result,
+                row * subRow,
+                subRow);
+        }
+        return result;
+    }
+
+    public Color[] GetPixelColors()
+    {
+        byte[] raw = GetPixelBytes();
+        return CanvasBitmapCodec.ConvertPixelsToColors(
+            raw,
+            checked((int)Texture.Width),
+            checked((int)Texture.Height),
+            Format);
+    }
+
+    public Color[] GetPixelColors(int left, int top, int width, int height)
+    {
+        byte[] raw = GetPixelBytes(left, top, width, height);
+        return CanvasBitmapCodec.ConvertPixelsToColors(
+            raw,
+            width,
+            height,
+            Format);
     }
 
     public static CanvasBitmap CreateFromBytes(
@@ -122,14 +174,7 @@ public abstract class CanvasBitmap :
     {
         ArgumentNullException.ThrowIfNull(resourceCreator);
         ArgumentNullException.ThrowIfNull(bytes);
-        CanvasDevice device = resourceCreator.Device ??
-            throw new ArgumentException(
-                "The resource creator did not provide a CanvasDevice.",
-                nameof(resourceCreator));
-        if (device.IsDisposed)
-        {
-            throw new ObjectDisposedException(nameof(resourceCreator));
-        }
+        CanvasDevice device = GetResourceCreatorDevice(resourceCreator);
         CanvasContract.ValidateDpi(dpi);
         CanvasContract.ValidateFormat(format);
         CanvasContract.ValidateAlphaMode(alphaMode);
@@ -138,18 +183,20 @@ public abstract class CanvasBitmap :
             bytes.Length,
             widthInPixels,
             heightInPixels,
+            format,
             nameof(bytes));
 
+        TextureFormat wgpuFormat = CanvasContract.ToWebGpuTextureFormat(format);
         var texture = new GpuTexture(
             device.Context,
             (uint)widthInPixels,
             (uint)heightInPixels,
-            Silk.NET.WebGPU.TextureFormat.Bgra8Unorm,
-            Silk.NET.WebGPU.TextureUsage.TextureBinding |
-            Silk.NET.WebGPU.TextureUsage.CopySrc |
-            Silk.NET.WebGPU.TextureUsage.CopyDst,
+            wgpuFormat,
+            TextureUsage.TextureBinding |
+            TextureUsage.CopySrc |
+            TextureUsage.CopyDst,
             "ProGPU Win2D CanvasBitmap",
-            alphaMode: GpuTextureAlphaMode.Premultiplied);
+            alphaMode: CanvasContract.ToGpuAlphaMode(alphaMode));
         try
         {
             texture.WritePixels<byte>(bytes.AsSpan(0, requiredByteCount));
@@ -243,6 +290,183 @@ public abstract class CanvasBitmap :
         }
     }
 
+    public static CanvasBitmap CreateFromSoftwareBitmap(
+        ICanvasResourceCreator resourceCreator,
+        SoftwareBitmap sourceBitmap)
+    {
+        ArgumentNullException.ThrowIfNull(sourceBitmap);
+        int width = sourceBitmap.PixelWidth;
+        int height = sourceBitmap.PixelHeight;
+        byte[] pixels = new byte[checked(width * height * 4)];
+        sourceBitmap.CopyToBuffer(pixels);
+        DirectXPixelFormat format = sourceBitmap.BitmapPixelFormat == BitmapPixelFormat.Rgba8
+            ? DirectXPixelFormat.R8G8B8A8UIntNormalized
+            : DirectXPixelFormat.B8G8R8A8UIntNormalized;
+        CanvasAlphaMode alphaMode = sourceBitmap.BitmapAlphaMode switch
+        {
+            BitmapAlphaMode.Straight => CanvasAlphaMode.Straight,
+            BitmapAlphaMode.Ignore => CanvasAlphaMode.Ignore,
+            _ => CanvasAlphaMode.Premultiplied
+        };
+        float dpi = sourceBitmap.DpiX > 0d
+            ? (float)sourceBitmap.DpiX
+            : CanvasContract.DefaultDpi;
+        return CreateFromBytes(
+            resourceCreator,
+            pixels,
+            width,
+            height,
+            format,
+            dpi,
+            alphaMode);
+    }
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        string fileName) =>
+        LoadAsync(resourceCreator, fileName, CanvasContract.DefaultDpi, CanvasAlphaMode.Premultiplied);
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        string fileName,
+        float dpi) =>
+        LoadAsync(resourceCreator, fileName, dpi, CanvasAlphaMode.Premultiplied);
+
+    public static async Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        string fileName,
+        float dpi,
+        CanvasAlphaMode alphaMode)
+    {
+        ArgumentNullException.ThrowIfNull(resourceCreator);
+        ArgumentException.ThrowIfNullOrEmpty(fileName);
+        byte[] data = await File.ReadAllBytesAsync(fileName).ConfigureAwait(false);
+        return LoadFromEncodedBytes(resourceCreator, data, dpi, alphaMode);
+    }
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        Uri uri) =>
+        LoadAsync(resourceCreator, uri, CanvasContract.DefaultDpi, CanvasAlphaMode.Premultiplied);
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        Uri uri,
+        float dpi) =>
+        LoadAsync(resourceCreator, uri, dpi, CanvasAlphaMode.Premultiplied);
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        Uri uri,
+        float dpi,
+        CanvasAlphaMode alphaMode)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        string path = uri.IsAbsoluteUri && uri.IsFile ? uri.LocalPath : uri.OriginalString;
+        return LoadAsync(resourceCreator, path, dpi, alphaMode);
+    }
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        Stream stream) =>
+        LoadAsync(resourceCreator, stream, CanvasContract.DefaultDpi, CanvasAlphaMode.Premultiplied);
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        Stream stream,
+        float dpi) =>
+        LoadAsync(resourceCreator, stream, dpi, CanvasAlphaMode.Premultiplied);
+
+    public static async Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        Stream stream,
+        float dpi,
+        CanvasAlphaMode alphaMode)
+    {
+        ArgumentNullException.ThrowIfNull(resourceCreator);
+        ArgumentNullException.ThrowIfNull(stream);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer).ConfigureAwait(false);
+        return LoadFromEncodedBytes(resourceCreator, buffer.ToArray(), dpi, alphaMode);
+    }
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        IRandomAccessStream stream) =>
+        LoadAsync(resourceCreator, stream, CanvasContract.DefaultDpi, CanvasAlphaMode.Premultiplied);
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        IRandomAccessStream stream,
+        float dpi) =>
+        LoadAsync(resourceCreator, stream, dpi, CanvasAlphaMode.Premultiplied);
+
+    public static Task<CanvasBitmap> LoadAsync(
+        ICanvasResourceCreator resourceCreator,
+        IRandomAccessStream stream,
+        float dpi,
+        CanvasAlphaMode alphaMode)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return LoadAsync(resourceCreator, stream.AsStream(), dpi, alphaMode);
+    }
+
+    public Task SaveAsync(string fileName) =>
+        SaveAsync(fileName, CanvasBitmapFileFormat.Auto, 0.9f);
+
+    public Task SaveAsync(string fileName, CanvasBitmapFileFormat fileFormat) =>
+        SaveAsync(fileName, fileFormat, 0.9f);
+
+    public async Task SaveAsync(
+        string fileName,
+        CanvasBitmapFileFormat fileFormat,
+        float quality)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(fileName);
+        CanvasBitmapFileFormat resolved = CanvasBitmapCodec.ResolveFileFormat(fileName, fileFormat);
+        using var fs = new FileStream(fileName, FileMode.Create, FileAccess.Write, FileShare.None);
+        await SaveAsync(fs, resolved, quality).ConfigureAwait(false);
+    }
+
+    public Task SaveAsync(Stream stream, CanvasBitmapFileFormat fileFormat) =>
+        SaveAsync(stream, fileFormat, 0.9f);
+
+    public Task SaveAsync(
+        Stream stream,
+        CanvasBitmapFileFormat fileFormat,
+        float quality)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (!float.IsFinite(quality) || quality < 0f || quality > 1f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quality));
+        }
+        byte[] pixels = GetPixelBytes();
+        CanvasBitmapCodec.Encode(
+            stream,
+            pixels,
+            checked((int)Texture.Width),
+            checked((int)Texture.Height),
+            Format,
+            AlphaMode,
+            fileFormat);
+        return Task.CompletedTask;
+    }
+
+    public Task SaveAsync(
+        IRandomAccessStream stream,
+        CanvasBitmapFileFormat fileFormat) =>
+        SaveAsync(stream, fileFormat, 0.9f);
+
+    public Task SaveAsync(
+        IRandomAccessStream stream,
+        CanvasBitmapFileFormat fileFormat,
+        float quality)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return SaveAsync(stream.AsStream(), fileFormat, quality);
+    }
+
     public void SetPixelBytes(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
@@ -253,6 +477,7 @@ public abstract class CanvasBitmap :
                 bytes.Length,
                 checked((int)Texture.Width),
                 checked((int)Texture.Height),
+                Format,
                 nameof(bytes));
             Texture.WritePixels<byte>(bytes.AsSpan(0, requiredByteCount));
         }
@@ -280,6 +505,7 @@ public abstract class CanvasBitmap :
                 bytes.Length,
                 width,
                 height,
+                Format,
                 nameof(bytes));
             Texture.WritePixelsSubRect<byte>(
                 bytes.AsSpan(0, requiredByteCount),
@@ -446,6 +672,11 @@ public abstract class CanvasBitmap :
     {
     }
 
+    protected virtual void ValidateCanRead()
+    {
+        ThrowIfDisposed();
+    }
+
     protected virtual void ValidateCanMutate()
     {
         ThrowIfDisposed();
@@ -478,6 +709,27 @@ public abstract class CanvasBitmap :
             }
         }
         GC.SuppressFinalize(this);
+    }
+
+    private static CanvasBitmap LoadFromEncodedBytes(
+        ICanvasResourceCreator resourceCreator,
+        byte[] encodedData,
+        float dpi,
+        CanvasAlphaMode alphaMode)
+    {
+        CanvasContract.ValidateDpi(dpi);
+        CanvasContract.ValidateAlphaMode(alphaMode);
+        (byte[] bgra, int width, int height) = CanvasBitmapCodec.DecodeToBgra8(
+            encodedData,
+            alphaMode);
+        return CreateFromBytes(
+            resourceCreator,
+            bgra,
+            width,
+            height,
+            DirectXPixelFormat.B8G8R8A8UIntNormalized,
+            dpi,
+            alphaMode);
     }
 
     private void ReleaseTextureLease()
@@ -628,16 +880,29 @@ public abstract class CanvasBitmap :
         uint height,
         bool fullTexture)
     {
-        int requiredByteCount = checked(colors.Length * 4);
+        int bpp = CanvasContract.GetBytesPerPixel(Format);
+        int requiredByteCount = checked(colors.Length * bpp);
         byte[] converted = ArrayPool<byte>.Shared.Rent(requiredByteCount);
         try
         {
-            ProGpuCanvasCpuConversionPath path =
-                CanvasColorBgraConverter.Convert(
+            if (Format is DirectXPixelFormat.B8G8R8A8UIntNormalized or
+                DirectXPixelFormat.B8G8R8A8UIntNormalizedSrgb)
+            {
+                ProGpuCanvasCpuConversionPath path =
+                    CanvasColorBgraConverter.Convert(
+                        colors,
+                        converted.AsSpan(0, requiredByteCount),
+                        Device.PixelConversionMode);
+                Device.RecordPixelConversionPath(path);
+            }
+            else
+            {
+                CanvasBitmapCodec.ConvertColorsToPixels(
                     colors,
                     converted.AsSpan(0, requiredByteCount),
-                    Device.PixelConversionMode);
-            Device.RecordPixelConversionPath(path);
+                    Format);
+            }
+
             if (fullTexture)
             {
                 Texture.WritePixels<byte>(
@@ -695,13 +960,15 @@ public abstract class CanvasBitmap :
         int byteCount,
         int width,
         int height,
+        DirectXPixelFormat format,
         string parameterName)
     {
-        long required = checked((long)width * height * 4L);
+        int bpp = CanvasContract.GetBytesPerPixel(format);
+        long required = checked((long)width * height * bpp);
         if (byteCount < required)
         {
             throw new ArgumentException(
-                $"The BGRA8 pixel buffer requires at least {required} bytes.",
+                $"The {format} pixel buffer requires at least {required} bytes.",
                 parameterName);
         }
 

@@ -3,9 +3,10 @@ using ProGPU.Scene;
 
 namespace Microsoft.Graphics.Canvas;
 
-internal interface ICanvasDrawingSessionTarget :
-    ICanvasResourceCreatorWithDpi
+internal interface ICanvasDrawingSessionTarget : ICanvasResourceCreator
 {
+    float Dpi { get; }
+
     Windows.Foundation.Rect DrawingBounds { get; }
 
     void ValidateClear();

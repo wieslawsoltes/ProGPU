@@ -4,18 +4,21 @@ using ProGPU.Scene;
 namespace Microsoft.Graphics.Canvas;
 
 /// <summary>
-/// Win2D-shaped retained command list backed by immutable ProGPU pictures.
+/// Win2D-shaped DPI-independent retained command list backed by immutable ProGPU pictures.
 /// Drawing it nests those pictures directly into the native scene compiler;
-/// no intermediate bitmap or readback is created.
+/// rasterization into a texture happens only on demand when consumed by an image brush or effect.
 /// </summary>
 public sealed class CanvasCommandList :
     ICanvasImage,
     ICanvasResourceCreator,
     ICanvasDrawingSessionTarget,
+    ICanvasImageRasterizer,
     IDisposable
 {
     private readonly object _lifetimeLock = new();
     private readonly List<GpuPicture> _pictures = new();
+    private bool _hasClear;
+    private Vector4 _clearColor;
     private bool _hasCreatedSession;
     private bool _hasActiveSession;
     private bool _isDisposed;
@@ -34,7 +37,7 @@ public sealed class CanvasCommandList :
 
     public CanvasDevice Device { get; }
 
-    float ICanvasResourceCreatorWithDpi.Dpi => CanvasContract.DefaultDpi;
+    float ICanvasDrawingSessionTarget.Dpi => CanvasContract.DefaultDpi;
 
     Windows.Foundation.Rect ICanvasDrawingSessionTarget.DrawingBounds => new(
         0d,
@@ -134,20 +137,9 @@ public sealed class CanvasCommandList :
         }
     }
 
-    float ICanvasResourceCreatorWithDpi.ConvertPixelsToDips(int pixels) =>
-        pixels;
-
-    int ICanvasResourceCreatorWithDpi.ConvertDipsToPixels(
-        float dips,
-        CanvasDpiRounding dpiRounding) =>
-        CanvasContract.DipsToPixels(
-            dips,
-            CanvasContract.DefaultDpi,
-            dpiRounding);
-
-    void ICanvasDrawingSessionTarget.ValidateClear() =>
-        throw new NotSupportedException(
-            "Portable CanvasCommandList recording does not yet support Clear; compose a filled rectangle when bounded clear semantics are required.");
+    void ICanvasDrawingSessionTarget.ValidateClear()
+    {
+    }
 
     void ICanvasDrawingSessionTarget.Commit(
         GpuPicture sessionPicture,
@@ -164,9 +156,13 @@ public sealed class CanvasCommandList :
             }
             if (hasClear)
             {
-                sessionPicture.Dispose();
-                throw new NotSupportedException(
-                    "Portable CanvasCommandList clear commands are not supported.");
+                for (int i = 0; i < _pictures.Count; i++)
+                {
+                    _pictures[i].Dispose();
+                }
+                _pictures.Clear();
+                _hasClear = true;
+                _clearColor = clearColor;
             }
 
             _pictures.Add(sessionPicture);
@@ -178,6 +174,15 @@ public sealed class CanvasCommandList :
         lock (_lifetimeLock)
         {
             _hasActiveSession = false;
+        }
+    }
+
+    internal bool TryGetClearColor(out Vector4 clearColor)
+    {
+        lock (_lifetimeLock)
+        {
+            clearColor = _clearColor;
+            return _hasClear;
         }
     }
 
@@ -215,6 +220,24 @@ public sealed class CanvasCommandList :
                 throw;
             }
         }
+    }
+
+    CanvasBitmap ICanvasImageRasterizer.RasterizeToBitmap(
+        CanvasDevice device,
+        float dpi,
+        Windows.Foundation.Rect? sourceBounds)
+    {
+        Windows.Foundation.Rect bounds = sourceBounds ?? GetBounds(device);
+        float width = MathF.Max(1f, (float)bounds.Width);
+        float height = MathF.Max(1f, (float)bounds.Height);
+        var renderTarget = new CanvasRenderTarget(device, width, height, dpi);
+        using (CanvasDrawingSession ds = renderTarget.CreateDrawingSession())
+        {
+            ds.Clear(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+            ds.Transform = Matrix3x2.CreateTranslation(-(float)bounds.X, -(float)bounds.Y);
+            ds.DrawImage(this);
+        }
+        return renderTarget;
     }
 
     private void ThrowIfDisposed()

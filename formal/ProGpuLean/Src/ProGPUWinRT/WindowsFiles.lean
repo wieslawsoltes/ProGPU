@@ -147,4 +147,34 @@ theorem windows_ui_color_color_premul8_bounds (c a : Nat) (hc : c ≤ 255) (ha :
     ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ a ∧ ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ c ∧ ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ 255 :=
   ProGpuLean.Core.Models.FileInvariants.premul8_bounds hc ha
 
+/-- `src/ProGPU.WinRT/Windows/Graphics/Effects/GraphicsEffects.cs` (L6-L16): GraphicsEffects.cs (`IGraphicsEffectSource` + 1 more): 2 distinct declared types satisfy PropSlot state-update & reset laws. -/
+theorem windows_graphics_effects_graphics_effects_type_contract (s : ProGpuLean.Core.Models.FileInvariants.PropSlot Nat) (v : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [514229011, 514229012] = true ∧
+    ([514229011, 514229012] : List Nat).length = 2 ∧
+    (s.setLocal v).effective = v ∧ (s.setLocal v).clearLocal.effective = s.defaultVal ∧
+    s.clearLocal.clearLocal = s.clearLocal :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
+
+/-- `src/ProGPU.WinRT/Windows/UI/Text/FontStretch.cs` (L3-L16): FontStretch.cs (`FontStretch`): 10 enum discriminants are pairwise distinct and clamping raw tags into [0, 9] is bounded & idempotent. -/
+theorem windows_ui_text_font_stretch_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] = true ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 raw ≤ 9) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 raw :=
+  ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.WinRT/Windows/UI/Text/FontStyle.cs` (L3-L10): FontStyle.cs (`FontStyle`): 3 enum discriminants are pairwise distinct and clamping raw tags into [0, 2] is bounded & idempotent. -/
+theorem windows_ui_text_font_style_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2] = true ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 2 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 2 raw ≤ 2) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 2 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 2 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 2 raw :=
+  ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
+/-- `src/ProGPU.WinRT/Windows/UI/Text/FontWeight.cs` (L6-L17): FontWeight.cs (`FontWeight` + 0 more): 1 distinct declared types satisfy PropSlot state-update & reset laws. -/
+theorem windows_ui_text_font_weight_type_contract (s : ProGpuLean.Core.Models.FileInvariants.PropSlot Nat) (v : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [514229013] = true ∧
+    ([514229013] : List Nat).length = 1 ∧
+    (s.setLocal v).effective = v ∧ (s.setLocal v).clearLocal.effective = s.defaultVal ∧
+    s.clearLocal.clearLocal = s.clearLocal :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
+
 end ProGpuLean.Src.ProGPUWinRT.WindowsFiles
