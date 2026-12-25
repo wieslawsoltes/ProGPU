@@ -23814,6 +23814,54 @@
       "file": "src/ProGPU.Win2D/Text/CanvasTypography.cs",
       "pattern": "public sealed class CanvasTypography : IDisposable",
       "law": "ProGpuLean.Src.ProGPUWin2D.TextFiles.text_canvas_typography_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.canvas_sprite_batch",
+      "file": "src/ProGPU.Win2D/CanvasSpriteBatch.cs",
+      "pattern": "public sealed class CanvasSpriteBatch : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.RootFiles.canvas_sprite_batch_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.canvas_swap_chain",
+      "file": "src/ProGPU.Win2D/CanvasSwapChain.cs",
+      "pattern": "public sealed class CanvasSwapChain :",
+      "law": "ProGpuLean.Src.ProGPUWin2D.RootFiles.canvas_swap_chain_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.canvas_virtual_bitmap",
+      "file": "src/ProGPU.Win2D/CanvasVirtualBitmap.cs",
+      "pattern": "public sealed class CanvasVirtualBitmap :",
+      "law": "ProGpuLean.Src.ProGPUWin2D.RootFiles.canvas_virtual_bitmap_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.effects_contracts",
+      "file": "src/ProGPU.Win2D/Effects/CanvasEffectContracts.cs",
+      "pattern": "public enum EffectBorderMode",
+      "law": "ProGpuLean.Src.ProGPUWin2D.EffectsFiles.effects_canvas_effect_contracts_border_mode_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_win2d.effects_color",
+      "file": "src/ProGPU.Win2D/Effects/CanvasColorEffects.cs",
+      "pattern": "public sealed class ColorManagementProfile : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.EffectsFiles.effects_canvas_color_effects_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_win2d.effects_filter",
+      "file": "src/ProGPU.Win2D/Effects/CanvasFilterEffects.cs",
+      "pattern": "public sealed class GaussianBlurEffect : CanvasEffectBase",
+      "law": "ProGpuLean.Src.ProGPUWin2D.EffectsFiles.effects_canvas_filter_effects_bounded_clamp_order_safe"
+    },
+    {
+      "id": "src.pro_gpu_win2d.effects_composite_and_transform",
+      "file": "src/ProGPU.Win2D/Effects/CanvasCompositeAndTransformEffects.cs",
+      "pattern": "public sealed class BlendEffect : CanvasEffectBase",
+      "law": "ProGpuLean.Src.ProGPUWin2D.EffectsFiles.effects_canvas_composite_and_transform_effects_bounded_clamp_order_safe"
+    },
+    {
+      "id": "src.pro_gpu_win2d.svg_document",
+      "file": "src/ProGPU.Win2D/Svg/CanvasSvgDocument.cs",
+      "pattern": "public sealed class CanvasSvgDocument : IDisposable",
+      "law": "ProGpuLean.Src.ProGPUWin2D.SvgFiles.svg_canvas_svg_document_lifecycle_close_fail_closed"
     }
   ]
 }

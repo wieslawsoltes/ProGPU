@@ -573,7 +573,7 @@
     {
       "path": "src/ProGPU.Win2D",
       "domain": "backendsRuntime",
-      "fileCount": 24,
+      "fileCount": 32,
       "primaryLaw": "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"
     },
     {
