@@ -56,6 +56,7 @@ const state = {
   diagnosticsVisible: false,
   framebufferWidth: 1,
   framebufferHeight: 1,
+  framebufferScale: 1,
   firstGpuError: null,
   decoder: new TextDecoder('utf-8', { fatal: true })
 };
@@ -358,6 +359,7 @@ function resizeCanvas() {
   const changed = state.framebufferWidth !== width || state.framebufferHeight !== height;
   state.framebufferWidth = width;
   state.framebufferHeight = height;
+  state.framebufferScale = metrics.scale;
   if (state.worker) {
     if (changed) state.worker.postMessage({ type: 'resize', width, height });
     return;
@@ -4068,7 +4070,8 @@ function writeCanvasMetrics(destination) {
   const view = new DataView(heap.buffer, heap.byteOffset + destination, 16);
   view.setUint32(0, state.framebufferWidth, true);
   view.setUint32(4, state.framebufferHeight, true);
-  view.setFloat64(8, globalThis.devicePixelRatio || 1, true);
+  // The scale the framebuffer was sized with, not devicePixelRatio: the two differ when the page is zoomed out.
+  view.setFloat64(8, state.framebufferScale, true);
 }
 
 function applyDiagnosticsVisibility(visible, persist) {
