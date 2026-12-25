@@ -22,5 +22,13 @@
     <None Update="BrowserAssets/progpu-browser-host.js"
           Pack="true"
           PackagePath="contentFiles/any/any/wwwroot/progpu-browser-host.js" />
+    <None Include="..\ProGPU.Native\browser\progpu-wgsl-to-glsl300.js"
+          Link="BrowserAssets/progpu-wgsl-to-glsl300.js"
+          Pack="true"
+          PackagePath="contentFiles/any/any/wwwroot/progpu-wgsl-to-glsl300.js" />
+    <None Include="..\ProGPU.Native\browser\progpu-webgl2-backend.js"
+          Link="BrowserAssets/progpu-webgl2-backend.js"
+          Pack="true"
+          PackagePath="contentFiles/any/any/wwwroot/progpu-webgl2-backend.js" />
   </ItemGroup>
 </Project>

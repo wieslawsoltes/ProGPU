@@ -74,6 +74,11 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
         case pipeline_family::advanced_group_blend:
             return create_advanced_group_blend_resources(engine);
         case pipeline_family::path_raster: {
+            if (engine.no_compute_raster_fallback()) {
+                if (recipe >= 6U) {
+                    return true;
+                }
+            }
             if (recipe == 9U) {
                 return ensure_path_scatter_pipeline(engine);
             }
@@ -88,6 +93,9 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             return ensure_path_raster_pipelines(engine, required);
         }
         case pipeline_family::binary_glyph_scan:
+            if (engine.no_compute_raster_fallback()) {
+                return false;
+            }
             return create_binary_glyph_resources(engine);
         case pipeline_family::glyph_raster:
             return create_glyph_resources(engine, true);

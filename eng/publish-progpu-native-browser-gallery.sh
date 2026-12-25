@@ -27,6 +27,8 @@ for asset in \
   progpu_native_browser_gallery.js \
   progpu_native_browser_gallery.wasm \
   progpu-browser-host.js \
+  progpu-wgsl-to-glsl300.js \
+  progpu-webgl2-backend.js \
   Inter-Regular.ttf; do
   cmake -E copy_if_different \
     "${build_dir}/${asset}" \

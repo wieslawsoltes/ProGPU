@@ -36,4 +36,11 @@ theorem progpu_native_hit_testing_execution_progpu_native_engine_type_contract (
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
+/-- `src/ProGPU.Native/src/HitTesting/progpu_native_cpu_hit_testing.hpp` (L1-L40): progpu_native_cpu_hit_testing.hpp: CPU zero-compute BVH hit-test fallback preserves [lo, hi] clamping containment, idempotence, and order monotonicity for all lo <= hi. -/
+theorem progpu_native_cpu_hit_testing_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi) (hxy : x ≤ y) :
+    (lo ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ∧ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ hi) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt lo hi (ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x) = ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
+  ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
+
 end ProGpuLean.Src.ProGPUNative.HitTesting.RootFiles

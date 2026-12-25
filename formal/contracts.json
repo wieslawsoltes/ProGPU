@@ -23588,6 +23588,66 @@
       "file": "src/ProGPU.Rust/raytracing/src/lib.rs",
       "pattern": "pub\\ enum\\ RayTracingError\\ \\{",
       "law": "ProGpuLean.Src.ProGPURust.RayTracing.RootFiles.lib_ray_tracing_error_discriminants_valid"
+    },
+    {
+      "id": "src.pro_gpu_native.include.no_compute_raster_fallback_flag",
+      "file": "src/ProGPU.Native/include/progpu_native.h",
+      "pattern": "PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK\\s*=\\s*512ULL",
+      "law": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
+    },
+    {
+      "id": "src.pro_gpu_native.shaders.path_raster_fallback_entry",
+      "file": "src/ProGPU.Native/Shaders/NativePathRasterFallback.wgsl",
+      "pattern": "@vertex\\s+fn\\s+vs_path_raster_fallback",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"
+    },
+    {
+      "id": "src.pro_gpu_native.shaders.group_effect_raster_entry",
+      "file": "src/ProGPU.Native/Shaders/NativeGroupEffectRaster.wgsl",
+      "pattern": "@fragment\\s+fn\\s+fs_drop_shadow",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"
+    },
+    {
+      "id": "src.pro_gpu_native.backend.no_compute_raster_helper",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_engine.hpp",
+      "pattern": "bool no_compute_raster_fallback\\(\\) const noexcept",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"
+    },
+    {
+      "id": "src.pro_gpu_native.hit_testing.cpu_fallback_evaluator",
+      "file": "src/ProGPU.Native/src/HitTesting/progpu_native_cpu_hit_testing.hpp",
+      "pattern": "namespace progpu::native::cpu_hit_testing",
+      "law": "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"
+    },
+    {
+      "id": "src.pro_gpu_native.browser.webgl2_backend_device",
+      "file": "src/ProGPU.Native/browser/progpu-webgl2-backend.js",
+      "pattern": "export function createWebGL2Device\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"
+    },
+    {
+      "id": "pro_gpu_native.browser.npm.webgl2_fallback",
+      "file": "src/ProGPU.Native/browser/npm/index.js",
+      "pattern": "createWebGL2Device, installWebGL2CanvasHook",
+      "law": "ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browser_writer_grow_rejects_over_64mib"
+    },
+    {
+      "id": "src.pro_gpu_browser.webgl2_host_fallback",
+      "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser-host.js",
+      "pattern": "async function createWebGL2FallbackResult\\(",
+      "law": "ProGpuLean.Src.ProGPUBrowser.RootPart01.browser_media_composition_premul_valid"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.no_compute_flag_contract",
+      "file": "src/ProGPU.Backend.Native/Generated/NativeContract.g.cs",
+      "pattern": "EngineNoComputeRasterFallback = 512UL;",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.Root.backend_native_tile_composite_valid_iff"
+    },
+    {
+      "id": "bindings.rust.progpu_native_sys.no_compute_flag_const",
+      "file": "bindings/rust/progpu-native-sys/src/progpu_native.rs",
+      "pattern": "pub const PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK: progpu_native_engine_flag = 512;",
+      "law": "ProGpuLean.Bindings.Rust.ProGPUNativeSys.Root.sdk_and_browser_libraries_valid"
     }
   ]
 }

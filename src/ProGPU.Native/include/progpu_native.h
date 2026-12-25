@@ -1079,7 +1079,12 @@ typedef enum progpu_native_engine_flag {
     /* Compact browser memory profile: starts glyph/path/clip atlases at 512x512
      * instead of 1024x1024 and keeps resident allocations tight for WASM/WebGPU. */
     /* PROGPU_CSHARP_ULONG: EngineMemoryProfileBrowser */
-    PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL
+    PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL,
+    /* Run all GPU rasterization and layer-effect passes through render/fragment
+     * shaders (no compute passes, storage textures, or read-write storage buffers)
+     * so the engine runs at full GPU quality on render-only backends like WebGL 2. */
+    /* PROGPU_CSHARP_ULONG: EngineNoComputeRasterFallback */
+    PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK = 512ULL
 } progpu_native_engine_flag;
 
 /*

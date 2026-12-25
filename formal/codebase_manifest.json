@@ -195,13 +195,13 @@
     {
       "path": "src/ProGPU.Native/Shaders",
       "domain": "shaders",
-      "fileCount": 20,
+      "fileCount": 22,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"
     },
     {
       "path": "src/ProGPU.Native/browser",
       "domain": "backendsRuntime",
-      "fileCount": 12,
+      "fileCount": 14,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"
     },
     {
@@ -243,7 +243,7 @@
     {
       "path": "src/ProGPU.Native/src/HitTesting",
       "domain": "geometryRayTracing",
-      "fileCount": 5,
+      "fileCount": 6,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"
     },
     {

@@ -425,6 +425,39 @@ bool encode_semantic_effect_chain(
         return false;
     }
     auto& slot = engine.semantic_layer_slots[operation.source_layer];
+    const bool no_compute = engine.no_compute_raster_fallback();
+    const auto run_raster_pass = [&](WGPURenderPipeline pipeline,
+                                     WGPUBindGroup binding,
+                                     WGPUTextureView output_view,
+                                     std::uint32_t uniform_offset,
+                                     const char* label) {
+        if (pipeline == nullptr || binding == nullptr || output_view == nullptr ||
+            uniform_offset % semantic_effect_uniform_alignment != 0U) {
+            return false;
+        }
+        WGPURenderPassColorAttachment attachment{};
+        ::progpu::native::webgpu::initialize_color_attachment(attachment);
+        attachment.view = output_view;
+        attachment.loadOp = WGPULoadOp_Clear;
+        attachment.storeOp = WGPUStoreOp_Store;
+        attachment.clearValue = WGPUColor{0.0, 0.0, 0.0, 0.0};
+        WGPURenderPassDescriptor descriptor{};
+        descriptor.label = ::progpu::native::webgpu::string_view(label);
+        descriptor.colorAttachmentCount = 1U;
+        descriptor.colorAttachments = &attachment;
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(
+            encoder, &descriptor);
+        if (pass == nullptr) {
+            return false;
+        }
+        wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0U, binding, 1U, &uniform_offset);
+        wgpuRenderPassEncoderDraw(pass, 3U, 1U, 0U, 0U);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        ++pass_count;
+        return true;
+    };
     const auto run_pass = [&](WGPUComputePipeline pipeline,
                               WGPUBindGroup binding,
                               std::uint32_t uniform_offset,
@@ -476,16 +509,32 @@ bool encode_semantic_effect_chain(
                 slot,
                 static_cast<std::int32_t>(dispatch.horizontal_texture),
                 dispatch.vertical_texture);
-        if (!run_pass(
-                engine.effect_blur_horizontal_pipeline,
-                horizontal,
-                dispatch.horizontal_uniform_offset,
-                "ProGPU semantic effect horizontal pass") ||
-            !run_pass(
-                engine.effect_blur_vertical_pipeline,
-                vertical,
-                dispatch.vertical_uniform_offset,
-                "ProGPU semantic effect vertical pass")) {
+        const bool blur_ok = no_compute
+            ? (dispatch.horizontal_texture < slot.effect_views.size() &&
+               dispatch.vertical_texture < slot.effect_views.size() &&
+               run_raster_pass(
+                    engine.effect_blur_horizontal_render_pipeline,
+                    horizontal,
+                    slot.effect_views[dispatch.horizontal_texture],
+                    dispatch.horizontal_uniform_offset,
+                    "ProGPU semantic raster effect horizontal pass") &&
+               run_raster_pass(
+                    engine.effect_blur_vertical_render_pipeline,
+                    vertical,
+                    slot.effect_views[dispatch.vertical_texture],
+                    dispatch.vertical_uniform_offset,
+                    "ProGPU semantic raster effect vertical pass"))
+            : (run_pass(
+                    engine.effect_blur_horizontal_pipeline,
+                    horizontal,
+                    dispatch.horizontal_uniform_offset,
+                    "ProGPU semantic effect horizontal pass") &&
+               run_pass(
+                    engine.effect_blur_vertical_pipeline,
+                    vertical,
+                    dispatch.vertical_uniform_offset,
+                    "ProGPU semantic effect vertical pass"));
+        if (!blur_ok) {
             return false;
         }
         if (dispatch.kind == PROGPU_NATIVE_GROUP_EFFECT_DROP_SHADOW) {
@@ -496,11 +545,20 @@ bool encode_semantic_effect_chain(
                     dispatch.source_texture,
                     dispatch.vertical_texture,
                     dispatch.output_texture);
-            if (!run_pass(
+            const bool shadow_ok = no_compute
+                ? (dispatch.output_texture < slot.effect_views.size() &&
+                   run_raster_pass(
+                        engine.effect_drop_shadow_render_pipeline,
+                        drop,
+                        slot.effect_views[dispatch.output_texture],
+                        dispatch.drop_shadow_uniform_offset,
+                        "ProGPU semantic raster effect drop-shadow pass"))
+                : run_pass(
                     engine.effect_drop_shadow_pipeline,
                     drop,
                     dispatch.drop_shadow_uniform_offset,
-                    "ProGPU semantic effect drop-shadow pass")) {
+                    "ProGPU semantic effect drop-shadow pass");
+            if (!shadow_ok) {
                 return false;
             }
         }

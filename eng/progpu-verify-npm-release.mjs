@@ -135,6 +135,7 @@ export function validatePackage(metadata, files, archiveBytes, build) {
     assert.equal(files[name]?.sha256, metadata.licenses[name], `License hash mismatch: ${name}`);
   }
   const required = ['package.json', 'index.js', 'scene.js', 'index.d.ts', 'progpu-native.mjs', 'progpu-native.wasm',
+    'progpu-wgsl-to-glsl300.js', 'progpu-webgl2-backend.js',
     'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'build-info.json', ...licenses];
   assert.deepEqual(Object.keys(files).sort(), required.sort(), 'Unexpected/incomplete package inventory');
   const manifest = files['package.json'].json;
@@ -207,8 +208,10 @@ async function main() {
   if (process.env.PROGPU_EXPECTED_ARCHIVE_SHA256 !== undefined)
     assert.equal(result.metadata.sha256, process.env.PROGPU_EXPECTED_ARCHIVE_SHA256, 'Verified package changed');
   // Bind hand-authored package assets to the merged source, not just its label.
-  for (const name of ['package.json', 'index.js', 'scene.js', 'index.d.ts', 'README.md', 'THIRD-PARTY-NOTICES.md', 'LICENSE']) {
-    const sourcePath = name === 'LICENSE' ? 'LICENSE' : `src/ProGPU.Native/browser/npm/${name}`;
+  for (const name of ['package.json', 'index.js', 'scene.js', 'index.d.ts', 'README.md', 'THIRD-PARTY-NOTICES.md', 'LICENSE', 'progpu-wgsl-to-glsl300.js', 'progpu-webgl2-backend.js']) {
+    const sourcePath = name === 'LICENSE' ? 'LICENSE'
+      : (name === 'progpu-wgsl-to-glsl300.js' || name === 'progpu-webgl2-backend.js') ? `src/ProGPU.Native/browser/${name}`
+      : `src/ProGPU.Native/browser/npm/${name}`;
     const sourceBytes = run('git', ['show', `${build.head_sha}:${sourcePath}`], {encoding: null, cwd: repo});
     assert.equal(result.files[name].sha256, sha(sourceBytes), `Archive differs from merged source: ${name}`);
   }

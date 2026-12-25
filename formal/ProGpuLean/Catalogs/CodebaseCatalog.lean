@@ -70,8 +70,8 @@ private def cbChunk2 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native.Benchmarks", .samplesTestsBench, 20, "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_stereo_interleave_disjoint_in_bounds"⟩,
   ⟨"src/ProGPU.Native.ManagedSample", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUNativeManagedSample.Root.managed_sample_dims_positive_and_exact_half"⟩,
   ⟨"src/ProGPU.Native.Sdk", .backendsRuntime, 1, "ProGpuLean.Src.ProGPUNativeSdk.Root.native_sdk_archive_only_policy"⟩,
-  ⟨"src/ProGPU.Native/Shaders", .shaders, 20, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
-  ⟨"src/ProGPU.Native/browser", .backendsRuntime, 12, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
+  ⟨"src/ProGPU.Native/Shaders", .shaders, 22, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
+  ⟨"src/ProGPU.Native/browser", .backendsRuntime, 14, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
   ⟨"src/ProGPU.Native/browser/npm", .backendsRuntime, 8, "ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browser_writer_grow_rejects_over_64mib"⟩,
   ⟨"src/ProGPU.Native/include", .coreAbi, 26, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
   ⟨"src/ProGPU.Native/src/Backend", .sceneCompositor, 79, "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"⟩,
@@ -81,7 +81,7 @@ private def cbChunk2 : List CodebaseUnit := [
 
 private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Geometry", .geometryRayTracing, 11, "ProGpuLean.Src.ProGPUNative.Geometry.Root.native_geometry_dash_effective_count_even"⟩,
-  ⟨"src/ProGPU.Native/src/HitTesting", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"⟩,
+  ⟨"src/ProGPU.Native/src/HitTesting", .geometryRayTracing, 6, "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"⟩,
   ⟨"src/ProGPU.Native/src/Image", .imagingArchive, 14, "ProGpuLean.Src.ProGPUNative.Image.Root.native_image_png_paeth_range_and_roundtrip"⟩,
   ⟨"src/ProGPU.Native/src/Mil", .sceneCompositor, 5, "ProGpuLean.Src.ProGPUNative.Mil.Root.native_mil_cache_raster_axis_bounded"⟩,
   ⟨"src/ProGPU.Native/src/Scene", .sceneCompositor, 82, "ProGpuLean.Src.ProGPUNative.Scene.Root.path_bool_flag_pack_injective"⟩,

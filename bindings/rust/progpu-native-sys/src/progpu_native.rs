@@ -1567,6 +1567,7 @@ pub const PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES: progpu_native_engine_flag = 
 pub const PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS: progpu_native_engine_flag = 64;
 pub const PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM: progpu_native_engine_flag = 128;
 pub const PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER: progpu_native_engine_flag = 256;
+pub const PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK: progpu_native_engine_flag = 512;
 pub type progpu_native_engine_flag = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

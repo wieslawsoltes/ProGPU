@@ -30,6 +30,7 @@ def shaderChunk5 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.DirectX/Shaders/TextureVertex.wgsl", false, .textureMediaCharts, 0, 0, 1, "ProGpuLean.Src.ProGPUDirectX.Root.dx_native_binding_injective"⟩,
   ⟨"src/ProGPU.Native/Shaders/HitTestReadback.wgsl", false, .vectorPath, 0, 64, 1, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.hit_test_readback_bounds"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeAnalyticClipCommon.wgsl", false, .vectorPath, 0, 0, 0, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativeGroupEffectRaster.wgsl", false, .effectsFilters, 0, 0, 4, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeLayerEffectColorMatrix.wgsl", false, .blendColor, 0, 0, 1, "ProGpuLean.Src.ProGPUBackend.ShadersPart01.clamped_premul_always_valid"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeLayerEffectCommon.wgsl", false, .blendColor, 0, 0, 1, "ProGpuLean.Src.ProGPUBackend.ShadersPart01.unpremultiply_clamped_in_unit"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeLayerEffectComposite.wgsl", false, .blendColor, 0, 0, 1, "ProGpuLean.Src.ProGPUCompute.ShadersPart01.arithmetic_composite_enforces_premul"⟩,
@@ -41,6 +42,7 @@ def shaderChunk5 : List ShaderCatalogEntry := [
 
 def shaderChunk6 : List ShaderCatalogEntry := [
   ⟨"src/ProGPU.Native/Shaders/NativeMonotoneArea.wgsl", false, .vectorPath, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.interval_overlap_cov_le_min"⟩,
+  ⟨"src/ProGPU.Native/Shaders/NativePathRasterFallback.wgsl", false, .vectorPath, 0, 0, 7, "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativePathScatter.wgsl", false, .vectorPath, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.scatter_byte_bijection"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeSolidBox.wgsl", false, .vectorPath, 0, 0, 3, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.solid_box_clip_flags_roundtrip"⟩,
   ⟨"src/ProGPU.Native/Shaders/NativeStroke.wgsl", false, .vectorPath, 0, 0, 2, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.stroke_caps_flags_roundtrip"⟩,

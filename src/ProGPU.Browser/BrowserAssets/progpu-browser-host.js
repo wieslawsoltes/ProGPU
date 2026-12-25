@@ -69,25 +69,32 @@ export function installResponsiveCanvas(canvas, onResize,
   };
 }
 
-export async function requestProGpuWebGpuDevice(options = {}) {
-  if (!globalThis.navigator?.gpu) {
-    throw new Error(
-      'navigator.gpu is unavailable. Enable WebGPU or use a current browser.');
+function wantsWebGL2Fallback(options) {
+  if (options?.forceWebGL2) return true;
+  try {
+    if (typeof globalThis.location?.search === 'string') {
+      const params = new URLSearchParams(globalThis.location.search);
+      const backend = (params.get('progpuBackend') || params.get('backend') || '').toLowerCase();
+      if (backend === 'webgl2' || backend === 'webgl') return true;
+    }
+  } catch {
+    // ignore non-DOM environments
   }
-  const adapter = await navigator.gpu.requestAdapter({
+  return false;
+}
+
+async function createWebGL2FallbackResult(options, reason) {
+  const { createWebGL2Device, installWebGL2CanvasHook } = await import('./progpu-webgl2-backend.js');
+  const device = createWebGL2Device({
+    canvas: options.canvas || null,
     powerPreference: options.powerPreference || 'high-performance'
   });
-  if (!adapter) {
-    throw new Error('No WebGPU adapter matched the requested power preference.');
+  if (!device) {
+    throw new Error(reason || 'Neither WebGPU nor WebGL2 is available in this browser.');
   }
-
-  const supportsBgra8UnormStorage =
-    adapter.features.has('bgra8unorm-storage');
-  const wantsFullProfile = options.gpuProfile === 'Full';
-  const requiredFeatures = wantsFullProfile && supportsBgra8UnormStorage
-    ? ['bgra8unorm-storage']
-    : [];
-  const device = await adapter.requestDevice({ requiredFeatures });
+  if (options.installCanvasHook && options.canvas) {
+    installWebGL2CanvasHook(options.canvas, device);
+  }
   device.addEventListener('uncapturederror', event => {
     const detail = String(event.error?.message || event.error);
     options.onUncapturedError?.(detail);
@@ -99,14 +106,75 @@ export async function requestProGpuWebGpuDevice(options = {}) {
     }
     options.onDeviceLost?.(info);
   });
-
+  const adapter = Object.freeze({
+    info: device.adapterInfo,
+    features: device.features,
+    limits: device.limits
+  });
   return Object.freeze({
     adapter,
     device,
-    format: navigator.gpu.getPreferredCanvasFormat(),
-    supportsBgra8UnormStorage,
-    activeProfile: wantsFullProfile && supportsBgra8UnormStorage
-      ? 'Full'
-      : 'Portable'
+    format: device.preferredCanvasFormat,
+    supportsBgra8UnormStorage: false,
+    supportsCompute: false,
+    backendKind: 'webgl2',
+    activeProfile: 'Portable'
   });
+}
+
+export async function requestProGpuWebGpuDevice(options = {}) {
+  const forceWebGL2 = wantsWebGL2Fallback(options);
+  let webGpuFailure = null;
+  if (!forceWebGL2 && globalThis.navigator?.gpu) {
+    try {
+      const adapter = await navigator.gpu.requestAdapter({
+        powerPreference: options.powerPreference || 'high-performance'
+      });
+      if (adapter) {
+        const supportsBgra8UnormStorage =
+          adapter.features.has('bgra8unorm-storage');
+        const wantsFullProfile = options.gpuProfile === 'Full';
+        const requiredFeatures = wantsFullProfile && supportsBgra8UnormStorage
+          ? ['bgra8unorm-storage']
+          : [];
+        const device = await adapter.requestDevice({ requiredFeatures });
+        if (device) {
+          device.addEventListener('uncapturederror', event => {
+            const detail = String(event.error?.message || event.error);
+            options.onUncapturedError?.(detail);
+          });
+          device.lost.then(info => {
+            if (info.reason === 'destroyed') {
+              options.onDeviceDestroyed?.(info);
+              return;
+            }
+            options.onDeviceLost?.(info);
+          });
+          return Object.freeze({
+            adapter,
+            device,
+            format: navigator.gpu.getPreferredCanvasFormat(),
+            supportsBgra8UnormStorage,
+            supportsCompute: true,
+            backendKind: 'webgpu',
+            activeProfile: wantsFullProfile && supportsBgra8UnormStorage
+              ? 'Full'
+              : 'Portable'
+          });
+        }
+        webGpuFailure = 'WebGPU requestDevice returned null.';
+      } else {
+        webGpuFailure = 'No WebGPU adapter matched the requested power preference.';
+      }
+    } catch (error) {
+      webGpuFailure = String(error);
+    }
+  } else if (!forceWebGL2) {
+    webGpuFailure = 'navigator.gpu is unavailable. Enable WebGPU or use a current browser.';
+  }
+
+  if (options.allowWebGL2Fallback !== false) {
+    return await createWebGL2FallbackResult(options, webGpuFailure);
+  }
+  throw new Error(webGpuFailure || 'WebGPU is unavailable.');
 }

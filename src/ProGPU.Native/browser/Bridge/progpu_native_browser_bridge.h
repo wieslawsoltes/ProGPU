@@ -81,6 +81,11 @@ uint32_t progpu_native_browser_bridge_preferred_format(void);
 /* Synchronizes browser WebGPU device limits from JS into the cached bridge limits. */
 void progpu_native_browser_bridge_sync_limits(void);
 
+/* Sets or queries whether the active browser bridge backend supports WebGPU compute
+ * passes (1 for WebGPU, 0 for WebGL2 render-only fallback). */
+void progpu_native_browser_bridge_set_supports_compute(int supported);
+int progpu_native_browser_bridge_supports_compute(void);
+
 /* Copies a browser-side external VideoFrame identified by `frame_id` into an
  * already-created bridge texture (`dst_texture`) via `GPUQueue.copyExternalImageToTexture`
  * (PGPU opcode 74) and flushes the packet immediately. Returns non-zero on success. */
