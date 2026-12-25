@@ -125,19 +125,19 @@ pub fn ycbcr_to_rgb(
     };
     let rgb = match matrix {
         VideoColorMatrix::Bt601 => [
-            y + 1.402_000 * cr,
+            y + 1.402 * cr,
             y - 0.344_136 * cb - 0.714_136 * cr,
-            y + 1.772_000 * cb,
+            y + 1.772 * cb,
         ],
         VideoColorMatrix::Bt709 => [
-            y + 1.574_800 * cr,
+            y + 1.574_8 * cr,
             y - 0.187_324 * cb - 0.468_124 * cr,
-            y + 1.855_600 * cb,
+            y + 1.855_6 * cb,
         ],
         VideoColorMatrix::Bt2020 => [
-            y + 1.474_600 * cr,
+            y + 1.474_6 * cr,
             y - 0.164_553 * cb - 0.571_353 * cr,
-            y + 1.881_400 * cb,
+            y + 1.881_4 * cb,
         ],
     };
     [

@@ -37,10 +37,6 @@ pub use hdr::{
     HdrOptions, UpscaleOptions, apply_color_vision_rgb, bt709_to_bt2020, linear_nits_to_st2084_pq,
     scrgb_from_srgb_nits, srgb_to_linear,
 };
-pub use video::{
-    VideoColorMatrix, VideoPixelFormat, VideoSurfaceDescriptor, VideoTransferFunction,
-    st2084_pq_to_linear_nits, ycbcr_to_rgb,
-};
 pub use layer_effects_gpu::{
     LAYER_EFFECT_MAX_KERNEL_SIDE, LAYER_EFFECT_MAX_LIGHTS, LAYER_EFFECT_MAX_PROGRAM_IMAGES,
     LayerColorMatrixParams, LayerCompositeParams, LayerConvolutionParams, LayerEffectTarget,
@@ -57,6 +53,10 @@ pub use rhi::{
     RHI_MIN_UPLOAD_ALIGNMENT, ResourceBarrierTracker, RingSlice, TrackedBarrier, UploadRingArena,
 };
 pub use stream::{NativeGroupDeltaMetrics, NativeGroupInfo};
+pub use video::{
+    VideoColorMatrix, VideoPixelFormat, VideoSurfaceDescriptor, VideoTransferFunction,
+    st2084_pq_to_linear_nits, ycbcr_to_rgb,
+};
 
 use atlas::{GlyphAtlas, ImageTextureCache, PathAtlas, build_texture_bind_group};
 use compiler::{CompiledLayerEffect, CompiledOp, CompilerScratch, EncodedDraw, ScissorRect};
