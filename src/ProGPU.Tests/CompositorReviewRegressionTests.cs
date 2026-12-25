@@ -6673,6 +6673,192 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
     }
 
     [Fact]
+    public unsafe void CompositorPublishesTheLastIndexAgainForTheSameHitContent()
+    {
+        using var window = new HeadlessWindow(40, 40);
+        using var target = new GpuTexture(
+            window.Context,
+            40,
+            40,
+            TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc,
+            "GPU Hit Test Reuse Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var visual = new DrawingVisual();
+        visual.Context.DrawRectangle(new SolidColorBrush(new Vector4(1f, 0f, 0f, 1f)), null, new Rect(0f, 0f, 20f, 20f));
+
+        compositor.RenderScene(visual, 32, 32, target.ViewPtr);
+        var index = compositor.LastHitTestIndex;
+        var deviceIndex = compositor.LastHitTestDeviceIndex;
+        Assert.NotNull(index);
+        Assert.NotNull(deviceIndex);
+
+        // A new size compiles the scene again; its hit-test content is the same.
+        compositor.RenderScene(visual, 36, 36, target.ViewPtr);
+        Assert.Same(index, compositor.LastHitTestIndex);
+        Assert.Same(deviceIndex, compositor.LastHitTestDeviceIndex);
+        Assert.True(compositor.TryHitTestPoint(new Vector2(10f, 10f), out var hit) && hit.HasHit);
+
+        visual.Context.Clear();
+        visual.Context.DrawRectangle(new SolidColorBrush(new Vector4(1f, 0f, 0f, 1f)), null, new Rect(0f, 0f, 30f, 30f));
+        compositor.RenderScene(visual, 40, 40, target.ViewPtr);
+        Assert.NotNull(compositor.LastHitTestIndex);
+        Assert.NotSame(index, compositor.LastHitTestIndex);
+        Assert.NotSame(deviceIndex, compositor.LastHitTestDeviceIndex);
+        Assert.True(compositor.TryHitTestPoint(new Vector2(25f, 25f), out hit) && hit.HasHit);
+    }
+
+    private static PathGeometry HitTestTriangle(Vector2 a, Vector2 b, Vector2 c)
+    {
+        var path = new PathGeometry();
+        var figure = new PathFigure(a, isClosed: true);
+        figure.Segments.Add(new LineSegment(b));
+        figure.Segments.Add(new LineSegment(c));
+        path.Figures.Add(figure);
+        return path;
+    }
+
+    private static bool HitsAt(Compositor compositor, float x, float y) =>
+        compositor.TryHitTestPoint(new Vector2(x, y), out var hit) && hit.HasHit;
+
+    [Fact]
+    public unsafe void CompositorBuildsANewIndexWhenOnlyThePathSegmentsDiffer()
+    {
+        using var window = new HeadlessWindow(40, 40);
+        using var target = new GpuTexture(window.Context, 40, 40, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "GPU Hit Test Reuse Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var visual = new DrawingVisual();
+        // Two halves of one square: the same bounds, segment count and fill rule, different edges.
+        visual.Context.DrawPath(new SolidColorBrush(Vector4.One), null, HitTestTriangle(new(0f, 0f), new(20f, 0f), new(0f, 20f)));
+        compositor.RenderScene(visual, 32, 32, target.ViewPtr);
+        var first = compositor.LastHitTestIndex!;
+        Assert.True(HitsAt(compositor, 3f, 3f));
+        Assert.False(HitsAt(compositor, 17f, 17f));
+
+        visual.Context.Clear();
+        visual.Context.DrawPath(new SolidColorBrush(Vector4.One), null, HitTestTriangle(new(20f, 20f), new(0f, 20f), new(20f, 0f)));
+        compositor.RenderScene(visual, 36, 36, target.ViewPtr);
+        var second = compositor.LastHitTestIndex!;
+
+        Assert.True(MemoryMarshal.AsBytes(first.PrimitiveSpan).SequenceEqual(MemoryMarshal.AsBytes(second.PrimitiveSpan)));
+        Assert.NotSame(first, second);
+        Assert.True(HitsAt(compositor, 17f, 17f));
+        Assert.False(HitsAt(compositor, 3f, 3f));
+    }
+
+    [Fact]
+    public unsafe void CompositorDoesNotPublishAnOlderIndexAfterTheContentChangedAndChangedBack()
+    {
+        using var window = new HeadlessWindow(40, 40);
+        using var target = new GpuTexture(window.Context, 40, 40, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "GPU Hit Test Reuse Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var visual = new DrawingVisual();
+        void Draw(float size)
+        {
+            visual.Context.Clear();
+            visual.Context.DrawRectangle(new SolidColorBrush(Vector4.One), null, new Rect(0f, 0f, size, size));
+        }
+
+        Draw(10f);
+        compositor.RenderScene(visual, 32, 32, target.ViewPtr);
+        Assert.False(HitsAt(compositor, 20f, 20f));
+
+        Draw(30f);
+        compositor.RenderScene(visual, 36, 36, target.ViewPtr);
+        var large = compositor.LastHitTestIndex;
+        Assert.True(HitsAt(compositor, 20f, 20f));
+
+        Draw(10f);
+        compositor.RenderScene(visual, 40, 40, target.ViewPtr);
+        Assert.NotSame(large, compositor.LastHitTestIndex);
+        Assert.True(HitsAt(compositor, 5f, 5f));
+        Assert.False(HitsAt(compositor, 20f, 20f));
+    }
+
+    private sealed class SquareOrFailureVisual : Visual
+    {
+        public bool Fail;
+
+        public override void OnRender(DrawingContext context)
+        {
+            if (Fail)
+                throw new InvalidOperationException("The visual failed to render.");
+            context.DrawRectangle(new SolidColorBrush(Vector4.One), null, new Rect(0f, 0f, 20f, 20f));
+        }
+    }
+
+    [Fact]
+    public unsafe void CompositorPublishesNothingAfterAFrameThatFailedToCompileAndTheLastIndexAfterIt()
+    {
+        using var window = new HeadlessWindow(40, 40);
+        using var target = new GpuTexture(window.Context, 40, 40, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "GPU Hit Test Reuse Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var visual = new SquareOrFailureVisual();
+
+        compositor.RenderScene(visual, 32, 32, target.ViewPtr);
+        var index = compositor.LastHitTestIndex;
+        var deviceIndex = compositor.LastHitTestDeviceIndex;
+        Assert.NotNull(index);
+        Assert.NotNull(deviceIndex);
+
+        // Two failed frames in a row: the second starts with nothing published.
+        visual.Fail = true;
+        for (uint size = 34; size <= 36; size += 2)
+        {
+            visual.Invalidate();
+            Assert.IsType<InvalidOperationException>(
+                Record.Exception(() => compositor.RenderScene(visual, size, size, target.ViewPtr)));
+            Assert.Null(compositor.LastHitTestIndex);
+            Assert.Null(compositor.LastHitTestDeviceIndex);
+            Assert.False(compositor.TryHitTestPoint(new Vector2(10f, 10f), out _));
+        }
+
+        visual.Fail = false;
+        visual.Invalidate();
+        compositor.RenderScene(visual, 38, 38, target.ViewPtr);
+        Assert.Same(index, compositor.LastHitTestIndex);
+        Assert.Same(deviceIndex, compositor.LastHitTestDeviceIndex);
+        Assert.True(HitsAt(compositor, 10f, 10f));
+        Assert.False(HitsAt(compositor, 30f, 30f));
+    }
+
+    [Fact]
+    public unsafe void CompositorPublishesARightIndexAfterAFrameThatFailedAfterCompiling()
+    {
+        using var window = new HeadlessWindow(96, 96);
+        using var target = new GpuTexture(window.Context, 96, 96, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "GPU Hit Test Reuse Target");
+        using var compositor = new Compositor(
+            window.Context, TextureFormat.Rgba8Unorm, CompositorOptions.Default with { PathAtlasSize = 64 });
+        var visual = new DrawingVisual();
+        void DrawSquare()
+        {
+            visual.Context.Clear();
+            visual.Context.DrawRectangle(new SolidColorBrush(Vector4.One), null, new Rect(0f, 0f, 20f, 20f));
+        }
+
+        DrawSquare();
+        compositor.RenderScene(visual, 90, 90, target.ViewPtr);
+        var index = compositor.LastHitTestIndex;
+
+        // A path larger than the path atlas fails the frame after its index was published.
+        visual.Context.DrawPath(new SolidColorBrush(Vector4.One), null, HitTestTriangle(new(0f, 0f), new(80f, 0f), new(40f, 80f)));
+        Assert.IsAssignableFrom<InvalidOperationException>(
+            Record.Exception(() => compositor.RenderScene(visual, 92, 92, target.ViewPtr)));
+        Assert.NotNull(compositor.LastHitTestIndex);
+        Assert.NotSame(index, compositor.LastHitTestIndex);
+
+        DrawSquare();
+        compositor.RenderScene(visual, 94, 94, target.ViewPtr);
+        Assert.NotNull(compositor.LastHitTestDeviceIndex);
+        Assert.True(HitsAt(compositor, 10f, 10f));
+        Assert.False(HitsAt(compositor, 40f, 30f));
+    }
+
+    [Fact]
     public unsafe void CompositorCanDisableGpuHitTestIndexCompilation()
     {
         using var window = new HeadlessWindow(32, 32);
