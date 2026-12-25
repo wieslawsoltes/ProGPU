@@ -1342,6 +1342,10 @@ add_library(progpu_native_image STATIC
     src/Image/progpu_native_png_encode.cpp
     include/progpu_native_image.hpp)
 target_compile_features(progpu_native_image PUBLIC cxx_std_20)
+set_target_properties(progpu_native_image PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES)
 target_include_directories(progpu_native_image
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE
