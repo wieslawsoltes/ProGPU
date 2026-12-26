@@ -980,7 +980,12 @@ public static class OpenTypeTextShaper
     private static ShapingDirection ResolveDirection(ShapingDirection requested, string script)
     {
         if (requested != ShapingDirection.Unspecified) return requested;
+        // The scripts that Unicode writes from right to left.
         return script is "arab" or "hebr" or "syrc" or "thaa" or "nkoo" or "adlm" or "rohg"
+            or "cprt" or "khar" or "phnx" or "lydi" or "avst" or "armi" or "phli" or "prti"
+            or "sarb" or "orkh" or "samr" or "mand" or "merc" or "mero" or "mani" or "mend"
+            or "nbat" or "narb" or "palm" or "phlp" or "hatr" or "sogo" or "sogd" or "elym"
+            or "chrs" or "yezi" or "ougr" or "gara" or "sidt"
             ? ShapingDirection.RightToLeft
             : ShapingDirection.LeftToRight;
     }
