@@ -328,7 +328,7 @@ impl<'a> DeviceOwner<'a> {
                 reverse_mark_clusters(glyphs);
             }
         }
-        if shaper.route.arabic_joining {
+        if shaper.route.arabic_stages() {
             let mut live = b.count as u32;
             let result = apply_native_device_arabic_stretch(
                 &shaper.font,
