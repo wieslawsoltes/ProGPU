@@ -53,12 +53,21 @@ fn fs_blur_horizontal(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f3
     }
 
     let radius = i32(min(blurParams.radius, 128u));
+    let interior = x >= radius && x + radius < i32(size.x);
     if (blurParams.kernelType == 1u) {
-        var boxColor = sample_input(x, y, size);
-        for (var offset = 1; offset <= radius; offset = offset + 1) {
-            boxColor = boxColor +
-                sample_input(x - offset, y, size) +
-                sample_input(x + offset, y, size);
+        var boxColor = textureLoad(inputTex, vec2<i32>(x, y), 0);
+        if (interior) {
+            for (var offset = 1; offset <= radius; offset = offset + 1) {
+                boxColor = boxColor +
+                    textureLoad(inputTex, vec2<i32>(x - offset, y), 0) +
+                    textureLoad(inputTex, vec2<i32>(x + offset, y), 0);
+            }
+        } else {
+            for (var offset = 1; offset <= radius; offset = offset + 1) {
+                boxColor = boxColor +
+                    sample_input(x - offset, y, size) +
+                    sample_input(x + offset, y, size);
+            }
         }
         let sampleCount = f32(radius * 2 + 1);
         return boxColor / sampleCount;
@@ -68,18 +77,29 @@ fn fs_blur_horizontal(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f3
         return textureLoad(inputTex, vec2<i32>(x, y), 0);
     }
 
-    var color = sample_input(x, y, size);
+    var color = textureLoad(inputTex, vec2<i32>(x, y), 0);
     var weightSum = 1.0;
     let inverseVariance = 0.5 / (blurParams.sigma * blurParams.sigma);
     var weight = exp(-inverseVariance);
     let ratioStep = exp(-2.0 * inverseVariance);
     var weightRatio = weight * ratioStep;
-    for (var offset = 1; offset <= radius; offset = offset + 1) {
-        color = color +
-            (sample_input(x - offset, y, size) + sample_input(x + offset, y, size)) * weight;
-        weightSum = weightSum + 2.0 * weight;
-        weight = weight * weightRatio;
-        weightRatio = weightRatio * ratioStep;
+    if (interior) {
+        for (var offset = 1; offset <= radius; offset = offset + 1) {
+            color = color +
+                (textureLoad(inputTex, vec2<i32>(x - offset, y), 0) +
+                 textureLoad(inputTex, vec2<i32>(x + offset, y), 0)) * weight;
+            weightSum = weightSum + 2.0 * weight;
+            weight = weight * weightRatio;
+            weightRatio = weightRatio * ratioStep;
+        }
+    } else {
+        for (var offset = 1; offset <= radius; offset = offset + 1) {
+            color = color +
+                (sample_input(x - offset, y, size) + sample_input(x + offset, y, size)) * weight;
+            weightSum = weightSum + 2.0 * weight;
+            weight = weight * weightRatio;
+            weightRatio = weightRatio * ratioStep;
+        }
     }
 
     return color / weightSum;
@@ -100,12 +120,21 @@ fn fs_blur_vertical(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32>
     }
 
     let radius = i32(min(blurParams.radius, 128u));
+    let interior = y >= radius && y + radius < i32(size.y);
     if (blurParams.kernelType == 1u) {
-        var boxColor = sample_input(x, y, size);
-        for (var offset = 1; offset <= radius; offset = offset + 1) {
-            boxColor = boxColor +
-                sample_input(x, y - offset, size) +
-                sample_input(x, y + offset, size);
+        var boxColor = textureLoad(inputTex, vec2<i32>(x, y), 0);
+        if (interior) {
+            for (var offset = 1; offset <= radius; offset = offset + 1) {
+                boxColor = boxColor +
+                    textureLoad(inputTex, vec2<i32>(x, y - offset), 0) +
+                    textureLoad(inputTex, vec2<i32>(x, y + offset), 0);
+            }
+        } else {
+            for (var offset = 1; offset <= radius; offset = offset + 1) {
+                boxColor = boxColor +
+                    sample_input(x, y - offset, size) +
+                    sample_input(x, y + offset, size);
+            }
         }
         let sampleCount = f32(radius * 2 + 1);
         return boxColor / sampleCount;
@@ -115,18 +144,29 @@ fn fs_blur_vertical(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32>
         return textureLoad(inputTex, vec2<i32>(x, y), 0);
     }
 
-    var color = sample_input(x, y, size);
+    var color = textureLoad(inputTex, vec2<i32>(x, y), 0);
     var weightSum = 1.0;
     let inverseVariance = 0.5 / (blurParams.sigma * blurParams.sigma);
     var weight = exp(-inverseVariance);
     let ratioStep = exp(-2.0 * inverseVariance);
     var weightRatio = weight * ratioStep;
-    for (var offset = 1; offset <= radius; offset = offset + 1) {
-        color = color +
-            (sample_input(x, y - offset, size) + sample_input(x, y + offset, size)) * weight;
-        weightSum = weightSum + 2.0 * weight;
-        weight = weight * weightRatio;
-        weightRatio = weightRatio * ratioStep;
+    if (interior) {
+        for (var offset = 1; offset <= radius; offset = offset + 1) {
+            color = color +
+                (textureLoad(inputTex, vec2<i32>(x, y - offset), 0) +
+                 textureLoad(inputTex, vec2<i32>(x, y + offset), 0)) * weight;
+            weightSum = weightSum + 2.0 * weight;
+            weight = weight * weightRatio;
+            weightRatio = weightRatio * ratioStep;
+        }
+    } else {
+        for (var offset = 1; offset <= radius; offset = offset + 1) {
+            color = color +
+                (sample_input(x, y - offset, size) + sample_input(x, y + offset, size)) * weight;
+            weightSum = weightSum + 2.0 * weight;
+            weight = weight * weightRatio;
+            weightRatio = weightRatio * ratioStep;
+        }
     }
 
     return color / weightSum;
@@ -143,6 +183,17 @@ fn load_blurred_alpha(coordinate: vec2<i32>, size: vec2<u32>) -> f32 {
 fn sample_blurred_alpha(position: vec2<f32>, size: vec2<u32>) -> f32 {
     let base = vec2<i32>(floor(position));
     let fraction = fract(position);
+    if (base.x >= 0 && base.y >= 0 && base.x + 1 < i32(size.x) && base.y + 1 < i32(size.y)) {
+        let top = mix(
+            textureLoad(blurredTex, base, 0).a,
+            textureLoad(blurredTex, base + vec2<i32>(1, 0), 0).a,
+            fraction.x);
+        let bottom = mix(
+            textureLoad(blurredTex, base + vec2<i32>(0, 1), 0).a,
+            textureLoad(blurredTex, base + vec2<i32>(1, 1), 0).a,
+            fraction.x);
+        return mix(top, bottom, fraction.y);
+    }
     let top = mix(
         load_blurred_alpha(base, size),
         load_blurred_alpha(base + vec2<i32>(1, 0), size),

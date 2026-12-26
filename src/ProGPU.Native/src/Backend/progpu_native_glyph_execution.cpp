@@ -1709,7 +1709,15 @@ progpu_native_status render_glyphs(
                 &progpu::native::frame_counter_values::glyph_atlas_growths);
         }
     }
-    if (!create_glyph_resources(*engine, has_vector_glyphs) ||
+    const bool glyph_raster_shader_fallback = engine->glyph_uses_raster_shader();
+    const bool glyph_cpu_fallback =
+        (engine->engine_flags &
+            (PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
+             PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) != 0U;
+    const bool glyph_intrinsic_simd_fallback =
+        (engine->engine_flags &
+            PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK) != 0U;
+    if (!create_glyph_resources(*engine, has_vector_glyphs && !glyph_cpu_fallback) ||
         (has_binary_glyphs && !create_binary_glyph_resources(*engine)) ||
         !resize_glyph_atlas(
             *engine,
@@ -1842,14 +1850,6 @@ progpu_native_status render_glyphs(
     std::vector<std::byte> uniform_bytes;
     std::vector<gpu_glyph_record> work_records;
     std::vector<std::byte> cpu_coverage;
-    const bool glyph_raster_shader_fallback = engine->glyph_uses_raster_shader();
-    const bool glyph_cpu_fallback =
-        (engine->engine_flags &
-            (PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
-             PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) != 0U;
-    const bool glyph_intrinsic_simd_fallback =
-        (engine->engine_flags &
-            PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK) != 0U;
     if (raster_work) {
         if (glyph_cpu_fallback) {
             if (!rasterize_glyph_coverage_cpu(
@@ -1895,8 +1895,11 @@ progpu_native_status render_glyphs(
         // uniforms, records and segments are uploaded, in work order, and not
         // those of the outlines the atlas already holds. A uniform names its
         // record by its place in that order.
+        const std::size_t uniform_stride = glyph_raster_shader_fallback
+            ? sizeof(gpu_glyph_uniforms)
+            : 256U;
         try {
-            uniform_bytes.resize(raster_work_indices.size() * 256U);
+            uniform_bytes.resize(raster_work_indices.size() * uniform_stride);
             work_records.reserve(raster_work_indices.size());
             if (outline_entries == nullptr) {
                 // The segments are the frame's: gather those of the work. (With
@@ -1912,6 +1915,7 @@ progpu_native_status render_glyphs(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The glyph uniform staging arena could not be allocated.");
         }
+        const float glyph_atlas_edge = static_cast<float>(engine->glyph_atlas_size);
         for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
             const auto index = raster_work_indices[work];
             auto record = records[index];
@@ -1923,8 +1927,11 @@ progpu_native_status render_glyphs(
             work_records.push_back(record);
             auto uniform = uniforms[index];
             uniform.glyph_index = static_cast<std::uint32_t>(work);
+            if (glyph_raster_shader_fallback) {
+                uniform.pad2 = glyph_atlas_edge;
+            }
             std::memcpy(
-                uniform_bytes.data() + work * 256U,
+                uniform_bytes.data() + work * uniform_stride,
                 &uniform,
                 sizeof(gpu_glyph_uniforms));
         }
@@ -1936,9 +1943,13 @@ progpu_native_status render_glyphs(
             return engine->acquire_raster_staging(temporary, label, size, usage);
         };
         temporary.uniforms = staging_buffer(
-            "ProGPU native glyph uniform ring",
+            glyph_raster_shader_fallback
+                ? "ProGPU native glyph raster batch uniforms"
+                : "ProGPU native glyph uniform ring",
             uniform_bytes.size(),
-            WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+            (glyph_raster_shader_fallback
+                ? WGPUBufferUsage_Storage
+                : WGPUBufferUsage_Uniform) | WGPUBufferUsage_CopyDst);
         temporary.records = staging_buffer(
             "ProGPU native glyph records",
             work_records.size() * sizeof(gpu_glyph_record),
@@ -1998,6 +2009,14 @@ progpu_native_status render_glyphs(
             {nullptr, 3U, temporary.coverage, 0U,
                 coverage_staging_bytes, nullptr, nullptr}
         }};
+        const std::array<WGPUBindGroupEntry, 3U> fallback_entries{{
+            {nullptr, 4U, temporary.uniforms, 0U,
+                uniform_bytes.size(), nullptr, nullptr},
+            {nullptr, 1U, temporary.records, 0U,
+                record_bytes, nullptr, nullptr},
+            {nullptr, 2U, temporary.segments, 0U,
+                segment_bytes, nullptr, nullptr}
+        }};
         WGPUBindGroupDescriptor bind_group_descriptor{};
         bind_group_descriptor.label = progpu::native::webgpu::string_view(
             glyph_raster_shader_fallback
@@ -2007,9 +2026,11 @@ progpu_native_status render_glyphs(
             ? engine->glyph_raster_fallback_layout
             : engine->glyph_raster_layout;
         bind_group_descriptor.entryCount = glyph_raster_shader_fallback
-            ? 3U
+            ? fallback_entries.size()
             : entries.size();
-        bind_group_descriptor.entries = entries.data();
+        bind_group_descriptor.entries = glyph_raster_shader_fallback
+            ? fallback_entries.data()
+            : entries.data();
         if (has_vector_glyphs)
             temporary.bind_group = wgpuDeviceCreateBindGroup(engine->device, &bind_group_descriptor);
         if (has_vector_glyphs && temporary.bind_group == nullptr) {
@@ -2076,37 +2097,18 @@ progpu_native_status render_glyphs(
             wgpuRenderPassEncoderSetPipeline(
                 render_pass,
                 engine->glyph_raster_fallback_pipeline);
-            for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
-                const auto index = raster_work_indices[work];
-                const std::uint32_t dynamic_offset = static_cast<std::uint32_t>(work) * 256U;
-                wgpuRenderPassEncoderSetBindGroup(
-                    render_pass,
-                    0U,
-                    temporary.bind_group,
-                    1U,
-                    &dynamic_offset);
-                const auto& raster = engine->glyph_rasters[index];
-                wgpuRenderPassEncoderSetViewport(
-                    render_pass,
-                    static_cast<float>(raster.atlas_x),
-                    static_cast<float>(raster.atlas_y),
-                    static_cast<float>(raster.width),
-                    static_cast<float>(raster.height),
-                    0.0F,
-                    1.0F);
-                wgpuRenderPassEncoderSetScissorRect(
-                    render_pass,
-                    raster.atlas_x,
-                    raster.atlas_y,
-                    raster.width,
-                    raster.height);
-                wgpuRenderPassEncoderDraw(
-                    render_pass,
-                    3U,
-                    1U,
-                    0U,
-                    0U);
-            }
+            wgpuRenderPassEncoderSetBindGroup(
+                render_pass,
+                0U,
+                temporary.bind_group,
+                0U,
+                nullptr);
+            wgpuRenderPassEncoderDraw(
+                render_pass,
+                6U,
+                static_cast<std::uint32_t>(raster_work_indices.size()),
+                0U,
+                0U);
             wgpuRenderPassEncoderEnd(render_pass);
             wgpuRenderPassEncoderRelease(render_pass);
         } else {

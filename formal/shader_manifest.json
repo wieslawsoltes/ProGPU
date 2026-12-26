@@ -224,10 +224,14 @@
         [
           0,
           3
+        ],
+        [
+          0,
+          4
         ]
       ],
       "maxWorkgroupInvocations": 256,
-      "entryPoints": 3,
+      "entryPoints": 5,
       "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph8x8_quantize_monotone"
     },
     {

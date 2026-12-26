@@ -12,7 +12,7 @@ function deviceLossCallback(lifetime) {
 
 /** One isolated native module/renderer. No DOM work or GPU initialization occurs
  * on import. The application owns its animation loop and resize policy. */
-export async function createRenderer({canvas, device: suppliedDevice, onError} = {}) {
+export async function createRenderer({canvas, device: suppliedDevice, onError, forceWebGL2} = {}) {
     if (typeof HTMLCanvasElement === 'undefined' || !(canvas instanceof HTMLCanvasElement) ||
         !canvas.isConnected || canvas.ownerDocument !== document)
         throw new TypeError('canvas must be a connected HTMLCanvasElement in the current document');
@@ -90,7 +90,17 @@ export async function createRenderer({canvas, device: suppliedDevice, onError} =
     }
     try {
         if (!device) {
-            if (globalThis.navigator?.gpu) {
+            let preferWebGL2 = Boolean(forceWebGL2);
+            if (!preferWebGL2) {
+                try {
+                    const params = new URLSearchParams(globalThis.location?.search || '');
+                    const backend = (params.get('progpuBackend') || params.get('backend') || '').toLowerCase();
+                    if (backend === 'webgl2' || backend === 'webgl') preferWebGL2 = true;
+                } catch {
+                    // ignore non-DOM environments
+                }
+            }
+            if (!preferWebGL2 && globalThis.navigator?.gpu) {
                 try {
                     const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
                     if (adapter) device = await adapter.requestDevice();

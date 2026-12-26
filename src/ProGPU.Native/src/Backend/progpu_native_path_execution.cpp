@@ -863,6 +863,8 @@ progpu_native_status render_paths(
     WGPUBindGroup& signed_combine_bind_group =
         temporary.signed_combine_bind_group;
     path_raster_dispatch_plan size_dispatches;
+    progpu::native::no_compute_path_buckets fallback_buckets{};
+    std::vector<progpu_native_path_segment> compacted_segments;
     if (!no_compute && !has_inline_path_operation && split_leaf_uniforms.empty() &&
         split_signed_leaf_uniforms.empty() && coverage_combine_uniforms.empty() &&
         signed_coverage_combine_uniforms.empty()) {
@@ -902,7 +904,36 @@ progpu_native_status render_paths(
             for (auto& uniform : path_uniforms) {
                 uniform.output_row_words = engine->path_atlas_size;
             }
+            fallback_buckets = progpu::native::bucket_no_compute_path_uniforms(
+                path_uniforms,
+                path_records,
+                std::span<const progpu_native_path_segment>(frame->segments, frame->segment_count));
+            if (!has_inline_path_operation &&
+                path_uniforms.size() < frame->path_count &&
+                !path_records.empty()) {
+                std::size_t work_seg_count = 0U;
+                for (const auto& rec : path_records) {
+                    work_seg_count += rec.segment_count;
+                }
+                if (work_seg_count > 0U && work_seg_count < frame->segment_count) {
+                    compacted_segments.reserve(work_seg_count);
+                    for (auto& rec : path_records) {
+                        const auto* first = frame->segments + rec.start_segment;
+                        rec.start_segment = static_cast<std::uint32_t>(compacted_segments.size());
+                        compacted_segments.insert(
+                            compacted_segments.end(),
+                            first,
+                            first + rec.segment_count);
+                    }
+                }
+            }
         }
+        const progpu_native_path_segment* upload_segments = compacted_segments.empty()
+            ? frame->segments
+            : compacted_segments.data();
+        const std::size_t upload_segment_count = compacted_segments.empty()
+            ? frame->segment_count
+            : compacted_segments.size();
         path_uniform_buffer = staging_buffer(
             "ProGPU native path uniforms",
             std::max<std::uint64_t>(uniform_bytes, sizeof(gpu_path_uniforms)),
@@ -942,7 +973,7 @@ progpu_native_status render_paths(
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         path_segment_buffer = staging_buffer(
             "ProGPU native path segments",
-            frame->segment_count * sizeof(progpu_native_path_segment),
+            upload_segment_count * sizeof(progpu_native_path_segment),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         if (!no_compute) {
             const std::uint64_t coverage_alloc_bytes =
@@ -992,7 +1023,7 @@ progpu_native_status render_paths(
         std::uint64_t split_leaf_uniform_bytes = 0U;
         const std::uint64_t record_bytes = path_records.size() *
             sizeof(gpu_path_record);
-        const std::uint64_t segment_bytes = frame->segment_count *
+        const std::uint64_t segment_bytes = upload_segment_count *
             sizeof(progpu_native_path_segment);
         if (uniform_bytes != 0U) {
             wgpuQueueWriteBuffer(engine->queue, path_uniform_buffer, 0U,
@@ -1035,7 +1066,7 @@ progpu_native_status render_paths(
         wgpuQueueWriteBuffer(engine->queue, path_record_buffer, 0U,
             path_records.data(), record_bytes);
         wgpuQueueWriteBuffer(engine->queue, path_segment_buffer, 0U,
-            frame->segments, segment_bytes);
+            upload_segments, segment_bytes);
         const std::uint64_t combine_uniform_bytes =
             coverage_combine_uniforms.size() *
                 sizeof(gpu_path_coverage_combine_uniforms);
@@ -1202,24 +1233,36 @@ progpu_native_status render_paths(
             return std::any_of(phases.begin(), phases.end(),
                 [](const auto& phase) { return !phase.empty(); });
         };
-        const path_raster_pipeline_requirements required{
-            .linear_path = !path_uniforms.empty() && !has_inline_path_operation &&
-                has_only_linear_segments,
-            .cubic_path = !path_uniforms.empty() && !has_inline_path_operation &&
-                !has_only_linear_segments && has_only_line_or_cubic_segments,
-            .single_path = !path_uniforms.empty() && !has_inline_path_operation &&
-                !has_only_line_or_cubic_segments,
-            .ordinary = !path_uniforms.empty() && has_inline_path_operation &&
-                !has_inline_signed_winding,
-            .inline_signed = !path_uniforms.empty() && has_inline_signed_winding &&
-                !has_only_linear_segments,
-            .linear_winding = !path_uniforms.empty() && has_inline_signed_winding &&
-                has_only_linear_segments,
-            .split_leaf = has_work(split_leaf_uniforms),
-            .split_boolean = !coverage_combine_uniforms.empty(),
-            .split_signed = has_work(split_signed_leaf_uniforms) ||
-                !signed_coverage_combine_uniforms.empty()
-        };
+        const path_raster_pipeline_requirements required = no_compute
+            ? path_raster_pipeline_requirements{
+                .linear_path = fallback_buckets.counts[0] != 0U,
+                .cubic_path = fallback_buckets.counts[1] != 0U,
+                .single_path = fallback_buckets.counts[2] != 0U,
+                .ordinary = fallback_buckets.counts[3] != 0U,
+                .inline_signed = fallback_buckets.counts[4] != 0U,
+                .linear_winding = fallback_buckets.counts[5] != 0U,
+                .split_leaf = false,
+                .split_boolean = false,
+                .split_signed = false
+            }
+            : path_raster_pipeline_requirements{
+                .linear_path = !path_uniforms.empty() && !has_inline_path_operation &&
+                    has_only_linear_segments,
+                .cubic_path = !path_uniforms.empty() && !has_inline_path_operation &&
+                    !has_only_linear_segments && has_only_line_or_cubic_segments,
+                .single_path = !path_uniforms.empty() && !has_inline_path_operation &&
+                    !has_only_line_or_cubic_segments,
+                .ordinary = !path_uniforms.empty() && has_inline_path_operation &&
+                    !has_inline_signed_winding,
+                .inline_signed = !path_uniforms.empty() && has_inline_signed_winding &&
+                    !has_only_linear_segments,
+                .linear_winding = !path_uniforms.empty() && has_inline_signed_winding &&
+                    has_only_linear_segments,
+                .split_leaf = has_work(split_leaf_uniforms),
+                .split_boolean = !coverage_combine_uniforms.empty(),
+                .split_signed = has_work(split_signed_leaf_uniforms) ||
+                    !signed_coverage_combine_uniforms.empty()
+            };
         if (!ensure_path_raster_pipelines(*engine, required)) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
@@ -1287,17 +1330,14 @@ progpu_native_status render_paths(
 
     if (raster_bind_group != nullptr && no_compute) {
         if (!path_uniforms.empty()) {
-            WGPURenderPipeline fallback_pipeline = has_inline_signed_winding
-                ? (has_only_linear_segments
-                    ? engine->path_raster_fallback_linear_winding_pipeline
-                    : engine->path_raster_fallback_signed_pipeline)
-                : (has_inline_path_operation
-                    ? engine->path_raster_fallback_ordinary_pipeline
-                    : (has_only_linear_segments
-                        ? engine->path_raster_fallback_linear_pipeline
-                        : (has_only_line_or_cubic_segments
-                            ? engine->path_raster_fallback_cubic_pipeline
-                            : engine->path_raster_fallback_single_pipeline)));
+            const std::array<WGPURenderPipeline, 6U> bucket_pipelines{{
+                engine->path_raster_fallback_linear_pipeline,
+                engine->path_raster_fallback_cubic_pipeline,
+                engine->path_raster_fallback_single_pipeline,
+                engine->path_raster_fallback_ordinary_pipeline,
+                engine->path_raster_fallback_signed_pipeline,
+                engine->path_raster_fallback_linear_winding_pipeline
+            }};
             WGPURenderPassColorAttachment raster_attachment{};
             progpu::native::webgpu::initialize_color_attachment(raster_attachment);
             raster_attachment.view = engine->path_atlas_texture_view;
@@ -1310,11 +1350,7 @@ progpu_native_status render_paths(
             raster_descriptor.colorAttachments = &raster_attachment;
             WGPURenderPassEncoder raster_pass =
                 wgpuCommandEncoderBeginRenderPass(encoder, &raster_descriptor);
-            if (raster_pass == nullptr || fallback_pipeline == nullptr) {
-                if (raster_pass != nullptr) {
-                    wgpuRenderPassEncoderEnd(raster_pass);
-                    wgpuRenderPassEncoderRelease(raster_pass);
-                }
+            if (raster_pass == nullptr) {
                 if (owns_encoder && encoder != nullptr) {
                     wgpuCommandEncoderRelease(encoder);
                 }
@@ -1322,14 +1358,29 @@ progpu_native_status render_paths(
                     PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                     "A native path raster fallback pass could not be created.");
             }
-            wgpuRenderPassEncoderSetPipeline(raster_pass, fallback_pipeline);
             wgpuRenderPassEncoderSetBindGroup(raster_pass, 0U, raster_bind_group, 0U, nullptr);
-            wgpuRenderPassEncoderDraw(
-                raster_pass,
-                6U,
-                static_cast<std::uint32_t>(path_uniforms.size()),
-                0U,
-                0U);
+            for (std::size_t b = 0U; b < bucket_pipelines.size(); ++b) {
+                if (fallback_buckets.counts[b] == 0U) {
+                    continue;
+                }
+                if (bucket_pipelines[b] == nullptr) {
+                    wgpuRenderPassEncoderEnd(raster_pass);
+                    wgpuRenderPassEncoderRelease(raster_pass);
+                    if (owns_encoder && encoder != nullptr) {
+                        wgpuCommandEncoderRelease(encoder);
+                    }
+                    return engine->fail(
+                        PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                        "A native path raster fallback pipeline could not be bound.");
+                }
+                wgpuRenderPassEncoderSetPipeline(raster_pass, bucket_pipelines[b]);
+                wgpuRenderPassEncoderDraw(
+                    raster_pass,
+                    6U,
+                    fallback_buckets.counts[b],
+                    0U,
+                    fallback_buckets.offsets[b]);
+            }
             wgpuRenderPassEncoderEnd(raster_pass);
             wgpuRenderPassEncoderRelease(raster_pass);
         }

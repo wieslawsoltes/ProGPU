@@ -23828,6 +23828,48 @@
       "file": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
       "pattern": "fn render_scene_parsed_borrowed\\(",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_mod_borrowed_band_single_parse_bounds"
+    },
+    {
+      "id": "src.pro_gpu_backend.glyph_rasterizer_instanced_fallback_bounds",
+      "file": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
+      "pattern": "fn fs_raster_fallback_instanced\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.ComputeKernels.path_signed_winding_coverage_and_pack_bijection"
+    },
+    {
+      "id": "src.pro_gpu_browser.worker_force_webgl2_and_retire_resource",
+      "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
+      "pattern": "retireResource\\(",
+      "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_bounded_clamp_order_safe"
+    },
+    {
+      "id": "src.pro_gpu_native_shaders.path_raster_fallback_flat_varyings_and_op_guard",
+      "file": "src/ProGPU.Native/Shaders/NativePathRasterFallback.wgsl",
+      "pattern": "if \\(pathOpKind != 0u\\)",
+      "law": "ProGpuLean.Performance.WgslAnalyticClipAndShadowBounds.wgsl_mirrored_clip_positive_and_dpi_scale_bounded"
+    },
+    {
+      "id": "src.pro_gpu_native_browser.webgl2_refcounted_retire_and_context_restore",
+      "file": "src/ProGPU.Native/browser/progpu-webgl2-backend.js",
+      "pattern": "retireResource\\(res\\)",
+      "law": "ProGpuLean.Interconnected.BrowserBridgeAndCompatLayers.browser_bridge_flat_handle_table_conservation"
+    },
+    {
+      "id": "src.pro_gpu_native_browser_npm.create_progpu_browser_force_webgl2",
+      "file": "src/ProGPU.Native/browser/npm/index.js",
+      "pattern": "forceWebGL2",
+      "law": "ProGpuLean.Api.BrowserNpmApi.npm_api_transform_and_stroke_enum_invariants"
+    },
+    {
+      "id": "src.pro_gpu_native_backend.no_compute_path_buckets_and_census",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_path_dispatch.hpp",
+      "pattern": "bucket_no_compute_path_uniforms\\(",
+      "law": "ProGpuLean.Interconnected.AbiWireShaderBridge.path_segment_to_gpu_record_stride_preservation"
+    },
+    {
+      "id": "src.pro_gpu_native_hit_testing.vclamp_and_four_corner_fill_classifier",
+      "file": "src/ProGPU.Native/src/HitTesting/progpu_native_cpu_hit_testing.hpp",
+      "pattern": "classify_path_fill_rect_intersection_detail_range\\(",
+      "law": "ProGpuLean.Src.ProGPUNative.HitTesting.RootFiles.progpu_native_cpu_hit_testing_bounded_clamp_order_safe"
     }
   ]
 }

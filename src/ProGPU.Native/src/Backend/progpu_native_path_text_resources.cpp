@@ -177,7 +177,7 @@ bool create_path_resources(progpu_native_engine& engine) {
         layout_entries[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
         layout_entries[0].buffer.minBindingSize = sizeof(gpu_path_uniforms);
         layout_entries[1].binding = 1U;
-        layout_entries[1].visibility = WGPUShaderStage_Fragment;
+        layout_entries[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
         layout_entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
         layout_entries[1].buffer.minBindingSize = sizeof(gpu_path_record);
         layout_entries[2].binding = 2U;
@@ -544,7 +544,8 @@ bool create_binary_glyph_resources(progpu_native_engine& engine) {
 }
 
 static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
-    const bool raster_shader_fallback = engine.glyph_uses_raster_shader();
+    const bool raster_shader_fallback =
+        engine.glyph_uses_raster_shader() || engine.no_compute_raster_fallback();
     if (raster_shader_fallback ? engine.glyph_raster_fallback_pipeline != nullptr :
             engine.glyph_raster_pipeline != nullptr) return true;
     if (engine.glyph_raster_shader != nullptr || engine.glyph_raster_pipeline != nullptr ||
@@ -566,22 +567,19 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
 
     if (raster_shader_fallback) {
         std::array<WGPUBindGroupLayoutEntry, 3U> raster_entries{};
-        for (std::uint32_t index = 0U;
-             index < raster_entries.size();
-             ++index) {
-            raster_entries[index].binding = index;
-            raster_entries[index].visibility = WGPUShaderStage_Fragment;
-            raster_entries[index].buffer.type = index == 0U
-                ? WGPUBufferBindingType_Uniform
-                : WGPUBufferBindingType_ReadOnlyStorage;
-        }
-        raster_entries[0].buffer.hasDynamicOffset = true;
-        raster_entries[0].buffer.minBindingSize =
-            sizeof(gpu_glyph_uniforms);
-        raster_entries[1].buffer.minBindingSize =
-            sizeof(gpu_glyph_record);
-        raster_entries[2].buffer.minBindingSize =
-            sizeof(progpu_native_path_segment);
+        raster_entries[0].binding = 4U;
+        raster_entries[0].visibility = WGPUShaderStage_Vertex;
+        raster_entries[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        raster_entries[0].buffer.hasDynamicOffset = false;
+        raster_entries[0].buffer.minBindingSize = sizeof(gpu_glyph_uniforms);
+        raster_entries[1].binding = 1U;
+        raster_entries[1].visibility = WGPUShaderStage_Vertex;
+        raster_entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        raster_entries[1].buffer.minBindingSize = sizeof(gpu_glyph_record);
+        raster_entries[2].binding = 2U;
+        raster_entries[2].visibility = WGPUShaderStage_Fragment;
+        raster_entries[2].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        raster_entries[2].buffer.minBindingSize = sizeof(progpu_native_path_segment);
         WGPUBindGroupLayoutDescriptor raster_layout_descriptor{};
         raster_layout_descriptor.label =
             progpu::native::webgpu::string_view(
@@ -612,14 +610,14 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
         WGPUVertexState vertex{};
         vertex.module = engine.glyph_raster_shader;
         vertex.entryPoint = progpu::native::webgpu::string_view(
-            "vs_raster_fallback");
+            "vs_raster_fallback_instanced");
         WGPUColorTargetState target{};
         target.format = WGPUTextureFormat_R8Unorm;
         target.writeMask = WGPUColorWriteMask_All;
         WGPUFragmentState fragment{};
         fragment.module = engine.glyph_raster_shader;
         fragment.entryPoint = progpu::native::webgpu::string_view(
-            "fs_raster_fallback");
+            "fs_raster_fallback_instanced");
         fragment.targetCount = 1U;
         fragment.targets = &target;
         WGPURenderPipelineDescriptor descriptor{};
@@ -943,6 +941,7 @@ bool ensure_path_scatter_pipeline(progpu_native_engine& engine) {
         engine.device,
         ::progpu::native::pipeline_family::path_raster,
         descriptor,
+        0U,
         9U);
     return engine.path_scatter_pipeline != nullptr;
 }

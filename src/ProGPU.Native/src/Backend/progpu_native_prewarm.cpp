@@ -75,7 +75,7 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             return create_advanced_group_blend_resources(engine);
         case pipeline_family::path_raster: {
             if (engine.no_compute_raster_fallback()) {
-                if (recipe >= 6U) {
+                if (recipe >= 6U && recipe <= 9U) {
                     return true;
                 }
             }
@@ -98,7 +98,9 @@ bool prewarm_family(progpu_native_engine& engine, const pipeline_key& key) {
             }
             return create_binary_glyph_resources(engine);
         case pipeline_family::glyph_raster:
-            return create_glyph_resources(engine, true);
+            return create_glyph_resources(
+                engine,
+                !engine.no_compute_raster_fallback() || engine.glyph_uses_raster_shader());
         case pipeline_family::image_mask:
             return create_image_mask_resources(engine);
         case pipeline_family::layer_effect:
