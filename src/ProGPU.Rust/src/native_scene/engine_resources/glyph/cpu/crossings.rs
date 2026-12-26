@@ -127,7 +127,12 @@ pub(super) fn visit<const METADATA: bool>(
             continue;
         }
         // Bernstein values of y - sample_y and of x.
-        let ky = [a.y - sample_y, b.y - sample_y, c.y - sample_y, d.y - sample_y];
+        let ky = [
+            a.y - sample_y,
+            b.y - sample_y,
+            c.y - sample_y,
+            d.y - sample_y,
+        ];
         let kx = [a.x, b.x, c.x, d.x];
         let turns = roots::cubic_turns(ky);
         // At most three monotone parts. The ends of the curve are compared as the ends of a
