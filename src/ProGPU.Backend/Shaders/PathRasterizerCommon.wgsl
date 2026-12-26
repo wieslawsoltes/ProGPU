@@ -10,6 +10,7 @@ const WINDING_LEAF_TOKEN_FLAG: u32 = 0x20000000u;
 const BOOLEAN_TOKEN_VALUE_MASK: u32 = 0x3fffffffu;
 const BOOLEAN_LEAF_INDEX_MASK: u32 = 0x1fffffffu;
 const MAX_BOOLEAN_STACK_DEPTH: u32 = 16u;
+const CURVE_ROOT_STEPS: u32 = 8u;
 
 struct PathUniforms {
     xStart: f32,
@@ -72,11 +73,6 @@ struct QuadraticRoots {
     count: u32,
 };
 
-struct CubicRoots {
-    values: vec3<f32>,
-    count: u32,
-};
-
 struct SampleRow {
     low: vec4<f32>,
     high: vec4<f32>,
@@ -112,78 +108,63 @@ fn solve_quadratic(a: f32, b: f32, c: f32) -> QuadraticRoots {
     return result;
 }
 
-fn cbrt(x: f32) -> f32 {
-    if (x == 0.0) {
-        return 0.0;
-    }
-    if (x < 0.0) {
-        return -pow(-x, 1.0 / 3.0);
-    }
-    return pow(x, 1.0 / 3.0);
+// A curve crosses the sample row where the cubic with these Bernstein values of
+// y - sampleY is zero. Closed-form roots lose the crossings of nearly straight
+// curves to rounding, which leaves a row's winding open and draws a line across
+// the whole path. The curve is split where it turns in y instead: whether a part
+// crosses the row follows from the side of its two ends alone, neighbouring parts
+// share an end, and the ends of the curve are compared as those of a line are. The
+// crossings of a closed contour therefore cancel whatever the rounding is.
+fn cubic_value(k: vec4<f32>, t: f32) -> f32 {
+    let s = 1.0 - t;
+    return ((k.x * s + 3.0 * k.y * t) * s + 3.0 * k.z * t * t) * s + k.w * t * t * t;
 }
 
-fn solve_cubic(a_in: f32, b_in: f32, c_in: f32, d_in: f32) -> CubicRoots {
-    var result = CubicRoots(vec3<f32>(0.0), 0u);
-    if (abs(a_in) < 0.00001) {
-        let quadratic = solve_quadratic(b_in, c_in, d_in);
-        result.values = vec3<f32>(
-            quadratic.values.x,
-            quadratic.values.y,
-            0.0);
-        result.count = quadratic.count;
-        return result;
+// The parameters where the cubic turns, in order. One that is absent is 0.
+fn cubic_turns(k: vec4<f32>) -> vec2<f32> {
+    let d0 = k.y - k.x;
+    let d1 = k.z - k.y;
+    let d2 = k.w - k.z;
+    let discriminant = d1 * d1 - d0 * d2;
+    if (discriminant <= 0.0) {
+        return vec2<f32>(0.0);
     }
-
-    let a = b_in / a_in;
-    let b = c_in / a_in;
-    let c = d_in / a_in;
-
-    let p = b - a * a / 3.0;
-    let q = c - a * b / 3.0 + 2.0 * a * a * a / 27.0;
-
-    let D = q * q / 4.0 + p * p * p / 27.0;
-
-    if (D > 0.0) {
-        let sqrt_D = sqrt(D);
-        let u = cbrt(-q / 2.0 + sqrt_D);
-        let v = cbrt(-q / 2.0 - sqrt_D);
-        result.values.x = u + v - a / 3.0;
-        result.count = 1u;
-    } else {
-        if (p < 0.0) {
-            let r = 2.0 * sqrt(-p / 3.0);
-            let denom = r * (-p / 3.0);
-            let val = select(0.0, clamp(-q / denom, -1.0, 1.0), denom > 0.0);
-            let theta = acos(val);
-            let pi = 3.14159265359;
-            result.values = vec3<f32>(
-                r * cos(theta / 3.0) - a / 3.0,
-                r * cos((theta + 2.0 * pi) / 3.0) - a / 3.0,
-                r * cos((theta + 4.0 * pi) / 3.0) - a / 3.0);
-            result.count = 3u;
-        } else {
-            result.values.x = -a / 3.0;
-            result.count = 1u;
-        }
+    // Roots of d0 (1-t)^2 + 2 d1 t (1-t) + d2 t^2 as t / (1-t), without cancellation.
+    let q = -(d1 + select(-1.0, 1.0, d1 >= 0.0) * sqrt(discriminant));
+    var turns = vec2<f32>(0.0);
+    if (q * d2 > 0.0) {
+        turns.x = q / (q + d2);
     }
-    return result;
+    if (q * d0 > 0.0) {
+        turns.y = d0 / (d0 + q);
+    }
+    return vec2<f32>(min(turns.x, turns.y), max(turns.x, turns.y));
 }
+
+// The crossing between two parameters whose values lie on different sides of zero.
+fn cubic_root_between(k: vec4<f32>, start: f32, end: f32, rising: bool) -> f32 {
+    var low = start;
+    var high = end;
+    var t = 0.5 * (start + end);
+    for (var step = 0u; step < CURVE_ROOT_STEPS; step = step + 1u) {
+        let value = cubic_value(k, t);
+        let before = (value <= 0.0) == rising;
+        low = select(low, t, before);
+        high = select(t, high, before);
+        let s = 1.0 - t;
+        let slope = 3.0 * ((k.y - k.x) * s * s + 2.0 * (k.z - k.y) * s * t + (k.w - k.z) * t * t);
+        let next = t - value / select(slope, 1.0, slope == 0.0);
+        t = select(0.5 * (low + high), next, slope != 0.0 && next >= low && next <= high);
+    }
+    return t;
+}
+
 
 fn quadratic_root_at(roots: QuadraticRoots, index: u32) -> f32 {
     if (index == 0u) {
         return roots.values.x;
     }
     return roots.values.y;
-}
-
-fn cubic_root_at(roots: CubicRoots, index: u32) -> f32 {
-    if (index == 0u) {
-        return roots.values.x;
-    }
-    if (index == 1u) {
-        return roots.values.y;
-    }
-    return roots.values.z;
 }
 
 fn add_crossing(
@@ -499,104 +480,55 @@ fn add_segment_winding(
         }
     } else if (seg.segmentType == 2u || (!cubicOnly && seg.segmentType == 5u)) {
         let A = seg.p0;
-        let B = seg.p1;
-        let C = seg.p2;
         let D_pt = seg.p3;
-        if (sampleY < min(min(A.y, B.y), min(C.y, D_pt.y)) ||
-            sampleY > max(max(A.y, B.y), max(C.y, D_pt.y))) {
+        let hull = vec4<f32>(A.y, seg.p1.y, seg.p2.y, D_pt.y);
+        if (all(hull < vec4<f32>(sampleY)) || all(hull > vec4<f32>(sampleY))) {
             return;
         }
         let rational = !cubicOnly && seg.segmentType == 5u;
         let weight1 = select(1.0, bitcast<f32>(seg._pad0), rational);
         let weight2 = select(1.0, bitcast<f32>(seg._pad1), rational);
 
-        // Polynomial cubics are the unit-weight case of this homogeneous
-        // equation. Sharing the branch keeps D3D12 shader compilation
-        // bounded while preserving the exact positive-weight curve.
-        let ay = A.y - sampleY;
-        let by = weight1 * (B.y - sampleY);
-        let cy = weight2 * (C.y - sampleY);
-        let dy = D_pt.y - sampleY;
-        let a = -ay + 3.0 * by - 3.0 * cy + dy;
-        let b = 3.0 * ay - 6.0 * by + 3.0 * cy;
-        let c = -3.0 * ay + 3.0 * by;
-        let d = ay;
-        let coefficient_scale = max(
-            max(abs(a), abs(b)),
-            max(abs(c), abs(d)));
-        let roots = solve_cubic(
-            a / max(coefficient_scale, 1.0e-30),
-            b / max(coefficient_scale, 1.0e-30),
-            c / max(coefficient_scale, 1.0e-30),
-            d / max(coefficient_scale, 1.0e-30));
+        // Homogeneous numerators of x and of y - sampleY, and the denominator.
+        // Polynomial cubics are the unit-weight case. Positive weights keep the
+        // denominator positive, so the zeros of the y numerator are the
+        // crossings of a rational cubic too.
+        let kx = vec4<f32>(A.x, weight1 * seg.p1.x, weight2 * seg.p2.x, D_pt.x);
+        let ky = vec4<f32>(
+            A.y - sampleY,
+            weight1 * (seg.p1.y - sampleY),
+            weight2 * (seg.p2.y - sampleY),
+            D_pt.y - sampleY);
+        let kw = vec4<f32>(1.0, weight1, weight2, 1.0);
 
-        // A rational cubic contributes at most three roots. This bound is
-        // fixed and independent of path size, zoom, and control geometry.
-        for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-            let t = cubic_root_at(roots, r);
-            if (t >= -0.01 && t <= 1.01) {
-                let t_eval = clamp(t, 0.00001, 0.99999);
-                let omt_eval = 1.0 - t_eval;
-                let omt2_eval = omt_eval * omt_eval;
-                let t2_eval = t_eval * t_eval;
-                let numerator_y = omt2_eval * omt_eval * A.y
-                    + 3.0 * weight1 * omt2_eval * t_eval * B.y
-                    + 3.0 * weight2 * omt_eval * t2_eval * C.y
-                    + t2_eval * t_eval * D_pt.y;
-                let denominator = omt2_eval * omt_eval
-                    + 3.0 * weight1 * omt2_eval * t_eval
-                    + 3.0 * weight2 * omt_eval * t2_eval
-                    + t2_eval * t_eval;
-                let numerator_derivative_y = 3.0 * (
-                    omt2_eval * (weight1 * B.y - A.y)
-                    + 2.0 * omt_eval * t_eval *
-                        (weight2 * C.y - weight1 * B.y)
-                    + t2_eval * (D_pt.y - weight2 * C.y));
-                let denominator_derivative = 3.0 * (
-                    omt2_eval * (weight1 - 1.0)
-                    + 2.0 * omt_eval * t_eval * (weight2 - weight1)
-                    + t2_eval * (1.0 - weight2));
-                let deriv_y = numerator_derivative_y * denominator
-                    - numerator_y * denominator_derivative;
-
-                // Preserve the direction-aware half-open intervals exactly:
-                // upward [0,1), downward (0,1].
-                var is_valid = false;
-                if (t < 0.005) {
-                    if (deriv_y > 0.0) {
-                        is_valid = (sampleY >= A.y);
-                    } else if (deriv_y < 0.0) {
-                        is_valid = (sampleY < A.y);
-                    }
-                } else if (t > 0.995) {
-                    if (deriv_y > 0.0) {
-                        is_valid = (sampleY < D_pt.y);
-                    } else if (deriv_y < 0.0) {
-                        is_valid = (sampleY >= D_pt.y);
-                    }
-                } else {
-                    is_valid = true;
-                }
-
-                if (is_valid) {
-                    let tc = clamp(t, 0.0, 1.0);
-                    let omt = 1.0 - tc;
-                    let omt2 = omt * omt;
-                    let t2 = tc * tc;
-                    let rational_denominator = omt2 * omt
-                        + 3.0 * weight1 * omt2 * tc
-                        + 3.0 * weight2 * omt * t2
-                        + t2 * tc;
-                    let x_t = (omt2 * omt * A.x
-                        + 3.0 * weight1 * omt2 * tc * B.x
-                        + 3.0 * weight2 * omt * t2 * C.x
-                        + t2 * tc * D_pt.x) / rational_denominator;
-                    if (deriv_y > 0.0 || deriv_y < 0.0) {
-                        add_crossing(winding, samplePositionsX, x_t,
-                            select(-1, 1, deriv_y > 0.0));
-                    }
-                }
+        // At most three monotone parts, so the loop is fixed and independent
+        // of path size, zoom, and control geometry. The ends of the curve are
+        // compared as the ends of a line are: upward [0,1), downward (0,1].
+        let turns = cubic_turns(ky);
+        var start = 0.0;
+        var startBelow = A.y <= sampleY;
+        for (var part = 0u; part < 3u; part = part + 1u) {
+            let isLast = part == 2u;
+            let end = select(select(turns.x, turns.y, part == 1u), 1.0, isLast);
+            if (end <= start) {
+                continue;
             }
+            let endBelow = select(cubic_value(ky, end) <= 0.0, D_pt.y <= sampleY, isLast);
+            if (startBelow != endBelow) {
+                // An end of the curve that lies on the row is the crossing itself,
+                // as it is for a line.
+                var t = cubic_root_between(ky, start, end, startBelow);
+                if (start == 0.0 && ky.x == 0.0) {
+                    t = 0.0;
+                } else if (isLast && ky.w == 0.0) {
+                    t = 1.0;
+                }
+                add_crossing(winding, samplePositionsX,
+                    cubic_value(kx, t) / cubic_value(kw, t),
+                    select(-1, 1, startBelow));
+            }
+            start = end;
+            startBelow = endBelow;
         }
     } else if (!cubicOnly && seg.segmentType == 3u) {
         let p0 = seg.p0;
