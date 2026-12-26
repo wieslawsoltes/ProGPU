@@ -7621,7 +7621,7 @@
       "id": "src.backend.backend_progpu_native_glyph_execution",
       "file": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Backend.RootFilesPart02.progpu_native_glyph_execution_bounded_clamp_order_safe",
-      "pattern": "const\\ float\\ ratio\\ =\\ std::clamp\\("
+      "pattern": "float\\ cubic_root_between_cpu\\("
     },
     {
       "id": "src.backend.backend_progpu_native_glyph_outline_registry",
@@ -9277,7 +9277,7 @@
       "id": "src.native_scene.native_scene_roots",
       "file": "src/ProGPU.Rust/src/native_scene/engine_resources/glyph/cpu/roots.rs",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineResourcesFilesPart01.engine_resources_glyph_cpu_roots_clamp_bounds_and_mono",
-      "pattern": "let\\ ratio\\ =\\ \\(\\-q\\ /\\ \\(2\\.0\\ \\*\\ \\(\\-p\\ \\*\\ p\\ \\*\\ p\\ /\\ 27\\.0\\)\\.sqrt\\(\\)\\)\\)\\.clamp\\(\\-1\\.0,\\ 1\\.0\\);"
+      "pattern": "pub\\(super\\)\\ fn\\ cubic_root_between\\("
     },
     {
       "id": "src.native_scene.native_scene_scan",
@@ -16880,6 +16880,42 @@
       "file": "src/ProGPU.Backend/Shaders/ClipCompose.wgsl",
       "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart04.clip_compose_alpha_bounded",
       "pattern": "fn\\ vs_path\\(input:\\ ClipVertexInput\\)\\ \\->\\ ClipVertexOutput\\ \\{"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_wgsl",
+      "file": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
+      "pattern": "select\\(-1, 1, start_below\\),",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_shares_end_wgsl",
+      "file": "src/ProGPU.Backend/Shaders/GlyphRasterizer.wgsl",
+      "pattern": "start_below = end_below;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_managed",
+      "file": "src/ProGPU.Text/GlyphAtlas.CpuRasterizer.cs",
+      "pattern": "bool endBelow = isLast \\? d\\.Y <= sampleY : CubicValueCpu\\(ky, end\\) <= 0f;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_native",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_glyph_execution.cpp",
+      "pattern": "visitor\\(cubic_value_cpu\\(kx, t\\), start_below \\? 1 : -1\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_cubic_part_crossing_rust",
+      "file": "src/ProGPU.Rust/src/native_scene/engine_resources/glyph/cpu/crossings.rs",
+      "pattern": "visitor\\(roots::cubic_value\\(kx, t\\), if start_below \\{ 1 \\} else \\{ -1 \\}\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart02.glyph_cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_tests.pro_gpu_tests_glyph_curve_crossing_raster_tests",
+      "file": "src/ProGPU.Tests/GlyphCurveCrossingRasterTests.cs",
+      "pattern": "private static void AssertClosed\\(byte\\[\\] coverage, List<float> starts\\)",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart16.glyph_curve_crossing_raster_tests_closed_contour_leaves_no_winding"
     },
     {
       "id": "src.pro_gpu_backend.pro_gpu_backend_glyph_rasterizer",

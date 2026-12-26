@@ -3,6 +3,8 @@
 // Space complexity: O(R) fixed vector-lane winding storage plus O(S) read-only segment bandwidth and one packed u32 output write per four R8 texels; no dynamically indexed private arrays are used.
 // Join opposite crossing directions before accumulation so FXC need not inline
 // the same vector update twice. Original admission and arithmetic stay ordered.
+const CURVE_ROOT_STEPS: u32 = 8u;
+
 struct GlyphUniforms {
     xStart: f32,
     yStart: f32,
@@ -50,11 +52,6 @@ struct QuadraticRoots {
     count: u32,
 };
 
-struct CubicRoots {
-    values: vec3<f32>,
-    count: u32,
-};
-
 struct SampleRow {
     low: vec4<f32>,
     high: vec4<f32>,
@@ -90,78 +87,63 @@ fn solve_quadratic(a: f32, b: f32, c: f32) -> QuadraticRoots {
     return result;
 }
 
-fn cbrt(x: f32) -> f32 {
-    if (x == 0.0) {
-        return 0.0;
-    }
-    if (x < 0.0) {
-        return -pow(-x, 1.0 / 3.0);
-    }
-    return pow(x, 1.0 / 3.0);
+// A curve crosses the sample row where the cubic with these Bernstein values of
+// y - sample_y is zero. Closed-form roots lose the crossings of nearly straight
+// curves to rounding, which leaves a row's winding open and draws a line across
+// the whole glyph. The curve is split where it turns in y instead: whether a part
+// crosses the row follows from the side of its two ends alone, neighbouring parts
+// share an end, and the ends of the curve are compared as those of a line are. The
+// crossings of a closed contour therefore cancel whatever the rounding is.
+fn cubic_value(k: vec4<f32>, t: f32) -> f32 {
+    let s = 1.0 - t;
+    return ((k.x * s + 3.0 * k.y * t) * s + 3.0 * k.z * t * t) * s + k.w * t * t * t;
 }
 
-fn solve_cubic(a_in: f32, b_in: f32, c_in: f32, d_in: f32) -> CubicRoots {
-    var result = CubicRoots(vec3<f32>(0.0), 0u);
-    if (abs(a_in) < 0.00001) {
-        let quadratic = solve_quadratic(b_in, c_in, d_in);
-        result.values = vec3<f32>(
-            quadratic.values.x,
-            quadratic.values.y,
-            0.0);
-        result.count = quadratic.count;
-        return result;
+// The parameters where the cubic turns, in order. One that is absent is 0.
+fn cubic_turns(k: vec4<f32>) -> vec2<f32> {
+    let d0 = k.y - k.x;
+    let d1 = k.z - k.y;
+    let d2 = k.w - k.z;
+    let discriminant = d1 * d1 - d0 * d2;
+    if (discriminant <= 0.0) {
+        return vec2<f32>(0.0);
     }
-
-    let a = b_in / a_in;
-    let b = c_in / a_in;
-    let c = d_in / a_in;
-
-    let p = b - a * a / 3.0;
-    let q = c - a * b / 3.0 + 2.0 * a * a * a / 27.0;
-
-    let D = q * q / 4.0 + p * p * p / 27.0;
-
-    if (D > 0.0) {
-        let sqrt_D = sqrt(D);
-        let u = cbrt(-q / 2.0 + sqrt_D);
-        let v = cbrt(-q / 2.0 - sqrt_D);
-        result.values.x = u + v - a / 3.0;
-        result.count = 1u;
-    } else {
-        if (p < 0.0) {
-            let r = 2.0 * sqrt(-p / 3.0);
-            let denom = r * (-p / 3.0);
-            let val = select(0.0, clamp(-q / denom, -1.0, 1.0), denom > 0.0);
-            let theta = acos(val);
-            let pi = 3.14159265359;
-            result.values = vec3<f32>(
-                r * cos(theta / 3.0) - a / 3.0,
-                r * cos((theta + 2.0 * pi) / 3.0) - a / 3.0,
-                r * cos((theta + 4.0 * pi) / 3.0) - a / 3.0);
-            result.count = 3u;
-        } else {
-            result.values.x = -a / 3.0;
-            result.count = 1u;
-        }
+    // Roots of d0 (1-t)^2 + 2 d1 t (1-t) + d2 t^2 as t / (1-t), without cancellation.
+    let q = -(d1 + select(-1.0, 1.0, d1 >= 0.0) * sqrt(discriminant));
+    var turns = vec2<f32>(0.0);
+    if (q * d2 > 0.0) {
+        turns.x = q / (q + d2);
     }
-    return result;
+    if (q * d0 > 0.0) {
+        turns.y = d0 / (d0 + q);
+    }
+    return vec2<f32>(min(turns.x, turns.y), max(turns.x, turns.y));
 }
+
+// The crossing between two parameters whose values lie on different sides of zero.
+fn cubic_root_between(k: vec4<f32>, start: f32, end: f32, rising: bool) -> f32 {
+    var low = start;
+    var high = end;
+    var t = 0.5 * (start + end);
+    for (var step = 0u; step < CURVE_ROOT_STEPS; step = step + 1u) {
+        let value = cubic_value(k, t);
+        let before = (value <= 0.0) == rising;
+        low = select(low, t, before);
+        high = select(t, high, before);
+        let s = 1.0 - t;
+        let slope = 3.0 * ((k.y - k.x) * s * s + 2.0 * (k.z - k.y) * s * t + (k.w - k.z) * t * t);
+        let next = t - value / select(slope, 1.0, slope == 0.0);
+        t = select(0.5 * (low + high), next, slope != 0.0 && next >= low && next <= high);
+    }
+    return t;
+}
+
 
 fn quadratic_root_at(roots: QuadraticRoots, index: u32) -> f32 {
     if (index == 0u) {
         return roots.values.x;
     }
     return roots.values.y;
-}
-
-fn cubic_root_at(roots: CubicRoots, index: u32) -> f32 {
-    if (index == 0u) {
-        return roots.values.x;
-    }
-    if (index == 1u) {
-        return roots.values.y;
-    }
-    return roots.values.z;
 }
 
 fn glyph_sample_x(pixel_x: f32, lane: u32) -> f32 {
@@ -260,53 +242,39 @@ fn accumulate_winding_row(
             }
         } else if (seg.segmentType == 2u) {
             let A = seg.p0;
-            let B = seg.p1;
-            let C = seg.p2;
             let D_pt = seg.p3;
+            let ky = vec4<f32>(A.y, seg.p1.y, seg.p2.y, D_pt.y) - vec4<f32>(sample_y);
+            if (all(ky < vec4<f32>(0.0)) || all(ky > vec4<f32>(0.0))) {
+                continue;
+            }
+            let kx = vec4<f32>(A.x, seg.p1.x, seg.p2.x, D_pt.x);
 
-            let a = -A.y + 3.0 * B.y - 3.0 * C.y + D_pt.y;
-            let b = 3.0 * A.y - 6.0 * B.y + 3.0 * C.y;
-            let c = -3.0 * A.y + 3.0 * B.y;
-            let d = A.y - sample_y;
-
-            let roots = solve_cubic(a, b, c, d);
-
-            for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-                let t = cubic_root_at(roots, r);
-                if (t >= -0.01 && t <= 1.01) {
-                    let t_eval = clamp(t, 0.00001, 0.99999);
-                    let deriv_y = 3.0 * a * t_eval * t_eval + 2.0 * b * t_eval + c;
-
-                    var is_valid = false;
-                    if (t < 0.005) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sample_y >= A.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sample_y < A.y);
-                        }
-                    } else if (t > 0.995) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sample_y < D_pt.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sample_y >= D_pt.y);
-                        }
-                    } else {
-                        is_valid = true;
-                    }
-
-                    if (is_valid) {
-                        let tc = clamp(t, 0.0, 1.0);
-                        let omt = 1.0 - tc;
-                        let x_t = omt * omt * omt * A.x
-                                + 3.0 * omt * omt * tc * B.x
-                                + 3.0 * omt * tc * tc * C.x
-                                + tc * tc * tc * D_pt.x;
-                        if (deriv_y > 0.0 || deriv_y < 0.0) {
-                            accumulate_crossing(x_t, select(-1, 1, deriv_y > 0.0),
-                                sample_xs, windings);
-                        }
-                    }
+            // At most three monotone parts. The ends of the curve are compared
+            // as the ends of a line are: upward [0,1), downward (0,1].
+            let turns = cubic_turns(ky);
+            var start = 0.0;
+            var start_below = A.y <= sample_y;
+            for (var part = 0u; part < 3u; part = part + 1u) {
+                let is_last = part == 2u;
+                let end = select(select(turns.x, turns.y, part == 1u), 1.0, is_last);
+                if (end <= start) {
+                    continue;
                 }
+                let end_below = select(cubic_value(ky, end) <= 0.0, D_pt.y <= sample_y, is_last);
+                if (start_below != end_below) {
+                    // An end of the curve that lies on the row is the crossing
+                    // itself, as it is for a line.
+                    var t = cubic_root_between(ky, start, end, start_below);
+                    if (start == 0.0 && ky.x == 0.0) {
+                        t = 0.0;
+                    } else if (is_last && ky.w == 0.0) {
+                        t = 1.0;
+                    }
+                    accumulate_crossing(cubic_value(kx, t), select(-1, 1, start_below),
+                        sample_xs, windings);
+                }
+                start = end;
+                start_below = end_below;
             }
         }
     }

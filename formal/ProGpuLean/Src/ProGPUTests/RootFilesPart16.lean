@@ -203,4 +203,10 @@ theorem win32_window_owner_state_tests_win32_window_owner_state_tests_type_contr
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
+/-- `src/ProGPU.Tests/GlyphCurveCrossingRasterTests.cs` (L53-L66): GlyphCurveCrossingRasterTests.cs: a closed glyph contour that goes from one end to the other and back crosses a sample row once in each direction or not at all, so the winding left of it is zero; this is what `AssertClosed` checks in the rasterized rows. -/
+theorem glyph_curve_crossing_raster_tests_closed_contour_leaves_no_winding (startBelow endBelow : Bool) :
+    (if startBelow = endBelow then (0 : Int) else if startBelow then 1 else -1) +
+      (if endBelow = startBelow then (0 : Int) else if endBelow then 1 else -1) = 0 := by
+  cases startBelow <;> cases endBelow <;> decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart16

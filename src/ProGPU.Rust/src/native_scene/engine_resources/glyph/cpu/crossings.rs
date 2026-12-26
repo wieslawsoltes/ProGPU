@@ -9,7 +9,6 @@ pub(super) struct Crossing {
 pub(super) struct CurveMetadata {
     minimum: f32,
     maximum: f32,
-    cubic: f32,
     quadratic: f32,
     linear: f32,
 }
@@ -22,15 +21,13 @@ impl CurveMetadata {
                 maximum: maximum(a.y, maximum(b.y, c.y)),
                 quadratic: a.y - 2.0 * b.y + c.y,
                 linear: 2.0 * (b.y - a.y),
-                cubic: 0.0,
             }
         } else if segment.kind == PATH_SEGMENT_CUBIC {
             Self {
                 minimum: minimum(minimum(a.y, b.y), minimum(c.y, d.y)),
                 maximum: maximum(maximum(a.y, b.y), maximum(c.y, d.y)),
-                cubic: -a.y + 3.0 * b.y - 3.0 * c.y + d.y,
-                quadratic: 3.0 * a.y - 6.0 * b.y + 3.0 * c.y,
-                linear: -3.0 * a.y + 3.0 * b.y,
+                quadratic: 0.0,
+                linear: 0.0,
             }
         } else {
             Self::default()
@@ -129,48 +126,43 @@ pub(super) fn visit<const METADATA: bool>(
         if sample_y < minimum_y || sample_y > maximum_y {
             continue;
         }
-        let ca = if METADATA {
-            metadata[index].cubic
-        } else {
-            -a.y + 3.0 * b.y - 3.0 * c.y + d.y
-        };
-        let cb = if METADATA {
-            metadata[index].quadratic
-        } else {
-            3.0 * a.y - 6.0 * b.y + 3.0 * c.y
-        };
-        let cc = if METADATA {
-            metadata[index].linear
-        } else {
-            -3.0 * a.y + 3.0 * b.y
-        };
-        let cd = a.y - sample_y;
-        let roots = roots::cubic(ca, cb, cc, cd);
-        for &t in &roots.values[..roots.count] {
-            if t.partial_cmp(&-0.01) == Some(Less) || t.partial_cmp(&1.01) == Some(Greater) {
-                continue;
-            }
-            let evaluated_t = t.clamp(0.00001, 0.99999);
-            let derivative_y = 3.0 * ca * evaluated_t * evaluated_t + 2.0 * cb * evaluated_t + cc;
-            if !roots::valid(t, derivative_y, sample_y, a.y, d.y) {
-                continue;
-            }
-            let clamped_t = t.clamp(0.0, 1.0);
-            let one_minus_t = 1.0 - clamped_t;
-            let crossing_x = one_minus_t * one_minus_t * one_minus_t * a.x
-                + 3.0 * one_minus_t * one_minus_t * clamped_t * b.x
-                + 3.0 * one_minus_t * clamped_t * clamped_t * c.x
-                + clamped_t * clamped_t * clamped_t * d.x;
-            let direction = if derivative_y > 0.0 {
-                1
-            } else if derivative_y < 0.0 {
-                -1
-            } else {
-                0
+        // Bernstein values of y - sample_y and of x.
+        let ky = [a.y - sample_y, b.y - sample_y, c.y - sample_y, d.y - sample_y];
+        let kx = [a.x, b.x, c.x, d.x];
+        let turns = roots::cubic_turns(ky);
+        // At most three monotone parts. The ends of the curve are compared as the ends of a
+        // line are: upward [0,1), downward (0,1].
+        let mut start = 0.0f32;
+        let mut start_below = a.y <= sample_y;
+        for part in 0..3 {
+            let is_last = part == 2;
+            let end = match part {
+                0 => turns[0],
+                1 => turns[1],
+                _ => 1.0,
             };
-            if direction != 0 {
-                visitor(crossing_x, direction);
+            if end <= start {
+                continue;
             }
+            let end_below = if is_last {
+                d.y <= sample_y
+            } else {
+                roots::cubic_value(ky, end) <= 0.0
+            };
+            if start_below != end_below {
+                // An end of the curve that lies on the row is the crossing itself, as it is
+                // for a line.
+                let t = if start == 0.0 && ky[0] == 0.0 {
+                    0.0
+                } else if is_last && ky[3] == 0.0 {
+                    1.0
+                } else {
+                    roots::cubic_root_between(ky, start, end, start_below)
+                };
+                visitor(roots::cubic_value(kx, t), if start_below { 1 } else { -1 });
+            }
+            start = end;
+            start_below = end_below;
         }
     }
 }
