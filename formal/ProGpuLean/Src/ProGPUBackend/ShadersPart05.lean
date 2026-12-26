@@ -127,4 +127,18 @@ theorem tiled_backdrop_prefix_sum_exact (yMin yMax : Nat) (w : Int) (h : yMin < 
         · have hlo' : ¬(yMin ≤ k + 1) := by omega
           simp [hlo, hlo']
 
+/-- **Cubic Row Winding Depends Only On The Ends (`PathRasterizerCommon.wgsl`, cubic branch of `add_segment_winding`)**:
+    The shader splits a cubic at its two turning parameters into at most three parts and adds
+    `+1` for a part that starts below the sample row and ends above it, `-1` for the reverse and
+    nothing otherwise. `below0 .. below3` are the sides of the four part ends. The sum equals the
+    crossing of the line between the two ends of the curve, whatever rounding gave the inner ends,
+    so the crossings of a closed contour cancel in every sample row. -/
+def cubicPartCrossing (startBelow endBelow : Bool) : Int :=
+  if startBelow = endBelow then 0 else if startBelow then 1 else -1
+
+theorem cubic_row_winding_depends_only_on_ends (below0 below1 below2 below3 : Bool) :
+    cubicPartCrossing below0 below1 + cubicPartCrossing below1 below2 +
+      cubicPartCrossing below2 below3 = cubicPartCrossing below0 below3 := by
+  cases below0 <;> cases below1 <;> cases below2 <;> cases below3 <;> decide
+
 end ProGpuLean.Src.ProGPUBackend.ShadersPart05
