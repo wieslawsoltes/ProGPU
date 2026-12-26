@@ -1927,6 +1927,33 @@
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.clip_range_roundtrip"
     },
     {
+      "path": "src/ProGPU.Native/Shaders/NativeGroupEffectRaster.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "effects_filters",
+      "bindGroups": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 4,
+      "primaryLaw": "ProGpuLean.Src.ProGPUCompute.ShadersPart01.gaussian_blur_recurrence_exact"
+    },
+    {
       "path": "src/ProGPU.Native/Shaders/NativeLayerEffectColorMatrix.wgsl",
       "kind": "file",
       "language": "wgsl",
@@ -2027,6 +2054,16 @@
       "maxWorkgroupInvocations": 0,
       "entryPoints": 2,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart02.interval_overlap_cov_le_min"
+    },
+    {
+      "path": "src/ProGPU.Native/Shaders/NativePathRasterFallback.wgsl",
+      "kind": "file",
+      "language": "wgsl",
+      "family": "vector_path",
+      "bindGroups": [],
+      "maxWorkgroupInvocations": 0,
+      "entryPoints": 7,
+      "primaryLaw": "ProGpuLean.Src.ProGPUBackend.ShadersPart03.half_plane_cross_no_i32_overflow"
     },
     {
       "path": "src/ProGPU.Native/Shaders/NativePathScatter.wgsl",

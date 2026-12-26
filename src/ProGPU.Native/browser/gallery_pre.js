@@ -16,6 +16,8 @@ Module.preRun.push(function () {
         },
         4);
       const webGpu = await host.requestProGpuWebGpuDevice({
+        canvas,
+        installCanvasHook: true,
         powerPreference: 'high-performance',
         gpuProfile: 'Full',
         onUncapturedError: detail => {
@@ -32,6 +34,7 @@ Module.preRun.push(function () {
       Module.preinitializedWebGPUDevice = webGpu.device;
       Module.progpuBrowserCanvasFormat = webGpu.format;
       document.body.dataset.progpuNativeProfile = webGpu.activeProfile;
+      document.body.dataset.progpuNativeBackend = webGpu.backendKind || 'webgpu';
       removeRunDependency(dependency);
     })
     .catch(error => {

@@ -158,6 +158,7 @@ progpu_native_status render_paths(
     bool has_only_linear_segments = true;
     bool has_only_line_or_cubic_segments = true;
 
+    const bool no_compute = engine->no_compute_raster_fallback();
     std::vector<gpu_path_uniforms> path_uniforms;
     std::vector<std::vector<gpu_path_uniforms>> split_leaf_uniforms;
     std::vector<std::vector<gpu_path_uniforms>>
@@ -487,7 +488,7 @@ progpu_native_status render_paths(
                         (program.operation_kind &
                             path_boolean::gpu_signed_winding_program_flag) !=
                         0U;
-                    if (program.split_leaf_count != 0U &&
+                    if (!no_compute && program.split_leaf_count != 0U &&
                         (!signed_winding_program || staged_signed_winding)) {
                         const std::uint64_t leaf_words_per_pixel =
                             signed_winding_program
@@ -603,15 +604,21 @@ progpu_native_status render_paths(
                             raster_scale,
                             raster_scale,
                             program.path_record_index,
-                            output_offset / 4U,
-                            output_bytes_per_row / 4U,
+                            no_compute
+                                ? ((atlas_y << 16U) | atlas_x)
+                                : (output_offset / 4U),
+                            no_compute
+                                ? required_atlas_size
+                                : (output_bytes_per_row / 4U),
                             width,
                             height,
                             glyph_path_sample_grid(path.sample_grid),
                             program.program_index,
                             program.operation_kind
                         });
-                        output_offset = static_cast<std::uint32_t>(next_output);
+                        if (!no_compute) {
+                            output_offset = static_cast<std::uint32_t>(next_output);
+                        }
                     }
                     atlas_cache.insert(content_hash, raster_bits, path_content, tile);
                     atlas_guard.armed = true;
@@ -715,7 +722,7 @@ progpu_native_status render_paths(
             }
             break;
           }
-            coverage_staging_bytes = output_offset;
+            coverage_staging_bytes = no_compute ? 0U : output_offset;
             rasterized_path_count = static_cast<std::uint32_t>(
                 engine->path_rasters.size());
             if (retain_compiled_payload) {
@@ -856,7 +863,7 @@ progpu_native_status render_paths(
     WGPUBindGroup& signed_combine_bind_group =
         temporary.signed_combine_bind_group;
     path_raster_dispatch_plan size_dispatches;
-    if (!has_inline_path_operation && split_leaf_uniforms.empty() &&
+    if (!no_compute && !has_inline_path_operation && split_leaf_uniforms.empty() &&
         split_signed_leaf_uniforms.empty() && coverage_combine_uniforms.empty() &&
         signed_coverage_combine_uniforms.empty()) {
         size_dispatches = group_single_path_dispatches(path_uniforms);
@@ -891,6 +898,11 @@ progpu_native_status render_paths(
         return engine->acquire_raster_staging(temporary, label, size, usage);
     };
     if (rasterizes) {
+        if (no_compute) {
+            for (auto& uniform : path_uniforms) {
+                uniform.output_row_words = engine->path_atlas_size;
+            }
+        }
         path_uniform_buffer = staging_buffer(
             "ProGPU native path uniforms",
             std::max<std::uint64_t>(uniform_bytes, sizeof(gpu_path_uniforms)),
@@ -932,24 +944,26 @@ progpu_native_status render_paths(
             "ProGPU native path segments",
             frame->segment_count * sizeof(progpu_native_path_segment),
             WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        const std::uint64_t coverage_alloc_bytes =
-            (coverage_staging_bytes + 3U) & ~std::uint64_t{3U};
-        coverage_buffer = staging_buffer(
-            "ProGPU native path coverage staging",
-            coverage_alloc_bytes,
-            WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-        coverage_combine_uniform_buffer = staging_buffer(
-            "ProGPU native path coverage combine uniforms",
-            std::max<std::size_t>(
-                coverage_combine_uniforms.size(),
-                1U) * sizeof(gpu_path_coverage_combine_uniforms),
-            WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        signed_coverage_combine_uniform_buffer = staging_buffer(
-            "ProGPU native signed-winding combine uniforms",
-            std::max<std::size_t>(
-                signed_coverage_combine_uniforms.size(),
-                1U) * sizeof(gpu_path_coverage_combine_uniforms),
-            WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+        if (!no_compute) {
+            const std::uint64_t coverage_alloc_bytes =
+                (coverage_staging_bytes + 3U) & ~std::uint64_t{3U};
+            coverage_buffer = staging_buffer(
+                "ProGPU native path coverage staging",
+                coverage_alloc_bytes,
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+            coverage_combine_uniform_buffer = staging_buffer(
+                "ProGPU native path coverage combine uniforms",
+                std::max<std::size_t>(
+                    coverage_combine_uniforms.size(),
+                    1U) * sizeof(gpu_path_coverage_combine_uniforms),
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+            signed_coverage_combine_uniform_buffer = staging_buffer(
+                "ProGPU native signed-winding combine uniforms",
+                std::max<std::size_t>(
+                    signed_coverage_combine_uniforms.size(),
+                    1U) * sizeof(gpu_path_coverage_combine_uniforms),
+                WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+        }
         bool split_buffer_allocation_failed = false;
         for (std::size_t phase_index = 0U;
              phase_index < split_leaf_uniforms.size();
@@ -967,9 +981,10 @@ progpu_native_status render_paths(
         }
         if (path_uniform_buffer == nullptr || split_buffer_allocation_failed ||
             path_record_buffer == nullptr ||
-            path_segment_buffer == nullptr || coverage_buffer == nullptr ||
-            coverage_combine_uniform_buffer == nullptr ||
-            signed_coverage_combine_uniform_buffer == nullptr) {
+            path_segment_buffer == nullptr ||
+            (!no_compute && (coverage_buffer == nullptr ||
+                coverage_combine_uniform_buffer == nullptr ||
+                signed_coverage_combine_uniform_buffer == nullptr))) {
             return engine->fail(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The native path raster staging buffers could not be allocated.");
@@ -1024,7 +1039,7 @@ progpu_native_status render_paths(
         const std::uint64_t combine_uniform_bytes =
             coverage_combine_uniforms.size() *
                 sizeof(gpu_path_coverage_combine_uniforms);
-        if (combine_uniform_bytes != 0U) {
+        if (!no_compute && combine_uniform_bytes != 0U) {
             wgpuQueueWriteBuffer(
                 engine->queue,
                 coverage_combine_uniform_buffer,
@@ -1035,7 +1050,7 @@ progpu_native_status render_paths(
         const std::uint64_t signed_combine_uniform_bytes =
             signed_coverage_combine_uniforms.size() *
                 sizeof(gpu_path_coverage_combine_uniforms);
-        if (signed_combine_uniform_bytes != 0U) {
+        if (!no_compute && signed_combine_uniform_bytes != 0U) {
             wgpuQueueWriteBuffer(
                 engine->queue,
                 signed_coverage_combine_uniform_buffer,
@@ -1047,6 +1062,26 @@ progpu_native_status render_paths(
             record_bytes + segment_bytes + combine_uniform_bytes +
             signed_combine_uniform_bytes;
 
+        if (no_compute) {
+            const std::array<WGPUBindGroupEntry, 3U> entries{{
+                {nullptr, 0U, path_uniform_buffer, 0U,
+                    std::max<std::uint64_t>(uniform_bytes, sizeof(gpu_path_uniforms)),
+                    nullptr, nullptr},
+                {nullptr, 1U, path_record_buffer, 0U, record_bytes, nullptr, nullptr},
+                {nullptr, 2U, path_segment_buffer, 0U, segment_bytes, nullptr, nullptr}
+            }};
+            WGPUBindGroupDescriptor descriptor{};
+            descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster fallback bind group");
+            descriptor.layout = engine->path_raster_fallback_layout;
+            descriptor.entryCount = entries.size();
+            descriptor.entries = entries.data();
+            raster_bind_group = wgpuDeviceCreateBindGroup(engine->device, &descriptor);
+            if (raster_bind_group == nullptr) {
+                return engine->fail(
+                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "The native path raster fallback bind group could not be created.");
+            }
+        } else {
         const auto create_raster_bind_group = [
             engine,
             path_record_buffer,
@@ -1159,6 +1194,7 @@ progpu_native_status render_paths(
                 PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
                 "The native path raster bind group could not be created.");
         }
+        }
     }
 
     if (raster_bind_group != nullptr) {
@@ -1249,7 +1285,55 @@ progpu_native_status render_paths(
         return encoder != nullptr;
     };
 
-    if (raster_bind_group != nullptr) {
+    if (raster_bind_group != nullptr && no_compute) {
+        if (!path_uniforms.empty()) {
+            WGPURenderPipeline fallback_pipeline = has_inline_signed_winding
+                ? (has_only_linear_segments
+                    ? engine->path_raster_fallback_linear_winding_pipeline
+                    : engine->path_raster_fallback_signed_pipeline)
+                : (has_inline_path_operation
+                    ? engine->path_raster_fallback_ordinary_pipeline
+                    : (has_only_linear_segments
+                        ? engine->path_raster_fallback_linear_pipeline
+                        : (has_only_line_or_cubic_segments
+                            ? engine->path_raster_fallback_cubic_pipeline
+                            : engine->path_raster_fallback_single_pipeline)));
+            WGPURenderPassColorAttachment raster_attachment{};
+            progpu::native::webgpu::initialize_color_attachment(raster_attachment);
+            raster_attachment.view = engine->path_atlas_texture_view;
+            raster_attachment.loadOp = WGPULoadOp_Load;
+            raster_attachment.storeOp = WGPUStoreOp_Store;
+            WGPURenderPassDescriptor raster_descriptor{};
+            raster_descriptor.label = progpu::native::webgpu::string_view(
+                "ProGPU native path raster fallback pass");
+            raster_descriptor.colorAttachmentCount = 1U;
+            raster_descriptor.colorAttachments = &raster_attachment;
+            WGPURenderPassEncoder raster_pass =
+                wgpuCommandEncoderBeginRenderPass(encoder, &raster_descriptor);
+            if (raster_pass == nullptr || fallback_pipeline == nullptr) {
+                if (raster_pass != nullptr) {
+                    wgpuRenderPassEncoderEnd(raster_pass);
+                    wgpuRenderPassEncoderRelease(raster_pass);
+                }
+                if (owns_encoder && encoder != nullptr) {
+                    wgpuCommandEncoderRelease(encoder);
+                }
+                return engine->fail(
+                    PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                    "A native path raster fallback pass could not be created.");
+            }
+            wgpuRenderPassEncoderSetPipeline(raster_pass, fallback_pipeline);
+            wgpuRenderPassEncoderSetBindGroup(raster_pass, 0U, raster_bind_group, 0U, nullptr);
+            wgpuRenderPassEncoderDraw(
+                raster_pass,
+                6U,
+                static_cast<std::uint32_t>(path_uniforms.size()),
+                0U,
+                0U);
+            wgpuRenderPassEncoderEnd(raster_pass);
+            wgpuRenderPassEncoderRelease(raster_pass);
+        }
+    } else if (raster_bind_group != nullptr) {
         std::uint32_t workgroups_x = 0U;
         std::uint32_t split_workgroups_x = 0U;
         std::uint32_t workgroups_y = 0U;

@@ -1143,7 +1143,8 @@ progpu_native_status render_glyphs(
                         original_segments.front().pad0 != 0U;
                     if (binary && (engine->engine_flags & (PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK |
                             PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
-                            PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) != 0U)
+                            PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK |
+                            PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK)) != 0U)
                         return engine->fail(PROGPU_NATIVE_STATUS_UNSUPPORTED,
                             "Binary glyph scan conversion requires native compute; vector coverage is not a substitute.");
                     has_binary_glyphs = has_binary_glyphs || binary;
@@ -1841,9 +1842,7 @@ progpu_native_status render_glyphs(
     std::vector<std::byte> uniform_bytes;
     std::vector<gpu_glyph_record> work_records;
     std::vector<std::byte> cpu_coverage;
-    const bool glyph_raster_shader_fallback =
-        (engine->engine_flags &
-            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U;
+    const bool glyph_raster_shader_fallback = engine->glyph_uses_raster_shader();
     const bool glyph_cpu_fallback =
         (engine->engine_flags &
             (PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |

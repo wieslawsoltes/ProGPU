@@ -12,6 +12,7 @@
 #include "progpu_webgpu_compat.hpp"
 #include "progpu_native_engine.hpp"
 #include "progpu_native_hit_testing_execution.hpp"
+#include "progpu_native_cpu_hit_testing.hpp"
 #include "GpuHitTestingWgsl.generated.hpp"
 #include "HitTestReadbackWgsl.generated.hpp"
 
@@ -481,6 +482,57 @@ bool find_hit_test_resource(
 }
 
 bool ensure_hit_test_index(progpu_native_engine& engine) noexcept {
+    if (engine.no_compute_raster_fallback()) {
+        if (engine.semantic_hit_test_cpu_index_ready &&
+            engine.semantic_hit_test_gpu_hash == engine.compiled->hashes.hit_test) {
+            return true;
+        }
+        progpu_native_scene_resource resource{};
+        progpu_native_scene_hit_test_index page{};
+        if (!find_hit_test_resource(engine, resource, page)) {
+            engine.release_semantic_hit_test_index();
+            return false;
+        }
+        try {
+            const auto* auxiliary = engine.semantic_scene_snapshot.data() +
+                resource.auxiliary_offset;
+            const auto* primitives = auxiliary + page.primitive_offset;
+            const auto* nodes = auxiliary + page.node_offset;
+            const auto* primitive_indices = auxiliary + page.primitive_index_offset;
+            const auto* path_segments = auxiliary + page.path_segment_offset;
+            std::vector<progpu_native_hit_test_node> next_nodes(page.node_count);
+            std::vector<std::uint32_t> next_indices(page.primitive_index_count);
+            std::vector<progpu_native_hit_test_primitive> next_primitives(page.primitive_count);
+            std::vector<progpu_native_path_segment> next_segments(page.path_segment_count);
+            if (page.node_count != 0U) {
+                std::memcpy(next_nodes.data(), nodes, page.node_count * sizeof(progpu_native_hit_test_node));
+            }
+            if (page.primitive_index_count != 0U) {
+                std::memcpy(next_indices.data(), primitive_indices, page.primitive_index_count * sizeof(std::uint32_t));
+            }
+            if (page.primitive_count != 0U) {
+                std::memcpy(next_primitives.data(), primitives, page.primitive_count * sizeof(progpu_native_hit_test_primitive));
+            }
+            if (page.path_segment_count != 0U) {
+                std::memcpy(next_segments.data(), path_segments, page.path_segment_count * sizeof(progpu_native_path_segment));
+            }
+            engine.release_semantic_hit_test_index();
+            engine.semantic_hit_test_cpu_nodes = std::move(next_nodes);
+            engine.semantic_hit_test_cpu_primitive_indices = std::move(next_indices);
+            engine.semantic_hit_test_cpu_primitives = std::move(next_primitives);
+            engine.semantic_hit_test_cpu_path_segments = std::move(next_segments);
+            engine.semantic_hit_test_cpu_index_ready = true;
+            engine.semantic_hit_test_gpu_hash = engine.compiled->hashes.hit_test;
+            engine.semantic_hit_test_primitive_count = page.primitive_count;
+            engine.semantic_hit_test_node_count = page.node_count;
+            engine.semantic_hit_test_primitive_index_count = page.primitive_index_count;
+            engine.semantic_hit_test_path_segment_count = page.path_segment_count;
+            return true;
+        } catch (...) {
+            engine.release_semantic_hit_test_index();
+            return false;
+        }
+    }
     if (!ensure_hit_test_resources(engine)) {
         return false;
     }
@@ -667,7 +719,9 @@ progpu_native_status get_hit_test_index(
         find_hit_test_resource(*engine, resource, page)) {
         *index = page;
         *has_index = 1U;
-        *uploaded = engine->semantic_hit_test_bind_group != nullptr &&
+        *uploaded = (engine->no_compute_raster_fallback()
+                ? engine->semantic_hit_test_cpu_index_ready
+                : engine->semantic_hit_test_bind_group != nullptr) &&
             engine->semantic_hit_test_gpu_hash == engine->compiled->hashes.hit_test ? 1U : 0U;
     }
     engine->last_error.clear();
@@ -708,6 +762,54 @@ progpu_native_status begin_hit_test(
         return engine->fail(
             PROGPU_NATIVE_STATUS_INVALID_ARGUMENT,
             "The retained GPU hit-test root node is out of range.");
+    }
+
+    if (engine->no_compute_raster_fallback()) {
+        progpu_native_hit_test_query native_query = *query;
+        native_query.primitive_count = engine->semantic_hit_test_primitive_count;
+        native_query.node_count = engine->semantic_hit_test_node_count;
+        native_query.primitive_index_count =
+            engine->semantic_hit_test_primitive_index_count;
+        native_query.path_segment_count =
+            engine->semantic_hit_test_path_segment_count;
+        const std::uint32_t requested =
+            native_query.flags & PROGPU_NATIVE_HIT_TEST_RESULT_CAPACITY_MASK;
+        const std::uint32_t element_count = requested == 0U ? 1U : requested + 1U;
+        try {
+            engine->semantic_hit_test_cpu_results.assign(element_count, {});
+        } catch (const std::bad_alloc&) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+                "The CPU fallback hit-test result buffer could not be allocated.");
+        }
+        for (std::uint32_t index = 0U; index < element_count; ++index) {
+            engine->semantic_hit_test_cpu_results[index].id = -1;
+            engine->semantic_hit_test_cpu_results[index].primitive_index =
+                std::numeric_limits<std::uint32_t>::max();
+            engine->semantic_hit_test_cpu_results[index].z_index =
+                -std::numeric_limits<float>::max();
+        }
+        progpu::native::cpu_hit_testing::evaluator eval{
+            native_query,
+            engine->semantic_hit_test_cpu_nodes,
+            engine->semantic_hit_test_cpu_primitive_indices,
+            engine->semantic_hit_test_cpu_primitives,
+            engine->semantic_hit_test_cpu_path_segments,
+            engine->semantic_hit_test_cpu_results
+        };
+        eval.execute();
+        engine->semantic_hit_test_cpu_results_ready = true;
+        ++engine->semantic_hit_test_next_token;
+        if (engine->semantic_hit_test_next_token == 0U) {
+            ++engine->semantic_hit_test_next_token;
+        }
+        engine->semantic_hit_test_pending_token =
+            engine->semantic_hit_test_next_token;
+        engine->semantic_hit_test_pending_bytes = 0U;
+        engine->semantic_hit_test_requested_result_count = requested;
+        *request_token = engine->semantic_hit_test_pending_token;
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
     }
 
     const std::size_t query_kind =
@@ -1004,6 +1106,44 @@ progpu_native_status poll_hit_test(
             "The retained GPU hit-test token or result capacity is invalid.");
     }
     *complete = 0U;
+    if (engine->no_compute_raster_fallback()) {
+#if defined(PROGPU_NATIVE_BROWSER)
+        if (wait) {
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_UNSUPPORTED,
+                "Browser GPU hit tests must complete on later event-loop turns.");
+        }
+#endif
+        if (!engine->semantic_hit_test_cpu_results_ready ||
+            engine->semantic_hit_test_cpu_results.empty()) {
+            engine->semantic_hit_test_pending_token = 0U;
+            engine->semantic_hit_test_requested_result_count = 0U;
+            return engine->fail(
+                PROGPU_NATIVE_STATUS_INTERNAL_ERROR,
+                "The CPU fallback hit-test results are unavailable.");
+        }
+        const auto& mapped = engine->semantic_hit_test_cpu_results;
+        *summary = mapped[0];
+        const std::uint32_t requested =
+            engine->semantic_hit_test_requested_result_count;
+        std::uint32_t copied = 0U;
+        if (results != nullptr) {
+            while (copied < requested && copied + 1U < mapped.size() &&
+                   mapped[copied + 1U].hit != 0U) {
+                results[copied] = mapped[copied + 1U];
+                ++copied;
+            }
+        }
+        *result_count = copied;
+        *complete = 1U;
+        engine->semantic_hit_test_cpu_results_ready = false;
+        engine->semantic_hit_test_pending_token = 0U;
+        engine->semantic_hit_test_map_future = 0U;
+        engine->semantic_hit_test_pending_bytes = 0U;
+        engine->semantic_hit_test_requested_result_count = 0U;
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
     if (wait) {
 #if defined(PROGPU_NATIVE_BROWSER)
         return engine->fail(
@@ -1108,6 +1248,10 @@ progpu_native_status poll_hit_test(
 }
 
 bool prewarm_hit_test(progpu_native_engine& engine, std::uint32_t recipe) noexcept {
+    if (engine.no_compute_raster_fallback()) {
+        (void)recipe;
+        return true;
+    }
     if (ordered_queries(engine) || recipe >= 3U || !ensure_hit_test_resources(engine)) {
         return false;
     }

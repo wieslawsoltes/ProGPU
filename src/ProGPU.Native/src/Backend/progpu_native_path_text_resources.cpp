@@ -4,6 +4,7 @@
 #include "GlyphRasterizerWgsl.generated.hpp"
 #include "BinaryGlyphRasterizerWgsl.generated.hpp"
 #include "PathRasterizerWgsl.generated.hpp"
+#include "NativePathRasterFallbackWgsl.generated.hpp"
 #include "PathSignedWindingCoverageWgsl.generated.hpp"
 #include "PathSignedWindingEvaluateWgsl.generated.hpp"
 #include "PathSignedWindingLeafWgsl.generated.hpp"
@@ -104,87 +105,156 @@ WGPUBindGroup create_text_atlas_bind_group(
 } // namespace
 
 bool create_path_resources(progpu_native_engine& engine) {
-    if (engine.path_raster_shader != nullptr &&
-        engine.path_raster_layout != nullptr &&
-        engine.path_raster_pipeline_layout != nullptr &&
-        engine.path_atlas_bind_group != nullptr) {
-        return true;
-    }
-    if (engine.path_raster_shader != nullptr ||
-        engine.path_signed_winding_leaf_shader != nullptr ||
-        engine.path_signed_winding_evaluate_shader != nullptr ||
-        engine.path_signed_winding_coverage_shader != nullptr ||
-        engine.path_raster_pipeline != nullptr ||
-        engine.path_raster_single_path_pipeline != nullptr ||
-        engine.path_raster_linear_path_pipeline != nullptr ||
-        engine.path_raster_cubic_path_pipeline != nullptr ||
-        engine.path_raster_linear_winding_pipeline != nullptr ||
-        engine.path_raster_ordinary_pipeline != nullptr ||
-        engine.path_split_leaf_pipeline != nullptr ||
-        engine.path_split_signed_leaf_pipeline != nullptr ||
-        engine.path_split_signed_rows_pipeline != nullptr ||
-        engine.path_split_signed_coverage_pipeline != nullptr ||
-        engine.path_split_boolean_combine_pipeline != nullptr ||
-        engine.path_raster_layout != nullptr ||
-        engine.path_raster_pipeline_layout != nullptr ||
-        engine.path_atlas_sampler != nullptr ||
-        engine.path_atlas_texture != nullptr ||
-        engine.path_atlas_texture_view != nullptr ||
-        engine.path_atlas_bind_group != nullptr) {
-        return false;
+    const bool no_compute = engine.no_compute_raster_fallback();
+    if (no_compute) {
+        if (engine.path_raster_fallback_shader != nullptr &&
+            engine.path_raster_fallback_layout != nullptr &&
+            engine.path_raster_fallback_pipeline_layout != nullptr &&
+            engine.path_atlas_bind_group != nullptr) {
+            return true;
+        }
+        if (engine.path_raster_fallback_shader != nullptr ||
+            engine.path_raster_fallback_layout != nullptr ||
+            engine.path_raster_fallback_pipeline_layout != nullptr ||
+            engine.path_atlas_sampler != nullptr ||
+            engine.path_atlas_texture != nullptr ||
+            engine.path_atlas_texture_view != nullptr ||
+            engine.path_atlas_bind_group != nullptr) {
+            return false;
+        }
+    } else {
+        if (engine.path_raster_shader != nullptr &&
+            engine.path_raster_layout != nullptr &&
+            engine.path_raster_pipeline_layout != nullptr &&
+            engine.path_atlas_bind_group != nullptr) {
+            return true;
+        }
+        if (engine.path_raster_shader != nullptr ||
+            engine.path_signed_winding_leaf_shader != nullptr ||
+            engine.path_signed_winding_evaluate_shader != nullptr ||
+            engine.path_signed_winding_coverage_shader != nullptr ||
+            engine.path_raster_pipeline != nullptr ||
+            engine.path_raster_single_path_pipeline != nullptr ||
+            engine.path_raster_linear_path_pipeline != nullptr ||
+            engine.path_raster_cubic_path_pipeline != nullptr ||
+            engine.path_raster_linear_winding_pipeline != nullptr ||
+            engine.path_raster_ordinary_pipeline != nullptr ||
+            engine.path_split_leaf_pipeline != nullptr ||
+            engine.path_split_signed_leaf_pipeline != nullptr ||
+            engine.path_split_signed_rows_pipeline != nullptr ||
+            engine.path_split_signed_coverage_pipeline != nullptr ||
+            engine.path_split_boolean_combine_pipeline != nullptr ||
+            engine.path_raster_layout != nullptr ||
+            engine.path_raster_pipeline_layout != nullptr ||
+            engine.path_atlas_sampler != nullptr ||
+            engine.path_atlas_texture != nullptr ||
+            engine.path_atlas_texture_view != nullptr ||
+            engine.path_atlas_bind_group != nullptr) {
+            return false;
+        }
     }
     if (!create_analytic_resources(engine)) {
         return false;
     }
 
-    progpu::native::webgpu::wgsl_source wgsl(
-        progpu::native::generated::path_rasterizer_wgsl,
-        progpu::native::generated::path_rasterizer_wgsl_size);
-    WGPUShaderModuleDescriptor shader_descriptor{};
-    shader_descriptor.nextInChain = wgsl.chain();
-    shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU shared PathRasterizer.wgsl");
-    engine.path_raster_shader = wgpuDeviceCreateShaderModule(
-        engine.device,
-        &shader_descriptor);
-    if (engine.path_raster_shader == nullptr) {
-        return false;
-    }
+    if (no_compute) {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::native_path_raster_fallback_wgsl,
+            progpu::native::generated::native_path_raster_fallback_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU native NativePathRasterFallback.wgsl");
+        engine.path_raster_fallback_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.path_raster_fallback_shader == nullptr) {
+            return false;
+        }
 
-    std::array<WGPUBindGroupLayoutEntry, 5U> layout_entries{};
-    for (std::uint32_t index = 0U; index < layout_entries.size(); ++index) {
-        layout_entries[index].binding = index;
-        layout_entries[index].visibility = WGPUShaderStage_Compute;
-        layout_entries[index].buffer.hasDynamicOffset = false;
-        layout_entries[index].buffer.type = index == 3U
-            ? WGPUBufferBindingType_Storage
-            : WGPUBufferBindingType_ReadOnlyStorage;
-    }
-    layout_entries[0].buffer.minBindingSize = sizeof(gpu_path_uniforms);
-    layout_entries[1].buffer.minBindingSize = sizeof(gpu_path_record);
-    layout_entries[2].buffer.minBindingSize = sizeof(progpu_native_path_segment);
-    layout_entries[3].buffer.minBindingSize = sizeof(std::uint32_t);
-    layout_entries[4].buffer.minBindingSize =
-        sizeof(progpu::native::gpu_path_coverage_combine_uniforms);
-    WGPUBindGroupLayoutDescriptor layout_descriptor{};
-    layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster bindings");
-    layout_descriptor.entryCount = layout_entries.size();
-    layout_descriptor.entries = layout_entries.data();
-    engine.path_raster_layout = wgpuDeviceCreateBindGroupLayout(
-        engine.device,
-        &layout_descriptor);
-    if (engine.path_raster_layout == nullptr) {
-        return false;
-    }
+        std::array<WGPUBindGroupLayoutEntry, 3U> layout_entries{};
+        layout_entries[0].binding = 0U;
+        layout_entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        layout_entries[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        layout_entries[0].buffer.minBindingSize = sizeof(gpu_path_uniforms);
+        layout_entries[1].binding = 1U;
+        layout_entries[1].visibility = WGPUShaderStage_Fragment;
+        layout_entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        layout_entries[1].buffer.minBindingSize = sizeof(gpu_path_record);
+        layout_entries[2].binding = 2U;
+        layout_entries[2].visibility = WGPUShaderStage_Fragment;
+        layout_entries[2].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        layout_entries[2].buffer.minBindingSize = sizeof(progpu_native_path_segment);
+        WGPUBindGroupLayoutDescriptor layout_descriptor{};
+        layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster fallback bindings");
+        layout_descriptor.entryCount = layout_entries.size();
+        layout_descriptor.entries = layout_entries.data();
+        engine.path_raster_fallback_layout = wgpuDeviceCreateBindGroupLayout(
+            engine.device,
+            &layout_descriptor);
+        if (engine.path_raster_fallback_layout == nullptr) {
+            return false;
+        }
 
-    WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
-    pipeline_layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster layout");
-    pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
-    pipeline_layout_descriptor.bindGroupLayouts = &engine.path_raster_layout;
-    engine.path_raster_pipeline_layout = wgpuDeviceCreatePipelineLayout(
-        engine.device,
-        &pipeline_layout_descriptor);
-    if (engine.path_raster_pipeline_layout == nullptr) {
-        return false;
+        WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
+        pipeline_layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster fallback layout");
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
+        pipeline_layout_descriptor.bindGroupLayouts = &engine.path_raster_fallback_layout;
+        engine.path_raster_fallback_pipeline_layout = wgpuDeviceCreatePipelineLayout(
+            engine.device,
+            &pipeline_layout_descriptor);
+        if (engine.path_raster_fallback_pipeline_layout == nullptr) {
+            return false;
+        }
+    } else {
+        progpu::native::webgpu::wgsl_source wgsl(
+            progpu::native::generated::path_rasterizer_wgsl,
+            progpu::native::generated::path_rasterizer_wgsl_size);
+        WGPUShaderModuleDescriptor shader_descriptor{};
+        shader_descriptor.nextInChain = wgsl.chain();
+        shader_descriptor.label = progpu::native::webgpu::string_view("ProGPU shared PathRasterizer.wgsl");
+        engine.path_raster_shader = wgpuDeviceCreateShaderModule(
+            engine.device,
+            &shader_descriptor);
+        if (engine.path_raster_shader == nullptr) {
+            return false;
+        }
+
+        std::array<WGPUBindGroupLayoutEntry, 5U> layout_entries{};
+        for (std::uint32_t index = 0U; index < layout_entries.size(); ++index) {
+            layout_entries[index].binding = index;
+            layout_entries[index].visibility = WGPUShaderStage_Compute;
+            layout_entries[index].buffer.hasDynamicOffset = false;
+            layout_entries[index].buffer.type = index == 3U
+                ? WGPUBufferBindingType_Storage
+                : WGPUBufferBindingType_ReadOnlyStorage;
+        }
+        layout_entries[0].buffer.minBindingSize = sizeof(gpu_path_uniforms);
+        layout_entries[1].buffer.minBindingSize = sizeof(gpu_path_record);
+        layout_entries[2].buffer.minBindingSize = sizeof(progpu_native_path_segment);
+        layout_entries[3].buffer.minBindingSize = sizeof(std::uint32_t);
+        layout_entries[4].buffer.minBindingSize =
+            sizeof(progpu::native::gpu_path_coverage_combine_uniforms);
+        WGPUBindGroupLayoutDescriptor layout_descriptor{};
+        layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster bindings");
+        layout_descriptor.entryCount = layout_entries.size();
+        layout_descriptor.entries = layout_entries.data();
+        engine.path_raster_layout = wgpuDeviceCreateBindGroupLayout(
+            engine.device,
+            &layout_descriptor);
+        if (engine.path_raster_layout == nullptr) {
+            return false;
+        }
+
+        WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
+        pipeline_layout_descriptor.label = progpu::native::webgpu::string_view("ProGPU native path raster layout");
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
+        pipeline_layout_descriptor.bindGroupLayouts = &engine.path_raster_layout;
+        engine.path_raster_pipeline_layout = wgpuDeviceCreatePipelineLayout(
+            engine.device,
+            &pipeline_layout_descriptor);
+        if (engine.path_raster_pipeline_layout == nullptr) {
+            return false;
+        }
     }
 
 
@@ -273,6 +343,70 @@ bool ensure_path_raster_pipelines(
     const path_raster_pipeline_requirements& required) {
     if (!create_path_resources(engine)) {
         return false;
+    }
+    if (engine.no_compute_raster_fallback()) {
+        const auto ensure_render = [&](
+            WGPURenderPipeline& selected_pipeline,
+            const char* entry_point,
+            const char* label,
+            std::uint32_t recipe) {
+            if (selected_pipeline != nullptr) {
+                return true;
+            }
+            WGPUVertexState vertex{};
+            vertex.module = engine.path_raster_fallback_shader;
+            vertex.entryPoint = progpu::native::webgpu::string_view("vs_path_raster_fallback");
+            WGPUColorTargetState target{};
+            target.format = WGPUTextureFormat_R8Unorm;
+            target.writeMask = WGPUColorWriteMask_All;
+            WGPUFragmentState fragment{};
+            fragment.module = engine.path_raster_fallback_shader;
+            fragment.entryPoint = progpu::native::webgpu::string_view(entry_point);
+            fragment.targetCount = 1U;
+            fragment.targets = &target;
+            WGPURenderPipelineDescriptor descriptor{};
+            descriptor.label = progpu::native::webgpu::string_view(label);
+            descriptor.layout = engine.path_raster_fallback_pipeline_layout;
+            descriptor.vertex = vertex;
+            descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+            descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+            descriptor.primitive.cullMode = WGPUCullMode_None;
+            descriptor.multisample.count = 1U;
+            descriptor.multisample.mask = 0xFFFFFFFFU;
+            descriptor.fragment = &fragment;
+            selected_pipeline = engine.pipelines.render(
+                engine.device,
+                ::progpu::native::pipeline_family::path_raster,
+                descriptor,
+                0U,
+                recipe);
+            return selected_pipeline != nullptr;
+        };
+        return
+            (!required.linear_path || ensure_render(
+                engine.path_raster_fallback_linear_pipeline,
+                "fs_path_raster_linear",
+                "ProGPU native fallback linear path raster pipeline", 0U)) &&
+            (!required.cubic_path || ensure_render(
+                engine.path_raster_fallback_cubic_pipeline,
+                "fs_path_raster_cubic",
+                "ProGPU native fallback cubic path raster pipeline", 1U)) &&
+            (!required.single_path || ensure_render(
+                engine.path_raster_fallback_single_pipeline,
+                "fs_path_raster_single",
+                "ProGPU native fallback single path raster pipeline", 2U)) &&
+            (!required.ordinary || ensure_render(
+                engine.path_raster_fallback_ordinary_pipeline,
+                "fs_path_raster_ordinary",
+                "ProGPU native fallback ordinary path raster pipeline", 3U)) &&
+            (!required.inline_signed || ensure_render(
+                engine.path_raster_fallback_signed_pipeline,
+                "fs_path_raster_signed",
+                "ProGPU native fallback signed path raster pipeline", 4U)) &&
+            (!required.linear_winding || ensure_render(
+                engine.path_raster_fallback_linear_winding_pipeline,
+                "fs_path_raster_linear_winding",
+                "ProGPU native fallback linear winding raster pipeline", 5U));
     }
     // Each requested pipeline retains its canonical module and shared layout.
     // Unused signed programs do not participate in ordinary-path cold startup.
@@ -410,8 +544,7 @@ bool create_binary_glyph_resources(progpu_native_engine& engine) {
 }
 
 static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
-    const bool raster_shader_fallback =
-        (engine.engine_flags & PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U;
+    const bool raster_shader_fallback = engine.glyph_uses_raster_shader();
     if (raster_shader_fallback ? engine.glyph_raster_fallback_pipeline != nullptr :
             engine.glyph_raster_pipeline != nullptr) return true;
     if (engine.glyph_raster_shader != nullptr || engine.glyph_raster_pipeline != nullptr ||
@@ -636,8 +769,7 @@ bool create_glyph_resources(progpu_native_engine& engine, bool require_vector_ra
 
     WGPUTextureDescriptor atlas_descriptor{};
     atlas_descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained glyph atlas");
-    atlas_descriptor.usage = glyph_atlas_usage(
-        (engine.engine_flags & PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U);
+    atlas_descriptor.usage = glyph_atlas_usage(engine.glyph_uses_raster_shader());
     atlas_descriptor.dimension = WGPUTextureDimension_2D;
     atlas_descriptor.size = {
         engine.glyph_atlas_size,
@@ -933,9 +1065,7 @@ bool resize_glyph_atlas(
     }
     WGPUTextureDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained glyph atlas");
-    descriptor.usage = glyph_atlas_usage(
-        (engine.engine_flags &
-            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U);
+    descriptor.usage = glyph_atlas_usage(engine.glyph_uses_raster_shader());
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {requested_size, requested_size, 1U};
     descriptor.format = WGPUTextureFormat_R8Unorm;
@@ -1044,9 +1174,7 @@ bool recreate_glyph_atlas(progpu_native_engine& engine) {
     }
     WGPUTextureDescriptor descriptor{};
     descriptor.label = progpu::native::webgpu::string_view("ProGPU native retained glyph atlas");
-    descriptor.usage = glyph_atlas_usage(
-        (engine.engine_flags &
-            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U);
+    descriptor.usage = glyph_atlas_usage(engine.glyph_uses_raster_shader());
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {engine.glyph_atlas_size, engine.glyph_atlas_size, 1U};
     descriptor.format = WGPUTextureFormat_R8Unorm;

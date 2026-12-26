@@ -2840,42 +2840,52 @@ function getTextureDimension2D(generation) {
 
 async function initializeGpu(request, canvas, executionMode, diagnostics,
   deviceGeneration = beginTextureLimitsInitialization()) {
-  if (!globalThis.navigator?.gpu) {
+  state.canvas = canvas;
+
+  // Defer canvas.getContext('webgpu') until AFTER requestProGpuWebGpuDevice resolves so
+  // browsers where navigator.gpu.requestAdapter() returns null do not lock the canvas
+  // before falling back to WebGL2.
+  let webGpu;
+  try {
+    webGpu = await requestProGpuWebGpuDevice({
+      canvas,
+      powerPreference: request.powerPreference,
+      gpuProfile: request.gpuProfile,
+      onUncapturedError: detail => {
+        globalThis.console.error(`[ProGPU] WebGPU validation error: ${detail}`);
+        if (state.firstGpuError === null) {
+          state.firstGpuError = detail;
+          reportGpuStatus('WebGPU validation error', detail, true);
+        }
+      },
+      onDeviceLost: info => {
+        reportGpuStatus('WebGPU device lost', `${info.reason}: ${info.message}. Reloading the retained application to reconstruct GPU resources.`, true);
+        if (isDispatcherWorker) globalThis.postMessage({ type: 'device-lost' });
+        else globalThis.setTimeout(() => globalThis.location?.reload(), 250);
+      }
+    });
+  } catch (error) {
     return {
       isSupported: false,
       executionMode: 1,
       requestedProfile: request.gpuProfile === 'Full' ? 1 : 0,
       activeProfile: 0,
-      diagnostics: ['navigator.gpu is unavailable. Enable WebGPU or use a current WebGPU browser.']
+      diagnostics: [String(error?.message || error)]
     };
   }
-
-  state.canvas = canvas;
-  state.context = state.canvas.getContext('webgpu');
-  if (!state.context) throw new Error('The selected canvas cannot create a WebGPU context.');
-
-  const webGpu = await requestProGpuWebGpuDevice({
-    powerPreference: request.powerPreference,
-    gpuProfile: request.gpuProfile,
-    onUncapturedError: detail => {
-      globalThis.console.error(`[ProGPU] WebGPU validation error: ${detail}`);
-      if (state.firstGpuError === null) {
-        state.firstGpuError = detail;
-        reportGpuStatus('WebGPU validation error', detail, true);
-      }
-    },
-    onDeviceLost: info => {
-      reportGpuStatus('WebGPU device lost', `${info.reason}: ${info.message}. Reloading the retained application to reconstruct GPU resources.`, true);
-      if (isDispatcherWorker) globalThis.postMessage({ type: 'device-lost' });
-      else globalThis.setTimeout(() => globalThis.location?.reload(), 250);
-    }
-  });
   if (deviceGeneration !== state.deviceGeneration) {
     throw new Error('The browser device initialization was superseded.');
   }
   state.adapter = webGpu.adapter;
   state.device = webGpu.device;
   state.format = webGpu.format;
+  if (webGpu.backendKind === 'webgl2') {
+    state.context = state.device.createCanvasContext(state.canvas);
+    diagnostics.push('WebGPU unavailable; using ProGPU WebGL2 fallback.');
+  } else {
+    state.context = state.canvas.getContext('webgpu');
+  }
+  if (!state.context) throw new Error('The selected canvas cannot create a GPU context.');
   const supportsBgraStorage = webGpu.supportsBgra8UnormStorage;
   let activeProfile = webGpu.activeProfile === 'Full' ? 1 : 0;
   if (request.gpuProfile === 'Full' && !supportsBgraStorage) {

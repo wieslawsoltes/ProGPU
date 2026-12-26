@@ -844,6 +844,28 @@ int main(int argc, char** argv) {
     options.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM;
     options.device = reinterpret_cast<std::uintptr_t>(device);
     options.queue = reinterpret_cast<std::uintptr_t>(queue);
+    {
+        bool no_compute_fallback = false;
+#if defined(_WIN32)
+        char* no_compute_env = nullptr;
+        std::size_t no_compute_env_len = 0U;
+        if (_dupenv_s(&no_compute_env, &no_compute_env_len,
+                      "PROGPU_NATIVE_NO_COMPUTE_RASTER_FALLBACK") == 0 &&
+            no_compute_env != nullptr) {
+            no_compute_fallback = no_compute_env[0] == '1';
+            std::free(no_compute_env);
+        }
+#else
+        if (const char* no_compute_env =
+                std::getenv("PROGPU_NATIVE_NO_COMPUTE_RASTER_FALLBACK");
+            no_compute_env != nullptr && no_compute_env[0] == '1') {
+            no_compute_fallback = true;
+        }
+#endif
+        if (no_compute_fallback) {
+            options.flags |= PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
+        }
+    }
     progpu_native_engine* engine = nullptr;
     const progpu_native_status create_status =
         progpu_native_engine_create(&options, &engine);

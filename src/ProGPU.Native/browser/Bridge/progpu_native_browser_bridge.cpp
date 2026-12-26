@@ -60,6 +60,11 @@ EM_JS(uint32_t, progpu_browser_js_max_bind_groups, (), {
     return (bridge && typeof bridge.maxBindGroups === 'function')
         ? (bridge.maxBindGroups() >>> 0) : 4;
 });
+EM_JS(int, progpu_browser_js_supports_compute, (), {
+    var bridge = globalThis.__ferrouiProGpuBridge;
+    return (bridge && typeof bridge.supportsCompute === 'function')
+        ? (bridge.supportsCompute() ? 1 : 0) : 1;
+});
 #elif defined(__EMSCRIPTEN__)
 extern "C" {
 int progpu_browser_submit_packet(uint32_t target_id, const uint8_t* data, size_t length);
@@ -75,6 +80,7 @@ uint32_t progpu_browser_js_max_texture_dim_2d(void);
 uint32_t progpu_browser_js_max_buffer_mb(void);
 uint32_t progpu_browser_js_max_storage_mb(void);
 uint32_t progpu_browser_js_max_bind_groups(void);
+int progpu_browser_js_supports_compute(void);
 }
 #else
 static int progpu_browser_submit_packet(
@@ -99,6 +105,7 @@ static uint32_t progpu_browser_js_max_texture_dim_2d(void) { return 8192U; }
 static uint32_t progpu_browser_js_max_buffer_mb(void) { return 256U; }
 static uint32_t progpu_browser_js_max_storage_mb(void) { return 128U; }
 static uint32_t progpu_browser_js_max_bind_groups(void) { return 4U; }
+static int progpu_browser_js_supports_compute(void) { return 1; }
 #endif
 
 namespace {
@@ -737,6 +744,8 @@ void progpu_native_browser_bridge_set_async_pipelines(int enabled) {
     st.async_pipelines = next;
 }
 
+static int g_bridge_supports_compute_override = -1;
+
 void progpu_native_browser_bridge_reset(void) {
     auto& st = bridge();
     st.async_pipelines = false;
@@ -746,6 +755,7 @@ void progpu_native_browser_bridge_reset(void) {
     st.free_handles.clear();
     st.pending_commit_handles.clear();
     st.reset_packet();
+    g_bridge_supports_compute_override = -1;
 }
 
 int progpu_native_browser_bridge_is_ready(void) {
@@ -762,6 +772,21 @@ void progpu_native_browser_bridge_sync_limits(void) {
     const uint64_t max_storage = static_cast<uint64_t>(progpu_browser_js_max_storage_mb()) * 1024ULL * 1024ULL;
     const uint32_t max_bg = progpu_browser_js_max_bind_groups();
     progpu_native_browser_bridge_set_limits(max_dim, max_buf, max_storage, max_bg);
+}
+
+void progpu_native_browser_bridge_set_supports_compute(int supported) {
+    g_bridge_supports_compute_override = supported != 0 ? 1 : 0;
+}
+
+int progpu_native_browser_bridge_supports_compute(void) {
+    if (g_bridge_supports_compute_override >= 0) {
+        return g_bridge_supports_compute_override;
+    }
+#if defined(__EMSCRIPTEN__)
+    return progpu_browser_js_supports_compute();
+#else
+    return 1;
+#endif
 }
 
 int progpu_native_browser_bridge_copy_external_video_frame(

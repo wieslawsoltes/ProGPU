@@ -1046,6 +1046,38 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the native path coverage scatter shader"
     VERBATIM)
+set(generated_native_path_raster_fallback_shader
+    "${generated_directory}/NativePathRasterFallbackWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_path_raster_fallback_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DPREFIX_INPUT=${PROGPU_NATIVE_PATH_RASTERIZER_COMMON_SHADER}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativePathRasterFallback.wgsl"
+        "-DOUTPUT=${generated_native_path_raster_fallback_shader}"
+        "-DSYMBOL=native_path_raster_fallback_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${PROGPU_NATIVE_PATH_RASTERIZER_COMMON_SHADER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativePathRasterFallback.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native fragment path-raster fallback shader"
+    VERBATIM)
+set(generated_native_group_effect_raster_shader
+    "${generated_directory}/NativeGroupEffectRasterWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_group_effect_raster_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeGroupEffectRaster.wgsl"
+        "-DOUTPUT=${generated_native_group_effect_raster_shader}"
+        "-DSYMBOL=native_group_effect_raster_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeGroupEffectRaster.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native fragment group-effect raster fallback shader"
+    VERBATIM)
 
 # All renderer variants include the same generated headers. Model generation
 # as one target so multi-config generators cannot race two custom commands
@@ -1088,6 +1120,8 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_text_upright_shader}"
         "${generated_native_ui_batch_shader}"
         "${generated_native_path_scatter_shader}"
+        "${generated_native_path_raster_fallback_shader}"
+        "${generated_native_group_effect_raster_shader}"
         "${generated_native_vector_solid_rect_shader}"
         "${generated_native_vector_solid_box_family_shader}"
         "${generated_native_texture_retained_unmasked_shader}"
@@ -2129,7 +2163,15 @@ if(EMSCRIPTEN)
     set_target_properties(progpu_native_browser_smoke PROPERTIES
         SUFFIX ".html"
         LINK_DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/browser/pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/shell.html")
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/shell.html;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-webgl2-backend.js")
+    add_custom_command(TARGET progpu_native_browser_smoke POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js"
+            "$<TARGET_FILE_DIR:progpu_native_browser_smoke>/progpu-wgsl-to-glsl300.js"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-webgl2-backend.js"
+            "$<TARGET_FILE_DIR:progpu_native_browser_smoke>/progpu-webgl2-backend.js"
+        VERBATIM)
 
     add_executable(progpu_native_browser_gallery
         $<TARGET_OBJECTS:progpu_native_browser_renderer_objects>
@@ -2173,7 +2215,7 @@ if(EMSCRIPTEN)
         -sEXIT_RUNTIME=0
         -sENVIRONMENT=web
         -sFILESYSTEM=0
-        "-sEXPORTED_RUNTIME_METHODS=['HEAPU8']"
+        "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','addRunDependency','removeRunDependency']"
         $<$<CONFIG:Release>:-O3>
         $<$<CONFIG:Release>:-flto>
         $<$<CONFIG:Release>:-sASSERTIONS=0>)
@@ -2181,11 +2223,17 @@ if(EMSCRIPTEN)
     set_target_properties(progpu_native_browser_gallery PROPERTIES
         SUFFIX ".html"
         LINK_DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_shell.html;${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Browser/BrowserAssets/progpu-browser-host.js")
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_pre.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/gallery_shell.html;${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Browser/BrowserAssets/progpu-browser-host.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js;${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-webgl2-backend.js")
     add_custom_command(TARGET progpu_native_browser_gallery POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Browser/BrowserAssets/progpu-browser-host.js"
             "$<TARGET_FILE_DIR:progpu_native_browser_gallery>/progpu-browser-host.js"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-wgsl-to-glsl300.js"
+            "$<TARGET_FILE_DIR:progpu_native_browser_gallery>/progpu-wgsl-to-glsl300.js"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/browser/progpu-webgl2-backend.js"
+            "$<TARGET_FILE_DIR:progpu_native_browser_gallery>/progpu-webgl2-backend.js"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/../ProGPU.Fonts.Inter/Fonts/Inter-Regular.ttf"
             "$<TARGET_FILE_DIR:progpu_native_browser_gallery>/Inter-Regular.ttf"

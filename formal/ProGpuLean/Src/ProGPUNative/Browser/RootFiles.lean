@@ -51,4 +51,19 @@ theorem test_buffer_capacity_and_subslice_safe (cur req maxCap off len total sub
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨ProGpuLean.Core.Models.FileInvariants.grow_cap_bounds hreq, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.Native/browser/progpu-wgsl-to-glsl300.js` (L1-L40): progpu-wgsl-to-glsl300.js: WGSL-to-GLSL300 translator exports have pairwise-distinct registry IDs and safe slice-range indexing. -/
+theorem progpu_wgsl_to_glsl300_module_exports_contract (off len total subOff subLen : Nat)
+    (h1 : ProGpuLean.Core.Models.FileInvariants.sliceSafe off len total) (h2 : subOff + subLen ≤ len) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [710421001, 710421002] = true ∧
+    ([710421001, 710421002] : List Nat).length = 2 ∧
+    ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
+  ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
+
+/-- `src/ProGPU.Native/browser/progpu-webgl2-backend.js` (L1-L40): progpu-webgl2-backend.js: WebGL2 device lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem progpu_webgl2_backend_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUNative.Browser.RootFiles

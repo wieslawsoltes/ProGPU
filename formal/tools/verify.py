@@ -62,7 +62,7 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("tile_addr 3 5 4", "none"),
     ("shadow_pack 15", "3 3"),
     ("halfplane_cross -16383 16383 16383", "1073610756"),
-    ("shader_count", "136"),
+    ("shader_count", "138"),
     ("text_unit_count", "58"),
     ("bidi_visual_valid 126", "1"),
     ("bidi_visual_valid 127", "0"),
@@ -180,7 +180,7 @@ ORACLE_VECTORS: list[tuple[str, str]] = [
     ("native_abi_const text_scalar_size", "16"),
     ("native_abi_const text_feature_size", "16"),
     ("native_abi_const text_glyph_size", "32"),
-    ("native_abi_const engine_flags_mask", "511"),
+    ("native_abi_const engine_flags_mask", "1023"),
 ]
 
 

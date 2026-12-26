@@ -13,6 +13,7 @@
   },
   "files": [
     "index.js", "scene.js", "index.d.ts", "progpu-native.mjs", "progpu-native.wasm",
+    "progpu-wgsl-to-glsl300.js", "progpu-webgl2-backend.js",
     "build-info.json", "licenses", "THIRD-PARTY-NOTICES.md"
   ],
   "sideEffects": false,

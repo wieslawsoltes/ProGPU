@@ -2,6 +2,11 @@
 #if defined(PROGPU_NATIVE_BROWSER)
 #include "progpu_native_browser.h"
 #endif
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+#include "progpu_native_browser_bridge.h"
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 #include "progpu_native_frame_execution.hpp"
 #include "progpu_native_device_recovery.hpp"
 #include "progpu_native_gpu_records.hpp"
@@ -49,7 +54,8 @@ constexpr bool valid_engine_flags(std::uint64_t flags) noexcept {
         PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
         PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
         PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
-        PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER;
+        PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER |
+        PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
     return (flags & ~supported_flags) == 0U &&
         std::popcount(flags & glyph_flags) <= 1 &&
         std::popcount(flags & (PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
@@ -88,6 +94,21 @@ progpu_native_status create_engine(
         result->device = device;
         result->queue = queue;
         result->target_format = target_format;
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+        if (progpu_native_browser_bridge_supports_compute() == 0) {
+            engine_flags |= PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
+        }
+#elif defined(__EMSCRIPTEN__)
+        const int device_supports_compute = EM_ASM_INT({
+            return (typeof Module !== 'undefined' &&
+                    Module.preinitializedWebGPUDevice &&
+                    Module.preinitializedWebGPUDevice.supportsCompute === false)
+                ? 0 : 1;
+        });
+        if (device_supports_compute == 0) {
+            engine_flags |= PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
+        }
+#endif
         result->engine_flags = engine_flags;
         if ((engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U) {
             result->path_atlas_size = 512U;
@@ -490,12 +511,14 @@ progpu_native_status progpu_native_browser_engine_create(
             PROGPU_NATIVE_BROWSER_ADAPTER_ABI_VERSION ||
         options->reserved0 != 0U || options->reserved1 != 0U ||
         (options->flags & ~static_cast<std::uint64_t>(
+            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK |
             PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
             PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
             PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
             PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
             PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
-            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER)) != 0U ||
+            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER |
+            PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK)) != 0U ||
         !valid_engine_flags(options->flags) ||
         options->device == 0U ||
         options->queue == 0U ||

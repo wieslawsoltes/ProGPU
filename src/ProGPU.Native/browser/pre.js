@@ -9,14 +9,31 @@ Module.preRun.push(function () {
     }
   };
   addRunDependency(dependency);
-  navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
-    .then((adapter) => {
-      if (!adapter) {
-        throw new Error("No browser WebGPU adapter is available.");
+  const params = new URLSearchParams(window.location.search);
+  const forceWebGL2 = (params.get("progpuBackend") || params.get("backend") || "").toLowerCase() === "webgl2";
+  const acquireDevice = async () => {
+    if (!forceWebGL2 && navigator.gpu) {
+      try {
+        const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+        if (adapter) {
+          const device = await adapter.requestDevice();
+          if (device) {
+            return { device, format: navigator.gpu.getPreferredCanvasFormat(), backend: "webgpu" };
+          }
+        }
+      } catch {
+        // Fall through to WebGL2 fallback.
       }
-      return adapter.requestDevice();
-    })
-    .then((device) => {
+    }
+    const { createWebGL2Device } = await import("./progpu-webgl2-backend.js");
+    const device = createWebGL2Device({ powerPreference: "high-performance" });
+    if (!device) {
+      throw new Error("Neither WebGPU nor WebGL2 is available.");
+    }
+    return { device, format: device.preferredCanvasFormat, backend: "webgl2" };
+  };
+  acquireDevice()
+    .then(({ device, format, backend }) => {
       device.addEventListener("uncapturederror", (event) => {
         console.error(`WebGPU validation error: ${event.error.message}`);
       });
@@ -27,6 +44,8 @@ Module.preRun.push(function () {
         }
       });
       Module.preinitializedWebGPUDevice = device;
+      Module.progpuBrowserCanvasFormat = format;
+      document.body.dataset.progpuNativeBackend = backend;
       releaseDependency();
     })
     .catch((error) => {

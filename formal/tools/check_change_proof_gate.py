@@ -260,6 +260,10 @@ def infer_unit_for_file(
     if len(parts) >= 2 and parts[0] == "src":
         if parts[1] == "ProGPU.Rust" and len(parts) >= 3 and parts[2] == "freetype" and "src/ProGPU.Rust/freetype/src" in known_units:
             return "src/ProGPU.Rust/freetype/src"
+        if parts[1] == "ProGPU.Rust" and len(parts) == 3 and parts[2] == "Cargo.toml" and "src/ProGPU.Rust/src" in known_units:
+            return "src/ProGPU.Rust/src"
+        if parts[1] == "ProGPU.Native" and len(parts) == 3 and parts[2] == "CMakeLists.txt" and "src/ProGPU.Native/src/Backend" in known_units:
+            return "src/ProGPU.Native/src/Backend"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 4 and parts[2] == "src":
             return f"src/{parts[1]}/src/{parts[3]}"
         if parts[1] in ("ProGPU.Rust", "ProGPU.Native") and len(parts) >= 3:
@@ -571,7 +575,7 @@ def validate_attestations(
             if not (repo_root / nf).exists():
                 errors.append(f"proof_attestations[{idx}] ({unit}): stale/missing file '{nf}'")
                 entry_ok = False
-            if not (nf == unit or nf.startswith(unit + "/") or (unit.endswith("/src") and nf == unit[:-4] + "/Cargo.toml")):
+            if not (nf == unit or nf.startswith(unit + "/") or (unit.endswith("/src") and nf == unit[:-4] + "/Cargo.toml") or (unit == "src/ProGPU.Native/src/Backend" and nf == "src/ProGPU.Native/CMakeLists.txt")):
                 errors.append(f"proof_attestations[{idx}] ({unit}): file '{nf}' does not belong to unit '{unit}'")
                 entry_ok = False
 

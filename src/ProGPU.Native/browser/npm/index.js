@@ -16,7 +16,6 @@ export async function createRenderer({canvas, device: suppliedDevice, onError} =
     if (typeof HTMLCanvasElement === 'undefined' || !(canvas instanceof HTMLCanvasElement) ||
         !canvas.isConnected || canvas.ownerDocument !== document)
         throw new TypeError('canvas must be a connected HTMLCanvasElement in the current document');
-    if (!globalThis.navigator?.gpu) throw new Error('WebGPU is unavailable');
     if (canvasOwners.has(canvas) || canvas.hasAttribute('data-progpu-renderer'))
         throw new Error('The canvas already has a ProGPU renderer');
     if (onError !== undefined && typeof onError !== 'function') throw new TypeError('onError must be a function');
@@ -26,7 +25,7 @@ export async function createRenderer({canvas, device: suppliedDevice, onError} =
     canvas.setAttribute('data-progpu-renderer', marker);
     let device = suppliedDevice, module, disposed = false, initialized = false;
     let failure = null, listener = null, metricsPointer = 0, errorPointer = 0;
-    let currentScene = null, updateMetrics = null;
+    let currentScene = null, updateMetrics = null, uninstallCanvasHook = null;
     const lifetime = {report: null};
     function report(error) {
         if (disposed || failure) return;
@@ -80,6 +79,7 @@ export async function createRenderer({canvas, device: suppliedDevice, onError} =
         if (listener && device) device.removeEventListener('uncapturederror', listener);
         try { if (initialized) { module._progpu_browser_dispose(); initialized = false; } }
         finally {
+            if (uninstallCanvasHook) { uninstallCanvasHook(); uninstallCanvasHook = null; }
             if (!suppliedDevice && device) device.destroy();
             if (canvas.getAttribute('data-progpu-renderer') === marker) canvas.removeAttribute('data-progpu-renderer');
             canvasOwners.delete(canvas); currentScene = null; updateMetrics = null;
@@ -90,9 +90,23 @@ export async function createRenderer({canvas, device: suppliedDevice, onError} =
     }
     try {
         if (!device) {
-            const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
-            if (!adapter) throw new Error('No WebGPU adapter is available');
-            device = await adapter.requestDevice();
+            if (globalThis.navigator?.gpu) {
+                try {
+                    const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
+                    if (adapter) device = await adapter.requestDevice();
+                } catch {
+                    device = null;
+                }
+            }
+            if (!device) {
+                const {createWebGL2Device, installWebGL2CanvasHook} = await import('./progpu-webgl2-backend.js');
+                device = createWebGL2Device({canvas, powerPreference: 'high-performance'});
+                if (!device) throw new Error('Neither WebGPU nor WebGL2 is available');
+                uninstallCanvasHook = installWebGL2CanvasHook(canvas, device);
+            }
+        } else if (device.isWebGL2) {
+            const {installWebGL2CanvasHook} = await import('./progpu-webgl2-backend.js');
+            uninstallCanvasHook = installWebGL2CanvasHook(canvas, device);
         }
         if (typeof device.addEventListener !== 'function' || typeof device.queue?.submit !== 'function')
             throw new TypeError('device must be a GPUDevice');
@@ -101,7 +115,9 @@ export async function createRenderer({canvas, device: suppliedDevice, onError} =
         // The promise captures only the detachable lifetime token, not the
         // renderer/module/device. A borrowed device may long outlive dispose.
         device.lost.then(deviceLossCallback(lifetime));
-        const format = navigator.gpu.getPreferredCanvasFormat();
+        const format = device.isWebGL2
+            ? device.preferredCanvasFormat
+            : navigator.gpu.getPreferredCanvasFormat();
         if (format !== 'rgba8unorm' && format !== 'bgra8unorm') throw new Error(`Unsupported native canvas format: ${format}`);
         const {default: factory} = await import('./progpu-native.mjs');
         module = await factory({canvas, preinitializedWebGPUDevice: device,

@@ -37,6 +37,9 @@ const copy = async (from, to) => {
 for (const name of ['package.json', 'index.js', 'scene.js', 'index.d.ts', 'README.md', 'THIRD-PARTY-NOTICES.md']) {
   await copy(path.join(source, name), name);
 }
+for (const name of ['progpu-wgsl-to-glsl300.js', 'progpu-webgl2-backend.js']) {
+  await copy(path.join(repo, 'src/ProGPU.Native/browser', name), name);
+}
 await copy(path.join(repo, 'LICENSE'), 'LICENSE');
 for (const name of ['progpu-native.mjs', 'progpu-native.wasm']) {
   await copy(path.join(build, name), name);
@@ -89,6 +92,7 @@ assert.equal(packed.name, manifest.name);
 assert.equal(packed.version, manifest.version);
 assert.equal(path.basename(packed.filename), packed.filename, 'npm must return a flat archive filename.');
 const required = ['package.json', 'index.js', 'scene.js', 'index.d.ts', 'progpu-native.mjs', 'progpu-native.wasm',
+  'progpu-wgsl-to-glsl300.js', 'progpu-webgl2-backend.js',
   'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'build-info.json', ...Object.keys(licenses)];
 assert.deepEqual(packed.files.map(file => file.path).sort(), required.sort(),
   'The archive must contain the complete runtime and notices, and nothing else.');

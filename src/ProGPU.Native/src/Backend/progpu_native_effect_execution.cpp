@@ -20,6 +20,7 @@
 #include "GaussianBlurHorizontalWgsl.generated.hpp"
 #include "GaussianBlurVerticalWgsl.generated.hpp"
 #include "GroupDropShadowComposeWgsl.generated.hpp"
+#include "NativeGroupEffectRasterWgsl.generated.hpp"
 
 #include <algorithm>
 #include <array>
@@ -46,6 +47,20 @@ WGPUBindGroup create_effect_blur_bind_group(
     WGPUTextureView output,
     WGPUBuffer uniforms,
     const char* label) {
+    if (engine.no_compute_raster_fallback()) {
+        (void)output;
+        const std::array<WGPUBindGroupEntry, 2U> entries{{
+            {nullptr, 0U, nullptr, 0U, 0U, nullptr, input},
+            {nullptr, 2U, uniforms, 0U,
+                sizeof(gpu_gaussian_blur_params), nullptr, nullptr}
+        }};
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.label = ::progpu::native::webgpu::string_view(label);
+        descriptor.layout = engine.effect_blur_layout;
+        descriptor.entryCount = entries.size();
+        descriptor.entries = entries.data();
+        return wgpuDeviceCreateBindGroup(engine.device, &descriptor);
+    }
     const std::array<WGPUBindGroupEntry, 3U> entries{{
         {nullptr, 0U, nullptr, 0U, 0U, nullptr, input},
         {nullptr, 1U, nullptr, 0U, 0U, nullptr, output},
@@ -61,6 +76,121 @@ WGPUBindGroup create_effect_blur_bind_group(
 }
 
 bool create_gaussian_effect_resources(progpu_native_engine& engine) {
+    if (engine.no_compute_raster_fallback()) {
+        if (engine.effect_blur_horizontal_render_pipeline != nullptr &&
+            engine.effect_blur_vertical_render_pipeline != nullptr &&
+            engine.effect_blur_layout != nullptr &&
+            engine.effect_blur_horizontal_uniform_buffer != nullptr &&
+            engine.effect_blur_vertical_uniform_buffer != nullptr) {
+            return true;
+        }
+        if (engine.effect_blur_horizontal_render_pipeline != nullptr ||
+            engine.effect_blur_vertical_render_pipeline != nullptr ||
+            engine.effect_blur_layout != nullptr ||
+            engine.effect_blur_horizontal_uniform_buffer != nullptr ||
+            engine.effect_blur_vertical_uniform_buffer != nullptr) {
+            engine.release_effect_resources();
+        }
+        if (engine.effect_raster_shader == nullptr) {
+            ::progpu::native::webgpu::wgsl_source wgsl(
+                ::progpu::native::generated::native_group_effect_raster_wgsl,
+                ::progpu::native::generated::native_group_effect_raster_wgsl_size);
+            WGPUShaderModuleDescriptor shader_descriptor{};
+            shader_descriptor.nextInChain = wgsl.chain();
+            shader_descriptor.label = ::progpu::native::webgpu::string_view(
+                "ProGPU native NativeGroupEffectRaster.wgsl");
+            engine.effect_raster_shader = wgpuDeviceCreateShaderModule(
+                engine.device, &shader_descriptor);
+            if (engine.effect_raster_shader == nullptr) {
+                engine.release_effect_resources();
+                return false;
+            }
+        }
+        std::array<WGPUBindGroupLayoutEntry, 2U> entries{};
+        entries[0].binding = 0U;
+        entries[0].visibility = WGPUShaderStage_Fragment;
+        entries[0].texture.sampleType = WGPUTextureSampleType_Float;
+        entries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+        entries[0].texture.multisampled = false;
+        entries[1].binding = 2U;
+        entries[1].visibility = WGPUShaderStage_Fragment;
+        entries[1].buffer.type = WGPUBufferBindingType_Uniform;
+        entries[1].buffer.hasDynamicOffset = true;
+        entries[1].buffer.minBindingSize = sizeof(gpu_gaussian_blur_params);
+        WGPUBindGroupLayoutDescriptor layout_descriptor{};
+        layout_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster Gaussian group-effect layout");
+        layout_descriptor.entryCount = entries.size();
+        layout_descriptor.entries = entries.data();
+        engine.effect_blur_layout = wgpuDeviceCreateBindGroupLayout(
+            engine.device, &layout_descriptor);
+        if (engine.effect_blur_layout == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
+        pipeline_layout_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster Gaussian group-effect pipeline layout");
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
+        pipeline_layout_descriptor.bindGroupLayouts = &engine.effect_blur_layout;
+        WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(
+            engine.device, &pipeline_layout_descriptor);
+        if (pipeline_layout == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        WGPUColorTargetState target{};
+        target.format = WGPUTextureFormat_RGBA8Unorm;
+        target.writeMask = WGPUColorWriteMask_All;
+        WGPUFragmentState fragment{};
+        fragment.module = engine.effect_raster_shader;
+        fragment.targetCount = 1U;
+        fragment.targets = &target;
+        WGPURenderPipelineDescriptor pipeline_descriptor{};
+        pipeline_descriptor.layout = pipeline_layout;
+        pipeline_descriptor.vertex.module = engine.effect_raster_shader;
+        pipeline_descriptor.vertex.entryPoint =
+            ::progpu::native::webgpu::string_view("vs_fullscreen");
+        pipeline_descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipeline_descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+        pipeline_descriptor.primitive.cullMode = WGPUCullMode_None;
+        pipeline_descriptor.multisample.count = 1U;
+        pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
+        pipeline_descriptor.fragment = &fragment;
+        pipeline_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster horizontal Gaussian group effect");
+        fragment.entryPoint = ::progpu::native::webgpu::string_view("fs_blur_horizontal");
+        engine.effect_blur_horizontal_render_pipeline =
+            engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::group_effect, pipeline_descriptor, 0U, 0U);
+        pipeline_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster vertical Gaussian group effect");
+        fragment.entryPoint = ::progpu::native::webgpu::string_view("fs_blur_vertical");
+        engine.effect_blur_vertical_render_pipeline =
+            engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::group_effect, pipeline_descriptor, 0U, 1U);
+        wgpuPipelineLayoutRelease(pipeline_layout);
+        if (engine.effect_blur_horizontal_render_pipeline == nullptr ||
+            engine.effect_blur_vertical_render_pipeline == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        WGPUBufferDescriptor buffer_descriptor{};
+        buffer_descriptor.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        buffer_descriptor.size = sizeof(gpu_gaussian_blur_params);
+        buffer_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native horizontal Gaussian effect uniforms");
+        engine.effect_blur_horizontal_uniform_buffer = wgpuDeviceCreateBuffer(
+            engine.device, &buffer_descriptor);
+        buffer_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native vertical Gaussian effect uniforms");
+        engine.effect_blur_vertical_uniform_buffer = wgpuDeviceCreateBuffer(
+            engine.device, &buffer_descriptor);
+        if (engine.effect_blur_horizontal_uniform_buffer == nullptr ||
+            engine.effect_blur_vertical_uniform_buffer == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        return true;
+    }
     if (engine.effect_blur_horizontal_pipeline != nullptr &&
         engine.effect_blur_vertical_pipeline != nullptr &&
         engine.effect_blur_layout != nullptr) {
@@ -187,6 +317,108 @@ bool create_gaussian_effect_resources(progpu_native_engine& engine) {
 }
 
 bool create_drop_shadow_effect_resources(progpu_native_engine& engine) {
+    if (engine.no_compute_raster_fallback()) {
+        if (engine.effect_drop_shadow_render_pipeline != nullptr &&
+            engine.effect_drop_shadow_layout != nullptr &&
+            engine.effect_drop_shadow_uniform_buffer != nullptr) {
+            return true;
+        }
+        if (engine.effect_drop_shadow_render_pipeline != nullptr ||
+            engine.effect_drop_shadow_layout != nullptr ||
+            engine.effect_drop_shadow_uniform_buffer != nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        if (engine.effect_raster_shader == nullptr) {
+            ::progpu::native::webgpu::wgsl_source wgsl(
+                ::progpu::native::generated::native_group_effect_raster_wgsl,
+                ::progpu::native::generated::native_group_effect_raster_wgsl_size);
+            WGPUShaderModuleDescriptor shader_descriptor{};
+            shader_descriptor.nextInChain = wgsl.chain();
+            shader_descriptor.label = ::progpu::native::webgpu::string_view(
+                "ProGPU native NativeGroupEffectRaster.wgsl");
+            engine.effect_raster_shader = wgpuDeviceCreateShaderModule(
+                engine.device, &shader_descriptor);
+            if (engine.effect_raster_shader == nullptr) {
+                return false;
+            }
+        }
+        std::array<WGPUBindGroupLayoutEntry, 3U> entries{};
+        for (std::uint32_t index = 0U; index < 2U; ++index) {
+            entries[index].binding = index;
+            entries[index].visibility = WGPUShaderStage_Fragment;
+            entries[index].texture.sampleType = WGPUTextureSampleType_Float;
+            entries[index].texture.viewDimension = WGPUTextureViewDimension_2D;
+            entries[index].texture.multisampled = false;
+        }
+        entries[2].binding = 3U;
+        entries[2].visibility = WGPUShaderStage_Fragment;
+        entries[2].buffer.type = WGPUBufferBindingType_Uniform;
+        entries[2].buffer.hasDynamicOffset = true;
+        entries[2].buffer.minBindingSize = sizeof(gpu_drop_shadow_params);
+        WGPUBindGroupLayoutDescriptor layout_descriptor{};
+        layout_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster drop-shadow group-effect layout");
+        layout_descriptor.entryCount = entries.size();
+        layout_descriptor.entries = entries.data();
+        engine.effect_drop_shadow_layout = wgpuDeviceCreateBindGroupLayout(
+            engine.device, &layout_descriptor);
+        if (engine.effect_drop_shadow_layout == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        WGPUPipelineLayoutDescriptor pipeline_layout_descriptor{};
+        pipeline_layout_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster drop-shadow group-effect pipeline layout");
+        pipeline_layout_descriptor.bindGroupLayoutCount = 1U;
+        pipeline_layout_descriptor.bindGroupLayouts = &engine.effect_drop_shadow_layout;
+        WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(
+            engine.device, &pipeline_layout_descriptor);
+        if (pipeline_layout == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        WGPUColorTargetState target{};
+        target.format = WGPUTextureFormat_RGBA8Unorm;
+        target.writeMask = WGPUColorWriteMask_All;
+        WGPUFragmentState fragment{};
+        fragment.module = engine.effect_raster_shader;
+        fragment.entryPoint = ::progpu::native::webgpu::string_view("fs_drop_shadow");
+        fragment.targetCount = 1U;
+        fragment.targets = &target;
+        WGPURenderPipelineDescriptor pipeline_descriptor{};
+        pipeline_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster drop-shadow group effect");
+        pipeline_descriptor.layout = pipeline_layout;
+        pipeline_descriptor.vertex.module = engine.effect_raster_shader;
+        pipeline_descriptor.vertex.entryPoint =
+            ::progpu::native::webgpu::string_view("vs_fullscreen");
+        pipeline_descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipeline_descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+        pipeline_descriptor.primitive.cullMode = WGPUCullMode_None;
+        pipeline_descriptor.multisample.count = 1U;
+        pipeline_descriptor.multisample.mask = 0xFFFFFFFFU;
+        pipeline_descriptor.fragment = &fragment;
+        engine.effect_drop_shadow_render_pipeline =
+            engine.pipelines.render(engine.device, ::progpu::native::pipeline_family::group_effect, pipeline_descriptor, 0U, 2U);
+        wgpuPipelineLayoutRelease(pipeline_layout);
+        if (engine.effect_drop_shadow_render_pipeline == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        WGPUBufferDescriptor buffer_descriptor{};
+        buffer_descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native drop-shadow group-effect uniforms");
+        buffer_descriptor.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        buffer_descriptor.size = sizeof(gpu_drop_shadow_params);
+        engine.effect_drop_shadow_uniform_buffer = wgpuDeviceCreateBuffer(
+            engine.device, &buffer_descriptor);
+        if (engine.effect_drop_shadow_uniform_buffer == nullptr) {
+            engine.release_effect_resources();
+            return false;
+        }
+        return true;
+    }
     if (engine.effect_drop_shadow_pipeline != nullptr &&
         engine.effect_drop_shadow_layout != nullptr &&
         engine.effect_drop_shadow_uniform_buffer != nullptr) {
@@ -293,24 +525,42 @@ bool ensure_drop_shadow_effect_bindings(progpu_native_engine& engine) {
         engine.effect_drop_shadow_output_bind_group != nullptr) {
         return true;
     }
-    const std::array<WGPUBindGroupEntry, 4U> entries{{
-        {nullptr, 0U, nullptr, 0U, 0U, nullptr, engine.layer_texture_view},
-        {nullptr, 1U, nullptr, 0U, 0U, nullptr,
-            engine.effect_texture_views[1]},
-        {nullptr, 2U, nullptr, 0U, 0U, nullptr,
-            engine.effect_texture_views[0]},
-        {nullptr, 3U, engine.effect_drop_shadow_uniform_buffer, 0U,
-            sizeof(gpu_drop_shadow_params), nullptr, nullptr}
-    }};
-    WGPUBindGroupDescriptor descriptor{};
-    descriptor.label = ::progpu::native::webgpu::string_view(
-        "ProGPU native drop-shadow group-effect binding");
-    descriptor.layout = engine.effect_drop_shadow_layout;
-    descriptor.entryCount = entries.size();
-    descriptor.entries = entries.data();
-    engine.effect_drop_shadow_bind_group = wgpuDeviceCreateBindGroup(
-        engine.device,
-        &descriptor);
+    if (engine.no_compute_raster_fallback()) {
+        const std::array<WGPUBindGroupEntry, 3U> entries{{
+            {nullptr, 0U, nullptr, 0U, 0U, nullptr, engine.layer_texture_view},
+            {nullptr, 1U, nullptr, 0U, 0U, nullptr,
+                engine.effect_texture_views[1]},
+            {nullptr, 3U, engine.effect_drop_shadow_uniform_buffer, 0U,
+                sizeof(gpu_drop_shadow_params), nullptr, nullptr}
+        }};
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster drop-shadow group-effect binding");
+        descriptor.layout = engine.effect_drop_shadow_layout;
+        descriptor.entryCount = entries.size();
+        descriptor.entries = entries.data();
+        engine.effect_drop_shadow_bind_group = wgpuDeviceCreateBindGroup(
+            engine.device, &descriptor);
+    } else {
+        const std::array<WGPUBindGroupEntry, 4U> entries{{
+            {nullptr, 0U, nullptr, 0U, 0U, nullptr, engine.layer_texture_view},
+            {nullptr, 1U, nullptr, 0U, 0U, nullptr,
+                engine.effect_texture_views[1]},
+            {nullptr, 2U, nullptr, 0U, 0U, nullptr,
+                engine.effect_texture_views[0]},
+            {nullptr, 3U, engine.effect_drop_shadow_uniform_buffer, 0U,
+                sizeof(gpu_drop_shadow_params), nullptr, nullptr}
+        }};
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native drop-shadow group-effect binding");
+        descriptor.layout = engine.effect_drop_shadow_layout;
+        descriptor.entryCount = entries.size();
+        descriptor.entries = entries.data();
+        engine.effect_drop_shadow_bind_group = wgpuDeviceCreateBindGroup(
+            engine.device,
+            &descriptor);
+    }
     engine.effect_drop_shadow_output_bind_group =
         create_image_texture_bind_group(
             engine,
@@ -345,8 +595,9 @@ bool ensure_gaussian_effect_textures(
     }
 
     WGPUTextureDescriptor descriptor{};
-    descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_StorageBinding;
+    descriptor.usage = engine.no_compute_raster_fallback()
+        ? (WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment)
+        : (WGPUTextureUsage_TextureBinding | WGPUTextureUsage_StorageBinding);
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {width, height, 1U};
     descriptor.format = WGPUTextureFormat_RGBA8Unorm;
@@ -539,8 +790,9 @@ bool ensure_effect_chain_textures(
         return true;
     }
     WGPUTextureDescriptor descriptor{};
-    descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_StorageBinding;
+    descriptor.usage = engine.no_compute_raster_fallback()
+        ? (WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment)
+        : (WGPUTextureUsage_TextureBinding | WGPUTextureUsage_StorageBinding);
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {width, height, 1U};
     descriptor.format = WGPUTextureFormat_RGBA8Unorm;
@@ -611,6 +863,22 @@ WGPUBindGroup create_effect_chain_drop_shadow_bind_group(
     WGPUTextureView blurred,
     WGPUTextureView output,
     WGPUBuffer uniforms) {
+    if (engine.no_compute_raster_fallback()) {
+        (void)output;
+        const std::array<WGPUBindGroupEntry, 3U> entries{{
+            {nullptr, 0U, nullptr, 0U, 0U, nullptr, source},
+            {nullptr, 1U, nullptr, 0U, 0U, nullptr, blurred},
+            {nullptr, 3U, uniforms, 0U,
+                sizeof(gpu_drop_shadow_params), nullptr, nullptr}
+        }};
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.label = ::progpu::native::webgpu::string_view(
+            "ProGPU native raster effect-chain drop-shadow binding");
+        descriptor.layout = engine.effect_drop_shadow_layout;
+        descriptor.entryCount = entries.size();
+        descriptor.entries = entries.data();
+        return wgpuDeviceCreateBindGroup(engine.device, &descriptor);
+    }
     const std::array<WGPUBindGroupEntry, 4U> entries{{
         {nullptr, 0U, nullptr, 0U, 0U, nullptr, source},
         {nullptr, 1U, nullptr, 0U, 0U, nullptr, blurred},
@@ -724,8 +992,10 @@ bool ensure_semantic_effect_textures(
     WGPUTextureDescriptor descriptor{};
     descriptor.label = ::progpu::native::webgpu::string_view(
         "ProGPU semantic depth-indexed effect intermediate");
-    descriptor.usage = WGPUTextureUsage_TextureBinding |
-        WGPUTextureUsage_StorageBinding | WGPUTextureUsage_RenderAttachment;
+    descriptor.usage = engine.no_compute_raster_fallback()
+        ? (WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment)
+        : (WGPUTextureUsage_TextureBinding |
+            WGPUTextureUsage_StorageBinding | WGPUTextureUsage_RenderAttachment);
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {width, height, 1U};
     descriptor.format = WGPUTextureFormat_RGBA8Unorm;
@@ -1023,6 +1293,36 @@ bool encode_group_effect(
             }
             return parameters;
         };
+        const auto plan = ::progpu::native::effects::create_chain_plan(
+            draw_state.group_effects.data(),
+            draw_state.effect_count);
+        const bool no_compute = engine.no_compute_raster_fallback();
+        const auto run_raster_pass = [&](WGPURenderPipeline pipeline,
+                                         WGPUBindGroup bind_group,
+                                         WGPUTextureView output_view,
+                                         const char* label) {
+            if (pipeline == nullptr || bind_group == nullptr || output_view == nullptr) return false;
+            WGPURenderPassColorAttachment attachment{};
+            ::progpu::native::webgpu::initialize_color_attachment(attachment);
+            attachment.view = output_view;
+            attachment.loadOp = WGPULoadOp_Clear;
+            attachment.storeOp = WGPUStoreOp_Store;
+            attachment.clearValue = WGPUColor{0.0, 0.0, 0.0, 0.0};
+            WGPURenderPassDescriptor pass_descriptor{};
+            pass_descriptor.label = ::progpu::native::webgpu::string_view(label);
+            pass_descriptor.colorAttachmentCount = 1U;
+            pass_descriptor.colorAttachments = &attachment;
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(
+                encoder, &pass_descriptor);
+            if (pass == nullptr) return false;
+            wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+            constexpr std::uint32_t uniform_offset = 0U;
+            wgpuRenderPassEncoderSetBindGroup(pass, 0U, bind_group, 1U, &uniform_offset);
+            wgpuRenderPassEncoderDraw(pass, 3U, 1U, 0U, 0U);
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+            return true;
+        };
         const auto run_pass = [&](WGPUComputePipeline pipeline,
                                   WGPUBindGroup bind_group,
                                   const char* label) {
@@ -1092,14 +1392,26 @@ bool encode_group_effect(
                     index] = true;
                 uploaded_uniform_bytes += sizeof(vertical);
             }
-            if (!run_pass(
-                    engine.effect_blur_horizontal_pipeline,
-                    engine.effect_chain_blur_horizontal_bind_groups[index],
-                    "ProGPU native bounded effect-chain horizontal pass") ||
-                !run_pass(
-                    engine.effect_blur_vertical_pipeline,
-                    engine.effect_chain_blur_vertical_bind_groups[index],
-                    "ProGPU native bounded effect-chain vertical pass")) {
+            const bool blur_ok = no_compute
+                ? (run_raster_pass(
+                        engine.effect_blur_horizontal_render_pipeline,
+                        engine.effect_chain_blur_horizontal_bind_groups[index],
+                        engine.effect_chain_texture_views[plan[index].horizontal],
+                        "ProGPU native raster bounded effect-chain horizontal pass") &&
+                   run_raster_pass(
+                        engine.effect_blur_vertical_render_pipeline,
+                        engine.effect_chain_blur_vertical_bind_groups[index],
+                        engine.effect_chain_texture_views[plan[index].vertical],
+                        "ProGPU native raster bounded effect-chain vertical pass"))
+                : (run_pass(
+                        engine.effect_blur_horizontal_pipeline,
+                        engine.effect_chain_blur_horizontal_bind_groups[index],
+                        "ProGPU native bounded effect-chain horizontal pass") &&
+                   run_pass(
+                        engine.effect_blur_vertical_pipeline,
+                        engine.effect_chain_blur_vertical_bind_groups[index],
+                        "ProGPU native bounded effect-chain vertical pass"));
+            if (!blur_ok) {
                 return false;
             }
             engine.last_layer_metrics.effect_pass_count += 2U;
@@ -1128,10 +1440,17 @@ bool encode_group_effect(
                         index] = true;
                     uploaded_uniform_bytes += sizeof(drop_shadow);
                 }
-                if (!run_pass(
+                const bool shadow_ok = no_compute
+                    ? run_raster_pass(
+                        engine.effect_drop_shadow_render_pipeline,
+                        engine.effect_chain_drop_shadow_bind_groups[index],
+                        engine.effect_chain_texture_views[plan[index].output],
+                        "ProGPU native raster bounded effect-chain drop-shadow pass")
+                    : run_pass(
                         engine.effect_drop_shadow_pipeline,
                         engine.effect_chain_drop_shadow_bind_groups[index],
-                        "ProGPU native bounded effect-chain drop-shadow pass")) {
+                        "ProGPU native bounded effect-chain drop-shadow pass");
+                if (!shadow_ok) {
                     return false;
                 }
                 ++engine.last_layer_metrics.effect_pass_count;
@@ -1196,6 +1515,37 @@ bool encode_group_effect(
         uploaded_uniform_bytes += sizeof(vertical);
     }
 
+    const bool no_compute = engine.no_compute_raster_fallback();
+    const auto run_raster_pass = [&](WGPURenderPipeline pipeline,
+                                     WGPUBindGroup bind_group,
+                                     WGPUTextureView output_view,
+                                     const char* label) {
+        if (pipeline == nullptr || bind_group == nullptr || output_view == nullptr) {
+            return false;
+        }
+        WGPURenderPassColorAttachment attachment{};
+        ::progpu::native::webgpu::initialize_color_attachment(attachment);
+        attachment.view = output_view;
+        attachment.loadOp = WGPULoadOp_Clear;
+        attachment.storeOp = WGPUStoreOp_Store;
+        attachment.clearValue = WGPUColor{0.0, 0.0, 0.0, 0.0};
+        WGPURenderPassDescriptor pass_descriptor{};
+        pass_descriptor.label = ::progpu::native::webgpu::string_view(label);
+        pass_descriptor.colorAttachmentCount = 1U;
+        pass_descriptor.colorAttachments = &attachment;
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(
+            encoder, &pass_descriptor);
+        if (pass == nullptr) {
+            return false;
+        }
+        wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+        constexpr std::uint32_t uniform_offset = 0U;
+        wgpuRenderPassEncoderSetBindGroup(pass, 0U, bind_group, 1U, &uniform_offset);
+        wgpuRenderPassEncoderDraw(pass, 3U, 1U, 0U, 0U);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        return true;
+    };
     const auto run_pass = [&](WGPUComputePipeline pipeline,
                               WGPUBindGroup bind_group,
                               const char* label) {
@@ -1225,14 +1575,26 @@ bool encode_group_effect(
         wgpuComputePassEncoderRelease(pass);
         return true;
     };
-    if (!run_pass(
-            engine.effect_blur_horizontal_pipeline,
-            engine.effect_blur_horizontal_bind_group,
-            "ProGPU native horizontal Gaussian group-effect pass") ||
-        !run_pass(
-            engine.effect_blur_vertical_pipeline,
-            engine.effect_blur_vertical_bind_group,
-            "ProGPU native vertical Gaussian group-effect pass")) {
+    const bool single_blur_ok = no_compute
+        ? (run_raster_pass(
+                engine.effect_blur_horizontal_render_pipeline,
+                engine.effect_blur_horizontal_bind_group,
+                engine.effect_texture_views[0],
+                "ProGPU native raster horizontal Gaussian group-effect pass") &&
+           run_raster_pass(
+                engine.effect_blur_vertical_render_pipeline,
+                engine.effect_blur_vertical_bind_group,
+                engine.effect_texture_views[1],
+                "ProGPU native raster vertical Gaussian group-effect pass"))
+        : (run_pass(
+                engine.effect_blur_horizontal_pipeline,
+                engine.effect_blur_horizontal_bind_group,
+                "ProGPU native horizontal Gaussian group-effect pass") &&
+           run_pass(
+                engine.effect_blur_vertical_pipeline,
+                engine.effect_blur_vertical_bind_group,
+                "ProGPU native vertical Gaussian group-effect pass"));
+    if (!single_blur_ok) {
         return false;
     }
     engine.last_layer_metrics.effect_pass_count = 2U;
@@ -1259,10 +1621,17 @@ bool encode_group_effect(
             engine.effect_drop_shadow_uniform_cache_valid = true;
             uploaded_uniform_bytes += sizeof(drop_shadow);
         }
-        if (!run_pass(
+        const bool single_shadow_ok = no_compute
+            ? run_raster_pass(
+                engine.effect_drop_shadow_render_pipeline,
+                engine.effect_drop_shadow_bind_group,
+                engine.effect_texture_views[0],
+                "ProGPU native raster drop-shadow group-effect composition pass")
+            : run_pass(
                 engine.effect_drop_shadow_pipeline,
                 engine.effect_drop_shadow_bind_group,
-                "ProGPU native drop-shadow group-effect composition pass")) {
+                "ProGPU native drop-shadow group-effect composition pass");
+        if (!single_shadow_ok) {
             return false;
         }
         engine.last_layer_metrics.effect_pass_count = 3U;

@@ -418,7 +418,7 @@ progpu_native_status encode_linear_rgb_glyphs(
         std::vector<std::byte> uniform_bytes(glyphs.size() * 256U);
         for (std::size_t index = 0U; index < uniforms.size(); ++index)
             std::memcpy(uniform_bytes.data() + index * 256U, &uniforms[index], sizeof(gpu_glyph_uniforms));
-        const bool fragment = (engine.engine_flags & PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U;
+        const bool fragment = engine.glyph_uses_raster_shader();
         if (!ensure_rgb_pipelines(engine, fragment))
             return engine.fail(PROGPU_NATIVE_STATUS_INTERNAL_ERROR, "The owned RGB glyph pipelines could not be created.");
         const bool masked = mask_binding != nullptr || mask_chain_binding != nullptr;
@@ -601,10 +601,11 @@ progpu_native_status encode_linear_rgb_glyphs(
 // composites; 1 the fragment raster; for the composites 1 the masked and 2 the
 // mask chain variants.
 bool prewarm_rgb_glyph(progpu_native_engine& engine, bool composite, std::uint32_t recipe) {
+    const bool fragment = engine.glyph_uses_raster_shader() || (!composite && recipe == 1U);
     if (composite && recipe != 0U) {
-        return ensure_rgb_pipelines(engine, false) && ensure_rgb_mask_pipelines(engine, recipe == 2U);
+        return ensure_rgb_pipelines(engine, fragment) && ensure_rgb_mask_pipelines(engine, recipe == 2U);
     }
-    return ensure_rgb_pipelines(engine, !composite && recipe == 1U);
+    return ensure_rgb_pipelines(engine, fragment);
 }
 
 } // namespace progpu::native::execution
