@@ -1192,7 +1192,7 @@ public unsafe partial class Compositor : IDisposable
 
     private void SetAsideLastHitTestIndex()
     {
-        if (LastHitTestIndex == null)
+        if (_lastHitTestIndex == null)
         {
             // Nothing was published since the last set-aside (a failed or retried frame): keep that one.
             ClearLastHitTestIndex();
@@ -1200,10 +1200,10 @@ public unsafe partial class Compositor : IDisposable
         }
 
         ReleaseReusableHitTestIndex();
-        _reusableHitTestIndex = LastHitTestIndex;
+        _reusableHitTestIndex = _lastHitTestIndex;
         _reusableHitTestDeviceIndex = _lastHitTestDeviceIndex;
         _lastHitTestDeviceIndex = null;
-        LastHitTestIndex = null;
+        _lastHitTestIndex = null;
     }
 
     private void ReleaseReusableHitTestIndex()
@@ -1219,7 +1219,7 @@ public unsafe partial class Compositor : IDisposable
         if (_reusableHitTestDeviceIndex != null && _hitTestCacheBuilder.Describes(_reusableHitTestIndex))
         {
             ClearLastHitTestIndex();
-            LastHitTestIndex = _reusableHitTestIndex;
+            _lastHitTestIndex = _reusableHitTestIndex;
             _lastHitTestDeviceIndex = _reusableHitTestDeviceIndex;
             _reusableHitTestIndex = null;
             _reusableHitTestDeviceIndex = null;

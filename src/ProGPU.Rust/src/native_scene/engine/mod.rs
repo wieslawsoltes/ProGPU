@@ -983,7 +983,12 @@ impl NativeEngine {
             if band.y0 >= band.y1 || band.y1 > frame.height || band.stream.is_empty() {
                 return Err(Error::InvalidInput);
             }
-            parsed_bands.push((band.y0, band.y1, band.stream.len(), BorrowedStream::parse(band.stream)?));
+            parsed_bands.push((
+                band.y0,
+                band.y1,
+                band.stream.len(),
+                BorrowedStream::parse(band.stream)?,
+            ));
         }
         for (y0, y1, stream_len, parsed) in parsed_bands {
             let band_frame = NativeEngineFrame {

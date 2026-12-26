@@ -23762,6 +23762,12 @@
       "file": "src/ProGPU.Backend.Native/NativeSceneStreamBuilder.cs",
       "pattern": "public sealed unsafe class NativeSharedCommandRing",
       "law": "ProGpuLean.Src.ProGPUBackendNative.Root.native_shared_command_ring_alignment_sound"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene_engine_render_scene_parsed_borrowed",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+      "pattern": "fn render_scene_parsed_borrowed\\(",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_mod_borrowed_band_single_parse_bounds"
     }
   ]
 }
