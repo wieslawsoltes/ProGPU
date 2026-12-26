@@ -567,7 +567,7 @@ static bool create_vector_glyph_raster_resources(progpu_native_engine& engine) {
 
     if (raster_shader_fallback) {
         std::array<WGPUBindGroupLayoutEntry, 3U> raster_entries{};
-        raster_entries[0].binding = 4U;
+        raster_entries[0].binding = 5U;
         raster_entries[0].visibility = WGPUShaderStage_Vertex;
         raster_entries[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
         raster_entries[0].buffer.hasDynamicOffset = false;

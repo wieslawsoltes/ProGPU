@@ -2010,7 +2010,7 @@ progpu_native_status render_glyphs(
                 coverage_staging_bytes, nullptr, nullptr}
         }};
         const std::array<WGPUBindGroupEntry, 3U> fallback_entries{{
-            {nullptr, 4U, temporary.uniforms, 0U,
+            {nullptr, 5U, temporary.uniforms, 0U,
                 uniform_bytes.size(), nullptr, nullptr},
             {nullptr, 1U, temporary.records, 0U,
                 record_bytes, nullptr, nullptr},

@@ -1563,9 +1563,25 @@ async function renderBrowserMediaComposition(
       : exportCanvas.getContext('webgpu');
     if (!context) return 3;
     const format = exportGpu.format;
-    const BUF_UNIFORM_COPY_DST = 0x40 | 0x08;
-    const TEX_BIND_COPY_RENDER = 0x04 | 0x02 | 0x10;
-    const TEX_BIND_RENDER = 0x04 | 0x10;
+    const GPUBufferUsage = globalThis.GPUBufferUsage ?? {
+      UNIFORM: 0x40,
+      COPY_DST: 0x08
+    };
+    const GPUTextureUsage = globalThis.GPUTextureUsage ?? {
+      COPY_SRC: 0x01,
+      COPY_DST: 0x02,
+      TEXTURE_BINDING: 0x04,
+      STORAGE_BINDING: 0x08,
+      RENDER_ATTACHMENT: 0x10
+    };
+    const BUF_UNIFORM_COPY_DST = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+    const TEX_BIND_COPY_RENDER =
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT;
+    const TEX_BIND_RENDER =
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.RENDER_ATTACHMENT;
     context.configure({
       device: exportDevice,
       format,

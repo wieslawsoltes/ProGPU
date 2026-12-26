@@ -44,7 +44,7 @@ struct Segment {
 @group(0) @binding(1) var<storage, read> glyphRecords: array<GlyphRecord>;
 @group(0) @binding(2) var<storage, read> segments: array<Segment>;
 @group(0) @binding(3) var<storage, read_write> coverageOutput: array<u32>;
-@group(0) @binding(4) var<storage, read> rasterUniforms: array<GlyphUniforms>;
+@group(0) @binding(5) var<storage, read> rasterUniforms: array<GlyphUniforms>;
 
 struct QuadraticRoots {
     values: vec2<f32>,
@@ -352,6 +352,32 @@ fn glyph_sample_row_params(px: f32, subpixel_x: f32, scale: f32) -> SampleRow {
 
 fn glyph_sample_row(px: f32) -> SampleRow {
     return glyph_sample_row_params(px, uniforms.subpixelX, uniforms.scale);
+}
+
+fn accumulate_winding_row(
+    sample_y: f32,
+    sample_xs: SampleRow,
+    start_segment: u32,
+    segment_count: u32) -> WindingRow {
+    var windings = WindingRow(vec4<i32>(0), vec4<i32>(0));
+    let endIdx = start_segment + segment_count;
+    for (var i: u32 = start_segment; i < endIdx; i = i + 1u) {
+        let segType = segments[i].segmentType;
+        if (segType == 0u) {
+            let A = segments[i].p0;
+            let B = segments[i].p1;
+            if (A.y != B.y) {
+                accumulate_line_segment_glyph(sample_y, sample_xs, A, B, &windings);
+            }
+        } else if (segType == 1u) {
+            accumulate_quadratic_segment_glyph(
+                sample_y, sample_xs, segments[i].p0, segments[i].p1, segments[i].p2, &windings);
+        } else if (segType == 2u) {
+            accumulate_cubic_segment_glyph(
+                sample_y, sample_xs, segments[i].p0, segments[i].p1, segments[i].p2, segments[i].p3, &windings);
+        }
+    }
+    return windings;
 }
 
 fn glyph_row_coverage_byte_params(
