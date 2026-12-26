@@ -12118,6 +12118,78 @@
       "pattern": "enum\\ class\\ arabic_substitution_stage\\ :\\ std::uint8_t\\ \\{"
     },
     {
+      "id": "src.text.text_progpu_native_open_type_use_move_joining_forms",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "void move_joining_forms\\("
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_use_assign_syllable_forms",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "void assign_syllable_forms\\("
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_complex_internal_form_bits",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_complex_internal.hpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "inline constexpr std::uint8_t use_final_feature = 16U;"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_shaper_use_form_masks",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "mask = complex_detail::use_final_feature;"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_shaper_arabic_stages",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_shaper.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "const bool arabic_shaper = arabic_joining &&"
+    },
+    {
+      "id": "src.text.text_rust_use_move_joining_forms",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/use_shaper.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "fn move_joining_forms\\("
+    },
+    {
+      "id": "src.text.text_rust_use_assign_syllable_forms",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/use_shaper.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "fn assign_syllable_forms\\("
+    },
+    {
+      "id": "src.text.text_rust_use_form_masks",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/stages.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "\\(NativeComplexKind::Use, b\"fina\"\\) => 16,"
+    },
+    {
+      "id": "src.text.text_rust_route_arabic_stages",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/route.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "self\\.arabic_joining && self\\.complex != NativeComplexKind::Use"
+    },
+    {
+      "id": "src.text.text_rust_ordinary_stages_arabic_stages",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/ordinary_stages.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "let arabic = self\\.route\\.arabic_stages\\(\\);"
+    },
+    {
+      "id": "src.text.text_rust_run_use_joining_forms",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/run.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "use_shaper::prepare\\(&mut b, categories, syllables, indices, joins\\)\\?"
+    },
+    {
+      "id": "src.text.text_rust_native_device_arabic_stages",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/native_device.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_positional_forms",
+      "pattern": "if shaper\\.route\\.arabic_stages\\(\\) \\{"
+    },
+    {
       "id": "src.text.text_progpu_native_open_type_use",
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_module_exports_contract",

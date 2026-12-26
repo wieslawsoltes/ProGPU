@@ -980,9 +980,18 @@ bool apply_complex_feature_group(
             else if (feature == open_type_tag::from_chars('h', 'a', 'l', 'f')) mask = 16U;
             else if (feature == open_type_tag::from_chars('p', 's', 't', 'f')) mask = 32U;
             else if (feature == open_type_tag::from_chars('i', 'n', 'i', 't')) mask = 64U;
-        } else if (options.complex_script == open_type_complex_script::use &&
-            feature == open_type_tag::from_chars('r', 'p', 'h', 'f')) {
-            mask = 1U;
+        } else if (options.complex_script == open_type_complex_script::use) {
+            if (feature == open_type_tag::from_chars('r', 'p', 'h', 'f')) {
+                mask = complex_detail::use_repha_feature;
+            } else if (feature == open_type_tag::from_chars('i', 's', 'o', 'l')) {
+                mask = complex_detail::use_isolated_feature;
+            } else if (feature == open_type_tag::from_chars('i', 'n', 'i', 't')) {
+                mask = complex_detail::use_initial_feature;
+            } else if (feature == open_type_tag::from_chars('m', 'e', 'd', 'i')) {
+                mask = complex_detail::use_medial_feature;
+            } else if (feature == open_type_tag::from_chars('f', 'i', 'n', 'a')) {
+                mask = complex_detail::use_final_feature;
+            }
         }
         if (!apply_complex_feature(
                 gsub,
@@ -1894,6 +1903,10 @@ static bool shape_open_type_run_core(
         options.complex_script == open_type_complex_script::none &&
         is_printable_ascii(input);
     const bool arabic_joining = uses_arabic_joining(unicode_script);
+    // The Universal Shaping Engine applies the forms of a joining script in its
+    // own stages; only the other joining scripts go through the Arabic ones.
+    const bool arabic_shaper = arabic_joining &&
+        options.complex_script != open_type_complex_script::use;
     const bool hangul = uses_hangul(unicode_script);
     const bool complex_script =
         options.complex_script != open_type_complex_script::none;
@@ -2330,6 +2343,7 @@ static bool shape_open_type_run_core(
                 scratch.script_categories,
                 scratch.script_syllables,
                 scratch.script_indices,
+                arabic_joining,
                 error)) {
             glyph_count = 0U;
             return false;
@@ -2372,7 +2386,7 @@ static bool shape_open_type_run_core(
     std::copy(excluded_fraction.begin(), excluded_fraction.end(),
         excluded_gsub_storage.begin());
     std::size_t excluded_gsub_count = excluded_fraction.size();
-    if (arabic_joining) {
+    if (arabic_shaper) {
         excluded_gsub_storage[excluded_gsub_count++] = stretch_feature;
         for (const auto& [feature, action] : arabic_form_features) {
             static_cast<void>(action);
@@ -2384,7 +2398,7 @@ static bool shape_open_type_run_core(
 
     bool arabic_fallback_completed = false;
     if (gsub.lookup_count() != 0U) {
-        if (arabic_joining) {
+        if (arabic_shaper) {
             std::uint32_t directional_lookup_count = 0U;
             if (!gsub.try_select_lookups_excluding(
                     options.script,
@@ -2409,7 +2423,7 @@ static bool shape_open_type_run_core(
                 return false;
             }
         }
-        if (arabic_joining &&
+        if (arabic_shaper &&
             !apply_arabic_stretch_feature(
                 gsub,
                 options.script,
@@ -2438,7 +2452,7 @@ static bool shape_open_type_run_core(
                     error)) {
                 return false;
             }
-        } else if (arabic_joining) {
+        } else if (arabic_shaper) {
             std::uint32_t preprocessing_lookup_count = 0U;
             if (!gsub.try_select_lookups_excluding(
                     options.script,
@@ -2584,7 +2598,7 @@ static bool shape_open_type_run_core(
                 return false;
             }
         }
-        if (arabic_joining) {
+        if (arabic_shaper) {
             auto apply_options = open_type_gsub_apply_options{
                 gdef_pointer,
                 options.alternate_value,
@@ -3228,7 +3242,7 @@ static bool shape_open_type_run_core(
             }
         }
     }
-    if (arabic_joining) {
+    if (arabic_shaper) {
         const bool stretched = device == nullptr ? detail::try_apply_arabic_stretch_from_glyph_actions(
             font,
             glyph_storage,
@@ -3245,7 +3259,7 @@ static bool shape_open_type_run_core(
             return false;
         }
     }
-    if (arabic_joining) {
+    if (arabic_shaper) {
         clear_arabic_actions(glyph_storage.first(glyph_count));
     }
     if (verify && !verify_open_type_shape_result_core(

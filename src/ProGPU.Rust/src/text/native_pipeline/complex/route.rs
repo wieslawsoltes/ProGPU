@@ -27,6 +27,11 @@ impl NativeShapingRoute {
             arabic_shaper: self.arabic_joining,
         }
     }
+    /// Whether the Arabic stages apply the joining forms. The Universal Shaping
+    /// Engine applies the forms of a joining script in its own stages.
+    pub(super) fn arabic_stages(self) -> bool {
+        self.arabic_joining && self.complex != NativeComplexKind::Use
+    }
 }
 fn has(font: &SfntFace, table: Tag, offset: usize, requested: Tag) -> bool {
     let Some(table) = font.table(table) else {

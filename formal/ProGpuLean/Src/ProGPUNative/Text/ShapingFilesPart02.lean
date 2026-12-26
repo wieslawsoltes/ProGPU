@@ -170,4 +170,56 @@ theorem shaping_progpu_native_vowel_constraints_internal_module_exports_contract
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- The positional forms that the Universal Shaping Engine gives a glyph
+    (`progpu_native_open_type_use.cpp`). -/
+inductive UseForm where
+  | none | isolated | initial | medial | final
+  deriving DecidableEq, Repr
+
+/-- The feature bit of a form (`use_isolated_feature` ... `use_final_feature`); bit 1 is the repha. -/
+def useFormBit : UseForm → Nat
+  | .none => 0 | .isolated => 2 | .initial => 4 | .medial => 8 | .final => 16
+
+/-- The form of a joining action (`move_joining_forms`): isolated 0, final 1, medial 4, initial 6. No other
+    action, such as none (7) or a stretch (8, 9), is a form. -/
+def useFormOfJoiningAction : Nat → UseForm
+  | 0 => .isolated | 1 => .final | 4 => .medial | 6 => .initial | _ => .none
+
+/-- One more syllable in a row (`assign_syllable_forms`): the form that the previous syllable changes to,
+    and the form of the new one. `none` says that there is no previous syllable to join. -/
+def useJoinSyllable : UseForm → UseForm × UseForm
+  | .none => (.none, .isolated)
+  | .final => (.medial, .final)
+  | _ => (.initial, .final)
+
+/-- The forms of a row of syllables after one more. -/
+def useAppendSyllable (forms : List UseForm) : List UseForm :=
+  match forms.reverse with
+  | [] => [(useJoinSyllable .none).2]
+  | last :: rest => rest.reverse ++ [(useJoinSyllable last).1, (useJoinSyllable last).2]
+
+/-- The forms of a row of `count` syllables. -/
+def useRowForms : Nat → List UseForm
+  | 0 => []
+  | count + 1 => useAppendSyllable (useRowForms count)
+
+/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp`: the four form bits are distinct, are
+    not the repha bit, fit the seven feature bits and stay below the joining action in bit 28; each joining
+    form has its own bit and no other action has one; a syllable alone is isolated, and a row of syllables is
+    an initial one, medial ones and a final one. -/
+theorem shaping_progpu_native_open_type_use_positional_forms (form : UseForm) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat
+      [1, useFormBit .isolated, useFormBit .initial, useFormBit .medial, useFormBit .final] = true ∧
+    useFormBit form < 128 ∧ useFormBit form * 2 ^ 21 < 2 ^ 28 ∧
+    useFormOfJoiningAction 0 = .isolated ∧ useFormOfJoiningAction 1 = .final ∧
+    useFormOfJoiningAction 4 = .medial ∧ useFormOfJoiningAction 6 = .initial ∧
+    useFormOfJoiningAction 7 = .none ∧ useFormOfJoiningAction 9 = .none ∧
+    (useJoinSyllable form).2 ≠ .none ∧
+    useRowForms 1 = [.isolated] ∧ useRowForms 2 = [.initial, .final] ∧
+    useRowForms 4 = [.initial, .medial, .medial, .final] := by
+  refine ⟨by decide, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl⟩
+  · cases form <;> decide
+  · cases form <;> decide
+  · cases form <;> decide
+
 end ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02
