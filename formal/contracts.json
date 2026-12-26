@@ -424,13 +424,7 @@
       "id": "src.pro_gpu_text.pro_gpu_text_cs_null_class_definition",
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
-      "pattern": "return relative == 0 \\? 0 : subtableOffset \\+ relative;"
-    },
-    {
-      "id": "src.pro_gpu_text.pro_gpu_text_cs_null_class_definition_class_zero",
-      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
-      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
-      "pattern": "if \\(offset == 0 \\|\\| !CanRead\\(data, offset, 4\\)\\) return 0;"
+      "pattern": "return relative == 0 \\? -1 : subtableOffset \\+ relative;"
     },
     {
       "id": "src.pro_gpu_text.pro_gpu_text_cs_gsub_ext7_guard",
@@ -12104,6 +12098,54 @@
       "file": "src/ProGPU.Native/include/progpu_native_text.hpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
       "pattern": "static bool try_create_optional\\("
+    },
+    {
+      "id": "src.font.font_rust_layout_null_lists",
+      "file": "src/ProGPU.Rust/src/font/layout/table.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "\\(lookups != 0 && !array_fits\\(data, lookups, 2\\)\\)"
+    },
+    {
+      "id": "src.font.font_rust_layout_selection_null_lists",
+      "file": "src/ProGPU.Rust/src/font/layout/selection.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "if scripts == 0 \\|\\| features == 0 \\{"
+    },
+    {
+      "id": "src.font.font_rust_layout_optional_class_definition",
+      "file": "src/ProGPU.Rust/src/font/layout/coverage.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "pub\\(super\\) fn parse_optional\\("
+    },
+    {
+      "id": "src.font.font_rust_gsub_optional_chain_classes",
+      "file": "src/ProGPU.Rust/src/font/layout/gsub/context.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "let optional = \\|at\\| ClassDefinition::parse_optional\\(data, s, self\\.word\\(at\\)\\);"
+    },
+    {
+      "id": "src.font.font_rust_gpos_optional_chain_classes",
+      "file": "src/ProGPU.Rust/src/font/layout/native_gpos/context.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "let optional = \\|at\\| ClassDefinition::parse_optional\\(data, s, self\\.word\\(at\\)\\);"
+    },
+    {
+      "id": "src.font.font_rust_managed_script_not_found",
+      "file": "src/ProGPU.Rust/src/font/layout/managed_selection.rs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "if script == 0 \\|\\| !fits\\(data, script, 4\\) \\{"
+    },
+    {
+      "id": "src.font.font_rust_managed_gsub_null_chain_class",
+      "file": "src/ProGPU.Rust/src/font/layout/managed_gsub/context.rs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "Matcher::Class\\(if rel == 0 \\{ -1 \\} else \\{ offset \\+ rel \\}\\)"
+    },
+    {
+      "id": "src.font.font_rust_managed_gpos_null_chain_class",
+      "file": "src/ProGPU.Rust/src/font/layout/managed_gpos/context.rs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "Matcher::Class\\(if rel == 0 \\{ -1 \\} else \\{ offset \\+ rel \\}\\)"
     },
     {
       "id": "src.text.text_progpu_native_open_type_layout_null_lookup_list",

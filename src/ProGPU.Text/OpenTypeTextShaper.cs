@@ -2845,17 +2845,17 @@ public static class OpenTypeTextShaper
         return -1;
     }
 
-    // The class definition that a subtable names in the field at fieldOffset; 0 when the font has none (a null offset), for
-    // which GetGlyphClass puts every glyph in class zero.
+    // The class definition that a subtable names in the field at fieldOffset; -1 when the font has none (a null offset),
+    // where GetGlyphClass cannot read and so puts every glyph in class zero.
     private static int GetClassDefinition(ReadOnlySpan<byte> data, int subtableOffset, int fieldOffset)
     {
         ushort relative = ReadU16(data, subtableOffset + fieldOffset);
-        return relative == 0 ? 0 : subtableOffset + relative;
+        return relative == 0 ? -1 : subtableOffset + relative;
     }
 
     private static int GetGlyphClass(ReadOnlySpan<byte> data, int offset, ushort glyph)
     {
-        if (offset == 0 || !CanRead(data, offset, 4)) return 0;
+        if (!CanRead(data, offset, 4)) return 0;
         ushort format = ReadU16(data, offset);
         if (format == 1)
         {

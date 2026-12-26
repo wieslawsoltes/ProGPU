@@ -150,6 +150,13 @@ fn malformed_inventories_and_lazy_lookup_validation() {
     assert!(l.lookup(0).is_err());
     assert!(l.lookup(1).is_ok());
     assert_eq!(l.lookup(2).unwrap_err(), FontError::InvalidArgument);
+    // A null list is an empty one.
+    for field in [4, 6, 8] {
+        let mut b = fixture::layout(0);
+        font::u16_at(&mut b, field, 0);
+        let l = LayoutTable::parse(&b).unwrap();
+        assert_eq!(l.lookup_count(), if field == 8 { 0 } else { 2 });
+    }
     let mut b = fixture::gdef(3);
     font::u32_at(&mut b, 52 + 8, u32::MAX);
     assert!(Gdef::parse(&b).is_err());
