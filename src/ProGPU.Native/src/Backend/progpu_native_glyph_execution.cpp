@@ -252,13 +252,13 @@ void visit_glyph_crossings_cpu(
         bool start_below = a.y <= sample_y;
         for (std::uint32_t part = 0U; part < 3U; ++part) {
             const bool is_last = part == 2U;
-            const float end = is_last ? 1.0F : turns[part];
-            if (end <= start) {
+            const float part_end = is_last ? 1.0F : turns[part];
+            if (part_end <= start) {
                 continue;
             }
             const bool end_below = is_last
                 ? d.y <= sample_y
-                : cubic_value_cpu(ky, end) <= 0.0F;
+                : cubic_value_cpu(ky, part_end) <= 0.0F;
             if (start_below != end_below) {
                 // An end of the curve that lies on the row is the crossing
                 // itself, as it is for a line.
@@ -266,10 +266,10 @@ void visit_glyph_crossings_cpu(
                     ? 0.0F
                     : is_last && ky[3] == 0.0F
                         ? 1.0F
-                        : cubic_root_between_cpu(ky, start, end, start_below);
+                        : cubic_root_between_cpu(ky, start, part_end, start_below);
                 visitor(cubic_value_cpu(kx, t), start_below ? 1 : -1);
             }
-            start = end;
+            start = part_end;
             start_below = end_below;
         }
     }
