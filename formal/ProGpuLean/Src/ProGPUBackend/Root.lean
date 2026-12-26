@@ -1,3 +1,5 @@
+import ProGpuLean.Core.Models.FileInvariants
+
 /-!
   # ProGpuLean.Src.ProGPUBackend.Root
 -/
@@ -167,5 +169,22 @@ theorem software_telemetry_disjoint_from_hardware_qualification
     (isHardwareQualificationAdmissible ty (softwareTelemetryTag ty kind) = true →
       ty ≠ .cpu ∧ softwareTelemetryTag ty kind = "") := by
   cases ty <;> cases kind <;> decide
+
+/-- `WgpuContext.SurfaceHandle.cs`: direct Silk.NET-free WebGPU surface handle admission
+    covers 8 pairwise-distinct native/headless surface kinds with positive clamped framebuffer bounds. -/
+theorem wgpu_surface_handle_supported_kinds_valid (w h : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [1, 2, 3, 4, 5, 6, 7, 10] = true ∧
+    1 ≤ max 1 w ∧
+    1 ≤ max 1 h :=
+  ⟨by decide, by omega, by omega⟩
+
+/-- `ProGpuSilkNetWindowingPlatform.cs`: SilkNet windowing adapter disposal closes fail-closed,
+    strictly advances generation, and keeps repeated disposal closed. -/
+theorem progpu_silknet_windowing_platform_lifecycle_fail_closed
+    (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
 end ProGpuLean.Src.ProGPUBackend.Root

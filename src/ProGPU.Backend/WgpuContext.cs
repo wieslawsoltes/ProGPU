@@ -9,6 +9,7 @@ using Silk.NET.Core.Contexts;
 using Silk.NET.Core.Native;
 using Silk.NET.WebGPU;
 using Silk.NET.Windowing;
+using ProGPU.Windowing.Abstractions;
 using WgpuAdapter = Silk.NET.WebGPU.Adapter;
 using WgpuBuffer = Silk.NET.WebGPU.Buffer;
 
@@ -28,7 +29,7 @@ public enum WgpuBackendKind
     DawnNative
 }
 
-public unsafe class WgpuContext : IDisposable
+public unsafe partial class WgpuContext : IDisposable
 {
     public const ulong DefaultMaxBufferSize = 256UL * 1024UL * 1024UL;
     // Device polling can materialize internal Metal signal/transition command
@@ -1005,7 +1006,8 @@ public unsafe class WgpuContext : IDisposable
         void* metalLayer,
         void* androidNativeWindow,
         uint framebufferWidth,
-        uint framebufferHeight)
+        uint framebufferHeight,
+        ProGpuSurfaceHandle? surfaceHandle = null)
     {
         lock (RenderLock)
         {
@@ -1014,7 +1016,8 @@ public unsafe class WgpuContext : IDisposable
                 metalLayer,
                 androidNativeWindow,
                 framebufferWidth,
-                framebufferHeight);
+                framebufferHeight,
+                surfaceHandle);
         }
     }
 
@@ -1023,7 +1026,8 @@ public unsafe class WgpuContext : IDisposable
         void* metalLayer,
         void* androidNativeWindow,
         uint framebufferWidth,
-        uint framebufferHeight)
+        uint framebufferHeight,
+        ProGpuSurfaceHandle? surfaceHandle = null)
     {
         string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ProGPU_test_run.log");
         void SafeLog(string msg)
@@ -1038,7 +1042,7 @@ public unsafe class WgpuContext : IDisposable
             }
         }
 
-        SafeLog($"[WGPUCONTEXT] Initialize started, window exists={window != null}\n");
+        SafeLog($"[WGPUCONTEXT] Initialize started, window exists={window != null}, surfaceHandle={surfaceHandle?.Kind}\n");
         ArgumentNullException.ThrowIfNull(Dx12CompilerOptions);
         Dx12CompilerOptions.ValidateOwnership(OperatingSystem.IsWindows());
         ArgumentNullException.ThrowIfNull(NativeBackendOptions);
@@ -1082,6 +1086,15 @@ public unsafe class WgpuContext : IDisposable
                 Instance = WgpuXlibInstance.Create(&instanceDesc, xlib.Display, screen,
                     ResolveDesktopWebGpuSymbol(WgpuXlibInstance.EntryPoint));
             }
+            else if (OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid() &&
+                     WgpuXlibInstance.IncludesGl(instanceBackends) &&
+                     surfaceHandle is { Kind: ProGpuSurfaceKind.Xlib, IsPresentable: true } xlibHandle)
+            {
+                if (!X11NativeWindowPlatform.TryGetSourceScreen(xlibHandle.DisplayHandle, (nuint)xlibHandle.WindowHandle, out int screen))
+                    throw new InvalidOperationException("A live owned source Xlib window is required before GL instance creation.");
+                Instance = WgpuXlibInstance.Create(&instanceDesc, xlibHandle.DisplayHandle, screen,
+                    ResolveDesktopWebGpuSymbol(WgpuXlibInstance.EntryPoint));
+            }
             else
             {
                 Instance = Wgpu.CreateInstance(&instanceDesc);
@@ -1106,6 +1119,15 @@ public unsafe class WgpuContext : IDisposable
             if (Surface == null)
             {
                 throw new InvalidOperationException("Failed to create WebGPU Surface from window.");
+            }
+        }
+        else if (surfaceHandle is { IsPresentable: true } directSurface)
+        {
+            SafeLog($"[WGPUCONTEXT] Creating WebGPU Surface from ProGpuSurfaceHandle ({directSurface.Kind})\n");
+            Surface = CreateSurfaceFromHandle(in directSurface);
+            if (Surface == null)
+            {
+                throw new InvalidOperationException($"Failed to create a WebGPU Surface from ProGpuSurfaceHandle ({directSurface.Kind}).");
             }
         }
         else if (metalLayer != null)

@@ -19,6 +19,9 @@
     <PackageReference Include="Silk.NET.GLFW" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Windowing.Abstractions\ProGPU.Windowing.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="ProGPU.Avalonia.SilkNet.ContractTests, PublicKey=$(ProGPUPublicKey)" />
     <InternalsVisibleTo Include="ProGPU.Tests, PublicKey=$(ProGPUPublicKey)" />
     <InternalsVisibleTo Include="ProGPU.Compute, PublicKey=$(ProGPUPublicKey)" />

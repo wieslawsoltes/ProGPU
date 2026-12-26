@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Silk.NET-free standalone FerroUI windowing, event loop, FHE1 event ring, raw-window-handle 0.6 surface, and clipboard provider for ProGPU.</Description>
+    <PackageTags>progpu;windowing;ferroui;fhe1;raw-window-handle;standalone</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ProGPU.Windowing.Abstractions\ProGPU.Windowing.Abstractions.csproj" />
+    <ProjectReference Include="..\ProGPU.FerroUI.Interop\ProGPU.FerroUI.Interop.csproj" />
+  </ItemGroup>
+</Project>

@@ -5,6 +5,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/progpu-framework-projects.sh"
 # Keep the portable group buildable on Linux. Mobile target frameworks are packed
 # separately on macOS, then both groups are verified together before publishing.
 progpu_portable_package_ids=(
+  ProGPU.Windowing.Abstractions
+  ProGPU.Rendering.Abstractions
+  ProGPU.FerroUI.Interop
+  ProGPU.Windowing.FerroUI
+  ProGPU.Rendering.FerroUI
   ProGPU.Backend
   ProGPU.Native.Sdk
   ProGPU.Backend.Native
@@ -44,6 +49,11 @@ progpu_portable_package_ids=(
 )
 
 progpu_portable_package_projects=(
+  src/ProGPU.Windowing.Abstractions/ProGPU.Windowing.Abstractions.csproj
+  src/ProGPU.Rendering.Abstractions/ProGPU.Rendering.Abstractions.csproj
+  src/ProGPU.FerroUI.Interop/ProGPU.FerroUI.Interop.csproj
+  src/ProGPU.Windowing.FerroUI/ProGPU.Windowing.FerroUI.csproj
+  src/ProGPU.Rendering.FerroUI/ProGPU.Rendering.FerroUI.csproj
   src/ProGPU.Backend/ProGPU.Backend.csproj
   src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj
   src/ProGPU.Backend.Native/ProGPU.Backend.Native.csproj
@@ -83,6 +93,11 @@ progpu_portable_package_projects=(
 )
 
 progpu_portable_package_purposes=(
+  "Silk.NET-free platform-neutral windowing, input, surface handles, and pluggable windowing registry abstractions."
+  "Silk.NET-free pluggable rendering, retained visual-tree compositor, scene encoder, and rendering registry abstractions."
+  "Zero-dependency .NET interop bindings for the FerroUI Host C ABI (ferroui_host_capi, FHE1/FHS1 rings)."
+  "Silk.NET-free standalone FerroUI windowing, event loop, and raw-window-handle 0.6 surface provider."
+  "Silk.NET-free standalone FerroUI multi-backend renderer and retained visual-tree compositor over the FHS1 command ring."
   "WebGPU device, swapchain, Silk.NET windowing, and platform backend services."
   "Exact-version static C++ SDK archives with original private dependency receipts and notices."
   "Experimental typed .NET host plus validated x64/arm64 desktop runtimes for the ProGPU C++ WebGPU renderer."
@@ -126,6 +141,7 @@ progpu_portable_package_purposes=(
 # fast while still producing every ProGPU package that an isolated consumer can
 # restore without falling back to a previously published runtime binary.
 progpu_avalonia_runtime_package_ids=(
+  ProGPU.Windowing.Abstractions
   ProGPU.Backend
   ProGPU.Backend.Dawn
   ProGPU.Text.Shaping
@@ -140,6 +156,7 @@ progpu_avalonia_runtime_package_ids=(
 )
 
 progpu_avalonia_runtime_package_projects=(
+  src/ProGPU.Windowing.Abstractions/ProGPU.Windowing.Abstractions.csproj
   src/ProGPU.Backend/ProGPU.Backend.csproj
   src/ProGPU.Backend.Dawn/ProGPU.Backend.Dawn.csproj
   src/ProGPU.Text.Shaping/ProGPU.Text.Shaping.csproj
@@ -154,6 +171,7 @@ progpu_avalonia_runtime_package_projects=(
 )
 
 progpu_avalonia_runtime_package_purposes=(
+  "Avalonia runtime closure: Silk.NET-free windowing and surface handle abstractions."
   "Avalonia runtime closure: WebGPU device and platform backend."
   "Avalonia runtime closure: typed Dawn native presentation and shared-resource interop."
   "Avalonia runtime closure: AOT-safe OpenType shaping."
@@ -173,6 +191,7 @@ progpu_avalonia_runtime_package_purposes=(
 # The native drawing/text adapter requires both native backends and their real
 # staged runtime payload; the ordinary native package validation remains required.
 progpu_drawing_runtime_package_ids=(
+  ProGPU.Windowing.Abstractions
   ProGPU.Backend
   ProGPU.Backend.Dawn
   ProGPU.Native.Sdk
@@ -190,6 +209,7 @@ progpu_drawing_runtime_package_ids=(
 )
 
 progpu_drawing_runtime_package_projects=(
+  src/ProGPU.Windowing.Abstractions/ProGPU.Windowing.Abstractions.csproj
   src/ProGPU.Backend/ProGPU.Backend.csproj
   src/ProGPU.Backend.Dawn/ProGPU.Backend.Dawn.csproj
   src/ProGPU.Native.Sdk/ProGPU.Native.Sdk.csproj
@@ -207,6 +227,7 @@ progpu_drawing_runtime_package_projects=(
 )
 
 progpu_drawing_runtime_package_purposes=(
+  "Drawing runtime closure: Silk.NET-free windowing and surface handle abstractions."
   "Drawing runtime closure: WebGPU device and platform backend."
   "Drawing runtime closure: typed Dawn native presentation and shared-resource interop."
   "Drawing runtime closure: exact-version static native SDK archives and dependency receipts."

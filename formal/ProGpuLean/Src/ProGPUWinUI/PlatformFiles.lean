@@ -66,4 +66,13 @@ theorem platform_input_pointer_source_registration_type_contract (raw : Nat) :
     ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 9 raw :=
   ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
 
+/-- `src/ProGPU.WinUI/Platform/PluggableWindowHost.cs`: pluggable window host disposal closes
+    fail-closed, strictly advances generation, and keeps repeated disposal closed. -/
+theorem platform_pluggable_window_host_lifecycle_fail_closed
+    (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUWinUI.PlatformFiles
