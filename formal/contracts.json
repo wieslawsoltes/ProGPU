@@ -13834,6 +13834,24 @@
       "pattern": "public\\ unsafe\\ partial\\ class\\ GlyphAtlas\\ :\\ IDisposable"
     },
     {
+      "id": "src.pro_gpu_text.glyph_atlas_color_atlas_maximum",
+      "file": "src/ProGPU.Text/GlyphAtlas.cs",
+      "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.glyph_atlas_color_bitmap_capacity_and_retry",
+      "pattern": "public const uint DefaultColorAtlasSize = 2048;"
+    },
+    {
+      "id": "src.pro_gpu_text.glyph_atlas_color_bitmap_retry",
+      "file": "src/ProGPU.Text/GlyphAtlas.cs",
+      "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.glyph_atlas_color_bitmap_capacity_and_retry",
+      "pattern": "bool retry = cached\\.IsCapacityFallback && cached\\.LastUsedFrame != _frameNumber &&[\\s\\S]*?HasReusableColorRegion\\(cached\\.ColorBitmapMissWidth, cached\\.ColorBitmapMissHeight\\)"
+    },
+    {
+      "id": "src.pro_gpu_text.glyph_atlas_color_bitmap_region_reuse",
+      "file": "src/ProGPU.Text/GlyphAtlas.cs",
+      "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.glyph_atlas_color_bitmap_capacity_and_retry",
+      "pattern": "\\(preferGlyphAtlas \\|\\| colorBitmap\\) && TryReuseLeastRecentlyUsedRegion\\("
+    },
+    {
       "id": "src.pro_gpu_text.pro_gpu_text_hinted_glyph_geometry",
       "file": "src/ProGPU.Text/HintedGlyphGeometry.cs",
       "law": "ProGpuLean.Src.ProGPUText.RootFilesPart01.hinted_glyph_geometry_lifecycle_close_fail_closed",
