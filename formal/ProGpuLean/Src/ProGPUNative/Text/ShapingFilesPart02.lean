@@ -170,4 +170,44 @@ theorem shaping_progpu_native_vowel_constraints_internal_module_exports_contract
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- The direction of a shaping run (`shaping_direction`); `unspecified` asks for the script's own. -/
+inductive RunDirection where
+  | unspecified | leftToRight | rightToLeft | topToBottom | bottomToTop
+  deriving DecidableEq, Repr
+
+/-- The scripts that Unicode writes from right to left (`rtl_scripts` in `resolve_direction`). Old Hungarian,
+    Old Italic, Runic and Tifinagh run either way and are not among them. -/
+def rightToLeftScripts : List String :=
+  ["arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg", "cprt", "khar",
+   "phnx", "lydi", "avst", "armi", "phli", "prti", "sarb", "orkh", "samr",
+   "mand", "merc", "mero", "mani", "mend", "nbat", "narb", "palm", "phlp",
+   "hatr", "sogo", "sogd", "elym", "chrs", "yezi", "ougr", "gara", "sidt"]
+
+/-- `resolve_direction`: a requested direction stays; otherwise the script decides. -/
+def resolveRunDirection (requested : RunDirection) (script : String) : RunDirection :=
+  if requested ≠ .unspecified then requested
+  else if script ∈ rightToLeftScripts then .rightToLeft else .leftToRight
+
+/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_shaping_route.cpp`: the list names 36 scripts, none of
+    them twice; a requested direction is never changed; with none requested the result is never unspecified, is
+    right to left for exactly the listed scripts, and so for Mandaic and Phoenician but not for Latin, Mongolian
+    or Runic. -/
+theorem shaping_progpu_native_shaping_route_default_direction (requested : RunDirection) (script : String) :
+    rightToLeftScripts.length = 36 ∧ rightToLeftScripts.Nodup ∧
+    (requested ≠ .unspecified → resolveRunDirection requested script = requested) ∧
+    resolveRunDirection .unspecified script ≠ .unspecified ∧
+    (resolveRunDirection .unspecified script = .rightToLeft ↔ script ∈ rightToLeftScripts) ∧
+    resolveRunDirection .unspecified "mand" = .rightToLeft ∧
+    resolveRunDirection .unspecified "phnx" = .rightToLeft ∧
+    resolveRunDirection .unspecified "latn" = .leftToRight ∧
+    resolveRunDirection .unspecified "mong" = .leftToRight ∧
+    resolveRunDirection .unspecified "runr" = .leftToRight := by
+  refine ⟨rfl, by decide, ?_, ?_, ?_, by decide, by decide, by decide, by decide, by decide⟩
+  · intro hrequested
+    simp [resolveRunDirection, hrequested]
+  · unfold resolveRunDirection
+    by_cases hmember : script ∈ rightToLeftScripts <;> simp [hmember]
+  · unfold resolveRunDirection
+    by_cases hmember : script ∈ rightToLeftScripts <;> simp [hmember]
+
 end ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02

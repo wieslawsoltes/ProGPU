@@ -72,10 +72,7 @@ impl ManagedShapingPlan {
         let myanmar = unicode_script.as_ref() == "mymr";
         let arabic = uses_arabic_joining(&unicode_script);
         let direction = requested.direction.unwrap_or_else(|| {
-            if matches!(
-                unicode_script.as_ref(),
-                "arab" | "hebr" | "syrc" | "thaa" | "nkoo" | "adlm" | "rohg"
-            ) {
+            if writes_right_to_left(&unicode_script) {
                 ManagedShapingDirection::RightToLeft
             } else {
                 ManagedShapingDirection::LeftToRight
@@ -372,6 +369,48 @@ fn infer_script(text: &[u16]) -> Arc<str> {
         }
     }
     Arc::from("DFLT")
+}
+/// The scripts that Unicode writes from right to left.
+fn writes_right_to_left(script: &str) -> bool {
+    matches!(
+        script,
+        "arab"
+            | "hebr"
+            | "syrc"
+            | "thaa"
+            | "nkoo"
+            | "adlm"
+            | "rohg"
+            | "cprt"
+            | "khar"
+            | "phnx"
+            | "lydi"
+            | "avst"
+            | "armi"
+            | "phli"
+            | "prti"
+            | "sarb"
+            | "orkh"
+            | "samr"
+            | "mand"
+            | "merc"
+            | "mero"
+            | "mani"
+            | "mend"
+            | "nbat"
+            | "narb"
+            | "palm"
+            | "phlp"
+            | "hatr"
+            | "sogo"
+            | "sogd"
+            | "elym"
+            | "chrs"
+            | "yezi"
+            | "ougr"
+            | "gara"
+            | "sidt"
+    )
 }
 pub(crate) fn uses_arabic_joining(script: &str) -> bool {
     matches!(

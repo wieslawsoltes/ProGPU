@@ -4832,6 +4832,65 @@ void open_type_shaping_route_matches_managed_plan_selection() {
         route,
         &error));
     require(route.compose_hebrew_presentation_forms);
+    // With no direction given, a script runs the way Unicode writes it.
+    constexpr std::array right_to_left_scripts{
+        open_type_tag::from_chars('c', 'p', 'r', 't'),
+        open_type_tag::from_chars('k', 'h', 'a', 'r'),
+        open_type_tag::from_chars('p', 'h', 'n', 'x'),
+        open_type_tag::from_chars('l', 'y', 'd', 'i'),
+        open_type_tag::from_chars('a', 'v', 's', 't'),
+        open_type_tag::from_chars('a', 'r', 'm', 'i'),
+        open_type_tag::from_chars('p', 'h', 'l', 'i'),
+        open_type_tag::from_chars('p', 'r', 't', 'i'),
+        open_type_tag::from_chars('s', 'a', 'r', 'b'),
+        open_type_tag::from_chars('o', 'r', 'k', 'h'),
+        open_type_tag::from_chars('s', 'a', 'm', 'r'),
+        open_type_tag::from_chars('m', 'a', 'n', 'd'),
+        open_type_tag::from_chars('m', 'e', 'r', 'c'),
+        open_type_tag::from_chars('m', 'e', 'r', 'o'),
+        open_type_tag::from_chars('m', 'a', 'n', 'i'),
+        open_type_tag::from_chars('m', 'e', 'n', 'd'),
+        open_type_tag::from_chars('n', 'b', 'a', 't'),
+        open_type_tag::from_chars('n', 'a', 'r', 'b'),
+        open_type_tag::from_chars('p', 'a', 'l', 'm'),
+        open_type_tag::from_chars('p', 'h', 'l', 'p'),
+        open_type_tag::from_chars('h', 'a', 't', 'r'),
+        open_type_tag::from_chars('s', 'o', 'g', 'o'),
+        open_type_tag::from_chars('s', 'o', 'g', 'd'),
+        open_type_tag::from_chars('e', 'l', 'y', 'm'),
+        open_type_tag::from_chars('c', 'h', 'r', 's'),
+        open_type_tag::from_chars('y', 'e', 'z', 'i'),
+        open_type_tag::from_chars('o', 'u', 'g', 'r'),
+        open_type_tag::from_chars('g', 'a', 'r', 'a'),
+        open_type_tag::from_chars('s', 'i', 'd', 't'),
+        open_type_tag::from_chars('s', 'y', 'r', 'c'),
+        open_type_tag::from_chars('t', 'h', 'a', 'a'),
+        open_type_tag::from_chars('n', 'k', 'o', 'o'),
+        open_type_tag::from_chars('a', 'd', 'l', 'm'),
+        open_type_tag::from_chars('r', 'o', 'h', 'g')};
+    for (const auto script : right_to_left_scripts) {
+        require(try_resolve_open_type_shaping_route(
+            plain_font, script, shaping_direction::unspecified, route, &error));
+        require(route.direction == shaping_direction::right_to_left);
+        require(try_resolve_open_type_shaping_route(
+            plain_font, script, shaping_direction::left_to_right, route, &error));
+        require(route.direction == shaping_direction::left_to_right);
+    }
+    // Old Hungarian, Old Italic, Runic and Tifinagh run either way.
+    constexpr std::array left_to_right_scripts{
+        open_type_tag::from_chars('l', 'a', 't', 'n'),
+        open_type_tag::from_chars('g', 'r', 'e', 'k'),
+        open_type_tag::from_chars('m', 'o', 'n', 'g'),
+        open_type_tag::from_chars('p', 'h', 'a', 'g'),
+        open_type_tag::from_chars('i', 't', 'a', 'l'),
+        open_type_tag::from_chars('r', 'u', 'n', 'r'),
+        open_type_tag::from_chars('t', 'f', 'n', 'g'),
+        open_type_tag::from_chars('h', 'u', 'n', 'g')};
+    for (const auto script : left_to_right_scripts) {
+        require(try_resolve_open_type_shaping_route(
+            plain_font, script, shaping_direction::unspecified, route, &error));
+        require(route.direction == shaping_direction::left_to_right);
+    }
     const std::array mark_tables{table_data{
         open_type_tag::from_chars('G', 'P', 'O', 'S'),
         make_feature_table(open_type_tag::from_chars('m', 'a', 'r', 'k'))}};

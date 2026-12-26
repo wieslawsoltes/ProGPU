@@ -12118,6 +12118,30 @@
       "pattern": "enum\\ class\\ arabic_substitution_stage\\ :\\ std::uint8_t\\ \\{"
     },
     {
+      "id": "src.text.text_progpu_native_shaping_route_default_direction",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_shaping_route.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "tag\\('g', 'a', 'r', 'a'\\), tag\\('s', 'i', 'd', 't'\\)\\};"
+    },
+    {
+      "id": "src.text.text_managed_shaper_default_direction",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "or \"chrs\" or \"yezi\" or \"ougr\" or \"gara\" or \"sidt\""
+    },
+    {
+      "id": "src.text.text_rust_native_route_default_direction",
+      "file": "src/ProGPU.Rust/src/text/native_pipeline/complex/route.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "else if RIGHT_TO_LEFT\\.contains\\(&script\\.bytes\\(\\)\\) \\{"
+    },
+    {
+      "id": "src.text.text_rust_managed_pipeline_default_direction",
+      "file": "src/ProGPU.Rust/src/text/managed_pipeline.rs",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_shaping_route_default_direction",
+      "pattern": "if writes_right_to_left\\(&unicode_script\\) \\{"
+    },
+    {
       "id": "src.text.text_progpu_native_open_type_use",
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_use_module_exports_contract",
