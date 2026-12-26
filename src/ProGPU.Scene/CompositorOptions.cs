@@ -38,6 +38,16 @@ public sealed record CompositorOptions
 
     public bool EnableGpuHitTesting { get; init; } = true;
 
+    /// <summary>
+    /// When <see cref="EnableGpuHitTesting"/> is enabled, defers CPU hit-test
+    /// primitive collection and GPU hit-test index upload until a hit-test query
+    /// or <see cref="Compositor.LastHitTestIndex"/> /
+    /// <see cref="Compositor.LastHitTestDeviceIndex"/> access actually occurs.
+    /// Keeps animation-only frames free of hit-test index overhead and allows
+    /// damage culling and incremental scene pages to run at full speed.
+    /// </summary>
+    public bool DeferGpuHitTestIndexToQuery { get; init; }
+
     public bool EnableCompiledSceneCache { get; init; } = true;
 
     /// <summary>
@@ -103,6 +113,59 @@ public sealed record CompositorOptions
     /// never dropped; surplus returned textures are released after submission.
     /// </summary>
     public int MaximumPooledMaskTextures { get; init; } = 128;
+
+    /// <summary>
+    /// Automatically promotes settled translating container subtrees into a
+    /// bounded-VRAM GPU texture cache so translating cards and scrolling items
+    /// replay as a single textured quad without changing visual output.
+    /// </summary>
+    public bool EnableAutoLayerCache { get; init; } = true;
+
+    /// <summary>
+    /// Maximum GPU texture memory budget in bytes retained by the automatic
+    /// translating-subtree layer cache.
+    /// </summary>
+    public long AutoLayerCacheBudgetBytes { get; init; } = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// Consecutive content-stable frames required before a translating or
+    /// high-complexity static subtree qualifies for automatic layer caching.
+    /// </summary>
+    public int AutoLayerCacheMinStableFrames { get; init; } = 4;
+
+    /// <summary>
+    /// Number of compositor frames an unused automatic cached layer is kept
+    /// before eviction.
+    /// </summary>
+    public int AutoLayerCacheIdleEvictFrames { get; init; } = 120;
+
+    /// <summary>
+    /// Evaluates single-primitive isotropic rounded-rectangle <see cref="DropShadowEffect"/>
+    /// visuals analytically in the main vector pass (Evan Wallace closed-form Gaussian
+    /// rounded-box integral) instead of allocating per-visual offscreen blur textures.
+    /// </summary>
+    public bool EnableAnalyticDropShadowFastPath { get; init; } = true;
+
+    /// <summary>
+    /// Elides redundant axis-aligned clip pushes when a visual's clip strictly
+    /// contains the active clip or strictly encloses its conservative subtree bounds,
+    /// preserving GPU draw-call batching without altering pixels.
+    /// </summary>
+    public bool EnableLazyClipElision { get; init; } = true;
+
+    /// <summary>
+    /// Enables multi-threaded horizontal band compilation for large pure-vector
+    /// retained visual trees using a persistent spin-then-park worker pool and
+    /// adaptive row-cost balancing. Unsupported scopes automatically fall back
+    /// to canonical single-threaded compilation.
+    /// </summary>
+    public bool EnableParallelBanding { get; init; } = true;
+
+    /// <summary>
+    /// Minimum child/visual count heuristic before parallel horizontal band
+    /// compilation is attempted on full-frame redraws.
+    /// </summary>
+    public int ParallelBandingMinVisuals { get; init; } = 256;
 
     public bool PrecompileBasePipelines { get; init; }
 
@@ -201,6 +264,26 @@ public sealed record CompositorOptions
         {
             throw new ArgumentOutOfRangeException(
                 nameof(MaximumPooledMaskTextures));
+        }
+        if (AutoLayerCacheBudgetBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(AutoLayerCacheBudgetBytes));
+        }
+        if (AutoLayerCacheMinStableFrames <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(AutoLayerCacheMinStableFrames));
+        }
+        if (AutoLayerCacheIdleEvictFrames <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(AutoLayerCacheIdleEvictFrames));
+        }
+        if (ParallelBandingMinVisuals <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(ParallelBandingMinVisuals));
         }
     }
 }

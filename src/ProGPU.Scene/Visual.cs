@@ -162,6 +162,7 @@ public class Visual
     private bool _isDirty = true;
     private long _changeVersion;
     private long _renderContentVersion;
+    private long _subtreeContentVersion;
     private long _treeVersion;
     public virtual bool HasTemplate => false;
     private Vector3 _scale = Vector3.One;
@@ -173,6 +174,15 @@ public class Visual
     private VisualColdState? _coldState;
     private int _activeAnimationSubtreeCount;
     private bool _hasActiveCustomAnimation;
+    private bool _subtreeLocalBoundsValid;
+    private bool _hasFiniteSubtreeLocalBounds;
+    private bool _unclippedSubtreeExceedsOwnClip;
+    private Rect _cachedSubtreeLocalBounds;
+
+    internal bool SubtreeFitsStrictlyInsideOwnClip =>
+        _subtreeLocalBoundsValid &&
+        _hasFiniteSubtreeLocalBounds &&
+        !_unclippedSubtreeExceedsOwnClip;
 
     public EffectBase? Effect
     {
@@ -290,6 +300,8 @@ public class Visual
                 if (_activeAnimationSubtreeCount != 0)
                     oldParent?.AdjustActiveAnimationSubtreeCount(-_activeAnimationSubtreeCount);
                 _parent = value;
+                oldParent?.InvalidateSubtreeBounds();
+                _parent?.InvalidateSubtreeBounds();
                 if (_activeAnimationSubtreeCount != 0)
                     _parent?.AdjustActiveAnimationSubtreeCount(_activeAnimationSubtreeCount);
                 OnParentChanged(oldParent, _parent);
@@ -309,7 +321,7 @@ public class Visual
             if (_offset != value)
             {
                 _offset = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -322,7 +334,7 @@ public class Visual
             if (_isVisible != value)
             {
                 _isVisible = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -350,7 +362,7 @@ public class Visual
             if (_opacity != value)
             {
                 _opacity = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -363,7 +375,7 @@ public class Visual
             if (_transform != value)
             {
                 _transform = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -386,6 +398,7 @@ public class Visual
 
     public long ChangeVersion => _changeVersion;
     public long TreeVersion => _treeVersion;
+    public long SubtreeContentVersion => _subtreeContentVersion;
 
     internal long RenderContentVersion => _renderContentVersion;
 
@@ -463,7 +476,7 @@ public class Visual
                 {
                     state.LayerCacheSnapsToDevicePixels = false;
                 }
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -476,7 +489,7 @@ public class Visual
             if (_scale != value)
             {
                 _scale = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -489,7 +502,7 @@ public class Visual
             if (_rotation != value)
             {
                 _rotation = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -502,7 +515,7 @@ public class Visual
             if (_centerPoint != value)
             {
                 _centerPoint = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -515,7 +528,7 @@ public class Visual
             if (_renderTransformOrigin != value)
             {
                 _renderTransformOrigin = value;
-                InvalidateVisualState();
+                InvalidatePlacementState();
             }
         }
     }
@@ -527,6 +540,18 @@ public class Visual
         set => GetOrCreateColdState().LayerTextureSuppressesClearType = value;
     }
 
+    internal long LayerTextureSubtreeContentVersion
+    {
+        get => _coldState?.LayerTextureSubtreeContentVersion ?? -1L;
+        set => GetOrCreateColdState().LayerTextureSubtreeContentVersion = value;
+    }
+
+    internal bool LayerTextureHasUntrackedDrawingVisual
+    {
+        get => _coldState?.LayerTextureHasUntrackedDrawingVisual ?? false;
+        set => GetOrCreateColdState().LayerTextureHasUntrackedDrawingVisual = value;
+    }
+
     public GpuTexture? LayerTexture
     {
         get => _coldState?.LayerTexture;
@@ -535,7 +560,11 @@ public class Visual
             if (value is null)
             {
                 if (_coldState is { } state)
+                {
                     state.LayerTexture = null;
+                    state.LayerTextureSubtreeContentVersion = -1L;
+                    state.LayerTextureHasUntrackedDrawingVisual = false;
+                }
             }
             else
             {
@@ -766,6 +795,27 @@ public class Visual
         InvalidateCore(invalidateRenderContent: false);
     }
 
+    /// <summary>
+    /// Invalidates self placement/opacity/visibility state without bumping this
+    /// visual's own <see cref="SubtreeContentVersion"/>, while still bumping
+    /// every ancestor's <see cref="SubtreeContentVersion"/> because moving or
+    /// fading a child changes its ancestors' rasterized output.
+    /// </summary>
+    protected void InvalidatePlacementState()
+    {
+        unchecked
+        {
+            _changeVersion++;
+            if (_changeVersion < 0)
+            {
+                _changeVersion = 1;
+            }
+        }
+
+        _isDirty = true;
+        Parent?.InvalidateCore(invalidateRenderContent: false);
+    }
+
     private void InvalidateCore(bool invalidateRenderContent)
     {
         unchecked
@@ -774,6 +824,12 @@ public class Visual
             if (_changeVersion < 0)
             {
                 _changeVersion = 1;
+            }
+
+            _subtreeContentVersion++;
+            if (_subtreeContentVersion < 0)
+            {
+                _subtreeContentVersion = 1;
             }
 
             if (invalidateRenderContent)
@@ -787,7 +843,329 @@ public class Visual
         }
 
         _isDirty = true;
+        _subtreeLocalBoundsValid = false;
+        if (this is ContainerVisual container)
+        {
+            container._childSpatialHierarchyValid = false;
+        }
         Parent?.InvalidateCore(invalidateRenderContent: false);
+    }
+
+    internal void InvalidateSubtreeBounds()
+    {
+        for (Visual? current = this; current != null; current = current._parent)
+        {
+            bool changed = false;
+            if (current._subtreeLocalBoundsValid)
+            {
+                current._subtreeLocalBoundsValid = false;
+                changed = true;
+            }
+            if (current is ContainerVisual container && container._childSpatialHierarchyValid)
+            {
+                container._childSpatialHierarchyValid = false;
+                changed = true;
+            }
+            if (!changed)
+            {
+                break;
+            }
+        }
+    }
+
+    internal bool TryGetConservativeSubtreeLocalBounds(out Rect bounds)
+    {
+        if (_subtreeLocalBoundsValid)
+        {
+            bounds = _cachedSubtreeLocalBounds;
+            return _hasFiniteSubtreeLocalBounds;
+        }
+
+        if (Effect != null ||
+            OpacityMask != null ||
+            HasTemplate ||
+            (this is DrawingVisual dv && dv.Context.Commands.Count != 0))
+        {
+            _subtreeLocalBoundsValid = true;
+            _hasFiniteSubtreeLocalBounds = false;
+            _cachedSubtreeLocalBounds = default;
+            bounds = default;
+            return false;
+        }
+
+        Rect? localBounds = LocalRenderBounds;
+        if (!localBounds.HasValue)
+        {
+            bool knownEmptyLocal =
+                GetType() == typeof(ContainerVisual) ||
+                (this is IOwnedRenderCommandCache owned && !owned.HasRenderCommands) ||
+                this is DrawingVisual;
+            if (!knownEmptyLocal)
+            {
+                _subtreeLocalBoundsValid = true;
+                _hasFiniteSubtreeLocalBounds = false;
+                _cachedSubtreeLocalBounds = default;
+                bounds = default;
+                return false;
+            }
+        }
+
+        bool hasRect = false;
+        float minX = float.PositiveInfinity;
+        float minY = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity;
+        float maxY = float.NegativeInfinity;
+
+        if (localBounds is { } local)
+        {
+            if (!IsFiniteBoundsRect(local))
+            {
+                _subtreeLocalBoundsValid = true;
+                _hasFiniteSubtreeLocalBounds = false;
+                _cachedSubtreeLocalBounds = default;
+                bounds = default;
+                return false;
+            }
+
+            if (local.Width > 0f && local.Height > 0f)
+            {
+                minX = local.X;
+                minY = local.Y;
+                maxX = local.X + local.Width;
+                maxY = local.Y + local.Height;
+                hasRect = true;
+            }
+        }
+
+        if (this is ContainerVisual container)
+        {
+            var children = container.Children;
+            int count = children.Count;
+            bool buildHierarchy = count >= ContainerVisual.SpatialHierarchyMinChildren;
+            int rangeCount = buildHierarchy ? (count + ContainerVisual.SpatialRangeSize - 1) >> ContainerVisual.SpatialRangeShift : 0;
+            int blockCount = buildHierarchy ? (rangeCount + ContainerVisual.SpatialBlockSize - 1) >> ContainerVisual.SpatialBlockShift : 0;
+            Rect[]? rangeBounds = null;
+            Rect[]? blockBounds = null;
+            if (buildHierarchy)
+            {
+                container.EnsureSpatialHierarchyStorage(rangeCount, blockCount, out rangeBounds, out blockBounds);
+            }
+            else
+            {
+                container._childSpatialHierarchyValid = false;
+            }
+
+            float rMinX = float.PositiveInfinity, rMinY = float.PositiveInfinity;
+            float rMaxX = float.NegativeInfinity, rMaxY = float.NegativeInfinity;
+            bool rHasRect = false;
+
+            for (int i = 0; i < count; i++)
+            {
+                Visual child = children[i];
+                if (child.IsVisible && child.Opacity > 0.0001f)
+                {
+                    if (!child.TryGetConservativeSubtreeLocalBounds(out Rect childBounds))
+                    {
+                        container._childSpatialHierarchyValid = false;
+                        _subtreeLocalBoundsValid = true;
+                        _hasFiniteSubtreeLocalBounds = false;
+                        _cachedSubtreeLocalBounds = default;
+                        bounds = default;
+                        return false;
+                    }
+
+                    if (childBounds.Width > 0f && childBounds.Height > 0f)
+                    {
+                        float cMinX, cMinY, cMaxX, cMaxY;
+                        if (child._scale == Vector3.One &&
+                            child._rotation == 0f &&
+                            child._transform == Matrix4x4.Identity)
+                        {
+                            float ox = child._offset.X;
+                            float oy = child._offset.Y;
+                            if (!float.IsFinite(ox) || !float.IsFinite(oy))
+                            {
+                                container._childSpatialHierarchyValid = false;
+                                _subtreeLocalBoundsValid = true;
+                                _hasFiniteSubtreeLocalBounds = false;
+                                _cachedSubtreeLocalBounds = default;
+                                bounds = default;
+                                return false;
+                            }
+                            cMinX = childBounds.X + ox;
+                            cMinY = childBounds.Y + oy;
+                            cMaxX = cMinX + childBounds.Width;
+                            cMaxY = cMinY + childBounds.Height;
+                        }
+                        else
+                        {
+                            Matrix4x4 childTransform = child.GetLocalTransform();
+                            if (!IsFiniteAffine2DLocal(childTransform))
+                            {
+                                container._childSpatialHierarchyValid = false;
+                                _subtreeLocalBoundsValid = true;
+                                _hasFiniteSubtreeLocalBounds = false;
+                                _cachedSubtreeLocalBounds = default;
+                                bounds = default;
+                                return false;
+                            }
+                            Vector2 p0 = Vector2.Transform(new Vector2(childBounds.X, childBounds.Y), childTransform);
+                            Vector2 p1 = Vector2.Transform(new Vector2(childBounds.X + childBounds.Width, childBounds.Y), childTransform);
+                            Vector2 p2 = Vector2.Transform(new Vector2(childBounds.X, childBounds.Y + childBounds.Height), childTransform);
+                            Vector2 p3 = Vector2.Transform(new Vector2(childBounds.X + childBounds.Width, childBounds.Y + childBounds.Height), childTransform);
+                            cMinX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
+                            cMaxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
+                            cMinY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
+                            cMaxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+                        }
+
+                        if (!hasRect)
+                        {
+                            minX = cMinX;
+                            minY = cMinY;
+                            maxX = cMaxX;
+                            maxY = cMaxY;
+                            hasRect = true;
+                        }
+                        else
+                        {
+                            if (cMinX < minX) minX = cMinX;
+                            if (cMinY < minY) minY = cMinY;
+                            if (cMaxX > maxX) maxX = cMaxX;
+                            if (cMaxY > maxY) maxY = cMaxY;
+                        }
+
+                        if (buildHierarchy)
+                        {
+                            if (!rHasRect)
+                            {
+                                rMinX = cMinX;
+                                rMinY = cMinY;
+                                rMaxX = cMaxX;
+                                rMaxY = cMaxY;
+                                rHasRect = true;
+                            }
+                            else
+                            {
+                                if (cMinX < rMinX) rMinX = cMinX;
+                                if (cMinY < rMinY) rMinY = cMinY;
+                                if (cMaxX > rMaxX) rMaxX = cMaxX;
+                                if (cMaxY > rMaxY) rMaxY = cMaxY;
+                            }
+                        }
+                    }
+                }
+
+                if (buildHierarchy &&
+                    (((i + 1) & (ContainerVisual.SpatialRangeSize - 1)) == 0 || i == count - 1))
+                {
+                    int rangeIdx = i >> ContainerVisual.SpatialRangeShift;
+                    rangeBounds![rangeIdx] = rHasRect
+                        ? new Rect(rMinX, rMinY, rMaxX - rMinX, rMaxY - rMinY)
+                        : default;
+                    rMinX = float.PositiveInfinity;
+                    rMinY = float.PositiveInfinity;
+                    rMaxX = float.NegativeInfinity;
+                    rMaxY = float.NegativeInfinity;
+                    rHasRect = false;
+                }
+            }
+
+            if (buildHierarchy)
+            {
+                for (int b = 0; b < blockCount; b++)
+                {
+                    int rStart = b << ContainerVisual.SpatialBlockShift;
+                    int rEnd = Math.Min(rangeCount, rStart + ContainerVisual.SpatialBlockSize);
+                    float bMinX = float.PositiveInfinity, bMinY = float.PositiveInfinity;
+                    float bMaxX = float.NegativeInfinity, bMaxY = float.NegativeInfinity;
+                    bool bHasRect = false;
+                    for (int r = rStart; r < rEnd; r++)
+                    {
+                        Rect rb = rangeBounds![r];
+                        if (rb.Width <= 0f || rb.Height <= 0f)
+                        {
+                            continue;
+                        }
+                        if (!bHasRect)
+                        {
+                            bMinX = rb.X;
+                            bMinY = rb.Y;
+                            bMaxX = rb.X + rb.Width;
+                            bMaxY = rb.Y + rb.Height;
+                            bHasRect = true;
+                        }
+                        else
+                        {
+                            if (rb.X < bMinX) bMinX = rb.X;
+                            if (rb.Y < bMinY) bMinY = rb.Y;
+                            float rx2 = rb.X + rb.Width;
+                            float ry2 = rb.Y + rb.Height;
+                            if (rx2 > bMaxX) bMaxX = rx2;
+                            if (ry2 > bMaxY) bMaxY = ry2;
+                        }
+                    }
+                    blockBounds![b] = bHasRect
+                        ? new Rect(bMinX, bMinY, bMaxX - bMinX, bMaxY - bMinY)
+                        : default;
+                }
+                container._childSpatialRangeCount = rangeCount;
+                container._childSpatialBlockCount = blockCount;
+                container._childSpatialHierarchyValid = true;
+            }
+        }
+
+        bool exceedsOwnClip = false;
+        if (hasRect && _clipBounds is { } clip && IsFiniteBoundsRect(clip))
+        {
+            float clipRight = clip.X + clip.Width;
+            float clipBottom = clip.Y + clip.Height;
+            if (minX < clip.X || minY < clip.Y || maxX > clipRight || maxY > clipBottom)
+            {
+                exceedsOwnClip = true;
+            }
+            minX = MathF.Max(minX, clip.X);
+            minY = MathF.Max(minY, clip.Y);
+            maxX = MathF.Min(maxX, clipRight);
+            maxY = MathF.Min(maxY, clipBottom);
+            if (maxX <= minX || maxY <= minY)
+            {
+                hasRect = false;
+            }
+        }
+        else if (_clipBounds.HasValue)
+        {
+            exceedsOwnClip = true;
+        }
+
+        _unclippedSubtreeExceedsOwnClip = exceedsOwnClip;
+        _cachedSubtreeLocalBounds = hasRect
+            ? new Rect(minX, minY, maxX - minX, maxY - minY)
+            : default;
+        _hasFiniteSubtreeLocalBounds = true;
+        _subtreeLocalBoundsValid = true;
+        bounds = _cachedSubtreeLocalBounds;
+        return true;
+    }
+
+    private static bool IsFiniteBoundsRect(Rect rect) =>
+        float.IsFinite(rect.X) &&
+        float.IsFinite(rect.Y) &&
+        float.IsFinite(rect.Width) &&
+        float.IsFinite(rect.Height) &&
+        rect.Width >= 0f &&
+        rect.Height >= 0f;
+
+    private static bool IsFiniteAffine2DLocal(Matrix4x4 m)
+    {
+        const float eps = 0.0001f;
+        return float.IsFinite(m.M11) && float.IsFinite(m.M12) &&
+               float.IsFinite(m.M21) && float.IsFinite(m.M22) &&
+               float.IsFinite(m.M41) && float.IsFinite(m.M42) &&
+               MathF.Abs(m.M13) <= eps && MathF.Abs(m.M14) <= eps &&
+               MathF.Abs(m.M23) <= eps && MathF.Abs(m.M24) <= eps &&
+               MathF.Abs(m.M31) <= eps && MathF.Abs(m.M32) <= eps &&
+               MathF.Abs(m.M34) <= eps && MathF.Abs(m.M44 - 1f) <= eps;
     }
 
     public virtual void OnRender(DrawingContext context)
@@ -808,6 +1186,27 @@ public class Visual
 
     public Matrix4x4 GetLocalTransform(Vector2 offset)
     {
+        if (_scale == Vector3.One && _rotation == 0f)
+        {
+            if (_transform == Matrix4x4.Identity)
+            {
+                return Matrix4x4.CreateTranslation(offset.X, offset.Y, 0f);
+            }
+
+            if (_transform.M14 == 0f &&
+                _transform.M24 == 0f &&
+                _transform.M34 == 0f &&
+                _transform.M44 == 1f)
+            {
+                var affine = _transform;
+                affine.M41 += offset.X;
+                affine.M42 += offset.Y;
+                return affine;
+            }
+
+            return _transform * Matrix4x4.CreateTranslation(offset.X, offset.Y, 0f);
+        }
+
         Vector3 anchor = new Vector3(Size.X * RenderTransformOrigin.X, Size.Y * RenderTransformOrigin.Y, 0f);
         if (CenterPoint != Vector3.Zero)
         {
@@ -1029,7 +1428,14 @@ public class Visual
 
         if (changed)
         {
-            InvalidateCore(renderContentChanged);
+            if (renderContentChanged)
+            {
+                InvalidateCore(invalidateRenderContent: true);
+            }
+            else
+            {
+                InvalidatePlacementState();
+            }
         }
 
         if (completedProperties != null)
@@ -1063,6 +1469,8 @@ public class Visual
         public float LayerCacheRenderScale = 1f;
         public bool LayerCacheSnapsToDevicePixels;
         public bool LayerTextureSuppressesClearType;
+        public long LayerTextureSubtreeContentVersion = -1L;
+        public bool LayerTextureHasUntrackedDrawingVisual;
         public GpuTexture? LayerTexture;
     }
 
@@ -1074,9 +1482,70 @@ public class Visual
 
 public class ContainerVisual : Visual
 {
+    internal const int SpatialRangeSize = 64;
+    internal const int SpatialRangeShift = 6;
+    internal const int SpatialBlockSize = 64;
+    internal const int SpatialBlockShift = 6;
+    internal const int SpatialHierarchyMinChildren = 128;
+
     private List<Visual>? _children;
     private readonly object _childrenLock = new();
     private int _topmostChildCount;
+    internal bool _childSpatialHierarchyValid;
+    internal Rect[]? _childSpatialRangeBounds;
+    internal Rect[]? _childSpatialBlockBounds;
+    internal int _childSpatialRangeCount;
+    internal int _childSpatialBlockCount;
+
+    internal void EnsureSpatialHierarchyStorage(
+        int rangeCount,
+        int blockCount,
+        out Rect[] rangeBounds,
+        out Rect[] blockBounds)
+    {
+        if (_childSpatialRangeBounds == null || _childSpatialRangeBounds.Length < rangeCount)
+        {
+            _childSpatialRangeBounds = new Rect[rangeCount];
+        }
+        if (_childSpatialBlockBounds == null || _childSpatialBlockBounds.Length < blockCount)
+        {
+            _childSpatialBlockBounds = new Rect[blockCount];
+        }
+        rangeBounds = _childSpatialRangeBounds;
+        blockBounds = _childSpatialBlockBounds;
+    }
+
+    internal bool TryGetChildSpatialHierarchy(
+        out Rect[] rangeBounds,
+        out int rangeCount,
+        out Rect[] blockBounds,
+        out int blockCount)
+    {
+        if (!_childSpatialHierarchyValid &&
+            _children is { Count: >= SpatialHierarchyMinChildren })
+        {
+            TryGetConservativeSubtreeLocalBounds(out _);
+        }
+
+        if (_childSpatialHierarchyValid &&
+            _childSpatialRangeBounds != null &&
+            _childSpatialBlockBounds != null &&
+            _childSpatialRangeCount > 0 &&
+            _childSpatialBlockCount > 0)
+        {
+            rangeBounds = _childSpatialRangeBounds;
+            rangeCount = _childSpatialRangeCount;
+            blockBounds = _childSpatialBlockBounds;
+            blockCount = _childSpatialBlockCount;
+            return true;
+        }
+
+        rangeBounds = Array.Empty<Rect>();
+        rangeCount = 0;
+        blockBounds = Array.Empty<Rect>();
+        blockCount = 0;
+        return false;
+    }
 
     public IReadOnlyList<Visual> Children =>
         _children is null

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace ProGPU.Backend.Native;
 
@@ -4318,14 +4319,24 @@ public delegate int NativeBandRecordCallback(
     ref NativeSceneStreamBuilder builder);
 
 /// <summary>
-/// Reusable managed per-band native scene recorder that recycles per-band stream byte buffers
-/// across frames so each horizontal strip only serializes commands intersecting <c>[y0, y1)</c>.
+/// Reusable managed per-band native scene recorder that recycles pinned per-band
+/// stream byte buffers across frames so each horizontal strip only serializes
+/// commands intersecting <c>[y0, y1)</c>. Supports both sequential and parallel
+/// multi-threaded band recording with FerroUI-style adaptive row-cost balancing.
 /// </summary>
 public sealed class NativeBandSceneRecorder
 {
+    private const int AdaptiveBandRowAlign = 16;
+    private const int AdaptiveBandMinHeight = 64;
+    private const int AdaptiveBandSpinCount = 32;
+
     private readonly ulong _baseSceneId;
     private readonly List<byte[]> _buffers = new();
     private readonly List<NativeRecordedBand> _recorded = new();
+    private uint[]? _adaptiveSplits;
+    private double[]? _adaptiveEmaCosts;
+    private uint _adaptiveHeight;
+    private int _adaptiveBandCount;
 
     public NativeBandSceneRecorder(ulong baseSceneId = 1UL)
     {
@@ -4409,7 +4420,7 @@ public sealed class NativeBandSceneRecorder
 
         while (_buffers.Count < totalBands)
         {
-            _buffers.Add(new byte[requiredBytes]);
+            _buffers.Add(GC.AllocateArray<byte>(requiredBytes, pinned: true));
         }
 
         for (int i = 0; i < totalBands; i++)
@@ -4427,7 +4438,7 @@ public sealed class NativeBandSceneRecorder
             }
             if (_buffers[i].Length < requiredBytes)
             {
-                _buffers[i] = new byte[requiredBytes];
+                _buffers[i] = GC.AllocateArray<byte>(requiredBytes, pinned: true);
             }
             ulong sceneId = _baseSceneId + (ulong)i;
             var builder = new NativeSceneStreamBuilder(
@@ -4451,5 +4462,302 @@ public sealed class NativeBandSceneRecorder
         return CollectionsMarshal.AsSpan(_recorded);
     }
 
+    /// <summary>
+    /// Records every active horizontal band intersecting <c>[dirtyTop, dirtyBottom)</c>
+    /// in parallel across worker threads into pinned per-band buffers, updating
+    /// FerroUI-style adaptive row-cost split positions (<c>BandBalance</c>) across
+    /// frames so uneven scenes converge toward balanced per-core times.
+    /// The <paramref name="recordBand"/> callback must be safe for concurrent invocation
+    /// across disjoint band indices.
+    /// </summary>
+    public ReadOnlySpan<NativeRecordedBand> RecordInBandsParallel(
+        uint height,
+        int bandCount,
+        ulong generation,
+        int commandCapacityPerBand,
+        int resourceCapacityPerBand,
+        int arenaCapacityPerBand,
+        NativeBandRecordCallback recordBand,
+        int? dirtyTop = null,
+        int? dirtyBottom = null,
+        uint align = AdaptiveBandRowAlign,
+        uint minBandHeight = AdaptiveBandMinHeight)
+    {
+        ArgumentNullException.ThrowIfNull(recordBand);
+        if (height == 0U)
+        {
+            throw new ArgumentOutOfRangeException(nameof(height));
+        }
+        if (generation == 0UL)
+        {
+            throw new ArgumentOutOfRangeException(nameof(generation));
+        }
+
+        uint[] splits = GetOrInitAdaptiveSplits(height, bandCount, align, minBandHeight);
+        int totalBands = splits.Length - 1;
+        if (totalBands <= 1)
+        {
+            return RecordInBands(
+                height,
+                1,
+                generation,
+                commandCapacityPerBand,
+                resourceCapacityPerBand,
+                arenaCapacityPerBand,
+                recordBand,
+                dirtyTop,
+                dirtyBottom,
+                align,
+                minBandHeight);
+        }
+
+        _recorded.Clear();
+        int requiredBytes = NativeSceneStreamBuilder.GetRequiredBufferSize(
+            commandCapacityPerBand,
+            resourceCapacityPerBand,
+            arenaCapacityPerBand);
+
+        while (_buffers.Count < totalBands)
+        {
+            _buffers.Add(GC.AllocateArray<byte>(requiredBytes, pinned: true));
+        }
+        for (int i = 0; i < totalBands; i++)
+        {
+            if (_buffers[i].Length < requiredBytes)
+            {
+                _buffers[i] = GC.AllocateArray<byte>(requiredBytes, pinned: true);
+            }
+        }
+
+        var writtenCounts = new int[totalBands];
+        var elapsedTicks = new long[totalBands];
+        var activeMask = new bool[totalBands];
+        int activeCount = 0;
+        for (int i = 0; i < totalBands; i++)
+        {
+            uint y0 = splits[i];
+            uint y1 = splits[i + 1];
+            if (y1 <= y0)
+            {
+                continue;
+            }
+            if (dirtyTop.HasValue && dirtyBottom.HasValue &&
+                ((long)y1 <= dirtyTop.Value || (long)y0 >= dirtyBottom.Value))
+            {
+                continue;
+            }
+            activeMask[i] = true;
+            activeCount++;
+        }
+
+        if (activeCount <= 1)
+        {
+            for (int i = 0; i < totalBands; i++)
+            {
+                if (!activeMask[i]) continue;
+                uint y0 = splits[i];
+                uint y1 = splits[i + 1];
+                ulong sceneId = _baseSceneId + (ulong)i;
+                var builder = new NativeSceneStreamBuilder(
+                    _buffers[i],
+                    sceneId,
+                    generation,
+                    commandCapacityPerBand,
+                    resourceCapacityPerBand);
+                int written = recordBand(i, y0, y1, ref builder);
+                if (written > 0)
+                {
+                    _recorded.Add(new NativeRecordedBand(
+                        i, y0, y1, new ReadOnlyMemory<byte>(_buffers[i], 0, written), sceneId, generation));
+                }
+            }
+            return CollectionsMarshal.AsSpan(_recorded);
+        }
+
+        Exception? capturedException = null;
+        int remaining = activeCount - 1;
+        int firstActive = -1;
+        for (int i = 0; i < totalBands; i++)
+        {
+            if (!activeMask[i]) continue;
+            if (firstActive < 0)
+            {
+                firstActive = i;
+                continue;
+            }
+            int bandIndex = i;
+            ThreadPool.UnsafeQueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    ulong sceneId = _baseSceneId + (ulong)bandIndex;
+                    var builder = new NativeSceneStreamBuilder(
+                        _buffers[bandIndex],
+                        sceneId,
+                        generation,
+                        commandCapacityPerBand,
+                        resourceCapacityPerBand);
+                    writtenCounts[bandIndex] = recordBand(bandIndex, splits[bandIndex], splits[bandIndex + 1], ref builder);
+                    elapsedTicks[bandIndex] = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.CompareExchange(ref capturedException, ex, null);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref remaining);
+                }
+            }, null);
+        }
+
+        if (firstActive >= 0)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            ulong sceneId = _baseSceneId + (ulong)firstActive;
+            var builder = new NativeSceneStreamBuilder(
+                _buffers[firstActive],
+                sceneId,
+                generation,
+                commandCapacityPerBand,
+                resourceCapacityPerBand);
+            writtenCounts[firstActive] = recordBand(firstActive, splits[firstActive], splits[firstActive + 1], ref builder);
+            elapsedTicks[firstActive] = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        }
+
+        int spins = 0;
+        while (Volatile.Read(ref remaining) > 0)
+        {
+            if (spins < AdaptiveBandSpinCount)
+            {
+                Thread.SpinWait(20);
+                spins++;
+            }
+            else
+            {
+                Thread.Yield();
+            }
+        }
+
+        if (capturedException != null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(capturedException).Throw();
+        }
+
+        for (int i = 0; i < totalBands; i++)
+        {
+            if (writtenCounts[i] > 0)
+            {
+                _recorded.Add(new NativeRecordedBand(
+                    i,
+                    splits[i],
+                    splits[i + 1],
+                    new ReadOnlyMemory<byte>(_buffers[i], 0, writtenCounts[i]),
+                    _baseSceneId + (ulong)i,
+                    generation));
+            }
+        }
+
+        if (!dirtyTop.HasValue && !dirtyBottom.HasValue)
+        {
+            UpdateAdaptiveSplits(elapsedTicks, align == 0U ? 1U : align, minBandHeight == 0U ? 1U : minBandHeight);
+        }
+
+        return CollectionsMarshal.AsSpan(_recorded);
+    }
+
+    private uint[] GetOrInitAdaptiveSplits(uint height, int requestedBands, uint align, uint minBandHeight)
+    {
+        if (_adaptiveSplits == null || _adaptiveHeight != height || _adaptiveBandCount != requestedBands)
+        {
+            _adaptiveSplits = ComputeBandSplits(height, requestedBands, align, minBandHeight);
+            _adaptiveEmaCosts = new double[Math.Max(1, _adaptiveSplits.Length - 1)];
+            _adaptiveHeight = height;
+            _adaptiveBandCount = requestedBands;
+        }
+        return _adaptiveSplits;
+    }
+
+    private void UpdateAdaptiveSplits(long[] elapsedTicks, uint align, uint minBandHeight)
+    {
+        uint[]? splits = _adaptiveSplits;
+        double[]? ema = _adaptiveEmaCosts;
+        if (splits == null || ema == null || ema.Length < 2)
+        {
+            return;
+        }
+
+        int count = ema.Length;
+        double total = 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            double sample = Math.Max(1.0, elapsedTicks[i]);
+            ema[i] = ema[i] <= 0.0 ? sample : (ema[i] * 0.75 + sample * 0.25);
+            total += ema[i];
+        }
+
+        double target = total / count;
+        for (int i = 1; i < count; i++)
+        {
+            double diff = ema[i] - ema[i - 1];
+            if (Math.Abs(diff) < target * 0.12)
+            {
+                continue;
+            }
+            long step = diff > 0 ? align : -(long)align;
+            long candidate = (long)splits[i] + step;
+            uint minY = splits[i - 1] + minBandHeight;
+            uint maxY = splits[i + 1] > minBandHeight ? splits[i + 1] - minBandHeight : minY;
+            if (candidate >= minY && candidate <= maxY)
+            {
+                splits[i] = (uint)candidate;
+            }
+        }
+    }
+
     public ReadOnlySpan<NativeRecordedBand> Bands => CollectionsMarshal.AsSpan(_recorded);
+}
+
+/// <summary>
+/// Pinned unmanaged-visible shared-memory ring buffer (FerroUI C-ABI zero-copy
+/// command ring pattern) allowing managed producers to serialize native scene
+/// streams directly into pinned memory and submit via a single raw pointer FFI
+/// call with zero per-frame <c>GCHandle</c> pinning or heap copies.
+/// </summary>
+public sealed unsafe class NativeSharedCommandRing
+{
+    public const int DefaultCapacityBytes = 512 * 1024;
+    private readonly byte[] _pinnedBuffer;
+    private readonly byte* _pinnedPointer;
+
+    public NativeSharedCommandRing(int capacityBytes = DefaultCapacityBytes)
+    {
+        if (capacityBytes < 256)
+        {
+            throw new ArgumentOutOfRangeException(nameof(capacityBytes));
+        }
+        int aligned = (capacityBytes + 7) & ~7;
+        _pinnedBuffer = GC.AllocateArray<byte>(aligned, pinned: true);
+        _pinnedPointer = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(_pinnedBuffer));
+    }
+
+    public int CapacityBytes => _pinnedBuffer.Length;
+    public byte* PinnedPointer => _pinnedPointer;
+    public Span<byte> Buffer => _pinnedBuffer.AsSpan();
+    public ReadOnlyMemory<byte> Slice(int length) => new(_pinnedBuffer, 0, length);
+
+    public NativeSceneStreamBuilder CreateBuilder(
+        ulong sceneId,
+        ulong generation,
+        int commandCapacity,
+        int resourceCapacity)
+    {
+        return new NativeSceneStreamBuilder(
+            _pinnedBuffer,
+            sceneId,
+            generation,
+            commandCapacity,
+            resourceCapacity);
+    }
 }

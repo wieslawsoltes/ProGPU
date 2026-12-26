@@ -752,16 +752,40 @@ public unsafe partial class Compositor : IDisposable
 
     private readonly List<StaticTextRecord> _compiledTextRecords = new();
     private readonly GpuRenderCommandHitTestCacheBuilder _hitTestCacheBuilder;
+    private GpuHitTestIndex? _lastHitTestIndex;
     private GpuHitTestDeviceIndex? _lastHitTestDeviceIndex;
     private bool _suspendHitTestCacheWrites;
+    private Visual? _deferredHitTestRoot;
+    private readonly List<Visual> _deferredHitTestExternalLayers = new();
+    private Visual? _deferredHitTestToolTip;
+    private bool _deferredHitTestPending;
+
+    private bool ShouldCollectHitTestDuringRender =>
+        Options.EnableGpuHitTesting && !Options.DeferGpuHitTestIndexToQuery;
 
     public CompositorMetrics Metrics { get; private set; }
 
-    public GpuHitTestIndex? LastHitTestIndex { get; private set; }
-    public GpuHitTestDeviceIndex? LastHitTestDeviceIndex => _lastHitTestDeviceIndex;
+    public GpuHitTestIndex? LastHitTestIndex
+    {
+        get
+        {
+            EnsureDeferredHitTestIndexBuilt();
+            return _lastHitTestIndex;
+        }
+    }
+
+    public GpuHitTestDeviceIndex? LastHitTestDeviceIndex
+    {
+        get
+        {
+            EnsureDeferredHitTestIndexBuilt();
+            return _lastHitTestDeviceIndex;
+        }
+    }
 
     public bool TryHitTestPoint(Vector2 point, out GpuHitTestResult result)
     {
+        EnsureDeferredHitTestIndexBuilt();
         if (_lastHitTestDeviceIndex == null)
         {
             result = default;
@@ -777,6 +801,7 @@ public unsafe partial class Compositor : IDisposable
         out int hitCount,
         out GpuHitTestResult summary)
     {
+        EnsureDeferredHitTestIndexBuilt();
         if (_lastHitTestDeviceIndex == null)
         {
             hitCount = 0;
@@ -801,6 +826,7 @@ public unsafe partial class Compositor : IDisposable
         out int hitCount,
         out GpuHitTestResult summary)
     {
+        EnsureDeferredHitTestIndexBuilt();
         if (_lastHitTestDeviceIndex == null)
         {
             hitCount = 0;
@@ -826,6 +852,7 @@ public unsafe partial class Compositor : IDisposable
         out int hitCount,
         out GpuHitTestResult summary)
     {
+        EnsureDeferredHitTestIndexBuilt();
         if (_lastHitTestDeviceIndex == null)
         {
             hitCount = 0;
@@ -848,7 +875,7 @@ public unsafe partial class Compositor : IDisposable
     {
         _lastHitTestDeviceIndex?.Dispose();
         _lastHitTestDeviceIndex = null;
-        LastHitTestIndex = index;
+        _lastHitTestIndex = index;
 
         if (GpuHitTestDeviceIndex.TryCreate(_context, index, out GpuHitTestDeviceIndex? deviceIndex))
         {
@@ -860,7 +887,301 @@ public unsafe partial class Compositor : IDisposable
     {
         _lastHitTestDeviceIndex?.Dispose();
         _lastHitTestDeviceIndex = null;
-        LastHitTestIndex = null;
+        _lastHitTestIndex = null;
+    }
+
+    private void ClearDeferredHitTestSnapshot()
+    {
+        _deferredHitTestPending = false;
+        _deferredHitTestRoot = null;
+        _deferredHitTestToolTip = null;
+        _deferredHitTestExternalLayers.Clear();
+    }
+
+    private void ScheduleDeferredHitTestSnapshot(
+        Visual root,
+        IReadOnlyList<Visual>? externalLayers,
+        Visual? activeToolTip)
+    {
+        _deferredHitTestRoot = root;
+        _deferredHitTestToolTip = activeToolTip;
+        _deferredHitTestExternalLayers.Clear();
+        if (externalLayers != null)
+        {
+            for (int i = 0; i < externalLayers.Count; i++)
+            {
+                _deferredHitTestExternalLayers.Add(externalLayers[i]);
+            }
+        }
+        _deferredHitTestPending = true;
+    }
+
+    private void EnsureDeferredHitTestIndexBuilt()
+    {
+        if (!_deferredHitTestPending ||
+            _isDisposed ||
+            !Options.EnableGpuHitTesting ||
+            _deferredHitTestRoot == null)
+        {
+            return;
+        }
+
+        _deferredHitTestPending = false;
+        bool savedSuspend = _suspendHitTestCacheWrites;
+        _suspendHitTestCacheWrites = false;
+        try
+        {
+            _hitTestCacheBuilder.Clear();
+            CaptureVisualTreeHitTestOnly(_deferredHitTestRoot, Matrix4x4.Identity);
+            for (int i = 0; i < _deferredHitTestExternalLayers.Count; i++)
+            {
+                CaptureVisualTreeHitTestOnly(_deferredHitTestExternalLayers[i], Matrix4x4.Identity);
+            }
+            if (_deferredHitTestToolTip != null)
+            {
+                CaptureVisualTreeHitTestOnly(_deferredHitTestToolTip, Matrix4x4.Identity);
+            }
+            PublishHitTestIndex();
+        }
+        finally
+        {
+            _suspendHitTestCacheWrites = savedSuspend;
+        }
+    }
+
+    private void CaptureVisualTreeHitTestOnly(Visual visual, Matrix4x4 parentTransform)
+    {
+        if (!visual.IsVisible)
+            return;
+        if (visual is ISourceGeometryHitTestCommands)
+        {
+            _hitTestCacheBuilder.AddSourceVisual(visual, parentTransform,
+                null, true, true, _sourceHitTestEmbeddedVisualObserver);
+            return;
+        }
+        if (visual.Opacity <= 0.0001f)
+            return;
+
+        Matrix4x4 globalTransform = visual.GetLocalTransform() * parentTransform;
+        bool hasClip = visual.ClipBounds.HasValue;
+        bool hasOuterClip = visual.OuterClipBounds.HasValue;
+        bool hasGeometryClip = visual.GeometryClip != null;
+        VisualCompositeClip? localCompositeClip = visual.LocalCompositeClip;
+        ReadOnlySpan<VisualCompositeClip> outerCompositeClips = visual.OuterCompositeClips;
+
+        if (hasClip)
+        {
+            PushHitTestClip(visual.ClipBounds.GetValueOrDefault(), globalTransform);
+        }
+        if (hasOuterClip)
+        {
+            PushHitTestClip(visual.OuterClipBounds.GetValueOrDefault(), parentTransform);
+        }
+        if (localCompositeClip is { } localClip)
+        {
+            Matrix4x4 transform = localClip.Transform * globalTransform;
+            if (localClip.Bounds.HasValue)
+            {
+                PushHitTestClip(localClip.Bounds.Value, transform);
+            }
+            else if (localClip.Geometry != null)
+            {
+                AddHitTestStateCommand(
+                    new RenderCommand { Type = RenderCommandType.PushGeometryClip, Path = localClip.Geometry },
+                    transform);
+            }
+        }
+        for (int index = 0; index < outerCompositeClips.Length; index++)
+        {
+            VisualCompositeClip clip = outerCompositeClips[index];
+            Matrix4x4 transform = clip.Transform * parentTransform;
+            if (clip.Bounds.HasValue)
+            {
+                PushHitTestClip(clip.Bounds.Value, transform);
+            }
+            else if (clip.Geometry != null)
+            {
+                AddHitTestStateCommand(
+                    new RenderCommand { Type = RenderCommandType.PushGeometryClip, Path = clip.Geometry },
+                    transform);
+            }
+        }
+        if (hasGeometryClip)
+        {
+            AddHitTestStateCommand(
+                new RenderCommand { Type = RenderCommandType.PushGeometryClip, Path = visual.GeometryClip },
+                globalTransform);
+        }
+
+        try
+        {
+            AddVisualHitTestBounds(visual, globalTransform);
+
+            bool isTemplated = visual.HasTemplate;
+            if (isTemplated && visual is ContainerVisual templatedContainer)
+            {
+                var templatedChildren = templatedContainer.Children;
+                for (int index = 0; index < templatedChildren.Count; index++)
+                {
+                    CaptureVisualTreeHitTestOnly(templatedChildren[index], globalTransform);
+                }
+            }
+
+            CaptureLocalCommandsHitTestOnly(visual, globalTransform);
+
+            if (!isTemplated && visual is ContainerVisual container)
+            {
+                var children = container.Children;
+                for (int index = 0; index < children.Count; index++)
+                {
+                    CaptureVisualTreeHitTestOnly(children[index], globalTransform);
+                }
+            }
+        }
+        finally
+        {
+            if (hasGeometryClip)
+            {
+                AddHitTestStateCommand(new RenderCommand { Type = RenderCommandType.PopGeometryClip }, Matrix4x4.Identity);
+            }
+            for (int index = outerCompositeClips.Length - 1; index >= 0; index--)
+            {
+                if (outerCompositeClips[index].Bounds.HasValue)
+                    PopHitTestClip();
+                else if (outerCompositeClips[index].Geometry != null)
+                    AddHitTestStateCommand(new RenderCommand { Type = RenderCommandType.PopGeometryClip }, Matrix4x4.Identity);
+            }
+            if (localCompositeClip is { } localClipToPop)
+            {
+                if (localClipToPop.Bounds.HasValue)
+                    PopHitTestClip();
+                else if (localClipToPop.Geometry != null)
+                    AddHitTestStateCommand(new RenderCommand { Type = RenderCommandType.PopGeometryClip }, Matrix4x4.Identity);
+            }
+            if (hasOuterClip) PopHitTestClip();
+            if (hasClip) PopHitTestClip();
+        }
+    }
+
+    private void CaptureLocalCommandsHitTestOnly(Visual node, Matrix4x4 globalTransform)
+    {
+        var owned = node as IOwnedRenderCommandCache;
+        if (owned != null && !owned.HasRenderCommands)
+        {
+            return;
+        }
+
+        DrawingContext? ctx = null;
+        bool returnPooled = false;
+        if (owned != null)
+        {
+            ctx = owned.GetOrUpdateRenderCommandCache();
+        }
+        else if (node.GetType() == typeof(DrawingVisual) && node is DrawingVisual directDrawing)
+        {
+            ctx = directDrawing.Context;
+        }
+        else if (node.GetType() != typeof(ContainerVisual))
+        {
+            ctx = GetDrawingContext();
+            returnPooled = true;
+            node.OnRender(ctx);
+        }
+
+        if (ctx == null || ctx.Commands.Count == 0)
+        {
+            if (returnPooled && ctx != null)
+            {
+                ctx.Clear();
+                ReleaseDrawingContext();
+            }
+            return;
+        }
+
+        try
+        {
+            var commands = ctx.Commands;
+            for (int i = 0; i < commands.Count; i++)
+            {
+                RenderCommand cmd = commands[i];
+                if (cmd.HitTestId == 0 && node is ISourceGeometryHitTestCommands)
+                    cmd.HitTestId = node.HitTestId;
+                Matrix4x4 activeTransform = cmd.UseGpuTransforms
+                    ? Matrix4x4.Identity
+                    : globalTransform;
+                if (cmd.Type != RenderCommandType.DrawPath && cmd.Transform != default)
+                {
+                    activeTransform = cmd.Transform * activeTransform;
+                }
+                Matrix4x4 hitTransform = ResolveHitTestTransform(cmd, globalTransform, activeTransform);
+                if (cmd.Type == RenderCommandType.DrawVisual && cmd.Visual != null)
+                {
+                    CaptureVisualTreeHitTestOnly(cmd.Visual, hitTransform);
+                }
+                else if (cmd.Type == RenderCommandType.DrawPicture && cmd.Picture != null)
+                {
+                    CapturePictureHitTestOnly(cmd.Picture, hitTransform);
+                }
+                else if (cmd.Type is RenderCommandType.PushClip or RenderCommandType.PopClip
+                    or RenderCommandType.PushGeometryClip or RenderCommandType.PopGeometryClip
+                    or RenderCommandType.PushOpacity or RenderCommandType.PopOpacity
+                    or RenderCommandType.PushOpacityMask or RenderCommandType.PopOpacityMask
+                    or RenderCommandType.PushBlendMode or RenderCommandType.PopBlendMode)
+                {
+                    AddHitTestStateCommand(cmd, hitTransform);
+                }
+                else
+                {
+                    AddHitTestDrawCommand(cmd, hitTransform, ctx);
+                }
+            }
+        }
+        finally
+        {
+            if (returnPooled)
+            {
+                ctx.MoveRetainedResourcesTo(_frameRetainedResources);
+                ctx.Clear();
+                ReleaseDrawingContext();
+            }
+        }
+    }
+
+    private void CapturePictureHitTestOnly(GpuPicture picture, Matrix4x4 parentTransform)
+    {
+        var commands = picture.RetainedCommands;
+        for (int i = 0; i < commands.Count; i++)
+        {
+            RenderCommand cmd = commands[i];
+            Matrix4x4 activeTransform = cmd.UseGpuTransforms
+                ? Matrix4x4.Identity
+                : parentTransform;
+            if (cmd.Type != RenderCommandType.DrawPath && cmd.Transform != default)
+            {
+                activeTransform = cmd.Transform * activeTransform;
+            }
+            Matrix4x4 hitTransform = ResolveHitTestTransform(cmd, parentTransform, activeTransform);
+            if (cmd.Type == RenderCommandType.DrawVisual && cmd.Visual != null)
+            {
+                CaptureVisualTreeHitTestOnly(cmd.Visual, hitTransform);
+            }
+            else if (cmd.Type == RenderCommandType.DrawPicture && cmd.Picture != null)
+            {
+                CapturePictureHitTestOnly(cmd.Picture, hitTransform);
+            }
+            else if (cmd.Type is RenderCommandType.PushClip or RenderCommandType.PopClip
+                or RenderCommandType.PushGeometryClip or RenderCommandType.PopGeometryClip
+                or RenderCommandType.PushOpacity or RenderCommandType.PopOpacity
+                or RenderCommandType.PushOpacityMask or RenderCommandType.PopOpacityMask
+                or RenderCommandType.PushBlendMode or RenderCommandType.PopBlendMode)
+            {
+                AddHitTestStateCommand(cmd, hitTransform);
+            }
+            else
+            {
+                AddHitTestDrawCommand(cmd, hitTransform, picture);
+            }
+        }
     }
 
     // The index the last compiled frame published, set aside while the next frame compiles: nothing is published
@@ -3314,6 +3635,8 @@ public unsafe partial class Compositor : IDisposable
             _explicitRenderTargetHeight ?? height);
         var pathAtlasGenerationAtCompilationStart = _pathAtlas.Generation;
         _activeLayerTextureOwners.Clear();
+        BeginAutoLayerCacheFrame();
+        BeginAnalyticDropShadowFrame();
 
         // Invoke pre-render actions (e.g. measure/arrange popups in UI framework)
         PreRender?.Invoke(width, height);
@@ -3379,8 +3702,15 @@ public unsafe partial class Compositor : IDisposable
             _textureVerticesList.Clear();
             _textureIndicesList.Clear();
             _drawCalls.Clear();
+            _pendingVectorStart = 0u;
+            _pendingTextStart = 0u;
             _hitTestCacheBuilder.Clear();
             SetAsideLastHitTestIndex();
+            ClearDeferredHitTestSnapshot();
+            if (Options.EnableGpuHitTesting && Options.DeferGpuHitTestIndexToQuery)
+            {
+                ScheduleDeferredHitTestSnapshot(root, externalLayers, activeToolTip);
+            }
 
             _clipStack.Clear();
             _clipScopeIsGeometryMask.Clear();
@@ -3418,14 +3748,120 @@ public unsafe partial class Compositor : IDisposable
         _atlas.BeginBatch();
         glyphBatchActive = true;
 
-        // 3. Compile Layer 0: Root Visual Scene
-        _pendingVectorStart = (uint)_vectorIndicesList.Count;
-        _pendingTextStart = (uint)_textVerticesList.Count;
-        CompileVisualTree(root, Matrix4x4.Identity);
-        CommitPendingDrawCalls();
+        bool savedSuspendHitTestForDeferred = _suspendHitTestCacheWrites;
+        if (!ShouldCollectHitTestDuringRender)
+        {
+            _suspendHitTestCacheWrites = true;
+        }
+        try
+        {
+        // 3. Compile Layer 0: Root Visual Scene (with optional single-pass multi-rect
+        // partial damage or parallel horizontal banding)
+        bool savedHasRenderCullRect = _hasRenderCullRect;
+        Rect savedRenderCullRect = _renderCullRect;
+        bool multiDamageActive = ActiveCompilationContext == null && _activeMultiDamageRectCount > 1;
+        if (multiDamageActive)
+        {
+            Rect viewportLogicalRect = new(0f, 0f, width, height);
+            try
+            {
+                for (int d = 0; d < _activeMultiDamageRectCount; d++)
+                {
+                    Rect dmgRect = _activeMultiDamageRects[d];
+                    Rect clampedDmg = IntersectRect(viewportLogicalRect, dmgRect);
+                    if (clampedDmg.Width <= 0f || clampedDmg.Height <= 0f)
+                    {
+                        continue;
+                    }
+
+                    _renderCullRect = clampedDmg;
+                    _hasRenderCullRect = true;
+                    PushClipRect(clampedDmg, Matrix4x4.Identity);
+                    try
+                    {
+                        _pendingVectorStart = (uint)_vectorIndicesList.Count;
+                        _pendingTextStart = (uint)_textVerticesList.Count;
+                        if (PreserveTarget && _clearDamageRegionOnPreserveTarget)
+                        {
+                            EmitPreserveTargetDamageClearQuad(clampedDmg);
+                        }
+
+                        _pendingVectorStart = (uint)_vectorIndicesList.Count;
+                        _pendingTextStart = (uint)_textVerticesList.Count;
+                        CompileVisualTree(root, Matrix4x4.Identity);
+                        CommitPendingDrawCalls();
+
+                        if (externalLayers != null && externalLayers.Count > 0)
+                        {
+                            for (int i = 0; i < externalLayers.Count; i++)
+                            {
+                                _pendingVectorStart = (uint)_vectorIndicesList.Count;
+                                _pendingTextStart = (uint)_textVerticesList.Count;
+                                CompileVisualTree(externalLayers[i], Matrix4x4.Identity);
+                                CommitPendingDrawCalls();
+                            }
+                        }
+
+                        if (activeToolTip != null)
+                        {
+                            _pendingVectorStart = (uint)_vectorIndicesList.Count;
+                            _pendingTextStart = (uint)_textVerticesList.Count;
+                            CompileVisualTree(activeToolTip, Matrix4x4.Identity);
+                            CommitPendingDrawCalls();
+                        }
+                    }
+                    finally
+                    {
+                        PopClipRect();
+                    }
+                }
+            }
+            finally
+            {
+                _hasRenderCullRect = savedHasRenderCullRect;
+                _renderCullRect = savedRenderCullRect;
+            }
+        }
+        else
+        {
+            if (ActiveCompilationContext == null)
+            {
+                Rect viewportLogicalRect = new(0f, 0f, width, height);
+                _renderCullRect = DamageRect.HasValue
+                    ? IntersectRect(viewportLogicalRect, DamageRect.Value)
+                    : viewportLogicalRect;
+                _hasRenderCullRect = true;
+            }
+            else
+            {
+                _hasRenderCullRect = false;
+            }
+            try
+            {
+                _pendingVectorStart = (uint)_vectorIndicesList.Count;
+                _pendingTextStart = (uint)_textVerticesList.Count;
+                if (PreserveTarget && DamageRect.HasValue && _clearDamageRegionOnPreserveTarget)
+                {
+                    EmitPreserveTargetDamageClearQuad(DamageRect.Value);
+                }
+
+                _pendingVectorStart = (uint)_vectorIndicesList.Count;
+                _pendingTextStart = (uint)_textVerticesList.Count;
+                if (!TryCompileVisualTreeInParallelBands(root, width, height, _currentDpiScale))
+                {
+                    CompileVisualTree(root, Matrix4x4.Identity);
+                    CommitPendingDrawCalls();
+                }
+            }
+            finally
+            {
+                _hasRenderCullRect = savedHasRenderCullRect;
+                _renderCullRect = savedRenderCullRect;
+            }
+        }
 
         // 4. Compile Layer 1: Active Popups / External Layers (in proper Z-order)
-        if (externalLayers != null && externalLayers.Count > 0)
+        if (!multiDamageActive && externalLayers != null && externalLayers.Count > 0)
         {
             var savedActiveClipRect = _activeClipRect;
             var savedClipStack = RentStackSnapshot(_clipStack, out var savedClipStackCount);
@@ -3465,7 +3901,7 @@ public unsafe partial class Compositor : IDisposable
         }
 
         // 5. Compile Layer 2: Tooltips
-        if (activeToolTip != null)
+        if (!multiDamageActive && activeToolTip != null)
         {
             var savedActiveClipRect = _activeClipRect;
             var savedClipStack = RentStackSnapshot(_clipStack, out var savedClipStackCount);
@@ -3499,8 +3935,13 @@ public unsafe partial class Compositor : IDisposable
                 ReturnStackSnapshot(savedOpacityStack, savedOpacityStackCount);
             }
         }
+        }
+        finally
+        {
+            _suspendHitTestCacheWrites = savedSuspendHitTestForDeferred;
+        }
 
-        if (Options.EnableGpuHitTesting)
+        if (ShouldCollectHitTestDuringRender)
         {
             PublishHitTestIndex();
         }
@@ -3879,6 +4320,7 @@ SceneStateUploadComplete:
             (_msaaTexture == null || _msaaWidth != renderWidth || _msaaHeight != renderHeight))
         {
             ReleaseMsaaResources();
+            _retainedMsaaValid = false;
             _advancedBlendScratchTexture?.Dispose();
             _advancedBlendScratchTexture = null;
             _advancedBlendSourceTexture?.Dispose();
@@ -3900,6 +4342,21 @@ SceneStateUploadComplete:
         // Run mask render passes first!
         ExecuteMaskRenderPasses(encoder);
 
+        bool canLoadPrimaryMsaa = _retainPrimaryMsaaTarget &&
+            _retainedMsaaValid &&
+            PreserveTarget &&
+            Options.PrimarySampleCount > 1 &&
+            _msaaTextureView != null &&
+            !(wavefrontEnabled && _wavefrontColorTexture != null);
+        bool keepPrimaryMsaa = _retainPrimaryMsaaTarget &&
+            Options.PrimarySampleCount > 1 &&
+            _msaaTextureView != null &&
+            !(wavefrontEnabled && _wavefrontColorTexture != null);
+        if (!keepPrimaryMsaa)
+        {
+            _retainedMsaaValid = false;
+        }
+
         var bgColor = ClearColor;
         var colorAttachment = new RenderPassColorAttachment
         {
@@ -3908,15 +4365,16 @@ SceneStateUploadComplete:
                 : wavefrontEnabled && _wavefrontColorTexture != null
                     ? _wavefrontColorTexture.ViewPtr
                     : targetView,
-            ResolveTarget = Options.PrimarySampleCount > 1
+            ResolveTarget = Options.PrimarySampleCount > 1 && !_suppressPrimaryMsaaResolve
                 ? wavefrontEnabled && _wavefrontColorTexture != null
                     ? _wavefrontColorTexture.ViewPtr
                     : targetView
                 : null,
-            LoadOp = PreserveTarget && Options.PrimarySampleCount <= 1 && !(wavefrontEnabled && _wavefrontColorTexture != null)
+            LoadOp = (canLoadPrimaryMsaa ||
+                (PreserveTarget && Options.PrimarySampleCount <= 1 && !(wavefrontEnabled && _wavefrontColorTexture != null)))
                 ? LoadOp.Load
                 : LoadOp.Clear,
-            StoreOp = Options.PrimarySampleCount > 1 ? StoreOp.Discard : StoreOp.Store,
+            StoreOp = Options.PrimarySampleCount > 1 && !keepPrimaryMsaa ? StoreOp.Discard : StoreOp.Store,
             ClearValue = new Color { R = bgColor.X, G = bgColor.Y, B = bgColor.Z, A = bgColor.W }
         };
 
@@ -4281,6 +4739,7 @@ SceneStateUploadComplete:
         _totalTime += 1f / 60f;
         EvictUnusedBindGroups();
         SweepUnusedLayerTextures(root, externalLayers, activeToolTip);
+        SweepAutoLayerCache(root, externalLayers, activeToolTip);
         _activeLayerTextureOwners.Clear();
 
         long passStopped =
@@ -4515,6 +4974,7 @@ SceneStateUploadComplete:
     {
         _currentSceneCacheMissReason = null;
         if (!Options.EnableCompiledSceneCache) return MissCompiledSceneCache("Compiled scene cache disabled");
+        if (_activeMultiDamageRectCount > 1) return MissCompiledSceneCache("Multi-rect partial damage active");
         if (!_compiledSceneReusable) return MissCompiledSceneCache(_compiledSceneCacheStateReason);
         if (hasDynamicDiagnostics) return MissCompiledSceneCache("Dynamic diagnostics active");
         if (!ReferenceEquals(_compiledSceneRoot, root)) return MissCompiledSceneCache("Root changed");
@@ -4616,6 +5076,7 @@ SceneStateUploadComplete:
         _compiledSceneCacheStateReason =
             !Options.EnableCompiledSceneCache ? "Compiled scene cache disabled" :
             hasDynamicDiagnostics ? "Dynamic diagnostics active" :
+            DamageRect.HasValue ? "Damage rect active" :
             _compiledSceneContainsDrawingVisual ? "Drawing visuals active" :
             _maskRenderPasses.Count != 0 ? "Mask render passes active" :
             string.Empty;
@@ -4944,6 +5405,7 @@ SceneStateUploadComplete:
             bytes += GetTextureBytes(enumerator.Current);
         }
 
+        bytes += GetAutoLayerCacheBytes();
         return bytes;
     }
 
@@ -4970,6 +5432,7 @@ SceneStateUploadComplete:
             GetLayerTextureBytes() +
             GetAdvancedBlendTextureBytes() +
             GetTextureBytes(_rasterPresentationTexture) +
+            GetRetainedPresentationTextureBytes() +
             GetTextureBytes(_wavefrontColorTexture) +
             GetMsaaTextureBytes();
     }
@@ -5837,6 +6300,17 @@ SceneStateUploadComplete:
             return;
         }
 
+        if (TryReplayAutoLayerCache(
+            node,
+            parentTransform,
+            offsetOverride,
+            includeLocalTransform,
+            includeLocalVisualState,
+            includeLocalOpacityOnly))
+        {
+            return;
+        }
+
         // 1. Calculate global transform
         var localTransform = includeLocalTransform
             ? offsetOverride.HasValue
@@ -5845,11 +6319,93 @@ SceneStateUploadComplete:
             : Matrix4x4.CreateTranslation(offsetOverride.GetValueOrDefault().X, offsetOverride.GetValueOrDefault().Y, 0f);
         var globalTransform = localTransform * parentTransform;
 
+        // O(1) conservative subtree bounds culling when hit-test capture is not
+        // active for this pass. Any visual subtree whose conservative local AABB
+        // lies strictly outside the active clip or render/damage cull rect can be
+        // skipped before pushing clip/opacity scopes or visiting children.
+        if (includeLocalVisualState &&
+            includeLocalTransform &&
+            !offsetOverride.HasValue &&
+            ActiveCompilationContext == null &&
+            !_useGpuTransformsActive &&
+            (!ShouldCollectHitTestDuringRender || _suspendHitTestCacheWrites) &&
+            (_hasRenderCullRect || _activeClipRect.HasValue) &&
+            IsFiniteAffine2D(globalTransform) &&
+            node.TryGetConservativeSubtreeLocalBounds(out Rect subtreeLocalBounds))
+        {
+            if (subtreeLocalBounds.Width <= 0f || subtreeLocalBounds.Height <= 0f)
+            {
+                node.IsDirty = false;
+                return;
+            }
+
+            Rect screenBounds;
+            if (globalTransform.M11 == 1f && globalTransform.M22 == 1f &&
+                globalTransform.M12 == 0f && globalTransform.M21 == 0f)
+            {
+                screenBounds = new Rect(
+                    subtreeLocalBounds.X + globalTransform.M41,
+                    subtreeLocalBounds.Y + globalTransform.M42,
+                    subtreeLocalBounds.Width,
+                    subtreeLocalBounds.Height);
+            }
+            else
+            {
+                Vector2 p0 = Vector2.Transform(new Vector2(subtreeLocalBounds.X, subtreeLocalBounds.Y), globalTransform);
+                Vector2 p1 = Vector2.Transform(new Vector2(subtreeLocalBounds.X + subtreeLocalBounds.Width, subtreeLocalBounds.Y), globalTransform);
+                Vector2 p2 = Vector2.Transform(new Vector2(subtreeLocalBounds.X, subtreeLocalBounds.Y + subtreeLocalBounds.Height), globalTransform);
+                Vector2 p3 = Vector2.Transform(new Vector2(subtreeLocalBounds.X + subtreeLocalBounds.Width, subtreeLocalBounds.Y + subtreeLocalBounds.Height), globalTransform);
+                float minX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
+                float maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
+                float minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
+                float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+                screenBounds = new Rect(minX, minY, maxX - minX, maxY - minY);
+            }
+
+            if ((_activeClipRect is { } activeClip && !RectsIntersect(screenBounds, activeClip)) ||
+                (_hasRenderCullRect && !RectsIntersect(screenBounds, _renderCullRect)))
+            {
+                node.IsDirty = false;
+                return;
+            }
+        }
+
         var visualScope = includeLocalVisualState
             ? PushVisualCompositeScope(node, globalTransform, parentTransform)
             : includeLocalOpacityOnly
                 ? PushVisualOpacityScope(node, globalTransform)
                 : VisualCompositeScope.None;
+
+        // O(1) empty-clip & damage-cull subtree pruning. A zero-area clip can
+        // never admit any descendant drawing or hit-testing; an active clip
+        // disjoint from the render cull rect can skip the entire subtree when
+        // hit testing is inactive (or skip drawing while preserving hit-test).
+        if (ActiveCompilationContext == null &&
+            !_useGpuTransformsActive &&
+            _activeClipRect is { } currentActiveClip)
+        {
+            if (currentActiveClip.Width <= 0f || currentActiveClip.Height <= 0f)
+            {
+                PopVisualCompositeScope(node, visualScope);
+                node.IsDirty = false;
+                return;
+            }
+
+            if (_hasRenderCullRect && !RectsIntersect(currentActiveClip, _renderCullRect))
+            {
+                if (Options.EnableGpuHitTesting && !_suspendHitTestCacheWrites)
+                {
+                    AddVisualHitTestBounds(node, globalTransform);
+                    AddDescendantVisualHitTestBounds(node, globalTransform);
+                }
+                PopVisualCompositeScope(node, visualScope);
+                node.IsDirty = false;
+                return;
+            }
+        }
+
+        AutoLayerObserveScope autoLayerObserveScope =
+            TryBeginAutoLayerObservation(node, globalTransform);
 
         AddVisualHitTestBounds(node, globalTransform);
         bool compileLocalCommands = !IsLocalRenderOutsideActiveClip(node, globalTransform);
@@ -5859,12 +6415,7 @@ SceneStateUploadComplete:
         {
             if (node is ContainerVisual container)
             {
-                var children = container.Children;
-                int count = children.Count;
-                for (int i = 0; i < count; i++)
-                {
-                    CompileVisualTree(children[i], globalTransform);
-                }
+                CompileContainerChildren(container, globalTransform);
             }
         }
 
@@ -6012,18 +6563,77 @@ SceneStateUploadComplete:
         {
             if (node is ContainerVisual container)
             {
-                var children = container.Children;
-                int count = children.Count;
-                for (int i = 0; i < count; i++)
-                {
-                    CompileVisualTree(children[i], globalTransform);
-                }
+                CompileContainerChildren(container, globalTransform);
             }
+        }
+
+        if (autoLayerObserveScope.Active)
+        {
+            CompleteAutoLayerObservation(node, autoLayerObserveScope);
         }
 
         PopVisualCompositeScope(node, visualScope);
 
         node.IsDirty = false;
+    }
+
+    private void CompileContainerChildren(ContainerVisual container, in Matrix4x4 globalTransform)
+    {
+        var children = container.Children;
+        int count = children.Count;
+        if (count >= ContainerVisual.SpatialHierarchyMinChildren &&
+            ActiveCompilationContext == null &&
+            !_useGpuTransformsActive &&
+            (!ShouldCollectHitTestDuringRender || _suspendHitTestCacheWrites) &&
+            (_hasRenderCullRect || _activeClipRect.HasValue) &&
+            IsFiniteAffine2D(globalTransform) &&
+            container.TryGetChildSpatialHierarchy(
+                out Rect[] rangeBounds,
+                out int rangeCount,
+                out Rect[] blockBounds,
+                out int blockCount))
+        {
+            Rect screenCull = _hasRenderCullRect && _activeClipRect.HasValue
+                ? IntersectRect(_renderCullRect, _activeClipRect.Value)
+                : _hasRenderCullRect
+                    ? _renderCullRect
+                    : _activeClipRect!.Value;
+            if (screenCull.Width <= 0f || screenCull.Height <= 0f)
+            {
+                return;
+            }
+            if (TryComputeLocalCullRect(screenCull, globalTransform, out Rect localCull))
+            {
+                for (int b = 0; b < blockCount; b++)
+                {
+                    if (!RectsIntersect(blockBounds[b], localCull))
+                    {
+                        continue;
+                    }
+                    int rStart = b << ContainerVisual.SpatialBlockShift;
+                    int rEnd = Math.Min(rangeCount, rStart + ContainerVisual.SpatialBlockSize);
+                    for (int r = rStart; r < rEnd; r++)
+                    {
+                        if (!RectsIntersect(rangeBounds[r], localCull))
+                        {
+                            continue;
+                        }
+                        int cStart = r << ContainerVisual.SpatialRangeShift;
+                        int cEnd = Math.Min(count, cStart + ContainerVisual.SpatialRangeSize);
+                        for (int i = cStart; i < cEnd; i++)
+                        {
+                            CompileVisualTree(children[i], globalTransform);
+                        }
+                    }
+                }
+                return;
+            }
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            CompileVisualTree(children[i], globalTransform);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -6360,7 +6970,9 @@ SceneStateUploadComplete:
     {
         // Static/offscreen compilation may replay under a different viewport later and
         // therefore must retain the complete command stream.
-        if (!_activeClipRect.HasValue || ActiveCompilationContext != null)
+        bool canCullByRenderRect = _hasRenderCullRect &&
+            (!Options.EnableGpuHitTesting || _suspendHitTestCacheWrites);
+        if ((!_activeClipRect.HasValue && !canCullByRenderRect) || ActiveCompilationContext != null)
         {
             return false;
         }
@@ -6383,10 +6995,28 @@ SceneStateUploadComplete:
         float minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
         float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
 
-        Rect clip = _activeClipRect.Value;
-        float clipRight = clip.X + clip.Width;
-        float clipBottom = clip.Y + clip.Height;
-        return maxX <= clip.X || minX >= clipRight || maxY <= clip.Y || minY >= clipBottom;
+        if (_activeClipRect is { } clip)
+        {
+            float clipRight = clip.X + clip.Width;
+            float clipBottom = clip.Y + clip.Height;
+            if (maxX <= clip.X || minX >= clipRight || maxY <= clip.Y || minY >= clipBottom)
+            {
+                return true;
+            }
+        }
+
+        if (canCullByRenderRect)
+        {
+            Rect cull = _renderCullRect;
+            float cullRight = cull.X + cull.Width;
+            float cullBottom = cull.Y + cull.Height;
+            if (maxX <= cull.X || minX >= cullRight || maxY <= cull.Y || minY >= cullBottom)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsFiniteAffine2D(Matrix4x4 transform)
@@ -15896,6 +16526,9 @@ CompilePathStroke:
             ReleaseMsaaResources();
             _rasterPresentationTexture?.Dispose();
             _rasterPresentationTexture = null;
+            DisposeRetainedPresentationResources();
+            DisposeAutoLayerCache();
+            DisposeParallelBanding();
 
             _uniformBuffer.Dispose();
             _brushesStorageBuffer.Dispose();
@@ -15911,7 +16544,8 @@ CompilePathStroke:
             ReleaseReusableHitTestIndex();
             _hitTestCacheBuilder.Dispose();
             _lastHitTestDeviceIndex = null;
-            LastHitTestIndex = null;
+            _lastHitTestIndex = null;
+            ClearDeferredHitTestSnapshot();
 
             _atlas.Dispose();
             _pathAtlas.Dispose();
@@ -17299,6 +17933,11 @@ CompilePathStroke:
     {
         var effect = fe.Effect;
         if (effect == null) return;
+        if (effect is DropShadowEffect analyticShadow &&
+            TryHandleAnalyticDropShadowEffect(fe, analyticShadow, parentTransform, drawOnMain))
+        {
+            return;
+        }
         bool captureSourceOpacity = effect is WpfShaderEffect { CaptureSourceVisualOpacity: true };
 
         float paddingX = 0f;
@@ -17717,7 +18356,11 @@ CompilePathStroke:
             && (node.LayerTexture!.Width != w || node.LayerTexture.Height != h);
         bool suppressClearType = node.LayerCacheClearTypePolicy is bool enableClearType
             ? !enableClearType : _suppressCachedClearType;
-        bool needsUpdate = !hasCached || node.IsDirty || cachedTextureSizeChanged
+        bool contentChanged = !hasCached
+            || node.LayerTextureSubtreeContentVersion != node.SubtreeContentVersion
+            || node.LayerTextureHasUntrackedDrawingVisual
+            || node is DrawingVisual;
+        bool needsUpdate = contentChanged || cachedTextureSizeChanged
             || node.LayerTextureSuppressesClearType != suppressClearType;
 
         if (needsUpdate)
@@ -17735,7 +18378,9 @@ CompilePathStroke:
 
             _elementsRenderingLayers.Add(node);
             bool savedClearTypeSuppression = _suppressCachedClearType;
+            bool savedContainsDrawingVisual = _compiledSceneContainsDrawingVisual;
             _suppressCachedClearType = suppressClearType;
+            _compiledSceneContainsDrawingVisual = false;
             try
             {
                 // Render the subtree of node offscreen centered with 0 padding into node.LayerTexture
@@ -17750,16 +18395,20 @@ CompilePathStroke:
                     includeRootVisualState: false,
                     logicalExtent: node.RequiresLayerCache ? node.Size : null);
                 node.LayerTextureSuppressesClearType = suppressClearType;
+                node.LayerTextureSubtreeContentVersion = node.SubtreeContentVersion;
+                node.LayerTextureHasUntrackedDrawingVisual = _compiledSceneContainsDrawingVisual;
             }
             catch
             {
                 // A failed recapture must never qualify the old pixels under
                 // a new inherited text policy on the next attempt.
+                node.LayerTextureSubtreeContentVersion = -1L;
                 node.IsDirty = true;
                 throw;
             }
             finally
             {
+                _compiledSceneContainsDrawingVisual = savedContainsDrawingVisual || _compiledSceneContainsDrawingVisual;
                 _suppressCachedClearType = savedClearTypeSuppression;
                 _elementsRenderingLayers.Remove(node);
             }
@@ -17949,9 +18598,45 @@ CompilePathStroke:
         var scope = VisualCompositeScope.None;
         if (node.ClipBounds.HasValue)
         {
-            PushClipRect(node.ClipBounds.Value, compositeTransform);
-            PushHitTestClip(node.ClipBounds.Value, compositeTransform);
-            scope |= VisualCompositeScope.Clip;
+            bool elideClip = false;
+            if (Options.EnableLazyClipElision &&
+                ActiveCompilationContext == null &&
+                !_useGpuTransformsActive &&
+                (!ShouldCollectHitTestDuringRender || _suspendHitTestCacheWrites) &&
+                IsAxisAlignedClipTransform(compositeTransform))
+            {
+                Rect nodeClipRect = node.ClipBounds.Value;
+                if (node.TryGetConservativeSubtreeLocalBounds(out _) &&
+                    node.SubtreeFitsStrictlyInsideOwnClip)
+                {
+                    elideClip = true;
+                }
+                else if (_activeClipRect is { } existingClip)
+                {
+                    var p0 = Vector2.Transform(new Vector2(nodeClipRect.X, nodeClipRect.Y), compositeTransform);
+                    var p1 = Vector2.Transform(new Vector2(nodeClipRect.X + nodeClipRect.Width, nodeClipRect.Y), compositeTransform);
+                    var p2 = Vector2.Transform(new Vector2(nodeClipRect.X + nodeClipRect.Width, nodeClipRect.Y + nodeClipRect.Height), compositeTransform);
+                    var p3 = Vector2.Transform(new Vector2(nodeClipRect.X, nodeClipRect.Y + nodeClipRect.Height), compositeTransform);
+                    float sx1 = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
+                    float sy1 = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
+                    float sx2 = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
+                    float sy2 = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+                    if (sx1 <= existingClip.X &&
+                        sy1 <= existingClip.Y &&
+                        sx2 >= existingClip.X + existingClip.Width &&
+                        sy2 >= existingClip.Y + existingClip.Height)
+                    {
+                        elideClip = true;
+                    }
+                }
+            }
+
+            if (!elideClip)
+            {
+                PushClipRect(node.ClipBounds.Value, compositeTransform);
+                PushHitTestClip(node.ClipBounds.Value, compositeTransform);
+                scope |= VisualCompositeScope.Clip;
+            }
         }
 
         if (node.OuterClipBounds.HasValue)
@@ -18560,12 +19245,15 @@ CompilePathStroke:
         var savedMaskRenderPasses = RentListSnapshot(_maskRenderPasses, out var savedMaskRenderPassesCount);
         var savedMasksToReturnToPool = RentListSnapshot(_masksToReturnToPool, out var savedMasksToReturnToPoolCount);
         var savedSuspendHitTestCacheWrites = _suspendHitTestCacheWrites;
+        var savedHasRenderCullRect = _hasRenderCullRect;
+        var savedRenderCullRect = _renderCullRect;
 
         _useGpuTransformsActive = false;
         _cameraViewMatrix = Matrix4x4.Identity;
         _hasGpuTransformsInFrame = false;
         _gpuTransformsCameraView = Matrix4x4.Identity;
         _suspendHitTestCacheWrites = true;
+        _hasRenderCullRect = false;
 
         _vectorVerticesList.Clear();
         _vectorIndicesList.Clear();
@@ -19408,6 +20096,8 @@ CompilePathStroke:
             _hasGpuTransformsInFrame = savedHasGpuTransformsInFrame;
             _gpuTransformsCameraView = savedGpuTransformsCameraView;
             _suspendHitTestCacheWrites = savedSuspendHitTestCacheWrites;
+            _hasRenderCullRect = savedHasRenderCullRect;
+            _renderCullRect = savedRenderCullRect;
 
             _currentWidth = savedWidth;
             _currentHeight = savedHeight;
