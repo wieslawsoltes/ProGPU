@@ -2444,6 +2444,10 @@ export class WebGL2GpuDevice {
     }
 
     _bindTempTex(glTex, target = this.gl.TEXTURE_2D) {
+        if (this._activeTexUnit !== this._tempTexUnit) {
+            this.gl.activeTexture(this.gl.TEXTURE0 + this._tempTexUnit);
+            this._activeTexUnit = this._tempTexUnit;
+        }
         this._bindTexUnit(this._tempTexUnit, glTex, target);
     }
 
