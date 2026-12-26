@@ -1697,6 +1697,7 @@ public static class OpenTypeTextShaper
         requiredFeatureIndex = ushort.MaxValue;
         if (!CanRead(data, 4, 2)) return null;
         int scriptListOffset = ReadU16(data, 4);
+        if (scriptListOffset == 0) return [];
         if (!CanRead(data, scriptListOffset, 2)) return null;
         ushort scriptCount = ReadU16(data, scriptListOffset);
         uint requestedScript = ToTag(script);
@@ -1718,7 +1719,7 @@ public static class OpenTypeTextShaper
         int scriptOffset = selectedScriptOffset != 0 ? selectedScriptOffset :
             defaultScriptOffset != 0 ? defaultScriptOffset :
             lowercaseDefaultScriptOffset != 0 ? lowercaseDefaultScriptOffset : latinScriptOffset;
-        if (!CanRead(data, scriptOffset, 4)) return [];
+        if (scriptOffset == 0 || !CanRead(data, scriptOffset, 4)) return [];
 
         int languageOffset = 0;
         ushort defaultRelative = ReadU16(data, scriptOffset);
@@ -2387,9 +2388,9 @@ public static class OpenTypeTextShaper
             return GsubApplyResult.NoMatch;
         }
 
-        int backtrackClassDef = subtableOffset + ReadU16(data, subtableOffset + 4);
-        int inputClassDef = subtableOffset + ReadU16(data, subtableOffset + 6);
-        int lookaheadClassDef = subtableOffset + ReadU16(data, subtableOffset + 8);
+        int backtrackClassDef = GetClassDefinition(data, subtableOffset, 4);
+        int inputClassDef = GetClassDefinition(data, subtableOffset, 6);
+        int lookaheadClassDef = GetClassDefinition(data, subtableOffset, 8);
         ushort setCount = ReadU16(data, subtableOffset + 10);
         int firstClass = GetGlyphClass(data, inputClassDef, glyphs[position]);
         if ((uint)firstClass >= setCount || !CanRead(data, subtableOffset + 12 + firstClass * 2, 2))
@@ -2844,9 +2845,17 @@ public static class OpenTypeTextShaper
         return -1;
     }
 
+    // The class definition that a subtable names in the field at fieldOffset; 0 when the font has none (a null offset), for
+    // which GetGlyphClass puts every glyph in class zero.
+    private static int GetClassDefinition(ReadOnlySpan<byte> data, int subtableOffset, int fieldOffset)
+    {
+        ushort relative = ReadU16(data, subtableOffset + fieldOffset);
+        return relative == 0 ? 0 : subtableOffset + relative;
+    }
+
     private static int GetGlyphClass(ReadOnlySpan<byte> data, int offset, ushort glyph)
     {
-        if (!CanRead(data, offset, 4)) return 0;
+        if (offset == 0 || !CanRead(data, offset, 4)) return 0;
         ushort format = ReadU16(data, offset);
         if (format == 1)
         {
@@ -4027,9 +4036,9 @@ public static class OpenTypeTextShaper
     {
         if (!CanRead(data, offset, 12) ||
             FindCoverage(data, offset + ReadU16(data, offset + 2), glyphs.GetGlyph(position)) < 0) return false;
-        int backtrackClassDef = offset + ReadU16(data, offset + 4);
-        int inputClassDef = offset + ReadU16(data, offset + 6);
-        int lookaheadClassDef = offset + ReadU16(data, offset + 8);
+        int backtrackClassDef = GetClassDefinition(data, offset, 4);
+        int inputClassDef = GetClassDefinition(data, offset, 6);
+        int lookaheadClassDef = GetClassDefinition(data, offset, 8);
         int setCount = ReadU16(data, offset + 10);
         int firstClass = GetGlyphClass(data, inputClassDef, glyphs.GetGlyph(position));
         if ((uint)firstClass >= setCount || !CanRead(data, offset + 12 + firstClass * 2, 2)) return false;

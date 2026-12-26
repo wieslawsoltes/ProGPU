@@ -256,6 +256,9 @@ bool select_layout_lookups(
     std::uint16_t target_lookup,
     selection_result& result) noexcept {
     result = {};
+    if (script_list == 0U || feature_list == 0U) {
+        return true;
+    }
     const std::size_t substitutions = find_feature_substitution_table(
         table,
         feature_variations,

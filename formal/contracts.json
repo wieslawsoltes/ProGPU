@@ -409,6 +409,30 @@
       "law": "ProGpuLean.Src.ProGPUCompute.ShadersPart03.opentype_glyph_state_pack_roundtrip"
     },
     {
+      "id": "src.pro_gpu_text.pro_gpu_text_cs_null_script_list",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "if \\(scriptListOffset == 0\\) return \\[\\];"
+    },
+    {
+      "id": "src.pro_gpu_text.pro_gpu_text_cs_script_not_found",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "if \\(scriptOffset == 0 \\|\\| !CanRead\\(data, scriptOffset, 4\\)\\) return \\[\\];"
+    },
+    {
+      "id": "src.pro_gpu_text.pro_gpu_text_cs_null_class_definition",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "return relative == 0 \\? 0 : subtableOffset \\+ relative;"
+    },
+    {
+      "id": "src.pro_gpu_text.pro_gpu_text_cs_null_class_definition_class_zero",
+      "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
+      "law": "ProGpuLean.Src.ProGPUText.Root.open_type_null_offset_is_absent",
+      "pattern": "if \\(offset == 0 \\|\\| !CanRead\\(data, offset, 4\\)\\) return 0;"
+    },
+    {
       "id": "src.pro_gpu_text.pro_gpu_text_cs_gsub_ext7_guard",
       "file": "src/ProGPU.Text/OpenTypeTextShaper.cs",
       "pattern": "if \\(extensionType == 7 \\|\\| extensionOffset > int\\.MaxValue\\) return GsubApplyResult\\.NoMatch;",
@@ -12074,6 +12098,42 @@
       "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_khmer.cpp",
       "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart01.shaping_progpu_native_open_type_khmer_module_exports_contract",
       "pattern": "void\\ set_error\\(font_error\\*\\ error,\\ font_error\\ value\\)\\ noexcept\\ \\{"
+    },
+    {
+      "id": "src.text.text_progpu_native_text_optional_class_definition",
+      "file": "src/ProGPU.Native/include/progpu_native_text.hpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "static bool try_create_optional\\("
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_layout_null_lookup_list",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_layout.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "lookup_list == 0U \\? 0U : read_u16\\(table, lookup_list\\);"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_layout_optional_class_definition",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_layout.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "return relative == 0U \\|\\|\\s+\\(try_add\\(parent, relative, offset\\) &&"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_features_null_lists",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_features.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "if \\(script_list == 0U \\|\\| feature_list == 0U\\) \\{\\s+return true;"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_gsub_optional_chain_classes",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_gsub.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "try_create_optional\\(\\s+table, subtable, lookahead_relative, lookahead_classes\\)"
+    },
+    {
+      "id": "src.text.text_progpu_native_open_type_gpos_context_optional_chain_classes",
+      "file": "src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_gpos_context.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02.shaping_progpu_native_open_type_layout_null_offset_is_absent",
+      "pattern": "try_create_optional\\(\\s+table, subtable, lookahead_relative, lookahead_classes\\)"
     },
     {
       "id": "src.text.text_progpu_native_open_type_layout",
