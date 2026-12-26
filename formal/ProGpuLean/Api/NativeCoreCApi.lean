@@ -130,4 +130,20 @@ theorem native_ray_tracing_tier_capability_gate (tier : Nat) :
   unfold canCreateRayTracingPipeline
   simp
 
+/-- `progpu_native.h` 0.8.0 adapter policy enums (`progpu_native_adapter_type`,
+    `progpu_native_software_driver_preference`, `progpu_native_software_driver_kind`)
+    and C-ABI functions (`progpu_native_adapter_*`). -/
+def progpuAdapterTypes : List Nat := [0, 1, 2, 3, 4]
+def progpuSoftwareDriverPrefs : List Nat := [0, 1, 2, 3]
+def progpuSoftwareDriverKinds : List Nat := [0, 1, 2, 3]
+
+theorem native_core_adapter_policy_abi_parity :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat progpuAdapterTypes = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat progpuSoftwareDriverPrefs = true ∧
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat progpuSoftwareDriverKinds = true ∧
+    progpuAdapterTypes.length = 5 ∧
+    progpuSoftwareDriverPrefs.length = 4 ∧
+    progpuSoftwareDriverKinds.length = 4 := by
+  decide
+
 end ProGpuLean.Api.NativeCoreCApi

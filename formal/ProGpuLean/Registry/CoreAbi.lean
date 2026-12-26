@@ -65,7 +65,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.shaders_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Rust/src/shaders.rs" "L94-L114" "shaders.rs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
   LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.submission_lifecycle_close_fail_closed" "coreAbi" "src/ProGPU.Rust/src/submission.rs" "L20-L40" "submission.rs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
   LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.text_module_exports_contract" "coreAbi" "src/ProGPU.Rust/src/text.rs" "L4-L24" "text.rs: 16 exported module/API symbol(s) have pairwise-distinct registry IDs and safe slice-range indexing.",
-  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.vector_fill_rule_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/vector.rs" "L142-L149" "vector.rs (`FillRule`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent."
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Files.vector_fill_rule_discriminants_valid" "coreAbi" "src/ProGPU.Rust/src/vector.rs" "L142-L149" "vector.rs (`FillRule`): 2 enum discriminants are pairwise distinct and clamping raw tags into [0, 1] is bounded & idempotent.",
+  LawEntry.mk "ProGpuLean.Src.ProGPURust.Root.Root.rust_adapter_policy_hardware_precedence_and_telemetry" "coreAbi" "src/ProGPU.Rust/src/renderer.rs" "L1-L260" "Rust safe adapter ranking strictly orders DiscreteGpu > IntegratedGpu > VirtualGpu > Other > Cpu."
 ]
 
 end ProGpuLean.Registry.CoreAbi

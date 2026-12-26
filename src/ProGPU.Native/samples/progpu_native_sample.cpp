@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -154,9 +155,74 @@ bool request_device(
         std::cerr << "WebGPU adapter enumeration failed.\n";
         return false;
     }
-    std::size_t selected = 0U;
+    auto to_native_adapter_type = [](WGPUAdapterType t) noexcept -> uint32_t {
+        switch (t) {
+            case WGPUAdapterType_DiscreteGPU: return PROGPU_NATIVE_ADAPTER_DISCRETE_GPU;
+            case WGPUAdapterType_IntegratedGPU: return PROGPU_NATIVE_ADAPTER_INTEGRATED_GPU;
+            case WGPUAdapterType_CPU: return PROGPU_NATIVE_ADAPTER_CPU;
+            default: return PROGPU_NATIVE_ADAPTER_UNKNOWN;
+        }
+    };
+    auto read_env_string = [](const char* name) -> std::string {
+#ifdef _WIN32
+        char* raw = nullptr;
+        std::size_t length = 0U;
+        if (_dupenv_s(&raw, &length, name) != 0 || raw == nullptr) {
+            return {};
+        }
+        std::string value(raw);
+        std::free(raw);
+        return value;
+#else
+        const char* raw = std::getenv(name);
+        return raw != nullptr ? std::string(raw) : std::string{};
+#endif
+    };
+    auto normalize_env = [](std::string value) -> std::string {
+        std::size_t start = 0U;
+        while (start < value.size() &&
+               (value[start] == ' ' || value[start] == '\t' || value[start] == '\r' || value[start] == '\n')) {
+            ++start;
+        }
+        std::size_t end = value.size();
+        while (end > start &&
+               (value[end - 1U] == ' ' || value[end - 1U] == '\t' || value[end - 1U] == '\r' || value[end - 1U] == '\n')) {
+            --end;
+        }
+        std::string out = value.substr(start, end - start);
+        for (char& ch : out) {
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+        }
+        return out;
+    };
+    const std::string sw_env = normalize_env(read_env_string("PROGPU_SOFTWARE_ADAPTER"));
+    const uint8_t force_fallback =
+        (!sw_env.empty() && sw_env != "0" && sw_env != "false" && sw_env != "off" &&
+         sw_env != "auto" && sw_env != "automatic" && sw_env != "disallow" &&
+         sw_env != "disallow-software" && sw_env != "hardware-only" && sw_env != "none")
+            ? 1U
+            : 0U;
+    uint32_t sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO;
+    std::string pref_env = normalize_env(read_env_string("PROGPU_SOFTWARE_DRIVER"));
+    if (pref_env.empty()) {
+        pref_env = sw_env;
+    }
+    if (!pref_env.empty()) {
+        if (pref_env == "vrooom" || pref_env == "google-vrooom" || pref_env == "google_vrooom") {
+            sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM;
+        } else if (pref_env == "lavapipe" || pref_env == "llvmpipe" ||
+                   pref_env == "mesa" || pref_env == "mesa-lavapipe") {
+            sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE;
+        } else if (pref_env == "disallow" || pref_env == "disallow-software" ||
+                   pref_env == "hardware-only" || pref_env == "none") {
+            sw_pref = PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW;
+        }
+    }
+
+    std::size_t selected = written;
     if (!adapter_filter.empty()) {
-        selected = written;
         for (std::size_t index = 0U; index < written; ++index) {
             if (adapters[index] == nullptr) continue;
             WGPUAdapterProperties properties{};
@@ -164,6 +230,24 @@ bool request_device(
             if (properties.name != nullptr && adapter_filter == properties.name) {
                 selected = index;
                 break;
+            }
+        }
+    } else {
+        int32_t best_score = -1;
+        for (std::size_t index = 0U; index < written; ++index) {
+            if (adapters[index] == nullptr) continue;
+            WGPUAdapterProperties properties{};
+            wgpuAdapterGetProperties(adapters[index], &properties);
+            const int32_t score = progpu_native_adapter_score_candidate(
+                to_native_adapter_type(properties.adapterType),
+                properties.name,
+                properties.driverDescription,
+                0U,
+                force_fallback,
+                sw_pref);
+            if (score > best_score) {
+                best_score = score;
+                selected = index;
             }
         }
     }
@@ -176,6 +260,21 @@ bool request_device(
         return false;
     }
     adapter = adapters[selected];
+    {
+        WGPUAdapterProperties selected_props{};
+        wgpuAdapterGetProperties(adapter, &selected_props);
+        char tag[96]{};
+        progpu_native_adapter_format_software_telemetry(
+            to_native_adapter_type(selected_props.adapterType),
+            selected_props.name,
+            selected_props.driverDescription,
+            0U,
+            tag,
+            sizeof(tag));
+        std::cerr << "[ProGPUNative] selected adapter='"
+                  << (selected_props.name ? selected_props.name : "")
+                  << "' telemetry='" << tag << "'." << std::endl;
+    }
 
     WGPUDeviceDescriptor descriptor{};
     descriptor.label = "ProGPU native sample device";
@@ -663,7 +762,10 @@ int main(int argc, char** argv) {
     WGPUInstanceExtras extras{};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
     extras.backends = platform_backends();
-    extras.flags = WGPUInstanceFlag_Validation;
+    // Bit 3 = WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter in wgpu-native.
+    constexpr auto kAllowUnderlyingNoncompliantAdapter =
+        static_cast<decltype(extras.flags)>(1U << 3);
+    extras.flags = WGPUInstanceFlag_Validation | kAllowUnderlyingNoncompliantAdapter;
     WGPUInstanceDescriptor instance_descriptor{};
     instance_descriptor.nextInChain = &extras.chain;
     std::cerr << "[ProGPUNative] creating WebGPU instance." << std::endl;

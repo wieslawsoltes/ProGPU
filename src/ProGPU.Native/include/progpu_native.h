@@ -3663,6 +3663,56 @@ typedef struct progpu_native_image_frame_metrics {
     uint64_t payload_hash;
 } progpu_native_image_frame_metrics;
 
+/* Canonical adapter classes ranked DiscreteGpu > IntegratedGpu > VirtualGpu > Unknown > Cpu. */
+typedef enum progpu_native_adapter_type {
+    PROGPU_NATIVE_ADAPTER_DISCRETE_GPU = 0,
+    PROGPU_NATIVE_ADAPTER_INTEGRATED_GPU = 1,
+    PROGPU_NATIVE_ADAPTER_VIRTUAL_GPU = 2,
+    PROGPU_NATIVE_ADAPTER_CPU = 3,
+    PROGPU_NATIVE_ADAPTER_UNKNOWN = 4
+} progpu_native_adapter_type;
+
+/* Software CPU driver selection preference mirrored with C# WgpuSoftwareDriverPreference and Rust SoftwareDriverPreference. */
+typedef enum progpu_native_software_driver_preference {
+    PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO = 0,
+    PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM = 1,
+    PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE = 2,
+    PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW = 3
+} progpu_native_software_driver_preference;
+
+/* Concrete software CPU driver family identified from adapter metadata and Vulkan VkDriverId. */
+typedef enum progpu_native_software_driver_kind {
+    PROGPU_NATIVE_SOFTWARE_KIND_NONE = 0,
+    PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM = 1,
+    PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE = 2,
+    PROGPU_NATIVE_SOFTWARE_KIND_MICROSOFT_WARP = 3,
+    PROGPU_NATIVE_SOFTWARE_KIND_SWIFTSHADER = 4,
+    PROGPU_NATIVE_SOFTWARE_KIND_OTHER = 5
+} progpu_native_software_driver_kind;
+
+PROGPU_NATIVE_API uint32_t progpu_native_adapter_identify_software_driver(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id);
+PROGPU_NATIVE_API int32_t progpu_native_adapter_score_candidate(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id,
+    uint8_t force_fallback_adapter,
+    uint32_t software_driver_preference);
+PROGPU_NATIVE_API size_t progpu_native_adapter_format_software_telemetry(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id,
+    char* destination,
+    size_t destination_size);
+PROGPU_NATIVE_API uint8_t progpu_native_adapter_is_hardware_qualified(
+    uint32_t adapter_type,
+    const char* observed_presentation_path);
+
 PROGPU_NATIVE_API uint32_t progpu_native_get_abi_version(void);
 PROGPU_NATIVE_API uint8_t progpu_native_get_info(
     progpu_native_engine_info* info);

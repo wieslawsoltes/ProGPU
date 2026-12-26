@@ -880,3 +880,114 @@ fn replay_lean_conformance_vectors_progpu() {
         assert_eq!(dmg.width, (cr - fl) as u32);
     }
 }
+
+/// Exhaustively cross-validates `renderer::score_adapter_candidate` and
+/// `renderer::is_hardware_qualification_admissible` across all
+/// `(DeviceType, SoftwareDriverKind, force_fallback, SoftwareDriverPreference)` tuples
+/// against the kernel-proven Lean 4 specification in `ProGpuLean.Src.ProGPUBackend.Root`.
+#[cfg(feature = "gpu")]
+#[test]
+fn differential_adapter_policy_against_lean_oracle() {
+    use crate::renderer::{
+        AdapterSelectionPolicy, GOOGLE_VROOOM_DRIVER_ID, SoftwareDriverPreference,
+        format_software_telemetry_tag, is_hardware_qualification_admissible,
+        score_adapter_candidate,
+    };
+
+    let device_types = [
+        (0u32, wgpu::DeviceType::Cpu),
+        (1u32, wgpu::DeviceType::Other),
+        (2u32, wgpu::DeviceType::VirtualGpu),
+        (3u32, wgpu::DeviceType::IntegratedGpu),
+        (4u32, wgpu::DeviceType::DiscreteGpu),
+    ];
+    let kinds: [(u32, &str, &str, &str, u32); 4] = [
+        (0, "Generic GPU", "vendor", "info", 0),
+        (
+            1,
+            "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)",
+            "VROOOM",
+            "Vulkan Rust Out-of-Order Machine v0.1",
+            GOOGLE_VROOOM_DRIVER_ID,
+        ),
+        (2, "llvmpipe (LLVM 20.1.2)", "llvmpipe", "Mesa 25.2.8", 0),
+        (3, "Generic Software Rasterizer", "swrast", "1.0", 0),
+    ];
+    let prefs = [
+        (0u32, SoftwareDriverPreference::Auto),
+        (1u32, SoftwareDriverPreference::PreferVrooom),
+        (2u32, SoftwareDriverPreference::PreferLavapipe),
+        (3u32, SoftwareDriverPreference::DisallowSoftware),
+    ];
+
+    let make_info =
+        |ty: wgpu::DeviceType, name: &str, driver: &str, driver_info: &str| wgpu::AdapterInfo {
+            name: name.to_string(),
+            vendor: 0,
+            device: 0,
+            device_type: ty,
+            device_pci_bus_id: String::new(),
+            driver: driver.to_string(),
+            driver_info: driver_info.to_string(),
+            backend: wgpu::Backend::Vulkan,
+            subgroup_min_size: 4,
+            subgroup_max_size: 4,
+            transient_saves_memory: Some(false),
+            limit_bucket: None,
+        };
+
+    let mut queries = Vec::new();
+    let mut expected_scores = Vec::new();
+    for &(ty_id, ty) in &device_types {
+        for &(kind_id, name, driver, driver_info, driver_id) in &kinds {
+            let info = make_info(ty, name, driver, driver_info);
+            for fb in [false, true] {
+                for &(pref_id, pref) in &prefs {
+                    let policy = AdapterSelectionPolicy {
+                        force_fallback_adapter: fb,
+                        software_driver: pref,
+                        ..AdapterSelectionPolicy::default()
+                    };
+                    let rust_score = score_adapter_candidate(&info, policy, driver_id);
+                    queries.push(format!(
+                        "adapter_score {ty_id} {kind_id} {} {pref_id}",
+                        if fb { 1 } else { 0 }
+                    ));
+                    expected_scores.push(rust_score);
+                }
+            }
+        }
+    }
+
+    let mut hw_queries = Vec::new();
+    let mut expected_hw = Vec::new();
+    for &(ty_id, ty) in &device_types {
+        for &(kind_id, name, driver, driver_info, driver_id) in &kinds {
+            let tag = format_software_telemetry_tag(ty, name, driver, driver_info, driver_id);
+            let ok = is_hardware_qualification_admissible(tag, ty);
+            hw_queries.push(format!("hw_qualified {ty_id} {kind_id}"));
+            expected_hw.push(if ok { "1" } else { "0" });
+        }
+    }
+
+    let all_queries: Vec<String> = queries.into_iter().chain(hw_queries).collect();
+    if let Some(lines) = query_lean_oracle(&all_queries) {
+        let split = expected_scores.len();
+        for (idx, expected) in expected_scores.iter().enumerate() {
+            assert_eq!(
+                lines[idx],
+                expected.to_string(),
+                "adapter_score drift at query #{idx}: {}",
+                all_queries[idx]
+            );
+        }
+        for (idx, expected) in expected_hw.iter().enumerate() {
+            assert_eq!(
+                lines[split + idx],
+                *expected,
+                "hw_qualified drift at query #{idx}: {}",
+                all_queries[split + idx]
+            );
+        }
+    }
+}
