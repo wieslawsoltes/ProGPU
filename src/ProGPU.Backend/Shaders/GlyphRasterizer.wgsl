@@ -439,10 +439,27 @@ fn glyph_row_coverage_byte_params(
                     blockMinY > max(max(A.y, B.y), max(C.y, D_pt.y))) {
                     continue;
                 }
-                accumulate_cubic_segment_glyph(y0, sample_xs, A, B, C, D_pt, &w0);
-                accumulate_cubic_segment_glyph(y1, sample_xs, A, B, C, D_pt, &w1);
-                accumulate_cubic_segment_glyph(y2, sample_xs, A, B, C, D_pt, &w2);
-                accumulate_cubic_segment_glyph(y3, sample_xs, A, B, C, D_pt, &w3);
+                for (var k = 0u; k < 4u; k = k + 1u) {
+                    var sy = y0;
+                    if (k == 1u) { sy = y1; }
+                    else if (k == 2u) { sy = y2; }
+                    else if (k == 3u) { sy = y3; }
+                    var wk = WindingRow(vec4<i32>(0), vec4<i32>(0));
+                    accumulate_cubic_segment_glyph(sy, sample_xs, A, B, C, D_pt, &wk);
+                    if (k == 0u) {
+                        w0.low = w0.low + wk.low;
+                        w0.high = w0.high + wk.high;
+                    } else if (k == 1u) {
+                        w1.low = w1.low + wk.low;
+                        w1.high = w1.high + wk.high;
+                    } else if (k == 2u) {
+                        w2.low = w2.low + wk.low;
+                        w2.high = w2.high + wk.high;
+                    } else {
+                        w3.low = w3.low + wk.low;
+                        w3.high = w3.high + wk.high;
+                    }
+                }
             }
         }
 
@@ -457,8 +474,18 @@ fn glyph_row_coverage_byte_params(
 }
 
 fn glyph_row_coverage_byte(sample_xs: SampleRow, py: f32, record: GlyphRecord) -> u32 {
-    return glyph_row_coverage_byte_params(
-        sample_xs, py, uniforms.scale, record.startSegment, record.segmentCount);
+    var covered_samples = 0u;
+    for (var subY = 0u; subY < 8u; subY = subY + 1u) {
+        let dy = 0.0625 + f32(subY) * 0.125;
+        let sample_y = -(py + dy) / uniforms.scale;
+        let windings = accumulate_winding_row(
+            sample_y,
+            sample_xs,
+            record.startSegment,
+            record.segmentCount);
+        covered_samples = covered_samples + count_glyph_row_covered(windings);
+    }
+    return min(255u, u32(round(f32(covered_samples) * 3.984375)));
 }
 
 fn glyph_coverage_byte(x: u32, y: u32) -> u32 {
