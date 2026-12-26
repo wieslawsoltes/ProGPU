@@ -229,8 +229,9 @@ public unsafe partial class Compositor
     private static int ResolveParallelBandCount(uint logicalHeight)
     {
         int cores = Environment.ProcessorCount;
-        // Leave headroom for OS/GPU submission threads (FerroUI P-cores - 2 heuristic).
-        int target = Math.Clamp(cores >= 6 ? cores - 2 : cores / 2, 1, ParallelBandMaxCount);
+        // Leave headroom for OS/GPU submission threads: P-cores - 2 on 6+ core machines,
+        // and cores - 1 on 3-5 core machines (e.g., 3-vCPU Apple Silicon CI VMs -> 2 bands).
+        int target = Math.Clamp(cores >= 6 ? cores - 2 : cores >= 3 ? cores - 1 : 1, 1, ParallelBandMaxCount);
         int maxByHeight = (int)(logicalHeight / ParallelBandMinHeight);
         return Math.Min(target, maxByHeight);
     }
