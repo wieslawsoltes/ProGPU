@@ -37,12 +37,10 @@ impl<'a> LayoutTable<'a> {
         } else {
             0
         };
-        if scripts == 0
-            || features == 0
-            || lookups == 0
-            || !array_fits(data, scripts, 6)
-            || !array_fits(data, features, 6)
-            || !array_fits(data, lookups, 2)
+        // A null list is an empty one, as in fonts that carry no lookups at all.
+        if (scripts != 0 && !array_fits(data, scripts, 6))
+            || (features != 0 && !array_fits(data, features, 6))
+            || (lookups != 0 && !array_fits(data, lookups, 2))
             || (variations != 0 && !fits(data, variations, 8))
         {
             return Err(FontError::InvalidFace);
@@ -54,7 +52,11 @@ impl<'a> LayoutTable<'a> {
                 features,
                 lookups,
                 variations,
-                lookup_count: u16_at(data, lookups),
+                lookup_count: if lookups == 0 {
+                    0
+                } else {
+                    u16_at(data, lookups)
+                },
             },
         })
     }

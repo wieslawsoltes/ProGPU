@@ -142,6 +142,10 @@ impl LayoutTable<'_> {
             substitutions(data, self.feature_variations_offset(), request.coordinates);
         let scripts = self.script_list_offset();
         let features = self.feature_list_offset();
+        // A table without a ScriptList or a FeatureList selects nothing.
+        if scripts == 0 || features == 0 {
+            return Ok(Selected::default());
+        }
         let mut script = tagged(data, scripts, scripts, request.script)?;
         if script.is_none() && request.script != Tag::new(*b"DFLT") {
             script = tagged(data, scripts, scripts, Tag::new(*b"DFLT"))?;

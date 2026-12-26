@@ -764,6 +764,14 @@ public:
         open_type_class_definition_view& result,
         font_error* error = nullptr) noexcept;
 
+    /* Resolves an offset relative to parent. A null offset is an absent
+     * definition, in which every glyph has class zero. */
+    static bool try_create_optional(
+        std::span<const std::byte> table,
+        std::size_t parent,
+        std::uint16_t relative,
+        open_type_class_definition_view& result) noexcept;
+
     std::uint16_t get(std::uint16_t glyph_id) const noexcept;
 
 private:

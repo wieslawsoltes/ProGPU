@@ -325,6 +325,11 @@ fn language_features(
         return Ok((None, none));
     }
     let list = usize::from(u16_at(data, 4));
+    let empty = |required| Ok((Some(HashSet::new()), required));
+    // A null ScriptList is an empty one.
+    if list == 0 {
+        return empty(none);
+    }
     if !fits(data, list, 2) {
         return Ok((None, none));
     }
@@ -348,8 +353,8 @@ fn language_features(
         }
     }
     let script = offsets.into_iter().find(|&p| p != 0).unwrap_or(0);
-    let empty = |required| Ok((Some(HashSet::new()), required));
-    if !fits(data, script, 4) {
+    // No script matched: the header is not a Script table.
+    if script == 0 || !fits(data, script, 4) {
         return empty(none);
     }
     let relative = usize::from(u16_at(data, script));

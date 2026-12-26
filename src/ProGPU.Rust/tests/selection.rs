@@ -122,6 +122,13 @@ fn native_order_required_exclusions_failure_prefix_and_ownership() {
         t.select_lookups_excluding_into(request, &features, &mut out[..4]),
         Err(FontError::Capacity)
     );
+    // A table without a ScriptList or a FeatureList selects nothing.
+    for field in [4, 6] {
+        let mut null = bytes.clone();
+        fixture::put(&mut null, field, 0);
+        let table = LayoutTable::parse(&null).unwrap();
+        assert_eq!(table.selection_capacity(request).unwrap(), 0);
+    }
     let mut bad = bytes.clone();
     let feature_list = u16::from_be_bytes([bad[6], bad[7]]) as usize;
     let required =

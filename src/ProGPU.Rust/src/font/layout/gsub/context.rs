@@ -210,18 +210,11 @@ impl Executor<'_, '_, '_> {
         if format == 2 {
             let data = self.table.bytes();
             if chain {
-                back_matcher = Matcher::Class(ClassDefinition::parse(
-                    data,
-                    relative(s, u32::from(self.word(s + 4)))?,
-                )?);
-                input_matcher = Matcher::Class(ClassDefinition::parse(
-                    data,
-                    relative(s, u32::from(self.word(s + 6)))?,
-                )?);
-                look_matcher = Matcher::Class(ClassDefinition::parse(
-                    data,
-                    relative(s, u32::from(self.word(s + 8)))?,
-                )?);
+                // A chained context may leave a class definition out (a null offset).
+                let optional = |at| ClassDefinition::parse_optional(data, s, self.word(at));
+                back_matcher = Matcher::Class(optional(s + 4)?);
+                input_matcher = Matcher::Class(optional(s + 6)?);
+                look_matcher = Matcher::Class(optional(s + 8)?);
             } else {
                 input_matcher = Matcher::Class(ClassDefinition::parse(
                     data,

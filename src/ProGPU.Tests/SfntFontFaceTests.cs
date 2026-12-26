@@ -1136,7 +1136,7 @@ public partial class SfntFontFaceTests
         return stream.ToArray();
     }
 
-    private static byte[] BuildSfntWithTables(params (string Tag, byte[] Data)[] tables)
+    internal static byte[] BuildSfntWithTables(params (string Tag, byte[] Data)[] tables)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -1194,7 +1194,7 @@ public partial class SfntFontFaceTests
         }
     }
 
-    private static byte[] BuildHeadTable(ushort unitsPerEm = 1000)
+    internal static byte[] BuildHeadTable(ushort unitsPerEm = 1000)
     {
         byte[] table = new byte[54];
         using var stream = new MemoryStream(table);
@@ -1209,7 +1209,7 @@ public partial class SfntFontFaceTests
         return table;
     }
 
-    private static byte[] BuildHheaTable()
+    internal static byte[] BuildHheaTable()
     {
         byte[] table = new byte[36];
         using var stream = new MemoryStream(table);
@@ -1224,7 +1224,7 @@ public partial class SfntFontFaceTests
         return table;
     }
 
-    private static byte[] BuildMaxpTable(ushort glyphCount = 2)
+    internal static byte[] BuildMaxpTable(ushort glyphCount = 2)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -1651,7 +1651,7 @@ public partial class SfntFontFaceTests
         return stream.ToArray();
     }
 
-    private static byte[] BuildLocaTable(ushort glyphCount = 2)
+    internal static byte[] BuildLocaTable(ushort glyphCount = 2)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -1665,7 +1665,7 @@ public partial class SfntFontFaceTests
         return stream.ToArray();
     }
 
-    private static byte[] BuildGlyfTable()
+    internal static byte[] BuildGlyfTable()
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);

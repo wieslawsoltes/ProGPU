@@ -166,6 +166,29 @@ impl<'a> ClassDefinition<'a> {
             },
         })
     }
+    /// Resolve an offset relative to `parent`. A null offset is an absent
+    /// definition, in which every glyph has class zero.
+    pub(super) fn parse_optional(
+        data: &'a [u8],
+        parent: usize,
+        relative: u16,
+    ) -> Result<Self, FontError> {
+        if relative == 0 {
+            return Ok(Self {
+                data,
+                meta: ClassMeta {
+                    offset: 0,
+                    count: 0,
+                    start: 0,
+                    format: 2,
+                },
+            });
+        }
+        let offset = parent
+            .checked_add(usize::from(relative))
+            .ok_or(FontError::InvalidFace)?;
+        Self::parse(data, offset)
+    }
     /// Original class value. O(1) for format 1, O(log R) for format 2.
     pub fn get(&self, glyph: u16) -> u16 {
         let m = self.meta;
