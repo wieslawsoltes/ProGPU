@@ -14,4 +14,15 @@ theorem backend_native_tile_composite_valid_iff (u v r r0 r1 : Nat) (w h : Int) 
   unfold tileCompositeValid
   simp [and_assoc]
 
+/-- Eight-byte pinned ring buffer capacity alignment
+    (`src/ProGPU.Backend.Native/NativeSceneStreamBuilder.cs`): rounding up to
+    the next multiple of 8 bytes always covers the requested capacity and is
+    strictly 8-byte aligned without excess waste. -/
+def align8 (n : Nat) : Nat := ((n + 7) / 8) * 8
+
+theorem native_shared_command_ring_alignment_sound (n : Nat) :
+    n ≤ align8 n ∧ align8 n % 8 = 0 ∧ align8 n < n + 8 := by
+  dsimp [align8]
+  omega
+
 end ProGpuLean.Src.ProGPUBackendNative.Root

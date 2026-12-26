@@ -23756,6 +23756,78 @@
       "file": "src/ProGPU.Native.Benchmarks/Program.cs",
       "pattern": "VrooomBenchmarkDiagnostics\\.ApplyCliFlags\\(args\\)",
       "law": "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_vrooom_kill_stages_and_pgpr_magic_valid"
+    },
+    {
+      "id": "src.pro_gpu_scene.visual_placement_invalidation_subtree_version",
+      "file": "src/ProGPU.Scene/Visual.cs",
+      "pattern": "protected void InvalidatePlacementState\\(\\)",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.visual_placement_invalidation_preserves_own_subtree_content_version"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_auto_layer_cache_admission_and_budget",
+      "file": "src/ProGPU.Scene/Compositor.AutoLayerCache.cs",
+      "pattern": "int effectiveMinStableFrames = Options\\.AutoLayerCacheMinStableFrames << obs\\.Patience;",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.auto_layer_cache_admission_and_budget_sound"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_retained_presentation_damage_clamp",
+      "file": "src/ProGPU.Scene/Compositor.RetainedPresentation.cs",
+      "pattern": "public void RenderSceneRetained\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.retained_presentation_damage_clamp_and_preserve_sound"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_options_auto_layer_cache_bounds",
+      "file": "src/ProGPU.Scene/CompositorOptions.cs",
+      "pattern": "public long AutoLayerCacheBudgetBytes \\{ get; init; \\}",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.auto_layer_cache_options_valid"
+    },
+    {
+      "id": "src.pro_gpu_scene.deferred_gpu_hit_test_index",
+      "file": "src/ProGPU.Scene/CompositorOptions.cs",
+      "pattern": "public bool DeferGpuHitTestIndexToQuery \\{ get; init; \\}",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.deferred_hit_test_render_collection_sound"
+    },
+    {
+      "id": "src.pro_gpu_scene.visual_conservative_subtree_bounds_cull",
+      "file": "src/ProGPU.Scene/Visual.cs",
+      "pattern": "internal bool TryGetConservativeSubtreeLocalBounds\\(out Rect bounds\\)",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.conservative_subtree_cull_disjoint_sound"
+    },
+    {
+      "id": "src.pro_gpu_tests.retained_compositor_optimization_tests",
+      "file": "src/ProGPU.Tests/RetainedCompositorOptimizationTests.cs",
+      "pattern": "public sealed class RetainedCompositorOptimizationTests",
+      "law": "ProGpuLean.Src.ProGPUTests.Root.retained_compositor_optimization_pixel_tolerance_bounded"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_analytic_drop_shadow_fast_path",
+      "file": "src/ProGPU.Scene/Compositor.AnalyticDropShadow.cs",
+      "pattern": "private bool TryHandleAnalyticDropShadowEffect\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.analytic_drop_shadow_admission_and_padding_sound"
+    },
+    {
+      "id": "src.pro_gpu_scene.compositor_parallel_horizontal_banding",
+      "file": "src/ProGPU.Scene/Compositor.Banding.cs",
+      "pattern": "private bool TryCompileVisualTreeInParallelBands\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.parallel_band_splits_monotone_and_bounded"
+    },
+    {
+      "id": "src.pro_gpu_scene.container_visual_spatial_hierarchy",
+      "file": "src/ProGPU.Scene/Visual.cs",
+      "pattern": "internal bool TryGetChildSpatialHierarchy\\(",
+      "law": "ProGpuLean.Src.ProGPUScene.Root.spatial_hierarchy_two_level_block_cull_sound"
+    },
+    {
+      "id": "src.pro_gpu_backend_native.shared_command_ring_alignment",
+      "file": "src/ProGPU.Backend.Native/NativeSceneStreamBuilder.cs",
+      "pattern": "public sealed unsafe class NativeSharedCommandRing",
+      "law": "ProGpuLean.Src.ProGPUBackendNative.Root.native_shared_command_ring_alignment_sound"
+    },
+    {
+      "id": "src.pro_gpu_rust.native_scene_engine_render_scene_parsed_borrowed",
+      "file": "src/ProGPU.Rust/src/native_scene/engine/mod.rs",
+      "pattern": "fn render_scene_parsed_borrowed\\(",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_mod_borrowed_band_single_parse_bounds"
     }
   ]
 }

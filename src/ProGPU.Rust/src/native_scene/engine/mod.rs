@@ -962,8 +962,8 @@ impl NativeEngine {
     }
 
     /// Zero-copy multi-band borrowed scene render (`progpu_native_engine_render_scene_bands_borrowed`).
-    /// Atomically validates every band descriptor before rendering any band, then renders each
-    /// pre-culled horizontal strip with exact hardware band scissors.
+    /// Atomically validates and parses every band descriptor ONCE before rendering any band, then
+    /// renders each pre-culled horizontal strip with exact hardware band scissors.
     pub fn render_scene_bands_borrowed(
         &mut self,
         frame: &NativeEngineFrame,
@@ -978,23 +978,35 @@ impl NativeEngine {
         {
             return Err(Error::InvalidInput);
         }
+        let mut parsed_bands = Vec::with_capacity(bands.len());
         for band in bands {
             if band.y0 >= band.y1 || band.y1 > frame.height || band.stream.is_empty() {
                 return Err(Error::InvalidInput);
             }
-            let _ = BorrowedStream::parse(band.stream)?;
+            parsed_bands.push((
+                band.y0,
+                band.y1,
+                band.stream.len(),
+                BorrowedStream::parse(band.stream)?,
+            ));
         }
-        for band in bands {
+        for (y0, y1, stream_len, parsed) in parsed_bands {
             let band_frame = NativeEngineFrame {
                 width: frame.width,
                 height: frame.height,
                 dpi_scale: frame.dpi_scale,
                 clear_color: frame.clear_color,
                 preserve_target: true,
-                damage_rect: Some([0, band.y0, frame.width, band.y1 - band.y0]),
+                damage_rect: Some([0, y0, frame.width, y1 - y0]),
                 band_preculled: true,
             };
-            self.render_scene_borrowed(&band_frame, band.stream, target_view, target_texture)?;
+            self.render_scene_parsed_borrowed(
+                &band_frame,
+                parsed,
+                stream_len,
+                target_view,
+                target_texture,
+            )?;
         }
         Ok(())
     }
@@ -1017,6 +1029,17 @@ impl NativeEngine {
             return Err(Error::InvalidInput);
         }
         let parsed = BorrowedStream::parse(stream)?;
+        self.render_scene_parsed_borrowed(frame, parsed, stream.len(), target_view, target_texture)
+    }
+
+    fn render_scene_parsed_borrowed(
+        &mut self,
+        frame: &NativeEngineFrame,
+        parsed: BorrowedStream<'_>,
+        stream_len: usize,
+        target_view: &wgpu::TextureView,
+        target_texture: Option<&wgpu::Texture>,
+    ) -> Result<(), Error> {
         let header = parsed.header();
         let frame_start = Instant::now();
         let next_frame_index = self.last_published_counters.frame_index + 1;
@@ -1077,7 +1100,7 @@ impl NativeEngine {
             error_offset: 0,
             scene_id: header.scene_id,
             generation: header.generation,
-            snapshot_bytes: stream.len() as u64,
+            snapshot_bytes: stream_len as u64,
             payload_bytes: header.arena_size as u64,
         };
 
