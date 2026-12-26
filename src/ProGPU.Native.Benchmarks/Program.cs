@@ -12,6 +12,8 @@ using ProGPU.Text;
 using ProGPU.Vector;
 using Silk.NET.WebGPU;
 
+VrooomBenchmarkOptions vrooomOptions = VrooomBenchmarkDiagnostics.ApplyCliFlags(args);
+
 if (Array.Exists(
         args,
         static value => string.Equals(
@@ -721,7 +723,11 @@ bool nativeImageUploaded = false;
 ulong nativeImageTextureUploadBytes = 0UL;
 uint nativeImageTextureGeneration = 0U;
 
-using var context = new WgpuContext();
+using var context = new WgpuContext
+{
+    ForceFallbackAdapter = vrooomOptions.ForceFallbackAdapter,
+    SoftwareDriverPreference = vrooomOptions.SoftwareDriverPreference
+};
 context.Initialize(window: null);
 using var nativeTarget = CreateTarget(context, "Native benchmark target");
 using var managedTarget = CreateTarget(context, "Managed benchmark target");
@@ -1232,8 +1238,30 @@ if (useGlyphScene && !rerasterizeGlyphs && !forceAtlasGrowth && !useDrawState)
     GlyphRasterRetentionQualification.Run(native, nativeTarget, context.GlyphRasterizationPath);
 }
 
-// Compile both shader/pipeline paths before correctness or timing evidence.
+// Optional persistent PGPR pipeline record prewarm (VK_KHR_pipeline_binary ready).
+if (!string.IsNullOrWhiteSpace(vrooomOptions.PgprPath) && File.Exists(vrooomOptions.PgprPath))
+{
+    byte[] existingPgpr = File.ReadAllBytes(vrooomOptions.PgprPath);
+    native.ReadPipelineRecord(existingPgpr);
+}
+
+// Compile both shader/pipeline paths before correctness or timing evidence,
+// recording Frame-1 cold JIT compile latency separately from Frame-2..N steady-state replay.
+long coldNativeStart = Stopwatch.GetTimestamp();
 RenderNative();
+context.PollDevice(wait: true);
+double coldFirstFrameNativeMilliseconds =
+    Stopwatch.GetElapsedTime(coldNativeStart).TotalMilliseconds;
+
+byte[] pgprBytes = native.WritePipelineRecord();
+NativePipelineRecordInfo pgprInfo = native.GetPipelineRecordInfo();
+if (!string.IsNullOrWhiteSpace(vrooomOptions.PgprPath) && pgprBytes.Length > 0)
+{
+    string fullPgprPath = Path.GetFullPath(vrooomOptions.PgprPath);
+    Directory.CreateDirectory(Path.GetDirectoryName(fullPgprPath)!);
+    File.WriteAllBytes(fullPgprPath, pgprBytes);
+}
+
 uint coldAtlasGeneration = useGlyphScene
     ? lastNativeGlyphMetrics.AtlasGeneration
     : lastNativePathMetrics.AtlasGeneration;
@@ -1243,8 +1271,11 @@ if (forceAtlasGrowth && useGlyphScene &&
     throw new InvalidOperationException(
         "The native glyph atlas growth fixture must rasterize every distinct outline.");
 }
+long coldManagedStart = Stopwatch.GetTimestamp();
 RenderManaged();
 context.PollDevice(wait: true);
+double coldFirstFrameManagedMilliseconds =
+    Stopwatch.GetElapsedTime(coldManagedStart).TotalMilliseconds;
 
 // Prove that a state-only opacity mutation reuses retained geometry, atlas,
 // shaping, and image resources under the same content revision.
@@ -2193,7 +2224,28 @@ var report = new BenchmarkReport(
     NativeSceneUpdateMetrics: nativeSceneUpdateMetrics,
     NativeSceneFrameMetrics: lastNativeSceneMetrics,
     NativeLayerMetrics: nativeLayerMetrics,
-    PixelParity: comparison);
+    PixelParity: comparison,
+    VrooomTelemetry: new VrooomTelemetryReport(
+        SoftwareTelemetryTag: context.SoftwareTelemetryTag,
+        IsHardwareQualified: context.IsHardwareQualificationAdmissible,
+        ColdFirstFrameNativeMilliseconds: coldFirstFrameNativeMilliseconds,
+        ColdFirstFrameManagedMilliseconds: coldFirstFrameManagedMilliseconds,
+        TraceFile: vrooomOptions.TraceFile,
+        TraceLevel: vrooomOptions.TraceLevel,
+        StatsEnabled: vrooomOptions.StatsEnabled,
+        ProfileEnabled: vrooomOptions.ProfileEnabled,
+        HistogramMode: vrooomOptions.HistogramMode,
+        KilledStage: vrooomOptions.KilledStage,
+        PgprByteLength: pgprBytes.Length,
+        PgprUsedKeys: pgprInfo.UsedKeys,
+        PgprStoredKeys: pgprInfo.StoredKeys,
+        PgprReusedPipelines: pgprInfo.ReusedPipelines,
+        PgprKeyMismatches: pgprInfo.KeyMismatches,
+        VkKhrPipelineBinaryCompatible: pgprBytes.Length >= 32
+            && pgprBytes[0] == (byte)'P'
+            && pgprBytes[1] == (byte)'G'
+            && pgprBytes[2] == (byte)'P'
+            && pgprBytes[3] == (byte)'R'));
 
 string reportJson = JsonSerializer.Serialize(
     report,
@@ -4868,7 +4920,142 @@ internal sealed record BenchmarkReport(
     NativeSceneUpdateMetrics NativeSceneUpdateMetrics,
     NativeSceneFrameMetrics NativeSceneFrameMetrics,
     NativeLayerMetrics NativeLayerMetrics,
-    PixelComparison PixelParity);
+    PixelComparison PixelParity,
+    VrooomTelemetryReport VrooomTelemetry);
+
+internal sealed record VrooomTelemetryReport(
+    string SoftwareTelemetryTag,
+    bool IsHardwareQualified,
+    double ColdFirstFrameNativeMilliseconds,
+    double ColdFirstFrameManagedMilliseconds,
+    string? TraceFile,
+    string? TraceLevel,
+    bool StatsEnabled,
+    bool ProfileEnabled,
+    string? HistogramMode,
+    string? KilledStage,
+    int PgprByteLength,
+    ulong PgprUsedKeys,
+    ulong PgprStoredKeys,
+    ulong PgprReusedPipelines,
+    ulong PgprKeyMismatches,
+    bool VkKhrPipelineBinaryCompatible);
+
+internal sealed record VrooomBenchmarkOptions(
+    bool ForceFallbackAdapter,
+    WgpuSoftwareDriverPreference SoftwareDriverPreference,
+    string? TraceFile,
+    string? TraceLevel,
+    bool StatsEnabled,
+    bool ProfileEnabled,
+    string? HistogramMode,
+    string? KilledStage,
+    string? PgprPath);
+
+internal static class VrooomBenchmarkDiagnostics
+{
+    private static readonly string[] s_validKillStages =
+    [
+        "draw", "vs", "setup", "bin", "hiz", "fs", "ds", "tex"
+    ];
+
+    public static VrooomBenchmarkOptions ApplyCliFlags(string[] args)
+    {
+        bool forceFallback = WgpuAdapterSelectionPolicy.ReadForceFallbackAdapterFromEnvironment();
+        WgpuSoftwareDriverPreference softwarePref =
+            WgpuAdapterSelectionPolicy.ReadSoftwareDriverPreferenceFromEnvironment();
+        if (WgpuAdapterSelectionPolicy.TryParseCommandLineArguments(
+                args, out bool cliForceFallback, out WgpuSoftwareDriverPreference cliSoftwarePref))
+        {
+            forceFallback |= cliForceFallback;
+            if (cliSoftwarePref != WgpuSoftwareDriverPreference.Auto)
+            {
+                softwarePref = cliSoftwarePref;
+            }
+        }
+
+        string? traceFile = ReadArg(args, "--vrooom-trace")
+            ?? Environment.GetEnvironmentVariable("VROOOM_TRACE_FILE");
+        string? traceLevel = ReadArg(args, "--vrooom-trace-level")
+            ?? Environment.GetEnvironmentVariable("VROOOM_TRACE_LEVEL");
+        bool stats = HasFlag(args, "--vrooom-stats")
+            || string.Equals(Environment.GetEnvironmentVariable("VROOOM_STATS"), "1", StringComparison.Ordinal);
+        bool profile = HasFlag(args, "--vrooom-profile")
+            || string.Equals(Environment.GetEnvironmentVariable("VROOOM_PROFILE"), "1", StringComparison.Ordinal);
+        string? hist = ReadArg(args, "--vrooom-hist")
+            ?? Environment.GetEnvironmentVariable("VROOOM_HIST");
+        string? kill = ReadArg(args, "--vrooom-kill")
+            ?? Environment.GetEnvironmentVariable("VROOOM_KILL");
+        string? pgprPath = ReadArg(args, "--pgpr-path");
+
+        if (!string.IsNullOrWhiteSpace(traceFile))
+        {
+            string fullTrace = Path.GetFullPath(traceFile);
+            string? dir = Path.GetDirectoryName(fullTrace);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            traceFile = fullTrace;
+            traceLevel = string.IsNullOrWhiteSpace(traceLevel) ? "default" : traceLevel.Trim();
+            Environment.SetEnvironmentVariable("VROOOM_TRACE_FILE", traceFile);
+            Environment.SetEnvironmentVariable("VROOOM_TRACE_LEVEL", traceLevel);
+        }
+
+        if (stats)
+        {
+            Environment.SetEnvironmentVariable("VROOOM_STATS", "1");
+        }
+
+        if (profile)
+        {
+            Environment.SetEnvironmentVariable("VROOOM_PROFILE", "1");
+        }
+
+        if (!string.IsNullOrWhiteSpace(hist))
+        {
+            Environment.SetEnvironmentVariable("VROOOM_HIST", hist.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(kill))
+        {
+            string normalizedKill = kill.Trim().ToLowerInvariant();
+            if (!Array.Exists(s_validKillStages, s => string.Equals(s, normalizedKill, StringComparison.Ordinal)))
+            {
+                throw new ArgumentException(
+                    $"Invalid --vrooom-kill stage '{kill}'. Valid stages: {string.Join(", ", s_validKillStages)}.");
+            }
+            kill = normalizedKill;
+            Environment.SetEnvironmentVariable("VROOOM_KILL", kill);
+        }
+
+        return new VrooomBenchmarkOptions(
+            ForceFallbackAdapter: forceFallback,
+            SoftwareDriverPreference: softwarePref,
+            TraceFile: traceFile,
+            TraceLevel: traceLevel,
+            StatsEnabled: stats,
+            ProfileEnabled: profile,
+            HistogramMode: hist,
+            KilledStage: kill,
+            PgprPath: pgprPath);
+    }
+
+    private static bool HasFlag(string[] args, string flag) =>
+        Array.Exists(args, v => string.Equals(v, flag, StringComparison.OrdinalIgnoreCase));
+
+    private static string? ReadArg(string[] args, string name)
+    {
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i + 1];
+            }
+        }
+        return null;
+    }
+}
 
 internal sealed record TimingSummary(
     double MeanMilliseconds,

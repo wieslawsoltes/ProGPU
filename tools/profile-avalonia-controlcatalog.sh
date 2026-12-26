@@ -349,9 +349,13 @@ for page in "${pages[@]}"; do
               continue
             fi
             if [[ "$backend" == source-progpu-native* ]]; then
+              expected_presentation_pattern="\"PresentationPath\"[[:space:]]*:[[:space:]]*\"$expected_native_presentation\""
+              if [[ "${PROGPU_AVALONIA_ALLOW_SOFTWARE_PRESENTATION:-0}" == "1" ]]; then
+                expected_presentation_pattern="\"PresentationPath\"[[:space:]]*:[[:space:]]*\"$expected_native_presentation( \\[Software: [^\"]+\\])?\""
+              fi
               if [[ -z "$expected_native_presentation" ]] ||
                  ! search_text \
-                   "\"PresentationPath\"[[:space:]]*:[[:space:]]*\"$expected_native_presentation\"" \
+                   "$expected_presentation_pattern" \
                    "$json_path"; then
                 printf '%s\t%s\t%s\t%s\n' \
                   "$backend" \

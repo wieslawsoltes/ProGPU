@@ -381,3 +381,40 @@ For Avalonia 11 applications, use the same package IDs with
 
 The cross-engine design review and validation evidence are recorded in
 `docs/progpu-avalonia-rendering-research.md`.
+
+## Software Vulkan Fallback, Perfetto Diagnostics & VROOOM Redistribution Gate
+
+On 64-bit Linux CI and headless hosts, ProGPU supports Google VROOOM
+(`libvulkan_vrooom.so`, Apache-2.0, built via `eng/build-vrooom-linux.sh`) over
+the Vulkan Loader ICD v7 boundary (`VK_DRIVER_FILES` / `VK_ADD_DRIVER_FILES`)
+without linking any `vrooom-*` Rust crates or Cranelift code into shipped ProGPU
+packages. Hardware adapters (`DiscreteGpu`, `IntegratedGpu`, `VirtualGpu`) always
+rank strictly above `Cpu` under default discovery; software adapters are selected
+only when `--software-adapter` / `ForceFallbackAdapter = true` is requested or no
+hardware GPU exists, and observed presentation titles append
+`[Software: Google VROOOM CPU 0.0.0.0]` or `[Software: Mesa Lavapipe CPU]`.
+
+### Perfetto Tracing, Stage Isolation & PGPR Pipeline Records
+
+`ProGPU.Native.Benchmarks` exposes VROOOM profiling hooks alongside Frame-1 cold
+Cranelift JIT vs Frame-2..N steady-state `PGS1` replay reporting:
+
+- `--vrooom-trace <path>.pftrace` (`VROOOM_TRACE_FILE`, `VROOOM_TRACE_LEVEL=default`)
+- `--vrooom-stats` (`VROOOM_STATS=1`), `--vrooom-profile` (`VROOOM_PROFILE=1`),
+  `--vrooom-hist periodic` (`VROOOM_HIST=periodic`)
+- `--vrooom-kill <draw|vs|setup|bin|hiz|fs|ds|tex>` (`VROOOM_KILL`)
+- `--pgpr-path <path>.pgpr`: prewarms persistent `PGPR` pipeline records (magic
+  `0x52504750`, keyed by build + adapter identity + target format), which pair
+  cleanly with `VK_KHR_pipeline_binary` once VROOOM's persistent on-disk shader
+  cache lands.
+
+### Mandatory Promotion Criteria for Redistributable VROOOM Fallback Packages
+
+Before shipping an optional redistributable VROOOM desktop fallback package (with
+Google LLC Apache-2.0 `NOTICE` / `LICENSE` receipts in `ProGPU.Native.Sdk`),
+upstream `google/vrooom` must meet all three gates:
+
+1. `VK_EXT_robustness2` (`nullDescriptor`) implemented and verified.
+2. Persistent on-disk shader code cache wired through `VK_KHR_pipeline_binary`.
+3. Formal Khronos Vulkan 1.4 CTS certification (`conformanceVersion > 0.0.0.0`).
+

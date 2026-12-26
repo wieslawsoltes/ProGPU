@@ -104,10 +104,12 @@ internal sealed class DawnNativeWindowRenderTarget : IRenderTarget
                     CacheHolder = _textureCache,
                     GpuRenderTarget = frame.Texture,
                     PresentationPath =
-                        _windowSource.Kind ==
-                        DawnNativeWindowKind.Win32
-                            ? "DawnD3D12HWND"
-                            : "DawnVulkanXlib",
+                        ProGPU.Backend.WgpuAdapterSelectionPolicy.FormatObservedPresentationPath(
+                            _windowSource.Kind ==
+                            DawnNativeWindowKind.Win32
+                                ? "DawnD3D12HWND"
+                                : "DawnVulkanXlib",
+                            frame.Texture.Context.AdapterSelectionDiagnostics),
                     GpuRenderCompleted = frame.Complete
                 },
                 frame);

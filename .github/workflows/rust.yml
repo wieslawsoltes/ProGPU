@@ -382,3 +382,75 @@ jobs:
         run: |
           cargo build --locked --features window --example winit
           timeout 60s xvfb-run -a target/debug/examples/winit --frames 4
+
+  vrooom-dual-oracle:
+    name: Google VROOOM Vulkan 1.4 dual-oracle & hardened sanitizer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install VROOOM build and Vulkan loader prerequisites
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          clang libvulkan1 vulkan-tools wayland-protocols libwayland-dev
+          libxcb1-dev libxcb-shm0-dev xvfb
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal
+          rustup toolchain install stable --profile minimal
+          rustup override set 1.90.0
+      - name: Verify VROOOM builder and profile controls
+        run: |
+          python3 -m unittest discover -s eng/tests -p test_vrooom_builder.py -v
+          python3 -m unittest discover -s eng/wgpu-xlib/vrooom-profile -p test_controls.py -v
+      - name: Cache pinned VROOOM Linux x64 ICDs
+        id: vrooom-cache
+        uses: actions/cache@v5
+        with:
+          path: artifacts/vrooom-linux/linux-x64
+          key: vrooom-linux-x64-${{ hashFiles('eng/progpu-native-vrooom.version.json', 'eng/build-vrooom-linux.sh') }}
+      - name: Build and verify pinned VROOOM release and hardened ICDs
+        if: steps.vrooom-cache.outputs.cache-hit != 'true'
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: ./eng/build-vrooom-linux.sh --rid linux-x64 --variant all
+      - name: Verify VROOOM SHA-256 receipts and vulkaninfo enumeration
+        run: |
+          ./eng/build-vrooom-linux.sh --rid linux-x64 --verify artifacts/vrooom-linux/linux-x64
+          python3 eng/wgpu-xlib/vrooom-profile/run.py --rid linux-x64 --variant release --suites vulkaninfo
+      - name: Run VROOOM release GPU rendering and Vulkan 1.4 WGSL audit (ci-fast 72.25 MiB)
+        env:
+          PROGPU_WGPU_BACKEND: vulkan
+          PROGPU_SOFTWARE_DRIVER: vrooom
+          VK_DRIVER_FILES: ${{ github.workspace }}/artifacts/vrooom-linux/linux-x64/release/vrooom_icd.json
+          VROOOM_THREADS: '4'
+          VROOOM_WAVE_WIDTH: '64'
+          VROOOM_SUPER_TILE: '32'
+          VROOOM_SCREEN_TILE_CACHE_MB: '16'
+          VROOOM_SHARED_CACHE_MB: '16'
+          VROOOM_SHARED_CACHE_DISCARD_ON_END: '1'
+          RUST_MIN_STACK: '16777216'
+        run: |
+          cargo test --locked --test gpu_rendering retained_analytic_pixels_and_lifetimes -- --ignored --exact --nocapture
+          cargo test --locked --test gpu_rendering static_dxf_acis_retains_independent_target_placements -- --ignored --exact --nocapture
+          cargo test --locked --test gpu_rendering static_dxf_line_3d_selects_the_receiving_vector_stream -- --ignored --exact --nocapture
+          cargo test --locked --test gpu_rendering vrooom_vulkan14_capabilities_and_canonical_wgsl_audit -- --ignored --exact --nocapture
+      - name: Run VROOOM hardened sanitizer (VROOOM_VERIFY_IR=1, W=4/16/64) and Perfetto trace probe
+        env:
+          PROGPU_WGPU_BACKEND: vulkan
+          PROGPU_SOFTWARE_DRIVER: vrooom
+          VK_DRIVER_FILES: ${{ github.workspace }}/artifacts/vrooom-linux/linux-x64/hardened/vrooom_icd.json
+          VROOOM_THREADS: '4'
+          VROOOM_SUPER_TILE: '32'
+          VROOOM_SCREEN_TILE_CACHE_MB: '16'
+          VROOOM_SHARED_CACHE_MB: '16'
+          VROOOM_SHARED_CACHE_DISCARD_ON_END: '1'
+          VROOOM_VERIFY_IR: '1'
+        run: |
+          for W in 4 16 64; do
+            VROOOM_WAVE_WIDTH=$W cargo test --locked --test gpu_rendering vrooom_vulkan14_capabilities_and_canonical_wgsl_audit -- --ignored --exact --nocapture
+          done
+          VROOOM_WAVE_WIDTH=64 VROOOM_TRACE_FILE=artifacts/vrooom-rust.pftrace VROOOM_TRACE_LEVEL=default VROOOM_STATS=1 \
+            cargo test --locked --test gpu_rendering retained_analytic_pixels_and_lifetimes -- --ignored --exact --nocapture
+          test -s artifacts/vrooom-rust.pftrace
+

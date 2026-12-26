@@ -1707,6 +1707,7 @@ jobs:
           PROGPU_AVALONIA_EFFECT_FIXTURE: 1
           PROGPU_AVALONIA_OPACITY_MASK_FIXTURE: 1
           PROGPU_AVALONIA_INHERITED_DRAWING_OPTIONS_FIXTURE: 1
+          PROGPU_AVALONIA_ALLOW_SOFTWARE_PRESENTATION: 1
           LIBGL_ALWAYS_SOFTWARE: 1
         run: |
           xvfb-run -a \
@@ -1805,7 +1806,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: 1
         run: |
           if [[ "${RUNNER_OS}" == "Linux" ]]; then
-            xvfb-run -a \
+            xvfb-run -a env PROGPU_AVALONIA_ALLOW_SOFTWARE_PRESENTATION=1 \
               ./tools/profile-avalonia-controlcatalog.sh \
               artifacts/avalonia-device-loss-recovery
           else
@@ -2225,14 +2226,28 @@ jobs:
               "FullyQualifiedName!~ShapingContractsTests"
             )
           } elseif ($IsLinux) {
-            # The shaping contract suite repeatedly initializes and dispatches GPU
-            # pipelines; under Mesa software execution it dominates this lane. The
-            # complete contract remains a local hardware validation, while Linux
-            # keeps the remaining core tests and all headless render coverage.
-            $testArgs += @(
-              "--filter",
-              "FullyQualifiedName!~ShapingContractsTests"
-            )
+            $vrooomIcd = Join-Path $env:GITHUB_WORKSPACE "artifacts/vrooom-linux/${{ matrix.rid }}/release/vrooom_icd.json"
+            if (Test-Path $vrooomIcd) {
+              # Shared WgpuContext + VROOOM 72.25 MiB ci-fast profile enables full
+              # ShapingContractsTests coverage on 4-vCPU Linux runners.
+              $env:PROGPU_WGPU_BACKEND = "vulkan"
+              $env:PROGPU_AVALONIA_SHARE_WGPU_DEVICE = "1"
+              $env:PROGPU_SOFTWARE_DRIVER = "vrooom"
+              $env:VK_DRIVER_FILES = $vrooomIcd
+              $env:VROOOM_THREADS = "4"
+              $env:VROOOM_WAVE_WIDTH = "64"
+              $env:VROOOM_SUPER_TILE = "32"
+              $env:VROOOM_SCREEN_TILE_CACHE_MB = "16"
+              $env:VROOOM_SHARED_CACHE_MB = "16"
+              $env:VROOOM_SHARED_CACHE_DISCARD_ON_END = "1"
+            } else {
+              # Under Mesa Lavapipe software execution, OpenTypeShaping.wgsl LLVM
+              # compilation dominates this lane; keep the filter when VROOOM is absent.
+              $testArgs += @(
+                "--filter",
+                "FullyQualifiedName!~ShapingContractsTests"
+              )
+            }
           }
 
           dotnet @testArgs
@@ -2460,3 +2475,51 @@ jobs:
             artifacts/packages-mobile/Release/*.nupkg
             artifacts/packages-mobile/Release/*.snupkg
           if-no-files-found: error
+
+  vrooom-dual-oracle:
+    name: Verify Google VROOOM Vulkan 1.4 dual-oracle (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PROGPU_QUALIFIED_COMMIT }}
+      - name: Install VROOOM build and Vulkan loader prerequisites
+        run: >-
+          ./eng/progpu-install-linux-packages.sh
+          clang-18 libvulkan1 vulkan-tools wayland-protocols libwayland-dev
+          libxcb1-dev libxcb-shm0-dev xvfb libc++1
+      - name: Verify VROOOM builder and profile controls
+        run: |
+          python3 -m unittest discover -s eng/tests -p test_vrooom_builder.py -v
+          python3 -m unittest discover -s eng/wgpu-xlib/vrooom-profile -p test_controls.py -v
+      - name: Cache pinned VROOOM Linux ICDs
+        id: vrooom-cache
+        uses: actions/cache@v5
+        with:
+          path: artifacts/vrooom-linux/${{ matrix.rid }}
+          key: vrooom-${{ matrix.rid }}-${{ hashFiles('eng/progpu-native-vrooom.version.json', 'eng/build-vrooom-linux.sh') }}
+      - name: Build pinned VROOOM release and hardened ICDs
+        if: steps.vrooom-cache.outputs.cache-hit != 'true'
+        run: ./eng/build-vrooom-linux.sh --rid '${{ matrix.rid }}' --variant all
+      - name: Verify SHA-256 receipts and dual-oracle VROOOM profile
+        run: |
+          ./eng/build-vrooom-linux.sh --rid '${{ matrix.rid }}' --verify "artifacts/vrooom-linux/${{ matrix.rid }}"
+          python3 eng/wgpu-xlib/vrooom-profile/run.py --rid '${{ matrix.rid }}' --variant release --suites vulkaninfo
+          python3 eng/wgpu-xlib/vrooom-profile/run.py --rid '${{ matrix.rid }}' --variant hardened --suites vulkaninfo
+      - name: Upload VROOOM dual-oracle evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: progpu-vrooom-evidence-${{ matrix.rid }}
+          path: artifacts/vrooom-profile-evidence-${{ matrix.rid }}-*
+          if-no-files-found: warn
+

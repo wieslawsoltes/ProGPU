@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "project": "Google VROOOM",
+  "repository": "https://github.com/google/vrooom.git",
+  "revision": "cf2c4ab843e73f35e0e6b9fbb77a34255262ed87",
+  "apiVersion": "1.4.369",
+  "conformanceVersion": "0.0.0.0",
+  "icdVersion": 7,
+  "driverIdPending": 39,
+  "license": "Apache-2.0",
+  "copyright": "Copyright 2026 Google LLC",
+  "supportedRids": [
+    "linux-x64",
+    "linux-arm64"
+  ],
+  "variants": {
+    "release": {
+      "cargoArgs": [
+        "--workspace",
+        "--release"
+      ],
+      "features": []
+    },
+    "hardened": {
+      "cargoArgs": [
+        "-p",
+        "vrooom-icd",
+        "--release",
+        "--features",
+        "hardened,perfetto,workload-hist"
+      ],
+      "features": [
+        "hardened",
+        "perfetto",
+        "workload-hist"
+      ]
+    }
+  },
+  "ciFastProfile": {
+    "VROOOM_THREADS": "4",
+    "VROOOM_WAVE_WIDTH": "64",
+    "VROOOM_SUPER_TILE": "32",
+    "VROOOM_SCREEN_TILE_CACHE_MB": "16",
+    "VROOOM_SHARED_CACHE_MB": "16",
+    "VROOOM_SHARED_CACHE_DISCARD_ON_END": "1"
+  },
+  "promotionGates": {
+    "requiresVkExtRobustness2": true,
+    "requiresPersistentOnDiskShaderCache": true,
+    "requiresKhronosVulkan14CtsCertification": true
+  }
+}

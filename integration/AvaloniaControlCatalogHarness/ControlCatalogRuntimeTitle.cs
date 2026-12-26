@@ -137,8 +137,18 @@ internal static class ControlCatalogRuntimeTitle
         }
     }
 
-    private static string DescribePresentationPath(string path) =>
-        path switch
+    private static string DescribePresentationPath(string path)
+    {
+        string basePath = path;
+        string suffix = string.Empty;
+        int softwareTagIndex = path.IndexOf(" [Software:", StringComparison.Ordinal);
+        if (softwareTagIndex >= 0)
+        {
+            basePath = path[..softwareTagIndex];
+            suffix = path[softwareTagIndex..];
+        }
+
+        string describedBase = basePath switch
         {
             "SilkNetWebGpuSurface" =>
                 "WebGPU/Dawn via Silk.NET surface",
@@ -150,7 +160,9 @@ internal static class ControlCatalogRuntimeTitle
                 "WebGPU/Dawn Vulkan (Xlib)",
             "AvaloniaFramebuffer" =>
                 "WebGPU/Dawn via Avalonia framebuffer",
-            _ => path
+            _ => basePath
         };
+        return string.IsNullOrEmpty(suffix) ? describedBase : describedBase + suffix;
+    }
 #endif
 }

@@ -88,6 +88,28 @@ unsupported rendering/input families retain their explicit admission gates;
 the companion LibreWPF and LibreWinForms packages require the same qualified
 ProGPU source and native runtime closure.
 
+### Software Vulkan Qualification Honesty & VROOOM Promotion Gate (0.8.0)
+
+ProGPU 0.8.0 integrates Google VROOOM (`libvulkan_vrooom.so`, Vulkan `1.4.369`,
+`VK_PHYSICAL_DEVICE_TYPE_CPU`, `conformanceVersion = 0.0.0.0`) strictly across the
+Khronos Vulkan Loader ICD v7 / Android 18 SP-HAL ABI boundary alongside Mesa Lavapipe
+as a dual software-Vulkan CI oracle (`eng/build-vrooom-linux.sh`,
+`eng/wgpu-xlib/vrooom-profile/`). Software runs always emit explicit telemetry
+(`[Software: Google VROOOM CPU 0.0.0.0]` or `[Software: Mesa Lavapipe CPU]`) and
+are automatically rejected by hardware-only qualification gates (`#364`).
+
+VROOOM must **not** be shipped as an optional redistributable desktop fallback
+package until all three upstream `google/vrooom` criteria are satisfied and verified:
+
+1. **`VK_EXT_robustness2` (`nullDescriptor`)**: eliminates Naga software image
+   bounds-checking workarounds and unlocks null-descriptor WebGPU parity.
+2. **Persistent on-disk shader code cache**: pairs with `VK_KHR_pipeline_binary`
+   and ProGPU's `*.pgpr` pipeline records so Frame-1 cold Cranelift JIT compilation
+   cost is amortized across process launches.
+3. **Formal Khronos Vulkan 1.4 CTS certification (`conformanceVersion > 0.0.0.0`)**:
+   required before any redistributable fallback can drop the dual-oracle Lavapipe
+   co-verification requirement.
+
 Preview.62 advances the successfully published preview.61 boundary with a
 second measured optimization round for the ProGPU-backed SkiaSharp compatibility
 layer. Avalonia's common bounded SaveLayer containing one analytic rounded
