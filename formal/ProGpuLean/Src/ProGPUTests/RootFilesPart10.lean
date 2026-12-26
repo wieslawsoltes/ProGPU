@@ -20,7 +20,7 @@ theorem pro_gpu_host_control_tests_pro_gpu_host_control_tests_type_contract (s :
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
-/-- `src/ProGPU.Tests/RasterCrossingGlyphTests.cs` (L179-L184): RasterCrossingGlyphTests.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+/-- `src/ProGPU.Tests/RasterCrossingGlyphTests.cs` (L200-L205): RasterCrossingGlyphTests.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
 theorem raster_crossing_glyph_tests_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
     s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
