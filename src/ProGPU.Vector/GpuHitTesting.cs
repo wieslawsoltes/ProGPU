@@ -520,12 +520,20 @@ public struct GpuHitTestResult
 
 public sealed class GpuHitTestIndex
 {
+    // The limits the tree in NodeArray and PrimitiveIndexArray was built with.
+    private readonly int _maxDepth;
+    private readonly int _maxPrimitivesPerNode;
+
     private GpuHitTestIndex(
         GpuHitTestPrimitive[] primitives,
         GpuHitTestNode[] nodes,
         uint[] primitiveIndices,
-        GpuPathSegment[] pathSegments)
+        GpuPathSegment[] pathSegments,
+        int maxDepth,
+        int maxPrimitivesPerNode)
     {
+        _maxDepth = maxDepth;
+        _maxPrimitivesPerNode = maxPrimitivesPerNode;
         PrimitiveArray = primitives;
         NodeArray = nodes;
         PrimitiveIndexArray = primitiveIndices;
@@ -563,6 +571,22 @@ public sealed class GpuHitTestIndex
         int maxDepth = 8,
         int maxPrimitivesPerNode = 32)
     {
+        return Build(primitives, pathSegments, previous: null, maxDepth, maxPrimitivesPerNode);
+    }
+
+    /// <summary>
+    /// Builds the index <see cref="Build(ReadOnlySpan{GpuHitTestPrimitive}, ReadOnlySpan{GpuPathSegment}, int, int)"/>
+    /// builds, taking from <paramref name="previous"/> every array whose content is the same instead of allocating
+    /// a copy. An index never writes its arrays, so two indices can hold the same one. The tree depends only on the
+    /// primitives and the two limits, so equal primitives built with equal limits take the tree as well.
+    /// </summary>
+    internal static GpuHitTestIndex Build(
+        ReadOnlySpan<GpuHitTestPrimitive> primitives,
+        ReadOnlySpan<GpuPathSegment> pathSegments,
+        GpuHitTestIndex? previous,
+        int maxDepth,
+        int maxPrimitivesPerNode)
+    {
         if (maxDepth < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(maxDepth));
@@ -579,7 +603,25 @@ public sealed class GpuHitTestIndex
                 CopySpan(primitives),
                 [new GpuHitTestNode(Vector2.Zero, Vector2.Zero, 0, 0, 0, 0)],
                 [],
-                CopySpan(pathSegments));
+                ShareOrCopy(previous?.PathSegmentArray, pathSegments),
+                maxDepth,
+                maxPrimitivesPerNode);
+        }
+
+        GpuHitTestPrimitive[] primitiveArray = ShareOrCopy(previous?.PrimitiveArray, primitives);
+        GpuPathSegment[] pathSegmentArray = ShareOrCopy(previous?.PathSegmentArray, pathSegments);
+        if (previous != null &&
+            ReferenceEquals(primitiveArray, previous.PrimitiveArray) &&
+            previous._maxDepth == maxDepth &&
+            previous._maxPrimitivesPerNode == maxPrimitivesPerNode)
+        {
+            return new GpuHitTestIndex(
+                primitiveArray,
+                previous.NodeArray,
+                previous.PrimitiveIndexArray,
+                pathSegmentArray,
+                maxDepth,
+                maxPrimitivesPerNode);
         }
 
         Vector2 min = primitives[0].BoundsMin;
@@ -593,10 +635,22 @@ public sealed class GpuHitTestIndex
         var builder = new Builder(primitives, maxDepth, maxPrimitivesPerNode);
         builder.AddRootNode(min, max);
         return new GpuHitTestIndex(
-            CopySpan(primitives),
+            primitiveArray,
             CopyList(builder.Nodes),
             CopyList(builder.PrimitiveIndices),
-            CopySpan(pathSegments));
+            pathSegmentArray,
+            maxDepth,
+            maxPrimitivesPerNode);
+    }
+
+    // Neither element type has padding, so equal bytes are equal content.
+    private static T[] ShareOrCopy<T>(T[]? previous, ReadOnlySpan<T> values)
+        where T : unmanaged
+    {
+        return previous != null &&
+               MemoryMarshal.AsBytes(previous.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(values))
+            ? previous
+            : CopySpan(values);
     }
 
     private static T[] CopyList<T>(List<T> values)

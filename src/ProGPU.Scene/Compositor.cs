@@ -905,8 +905,11 @@ public unsafe partial class Compositor : IDisposable
             return;
         }
 
-        ReleaseReusableHitTestIndex();
-        SetLastHitTestIndex(_hitTestCacheBuilder.BuildIndex());
+        // The content changed, though often only the primitives or only the path segments.
+        GpuHitTestIndex index;
+        try { index = _hitTestCacheBuilder.BuildIndex(_reusableHitTestIndex); }
+        finally { ReleaseReusableHitTestIndex(); }
+        SetLastHitTestIndex(index);
     }
 
     private void AddHitTestCommand(RenderCommand command, Matrix4x4 transform)
