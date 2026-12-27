@@ -24,6 +24,9 @@ public sealed class SoftwareBitmap :
     IDisposable
 {
     private int _isDisposed;
+    private byte[]? _pixelData;
+    private double _dpiX = 96d;
+    private double _dpiY = 96d;
 
     public SoftwareBitmap(
         BitmapPixelFormat pixelFormat,
@@ -81,7 +84,75 @@ public sealed class SoftwareBitmap :
 
     public int PixelWidth { get; }
 
+    public double DpiX
+    {
+        get => _dpiX;
+        set
+        {
+            VerifyAvailable();
+            if (!double.IsFinite(value) || value <= 0d)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _dpiX = value;
+        }
+    }
+
+    public double DpiY
+    {
+        get => _dpiY;
+        set
+        {
+            VerifyAvailable();
+            if (!double.IsFinite(value) || value <= 0d)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _dpiY = value;
+        }
+    }
+
     public bool IsReadOnly { get; private set; }
+
+    public void CopyFromBuffer(byte[] buffer)
+    {
+        VerifyAvailable();
+        ArgumentNullException.ThrowIfNull(buffer);
+        if (IsReadOnly)
+        {
+            throw new InvalidOperationException("SoftwareBitmap is read-only.");
+        }
+        int expected = GetRequiredByteCount();
+        if (buffer.Length < expected)
+        {
+            throw new ArgumentException(
+                $"Buffer requires at least {expected} bytes.",
+                nameof(buffer));
+        }
+        _pixelData = new byte[expected];
+        Buffer.BlockCopy(buffer, 0, _pixelData, 0, expected);
+    }
+
+    public void CopyToBuffer(byte[] buffer)
+    {
+        VerifyAvailable();
+        ArgumentNullException.ThrowIfNull(buffer);
+        int expected = GetRequiredByteCount();
+        if (buffer.Length < expected)
+        {
+            throw new ArgumentException(
+                $"Buffer requires at least {expected} bytes.",
+                nameof(buffer));
+        }
+        if (_pixelData is not null)
+        {
+            Buffer.BlockCopy(_pixelData, 0, buffer, 0, expected);
+        }
+        else
+        {
+            Array.Clear(buffer, 0, expected);
+        }
+    }
 
     public void Close() => Dispose();
 
@@ -90,6 +161,7 @@ public sealed class SoftwareBitmap :
         Interlocked.Exchange(
             ref _isDisposed,
             1);
+        _pixelData = null;
     }
 
     public void MakeReadOnly()
@@ -104,4 +176,16 @@ public sealed class SoftwareBitmap :
         ObjectDisposedException.ThrowIf(
             Volatile.Read(ref _isDisposed) != 0,
             this);
+
+    private int GetRequiredByteCount()
+    {
+        int bpp = BitmapPixelFormat switch
+        {
+            BitmapPixelFormat.Gray8 => 1,
+            BitmapPixelFormat.Gray16 => 2,
+            BitmapPixelFormat.Rgba16 => 8,
+            _ => 4
+        };
+        return checked(PixelWidth * PixelHeight * bpp);
+    }
 }

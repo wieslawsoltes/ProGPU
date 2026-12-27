@@ -1,10 +1,13 @@
 using System.Numerics;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Text;
+using ProGPU.Backend;
 using ProGPU.Fonts.Inter;
 using ProGPU.Scene;
 using ProGPU.Vector;
 using Windows.Foundation;
+using Windows.Graphics;
 using Windows.UI;
 using Color = Windows.UI.Color;
 using Rect = ProGPU.Scene.Rect;
@@ -15,7 +18,7 @@ namespace Microsoft.Graphics.Canvas;
 /// <summary>
 /// Allocation-conscious Canvas command recorder for the portable Win2D core.
 /// </summary>
-public sealed class CanvasDrawingSession :
+public sealed partial class CanvasDrawingSession :
     ICanvasResourceCreatorWithDpi,
     IDisposable
 {
@@ -27,6 +30,15 @@ public sealed class CanvasDrawingSession :
     private readonly Dictionary<BrushPenKey, Pen> _brushPens = new();
     private DrawingContext _context;
     private Matrix3x2 _transform = Matrix3x2.Identity;
+    private CanvasAntialiasing _antialiasing = CanvasAntialiasing.Antialiased;
+    private CanvasTextAntialiasing _textAntialiasing = CanvasTextAntialiasing.Auto;
+    private CanvasBlend _blend = CanvasBlend.SourceOver;
+    private bool _blendPushed;
+    private CanvasUnits _units = CanvasUnits.Dips;
+    private CanvasBufferPrecision? _effectBufferPrecision;
+    private SizeInt32 _effectTileSize = new(1024, 1024);
+    private CanvasTextRenderingParameters? _textRenderingParameters;
+    private List<IDisposable>? _ephemeralResources;
     private Vector4 _clearColor;
     private bool _hasClear;
     private bool _hasCommands;
@@ -41,7 +53,8 @@ public sealed class CanvasDrawingSession :
     private readonly record struct LayerState(
         int Token,
         bool HasRectangleClip,
-        bool HasGeometryClip);
+        bool HasGeometryClip,
+        bool HasOpacityMask);
 
     internal CanvasDrawingSession(
         ICanvasDrawingSessionTarget target)
@@ -75,6 +88,115 @@ public sealed class CanvasDrawingSession :
         }
     }
 
+    public CanvasAntialiasing Antialiasing
+    {
+        get { ThrowIfDisposed(); return _antialiasing; }
+        set
+        {
+            ThrowIfDisposed();
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _antialiasing = value;
+        }
+    }
+
+    public CanvasTextAntialiasing TextAntialiasing
+    {
+        get { ThrowIfDisposed(); return _textAntialiasing; }
+        set
+        {
+            ThrowIfDisposed();
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _textAntialiasing = value;
+        }
+    }
+
+    public CanvasBlend Blend
+    {
+        get { ThrowIfDisposed(); return _blend; }
+        set
+        {
+            ThrowIfDisposed();
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            if (_blend == value)
+            {
+                return;
+            }
+            if (_blendPushed)
+            {
+                _context.PopBlendMode();
+                _blendPushed = false;
+            }
+            _blend = value;
+            if (_blend != CanvasBlend.SourceOver)
+            {
+                _context.PushBlendMode(MapBlend(_blend));
+                _blendPushed = true;
+            }
+        }
+    }
+
+    public CanvasUnits Units
+    {
+        get { ThrowIfDisposed(); return _units; }
+        set
+        {
+            ThrowIfDisposed();
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _units = value;
+        }
+    }
+
+    public CanvasBufferPrecision? EffectBufferPrecision
+    {
+        get { ThrowIfDisposed(); return _effectBufferPrecision; }
+        set
+        {
+            ThrowIfDisposed();
+            if (value is { } precision && !Enum.IsDefined(precision))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _effectBufferPrecision = value;
+        }
+    }
+
+    public SizeInt32 EffectTileSize
+    {
+        get { ThrowIfDisposed(); return _effectTileSize; }
+        set
+        {
+            ThrowIfDisposed();
+            if (value.Width <= 0 || value.Height <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+            _effectTileSize = value;
+        }
+    }
+
+    public CanvasTextRenderingParameters? TextRenderingParameters
+    {
+        get { ThrowIfDisposed(); return _textRenderingParameters; }
+        set
+        {
+            ThrowIfDisposed();
+            value?.ThrowIfDisposed();
+            _textRenderingParameters = value;
+        }
+    }
+
     public float ConvertPixelsToDips(int pixels)
     {
         ThrowIfDisposed();
@@ -94,7 +216,38 @@ public sealed class CanvasDrawingSession :
         ThrowIfDisposed();
         _target.ValidateClear();
         _context.Clear();
+        _blendPushed = false;
+        if (_blend != CanvasBlend.SourceOver)
+        {
+            _context.PushBlendMode(MapBlend(_blend));
+            _blendPushed = true;
+        }
         _clearColor = ToPremultipliedVector(color);
+        _hasClear = true;
+        _hasCommands = false;
+    }
+
+    public void Clear(Vector4 colorHdr)
+    {
+        ThrowIfDisposed();
+        if (!float.IsFinite(colorHdr.X) || !float.IsFinite(colorHdr.Y) ||
+            !float.IsFinite(colorHdr.Z) || !float.IsFinite(colorHdr.W))
+        {
+            throw new ArgumentOutOfRangeException(nameof(colorHdr));
+        }
+        _target.ValidateClear();
+        _context.Clear();
+        _blendPushed = false;
+        if (_blend != CanvasBlend.SourceOver)
+        {
+            _context.PushBlendMode(MapBlend(_blend));
+            _blendPushed = true;
+        }
+        _clearColor = new Vector4(
+            colorHdr.X * colorHdr.W,
+            colorHdr.Y * colorHdr.W,
+            colorHdr.Z * colorHdr.W,
+            colorHdr.W);
         _hasClear = true;
         _hasCommands = false;
     }
@@ -336,12 +489,13 @@ public sealed class CanvasDrawingSession :
         float strokeWidth = 1f)
     {
         ValidateFinite(x0, y0, x1, y1);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         Pen pen = GetPen(color, strokeWidth);
         _context.DrawLine(
             pen,
             new Vector2(x0, y0),
             new Vector2(x1, y1),
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -354,12 +508,14 @@ public sealed class CanvasDrawingSession :
         float strokeWidth = 1f)
     {
         ValidateFinite(x0, y0, x1, y1);
-        Pen pen = GetPen(GetBrush(brush), strokeWidth);
+        NativeBrush nativeBrush = GetBrush(brush);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
+        Pen pen = GetPen(nativeBrush, strokeWidth);
         _context.DrawLine(
             pen,
             new Vector2(x0, y0),
             new Vector2(x1, y1),
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -396,11 +552,12 @@ public sealed class CanvasDrawingSession :
         float strokeWidth = 1f)
     {
         Rect rect = ValidateRect(x, y, width, height);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         _context.DrawRectangle(
             null,
             GetPen(color, strokeWidth),
             rect,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -413,11 +570,13 @@ public sealed class CanvasDrawingSession :
         float strokeWidth = 1f)
     {
         Rect rect = ValidateRect(x, y, width, height);
+        NativeBrush nativeBrush = GetBrush(brush);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         _context.DrawRectangle(
             null,
-            GetPen(GetBrush(brush), strokeWidth),
+            GetPen(nativeBrush, strokeWidth),
             rect,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -453,7 +612,7 @@ public sealed class CanvasDrawingSession :
             GetBrush(color),
             null,
             rect,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -469,7 +628,7 @@ public sealed class CanvasDrawingSession :
             GetBrush(brush),
             null,
             rect,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -517,13 +676,14 @@ public sealed class CanvasDrawingSession :
     {
         Rect rect = ValidateRect(x, y, width, height);
         ValidateRadii(radiusX, radiusY);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         _context.DrawRoundedRectangle(
             null,
             GetPen(color, strokeWidth),
             rect,
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -539,13 +699,15 @@ public sealed class CanvasDrawingSession :
     {
         Rect rect = ValidateRect(x, y, width, height);
         ValidateRadii(radiusX, radiusY);
+        NativeBrush nativeBrush = GetBrush(brush);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         _context.DrawRoundedRectangle(
             null,
-            GetPen(GetBrush(brush), strokeWidth),
+            GetPen(nativeBrush, strokeWidth),
             rect,
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -594,7 +756,7 @@ public sealed class CanvasDrawingSession :
             rect,
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -615,7 +777,7 @@ public sealed class CanvasDrawingSession :
             rect,
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -657,13 +819,14 @@ public sealed class CanvasDrawingSession :
     {
         ValidateFinite(x, y);
         ValidateRadii(radiusX, radiusY);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         _context.DrawEllipse(
             null,
             GetPen(color, strokeWidth),
             new Vector2(x, y),
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -677,13 +840,15 @@ public sealed class CanvasDrawingSession :
     {
         ValidateFinite(x, y);
         ValidateRadii(radiusX, radiusY);
+        NativeBrush nativeBrush = GetBrush(brush);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         _context.DrawEllipse(
             null,
-            GetPen(GetBrush(brush), strokeWidth),
+            GetPen(nativeBrush, strokeWidth),
             new Vector2(x, y),
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -721,7 +886,7 @@ public sealed class CanvasDrawingSession :
             new Vector2(x, y),
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -740,7 +905,7 @@ public sealed class CanvasDrawingSession :
             new Vector2(x, y),
             radiusX,
             radiusY,
-            ToMatrix4x4(_transform));
+            GetEffectiveTransform());
         _hasCommands = true;
     }
 
@@ -873,8 +1038,9 @@ public sealed class CanvasDrawingSession :
     {
         PathGeometry path = GetGeometryPath(geometry);
         ValidateFinite(x, y);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         Matrix4x4 transform = Matrix4x4.CreateTranslation(x, y, 0f) *
-            ToMatrix4x4(_transform);
+            GetEffectiveTransform();
         _context.DrawPath(
             null,
             GetPen(color, strokeWidth),
@@ -892,11 +1058,13 @@ public sealed class CanvasDrawingSession :
     {
         PathGeometry path = GetGeometryPath(geometry);
         ValidateFinite(x, y);
+        NativeBrush nativeBrush = GetBrush(brush);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         Matrix4x4 transform = Matrix4x4.CreateTranslation(x, y, 0f) *
-            ToMatrix4x4(_transform);
+            GetEffectiveTransform();
         _context.DrawPath(
             null,
-            GetPen(GetBrush(brush), strokeWidth),
+            GetPen(nativeBrush, strokeWidth),
             path,
             transform);
         _hasCommands = true;
@@ -913,8 +1081,9 @@ public sealed class CanvasDrawingSession :
         PathGeometry path = GetGeometryPath(geometry);
         ValidateFinite(x, y);
         ArgumentNullException.ThrowIfNull(strokeStyle);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         Matrix4x4 transform = Matrix4x4.CreateTranslation(x, y, 0f) *
-            ToMatrix4x4(_transform);
+            GetEffectiveTransform();
         _context.DrawPath(
             null,
             strokeStyle.GetOrCreatePen(GetBrush(color), strokeWidth),
@@ -933,12 +1102,14 @@ public sealed class CanvasDrawingSession :
     {
         PathGeometry path = GetGeometryPath(geometry);
         ValidateFinite(x, y);
+        NativeBrush nativeBrush = GetBrush(brush);
         ArgumentNullException.ThrowIfNull(strokeStyle);
+        if (ValidateStrokeWidthIsZero(strokeWidth)) return;
         Matrix4x4 transform = Matrix4x4.CreateTranslation(x, y, 0f) *
-            ToMatrix4x4(_transform);
+            GetEffectiveTransform();
         _context.DrawPath(
             null,
-            strokeStyle.GetOrCreatePen(GetBrush(brush), strokeWidth),
+            strokeStyle.GetOrCreatePen(nativeBrush, strokeWidth),
             path,
             transform);
         _hasCommands = true;
@@ -1140,6 +1311,10 @@ public sealed class CanvasDrawingSession :
         {
             _context.PopClip();
         }
+        if (layer.HasOpacityMask)
+        {
+            _context.PopOpacityMask();
+        }
         _context.PopOpacity();
         _hasCommands = true;
     }
@@ -1151,9 +1326,20 @@ public sealed class CanvasDrawingSession :
             return;
         }
 
+        if (_blendPushed)
+        {
+            _context.PopBlendMode();
+            _blendPushed = false;
+        }
+
         GpuPicture picture = _recorder.EndRecording();
         _target.Commit(picture, _hasClear, _clearColor);
         _context = _recorder.BeginRecording(_bounds);
+        if (_blend != CanvasBlend.SourceOver)
+        {
+            _context.PushBlendMode(MapBlend(_blend));
+            _blendPushed = true;
+        }
         _hasClear = false;
         _hasCommands = false;
     }
@@ -1227,10 +1413,20 @@ public sealed class CanvasDrawingSession :
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(image);
-        if (image is not CanvasBitmap bitmap)
+        CanvasBitmap bitmap;
+        if (image is CanvasBitmap directBitmap)
+        {
+            bitmap = directBitmap;
+        }
+        else if (image is ICanvasImageRasterizer rasterizer)
+        {
+            bitmap = rasterizer.RasterizeToBitmap(Device, Dpi, sourceBounds: null);
+            (_ephemeralResources ??= new List<IDisposable>()).Add(bitmap);
+        }
+        else
         {
             throw new NotSupportedException(
-                "The first portable DrawImage lane accepts CanvasBitmap resources only.");
+                $"Canvas image type '{image.GetType().Name}' cannot be rendered by DrawImage.");
         }
         if (bitmap.IsDisposed)
         {
@@ -1263,7 +1459,9 @@ public sealed class CanvasDrawingSession :
         float opacity,
         Rect? rectangleClip,
         CanvasGeometry? geometryClip,
-        Matrix3x2 geometryTransform)
+        Matrix3x2 geometryTransform,
+        ICanvasBrush? opacityBrush = null,
+        CanvasLayerOptions options = CanvasLayerOptions.None)
     {
         ThrowIfDisposed();
         if (!float.IsFinite(opacity) || opacity < 0f || opacity > 1f)
@@ -1274,27 +1472,37 @@ public sealed class CanvasDrawingSession :
         {
             throw new ArgumentOutOfRangeException(nameof(geometryTransform));
         }
+        _ = options;
 
         PathGeometry? path = geometryClip is null
             ? null
             : GetGeometryPath(geometryClip);
+        NativeBrush? nativeOpacityBrush = opacityBrush is null
+            ? null
+            : GetBrush(opacityBrush);
+        Matrix4x4 effective = GetEffectiveTransform();
         _context.PushOpacity(opacity);
+        if (nativeOpacityBrush is not null)
+        {
+            _context.PushOpacityMask(nativeOpacityBrush, rectangleClip ?? _bounds);
+        }
         if (rectangleClip is Rect clip)
         {
-            _context.PushClip(clip, ToMatrix4x4(_transform));
+            _context.PushClip(clip, effective);
         }
         if (path is not null)
         {
             _context.PushGeometryClip(
                 path,
-                ToMatrix4x4(geometryTransform * _transform));
+                ToMatrix4x4(geometryTransform) * effective);
         }
 
         int token = ++_nextLayerToken;
         (_layers ??= new List<LayerState>()).Add(new LayerState(
             token,
             rectangleClip.HasValue,
-            path is not null));
+            path is not null,
+            nativeOpacityBrush is not null));
         _hasCommands = true;
         return new CanvasActiveLayer(this, token);
     }
@@ -1316,7 +1524,15 @@ public sealed class CanvasDrawingSession :
 
         GpuPicture[] pictures = commandList.ClonePicturesForDrawing();
         Matrix4x4 transform = Matrix4x4.CreateTranslation(x, y, 0f) *
-            ToMatrix4x4(_transform);
+            GetEffectiveTransform();
+        if (commandList.TryGetClearColor(out Vector4 clearColor))
+        {
+            var clearBrush = new SolidColorBrush(clearColor);
+            _context.PushBlendMode(GpuBlendMode.Src);
+            _context.DrawRectangle(clearBrush, null, _bounds, Matrix4x4.Identity);
+            _context.PopBlendMode();
+            _hasCommands = true;
+        }
         for (int index = 0; index < pictures.Length; index++)
         {
             GpuPicture picture = pictures[index];
@@ -1356,13 +1572,20 @@ public sealed class CanvasDrawingSession :
             Matrix3x2.CreateTranslation(destination.X, destination.Y) *
             _transform;
 
-        _context.PushClip(destination, ToMatrix4x4(_transform));
+        Matrix4x4 effective = GetEffectiveTransform();
+        _context.PushClip(destination, effective);
         if (opacity < 1f)
         {
             _context.PushOpacity(opacity);
         }
         try
         {
+            if (commandList.TryGetClearColor(out Vector4 clearColor))
+            {
+                var clearBrush = new SolidColorBrush(clearColor);
+                _context.DrawRectangle(clearBrush, null, destination, effective);
+                _hasCommands = true;
+            }
             Matrix4x4 transform = ToMatrix4x4(imageTransform);
             for (int index = 0; index < pictures.Length; index++)
             {
@@ -1401,12 +1624,11 @@ public sealed class CanvasDrawingSession :
             CanvasImageInterpolation.Linear or
             CanvasImageInterpolation.MultiSampleLinear =>
                 TextureSamplingMode.Linear,
-            CanvasImageInterpolation.Cubic =>
-                TextureSamplingMode.Cubic,
-            CanvasImageInterpolation.Anisotropic or
+            CanvasImageInterpolation.Cubic or
             CanvasImageInterpolation.HighQualityCubic =>
-                throw new NotSupportedException(
-                    $"Canvas image interpolation {interpolation} is not qualified by the portable texture lane."),
+                TextureSamplingMode.Cubic,
+            CanvasImageInterpolation.Anisotropic =>
+                TextureSamplingMode.LinearMipmap,
             _ => throw new ArgumentOutOfRangeException(nameof(interpolation))
         };
 
@@ -1418,7 +1640,7 @@ public sealed class CanvasDrawingSession :
             throw new ObjectDisposedException(nameof(bitmap));
         }
 
-        Matrix4x4 transform = ToMatrix4x4(_transform);
+        Matrix4x4 transform = GetEffectiveTransform();
         if (opacity == 1f)
         {
             _context.DrawTexture(
@@ -1490,12 +1712,6 @@ public sealed class CanvasDrawingSession :
     private static void ValidateCommandListInterpolation(
         CanvasImageInterpolation interpolation)
     {
-        if (interpolation is CanvasImageInterpolation.Anisotropic or
-            CanvasImageInterpolation.HighQualityCubic)
-        {
-            throw new NotSupportedException(
-                $"Canvas command-list interpolation {interpolation} is not qualified by the portable retained-picture lane.");
-        }
         if ((uint)interpolation >
             (uint)CanvasImageInterpolation.HighQualityCubic)
         {
@@ -1617,6 +1833,14 @@ public sealed class CanvasDrawingSession :
         }
         finally
         {
+            if (_ephemeralResources is not null)
+            {
+                for (int i = 0; i < _ephemeralResources.Count; i++)
+                {
+                    _ephemeralResources[i].Dispose();
+                }
+                _ephemeralResources.Clear();
+            }
             _isDisposed = true;
             _target.EndSession();
         }

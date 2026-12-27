@@ -61,4 +61,16 @@ theorem icanvas_drawing_session_target_rect_extents_nonneg (w h : Int) :
     (0 ≤ ProGpuLean.Core.Models.FileInvariants.rectDim h ∧ ProGpuLean.Core.Models.FileInvariants.rectDim (ProGpuLean.Core.Models.FileInvariants.rectDim h) = ProGpuLean.Core.Models.FileInvariants.rectDim h) :=
   ⟨ProGpuLean.Core.Models.FileInvariants.rect_dim_laws w, ProGpuLean.Core.Models.FileInvariants.rect_dim_laws h⟩
 
+/-- `src/ProGPU.Win2D/CanvasBitmapCodec.cs` (L14-L50): CanvasBitmapCodec.cs: 8-bit premultiplied color channels never exceed alpha, source channel, or 255. -/
+theorem canvas_bitmap_codec_color_premul8_bounds (c a : Nat) (hc : c ≤ 255) (ha : a ≤ 255) :
+    ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ a ∧ ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ c ∧ ProGpuLean.Core.Models.FileInvariants.premul8 c a ≤ 255 :=
+  ProGpuLean.Core.Models.FileInvariants.premul8_bounds hc ha
+
+/-- `src/ProGPU.Win2D/CanvasDrawingSession.Extended.cs` (L15-L60): CanvasDrawingSession.Extended.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem canvas_drawing_session_extended_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUWin2D.RootFiles

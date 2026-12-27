@@ -1,11 +1,3 @@
+using System.Runtime.CompilerServices;
 
-namespace Windows.UI.Text
-{
-
-    public enum FontStyle
-    {
-        Normal = 0,
-        Oblique = 1,
-        Italic = 2
-    }
-}
+[assembly: TypeForwardedTo(typeof(Windows.UI.Text.FontStyle))]

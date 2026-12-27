@@ -1,5 +1,8 @@
 using System.Numerics;
+using ProGPU.Backend;
+using Silk.NET.WebGPU;
 using Windows.Graphics.DirectX;
+using Windows.Graphics.Effects;
 
 namespace Microsoft.Graphics.Canvas;
 
@@ -8,6 +11,86 @@ public enum CanvasAlphaMode
     Premultiplied = 0,
     Straight = 1,
     Ignore = 2
+}
+
+public enum CanvasAntialiasing
+{
+    Antialiased = 0,
+    Aliased = 1
+}
+
+public enum CanvasTextAntialiasing
+{
+    Auto = 0,
+    ClearType = 1,
+    Grayscale = 2,
+    Aliased = 3
+}
+
+public enum CanvasBlend
+{
+    SourceOver = 0,
+    Copy = 1,
+    Min = 2,
+    Add = 3
+}
+
+public enum CanvasUnits
+{
+    Dips = 0,
+    Pixels = 1
+}
+
+public enum CanvasComposite
+{
+    SourceOver = 0,
+    DestinationOver = 1,
+    SourceIn = 2,
+    DestinationIn = 3,
+    SourceOut = 4,
+    DestinationOut = 5,
+    SourceAtop = 6,
+    DestinationAtop = 7,
+    Xor = 8,
+    Add = 9,
+    Copy = 10,
+    BoundedCopy = 11,
+    MaskInvert = 12
+}
+
+public enum CanvasBitmapFileFormat
+{
+    Auto = 0,
+    Bmp = 1,
+    Png = 2,
+    Jpeg = 3,
+    Tiff = 4,
+    Gif = 5,
+    JpegXR = 6
+}
+
+public enum CanvasDeviceDebugLevel
+{
+    None = 0,
+    Error = 1,
+    Warning = 2,
+    Information = 3
+}
+
+public enum CanvasSwapChainRotation
+{
+    None = 0,
+    Rotate90 = 1,
+    Rotate180 = 2,
+    Rotate270 = 3
+}
+
+[Flags]
+public enum CanvasLayerOptions
+{
+    None = 0,
+    InitializeFromBackground = 1,
+    ClipToBounds = 2
 }
 
 public enum CanvasBufferPrecision
@@ -54,7 +137,7 @@ public interface ICanvasResourceCreatorWithDpi : ICanvasResourceCreator
     int ConvertDipsToPixels(float dips, CanvasDpiRounding dpiRounding);
 }
 
-public interface ICanvasImage
+public interface ICanvasImage : IDisposable, IGraphicsEffectSource
 {
     Windows.Foundation.Rect GetBounds(
         ICanvasResourceCreator resourceCreator);
@@ -62,6 +145,14 @@ public interface ICanvasImage
     Windows.Foundation.Rect GetBounds(
         ICanvasResourceCreator resourceCreator,
         Matrix3x2 transform);
+}
+
+internal interface ICanvasImageRasterizer
+{
+    CanvasBitmap RasterizeToBitmap(
+        CanvasDevice device,
+        float dpi,
+        Windows.Foundation.Rect? sourceBounds);
 }
 
 public enum CanvasImageInterpolation
@@ -76,7 +167,8 @@ public enum CanvasImageInterpolation
 
 public enum ProGpuCanvasExecutionPath
 {
-    NativeCppWebGpu = 0
+    NativeCppWebGpu = 0,
+    ManagedWebGpu = 1
 }
 
 public enum ProGpuCanvasCpuConversionMode
@@ -136,6 +228,10 @@ internal static class CanvasContract
         if (!IsFinite(transform))
         {
             throw new ArgumentOutOfRangeException(nameof(transform));
+        }
+        if (bounds.IsEmpty)
+        {
+            return Windows.Foundation.Rect.Empty;
         }
 
         Vector2 topLeft = Vector2.Transform(
@@ -234,26 +330,87 @@ internal static class CanvasContract
         return (uint)pixels;
     }
 
+    public static bool IsFormatSupported(DirectXPixelFormat format) =>
+        format is
+            DirectXPixelFormat.B8G8R8A8UIntNormalized or
+            DirectXPixelFormat.R8G8B8A8UIntNormalized or
+            DirectXPixelFormat.B8G8R8A8UIntNormalizedSrgb or
+            DirectXPixelFormat.R8G8B8A8UIntNormalizedSrgb or
+            DirectXPixelFormat.B8G8R8X8UIntNormalized or
+            DirectXPixelFormat.B8G8R8X8UIntNormalizedSrgb or
+            DirectXPixelFormat.R16G16B16A16Float or
+            DirectXPixelFormat.R32G32B32A32Float or
+            DirectXPixelFormat.A8UIntNormalized or
+            DirectXPixelFormat.R8UIntNormalized;
+
     public static DirectXPixelFormat ValidateFormat(
         DirectXPixelFormat format)
     {
-        if (format != DirectXPixelFormat.B8G8R8A8UIntNormalized)
+        if (!IsFormatSupported(format))
         {
             throw new NotSupportedException(
-                "The first portable Canvas render-target lane supports only B8G8R8A8UIntNormalized.");
+                $"DirectXPixelFormat '{format}' is not supported by the portable Canvas surface pipeline.");
         }
 
         return format;
     }
 
+    public static TextureFormat ToWebGpuTextureFormat(
+        DirectXPixelFormat format) => format switch
+        {
+            DirectXPixelFormat.B8G8R8A8UIntNormalized or
+            DirectXPixelFormat.B8G8R8X8UIntNormalized => TextureFormat.Bgra8Unorm,
+            DirectXPixelFormat.R8G8B8A8UIntNormalized => TextureFormat.Rgba8Unorm,
+            DirectXPixelFormat.B8G8R8A8UIntNormalizedSrgb or
+            DirectXPixelFormat.B8G8R8X8UIntNormalizedSrgb => TextureFormat.Bgra8UnormSrgb,
+            DirectXPixelFormat.R8G8B8A8UIntNormalizedSrgb => TextureFormat.Rgba8UnormSrgb,
+            DirectXPixelFormat.R16G16B16A16Float => TextureFormat.Rgba16float,
+            DirectXPixelFormat.R32G32B32A32Float => TextureFormat.Rgba32float,
+            DirectXPixelFormat.A8UIntNormalized or
+            DirectXPixelFormat.R8UIntNormalized => TextureFormat.R8Unorm,
+            _ => throw new NotSupportedException(
+                $"DirectXPixelFormat '{format}' has no WebGPU texture mapping.")
+        };
+
+    public static int GetBytesPerPixel(DirectXPixelFormat format) => format switch
+    {
+        DirectXPixelFormat.A8UIntNormalized or
+        DirectXPixelFormat.R8UIntNormalized => 1,
+        DirectXPixelFormat.B8G8R8A8UIntNormalized or
+        DirectXPixelFormat.R8G8B8A8UIntNormalized or
+        DirectXPixelFormat.B8G8R8A8UIntNormalizedSrgb or
+        DirectXPixelFormat.R8G8B8A8UIntNormalizedSrgb or
+        DirectXPixelFormat.B8G8R8X8UIntNormalized or
+        DirectXPixelFormat.B8G8R8X8UIntNormalizedSrgb => 4,
+        DirectXPixelFormat.R16G16B16A16Float => 8,
+        DirectXPixelFormat.R32G32B32A32Float => 16,
+        _ => throw new NotSupportedException(
+            $"DirectXPixelFormat '{format}' byte stride is unsupported.")
+    };
+
+    public static bool IsNativeCompositorSupportedFormat(TextureFormat format) =>
+        format is
+            TextureFormat.Bgra8Unorm or
+            TextureFormat.Rgba8Unorm or
+            TextureFormat.Bgra8UnormSrgb or
+            TextureFormat.Rgba8UnormSrgb;
+
     public static CanvasAlphaMode ValidateAlphaMode(CanvasAlphaMode alphaMode)
     {
-        if (alphaMode != CanvasAlphaMode.Premultiplied)
+        if (!Enum.IsDefined(alphaMode))
         {
-            throw new NotSupportedException(
-                "The first portable Canvas render-target lane supports only premultiplied alpha.");
+            throw new ArgumentOutOfRangeException(nameof(alphaMode));
         }
 
         return alphaMode;
     }
+
+    public static GpuTextureAlphaMode ToGpuAlphaMode(CanvasAlphaMode alphaMode) =>
+        alphaMode switch
+        {
+            CanvasAlphaMode.Premultiplied => GpuTextureAlphaMode.Premultiplied,
+            CanvasAlphaMode.Straight => GpuTextureAlphaMode.Straight,
+            CanvasAlphaMode.Ignore => GpuTextureAlphaMode.Premultiplied,
+            _ => throw new ArgumentOutOfRangeException(nameof(alphaMode))
+        };
 }

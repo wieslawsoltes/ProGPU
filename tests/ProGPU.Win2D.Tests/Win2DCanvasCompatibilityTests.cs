@@ -171,13 +171,19 @@ public sealed class Win2DCanvasCompatibilityTests
             static constructor => constructor.GetParameters().Any(
                 static parameter =>
                     parameter.ParameterType == typeof(nint)));
-        Assert.Throws<NotSupportedException>(() =>
+        Assert.Equal(
+            DirectXPixelFormat.R8G8B8A8UIntNormalized,
             CanvasContract.ValidateFormat(
                 DirectXPixelFormat.R8G8B8A8UIntNormalized));
-        Assert.Throws<NotSupportedException>(() =>
+        Assert.Equal(
+            CanvasAlphaMode.Straight,
             CanvasContract.ValidateAlphaMode(CanvasAlphaMode.Straight));
         Assert.Throws<NotSupportedException>(() =>
-            CanvasDevice.GetSharedDevice(forceSoftwareRenderer: true));
+            CanvasContract.ValidateFormat(DirectXPixelFormat.Unknown));
+        Assert.Throws<NotSupportedException>(() =>
+            CanvasContract.ValidateFormat(DirectXPixelFormat.BC1UIntNormalized));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            CanvasContract.ValidateAlphaMode((CanvasAlphaMode)99));
         Assert.Equal(
             (int)DirectXPixelFormat.B8G8R8A8UIntNormalized,
             87);
@@ -453,16 +459,41 @@ public sealed class Win2DCanvasCompatibilityTests
         Assert.Equal(
             ProGPU.Vector.GradientSpreadMethod.Repeat,
             CanvasBrushUtilities.MapEdgeBehavior(CanvasEdgeBehavior.Wrap));
+
+        // Unsorted stops are stably sorted while preserving coincident stop order
+        var red = new Vector4(1, 0, 0, 1);
+        var green = new Vector4(0, 1, 0, 1);
+        var blue = new Vector4(0, 0, 1, 1);
+        CanvasGradientStopHdr[] sorted =
+            CanvasBrushUtilities.ValidateAndCopyStops(
+            [
+                new() { Position = 1f, Color = blue },
+                new() { Position = 0.5f, Color = red },
+                new() { Position = 0.5f, Color = green }
+            ]);
+        Assert.Equal(0.5f, sorted[0].Position);
+        Assert.Equal(red, sorted[0].Color);
+        Assert.Equal(0.5f, sorted[1].Position);
+        Assert.Equal(green, sorted[1].Color);
+        Assert.Equal(1f, sorted[2].Position);
+
         Assert.Throws<ArgumentException>(() =>
             CanvasBrushUtilities.ValidateAndCopyStops(
             [
-                new() { Position = 1f, Color = Vector4.One },
-                new() { Position = 0f, Color = Vector4.One }
+                new() { Position = float.NaN, Color = Vector4.One }
             ]));
-        Assert.Throws<NotSupportedException>(() =>
+
+        // Straight alpha, ScRgb, and HDR precision are supported; undefined enum tags fail closed
+        CanvasBrushUtilities.ValidateGradientOptions(
+            CanvasEdgeBehavior.Clamp,
+            CanvasAlphaMode.Straight,
+            CanvasColorSpace.ScRgb,
+            CanvasColorSpace.Srgb,
+            CanvasBufferPrecision.Precision16Float);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
             CanvasBrushUtilities.ValidateGradientOptions(
                 CanvasEdgeBehavior.Clamp,
-                CanvasAlphaMode.Straight,
+                (CanvasAlphaMode)99,
                 CanvasColorSpace.Srgb,
                 CanvasColorSpace.Srgb,
                 CanvasBufferPrecision.Precision8UIntNormalized));
