@@ -107,7 +107,7 @@ private def cbChunk4 : List CodebaseUnit := [
   ⟨"src/ProGPU.Rust/src/mask", .geometryRayTracing, 3, "ProGpuLean.Src.ProGPURust.Mask.Root.align16_multiple_and_ge"⟩,
   ⟨"src/ProGPU.Rust/src/mesh3d", .geometryRayTracing, 13, "ProGpuLean.Src.ProGPURust.Mesh3D.Root.mesh3d_perspective_depth_strict_mono"⟩,
   ⟨"src/ProGPU.Rust/src/native_geometry", .geometryRayTracing, 34, "ProGpuLean.Src.ProGPURust.NativeGeometry.RootPart01.rust_native_geometry_two_rect_grid_bounds"⟩,
-  ⟨"src/ProGPU.Rust/src/native_scene", .sceneCompositor, 314, "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"⟩,
+  ⟨"src/ProGPU.Rust/src/native_scene", .sceneCompositor, 318, "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"⟩,
   ⟨"src/ProGPU.Rust/src/paint", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPURust.Paint.RootPart01.rust_paint_shoelace_edge_antisymmetric"⟩,
   ⟨"src/ProGPU.Rust/src/path", .geometryRayTracing, 6, "ProGpuLean.Src.ProGPURust.Path.Root.path_bool_step_in_bounds"⟩,
   ⟨"src/ProGPU.Rust/src/picture_archive", .imagingArchive, 44, "ProGpuLean.Src.ProGPURust.PictureArchive.Root.rust_picture_archive_nullable_count_roundtrip"⟩
