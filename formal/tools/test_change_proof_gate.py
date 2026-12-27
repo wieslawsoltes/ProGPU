@@ -356,6 +356,18 @@ class ProGpuChangeProofGateTests(unittest.TestCase):
             self.assertEqual(code, 1, report)
             self.assertTrue(any("src/ProGPU.Alpha" in f for f in report["failures"]), report)
 
+    def test_16_native_cmake_maps_to_cataloged_include_unit(self) -> None:
+        known = {"src/ProGPU.Native/include", "src/ProGPU.Rust/src"}
+        shipped = set(known)
+        self.assertEqual(
+            gate.infer_unit_for_file("src/ProGPU.Native/CMakeLists.txt", known, shipped),
+            "src/ProGPU.Native/include",
+        )
+        self.assertEqual(
+            gate.infer_unit_for_file("src/ProGPU.Rust/Cargo.toml", known, shipped),
+            "src/ProGPU.Rust/src",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

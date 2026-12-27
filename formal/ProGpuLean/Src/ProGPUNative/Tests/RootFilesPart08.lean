@@ -63,4 +63,11 @@ theorem progpu_native_wpf_path_join_fixture_lifecycle_close_fail_closed (s : Pro
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Native/tests/progpu_native_direct2d_1_1_tests.cpp` (L300-L430): progpu_native_direct2d_1_1_tests.cpp: Direct2D 1.1 COM and command-list test suite exercises fail-closed close transitions and monotonic generation advance. -/
+theorem progpu_native_direct2d_1_1_tests_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUNative.Tests.RootFilesPart08

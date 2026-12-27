@@ -66,4 +66,8 @@ namespace progpu::native::direct2d::compat::detail {
     factory* owner,
     path_geometry** value) noexcept;
 
+[[nodiscard]] com::result create_path_geometry1(
+    factory* owner,
+    path_geometry1** value) noexcept;
+
 } // namespace progpu::native::direct2d::compat::detail
