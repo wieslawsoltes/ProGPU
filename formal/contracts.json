@@ -24387,6 +24387,34 @@
       "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.aco_branchless_quad_mapping_exact",
       "pattern": "let\\s+u\\s*=\\s*select\\(0\\.0,\\s*1\\.0,",
       "description": "TextUpright uses branchless quad UV selection matching all 6 triangle-list vertices identically."
+    },
+    {
+      "id": "rust_bindings.asd_sodb_load_and_export",
+      "file": "bindings/rust/progpu-native/src/gaming.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_asd_closed_pso_matrix_and_archive_bounds",
+      "pattern": "progpu_native_dx12_load_cooked_shader_pack\\(",
+      "description": "Safe Rust gaming bindings wrap DX12 cooked shader pack loading and ASD SODB export."
+    },
+    {
+      "id": "rust_bindings_sys.asd_sodb_abi_constants",
+      "file": "bindings/rust/progpu-native-sys/src/gaming.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_asd_closed_pso_matrix_and_archive_bounds",
+      "pattern": "pub\\s+const\\s+PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT:\\s*u32\\s*=\\s*32",
+      "description": "Rust FFI bindings expose exact ASD SODB 32-family PSO matrix constants and structs."
+    },
+    {
+      "id": "managed_native.dx12_asd_sodb_pinvokes",
+      "file": "src/ProGPU.Backend.Native/NativeMethods.cs",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.dx12_external_command_list_zero_extra_submissions",
+      "pattern": "progpu_native_dx12_export_sodb",
+      "description": "Managed NativeMethods exposes DX12 cooked shader pack and ASD SODB P/Invoke entry points."
+    },
+    {
+      "id": "native_include.dx12_asd_sodb_header",
+      "file": "src/ProGPU.Native/include/progpu_native_dx12.h",
+      "law": "ProGpuLean.Src.ProGPUNative.Backend.Root.dx12_external_command_list_zero_extra_submissions",
+      "pattern": "progpu_native_dx12_export_sodb\\(",
+      "description": "Native DX12 header declares cooked shader pack, ACO flags, and deterministic SODB export APIs."
     }
   ]
 }
