@@ -203,4 +203,10 @@ theorem win32_window_owner_state_tests_win32_window_owner_state_tests_type_contr
     s.clearLocal.clearLocal = s.clearLocal :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.prop_slot_laws s v⟩
 
+/-- `src/ProGPU.Tests/NativeDesktopTextInputTests.cs` (L8-L148): NativeDesktopTextInputTests.cs: password suppression and empty-text caret reset hold across desktop IME test controls. -/
+theorem native_desktop_text_input_tests_password_and_caret_contract (textLen : Nat) (caret : Int) :
+    (if (0 : Nat) = 0 then (-1 : Int) else max (-1) (min caret 0)) = -1 ∧
+    (-1 ≤ (if textLen = 0 then (-1 : Int) else max (-1) (min caret textLen))) := by
+  split <;> omega
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart16

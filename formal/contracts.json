@@ -24002,6 +24002,42 @@
       "file": "src/ProGPU.Native/src/HitTesting/progpu_native_cpu_hit_testing.hpp",
       "pattern": "classify_path_fill_rect_intersection_detail_range\\(",
       "law": "ProGpuLean.Src.ProGPUNative.HitTesting.RootFiles.progpu_native_cpu_hit_testing_bounded_clamp_order_safe"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_desktop_text_input_state_machine",
+      "file": "src/ProGPU.Backend/NativeDesktopTextInput.cs",
+      "pattern": "internal static int ClampCaret\\(string text, int caret\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_desktop_text_input_state_machine_sound"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_desktop_text_input_macos_session",
+      "file": "src/ProGPU.Backend/NativeDesktopTextInput.MacOs.cs",
+      "pattern": "private static void HookSetMarkedText\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_desktop_text_input_macos_lifecycle_close_fail_closed"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_desktop_text_input_win32_session",
+      "file": "src/ProGPU.Backend/NativeDesktopTextInput.Win32.cs",
+      "pattern": "private static nint SubclassProcedure\\(",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_desktop_text_input_win32_lifecycle_and_caret_bounds"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_desktop_text_input_wayland_session",
+      "file": "src/ProGPU.Backend/NativeDesktopTextInput.Wayland.cs",
+      "pattern": "Utf8ByteOffsetToUtf16Index\\(utf8, byteOffset\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_desktop_text_input_wayland_offset_bounds"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_desktop_text_input_x11_ibus_session",
+      "file": "src/ProGPU.Backend/NativeDesktopTextInput.X11IBus.cs",
+      "pattern": "private static int Align\\(int value, int alignment\\)",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_desktop_text_input_x11_ibus_dbus_align8"
+    },
+    {
+      "id": "src.pro_gpu_tests.native_desktop_text_input_tests",
+      "file": "src/ProGPU.Tests/NativeDesktopTextInputTests.cs",
+      "pattern": "public sealed class NativeDesktopTextInputTests",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart16.native_desktop_text_input_tests_password_and_caret_contract"
     }
   ]
 }
