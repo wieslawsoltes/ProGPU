@@ -7210,6 +7210,12 @@
       "pattern": "Math\\.Clamp\\("
     },
     {
+      "id": "src.pro_gpu_avalonia_silk_net.silk_net_desktop_window_full_screen_request",
+      "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDesktopWindow.cs",
+      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_desktop_window_full_screen_request_needs_a_primary_monitor",
+      "pattern": "_window\\.WindowState = NativeFullscreen\\.Resolve\\(ToSilkState\\(value\\)\\);"
+    },
+    {
       "id": "src.pro_gpu_avalonia_silk_net.pro_gpu_avalonia_silk_net_silk_net_display_metrics",
       "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDisplayMetrics.cs",
       "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_display_metrics_rect_extents_nonneg",
@@ -15914,6 +15920,12 @@
       "file": "src/ProGPU.WinUI/Core/Window.cs",
       "law": "ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02.core_window_bounded_clamp_order_safe",
       "pattern": "keyboardBottom\\ =\\ \\(float\\)Math\\.Clamp\\(height\\ \\-\\ _inputPaneOccludedRect\\.Y,\\ 0d,\\ height\\);"
+    },
+    {
+      "id": "src.pro_gpu_win_ui.core_window_full_screen_request",
+      "file": "src/ProGPU.WinUI/Core/Window.cs",
+      "law": "ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02.core_window_full_screen_request_needs_a_primary_monitor",
+      "pattern": "_silkWindow\\.WindowState = NativeFullscreen\\.Resolve\\(value\\);[\\s\\S]*?_silkWindow\\.WindowState = NativeFullscreen\\.Resolve\\(_nativeWindowState\\);"
     },
     {
       "id": "src.pro_gpu_win_ui.pro_gpu_win_ui_window_event_args",
