@@ -18,4 +18,12 @@ theorem retained_compositor_optimization_pixel_tolerance_bounded (diff tol : Nat
     (h : diff ≤ tol) (ht : tol ≤ 3) : diff ≤ 3 := by
   omega
 
+/-- `src/ProGPU.Tests/NativeRhiInteropContractTests.cs`: `MemoryBudgetOptions` (32 B) and
+    `FrameAllocStats` (56 B) C/C# sequential ABI struct sizes are 8-byte aligned. -/
+theorem native_rhi_interop_contract_struct_sizes :
+    4 + 4 + 8 + 8 + 8 = 32 ∧
+    4 + 4 + 8 + 8 + 8 + 8 + 8 + 4 + 4 = 56 ∧
+    8 ∣ 32 ∧ 8 ∣ 56 := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.Root

@@ -51,16 +51,12 @@ struct Uniforms {
 @group(1) @binding(1) var atlasTexture: texture_2d<f32>;
 @group(1) @binding(2) var colorAtlasTexture: texture_2d<f32>;
 
+// PROGPU_ACO_PROFILE: fp16_color_math=true, scalarize_uniforms=true, wave64_vgpr_budget=24
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
-    var local_uv = vec2<f32>(0.0, 0.0);
-    if (input.vertexIndex == 1u) {
-        local_uv = vec2<f32>(1.0, 0.0);
-    } else if (input.vertexIndex == 2u || input.vertexIndex == 4u) {
-        local_uv = vec2<f32>(1.0, 1.0);
-    } else if (input.vertexIndex == 5u) {
-        local_uv = vec2<f32>(0.0, 1.0);
-    }
+    let u = select(0.0, 1.0, input.vertexIndex == 1u || input.vertexIndex == 2u || input.vertexIndex == 4u);
+    let v = select(0.0, 1.0, input.vertexIndex == 2u || input.vertexIndex == 4u || input.vertexIndex == 5u);
+    let local_uv = vec2<f32>(u, v);
 
     let atlasMin = vec2<f32>(f32(input.atlasXY & 0xFFFFu), f32(input.atlasXY >> 16u));
     let atlasSizePx = vec2<f32>(f32(input.atlasWH & 0xFFFFu), f32(input.atlasWH >> 16u));

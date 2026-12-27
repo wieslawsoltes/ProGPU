@@ -23,7 +23,11 @@ enum {
     PROGPU_NATIVE_ABI_VERSION = 5U,
     PROGPU_NATIVE_BACKEND_ABI_WGPU_NATIVE_2024_05 = 1U,
     PROGPU_NATIVE_BACKEND_ABI_DAWN_WEBSCENE_2026_07 = 2U,
-    PROGPU_NATIVE_BACKEND_ABI_BROWSER_WEBGPU_2025_10 = 3U
+    PROGPU_NATIVE_BACKEND_ABI_BROWSER_WEBGPU_2025_10 = 3U,
+    PROGPU_NATIVE_BACKEND_ABI_D3D12_2026_12 = 4U,
+    PROGPU_NATIVE_BACKEND_ABI_VULKAN_2026_12 = 5U,
+    PROGPU_NATIVE_BACKEND_ABI_METAL_2026_12 = 6U,
+    PROGPU_NATIVE_BACKEND_ABI_CUSTOM_SPI_2026_12 = 7U
 };
 
 /* Capability masks are explicitly 64-bit C constants. Anonymous enum
@@ -84,6 +88,15 @@ enum {
 #define PROGPU_NATIVE_CAPABILITY_WPF_MIL_CHANNEL (UINT64_C(1) << 52U)
 #define PROGPU_NATIVE_CAPABILITY_GROUP_BOX_BLUR (UINT64_C(1) << 53U)
 #define PROGPU_NATIVE_CAPABILITY_SEMANTIC_MESH_3D_MATERIALS (UINT64_C(1) << 54U)
+#define PROGPU_NATIVE_CAPABILITY_D3D12_NATIVE (UINT64_C(1) << 55U)
+#define PROGPU_NATIVE_CAPABILITY_EXTERNAL_COMMAND_LIST (UINT64_C(1) << 56U)
+#define PROGPU_NATIVE_CAPABILITY_XBOX_GDKX_SHIM (UINT64_C(1) << 57U)
+#define PROGPU_NATIVE_CAPABILITY_MEMORY_BUDGET_GOVERNANCE (UINT64_C(1) << 58U)
+#define PROGPU_NATIVE_CAPABILITY_ZERO_ALLOC_FRAME_MODE (UINT64_C(1) << 59U)
+#define PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI (UINT64_C(1) << 60U)
+#define PROGPU_NATIVE_CAPABILITY_HDR_COMPOSITING (UINT64_C(1) << 61U)
+#define PROGPU_NATIVE_CAPABILITY_FSR_UPSCALING_OVERLAY (UINT64_C(1) << 62U)
+#define PROGPU_NATIVE_CAPABILITY_NV12_P010_VIDEO_IMPORT (UINT64_C(1) << 63U)
 
 #if defined(__cplusplus)
 enum : uint32_t {
@@ -124,6 +137,10 @@ enum {
      * glyph_count 12-byte progpu_native_compact_glyph records (upright unit
      * basis, zero bold/italic, atlas_to_logical_scale bits in reserved0). */
     PROGPU_NATIVE_SCENE_GLYPH_COMPACT = 1U << 8U,
+    /* Dual-plane 8-bit 4:2:0 hardware video surface (Y=R8_UNORM, UV=RG8_UNORM). */
+    PROGPU_NATIVE_SCENE_IMAGE_NV12 = 1U << 9U,
+    /* Dual-plane 10-bit HDR10 4:2:0 hardware video surface (Y=R16_UNORM, UV=RG16_UNORM). */
+    PROGPU_NATIVE_SCENE_IMAGE_P010 = 1U << 10U,
     /* Exact full-viewport per-axis presentation suffix on a picture payload. */
     PROGPU_NATIVE_SCENE_PICTURE_IMAGE_PRESENTATION = 1U << 0U,
     /* Picture-mask stream renders at the source extent carried in reserved0/1. */
@@ -914,7 +931,9 @@ typedef enum progpu_native_texture_format {
     PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM = 1,
     PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM = 2,
     PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM_SRGB = 3,
-    PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM_SRGB = 4
+    PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM_SRGB = 4,
+    PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT = 5,
+    PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM = 6
 } progpu_native_texture_format;
 
 typedef struct progpu_native_engine_info {
@@ -4385,6 +4404,194 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_engine_wait_prewarm(
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_gpu_memory_snapshot(
     progpu_native_engine* engine,
     progpu_native_gpu_memory_snapshot* snapshot);
+
+/*
+ * VRAM budget governance, Xbox Suspend/Constrained trim, zero-allocation steady-state
+ * frame mode, and PIX / RenderDoc / Tracy GPU profiler marker hooks (Epic E1.6).
+ */
+/* PROGPU_CSHARP_STRUCT: NativeMethods.MemoryBudgetOptions */
+typedef struct progpu_native_memory_budget_options {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t max_gpu_bytes;
+    uint64_t max_staging_bytes;
+    uint64_t suspend_target_bytes;
+} progpu_native_memory_budget_options;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.FrameAllocStats */
+typedef struct progpu_native_frame_alloc_stats {
+    uint32_t struct_size;
+    uint32_t zero_alloc_enabled;
+    uint64_t steady_state_frames;
+    uint64_t heap_allocs_last_frame;
+    uint64_t heap_allocs_total;
+    uint64_t ring_buffer_capacity_bytes;
+    uint64_t ring_buffer_peak_bytes;
+    uint32_t ring_slot_count;
+    uint32_t active_ring_slot;
+} progpu_native_frame_alloc_stats;
+
+typedef enum progpu_native_profiler_backend {
+    PROGPU_NATIVE_PROFILER_NONE = 0U,
+    PROGPU_NATIVE_PROFILER_PIX = 1U,
+    PROGPU_NATIVE_PROFILER_RENDERDOC = 2U,
+    PROGPU_NATIVE_PROFILER_TRACY = 3U,
+    PROGPU_NATIVE_PROFILER_CUSTOM = 4U
+} progpu_native_profiler_backend;
+
+typedef struct progpu_native_profiler_hooks {
+    uint32_t struct_size;
+    uint32_t backend;
+    uint32_t flags;
+    uint32_t reserved;
+    void* user_data;
+    void (*begin_event)(void* user_data, uint32_t color_rgba, const char* label);
+    void (*end_event)(void* user_data);
+    void (*set_marker)(void* user_data, uint32_t color_rgba, const char* label);
+} progpu_native_profiler_hooks;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_memory_budget(
+    progpu_native_engine* engine,
+    const progpu_native_memory_budget_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_memory_budget(
+    const progpu_native_engine* engine,
+    progpu_native_memory_budget_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_trim_for_suspend(
+    progpu_native_engine* engine,
+    uint64_t* freed_bytes);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_zero_alloc_mode(
+    progpu_native_engine* engine,
+    uint8_t enabled,
+    uint64_t ring_capacity_bytes);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_frame_alloc_stats(
+    const progpu_native_engine* engine,
+    progpu_native_frame_alloc_stats* stats);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_profiler_hooks(
+    progpu_native_engine* engine,
+    const progpu_native_profiler_hooks* hooks);
+
+/*
+ * HDR compositing (scRGB FP16 & HDR10 ST.2084 PQ BT.2020), AMD FSR 4.1.2 / Lite
+ * & Frame-Gen HUD-less overlay, and colorblind Daltonization/Simulation (Epic E3).
+ */
+typedef enum progpu_native_hdr_color_space {
+    PROGPU_NATIVE_HDR_COLOR_SPACE_SDR_SRGB = 0U,
+    PROGPU_NATIVE_HDR_COLOR_SPACE_SCRGB_LINEAR = 1U,
+    PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020 = 2U
+} progpu_native_hdr_color_space;
+
+typedef enum progpu_native_hdr_composite_mode {
+    PROGPU_NATIVE_HDR_COMPOSITE_POST_TONEMAP = 0U,
+    PROGPU_NATIVE_HDR_COMPOSITE_PRE_TONEMAP_DIEGETIC = 1U
+} progpu_native_hdr_composite_mode;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.HdrOptions */
+typedef struct progpu_native_hdr_options {
+    uint32_t struct_size;
+    uint32_t color_space;
+    uint32_t composite_mode;
+    float paper_white_nits;
+    float max_luminance_nits;
+    float min_luminance_nits;
+    float sdr_white_scale_override;
+    uint32_t flags;
+} progpu_native_hdr_options;
+
+typedef enum progpu_native_fsr_mode {
+    PROGPU_NATIVE_FSR_MODE_OFF = 0U,
+    PROGPU_NATIVE_FSR_MODE_4_1_2_POST_UPSCALE = 1U,
+    PROGPU_NATIVE_FSR_MODE_4_1_2_LITE_HANDHELD = 2U,
+    PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS = 3U
+} progpu_native_fsr_mode;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.UpscaleOptions */
+typedef struct progpu_native_upscale_options {
+    uint32_t struct_size;
+    uint32_t mode;
+    uint32_t emit_reactive_mask;
+    uint32_t skip_clean_frames;
+    uint32_t preserve_upscaled_target;
+    float reactive_mask_strength;
+    uint64_t hud_layer_generation;
+    uint64_t reserved;
+} progpu_native_upscale_options;
+
+typedef enum progpu_native_color_vision_mode {
+    PROGPU_NATIVE_COLOR_VISION_NONE = 0U,
+    PROGPU_NATIVE_COLOR_VISION_PROTANOPIA = 1U,
+    PROGPU_NATIVE_COLOR_VISION_DEUTERANOPIA = 2U,
+    PROGPU_NATIVE_COLOR_VISION_TRITANOPIA = 3U,
+    PROGPU_NATIVE_COLOR_VISION_ACHROMATOPSIA = 4U
+} progpu_native_color_vision_mode;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.ColorVisionOptions */
+typedef struct progpu_native_color_vision_options {
+    uint32_t struct_size;
+    uint32_t mode;
+    uint32_t simulate;
+    float severity;
+    uint32_t flags;
+} progpu_native_color_vision_options;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_hdr_options(
+    progpu_native_engine* engine,
+    const progpu_native_hdr_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_hdr_options(
+    const progpu_native_engine* engine,
+    progpu_native_hdr_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_upscale_options(
+    progpu_native_engine* engine,
+    const progpu_native_upscale_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_upscale_options(
+    const progpu_native_engine* engine,
+    progpu_native_upscale_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_set_color_vision_options(
+    progpu_native_engine* engine,
+    const progpu_native_color_vision_options* options);
+PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_color_vision_options(
+    const progpu_native_engine* engine,
+    progpu_native_color_vision_options* options);
+
+/*
+ * Zero-copy dual-plane hardware video import (NV12 8-bit 4:2:0 & P010 10-bit HDR10)
+ * for Media Foundation D3D12/D3D11 shared handles, Vulkan DMA-BUF, and Metal IOSurface (Epic E6.3).
+ */
+typedef enum progpu_native_video_pixel_format {
+    PROGPU_NATIVE_VIDEO_FORMAT_NV12 = 1U,
+    PROGPU_NATIVE_VIDEO_FORMAT_P010 = 2U
+} progpu_native_video_pixel_format;
+
+typedef enum progpu_native_video_color_matrix {
+    PROGPU_NATIVE_VIDEO_MATRIX_BT601 = 0U,
+    PROGPU_NATIVE_VIDEO_MATRIX_BT709 = 1U,
+    PROGPU_NATIVE_VIDEO_MATRIX_BT2020 = 2U
+} progpu_native_video_color_matrix;
+
+typedef enum progpu_native_video_transfer {
+    PROGPU_NATIVE_VIDEO_TRANSFER_SDR_BT709 = 0U,
+    PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ = 1U,
+    PROGPU_NATIVE_VIDEO_TRANSFER_HLG = 2U
+} progpu_native_video_transfer;
+
+/* PROGPU_CSHARP_STRUCT: NativeMethods.VideoSurfaceDesc */
+typedef struct progpu_native_video_surface_desc {
+    uint32_t struct_size;
+    uint32_t pixel_format;
+    uint32_t color_matrix;
+    uint32_t transfer_function;
+    uint32_t full_range;
+    uint32_t width;
+    uint32_t height;
+    uint32_t flags;
+    float max_cll_nits;
+    float max_fall_nits;
+    uint64_t resource_id;
+    uint64_t generation;
+    uint64_t shared_handle_or_fd;
+    uint64_t y_plane_handle;
+    uint64_t uv_plane_handle;
+} progpu_native_video_surface_desc;
+
 /* Owner-thread query of this engine's actual live device. Caller initializes
  * exact struct_size and version 1. Failure leaves all output bytes unchanged. */
 PROGPU_NATIVE_API progpu_native_status progpu_native_engine_get_cache_raster_limits(
