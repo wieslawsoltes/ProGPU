@@ -213,7 +213,7 @@
     {
       "path": "src/ProGPU.Native/include",
       "domain": "coreAbi",
-      "fileCount": 29,
+      "fileCount": 31,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"
     },
     {
@@ -273,7 +273,7 @@
     {
       "path": "src/ProGPU.Native/tests",
       "domain": "samplesTestsBench",
-      "fileCount": 207,
+      "fileCount": 208,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Tests.Root.native_tests_dawn_flags_rejects_high_bit_and_multi_fallback"
     },
     {
