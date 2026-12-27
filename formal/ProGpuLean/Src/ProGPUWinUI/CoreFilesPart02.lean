@@ -130,4 +130,14 @@ theorem core_window_full_screen_request_needs_a_primary_monitor (requested : Nat
   refine ⟨by simp [hostWindowStateRequest], by simp [hostWindowStateRequest], ?_⟩
   intro h; simp [hostWindowStateRequest, h]
 
+/-- The state of the GLFW lookup after `GlfwLibraryResolver.EnsureRegistered` on a platform where it applies. -/
+def glfwLookupAfterEnsure (registered : Bool) : Bool :=
+  registered || true
+
+/-- `src/ProGPU.WinUI/Core/Window.cs` (L481-L482): Window.cs (`Activate`): the GLFW lookup is registered before the window is created, whether or not an earlier window registered it. -/
+theorem core_window_glfw_lookup_is_registered_before_the_window (registered : Bool) :
+    glfwLookupAfterEnsure registered = true ∧
+    glfwLookupAfterEnsure (glfwLookupAfterEnsure registered) = glfwLookupAfterEnsure registered := by
+  simp [glfwLookupAfterEnsure]
+
 end ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02

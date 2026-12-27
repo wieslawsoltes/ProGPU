@@ -2520,6 +2520,12 @@
       "pattern": "public\\ static\\ class\\ NativeDesktopPointer"
     },
     {
+      "id": "src.pro_gpu_backend.glfw_library_resolver_offers",
+      "file": "src/ProGPU.Backend/GlfwLibraryResolver.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.glfw_library_resolver_offers_only_existing_portable_files",
+      "pattern": "string candidate = Path\\.Combine\\(directory, \"runtimes\", \"linux-\" \\+ arch, \"native\", libraryName\\);\\s+if \\(seen\\.Add\\(candidate\\) && exists\\(candidate\\)\\)"
+    },
+    {
       "id": "src.pro_gpu_backend.native_desktop_screen_only_cocoa",
       "file": "src/ProGPU.Backend/NativeDesktopScreen.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_desktop_screen_only_cocoa_lists_its_screens",
@@ -7300,6 +7306,12 @@
       "file": "src/ProGPU.Avalonia.SilkNet/SilkNetDesktopWindow.cs",
       "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.silk_net_desktop_window_bounded_clamp_order_safe",
       "pattern": "Math\\.Clamp\\("
+    },
+    {
+      "id": "src.pro_gpu_avalonia_silk_net.platform_bootstrap_glfw_lookup",
+      "file": "src/ProGPU.Avalonia.SilkNet/PlatformBootstrap.cs",
+      "law": "ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles.platform_bootstrap_glfw_lookup_is_registered_before_the_platforms",
+      "pattern": "GlfwLibraryResolver\\.EnsureRegistered\\(\\);\\s+GlfwWindowing\\.RegisterPlatform\\(\\);"
     },
     {
       "id": "src.pro_gpu_avalonia_silk_net.silk_net_desktop_window_full_screen_request",
@@ -16014,6 +16026,12 @@
       "pattern": "keyboardBottom\\ =\\ \\(float\\)Math\\.Clamp\\(height\\ \\-\\ _inputPaneOccludedRect\\.Y,\\ 0d,\\ height\\);"
     },
     {
+      "id": "src.pro_gpu_win_ui.core_window_glfw_lookup",
+      "file": "src/ProGPU.WinUI/Core/Window.cs",
+      "law": "ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02.core_window_glfw_lookup_is_registered_before_the_window",
+      "pattern": "GlfwLibraryResolver\\.EnsureRegistered\\(\\);\\s+_silkWindow = Silk\\.NET\\.Windowing\\.Window\\.Create\\(options\\);"
+    },
+    {
       "id": "src.pro_gpu_win_ui.core_window_full_screen_request",
       "file": "src/ProGPU.WinUI/Core/Window.cs",
       "law": "ProGpuLean.Src.ProGPUWinUI.CoreFilesPart02.core_window_full_screen_request_needs_a_primary_monitor",
@@ -21598,6 +21616,12 @@
       "file": "src/ProGPU.Tests/NativeAliasedCompositeBoundsTests.cs",
       "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart06.native_aliased_composite_bounds_tests_rect_extents_nonneg",
       "pattern": "NativeSceneLayerFlags\\.Bounds\\ \\|\\ NativeSceneLayerFlags\\.AliasedCompositeBounds;"
+    },
+    {
+      "id": "src.pro_gpu_tests.glfw_library_resolver_tests_probes",
+      "file": "src/ProGPU.Tests/GlfwLibraryResolverTests.cs",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.glfw_library_resolver_tests_two_of_five_directories_are_probed",
+      "pattern": "app, null, \"\", app, other\\)\\.ToArray\\(\\);[\\s\\S]*?Assert\\.Equal\\(2, probed\\.Count\\);"
     },
     {
       "id": "src.pro_gpu_tests.cocoa_glfw_repairs_tests_modifier_bits",
