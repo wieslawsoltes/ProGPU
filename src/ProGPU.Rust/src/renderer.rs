@@ -1726,6 +1726,509 @@ fn target_texture_bytes(format: wgpu::TextureFormat, size: [u32; 2]) -> Result<u
         .ok_or(Error::Capacity)
 }
 
+/// Pending Khronos Vulkan `VkDriverId` for Google VROOOM.
+pub const GOOGLE_VROOOM_DRIVER_ID: u32 = 39;
+
+/// Google PCI/Khronos vendor ID reported by VROOOM.
+pub const GOOGLE_VROOOM_VENDOR_ID: u32 = 0x1AE0;
+
+/// Conformance version currently reported by VROOOM 0.1.0 per Vulkan Section 4.1.
+pub const GOOGLE_VROOOM_CONFORMANCE_VERSION: &str = "0.0.0.0";
+
+/// Telemetry prefix used to mark software-rendered presentation paths.
+pub const SOFTWARE_TELEMETRY_PREFIX: &str = "[Software:";
+
+/// Controls how CPU software Vulkan/WebGPU drivers participate in adapter selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SoftwareDriverPreference {
+    /// Rank hardware GPUs strictly above CPU software adapters; prefer VROOOM then Lavapipe among CPU adapters.
+    #[default]
+    Auto,
+    /// Prefer or require Google VROOOM when selecting a software CPU adapter.
+    PreferVrooom,
+    /// Prefer or require Mesa Lavapipe / llvmpipe when selecting a software CPU adapter.
+    PreferLavapipe,
+    /// Reject all CPU software adapters.
+    DisallowSoftware,
+}
+
+/// Identifies the concrete software Vulkan/WebGPU driver for a CPU adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SoftwareDriverKind {
+    /// Hardware or non-CPU adapter.
+    None,
+    /// Google VROOOM software Vulkan 1.4 ICD.
+    GoogleVrooom,
+    /// Mesa Lavapipe / llvmpipe software driver.
+    MesaLavapipe,
+    /// Microsoft WARP software rasterizer.
+    MicrosoftWarp,
+    /// Google SwiftShader software rasterizer.
+    SwiftShader,
+    /// Any other CPU software adapter.
+    OtherSoftware,
+}
+
+/// Adapter discovery and software-driver policy mirrored across Rust, C++20, and C#.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdapterSelectionPolicy {
+    /// Requested wgpu backend mask (`Backends::all()` for automatic discovery).
+    pub backends: wgpu::Backends,
+    /// When true, restricts adapter selection strictly to `wgpu::DeviceType::Cpu`.
+    pub force_fallback_adapter: bool,
+    /// Software CPU driver preference (`Auto`, `PreferVrooom`, `PreferLavapipe`, or `DisallowSoftware`).
+    pub software_driver: SoftwareDriverPreference,
+}
+
+impl Default for AdapterSelectionPolicy {
+    fn default() -> Self {
+        Self {
+            backends: wgpu::Backends::all(),
+            force_fallback_adapter: false,
+            software_driver: SoftwareDriverPreference::Auto,
+        }
+    }
+}
+
+/// Diagnostics for a selected WebGPU adapter, including software telemetry and hardware-qualification status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdapterSelectionDiagnostics {
+    /// Adapter device name reported by `wgpu`.
+    pub name: String,
+    /// Backend API (`Vulkan`, `Metal`, `Dx12`, `Gl`, etc.).
+    pub backend: wgpu::Backend,
+    /// Physical device class (`DiscreteGpu`, `IntegratedGpu`, `VirtualGpu`, `Cpu`, `Other`).
+    pub device_type: wgpu::DeviceType,
+    /// Driver name reported by `wgpu`.
+    pub driver: String,
+    /// Driver info string reported by `wgpu`.
+    pub driver_info: String,
+    /// PCI / Khronos vendor ID.
+    pub vendor: u32,
+    /// PCI / driver device ID.
+    pub device: u32,
+    /// Identified software driver family (`None` for hardware adapters).
+    pub software_driver: SoftwareDriverKind,
+    /// Explicit software telemetry tag (`""` for hardware adapters).
+    pub software_telemetry_tag: String,
+    /// True only for non-CPU adapters without software telemetry tags.
+    pub hardware_qualified: bool,
+}
+
+impl AdapterSelectionDiagnostics {
+    /// Builds adapter diagnostics from `wgpu::AdapterInfo`.
+    #[must_use]
+    pub fn from_adapter_info(info: &wgpu::AdapterInfo) -> Self {
+        let software_driver = identify_software_driver(
+            info.device_type,
+            &info.name,
+            &info.driver,
+            &info.driver_info,
+            0,
+        );
+        let software_telemetry_tag = format_software_telemetry_tag(
+            info.device_type,
+            &info.name,
+            &info.driver,
+            &info.driver_info,
+            0,
+        )
+        .to_string();
+        let hardware_qualified =
+            is_hardware_qualification_admissible(&software_telemetry_tag, info.device_type);
+        Self {
+            name: info.name.clone(),
+            backend: info.backend,
+            device_type: info.device_type,
+            driver: info.driver.clone(),
+            driver_info: info.driver_info.clone(),
+            vendor: info.vendor,
+            device: info.device,
+            software_driver,
+            software_telemetry_tag,
+            hardware_qualified,
+        }
+    }
+
+    /// Formats an observed presentation path label with explicit software telemetry when on CPU.
+    #[must_use]
+    pub fn format_observed_presentation_path(&self, base_path: &str) -> String {
+        format_observed_presentation_path(base_path, self.device_type, &self.software_telemetry_tag)
+    }
+}
+
+/// Parses a backend string (`PROGPU_WGPU_BACKEND` / `WGPU_BACKEND`) into `wgpu::Backends`.
+pub fn parse_wgpu_backends(value: Option<&str>) -> Result<wgpu::Backends, Error> {
+    let Some(raw) = value.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(wgpu::Backends::all());
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "auto" | "automatic" | "all" => Ok(wgpu::Backends::all()),
+        "vulkan" | "vk" => Ok(wgpu::Backends::VULKAN),
+        "gl" | "gles" | "opengl" => Ok(wgpu::Backends::GL),
+        "metal" | "mtl" => Ok(wgpu::Backends::METAL),
+        "dx12" | "d3d12" => Ok(wgpu::Backends::DX12),
+        _ => Err(Error::InvalidInput),
+    }
+}
+
+/// Parses a software-driver preference string (`auto`, `vrooom`, `lavapipe`, `disallow`).
+pub fn parse_software_driver_preference(
+    value: Option<&str>,
+) -> Result<SoftwareDriverPreference, Error> {
+    let Some(raw) = value.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(SoftwareDriverPreference::Auto);
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "auto" | "automatic" => Ok(SoftwareDriverPreference::Auto),
+        "vrooom" | "google-vrooom" | "google_vrooom" => Ok(SoftwareDriverPreference::PreferVrooom),
+        "lavapipe" | "llvmpipe" | "mesa" | "mesa-lavapipe" => {
+            Ok(SoftwareDriverPreference::PreferLavapipe)
+        }
+        "disallow" | "disallow-software" | "hardware-only" | "none" => {
+            Ok(SoftwareDriverPreference::DisallowSoftware)
+        }
+        _ => Err(Error::InvalidInput),
+    }
+}
+
+impl AdapterSelectionPolicy {
+    /// Reads `PROGPU_WGPU_BACKEND` / `WGPU_BACKEND`, `PROGPU_SOFTWARE_ADAPTER`, and `PROGPU_SOFTWARE_DRIVER`.
+    pub fn from_env() -> Result<Self, Error> {
+        let backend_raw = std::env::var("PROGPU_WGPU_BACKEND")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| std::env::var("WGPU_BACKEND").ok());
+        let backends = parse_wgpu_backends(backend_raw.as_deref())?;
+
+        let sw_adapter_raw = std::env::var("PROGPU_SOFTWARE_ADAPTER").ok();
+        let sw_trimmed = sw_adapter_raw.as_deref().map(str::trim).unwrap_or("");
+        let sw_lower = sw_trimmed.to_ascii_lowercase();
+        let force_fallback_adapter = !sw_lower.is_empty()
+            && !matches!(
+                sw_lower.as_str(),
+                "0" | "false"
+                    | "auto"
+                    | "automatic"
+                    | "off"
+                    | "disallow"
+                    | "disallow-software"
+                    | "hardware-only"
+                    | "none"
+            );
+
+        let sw_driver_raw = std::env::var("PROGPU_SOFTWARE_DRIVER")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let software_driver = if let Some(explicit) = sw_driver_raw.as_deref() {
+            parse_software_driver_preference(Some(explicit))?
+        } else if matches!(sw_lower.as_str(), "" | "0" | "false" | "1" | "true" | "off") {
+            SoftwareDriverPreference::Auto
+        } else {
+            parse_software_driver_preference(Some(sw_trimmed))?
+        };
+
+        Ok(Self {
+            backends,
+            force_fallback_adapter,
+            software_driver,
+        })
+    }
+
+    /// Parses `--software-adapter`, `--software-adapter=<driver>`, and `--software-driver=<driver>` flags.
+    pub fn apply_cli_args<'a, I>(&mut self, args: I) -> Result<(), Error>
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut iter = args.into_iter();
+        while let Some(arg) = iter.next() {
+            if arg.eq_ignore_ascii_case("--software-adapter") {
+                self.force_fallback_adapter = true;
+            } else if let Some(value) = arg
+                .strip_prefix("--software-adapter=")
+                .or_else(|| arg.strip_prefix("--SOFTWARE-ADAPTER="))
+            {
+                let pref = parse_software_driver_preference(Some(value))?;
+                self.software_driver = pref;
+                self.force_fallback_adapter = pref != SoftwareDriverPreference::DisallowSoftware;
+            } else if let Some(value) = arg.strip_prefix("--software-driver=") {
+                self.software_driver = parse_software_driver_preference(Some(value))?;
+            } else if arg.eq_ignore_ascii_case("--software-driver")
+                && let Some(next) = iter.next()
+            {
+                self.software_driver = parse_software_driver_preference(Some(next))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the `wgpu::InstanceFlags` required for this policy.
+    /// When software drivers (including Google VROOOM `conformanceVersion = 0.0.0.0`) are
+    /// permitted, enables `ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` so `wgpu-hal` exposes
+    /// VROOOM to the ranking policy while hardware GPUs still strictly outrank CPU adapters.
+    #[must_use]
+    pub const fn instance_flags(self) -> wgpu::InstanceFlags {
+        match self.software_driver {
+            SoftwareDriverPreference::DisallowSoftware => wgpu::InstanceFlags::empty(),
+            SoftwareDriverPreference::Auto
+            | SoftwareDriverPreference::PreferVrooom
+            | SoftwareDriverPreference::PreferLavapipe => {
+                wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER
+            }
+        }
+    }
+}
+
+/// Ranks `wgpu::DeviceType` so hardware GPUs strictly outrank `Cpu` during default discovery
+/// (`DiscreteGpu=4 > IntegratedGpu=3 > VirtualGpu=2 > Other=1 > Cpu=0`).
+#[must_use]
+pub const fn rank_device_type(device_type: wgpu::DeviceType) -> i32 {
+    match device_type {
+        wgpu::DeviceType::DiscreteGpu => 4,
+        wgpu::DeviceType::IntegratedGpu => 3,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 1,
+        wgpu::DeviceType::Cpu => 0,
+    }
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    haystack
+        .to_ascii_lowercase()
+        .contains(&needle.to_ascii_lowercase())
+}
+
+/// Identifies the software Vulkan/WebGPU driver for a CPU adapter (`None` for hardware adapters).
+#[must_use]
+pub fn identify_software_driver(
+    device_type: wgpu::DeviceType,
+    name: &str,
+    driver: &str,
+    driver_info: &str,
+    driver_id: u32,
+) -> SoftwareDriverKind {
+    if device_type != wgpu::DeviceType::Cpu {
+        return SoftwareDriverKind::None;
+    }
+    if driver_id == GOOGLE_VROOOM_DRIVER_ID
+        || contains_ascii_ci(name, "vrooom")
+        || contains_ascii_ci(driver, "vrooom")
+        || contains_ascii_ci(driver_info, "vrooom")
+    {
+        return SoftwareDriverKind::GoogleVrooom;
+    }
+    if contains_ascii_ci(name, "lavapipe")
+        || contains_ascii_ci(name, "llvmpipe")
+        || contains_ascii_ci(driver, "lavapipe")
+        || contains_ascii_ci(driver, "llvmpipe")
+        || contains_ascii_ci(driver_info, "lavapipe")
+        || contains_ascii_ci(driver_info, "llvmpipe")
+    {
+        return SoftwareDriverKind::MesaLavapipe;
+    }
+    if contains_ascii_ci(name, "warp")
+        || contains_ascii_ci(name, "microsoft basic render")
+        || contains_ascii_ci(driver, "warp")
+        || contains_ascii_ci(driver, "microsoft basic render")
+        || contains_ascii_ci(driver_info, "warp")
+        || contains_ascii_ci(driver_info, "microsoft basic render")
+    {
+        return SoftwareDriverKind::MicrosoftWarp;
+    }
+    if contains_ascii_ci(name, "swiftshader")
+        || contains_ascii_ci(driver, "swiftshader")
+        || contains_ascii_ci(driver_info, "swiftshader")
+    {
+        return SoftwareDriverKind::SwiftShader;
+    }
+    SoftwareDriverKind::OtherSoftware
+}
+
+/// Scores an adapter candidate under `policy`. Returns `-1` when rejected.
+/// Under non-forced discovery, every hardware adapter scores `>= 100` while every CPU adapter
+/// scores `<= 40`, preventing `VK_ADD_DRIVER_FILES` from shadowing hardware GPUs.
+#[must_use]
+pub fn score_adapter_candidate(
+    info: &wgpu::AdapterInfo,
+    policy: AdapterSelectionPolicy,
+    driver_id: u32,
+) -> i32 {
+    if policy.force_fallback_adapter {
+        if policy.software_driver == SoftwareDriverPreference::DisallowSoftware
+            || info.device_type != wgpu::DeviceType::Cpu
+        {
+            return -1;
+        }
+        let kind = identify_software_driver(
+            info.device_type,
+            &info.name,
+            &info.driver,
+            &info.driver_info,
+            driver_id,
+        );
+        return match policy.software_driver {
+            SoftwareDriverPreference::PreferVrooom => {
+                if kind == SoftwareDriverKind::GoogleVrooom {
+                    100
+                } else {
+                    -1
+                }
+            }
+            SoftwareDriverPreference::PreferLavapipe => {
+                if kind == SoftwareDriverKind::MesaLavapipe {
+                    100
+                } else {
+                    -1
+                }
+            }
+            _ => match kind {
+                SoftwareDriverKind::GoogleVrooom => 60,
+                SoftwareDriverKind::MesaLavapipe => 50,
+                SoftwareDriverKind::MicrosoftWarp => 40,
+                SoftwareDriverKind::SwiftShader => 30,
+                _ => 20,
+            },
+        };
+    }
+
+    if info.device_type == wgpu::DeviceType::Cpu {
+        if policy.software_driver == SoftwareDriverPreference::DisallowSoftware {
+            return -1;
+        }
+        let kind = identify_software_driver(
+            info.device_type,
+            &info.name,
+            &info.driver,
+            &info.driver_info,
+            driver_id,
+        );
+        return match policy.software_driver {
+            SoftwareDriverPreference::PreferVrooom => {
+                if kind == SoftwareDriverKind::GoogleVrooom {
+                    40
+                } else {
+                    10
+                }
+            }
+            SoftwareDriverPreference::PreferLavapipe => {
+                if kind == SoftwareDriverKind::MesaLavapipe {
+                    40
+                } else {
+                    10
+                }
+            }
+            _ => match kind {
+                SoftwareDriverKind::GoogleVrooom => 30,
+                SoftwareDriverKind::MesaLavapipe => 25,
+                SoftwareDriverKind::MicrosoftWarp => 20,
+                SoftwareDriverKind::SwiftShader => 15,
+                _ => 10,
+            },
+        };
+    }
+
+    rank_device_type(info.device_type) * 100
+}
+
+/// Formats the explicit software telemetry tag (`""` for non-CPU adapters).
+#[must_use]
+pub fn format_software_telemetry_tag(
+    device_type: wgpu::DeviceType,
+    name: &str,
+    driver: &str,
+    driver_info: &str,
+    driver_id: u32,
+) -> &'static str {
+    if device_type != wgpu::DeviceType::Cpu {
+        return "";
+    }
+    match identify_software_driver(device_type, name, driver, driver_info, driver_id) {
+        SoftwareDriverKind::GoogleVrooom => "[Software: Google VROOOM CPU 0.0.0.0]",
+        SoftwareDriverKind::MesaLavapipe => "[Software: Mesa Lavapipe CPU]",
+        SoftwareDriverKind::MicrosoftWarp => "[Software: Microsoft WARP CPU]",
+        SoftwareDriverKind::SwiftShader => "[Software: SwiftShader CPU]",
+        SoftwareDriverKind::OtherSoftware | SoftwareDriverKind::None => "[Software: CPU]",
+    }
+}
+
+/// Appends the explicit software telemetry tag to an observed presentation path label when on CPU.
+#[must_use]
+pub fn format_observed_presentation_path(
+    base_path: &str,
+    device_type: wgpu::DeviceType,
+    telemetry_tag: &str,
+) -> String {
+    if device_type != wgpu::DeviceType::Cpu
+        || telemetry_tag.is_empty()
+        || base_path.contains(SOFTWARE_TELEMETRY_PREFIX)
+    {
+        return base_path.to_string();
+    }
+    if base_path.is_empty() {
+        telemetry_tag.to_string()
+    } else {
+        format!("{base_path} {telemetry_tag}")
+    }
+}
+
+/// Returns true only when the adapter and observed presentation path are admissible for
+/// hardware-only qualification gates. Software adapters and `[Software:` labels are always rejected.
+#[must_use]
+pub fn is_hardware_qualification_admissible(
+    observed_presentation_path: &str,
+    device_type: wgpu::DeviceType,
+) -> bool {
+    device_type != wgpu::DeviceType::Cpu
+        && !observed_presentation_path.contains(SOFTWARE_TELEMETRY_PREFIX)
+}
+
+/// Selects the highest-ranked `wgpu::Adapter` on `instance` satisfying `policy` using 100% safe `wgpu` APIs.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn select_adapter(
+    instance: &wgpu::Instance,
+    compatible_surface: Option<&wgpu::Surface<'_>>,
+    policy: AdapterSelectionPolicy,
+) -> Result<(wgpu::Adapter, AdapterSelectionDiagnostics), Error> {
+    if policy.force_fallback_adapter
+        && policy.software_driver == SoftwareDriverPreference::DisallowSoftware
+    {
+        return Err(Error::UnsupportedExecution);
+    }
+
+    let adapters = instance.enumerate_adapters(policy.backends).await;
+    let mut best: Option<(i32, wgpu::Adapter, AdapterSelectionDiagnostics)> = None;
+    for adapter in adapters {
+        if let Some(surface) = compatible_surface
+            && !adapter.is_surface_supported(surface)
+        {
+            continue;
+        }
+        let info = adapter.get_info();
+        let score = score_adapter_candidate(&info, policy, 0);
+        if score < 0 {
+            continue;
+        }
+        let diag = AdapterSelectionDiagnostics::from_adapter_info(&info);
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _, _)| score > *best_score)
+        {
+            best = Some((score, adapter, diag));
+        }
+    }
+
+    best.map(|(_, adapter, diag)| (adapter, diag))
+        .ok_or(Error::UnsupportedExecution)
+}
+
+/// Computes `wgpu::Limits` suitable for `ProGPU` rendering on `adapter` without exceeding
+/// adapter-advertised ceilings (for example, Google VROOOM 0.1.0 exposes `max_color_attachments = 5`
+/// and `max_storage_buffers_in_fragment_stage = 6` while `wgpu::Limits::default()` requests `8`).
+#[must_use]
+pub fn recommended_device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    adapter.limits()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1745,5 +2248,83 @@ mod tests {
         }
         assert!(Frame { width: 0, ..frame }.uniforms(8192).is_err());
         assert!(frame.uniforms(32).is_err());
+    }
+
+    #[test]
+    fn hardware_adapters_strictly_outrank_cpu_under_default_discovery() {
+        let make_info = |device_type, name: &str, driver: &str| wgpu::AdapterInfo {
+            name: name.to_string(),
+            vendor: 0,
+            device: 0,
+            device_type,
+            device_pci_bus_id: String::new(),
+            driver: driver.to_string(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+            subgroup_min_size: 4,
+            subgroup_max_size: 64,
+            transient_saves_memory: None,
+            limit_bucket: None,
+        };
+        let discrete = make_info(wgpu::DeviceType::DiscreteGpu, "NVIDIA RTX", "NVIDIA");
+        let integrated = make_info(wgpu::DeviceType::IntegratedGpu, "Intel Iris", "Intel");
+        let virtual_gpu = make_info(wgpu::DeviceType::VirtualGpu, "VirtIO GPU", "Mesa");
+        let vrooom = make_info(
+            wgpu::DeviceType::Cpu,
+            "VROOOM (Vulkan Rust Out-of-Order Machine, W=64)",
+            "VROOOM",
+        );
+        let lavapipe = make_info(wgpu::DeviceType::Cpu, "llvmpipe", "llvmpipe");
+
+        let default_policy = AdapterSelectionPolicy::default();
+        assert!(
+            score_adapter_candidate(&discrete, default_policy, 0)
+                > score_adapter_candidate(&integrated, default_policy, 0)
+        );
+        assert!(
+            score_adapter_candidate(&integrated, default_policy, 0)
+                > score_adapter_candidate(&virtual_gpu, default_policy, 0)
+        );
+        assert!(
+            score_adapter_candidate(&virtual_gpu, default_policy, 0)
+                > score_adapter_candidate(&vrooom, default_policy, GOOGLE_VROOOM_DRIVER_ID)
+        );
+        assert!(
+            score_adapter_candidate(&vrooom, default_policy, GOOGLE_VROOOM_DRIVER_ID)
+                > score_adapter_candidate(&lavapipe, default_policy, 0)
+        );
+
+        let forced_vrooom = AdapterSelectionPolicy {
+            backends: wgpu::Backends::VULKAN,
+            force_fallback_adapter: true,
+            software_driver: SoftwareDriverPreference::PreferVrooom,
+        };
+        assert_eq!(score_adapter_candidate(&discrete, forced_vrooom, 0), -1);
+        assert_eq!(score_adapter_candidate(&lavapipe, forced_vrooom, 0), -1);
+        assert_eq!(
+            score_adapter_candidate(&vrooom, forced_vrooom, GOOGLE_VROOOM_DRIVER_ID),
+            100
+        );
+
+        let vrooom_diag = AdapterSelectionDiagnostics::from_adapter_info(&vrooom);
+        assert_eq!(
+            vrooom_diag.software_driver,
+            SoftwareDriverKind::GoogleVrooom
+        );
+        assert_eq!(
+            vrooom_diag.software_telemetry_tag,
+            "[Software: Google VROOOM CPU 0.0.0.0]"
+        );
+        assert!(!vrooom_diag.hardware_qualified);
+        let path = vrooom_diag.format_observed_presentation_path("DawnVulkanXlib");
+        assert_eq!(path, "DawnVulkanXlib [Software: Google VROOOM CPU 0.0.0.0]");
+        assert!(!is_hardware_qualification_admissible(
+            &path,
+            wgpu::DeviceType::Cpu
+        ));
+        assert!(!is_hardware_qualification_admissible(
+            &path,
+            wgpu::DeviceType::DiscreteGpu
+        ));
     }
 }

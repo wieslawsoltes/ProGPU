@@ -201,4 +201,19 @@ theorem pixel_data_buffer_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
     ProGpuLean.Core.Models.FileInvariants.alignUp (ProGpuLean.Core.Models.FileInvariants.alignUp n a) a = ProGpuLean.Core.Models.FileInvariants.alignUp n a :=
   ⟨ProGpuLean.Core.Models.FileInvariants.align_up_ge ha, ProGpuLean.Core.Models.FileInvariants.align_up_dvd ha, ProGpuLean.Core.Models.FileInvariants.align_up_idempotent ha⟩
 
+/-- The answer of `NativeDesktopScreen.TryGetScreens`: `listed` is the number of screens AppKit gave. -/
+def nativeDesktopScreenAnswers (isMacOS isCocoa : Bool) (listed : Nat) : Bool :=
+  isMacOS && isCocoa && decide (0 < listed)
+
+/-- `src/ProGPU.Backend/NativeDesktopScreen.cs` (L32-L44): NativeDesktopScreen.cs (`TryGetScreens`): screens are reported only for the Cocoa window kind on macOS, and only when AppKit listed at least one. -/
+theorem native_desktop_screen_only_cocoa_lists_its_screens (isMacOS isCocoa : Bool) (listed : Nat) :
+    (nativeDesktopScreenAnswers isMacOS isCocoa listed = true ↔
+      isMacOS = true ∧ isCocoa = true ∧ 0 < listed) ∧
+    nativeDesktopScreenAnswers false isCocoa listed = false ∧
+    nativeDesktopScreenAnswers isMacOS false listed = false := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [nativeDesktopScreenAnswers, and_assoc]
+  · simp [nativeDesktopScreenAnswers]
+  · simp [nativeDesktopScreenAnswers]
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart02

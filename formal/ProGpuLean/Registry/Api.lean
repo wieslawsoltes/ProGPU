@@ -36,7 +36,8 @@ def laws : List LawEntry := [
   LawEntry.mk "ProGpuLean.Api.NativeTextCApi.native_text_styles_digit_substitution_bitfield_disjoint" "Api/NativeTextCAbi" "src/ProGPU.Native/include/progpu_native_text_styles.h" "L1-L80" "Digit substitution scalar mask (0x1FFFFF), SOURCE_BIDI (0x40000000), and CONTEXTUAL (0x80000000) are bit-disjoint.",
   LawEntry.mk "ProGpuLean.Api.RustHitTestApi.rust_renderer_hit_index_cache_key_equiv" "Api/RustHitTest" "src/ProGPU.Rust/src/native_scene/engine_gpu/renderer/hit_test.rs" "L50-L70" "UploadedIndex::matches defines an exact equivalence relation on (scene, resource_index, hash).",
   LawEntry.mk "ProGpuLean.Api.RustHitTestApi.rust_renderer_hit_query_error_nonzero_and_distinct" "Api/RustHitTest" "src/ProGPU.Rust/src/native_scene/engine_gpu/renderer/hit_test.rs" "L1-L60" "NativeHitQueryError::status produces strictly non-zero distinct status codes (1, 2, 6).",
-  LawEntry.mk "ProGpuLean.Api.RustVectorHitTestApi.rust_vector_hit_test_line_fill_empty_and_half_stroke_pos" "Api/RustHitTest" "src/ProGPU.Rust/src/vector/hit_test.rs" "L1-L60" "line_contains_fill is identically false and GeometryTolerance::half_stroke is strictly positive for thickness > 0."
+  LawEntry.mk "ProGpuLean.Api.RustVectorHitTestApi.rust_vector_hit_test_line_fill_empty_and_half_stroke_pos" "Api/RustHitTest" "src/ProGPU.Rust/src/vector/hit_test.rs" "L1-L60" "line_contains_fill is identically false and GeometryTolerance::half_stroke is strictly positive for thickness > 0.",
+  LawEntry.mk "ProGpuLean.Api.NativeCoreCApi.native_core_adapter_policy_abi_parity" "Api/NativeCAbi" "src/ProGPU.Native/include/progpu_native.h" "L500-L570" "Adapter policy C-ABI enums (adapter_type, software_driver_preference, software_driver_kind) have pairwise distinct discriminants matching C# and Rust."
 ]
 
 end ProGpuLean.Registry.Api

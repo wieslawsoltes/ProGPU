@@ -166,4 +166,19 @@ theorem rgb_subpixel_blend_const_preserved (c amt : Nat) (ha : amt ≤ 255) :
     rw [this]
   omega
 
+/-- **Glyph Cubic Row Winding Depends Only On The Ends (`GlyphRasterizer.wgsl`, cubic branch of
+    `accumulate_winding_row`, and the C#, C++ and Rust CPU rasterizers)**:
+    A cubic is split at its two turning parameters into at most three parts; a part adds `+1` when it
+    starts below the sample row and ends above it, `-1` for the reverse and nothing otherwise.
+    `below0 .. below3` are the sides of the four part ends. The sum equals the crossing of the line
+    between the two ends of the curve, whatever rounding gave the inner ends, so the crossings of a
+    closed glyph contour cancel in every sample row. -/
+def glyphCubicPartCrossing (startBelow endBelow : Bool) : Int :=
+  if startBelow = endBelow then 0 else if startBelow then 1 else -1
+
+theorem glyph_cubic_row_winding_depends_only_on_ends (below0 below1 below2 below3 : Bool) :
+    glyphCubicPartCrossing below0 below1 + glyphCubicPartCrossing below1 below2 +
+      glyphCubicPartCrossing below2 below3 = glyphCubicPartCrossing below0 below3 := by
+  cases below0 <;> cases below1 <;> cases below2 <;> cases below3 <;> decide
+
 end ProGpuLean.Src.ProGPUBackend.ShadersPart02

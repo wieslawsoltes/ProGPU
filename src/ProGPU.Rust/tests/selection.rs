@@ -122,6 +122,13 @@ fn native_order_required_exclusions_failure_prefix_and_ownership() {
         t.select_lookups_excluding_into(request, &features, &mut out[..4]),
         Err(FontError::Capacity)
     );
+    // A table without a ScriptList or a FeatureList selects nothing.
+    for field in [4, 6] {
+        let mut null = bytes.clone();
+        fixture::put(&mut null, field, 0);
+        let table = LayoutTable::parse(&null).unwrap();
+        assert_eq!(table.selection_capacity(request).unwrap(), 0);
+    }
     let mut bad = bytes.clone();
     let feature_list = u16::from_be_bytes([bad[6], bad[7]]) as usize;
     let required =
@@ -493,4 +500,185 @@ fn original_managed_common_selection_differential() {
         Command::new(dotnet).arg(dir.0.join("artifacts/bin/Control/release/Control.dll")),
         "original managed common selection",
     );
+}
+
+#[test]
+fn native_route_resolves_all_36_rtl_scripts_and_preserves_explicit_direction() {
+    use progpu::text::native_pipeline::{NativeComplexKind, resolve_native_shaping_route};
+    let face = SfntFace::new(Arc::<[u8]>::from(font::sfnt(&font::tables(vec![]), 0)), 0).unwrap();
+    let rtl: &[[u8; 4]] = &[
+        *b"arab", *b"hebr", *b"syrc", *b"thaa", *b"nkoo", *b"adlm", *b"rohg", *b"cprt", *b"khar",
+        *b"phnx", *b"lydi", *b"avst", *b"armi", *b"phli", *b"prti", *b"sarb", *b"orkh", *b"samr",
+        *b"mand", *b"merc", *b"mero", *b"mani", *b"mend", *b"nbat", *b"narb", *b"palm", *b"phlp",
+        *b"hatr", *b"sogo", *b"sogd", *b"elym", *b"chrs", *b"yezi", *b"ougr", *b"gara", *b"sidt",
+    ];
+    assert_eq!(rtl.len(), 36);
+    for &script in rtl {
+        let tag = Tag::new(script);
+        let auto = resolve_native_shaping_route(&face, tag, GposDirection::Unspecified);
+        assert_eq!(auto.direction, GposDirection::RightToLeft, "{:?}", script);
+        let explicit = resolve_native_shaping_route(&face, tag, GposDirection::LeftToRight);
+        assert_eq!(explicit.direction, GposDirection::LeftToRight);
+    }
+    for &script in &[
+        *b"latn", *b"grek", *b"cyrl", *b"deva", *b"mong", *b"runr", *b"tfng", *b"ital", *b"hung",
+    ] {
+        let auto =
+            resolve_native_shaping_route(&face, Tag::new(script), GposDirection::Unspecified);
+        assert_eq!(auto.direction, GposDirection::LeftToRight, "{:?}", script);
+    }
+    // USE joining scripts retain joining feature selection while routing into USE.
+    for &script in &[
+        *b"nkoo", *b"adlm", *b"mong", *b"mand", *b"mani", *b"rohg", *b"phag", *b"phlp",
+    ] {
+        let route =
+            resolve_native_shaping_route(&face, Tag::new(script), GposDirection::Unspecified);
+        assert_eq!(route.complex, NativeComplexKind::Use);
+        assert!(route.arabic_joining);
+        assert!(route.feature_route().use_shaper);
+        assert!(route.feature_route().arabic_shaper);
+    }
+    let arab = resolve_native_shaping_route(&face, Tag::new(*b"arab"), GposDirection::Unspecified);
+    assert!(arab.feature_route().arabic_shaper);
+}
+
+#[test]
+fn native_use_shaper_applies_positional_forms_by_position() {
+    use progpu::text::{
+        native_pipeline::{NativeShapeRequest, NativeShaper},
+        unicode::{UnicodeScalar, normalization},
+    };
+    fn be16(out: &mut Vec<u8>, words: &[u16]) {
+        for &w in words {
+            out.extend(w.to_be_bytes());
+        }
+    }
+    fn make_single_sub(from_glyph: u16, delta: u16) -> Vec<u8> {
+        let mut s = Vec::new();
+        be16(&mut s, &[1, 6, delta, 1, 1, from_glyph]);
+        s
+    }
+    fn make_gsub(script: [u8; 4], features: &[([u8; 4], u16)]) -> Vec<u8> {
+        let script_list_off = 10u16;
+        let feature_list_off = script_list_off + 2 + 6 + 4 + 6 + features.len() as u16 * 2;
+        let feature_records_len = 2 + features.len() as u16 * 6;
+        let feature_tables_len = features.len() as u16 * 6;
+        let lookup_list_off = feature_list_off + feature_records_len + feature_tables_len;
+        let mut b = Vec::new();
+        be16(
+            &mut b,
+            &[1, 0, script_list_off, feature_list_off, lookup_list_off],
+        );
+        // ScriptList: 1 script -> Script table (default LangSys at +4) -> LangSys (all features)
+        be16(&mut b, &[1]);
+        b.extend(script);
+        be16(&mut b, &[8, 4, 0, 0, 0xFFFF, features.len() as u16]);
+        for i in 0..features.len() {
+            be16(&mut b, &[i as u16]);
+        }
+        // FeatureList
+        be16(&mut b, &[features.len() as u16]);
+        for (i, &(tag, _)) in features.iter().enumerate() {
+            b.extend(tag);
+            be16(&mut b, &[feature_records_len + i as u16 * 6]);
+        }
+        for i in 0..features.len() {
+            be16(&mut b, &[0, 1, i as u16]);
+        }
+        // LookupList
+        let lookup_start = b.len();
+        be16(&mut b, &[features.len() as u16]);
+        let mut subs = Vec::new();
+        for &(_, delta) in features {
+            subs.push(make_single_sub(2, delta));
+        }
+        let mut lookup_off = 2 + features.len() as u16 * 2;
+        for sub in &subs {
+            be16(&mut b, &[lookup_off]);
+            lookup_off += 8 + sub.len() as u16;
+        }
+        for sub in &subs {
+            be16(&mut b, &[1, 0, 1, 8]);
+            b.extend(sub);
+        }
+        assert!(b.len() > lookup_start);
+        b
+    }
+    fn make_cmap(code_point: u16, glyph_id: u16) -> Vec<u8> {
+        let mut c = Vec::new();
+        let delta = glyph_id.wrapping_sub(code_point);
+        be16(
+            &mut c,
+            &[
+                0, 1, 3, 1, 0, 12, 4, 32, 0, 4, 4, 1, 0, code_point, 0xFFFF, 0, code_point, 0xFFFF,
+                delta, 1, 0, 0,
+            ],
+        );
+        c
+    }
+    fn make_font(code_point: u16, gsub: Vec<u8>) -> SfntFace {
+        let mut hmtx = Vec::new();
+        for _ in 0..100 {
+            be16(&mut hmtx, &[500, 0]);
+        }
+        let mut tables = font::tables(make_cmap(code_point, 2));
+        for (tag, data) in &mut tables {
+            if tag == b"maxp" {
+                font::u16_at(data, 4, 100);
+            } else if tag == b"hhea" {
+                font::u16_at(data, 34, 100);
+            } else if tag == b"hmtx" {
+                *data = hmtx.clone();
+            }
+        }
+        tables.push((*b"GSUB", gsub));
+        SfntFace::new(Arc::<[u8]>::from(font::sfnt(&tables, 0)), 0).unwrap()
+    }
+
+    let norm = normalization::NormalizationPlan::new(
+        normalization::default_data().unwrap().bytes().to_vec(),
+    )
+    .unwrap();
+    // Alphabetical feature order: fina (+10 -> 12), init (+20 -> 22), isol (+40 -> 42), medi (+80 -> 82).
+    let features = [
+        (*b"fina", 10u16),
+        (*b"init", 20u16),
+        (*b"isol", 40u16),
+        (*b"medi", 80u16),
+    ];
+    for (script, letter) in [(*b"nkoo", 0x07DEu16), (*b"sinh", 0x0D9Au16)] {
+        let font = make_font(letter, make_gsub(script, &features));
+        let shaper = NativeShaper::new(
+            font,
+            NativeShapeRequest {
+                unicode_script: Tag::new(script),
+                direction: GposDirection::LeftToRight,
+                normalization: Some(&norm),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let shape = |n: usize| -> Vec<u32> {
+            let input: Vec<UnicodeScalar> = (0..n)
+                .map(|i| UnicodeScalar {
+                    code_point: u32::from(letter),
+                    input_index: i as u32,
+                    input_length: 1,
+                    canonical_combining_class: 0,
+                    reserved: 0,
+                    script: Tag::new(script),
+                })
+                .collect();
+            shaper
+                .shape(&input)
+                .unwrap()
+                .glyphs()
+                .iter()
+                .map(|g| g.glyph_id)
+                .collect()
+        };
+        assert_eq!(shape(1), vec![42], "{:?} len=1", script);
+        assert_eq!(shape(2), vec![22, 12], "{:?} len=2", script);
+        assert_eq!(shape(4), vec![22, 82, 82, 12], "{:?} len=4", script);
+    }
 }
