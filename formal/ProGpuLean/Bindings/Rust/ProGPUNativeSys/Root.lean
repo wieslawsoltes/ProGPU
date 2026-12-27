@@ -50,6 +50,18 @@ theorem webgpu_header_pin_sha256_valid :
     isValidSha256Hex webgpuHeaderSha256 = true := by
   decide
 
+def adapterPolicyFfiSymbols : List String := [
+  "progpu_native_adapter_identify_software_driver",
+  "progpu_native_adapter_score_candidate",
+  "progpu_native_adapter_format_software_telemetry",
+  "progpu_native_adapter_is_hardware_qualified"
+]
+
+theorem native_sys_adapter_policy_ffi_symbols_distinct :
+    adapterPolicyFfiSymbols.length = 4 ∧
+    adapterPolicyFfiSymbols.Pairwise (· ≠ ·) := by
+  decide
+
 /-- `bindings/rust/progpu-native-sys/src/gaming.rs`: backend ABI ids `4..7`, profiler ids `0..4`,
     and gaming capability bits `55..60` are distinct and fit inside 64-bit unsigned masks. -/
 theorem gaming_abi_constants_and_capabilities_disjoint :

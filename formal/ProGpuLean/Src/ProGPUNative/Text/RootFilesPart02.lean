@@ -178,6 +178,36 @@ theorem progpu_native_text_layout_stride_align_idempotent (n a : Nat) (ha : 0 < 
     ProGpuLean.Core.Models.FileInvariants.alignUp (ProGpuLean.Core.Models.FileInvariants.alignUp n a) a = ProGpuLean.Core.Models.FileInvariants.alignUp n a :=
   ⟨ProGpuLean.Core.Models.FileInvariants.align_up_ge ha, ProGpuLean.Core.Models.FileInvariants.align_up_dvd ha, ProGpuLean.Core.Models.FileInvariants.align_up_idempotent ha⟩
 
+/-- A tab's advance from `pos` with stops every `interval`, where a position within `slack` before a
+    stop counts as standing on that stop: the tab then goes on to the stop after it. -/
+def layoutTabAdvanceFromStop (pos interval slack : Nat) : Nat :=
+  let distance := interval - (pos % interval)
+  if distance ≤ slack then distance + interval else distance
+
+/-- `src/ProGPU.Native/src/Text/progpu_native_text_layout.cpp` (L177-L190): `layout_advance` treats a line that ends
+    within the rounding slack before a tab stop as standing on it. For every `interval > slack`, the tab is
+    wider than the slack, at most one interval plus the slack, and ends on an exact multiple of `interval`. -/
+theorem progpu_native_text_layout_tab_near_stop_reaches_next_stop (pos interval slack : Nat)
+    (h : 0 < interval) (hslack : slack < interval) :
+    slack < layoutTabAdvanceFromStop pos interval slack ∧
+    layoutTabAdvanceFromStop pos interval slack ≤ interval + slack ∧
+    (pos + layoutTabAdvanceFromStop pos interval slack) % interval = 0 := by
+  have hmod : pos % interval < interval := Nat.mod_lt pos h
+  have hdiv := Nat.div_add_mod pos interval
+  have hstop : (pos + (interval - pos % interval)) % interval = 0 := by
+    have hsum : pos + (interval - pos % interval) = interval * (pos / interval + 1) := by
+      rw [Nat.mul_add, Nat.mul_one]
+      omega
+    rw [hsum, Nat.mul_mod_right]
+  unfold layoutTabAdvanceFromStop
+  by_cases hnear : interval - pos % interval ≤ slack
+  · simp only [hnear, ite_true]
+    refine ⟨by omega, by omega, ?_⟩
+    rw [← Nat.add_assoc, Nat.add_mod_right]
+    exact hstop
+  · simp only [hnear, ite_false]
+    exact ⟨by omega, by omega, hstop⟩
+
 /-- `src/ProGPU.Native/src/Text/progpu_native_text_layout_origin_internal.hpp` (L11-L24): progpu_native_text_layout_origin_internal.hpp: positive stride/alignment rounding preserves >= input, exact divisibility, and idempotence. -/
 theorem progpu_native_text_layout_origin_internal_stride_align_idempotent (n a : Nat) (ha : 0 < a) :
     n ≤ ProGpuLean.Core.Models.FileInvariants.alignUp n a ∧ ProGpuLean.Core.Models.FileInvariants.alignUp n a % a = 0 ∧

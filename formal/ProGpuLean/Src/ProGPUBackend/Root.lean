@@ -82,4 +82,90 @@ def swapRB (p : Nat × Nat × Nat × Nat) : Nat × Nat × Nat × Nat :=
 theorem pixel_swizzle_rb_involution (r g b a : Nat) :
     swapRB (swapRB (r, g, b, a)) = (r, g, b, a) := rfl
 
+inductive AdapterDeviceType
+  | cpu | unknown | virtualGpu | integratedGpu | discreteGpu
+  deriving DecidableEq, Repr
+
+inductive SoftwareDriverPref
+  | auto | preferVrooom | preferLavapipe | disallowSoftware
+  deriving DecidableEq, Repr
+
+inductive SoftwareDriverKind
+  | none | googleVrooom | mesaLavapipe | otherSoftware
+  deriving DecidableEq, Repr
+
+def adapterTypeRank : AdapterDeviceType → Nat
+  | .discreteGpu   => 4
+  | .integratedGpu => 3
+  | .virtualGpu    => 2
+  | .unknown       => 1
+  | .cpu           => 0
+
+def softwareTelemetryTag (ty : AdapterDeviceType) (kind : SoftwareDriverKind) : String :=
+  match ty, kind with
+  | .cpu, .googleVrooom  => "[Software: Google VROOOM CPU 0.0.0.0]"
+  | .cpu, .mesaLavapipe  => "[Software: Mesa Lavapipe CPU]"
+  | .cpu, _              => "[Software: CPU]"
+  | _, _                 => ""
+
+def isHardwareQualificationAdmissible (ty : AdapterDeviceType) (telemetryTag : String) : Bool :=
+  ty != .cpu && telemetryTag.isEmpty
+
+def scoreAdapterCandidate (ty : AdapterDeviceType) (kind : SoftwareDriverKind)
+    (forceFallback : Bool) (pref : SoftwareDriverPref) : Int :=
+  if forceFallback then
+    if ty != .cpu || pref == .disallowSoftware then -1
+    else match pref, kind with
+      | .preferVrooom, .googleVrooom => 100
+      | .preferVrooom, _ => -1
+      | .preferLavapipe, .mesaLavapipe => 100
+      | .preferLavapipe, _ => -1
+      | .auto, .googleVrooom => 60
+      | .auto, .mesaLavapipe => 50
+      | .auto, _ => 20
+      | .disallowSoftware, _ => -1
+  else
+    if ty == .cpu then
+      match pref, kind with
+      | .disallowSoftware, _ => -1
+      | .preferVrooom, .googleVrooom => 40
+      | .preferVrooom, _ => 10
+      | .preferLavapipe, .mesaLavapipe => 40
+      | .preferLavapipe, _ => 10
+      | .auto, .googleVrooom => 30
+      | .auto, .mesaLavapipe => 25
+      | .auto, _ => 10
+    else
+      Int.ofNat (adapterTypeRank ty * 100)
+
+/-- Strict total-order priority of hardware GPU types over `Cpu` under non-forced discovery
+    (`VK_ADD_DRIVER_FILES` safety across C#, C++, and Rust). -/
+theorem adapter_rank_hardware_strictly_above_cpu
+    (hw : AdapterDeviceType) (swKind : SoftwareDriverKind) (hHw : hw ≠ .cpu) :
+    scoreAdapterCandidate .cpu swKind false .auto <
+      scoreAdapterCandidate hw .none false .auto := by
+  cases hw <;> cases swKind <;> first | contradiction | decide
+
+/-- Forced fallback mode rejects all non-`Cpu` adapters and selects only `Cpu` adapters. -/
+theorem adapter_forced_fallback_selects_cpu_only
+    (ty : AdapterDeviceType) (swKind : SoftwareDriverKind) :
+    (ty ≠ .cpu → scoreAdapterCandidate ty swKind true .auto = -1) ∧
+    (scoreAdapterCandidate .cpu swKind true .auto ≥ 20) := by
+  constructor
+  · intro hNe
+    cases ty <;> cases swKind <;> first | contradiction | decide
+  · cases swKind <;> decide
+
+/-- Software-adapter telemetry tags and hardware qualification admission predicates are
+    strictly disjoint: every `Cpu` adapter emits a non-empty `[Software: ...]` tag and is
+    rejected by hardware qualification gates (`#364`). -/
+theorem software_telemetry_disjoint_from_hardware_qualification
+    (ty : AdapterDeviceType) (kind : SoftwareDriverKind) :
+    (ty = .cpu →
+      softwareTelemetryTag ty kind ≠ "" ∧
+      isHardwareQualificationAdmissible ty (softwareTelemetryTag ty kind) = false) ∧
+    (isHardwareQualificationAdmissible ty (softwareTelemetryTag ty kind) = true →
+      ty ≠ .cpu ∧ softwareTelemetryTag ty kind = "") := by
+  cases ty <;> cases kind <;> decide
+
 end ProGpuLean.Src.ProGPUBackend.Root

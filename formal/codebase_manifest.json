@@ -69,7 +69,7 @@
     {
       "path": "src/ProGPU.Backend",
       "domain": "backendsRuntime",
-      "fileCount": 145,
+      "fileCount": 151,
       "primaryLaw": "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"
     },
     {
@@ -195,13 +195,13 @@
     {
       "path": "src/ProGPU.Native/Shaders",
       "domain": "shaders",
-      "fileCount": 24,
+      "fileCount": 26,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"
     },
     {
       "path": "src/ProGPU.Native/browser",
       "domain": "backendsRuntime",
-      "fileCount": 12,
+      "fileCount": 14,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"
     },
     {
@@ -243,7 +243,7 @@
     {
       "path": "src/ProGPU.Native/src/HitTesting",
       "domain": "geometryRayTracing",
-      "fileCount": 5,
+      "fileCount": 6,
       "primaryLaw": "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"
     },
     {
@@ -513,7 +513,7 @@
     {
       "path": "src/ProGPU.Scene",
       "domain": "sceneCompositor",
-      "fileCount": 107,
+      "fileCount": 111,
       "primaryLaw": "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"
     },
     {
@@ -525,7 +525,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 480,
+      "fileCount": 484,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {

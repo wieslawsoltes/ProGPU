@@ -92,6 +92,37 @@ theorem tab_advance_strict_progress_and_aligned (pos interval : Nat) (h : 0 < in
     omega
   rw [hsum, Nat.mul_mod_right]
 
+/-- A tab's advance from `pos` with stops every `interval`, where a position within `slack` before a
+    stop counts as standing on that stop: the tab then goes on to the stop after it. -/
+def tabAdvanceFromStop (pos interval slack : Nat) : Nat :=
+  let distance := interval - (pos % interval)
+  if distance ≤ slack then distance + interval else distance
+
+/-- **Tab On A Stop Reaches The Next Stop**: `advance` in `native_layout/scan.rs` treats a line that ends within
+    the rounding slack before a tab stop as standing on it. For every `interval > slack`, the tab is wider
+    than the slack (never a sliver that fails the progress check), at most one interval plus the slack, and
+    ends on an exact multiple of `interval`. -/
+theorem tab_advance_near_stop_reaches_next_stop (pos interval slack : Nat)
+    (h : 0 < interval) (hslack : slack < interval) :
+    slack < tabAdvanceFromStop pos interval slack ∧
+    tabAdvanceFromStop pos interval slack ≤ interval + slack ∧
+    (pos + tabAdvanceFromStop pos interval slack) % interval = 0 := by
+  have hmod : pos % interval < interval := Nat.mod_lt pos h
+  have hdiv := Nat.div_add_mod pos interval
+  have hstop : (pos + (interval - pos % interval)) % interval = 0 := by
+    have hsum : pos + (interval - pos % interval) = interval * (pos / interval + 1) := by
+      rw [Nat.mul_add, Nat.mul_one]
+      omega
+    rw [hsum, Nat.mul_mod_right]
+  unfold tabAdvanceFromStop
+  by_cases hnear : interval - pos % interval ≤ slack
+  · simp only [hnear, ite_true]
+    refine ⟨by omega, by omega, ?_⟩
+    rw [← Nat.add_assoc, Nat.add_mod_right]
+    exact hstop
+  · simp only [hnear, ite_false]
+    exact ⟨by omega, by omega, hstop⟩
+
 /-- Valid visual-order BiDi level predicate (`0..=126`). -/
 def bidiVisualLevelValid (level : Nat) : Bool :=
   level ≤ BIDI_MAX_RESOLVED_LEVEL

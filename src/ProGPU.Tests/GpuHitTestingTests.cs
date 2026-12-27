@@ -100,6 +100,145 @@ public sealed class GpuHitTestingTests
         Assert.False(builder.Describes(index));
     }
 
+    private static RenderCommand ShareQuad(int id, Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4)
+    {
+        var quad = ReuseQuad(p1, p2, p3, p4, withPaths: false);
+        quad.HitTestId = id;
+        return quad;
+    }
+
+    // The two diagonals of one square: every triangle has the square as its bounds, with different edges.
+    private static RenderCommand ShareSquare(int id, float origin, bool otherDiagonal) => otherDiagonal
+        ? ShareQuad(id, new(origin + 20f, origin), new(origin + 20f, origin + 20f), new(origin, origin + 20f), new(origin, origin))
+        : ShareQuad(id, new(origin, origin), new(origin + 20f, origin), new(origin + 20f, origin + 20f), new(origin, origin + 20f));
+
+    private static GpuHitTestIndex ShareIndex(GpuHitTestIndex? previous, int maxDepth, int maxPrimitivesPerNode,
+        params RenderCommand[] commands)
+    {
+        using var builder = new GpuRenderCommandHitTestCacheBuilder();
+        foreach (var command in commands) builder.AddCommand(command, Matrix4x4.Identity);
+        var index = builder.BuildIndex(previous, maxDepth, maxPrimitivesPerNode);
+        AssertSameIndexContent(builder.BuildIndex(maxDepth, maxPrimitivesPerNode), index);
+        return index;
+    }
+
+    private static void AssertSameIndexContent(GpuHitTestIndex expected, GpuHitTestIndex actual)
+    {
+        Assert.True(MemoryMarshal.AsBytes(expected.PrimitiveSpan).SequenceEqual(MemoryMarshal.AsBytes(actual.PrimitiveSpan)));
+        Assert.True(MemoryMarshal.AsBytes(expected.PathSegmentSpan).SequenceEqual(MemoryMarshal.AsBytes(actual.PathSegmentSpan)));
+        Assert.True(MemoryMarshal.AsBytes(expected.NodeSpan).SequenceEqual(MemoryMarshal.AsBytes(actual.NodeSpan)));
+        Assert.True(expected.PrimitiveIndexSpan.SequenceEqual(actual.PrimitiveIndexSpan));
+        Assert.Equal(expected.Primitives.Count, actual.Primitives.Count);
+        Assert.Equal(expected.Nodes.Count, actual.Nodes.Count);
+        Assert.Equal(expected.PrimitiveIndices.Count, actual.PrimitiveIndices.Count);
+        Assert.Equal(expected.PathSegments.Count, actual.PathSegments.Count);
+    }
+
+    // Span equality is identity: the same memory and length.
+    private static (bool Primitives, bool Tree, bool PathSegments) SharedArrays(GpuHitTestIndex a, GpuHitTestIndex b) =>
+        (a.PrimitiveSpan == b.PrimitiveSpan,
+         a.NodeSpan == b.NodeSpan && a.PrimitiveIndexSpan == b.PrimitiveIndexSpan,
+         a.PathSegmentSpan == b.PathSegmentSpan);
+
+    [Fact]
+    public void BuildIndexTakesOnlyTheUnchangedArraysOfThePreviousIndex()
+    {
+        RenderCommand[] scene = [ShareSquare(1, 0f, false), ShareSquare(2, 30f, false), ShareSquare(3, 60f, false)];
+        var previous = ShareIndex(null, 8, 32, scene);
+        byte[] previousPrimitives = MemoryMarshal.AsBytes(previous.PrimitiveSpan).ToArray();
+        byte[] previousSegments = MemoryMarshal.AsBytes(previous.PathSegmentSpan).ToArray();
+        byte[] previousNodes = MemoryMarshal.AsBytes(previous.NodeSpan).ToArray();
+        uint[] previousIndices = previous.PrimitiveIndexSpan.ToArray();
+
+        // Another id: other primitives, the same edges.
+        var primitivesChanged = ShareIndex(previous, 8, 32, scene[0], ShareSquare(9, 30f, false), scene[2]);
+        Assert.Equal((false, false, true), SharedArrays(previous, primitivesChanged));
+
+        // The other diagonal: the same primitives, other edges. The tree depends on the primitives alone.
+        var segmentsChanged = ShareIndex(previous, 8, 32, scene[0], ShareSquare(2, 30f, true), scene[2]);
+        Assert.Equal((true, true, false), SharedArrays(previous, segmentsChanged));
+
+        var bothChanged = ShareIndex(previous, 8, 32, scene[0], ShareSquare(9, 30f, true), scene[2]);
+        Assert.Equal((false, false, false), SharedArrays(previous, bothChanged));
+
+        var unchanged = ShareIndex(previous, 8, 32, scene);
+        Assert.NotSame(previous, unchanged);
+        Assert.Equal((true, true, true), SharedArrays(previous, unchanged));
+
+        // A tree built with other limits is another tree, even over the same primitives.
+        var otherLimits = ShareIndex(previous, 1, 1, scene);
+        Assert.Equal((true, false, true), SharedArrays(previous, otherLimits));
+        Assert.False(MemoryMarshal.AsBytes(previous.NodeSpan).SequenceEqual(MemoryMarshal.AsBytes(otherLimits.NodeSpan)));
+        Assert.Equal((true, true, true), SharedArrays(otherLimits, ShareIndex(otherLimits, 1, 1, scene)));
+
+        // A prefix or an extension of the previous content is other content.
+        Assert.Equal((false, false, false), SharedArrays(previous, ShareIndex(previous, 8, 32, scene[0], scene[1])));
+        Assert.Equal((false, false, false),
+            SharedArrays(previous, ShareIndex(previous, 8, 32, [.. scene, ShareSquare(4, 90f, false)])));
+
+        // Nothing wrote the arrays the later indices took.
+        Assert.True(MemoryMarshal.AsBytes(previous.PrimitiveSpan).SequenceEqual(previousPrimitives));
+        Assert.True(MemoryMarshal.AsBytes(previous.PathSegmentSpan).SequenceEqual(previousSegments));
+        Assert.True(MemoryMarshal.AsBytes(previous.NodeSpan).SequenceEqual(previousNodes));
+        Assert.True(previous.PrimitiveIndexSpan.SequenceEqual(previousIndices));
+    }
+
+    [Fact]
+    public void BuildIndexFromAPreviousIndexHandlesEmptyContent()
+    {
+        var empty = ShareIndex(null, 8, 32);
+        var square = ShareIndex(empty, 8, 32, ShareSquare(1, 0f, false));
+        Assert.Equal(2, square.PrimitiveSpan.Length);
+        var emptyAgain = ShareIndex(square, 8, 32);
+        Assert.Equal(0, emptyAgain.PrimitiveSpan.Length);
+        Assert.Equal(0, emptyAgain.PathSegmentSpan.Length);
+        Assert.Equal(1, emptyAgain.NodeSpan.Length);
+        Assert.Equal(0, ShareIndex(empty, 8, 32).PrimitiveSpan.Length);
+    }
+
+    [Fact]
+    public void BuildIndexFromAPreviousIndexEqualsAFreshBuildOverRandomEdits()
+    {
+        var random = new Random(20261226);
+        var scene = new List<RenderCommand>();
+        for (int i = 0; i < 40; i++) scene.Add(ShareSquare(i, i * 7f, false));
+        GpuHitTestIndex? previous = null;
+        int sharedPrimitives = 0, sharedTrees = 0, sharedSegments = 0;
+        for (int step = 0; step < 400; step++)
+        {
+            int at = random.Next(scene.Count);
+            switch (random.Next(6))
+            {
+                case 0: scene[at] = ShareSquare(random.Next(1000), at * 7f, false); break;
+                case 1: scene[at] = ShareSquare(scene[at].HitTestId, at * 7f, random.Next(2) == 0); break;
+                case 2: scene[at] = ShareSquare(random.Next(1000), random.Next(300), random.Next(2) == 0); break;
+                case 3: scene.Insert(at, ShareSquare(random.Next(1000), random.Next(300), false)); break;
+                case 4: if (scene.Count > 1) scene.RemoveAt(at); break;
+                default: break; // The same content again.
+            }
+
+            int maxDepth = random.Next(8) == 0 ? 3 : 8;
+            int maxPrimitivesPerNode = random.Next(8) == 0 ? 2 : 32;
+            // ShareIndex compares every array with a build that had no previous index.
+            var index = ShareIndex(previous, maxDepth, maxPrimitivesPerNode, scene.ToArray());
+            if (previous != null)
+            {
+                var shared = SharedArrays(previous, index);
+                if (shared.Primitives) sharedPrimitives++;
+                if (shared.Tree) sharedTrees++;
+                if (shared.PathSegments) sharedSegments++;
+                Assert.True(!shared.Tree || shared.Primitives);
+            }
+
+            previous = index;
+        }
+
+        // The edits above reach every way of sharing; a run that shared nothing would prove nothing.
+        Assert.InRange(sharedPrimitives, 20, 399);
+        Assert.InRange(sharedTrees, 20, sharedPrimitives);
+        Assert.InRange(sharedSegments, 20, 399);
+    }
+
     [Theory]
     [InlineData(GpuHitTestPrimitiveFlags.None, true, true)]
     [InlineData(GpuHitTestPrimitiveFlags.PointOnly, true, false)]
@@ -261,7 +400,9 @@ public sealed class GpuHitTestingTests
         Assert.Contains("private ref struct Builder", source, StringComparison.Ordinal);
         Assert.Contains("private readonly ReadOnlySpan<GpuHitTestPrimitive> _primitives;", source, StringComparison.Ordinal);
         Assert.Contains("CopySpan(primitives)", source, StringComparison.Ordinal);
-        Assert.Contains("CopySpan(pathSegments)", source, StringComparison.Ordinal);
+        Assert.Contains("ShareOrCopy(previous?.PrimitiveArray, primitives)", source, StringComparison.Ordinal);
+        Assert.Contains("ShareOrCopy(previous?.PathSegmentArray, pathSegments)", source, StringComparison.Ordinal);
+        Assert.Contains(": CopySpan(values);", source, StringComparison.Ordinal);
         Assert.Contains("CopyList(builder.Nodes)", source, StringComparison.Ordinal);
         Assert.Contains("CopyList(builder.PrimitiveIndices)", source, StringComparison.Ordinal);
         Assert.Contains("private static T[] CopyList<T>(List<T> values)", source, StringComparison.Ordinal);

@@ -491,20 +491,12 @@ apply_result apply_chain_context_format1_or2(
             read_u16(table, subtable + 6U);
         const std::uint16_t lookahead_relative =
             read_u16(table, subtable + 8U);
-        std::size_t backtrack_offset = 0U;
-        std::size_t input_offset = 0U;
-        std::size_t lookahead_offset = 0U;
-        if (backtrack_relative == 0U || input_relative == 0U ||
-            lookahead_relative == 0U ||
-            !try_add(subtable, backtrack_relative, backtrack_offset) ||
-            !try_add(subtable, input_relative, input_offset) ||
-            !try_add(subtable, lookahead_relative, lookahead_offset) ||
-            !open_type_class_definition_view::try_create(
-                table, backtrack_offset, backtrack_classes) ||
-            !open_type_class_definition_view::try_create(
-                table, input_offset, input_classes) ||
-            !open_type_class_definition_view::try_create(
-                table, lookahead_offset, lookahead_classes)) {
+        if (!open_type_class_definition_view::try_create_optional(
+                table, subtable, backtrack_relative, backtrack_classes) ||
+            !open_type_class_definition_view::try_create_optional(
+                table, subtable, input_relative, input_classes) ||
+            !open_type_class_definition_view::try_create_optional(
+                table, subtable, lookahead_relative, lookahead_classes)) {
             return apply_result::malformed;
         }
         set_count = read_u16(table, subtable + 10U);

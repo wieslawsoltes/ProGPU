@@ -164,8 +164,14 @@ consumer. Package presence does not establish GPU or device compatibility.
 `PROGPUANDROID001` warns for each requested RID without either WebGPU provider.
 With `ProGpuRequireZeroCopyMedia=true`, `PROGPUANDROID002` instead rejects every
 requested RID missing Dawn, even if wgpu-native or the native engine is present.
-`PROGPUANDROID003` rejects unsupported requested RIDs. Staging does not change
-the host's runtime provider selection or native library validation.
+`PROGPUANDROID003` rejects unsupported requested RIDs. `PROGPUANDROID004` rejects
+any attempt to package `vulkan.vrooom.so` or `libvulkan_vrooom.so` inside an
+application's `AndroidNativeLibrary` items because Android 12+ and hardened
+SELinux policies (`untrusted_app` / GrapheneOS) deny `mmap`/`mprotect(PROT_EXEC)`
+(`execmem`) on anonymous JIT pages; VROOOM on Android must only be provisioned as
+a 64-bit AOSP vendor Same-Process HAL (`/vendor/lib64/hw/vulkan.vrooom.so`) on
+test/Cuttlefish images. Staging does not change the host's runtime provider
+selection or native library validation.
 
 An outer build uses `RuntimeIdentifiers` when set; the SDK's per-RID publish
 inner build uses its single `RuntimeIdentifier`. A library with neither stages
@@ -459,3 +465,56 @@ changes:
 Simulator/emulator FPS alone does not satisfy this gate. Performance gains do
 not count if they bypass invalidation, reduce DPI/text quality, skip dynamic
 content, or silently fall back from the direct Vulkan path.
+
+## 64-bit AOSP / Cuttlefish VROOOM SP-HAL Qualification (0.8.0)
+
+GPU-less Android CI lanes qualify Dawn zero-copy `AHardwareBuffer` media and
+`SurfaceView` presentation on 64-bit AOSP userdebug / Cuttlefish images using
+Google VROOOM's Android 18 Same-Process HAL (`vulkan.vrooom.so`,
+`compile_multilib: "64"`, 16 KB ELF page alignment via `TARGET_BOOTS_16K`,
+statically linking Rust `libstd` + Cranelift and dynamically linking only
+Bionic/LL-NDK `libc.so`, `libm.so`, `libdl.so`, `liblog.so`, and
+`libnativewindow.so`).
+
+Generate the AOSP product makefile fragment, SELinux `file_contexts`, and
+Cuttlefish bringup script with:
+
+```bash
+./eng/progpu-test-android-vrooom-sphal.sh --emit-aosp-config artifacts/vrooom-android-sphal
+./eng/progpu-test-android-vrooom-sphal.sh --verify-sphal-elf /path/to/vulkan.vrooom.so --arch arm64
+./eng/progpu-test-android-vrooom-sphal.sh --run-adb --apk path/to/ProGPU.Samples.Android.apk
+```
+
+Required AOSP userdebug / Cuttlefish product configuration:
+
+```makefile
+PRODUCT_PACKAGES += vulkan.vrooom
+PRODUCT_VENDOR_PROPERTIES += ro.hardware.vulkan=vrooom
+PRODUCT_REQUIRES_INSECURE_EXECMEM_FOR_SW_RASTERIZER := true
+```
+
+SELinux label and bringup properties:
+
+```text
+/vendor/lib(64)?/hw/vulkan\.vrooom\.so u:object_r:same_process_hal_file:s0
+```
+
+```bash
+adb shell settings put global disable_window_blurs 1
+adb shell setprop persist.sys.sf.disable_blurs 1
+adb shell setprop ro.hw_timeout_multiplier 100
+```
+
+Zero-copy media validation exercises
+`VK_ANDROID_external_memory_android_hardware_buffer` (v5),
+`VK_ANDROID_native_buffer` (v10), `VK_ANDROID_external_format_resolve` (v1
+RGBA8-to-NV12 2×2 downsample), and kernel `sync_file` (`SYNC_IOC_MERGE`) on
+`ProGPU.Samples.Android` (`net10.0-android`, `-p:ProGpuRequireZeroCopyMedia=true`).
+
+> **Retail APK Restriction (`PROGPUANDROID004`)**: Never bundle `vulkan.vrooom.so`
+> or `libvulkan_vrooom.so` inside `AndroidNativeLibrary` of an `untrusted_app`
+> APK. Android 12+ and hardened GrapheneOS SELinux policies prohibit
+> `mmap`/`mprotect(PROT_EXEC)` (`execmem`) on anonymous JIT pages inside untrusted
+> apps, and `buildTransitive/ProGPU.Android.targets` fails the build with
+> `PROGPUANDROID004` if detected.
+
