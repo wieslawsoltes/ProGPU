@@ -338,7 +338,7 @@ bool ensure_clip_textures(
         descriptor.label = progpu::native::webgpu::string_view(
             "ProGPU native retained clip atlas");
         descriptor.usage = WGPUTextureUsage_TextureBinding |
-            WGPUTextureUsage_CopyDst;
+            WGPUTextureUsage_CopyDst | WGPUTextureUsage_RenderAttachment;
         descriptor.dimension = WGPUTextureDimension_2D;
         descriptor.size = {atlas_size, atlas_size, 1U};
         descriptor.format = WGPUTextureFormat_R8Unorm;

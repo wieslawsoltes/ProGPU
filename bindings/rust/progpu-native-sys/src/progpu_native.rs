@@ -1567,6 +1567,7 @@ pub const PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES: progpu_native_engine_flag = 
 pub const PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS: progpu_native_engine_flag = 64;
 pub const PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM: progpu_native_engine_flag = 128;
 pub const PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER: progpu_native_engine_flag = 256;
+pub const PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK: progpu_native_engine_flag = 512;
 pub type progpu_native_engine_flag = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -6928,6 +6929,32 @@ unsafe extern "C" {
         capacity: u32,
         count: *mut u32,
     ) -> progpu_native_status;
+    pub fn progpu_native_adapter_identify_software_driver(
+        adapter_type: u32,
+        adapter_name: *const ::core::ffi::c_char,
+        driver_description: *const ::core::ffi::c_char,
+        driver_id: u32,
+    ) -> u32;
+    pub fn progpu_native_adapter_score_candidate(
+        adapter_type: u32,
+        adapter_name: *const ::core::ffi::c_char,
+        driver_description: *const ::core::ffi::c_char,
+        driver_id: u32,
+        force_fallback_adapter: u8,
+        software_driver_preference: u32,
+    ) -> i32;
+    pub fn progpu_native_adapter_format_software_telemetry(
+        adapter_type: u32,
+        adapter_name: *const ::core::ffi::c_char,
+        driver_description: *const ::core::ffi::c_char,
+        driver_id: u32,
+        destination: *mut ::core::ffi::c_char,
+        destination_size: usize,
+    ) -> usize;
+    pub fn progpu_native_adapter_is_hardware_qualified(
+        adapter_type: u32,
+        observed_presentation_path: *const ::core::ffi::c_char,
+    ) -> u8;
     pub fn progpu_native_get_abi_version() -> u32;
     pub fn progpu_native_get_info(info: *mut progpu_native_engine_info) -> u8;
     pub fn progpu_native_scene_validate(

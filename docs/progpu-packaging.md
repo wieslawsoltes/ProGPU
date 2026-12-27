@@ -5,16 +5,16 @@ Avalonia 11 version lanes:
 
 | Avalonia lane | Package | Assembly | Purpose |
 | --- | --- | --- | --- |
-| 12.1.1 | `ProGPU.Avalonia.Rendering` `12.1.1-preview.73` | `Avalonia.ProGpu` | ProGPU/WebGPU rendering backend |
-| 12.1.1 | `ProGPU.Avalonia.SilkNet` `12.1.1-preview.73` | `Avalonia.SilkNet` | Cross-platform Silk.NET windowing backend |
-| 11.3.20 | `ProGPU.Avalonia.Rendering` `11.3.20-preview.73` | `Avalonia.ProGpu` | Shared-source ProGPU/WebGPU rendering backend |
-| 11.3.20 | `ProGPU.Avalonia.SilkNet` `11.3.20-preview.73` | `Avalonia.SilkNet` | Shared-source Silk.NET windowing backend |
-| native ABI | `ProGPU.Backend.Native` `0.1.0-preview.73` | `ProGPU.Backend.Native` | Experimental typed C++ renderer host with isolated wgpu-native and provider-resolved Dawn binaries for Linux, macOS, and Windows x64/arm64 |
-| native ABI | `ProGPU.Backend.Dawn` `0.1.0-preview.73` | `ProGPU.Backend.Dawn` | Exact-ABI Dawn device, IOSurface shared memory, and timeline fences |
+| 12.1.1 | `ProGPU.Avalonia.Rendering` `12.1.1-preview.74` | `Avalonia.ProGpu` | ProGPU/WebGPU rendering backend |
+| 12.1.1 | `ProGPU.Avalonia.SilkNet` `12.1.1-preview.74` | `Avalonia.SilkNet` | Cross-platform Silk.NET windowing backend |
+| 11.3.20 | `ProGPU.Avalonia.Rendering` `11.3.20-preview.74` | `Avalonia.ProGpu` | Shared-source ProGPU/WebGPU rendering backend |
+| 11.3.20 | `ProGPU.Avalonia.SilkNet` `11.3.20-preview.74` | `Avalonia.SilkNet` | Shared-source Silk.NET windowing backend |
+| native ABI | `ProGPU.Backend.Native` `0.1.0-preview.74` | `ProGPU.Backend.Native` | Experimental typed C++ renderer host with isolated wgpu-native and provider-resolved Dawn binaries for Linux, macOS, and Windows x64/arm64 |
+| native ABI | `ProGPU.Backend.Dawn` `0.1.0-preview.74` | `ProGPU.Backend.Dawn` | Exact-ABI Dawn device, IOSurface shared memory, and timeline fences |
 
 The Avalonia 12 packages are built against exactly Avalonia `12.1.1`; the
 Avalonia 11 packages are built against exactly Avalonia `11.3.20`. Both lanes
-use ProGPU `0.1.0-preview.73`. They intentionally use `ProGPU.*` package IDs;
+use ProGPU `0.1.0-preview.74`. They intentionally use `ProGPU.*` package IDs;
 no `Avalonia.*` package ID is published by the normal NuGet.org release lane.
 The separately gated private/local replacement lane described below produces
 an exact-identity `Avalonia` package and must never be pushed to NuGet.org.
@@ -223,7 +223,7 @@ in
 
 ## Pack locally
 
-Pack the ProGPU `0.1.0-preview.73` portable runtime packages first, then pack
+Pack the ProGPU `0.1.0-preview.74` portable runtime packages first, then pack
 both integration lanes:
 
 ```bash
@@ -327,11 +327,11 @@ unset NUGET_API_KEY
 
 Release order:
 
-1. Tag and publish ProGPU `0.1.0-preview.73`.
+1. Tag and publish ProGPU `0.1.0-preview.74`.
 2. Confirm the required ProGPU packages are available from NuGet.org.
 3. Pack and test both Avalonia integration lanes.
-4. Publish the two `12.1.1-preview.73` packages and the two
-   `11.3.20-preview.73` packages.
+4. Publish the two `12.1.1-preview.74` packages and the two
+   `11.3.20-preview.74` packages.
 
 ## Consume the packages
 
@@ -339,8 +339,8 @@ Release order:
 <ItemGroup>
   <PackageReference Include="Avalonia" Version="12.1.1" />
   <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
-  <PackageReference Include="ProGPU.Avalonia.Rendering" Version="12.1.1-preview.73" />
-  <PackageReference Include="ProGPU.Avalonia.SilkNet" Version="12.1.1-preview.73" />
+  <PackageReference Include="ProGPU.Avalonia.Rendering" Version="12.1.1-preview.74" />
+  <PackageReference Include="ProGPU.Avalonia.SilkNet" Version="12.1.1-preview.74" />
 </ItemGroup>
 ```
 
@@ -377,7 +377,44 @@ lease lifetime and package-facing API contract are documented in
 `docs/progpu-package-readme.md`.
 
 For Avalonia 11 applications, use the same package IDs with
-`11.3.20-preview.73` and pin the Avalonia packages to `11.3.20`.
+`11.3.20-preview.74` and pin the Avalonia packages to `11.3.20`.
 
 The cross-engine design review and validation evidence are recorded in
 `docs/progpu-avalonia-rendering-research.md`.
+
+## Software Vulkan Fallback, Perfetto Diagnostics & VROOOM Redistribution Gate
+
+On 64-bit Linux CI and headless hosts, ProGPU supports Google VROOOM
+(`libvulkan_vrooom.so`, Apache-2.0, built via `eng/build-vrooom-linux.sh`) over
+the Vulkan Loader ICD v7 boundary (`VK_DRIVER_FILES` / `VK_ADD_DRIVER_FILES`)
+without linking any `vrooom-*` Rust crates or Cranelift code into shipped ProGPU
+packages. Hardware adapters (`DiscreteGpu`, `IntegratedGpu`, `VirtualGpu`) always
+rank strictly above `Cpu` under default discovery; software adapters are selected
+only when `--software-adapter` / `ForceFallbackAdapter = true` is requested or no
+hardware GPU exists, and observed presentation titles append
+`[Software: Google VROOOM CPU 0.0.0.0]` or `[Software: Mesa Lavapipe CPU]`.
+
+### Perfetto Tracing, Stage Isolation & PGPR Pipeline Records
+
+`ProGPU.Native.Benchmarks` exposes VROOOM profiling hooks alongside Frame-1 cold
+Cranelift JIT vs Frame-2..N steady-state `PGS1` replay reporting:
+
+- `--vrooom-trace <path>.pftrace` (`VROOOM_TRACE_FILE`, `VROOOM_TRACE_LEVEL=default`)
+- `--vrooom-stats` (`VROOOM_STATS=1`), `--vrooom-profile` (`VROOOM_PROFILE=1`),
+  `--vrooom-hist periodic` (`VROOOM_HIST=periodic`)
+- `--vrooom-kill <draw|vs|setup|bin|hiz|fs|ds|tex>` (`VROOOM_KILL`)
+- `--pgpr-path <path>.pgpr`: prewarms persistent `PGPR` pipeline records (magic
+  `0x52504750`, keyed by build + adapter identity + target format), which pair
+  cleanly with `VK_KHR_pipeline_binary` once VROOOM's persistent on-disk shader
+  cache lands.
+
+### Mandatory Promotion Criteria for Redistributable VROOOM Fallback Packages
+
+Before shipping an optional redistributable VROOOM desktop fallback package (with
+Google LLC Apache-2.0 `NOTICE` / `LICENSE` receipts in `ProGPU.Native.Sdk`),
+upstream `google/vrooom` must meet all three gates:
+
+1. `VK_EXT_robustness2` (`nullDescriptor`) implemented and verified.
+2. Persistent on-disk shader code cache wired through `VK_KHR_pipeline_binary`.
+3. Formal Khronos Vulkan 1.4 CTS certification (`conformanceVersion > 0.0.0.0`).
+

@@ -1089,7 +1089,12 @@ typedef enum progpu_native_engine_flag {
     /* Compact browser memory profile: starts glyph/path/clip atlases at 512x512
      * instead of 1024x1024 and keeps resident allocations tight for WASM/WebGPU. */
     /* PROGPU_CSHARP_ULONG: EngineMemoryProfileBrowser */
-    PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL
+    PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER = 256ULL,
+    /* Run all GPU rasterization and layer-effect passes through render/fragment
+     * shaders (no compute passes, storage textures, or read-write storage buffers)
+     * so the engine runs at full GPU quality on render-only backends like WebGL 2. */
+    /* PROGPU_CSHARP_ULONG: EngineNoComputeRasterFallback */
+    PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK = 512ULL
 } progpu_native_engine_flag;
 
 /*
@@ -3667,6 +3672,56 @@ typedef struct progpu_native_image_frame_metrics {
     uint64_t submission_count;
     uint64_t payload_hash;
 } progpu_native_image_frame_metrics;
+
+/* Canonical adapter classes ranked DiscreteGpu > IntegratedGpu > VirtualGpu > Unknown > Cpu. */
+typedef enum progpu_native_adapter_type {
+    PROGPU_NATIVE_ADAPTER_DISCRETE_GPU = 0,
+    PROGPU_NATIVE_ADAPTER_INTEGRATED_GPU = 1,
+    PROGPU_NATIVE_ADAPTER_VIRTUAL_GPU = 2,
+    PROGPU_NATIVE_ADAPTER_CPU = 3,
+    PROGPU_NATIVE_ADAPTER_UNKNOWN = 4
+} progpu_native_adapter_type;
+
+/* Software CPU driver selection preference mirrored with C# WgpuSoftwareDriverPreference and Rust SoftwareDriverPreference. */
+typedef enum progpu_native_software_driver_preference {
+    PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO = 0,
+    PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM = 1,
+    PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE = 2,
+    PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW = 3
+} progpu_native_software_driver_preference;
+
+/* Concrete software CPU driver family identified from adapter metadata and Vulkan VkDriverId. */
+typedef enum progpu_native_software_driver_kind {
+    PROGPU_NATIVE_SOFTWARE_KIND_NONE = 0,
+    PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM = 1,
+    PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE = 2,
+    PROGPU_NATIVE_SOFTWARE_KIND_MICROSOFT_WARP = 3,
+    PROGPU_NATIVE_SOFTWARE_KIND_SWIFTSHADER = 4,
+    PROGPU_NATIVE_SOFTWARE_KIND_OTHER = 5
+} progpu_native_software_driver_kind;
+
+PROGPU_NATIVE_API uint32_t progpu_native_adapter_identify_software_driver(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id);
+PROGPU_NATIVE_API int32_t progpu_native_adapter_score_candidate(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id,
+    uint8_t force_fallback_adapter,
+    uint32_t software_driver_preference);
+PROGPU_NATIVE_API size_t progpu_native_adapter_format_software_telemetry(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id,
+    char* destination,
+    size_t destination_size);
+PROGPU_NATIVE_API uint8_t progpu_native_adapter_is_hardware_qualified(
+    uint32_t adapter_type,
+    const char* observed_presentation_path);
 
 PROGPU_NATIVE_API uint32_t progpu_native_get_abi_version(void);
 PROGPU_NATIVE_API uint8_t progpu_native_get_info(

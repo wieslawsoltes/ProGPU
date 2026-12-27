@@ -233,11 +233,26 @@ shaping_direction resolve_direction(
     shaping_direction requested,
     open_type_tag script) noexcept {
     if (requested != shaping_direction::unspecified) return requested;
+    // The scripts that Unicode writes from right to left.
     constexpr std::array rtl_scripts{
         tag('a', 'r', 'a', 'b'), tag('h', 'e', 'b', 'r'),
         tag('s', 'y', 'r', 'c'), tag('t', 'h', 'a', 'a'),
         tag('n', 'k', 'o', 'o'), tag('a', 'd', 'l', 'm'),
-        tag('r', 'o', 'h', 'g')};
+        tag('r', 'o', 'h', 'g'), tag('c', 'p', 'r', 't'),
+        tag('k', 'h', 'a', 'r'), tag('p', 'h', 'n', 'x'),
+        tag('l', 'y', 'd', 'i'), tag('a', 'v', 's', 't'),
+        tag('a', 'r', 'm', 'i'), tag('p', 'h', 'l', 'i'),
+        tag('p', 'r', 't', 'i'), tag('s', 'a', 'r', 'b'),
+        tag('o', 'r', 'k', 'h'), tag('s', 'a', 'm', 'r'),
+        tag('m', 'a', 'n', 'd'), tag('m', 'e', 'r', 'c'),
+        tag('m', 'e', 'r', 'o'), tag('m', 'a', 'n', 'i'),
+        tag('m', 'e', 'n', 'd'), tag('n', 'b', 'a', 't'),
+        tag('n', 'a', 'r', 'b'), tag('p', 'a', 'l', 'm'),
+        tag('p', 'h', 'l', 'p'), tag('h', 'a', 't', 'r'),
+        tag('s', 'o', 'g', 'o'), tag('s', 'o', 'g', 'd'),
+        tag('e', 'l', 'y', 'm'), tag('c', 'h', 'r', 's'),
+        tag('y', 'e', 'z', 'i'), tag('o', 'u', 'g', 'r'),
+        tag('g', 'a', 'r', 'a'), tag('s', 'i', 'd', 't')};
     return std::find(rtl_scripts.begin(), rtl_scripts.end(), script) !=
             rtl_scripts.end()
         ? shaping_direction::right_to_left

@@ -608,10 +608,11 @@ impl NativeShaper {
                     self.normalization(),
                     &mut b,
                 )?;
+                let joins = self.route.arabic_joining;
                 match self.route.complex {
                     NativeComplexKind::Indic => indic::prepare(&mut b, categories, syllables)?,
                     NativeComplexKind::Use => {
-                        use_shaper::prepare(&mut b, categories, syllables, indices)?
+                        use_shaper::prepare(&mut b, categories, syllables, indices, joins)?
                     }
                     NativeComplexKind::Myanmar => myanmar::prepare(&mut b, categories, syllables)?,
                     NativeComplexKind::Khmer => {
@@ -666,7 +667,7 @@ impl NativeShaper {
                 (bounds, *bounds_generation),
                 flags,
             )?;
-            if self.route.arabic_joining {
+            if self.route.arabic_stages() {
                 let stretched = stretch::apply(
                     &self.advance,
                     &mut b,

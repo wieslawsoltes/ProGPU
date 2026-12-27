@@ -34,6 +34,43 @@ theorem cocoa_native_popup_window_input_lifecycle_close_fail_closed (s : ProGpuL
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- A window frame in AppKit screen coordinates (origin at the bottom left, `y` grows upwards). -/
+structure PopupFrame where
+  x : Int
+  y : Int
+  width : Int
+  height : Int
+deriving DecidableEq
+
+/-- What `NSWindow` answers to `constrainFrameRect:toScreen:` for a visible window: a frame whose top edge
+    is above the bottom of the menu bar is moved down until it is not. -/
+def menuBarConstrainedFrame (menuBarBottom : Int) (frame : PopupFrame) : PopupFrame :=
+  { frame with y := min frame.y (menuBarBottom - frame.height) }
+
+/-- What the owned popup panel answers: the frame its owner placed it at. -/
+def ownedPopupConstrainedFrame (frame : PopupFrame) : PopupFrame := frame
+
+/-- `src/ProGPU.Backend/CocoaNativePopupWindow.Input.cs` (L98-L132): the owned panel answers
+    `constrainFrameRect:toScreen:` with the frame it was given, so the frame `SetBounds` reads back is the
+    one it set. `NSWindow`'s answer agrees only while the frame stays below the menu bar; above it the frame
+    read back differs and `SetBounds` rejects the bounds. -/
+theorem cocoa_native_popup_window_input_owned_frame_constraint_keeps_placed_frame
+    (menuBarBottom : Int) (frame : PopupFrame) :
+    ownedPopupConstrainedFrame frame = frame ∧
+    (frame.y + frame.height ≤ menuBarBottom → menuBarConstrainedFrame menuBarBottom frame = frame) ∧
+    (menuBarBottom < frame.y + frame.height → menuBarConstrainedFrame menuBarBottom frame ≠ frame) := by
+  refine ⟨rfl, ?_, ?_⟩
+  · intro hbelow
+    cases frame with
+    | mk x y width height =>
+      simp only [menuBarConstrainedFrame, PopupFrame.mk.injEq, true_and, and_true]
+      simp only at hbelow
+      omega
+  · intro habove hsame
+    have hy := congrArg PopupFrame.y hsame
+    simp only [menuBarConstrainedFrame] at hy
+    omega
+
 /-- `src/ProGPU.Backend/CocoaNativePopupWindow.OwnedSurface.cs` (L90-L110): CocoaNativePopupWindow.OwnedSurface.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
 theorem cocoa_native_popup_window_owned_surface_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
@@ -203,5 +240,31 @@ theorem gpu_nv12_processor_bounded_clamp_order_safe (lo hi x y : Int) (h : lo �
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi (ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x) = ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ∧
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
+
+/-- The desktop top edge of an AppKit rectangle: AppKit measures Y upwards from the primary screen's
+    bottom edge, the desktop measures it downwards from the primary screen's top edge. -/
+def cocoaScreenDesktopTop (primaryY primaryHeight y height : Int) : Int :=
+  primaryY + primaryHeight - (y + height)
+
+/-- The desktop left edge of an AppKit rectangle. -/
+def cocoaScreenDesktopLeft (primaryX x : Int) : Int :=
+  x - primaryX
+
+/-- Whether the next screen kept is the primary one, given how many were kept before it. -/
+def cocoaScreenIsPrimary (keptBefore : Nat) : Bool :=
+  keptBefore == 0
+
+/-- `src/ProGPU.Backend/CocoaNativeDesktopPointer.cs` (L108-L136): CocoaNativeDesktopPointer.cs (`MapScreens`): the primary screen maps to the desktop origin, a screen that sits on top of it maps to minus its height, and only the first screen kept is marked primary. -/
+theorem cocoa_native_desktop_pointer_screens_map_to_top_left_desktop
+    (primaryX primaryY primaryHeight height : Int) (keptBefore : Nat) :
+    cocoaScreenDesktopLeft primaryX primaryX = 0 ∧
+    cocoaScreenDesktopTop primaryY primaryHeight primaryY primaryHeight = 0 ∧
+    cocoaScreenDesktopTop primaryY primaryHeight (primaryY + primaryHeight) height = -height ∧
+    (cocoaScreenIsPrimary keptBefore = true ↔ keptBefore = 0) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp [cocoaScreenDesktopLeft]
+  · simp [cocoaScreenDesktopTop]
+  · unfold cocoaScreenDesktopTop; omega
+  · simp [cocoaScreenIsPrimary]
 
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart01

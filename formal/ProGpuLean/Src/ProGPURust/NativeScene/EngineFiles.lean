@@ -27,6 +27,15 @@ theorem engine_stream_bounded_clamp_order_safe (lo hi x y : Int) (h : lo ≤ hi)
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- `src/ProGPU.Rust/src/native_scene/engine/mod.rs` (L965-L1037): `render_scene_bands_borrowed` validates `y0 < y1 ∧ y1 ≤ height` and `stream_len > 0` before single-parse handoff to `render_scene_parsed_borrowed`, guaranteeing strictly positive band height `y1 - y0 > 0` within `[0, height]`. -/
+theorem engine_mod_borrowed_band_single_parse_bounds
+    (y0 y1 height streamLen : Nat)
+    (hOrder : y0 < y1)
+    (hWithin : y1 ≤ height)
+    (hNonEmpty : 0 < streamLen) :
+    0 < y1 - y0 ∧ y0 + (y1 - y0) ≤ height ∧ 0 < streamLen := by
+  omega
+
 /-- `src/ProGPU.Rust/src/native_scene/engine/rhi.rs`: pure-Rust `UploadRingArena` 256-byte
     alignment encloses `size`, stays multiple of 256, and slot rotation stays `< 3`. -/
 theorem engine_rhi_upload_ring_and_memory_budget_bounds (size frame : Nat) :
