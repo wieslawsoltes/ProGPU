@@ -210,7 +210,7 @@ public unsafe partial class Compositor
             return RejectIncrementalScenePage(
                 "Incremental page cache is cooling down");
         }
-        if (Options.EnableGpuHitTesting)
+        if (ShouldCollectHitTestDuringRender)
             return RejectIncrementalScenePage("GPU hit testing active");
         if (ActiveCompilationContext != null)
             return RejectIncrementalScenePage("Static compilation active");

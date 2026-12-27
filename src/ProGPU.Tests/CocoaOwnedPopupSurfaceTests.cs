@@ -313,6 +313,20 @@ public sealed class CocoaOwnedPopupSurfaceTests
     }
 
     [Theory]
+    [InlineData(200, 1050, 320, 200)]
+    [InlineData(200, 1130, 320, 200)]
+    [InlineData(-1600.5, -40.25, 17.5, 41.75)]
+    [InlineData(0, 0, 1, 1)]
+    public unsafe void OwnedPanelKeepsTheFrameItsOwnerPlacedItAt(double x, double y, double width, double height)
+    {
+        // AppKit asks the panel where a visible window may go. NSWindow's answer moves it below the menu bar; the
+        // owned panel answers with the frame it was given, whatever screen AppKit names.
+        var frame = new CocoaMenuRect(x, y, width, height);
+        Assert.Equal(frame, CocoaNativePopupWindow.OwnedConstrainFrameCallback(1, 2, frame, 0));
+        Assert.Equal(frame, CocoaNativePopupWindow.OwnedConstrainFrameCallback(1, 2, frame, 3));
+    }
+
+    [Theory]
     [InlineData(double.NaN, 0, 1, 1)]
     [InlineData(0, double.PositiveInfinity, 1, 1)]
     [InlineData(0, 0, 0, 1)]

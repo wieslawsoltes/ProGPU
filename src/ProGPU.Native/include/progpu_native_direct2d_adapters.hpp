@@ -82,4 +82,7 @@ struct portable_text_format_options final {
     const portable_text_format_options* options,
     text_layout** value) noexcept;
 
+com::reference_count_value release_portable_text_layout(
+    text_layout* layout) noexcept;
+
 } // namespace progpu::native::direct2d::compat

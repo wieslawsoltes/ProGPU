@@ -41,7 +41,8 @@ internal static unsafe partial class CocoaNativePopupWindow
                 type = OwnedAllocateClassPair(parent, name, 0);
             if (type == 0) return false;
             if (!AddOwnedBoolMethod(type, "canBecomeKeyWindow\0"u8, &OwnedFalse) ||
-                !AddOwnedBoolMethod(type, "canBecomeMainWindow\0"u8, &OwnedFalse))
+                !AddOwnedBoolMethod(type, "canBecomeMainWindow\0"u8, &OwnedFalse) ||
+                !AddOwnedConstrainFrameMethod(type))
             {
                 OwnedDisposeClassPair(type);
                 return false;
@@ -94,6 +95,14 @@ internal static unsafe partial class CocoaNativePopupWindow
             return OwnedAddMethod(type, Selector(name), (nint)callback, signature) != 0;
     }
 
+    private static bool AddOwnedConstrainFrameMethod(nint type)
+    {
+        fixed (byte* signature =
+            "{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@\0"u8)
+            return OwnedAddMethod(type, Selector("constrainFrameRect:toScreen:\0"u8),
+                (nint)OwnedConstrainFrameCallback, signature) != 0;
+    }
+
     private static bool AddOwnedFirstMouseMethod(nint type)
     {
         ReadOnlySpan<byte> encoding = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "B@:@\0"u8 : "c@:@\0"u8;
@@ -113,6 +122,14 @@ internal static unsafe partial class CocoaNativePopupWindow
     private static byte OwnedTrue(nint receiver, nint selector) => 1;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte OwnedFalse(nint receiver, nint selector) => 0;
+
+    // The caller places the popup. NSWindow's own constrainFrameRect:toScreen: moves a visible panel below the menu
+    // bar, so SetBounds would read back a frame it did not set and reject the bounds its owner asked for.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static CocoaMenuRect OwnedConstrainFrame(nint receiver, nint selector, CocoaMenuRect frame, nint screen) => frame;
+
+    internal static delegate* unmanaged[Cdecl]<nint, nint, CocoaMenuRect, nint, CocoaMenuRect> OwnedConstrainFrameCallback =>
+        &OwnedConstrainFrame;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte OwnedAcceptsFirstMouse(nint receiver, nint selector, nint nativeEvent)

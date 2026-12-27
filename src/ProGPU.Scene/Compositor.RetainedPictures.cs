@@ -81,7 +81,7 @@ public unsafe partial class Compositor
             !Options.EnableIncrementalScenePages ||
             picture.CommandCount <
                 Options.MinimumRetainedCompositionPictureCommands ||
-            Options.EnableGpuHitTesting ||
+            ShouldCollectHitTestDuringRender ||
             ActiveCompilationContext != null ||
             _maskStack.Count != 0 ||
             _maskRenderPasses.Count != 0 ||

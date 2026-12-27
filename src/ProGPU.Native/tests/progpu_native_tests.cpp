@@ -544,6 +544,37 @@ void fixed_stroke_topology_masks_match_reference_classification() {
 void api_contract_is_versioned() {
     PROGPU_REQUIRE(
         progpu_native_get_abi_version() == PROGPU_NATIVE_ABI_VERSION);
+    // Three-way adapter ranking, explicit VROOOM/Lavapipe selection, and qualification telemetry.
+    PROGPU_REQUIRE(progpu_native_adapter_identify_software_driver(
+        PROGPU_NATIVE_ADAPTER_CPU, "VROOOM (W=64)", "VROOOM", 39U) ==
+        PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM);
+    PROGPU_REQUIRE(progpu_native_adapter_identify_software_driver(
+        PROGPU_NATIVE_ADAPTER_CPU, "llvmpipe", "Mesa", 0U) ==
+        PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE);
+    PROGPU_REQUIRE(progpu_native_adapter_identify_software_driver(
+        PROGPU_NATIVE_ADAPTER_DISCRETE_GPU, "VROOOM", "VROOOM", 39U) ==
+        PROGPU_NATIVE_SOFTWARE_KIND_NONE);
+    PROGPU_REQUIRE(progpu_native_adapter_score_candidate(
+        PROGPU_NATIVE_ADAPTER_DISCRETE_GPU, "GPU", "DRV", 0U, 0U, PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO) >
+        progpu_native_adapter_score_candidate(
+            PROGPU_NATIVE_ADAPTER_INTEGRATED_GPU, "iGPU", "DRV", 0U, 0U, PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO));
+    PROGPU_REQUIRE(progpu_native_adapter_score_candidate(
+        PROGPU_NATIVE_ADAPTER_VIRTUAL_GPU, "vGPU", "DRV", 0U, 0U, PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO) >
+        progpu_native_adapter_score_candidate(
+            PROGPU_NATIVE_ADAPTER_CPU, "VROOOM", "VROOOM", 39U, 0U, PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM));
+    PROGPU_REQUIRE(progpu_native_adapter_score_candidate(
+        PROGPU_NATIVE_ADAPTER_DISCRETE_GPU, "GPU", "DRV", 0U, 1U, PROGPU_NATIVE_SOFTWARE_DRIVER_AUTO) == -1);
+    PROGPU_REQUIRE(progpu_native_adapter_score_candidate(
+        PROGPU_NATIVE_ADAPTER_CPU, "VROOOM", "VROOOM", 39U, 1U, PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM) == 100);
+    PROGPU_REQUIRE(progpu_native_adapter_score_candidate(
+        PROGPU_NATIVE_ADAPTER_CPU, "llvmpipe", "Mesa", 0U, 1U, PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM) == -1);
+    char telemetry_tag[96]{};
+    const size_t required_tag = progpu_native_adapter_format_software_telemetry(
+        PROGPU_NATIVE_ADAPTER_CPU, "VROOOM", "VROOOM", 39U, telemetry_tag, sizeof(telemetry_tag));
+    PROGPU_REQUIRE(required_tag > 1U && std::strcmp(telemetry_tag, "[Software: Google VROOOM CPU 0.0.0.0]") == 0);
+    PROGPU_REQUIRE(progpu_native_adapter_is_hardware_qualified(PROGPU_NATIVE_ADAPTER_CPU, "DawnVulkanXlib") == 0U);
+    PROGPU_REQUIRE(progpu_native_adapter_is_hardware_qualified(PROGPU_NATIVE_ADAPTER_DISCRETE_GPU, telemetry_tag) == 0U);
+    PROGPU_REQUIRE(progpu_native_adapter_is_hardware_qualified(PROGPU_NATIVE_ADAPTER_DISCRETE_GPU, "DawnVulkanXlib") == 1U);
     progpu_native_hit_test_query query{};
     std::uint64_t request_token = 0U;
     PROGPU_REQUIRE(progpu_native_engine_begin_hit_test(

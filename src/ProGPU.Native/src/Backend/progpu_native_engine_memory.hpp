@@ -398,7 +398,12 @@ inline progpu_native_memory_census collect_census(progpu_native_engine& engine) 
     census.cpu(PROGPU_NATIVE_MEMORY_CPU_SCENE, hash_bytes(engine.semantic_image_textures), 0U);
     census.cpu(PROGPU_NATIVE_MEMORY_CPU_SCENE,
         compiled_scene_cpu_bytes(engine.compiled_root) + compiled_scene_mirror_bytes(engine.compiled_root) +
-        vector_bytes(engine.semantic_scene_snapshot));
+        vector_bytes(engine.semantic_scene_snapshot) +
+        vector_bytes(engine.semantic_hit_test_cpu_nodes) +
+        vector_bytes(engine.semantic_hit_test_cpu_primitive_indices) +
+        vector_bytes(engine.semantic_hit_test_cpu_primitives) +
+        vector_bytes(engine.semantic_hit_test_cpu_path_segments) +
+        vector_bytes(engine.semantic_hit_test_cpu_results));
     // Layers, effects and pictures.
     {
         gpu_memory_inventory inventory;

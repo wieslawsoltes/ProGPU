@@ -804,6 +804,7 @@ struct progpu_native_engine {
     WGPUTexture analytic_sentinel_texture = nullptr;
     WGPUTextureView analytic_sentinel_texture_view = nullptr;
     WGPUShaderModule path_raster_shader = nullptr;
+    WGPUShaderModule path_raster_fallback_shader = nullptr;
     WGPUShaderModule path_signed_winding_leaf_shader = nullptr;
     WGPUShaderModule path_signed_winding_evaluate_shader = nullptr;
     WGPUShaderModule path_signed_winding_coverage_shader = nullptr;
@@ -820,6 +821,14 @@ struct progpu_native_engine {
     WGPUComputePipeline path_split_boolean_combine_pipeline = nullptr;
     WGPUBindGroupLayout path_raster_layout = nullptr;
     WGPUPipelineLayout path_raster_pipeline_layout = nullptr;
+    WGPUBindGroupLayout path_raster_fallback_layout = nullptr;
+    WGPUPipelineLayout path_raster_fallback_pipeline_layout = nullptr;
+    WGPURenderPipeline path_raster_fallback_linear_pipeline = nullptr;
+    WGPURenderPipeline path_raster_fallback_cubic_pipeline = nullptr;
+    WGPURenderPipeline path_raster_fallback_single_pipeline = nullptr;
+    WGPURenderPipeline path_raster_fallback_ordinary_pipeline = nullptr;
+    WGPURenderPipeline path_raster_fallback_signed_pipeline = nullptr;
+    WGPURenderPipeline path_raster_fallback_linear_winding_pipeline = nullptr;
     // The pass that writes the coverage of many rasters into the path atlas with
     // one draw (ensure_path_scatter_pipeline).
     WGPUShaderModule path_scatter_shader = nullptr;
@@ -1050,8 +1059,12 @@ struct progpu_native_engine {
     WGPUShaderModule effect_blur_horizontal_shader = nullptr;
     std::vector<std::shared_ptr<semantic_shader_program>> semantic_shader_programs;
     WGPUShaderModule effect_blur_vertical_shader = nullptr;
+    WGPUShaderModule effect_raster_shader = nullptr;
     WGPUComputePipeline effect_blur_horizontal_pipeline = nullptr;
     WGPUComputePipeline effect_blur_vertical_pipeline = nullptr;
+    WGPURenderPipeline effect_blur_horizontal_render_pipeline = nullptr;
+    WGPURenderPipeline effect_blur_vertical_render_pipeline = nullptr;
+    WGPURenderPipeline effect_drop_shadow_render_pipeline = nullptr;
     WGPUBindGroupLayout effect_blur_layout = nullptr;
     WGPUBuffer effect_blur_horizontal_uniform_buffer = nullptr;
     WGPUBuffer effect_blur_vertical_uniform_buffer = nullptr;
@@ -1395,6 +1408,13 @@ struct progpu_native_engine {
     std::uint32_t semantic_hit_test_primitive_index_count = 0U;
     std::uint32_t semantic_hit_test_path_segment_count = 0U;
     std::uint32_t semantic_hit_test_requested_result_count = 0U;
+    std::vector<progpu_native_hit_test_node> semantic_hit_test_cpu_nodes;
+    std::vector<std::uint32_t> semantic_hit_test_cpu_primitive_indices;
+    std::vector<progpu_native_hit_test_primitive> semantic_hit_test_cpu_primitives;
+    std::vector<progpu_native_path_segment> semantic_hit_test_cpu_path_segments;
+    std::vector<progpu_native_hit_test_result> semantic_hit_test_cpu_results;
+    bool semantic_hit_test_cpu_index_ready = false;
+    bool semantic_hit_test_cpu_results_ready = false;
     std::array<semantic_layer_slot,
         progpu::native::semantic::layer_slot_count> semantic_layer_slots{};
     std::array<std::uint64_t,
@@ -1985,6 +2005,10 @@ struct progpu_native_engine {
             wgpuBufferRelease(effect_drop_shadow_uniform_buffer);
             effect_drop_shadow_uniform_buffer = nullptr;
         }
+        if (effect_drop_shadow_render_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(effect_drop_shadow_render_pipeline);
+            effect_drop_shadow_render_pipeline = nullptr;
+        }
         if (effect_drop_shadow_pipeline != nullptr) {
             wgpuComputePipelineRelease(effect_drop_shadow_pipeline);
             effect_drop_shadow_pipeline = nullptr;
@@ -1997,6 +2021,14 @@ struct progpu_native_engine {
             wgpuShaderModuleRelease(effect_drop_shadow_shader);
             effect_drop_shadow_shader = nullptr;
         }
+        if (effect_blur_vertical_render_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(effect_blur_vertical_render_pipeline);
+            effect_blur_vertical_render_pipeline = nullptr;
+        }
+        if (effect_blur_horizontal_render_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(effect_blur_horizontal_render_pipeline);
+            effect_blur_horizontal_render_pipeline = nullptr;
+        }
         if (effect_blur_vertical_pipeline != nullptr) {
             wgpuComputePipelineRelease(effect_blur_vertical_pipeline);
             effect_blur_vertical_pipeline = nullptr;
@@ -2008,6 +2040,10 @@ struct progpu_native_engine {
         if (effect_blur_layout != nullptr) {
             wgpuBindGroupLayoutRelease(effect_blur_layout);
             effect_blur_layout = nullptr;
+        }
+        if (effect_raster_shader != nullptr) {
+            wgpuShaderModuleRelease(effect_raster_shader);
+            effect_raster_shader = nullptr;
         }
         if (effect_blur_vertical_shader != nullptr) {
             wgpuShaderModuleRelease(effect_blur_vertical_shader);
@@ -2224,6 +2260,11 @@ struct progpu_native_engine {
         semantic_hit_test_node_count = 0U;
         semantic_hit_test_primitive_index_count = 0U;
         semantic_hit_test_path_segment_count = 0U;
+        semantic_hit_test_cpu_nodes.clear();
+        semantic_hit_test_cpu_primitive_indices.clear();
+        semantic_hit_test_cpu_primitives.clear();
+        semantic_hit_test_cpu_path_segments.clear();
+        semantic_hit_test_cpu_index_ready = false;
     }
 
     void release_semantic_hit_test_resources() noexcept {
@@ -2263,6 +2304,8 @@ struct progpu_native_engine {
         semantic_hit_test_map_future = 0U;
         semantic_hit_test_pending_bytes = 0U;
         semantic_hit_test_requested_result_count = 0U;
+        semantic_hit_test_cpu_results.clear();
+        semantic_hit_test_cpu_results_ready = false;
         release_semantic_hit_test_index();
         const auto release = [](WGPUBuffer& buffer) noexcept {
             if (buffer != nullptr) {
@@ -3434,6 +3477,33 @@ struct progpu_native_engine {
         if (path_raster_pipeline_layout != nullptr) {
             wgpuPipelineLayoutRelease(path_raster_pipeline_layout);
         }
+        if (path_raster_fallback_linear_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_raster_fallback_linear_pipeline);
+        }
+        if (path_raster_fallback_cubic_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_raster_fallback_cubic_pipeline);
+        }
+        if (path_raster_fallback_single_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_raster_fallback_single_pipeline);
+        }
+        if (path_raster_fallback_ordinary_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_raster_fallback_ordinary_pipeline);
+        }
+        if (path_raster_fallback_signed_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_raster_fallback_signed_pipeline);
+        }
+        if (path_raster_fallback_linear_winding_pipeline != nullptr) {
+            wgpuRenderPipelineRelease(path_raster_fallback_linear_winding_pipeline);
+        }
+        if (path_raster_fallback_pipeline_layout != nullptr) {
+            wgpuPipelineLayoutRelease(path_raster_fallback_pipeline_layout);
+        }
+        if (path_raster_fallback_layout != nullptr) {
+            wgpuBindGroupLayoutRelease(path_raster_fallback_layout);
+        }
+        if (path_raster_fallback_shader != nullptr) {
+            wgpuShaderModuleRelease(path_raster_fallback_shader);
+        }
         if (path_scatter_pipeline != nullptr) {
             wgpuRenderPipelineRelease(path_scatter_pipeline);
         }
@@ -3601,6 +3671,17 @@ struct progpu_native_engine {
 
     bool is_owner_thread() const noexcept {
         return owner_thread == std::this_thread::get_id();
+    }
+
+    bool no_compute_raster_fallback() const noexcept {
+        return (engine_flags & PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK) != 0U;
+    }
+
+    bool glyph_uses_raster_shader() const noexcept {
+        return (engine_flags & (PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK |
+                PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK)) != 0U &&
+            (engine_flags & (PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
+                PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) == 0U;
     }
 
     bool ensure_vertex_buffer(std::uint64_t required_size) {

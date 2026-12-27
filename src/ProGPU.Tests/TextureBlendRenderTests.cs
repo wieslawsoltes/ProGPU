@@ -71,6 +71,18 @@ public sealed class TextureBlendRenderTests
         Assert.Equal(destinationColor, ReadPixel(pixels, target.Width, 2, 2));
         Assert.Equal(32UL * 24UL * 4UL, window.Compositor.Metrics.AdvancedBlendScratchTextureBytes);
         Assert.Equal(12UL * 10UL * 4UL, window.Compositor.Metrics.AdvancedBlendSourceTextureBytes);
+
+        // At rest the scratch textures are released, and the next frame creates them again.
+        Assert.True(window.Compositor.ReleaseIdleFrameTextures());
+        window.Compositor.RenderOffscreen(
+            visual,
+            width: 32,
+            height: 24,
+            targetTexture: target,
+            padding: 0f,
+            dpiScale: 1f);
+        Assert.Equal(pixels, target.ReadPixels());
+        Assert.Equal(32UL * 24UL * 4UL, window.Compositor.Metrics.AdvancedBlendScratchTextureBytes);
     }
 
     [Fact]
