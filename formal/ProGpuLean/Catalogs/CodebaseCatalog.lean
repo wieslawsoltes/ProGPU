@@ -148,7 +148,7 @@ private def cbChunk7 : List CodebaseUnit := [
   ⟨"src/ProGPU.Uno", .winuiFramework, 2, "ProGpuLean.Src.ProGPUUno.Root.uno_staging_pitch_aligned_and_covers"⟩,
   ⟨"src/ProGPU.Vector", .geometryRayTracing, 34, "ProGpuLean.Src.ProGPUVector.Root.vector_fill_rule_encoding_involution"⟩,
   ⟨"src/ProGPU.Virtualization", .winuiFramework, 2, "ProGpuLean.Src.ProGPUVirtualization.Root.virtualization_viewport_range_valid"⟩,
-  ⟨"src/ProGPU.Win2D", .backendsRuntime, 24, "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"⟩,
+  ⟨"src/ProGPU.Win2D", .backendsRuntime, 32, "ProGpuLean.Src.ProGPUWin2D.Root.win2d_dips_rejects_two_pow_31"⟩,
   ⟨"src/ProGPU.WinRT", .winuiFramework, 27, "ProGpuLean.Src.ProGPUWinRT.RootPart01.winrt_software_bitmap_valid_and_monotone_dispose"⟩,
   ⟨"src/ProGPU.WinUI", .winuiFramework, 443, "ProGpuLean.Src.ProGPUWinUI.Core.winui_dp_non_inheritable_ignores_parent"⟩,
   ⟨"src/ProGPU.WinUI.Charts", .winuiFramework, 17, "ProGpuLean.Src.ProGPUWinUICharts.Root.charts_safe_zoom_range_invariant"⟩,

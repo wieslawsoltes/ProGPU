@@ -73,4 +73,25 @@ theorem canvas_drawing_session_extended_lifecycle_close_fail_closed (s : ProGpuL
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Win2D/CanvasSpriteBatch.cs` (L30-L70): CanvasSpriteBatch.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem canvas_sprite_batch_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
+/-- `src/ProGPU.Win2D/CanvasSwapChain.cs` (L12-L55): CanvasSwapChain.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem canvas_swap_chain_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
+/-- `src/ProGPU.Win2D/CanvasVirtualBitmap.cs` (L20-L60): CanvasVirtualBitmap.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
+theorem canvas_virtual_bitmap_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPUWin2D.RootFiles

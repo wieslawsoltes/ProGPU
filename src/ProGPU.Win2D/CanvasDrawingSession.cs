@@ -320,16 +320,14 @@ public sealed partial class CanvasDrawingSession :
             return;
         }
 
-        CanvasBitmap bitmap = GetBitmap(image);
-        Rect source = ValidateSourceRect(bitmap, sourceRectangle);
-        DrawBitmap(
-            bitmap,
+        DrawRasterizedOrBitmap(
+            image,
             new Rect(
                 x,
                 y,
                 (float)sourceRectangle.Width,
                 (float)sourceRectangle.Height),
-            source,
+            sourceRectangle,
             1f,
             CanvasImageInterpolation.Linear);
     }
@@ -447,15 +445,14 @@ public sealed partial class CanvasDrawingSession :
             return;
         }
 
-        CanvasBitmap bitmap = GetBitmap(image);
-        DrawBitmap(
-            bitmap,
+        DrawRasterizedOrBitmap(
+            image,
             ValidateRect(
                 (float)destinationRectangle.X,
                 (float)destinationRectangle.Y,
                 (float)destinationRectangle.Width,
                 (float)destinationRectangle.Height),
-            ValidateSourceRect(bitmap, sourceRectangle),
+            sourceRectangle,
             opacity,
             interpolation);
     }

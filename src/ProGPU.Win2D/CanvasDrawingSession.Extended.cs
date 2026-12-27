@@ -316,12 +316,28 @@ public sealed partial class CanvasDrawingSession
             return;
         }
         ArgumentNullException.ThrowIfNull(image);
-        Windows.Foundation.Rect bounds = image.GetBounds(this);
-        if (bounds.IsEmpty || bounds.Width <= 0d || bounds.Height <= 0d)
+        if (image is CanvasCommandList)
         {
+            Windows.Foundation.Rect bounds = image.GetBounds(this);
+            if (bounds.IsEmpty || bounds.Width <= 0d || bounds.Height <= 0d)
+            {
+                return;
+            }
+            DrawImage(image, destinationRectangle, bounds, 1f, CanvasImageInterpolation.Linear);
             return;
         }
-        DrawImage(image, destinationRectangle, bounds, 1f, CanvasImageInterpolation.Linear);
+
+        CanvasBitmap rasterized = GetBitmap(image);
+        DrawBitmap(
+            rasterized,
+            ValidateRect(
+                (float)destinationRectangle.X,
+                (float)destinationRectangle.Y,
+                (float)destinationRectangle.Width,
+                (float)destinationRectangle.Height),
+            new Rect(0f, 0f, rasterized.Texture.Width, rasterized.Texture.Height),
+            1f,
+            CanvasImageInterpolation.Linear);
     }
 
     public void DrawImage(
@@ -351,6 +367,85 @@ public sealed partial class CanvasDrawingSession
         {
             _context.PopBlendMode();
         }
+    }
+
+    public CanvasSpriteBatch CreateSpriteBatch() =>
+        CreateSpriteBatch(CanvasSpriteSortMode.None, CanvasImageInterpolation.Linear, CanvasSpriteOptions.None);
+
+    public CanvasSpriteBatch CreateSpriteBatch(CanvasSpriteSortMode sortMode) =>
+        CreateSpriteBatch(sortMode, CanvasImageInterpolation.Linear, CanvasSpriteOptions.None);
+
+    public CanvasSpriteBatch CreateSpriteBatch(
+        CanvasSpriteSortMode sortMode,
+        CanvasImageInterpolation interpolation) =>
+        CreateSpriteBatch(sortMode, interpolation, CanvasSpriteOptions.None);
+
+    public CanvasSpriteBatch CreateSpriteBatch(
+        CanvasSpriteSortMode sortMode,
+        CanvasImageInterpolation interpolation,
+        CanvasSpriteOptions options)
+    {
+        ThrowIfDisposed();
+        return new CanvasSpriteBatch(this, sortMode, interpolation, options);
+    }
+
+    public void DrawSvg(
+        Microsoft.Graphics.Canvas.Svg.CanvasSvgDocument svgDocument,
+        Windows.Foundation.Size viewportSize)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(svgDocument);
+        if (!ReferenceEquals(svgDocument.Device, Device))
+        {
+            throw new ArgumentException(
+                "CanvasSvgDocument must belong to the drawing-session device.",
+                nameof(svgDocument));
+        }
+        if (viewportSize.Width <= 0d || viewportSize.Height <= 0d ||
+            !double.IsFinite(viewportSize.Width) || !double.IsFinite(viewportSize.Height))
+        {
+            throw new ArgumentOutOfRangeException(nameof(viewportSize));
+        }
+        svgDocument.Render(this, viewportSize);
+    }
+
+    private void DrawRasterizedOrBitmap(
+        ICanvasImage image,
+        Rect destination,
+        Windows.Foundation.Rect sourceRectangle,
+        float opacity,
+        CanvasImageInterpolation interpolation)
+    {
+        if (image is Microsoft.Graphics.Canvas.Effects.CanvasEffectBase effect)
+        {
+            ThrowIfDisposed();
+            Microsoft.Graphics.Canvas.Effects.EffectImageBuffer buf =
+                effect.EvaluateInternal(Device, Dpi, sourceRectangle);
+            CanvasBitmap bmp = buf.ToCanvasBitmap(Device, effect.BufferPrecision);
+            (_ephemeralResources ??= new List<IDisposable>()).Add(bmp);
+            double localX = Math.Clamp(sourceRectangle.X - buf.OriginX, 0d, bmp.Size.Width);
+            double localY = Math.Clamp(sourceRectangle.Y - buf.OriginY, 0d, bmp.Size.Height);
+            double localW = Math.Clamp(sourceRectangle.Width, 0d, bmp.Size.Width - localX);
+            double localH = Math.Clamp(sourceRectangle.Height, 0d, bmp.Size.Height - localY);
+            if (localW <= 0d || localH <= 0d)
+            {
+                localX = 0d;
+                localY = 0d;
+                localW = bmp.Size.Width;
+                localH = bmp.Size.Height;
+            }
+            Rect srcPixels = ValidateSourceRect(bmp, new Windows.Foundation.Rect(localX, localY, localW, localH));
+            DrawBitmap(bmp, destination, srcPixels, opacity, interpolation);
+            return;
+        }
+
+        CanvasBitmap bitmap = GetBitmap(image);
+        DrawBitmap(
+            bitmap,
+            destination,
+            ValidateSourceRect(bitmap, sourceRectangle),
+            opacity,
+            interpolation);
     }
 
     public void DrawText(
