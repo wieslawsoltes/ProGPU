@@ -14088,6 +14088,39 @@ static void incremental_tabs_keep_logical_width_after_bidi_and_wrap() {
     require(run(0, {32, 0}) && output[1].advance_x == 32 && output[2].x == 64);
 }
 
+// The width of a line is a rounded sum: after a few tabs it can be a little less than the
+// stop it stands on. The next tab must not end there, with next to no width or an error.
+static void consecutive_tabs_each_reach_the_next_stop() {
+    using progpu::native::text::text_tab_glyph_id;
+    constexpr std::size_t tab_count = 64U;
+    std::array<shaping_glyph, tab_count> glyphs{};
+    std::array<std::int8_t, tab_count> levels{};
+    std::array<text_line_break_kind, tab_count> breaks{};
+    for (std::uint32_t i = 0U; i < tab_count; ++i) {
+        glyphs[i].glyph_id = text_tab_glyph_id;
+        glyphs[i].code_point = 9U;
+        glyphs[i].cluster = static_cast<std::int32_t>(i);
+        breaks[i] = text_line_break_kind::opportunity;
+    }
+    text_layout_options options{};
+    options.line_height = 20.0F;
+    std::array<positioned_text_glyph, tab_count> output{};
+    std::array<positioned_text_line, tab_count> lines{};
+    std::array<text_visual_cluster_group, tab_count> groups{};
+    std::array<std::uint32_t, tab_count> indices{};
+    std::array<float, tab_count> advances{};
+    for (const float interval : {31.3F, 31.304688F, 28.8F, 7.7F, 4.0F / 3.0F, 0.1F, 32.0F}) {
+        for (const float origin : {0.0F, 100.0F * interval}) {
+            std::uint32_t count = 0U, line_count = 0U;
+            require(try_layout_tabbed_logical_shaped_text(glyphs, breaks, levels, {}, 0, options,
+                {interval, origin}, advances, {groups, indices}, output, lines, count, line_count));
+            require(count == tab_count && line_count == 1U);
+            for (const auto& glyph : output)
+                require(std::fabs(glyph.advance_x - interval) <= interval * 0.001F);
+        }
+    }
+}
+
 static void intrinsic_widths_use_legal_clusters_and_exclude_trailing_space() {
     using namespace progpu::native::text;
     std::array<unicode_scalar, 6> text{{{'a', 0, 1}, {'b', 1, 1}, {' ', 2, 1},
@@ -15175,6 +15208,7 @@ int main() {
     trimming_preserves_tab_metrics_and_safe_shaping_boundaries();
     intrinsic_widths_use_legal_clusters_and_exclude_trailing_space();
     incremental_tabs_keep_logical_width_after_bidi_and_wrap();
+    consecutive_tabs_each_reach_the_next_stop();
     mixed_scales_drive_wrapping_and_visual_positions();
     unicode_contract_and_strict_decoders_are_transactional();
     unicode_bidi_resolution_is_bounded_and_source_preserving();

@@ -17554,6 +17554,18 @@
       "pattern": "pub\\ fn\\ native_resolve_text_intervals_into\\("
     },
     {
+      "id": "src.text.text_scan_tab_near_stop_reaches_next_stop",
+      "file": "src/ProGPU.Rust/src/text/native_layout/scan.rs",
+      "law": "ProGpuLean.Src.ProGPURust.Text.NativeLayout.tab_advance_near_stop_reaches_next_stop",
+      "pattern": "if distance <= rounding \\{\\s+distance \\+= f64::from\\(tabs\\.interval\\);"
+    },
+    {
+      "id": "src.pro_gpu_native.text_layout_tab_near_stop_reaches_next_stop",
+      "file": "src/ProGPU.Native/src/Text/progpu_native_text_layout.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Text.RootFilesPart02.progpu_native_text_layout_tab_near_stop_reaches_next_stop",
+      "pattern": "if \\(distance <= rounding\\) distance \\+= tabs\\.interval;"
+    },
+    {
       "id": "src.text.text_scan_2",
       "file": "src/ProGPU.Rust/src/text/native_layout/scan.rs",
       "law": "ProGpuLean.Src.ProGPURust.Text.NativeLayout.layout_ellipsis_fits_capacity",
