@@ -2488,6 +2488,12 @@
       "pattern": "style \\| StyleResizable\\);\\s+s_windowZoom\\(self, command, sender\\);[\\s\\S]*?style & ~StyleResizable\\);[\\s\\S]*?sender == 0 && \\(style & StyleResizable\\) == 0;"
     },
     {
+      "id": "src.pro_gpu_backend.cocoa_glfw_repairs_restyle",
+      "file": "src/ProGPU.Backend/CocoaGlfwRepairs.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.cocoa_glfw_repairs_title_bar_inset_change_is_symmetric",
+      "pattern": "if \\(ChangesContentSize\\(oldStyle, style\\)\\)[\\s\\S]*?HasTitleBarInset\\(oldStyle\\) != HasTitleBarInset\\(newStyle\\);[\\s\\S]*?\\(style & \\(StyleTitled \\| StyleFullSizeContentView\\)\\) == StyleTitled;"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_native_mouse_button_packet",
       "file": "src/ProGPU.Backend/NativeMouseButtonPacket.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_mouse_button_packet_struct_type_contract",

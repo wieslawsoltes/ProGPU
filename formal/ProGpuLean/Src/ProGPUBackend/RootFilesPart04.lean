@@ -224,4 +224,20 @@ theorem cocoa_glfw_repairs_zoom_lends_resizable_only_to_glfw (resizable hasSende
     cocoaZoomNeedsResizableStyle resizable true = false := by
   cases resizable <;> cases hasSender <;> simp [cocoaZoomNeedsResizableStyle]
 
+/-- Whether the content of a window ends below a title bar: titled, and the content does not reach under it. -/
+def cocoaHasTitleBarInset (titled fullSizeContent : Bool) : Bool :=
+  titled && !fullSizeContent
+
+/-- Whether a style change moves the edge of the content. -/
+def cocoaChangesContentSize (oldTitled oldFull newTitled newFull : Bool) : Bool :=
+  cocoaHasTitleBarInset oldTitled oldFull != cocoaHasTitleBarInset newTitled newFull
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L116-L151): CocoaGlfwRepairs.cs (`SetStyleMask`, `ChangesContentSize`): the frame is set back exactly when the title bar inset appears or disappears, which does not depend on the direction of the change and never holds for an unchanged style. -/
+theorem cocoa_glfw_repairs_title_bar_inset_change_is_symmetric (a b c e : Bool) :
+    cocoaChangesContentSize a b c e = cocoaChangesContentSize c e a b ∧
+    cocoaChangesContentSize a b a b = false ∧
+    cocoaChangesContentSize true false true true = true ∧
+    cocoaChangesContentSize true true false false = false := by
+  cases a <;> cases b <;> cases c <;> cases e <;> decide
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart04

@@ -32,6 +32,17 @@ public sealed class CocoaGlfwRepairsTests
     }
 
     [Theory]
+    [InlineData(0xf, 0x8009, true)] // title bar hidden behind the content
+    [InlineData(0x8009, 0xf, true)]
+    [InlineData(0xf, 0, true)] // borderless
+    [InlineData(0x8009, 0, false)] // no inset before or after
+    [InlineData(0xf, 0x3, false)] // resize and minimize only
+    public void OnlyAChangedTitleBarInsetChangesTheContentSize(int oldStyle, int newStyle, bool expected)
+    {
+        Assert.Equal(expected, CocoaGlfwRepairs.ChangesContentSize(oldStyle, newStyle));
+    }
+
+    [Theory]
     [InlineData(48, 1 << 18, true)] // Ctrl+Tab
     [InlineData(48, (1 << 18) | (1 << 17), true)] // Ctrl+Shift+Tab
     [InlineData(53, 1 << 18, true)] // Ctrl+Esc
