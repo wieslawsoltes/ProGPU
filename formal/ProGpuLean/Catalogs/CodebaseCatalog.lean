@@ -43,7 +43,7 @@ private def cbChunk0 : List CodebaseUnit := [
   ⟨"src/ProGPU.Avalonia.SilkNet", .sceneCompositor, 19, "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"⟩,
   ⟨"src/ProGPU.Avalonia.SilkNet.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"⟩,
   ⟨"src/ProGPU.Avalonia.Skia.BinaryCompatibility", .imagingArchive, 1, "ProGpuLean.Src.ProGPUAvaloniaSkiaBinaryCompatibility.Root.avalonia_skia_compat_forwards_complete_and_unique"⟩,
-  ⟨"src/ProGPU.Backend", .backendsRuntime, 145, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
+  ⟨"src/ProGPU.Backend", .backendsRuntime, 150, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
   ⟨"src/ProGPU.Backend.Dawn", .backendsRuntime, 17, "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_present_mode_in_inventory"⟩
 ]
 
@@ -137,7 +137,7 @@ private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.iOS", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesIOS.Root.samples_ios_release_device_is_pure_aot"⟩,
   ⟨"src/ProGPU.Scene", .sceneCompositor, 107, "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"⟩,
   ⟨"src/ProGPU.Scene.Native", .sceneCompositor, 15, "ProGpuLean.Src.ProGPUSceneNative.Root.scene_arena_slice_in_bounds"⟩,
-  ⟨"src/ProGPU.Tests", .samplesTestsBench, 482, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
+  ⟨"src/ProGPU.Tests", .samplesTestsBench, 483, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
   ⟨"src/ProGPU.Tests.Headless", .samplesTestsBench, 22, "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"⟩,
   ⟨"src/ProGPU.Text", .textStack, 61, "ProGpuLean.Src.ProGPUText.Root.gsub_extension_forbids_self_recursion"⟩,
   ⟨"src/ProGPU.Text.Shaping", .textStack, 3, "ProGpuLean.Src.ProGPUTextShaping.Root.text_shaping_buffer_growth_bounded"⟩,

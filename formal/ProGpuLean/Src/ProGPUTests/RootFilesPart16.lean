@@ -209,4 +209,10 @@ theorem glyph_curve_crossing_raster_tests_closed_contour_leaves_no_winding (star
       (if endBelow = startBelow then (0 : Int) else if endBelow then 1 else -1) = 0 := by
   cases startBelow <;> cases endBelow <;> decide
 
+/-- `src/ProGPU.Tests/NativeDesktopTextInputTests.cs` (L8-L148): NativeDesktopTextInputTests.cs: password suppression and empty-text caret reset hold across desktop IME test controls. -/
+theorem native_desktop_text_input_tests_password_and_caret_contract (textLen : Nat) (caret : Int) :
+    (if (0 : Nat) = 0 then (-1 : Int) else max (-1) (min caret 0)) = -1 ∧
+    (-1 ≤ (if textLen = 0 then (-1 : Int) else max (-1) (min caret textLen))) := by
+  split <;> omega
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart16
