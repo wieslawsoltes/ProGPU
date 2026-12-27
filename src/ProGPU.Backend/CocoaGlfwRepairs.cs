@@ -9,7 +9,10 @@ namespace ProGPU.Backend;
 /// </summary>
 internal static unsafe class CocoaGlfwRepairs
 {
+    private const nint StyleTitled = 1 << 0;
     private const nint StyleResizable = 1 << 3;
+    private const nint StyleFullScreen = 1 << 14;
+    private const nint StyleFullSizeContentView = 1 << 15;
     private const nint ModifierControl = 1 << 18;
     private const nint ModifierCommand = 1 << 20;
     private const ushort KeyPeriod = 47;
@@ -19,6 +22,10 @@ internal static unsafe class CocoaGlfwRepairs
     private static readonly Lock s_lock = new();
     private static bool s_installed;
     private static delegate* unmanaged[Cdecl]<nint, nint, byte> s_windowIsZoomed;
+    private static delegate* unmanaged[Cdecl]<nint, nint, nint, void> s_windowZoom;
+    private static delegate* unmanaged[Cdecl]<nint, nint, nint, void> s_windowSetStyleMask;
+    // The maximized window whose style is changing; main thread only.
+    private static nint s_restyledWindow;
     private static delegate* unmanaged[Cdecl]<nint, nint, nint, byte> s_viewPerformKeyEquivalent;
 
     /// <summary>Idempotent; does nothing until GLFW has registered its classes.</summary>
@@ -39,13 +46,22 @@ internal static unsafe class CocoaGlfwRepairs
 
             s_windowIsZoomed = (delegate* unmanaged[Cdecl]<nint, nint, byte>)CocoaRuntime.MethodImplementation(
                 CocoaRuntime.Class("NSWindow\0"u8), CocoaRuntime.Selector("isZoomed\0"u8));
+            s_windowZoom = (delegate* unmanaged[Cdecl]<nint, nint, nint, void>)CocoaRuntime.MethodImplementation(
+                CocoaRuntime.Class("NSWindow\0"u8), CocoaRuntime.Selector("zoom:\0"u8));
+            s_windowSetStyleMask = (delegate* unmanaged[Cdecl]<nint, nint, nint, void>)CocoaRuntime.MethodImplementation(
+                CocoaRuntime.Class("NSWindow\0"u8), CocoaRuntime.Selector("setStyleMask:\0"u8));
             s_viewPerformKeyEquivalent = (delegate* unmanaged[Cdecl]<nint, nint, nint, byte>)CocoaRuntime.MethodImplementation(
                 CocoaRuntime.Class("NSView\0"u8), CocoaRuntime.Selector("performKeyEquivalent:\0"u8));
-            if (s_windowIsZoomed == null || s_viewPerformKeyEquivalent == null)
+            if (s_windowIsZoomed == null || s_windowZoom == null ||
+                s_windowSetStyleMask == null || s_viewPerformKeyEquivalent == null)
                 return;
 
             CocoaRuntime.AddMethod(window, "isZoomed\0"u8,
                 (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte>)&IsZoomed, "c@:\0"u8);
+            CocoaRuntime.AddMethod(window, "zoom:\0"u8,
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&Zoom, "v@:@\0"u8);
+            CocoaRuntime.AddMethod(window, "setStyleMask:\0"u8,
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&SetStyleMask, "v@:Q\0"u8);
             CocoaRuntime.AddMethod(view, "performKeyEquivalent:\0"u8,
                 (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, byte>)&PerformKeyEquivalent, "c@:@\0"u8);
             s_installed = true;
@@ -61,6 +77,9 @@ internal static unsafe class CocoaGlfwRepairs
     {
         try
         {
+            if (self == s_restyledWindow)
+                return 1;
+
             if ((CocoaRuntime.Send(self, "styleMask\0"u8) & StyleResizable) != 0)
                 return s_windowIsZoomed(self, command);
 
@@ -74,6 +93,90 @@ internal static unsafe class CocoaGlfwRepairs
             return 0;
         }
     }
+
+    /// <summary>
+    /// AppKit does not zoom a window that cannot be resized, so GLFW could neither maximize nor restore
+    /// one. The window is resizable for the length of the call, and AppKit itself remembers the frame to
+    /// restore, also when the window's style changes in between.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void Zoom(nint self, nint command, nint sender)
+    {
+        try
+        {
+            nint style = CocoaRuntime.Send(self, "styleMask\0"u8);
+            if (!NeedsResizableStyle(style, sender))
+            {
+                s_windowZoom(self, command, sender);
+                return;
+            }
+
+            nint setStyle = CocoaRuntime.Selector("setStyleMask:\0"u8);
+            CocoaRuntime.MessageArgument(self, setStyle, style | StyleResizable);
+            s_windowZoom(self, command, sender);
+            // Read again: a handler of the resize may have changed the other bits. One that makes the window
+            // resizable during the call cannot be told apart and has to do so afterwards (WPF's StateChanged
+            // comes after it).
+            style = CocoaRuntime.Send(self, "styleMask\0"u8);
+            CocoaRuntime.MessageArgument(self, setStyle, style & ~StyleResizable);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// A new style keeps the content's size, so a maximized window that loses its title bar no longer
+    /// covers the work area, and GLFW reports it restored. A maximized window keeps its frame instead.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void SetStyleMask(nint self, nint command, nint style)
+    {
+        try
+        {
+            nint oldStyle = CocoaRuntime.Send(self, "styleMask\0"u8);
+            if (s_restyledWindow != 0 || ((oldStyle | style) & StyleFullScreen) != 0 ||
+                (byte)CocoaRuntime.Send(self, "isZoomed\0"u8) == 0)
+            {
+                s_windowSetStyleMask(self, command, style);
+                return;
+            }
+
+            CocoaMenuRect frame = CocoaRuntime.SendRect(self, "frame\0"u8);
+            s_restyledWindow = self;
+            try
+            {
+                s_windowSetStyleMask(self, command, style);
+                if (ChangesContentSize(oldStyle, style))
+                {
+                    // At the screen's edge AppKit may keep the frame by itself and then leaves the content at
+                    // its old size, under the new title bar. Only a frame that differs lays it out again.
+                    nint setFrame = CocoaRuntime.Selector("setFrame:display:\0"u8);
+                    double nudgedHeight = frame.Height > 1 ? frame.Height - 1 : frame.Height + 1;
+                    CocoaRuntime.MessageRectBool(self, setFrame, frame with { Height = nudgedHeight }, 0);
+                    CocoaRuntime.MessageRectBool(self, setFrame, frame, 1);
+                }
+            }
+            finally
+            {
+                s_restyledWindow = 0;
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>The content is smaller than the frame only below a title bar it does not reach under.</summary>
+    internal static bool ChangesContentSize(nint oldStyle, nint newStyle) =>
+        HasTitleBarInset(oldStyle) != HasTitleBarInset(newStyle);
+
+    private static bool HasTitleBarInset(nint style) =>
+        (style & (StyleTitled | StyleFullSizeContentView)) == StyleTitled;
+
+    /// <summary>GLFW sends zoom: without a sender; a request from the user keeps AppKit's refusal.</summary>
+    internal static bool NeedsResizableStyle(nint style, nint sender) =>
+        sender == 0 && (style & StyleResizable) == 0;
 
     internal static bool Covers(CocoaMenuRect frame, CocoaMenuRect workArea)
     {

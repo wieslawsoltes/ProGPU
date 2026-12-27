@@ -103,6 +103,10 @@ internal static unsafe partial class CocoaRuntime
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void MessageRectBool(nint receiver, nint selector, CocoaMenuRect rect, byte value);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial nint MessageInt32(nint receiver, nint selector, int argument);
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]

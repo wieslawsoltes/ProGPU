@@ -164,7 +164,7 @@ def cocoaFrameCoversAxis (frameStart frameLength workStart workLength : Int) : B
 def cocoaIsLostKey (keyCode : Nat) (control command : Bool) : Bool :=
   if keyCode = 48 ∨ keyCode = 53 then control else if keyCode = 47 then command else false
 
-/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L78-L125): CocoaGlfwRepairs.cs (`Covers`, `IsLostKey`): a frame covers the work area it equals, a frame that starts right of it does not, and only Ctrl+Tab, Ctrl+Esc and Cmd+. are claimed. -/
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L181-L228): CocoaGlfwRepairs.cs (`Covers`, `IsLostKey`): a frame covers the work area it equals, a frame that starts right of it does not, and only Ctrl+Tab, Ctrl+Esc and Cmd+. are claimed. -/
 theorem cocoa_glfw_repairs_covers_and_lost_keys (start length : Int) (keyCode : Nat) (control command : Bool) :
     cocoaFrameCoversAxis start length start length = true ∧
     cocoaFrameCoversAxis (start + 2) length start length = false ∧
@@ -212,5 +212,32 @@ theorem native_fullscreen_resolve_needs_a_primary_monitor (requested : Nat) (has
     (requested ≠ 3 → nativeFullscreenResolve requested hasPrimaryMonitor = requested) := by
   refine ⟨by simp [nativeFullscreenResolve], by simp [nativeFullscreenResolve], ?_⟩
   intro h; simp [nativeFullscreenResolve, h]
+
+/-- Whether GLFW's `zoom:` call must lend the window the resizable style. -/
+def cocoaZoomNeedsResizableStyle (resizable hasSender : Bool) : Bool :=
+  !hasSender && !resizable
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L103-L179): CocoaGlfwRepairs.cs (`Zoom`, `NeedsResizableStyle`): the resizable style is lent only to a window that lacks it and only for a call without a sender, and a window that had it is never touched. -/
+theorem cocoa_glfw_repairs_zoom_lends_resizable_only_to_glfw (resizable hasSender : Bool) :
+    (cocoaZoomNeedsResizableStyle resizable hasSender = true ↔ resizable = false ∧ hasSender = false) ∧
+    cocoaZoomNeedsResizableStyle true hasSender = false ∧
+    cocoaZoomNeedsResizableStyle resizable true = false := by
+  cases resizable <;> cases hasSender <;> simp [cocoaZoomNeedsResizableStyle]
+
+/-- Whether the content of a window ends below a title bar: titled, and the content does not reach under it. -/
+def cocoaHasTitleBarInset (titled fullSizeContent : Bool) : Bool :=
+  titled && !fullSizeContent
+
+/-- Whether a style change moves the edge of the content. -/
+def cocoaChangesContentSize (oldTitled oldFull newTitled newFull : Bool) : Bool :=
+  cocoaHasTitleBarInset oldTitled oldFull != cocoaHasTitleBarInset newTitled newFull
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L133-L176): CocoaGlfwRepairs.cs (`SetStyleMask`, `ChangesContentSize`): the frame is set back exactly when the title bar inset appears or disappears, which does not depend on the direction of the change and never holds for an unchanged style. -/
+theorem cocoa_glfw_repairs_title_bar_inset_change_is_symmetric (a b c e : Bool) :
+    cocoaChangesContentSize a b c e = cocoaChangesContentSize c e a b ∧
+    cocoaChangesContentSize a b a b = false ∧
+    cocoaChangesContentSize true false true true = true ∧
+    cocoaChangesContentSize true true false false = false := by
+  cases a <;> cases b <;> cases c <;> cases e <;> decide
 
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart04
