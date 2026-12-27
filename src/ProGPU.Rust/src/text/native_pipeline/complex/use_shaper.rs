@@ -1,10 +1,16 @@
 //! Original native USE filtered syllables, feature observations and reordering.
 use super::*;
+// The features that only some glyphs get, beside the repha (1).
+const ISOLATED: u8 = 2;
+const INITIAL: u8 = 4;
+const MEDIAL: u8 = 8;
+const FINAL: u8 = 16;
 pub(super) fn prepare(
     b: &mut Buffer<'_>,
     categories: &mut [u8],
     syllables: &mut [u8],
     indices: &mut [u32],
+    joins: bool,
 ) -> Result<(), FontError> {
     if categories.len() < b.count || syllables.len() < b.count || indices.len() <= b.count {
         return Err(FontError::Capacity);
@@ -68,7 +74,58 @@ pub(super) fn prepare(
         }
         start = end;
     }
+    if joins {
+        move_joining_forms(glyphs);
+    } else {
+        assign_syllable_forms(glyphs);
+    }
     Ok(())
+}
+// In a joining script the letters decide the form. It arrives in the four top
+// flags, which this engine uses for other things, so it moves to its features.
+fn move_joining_forms(glyphs: &mut [ShapingGlyph]) {
+    for g in glyphs {
+        let form = match joining::action(*g) {
+            0 => ISOLATED,
+            6 => INITIAL,
+            4 => MEDIAL,
+            1 => FINAL,
+            _ => 0,
+        };
+        joining::clear(std::slice::from_mut(g));
+        add_feature(g, form);
+    }
+}
+// In the other scripts a syllable is isolated, or the first, a middle or the
+// last one of a row of syllables.
+fn assign_syllable_forms(glyphs: &mut [ShapingGlyph]) {
+    let mut previous_start = 0;
+    let mut previous = 0;
+    let mut start = 0;
+    while start < glyphs.len() {
+        let end = end_of_syllable(glyphs, start);
+        let kind = syllable(glyphs[start]) & 0x0f;
+        // Hieroglyphs (6) and what is not a cluster (8) do not join.
+        if kind == 6 || kind == 8 {
+            previous = 0;
+        } else {
+            let joined = previous != 0;
+            if joined {
+                let form = if previous == FINAL { MEDIAL } else { INITIAL };
+                set_form(&mut glyphs[previous_start..start], form);
+            }
+            previous = if joined { FINAL } else { ISOLATED };
+            set_form(&mut glyphs[start..end], previous);
+        }
+        previous_start = start;
+        start = end;
+    }
+}
+fn set_form(glyphs: &mut [ShapingGlyph], form: u8) {
+    let forms = u32::from(ISOLATED | INITIAL | MEDIAL | FINAL) << 21;
+    for g in glyphs {
+        g.flags = (g.flags & !forms) | (u32::from(form) << 21);
+    }
 }
 pub(super) fn record_repha(glyphs: &mut [ShapingGlyph]) {
     let mut start = 0;
