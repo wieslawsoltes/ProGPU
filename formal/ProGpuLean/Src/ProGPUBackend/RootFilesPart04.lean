@@ -156,4 +156,88 @@ theorem native_desktop_text_input_x11_ibus_dbus_align8 (n : Nat) :
   dsimp only
   omega
 
+/-- Whether a window frame covers a work area along one axis, with a tolerance of one point. -/
+def cocoaFrameCoversAxis (frameStart frameLength workStart workLength : Int) : Bool :=
+  decide (frameStart ≤ workStart + 1) && decide (workStart + workLength - 1 ≤ frameStart + frameLength)
+
+/-- The key combinations AppKit consumes before `keyDown:`; key codes 47, 48 and 53 are period, Tab and Escape. -/
+def cocoaIsLostKey (keyCode : Nat) (control command : Bool) : Bool :=
+  if keyCode = 48 ∨ keyCode = 53 then control else if keyCode = 47 then command else false
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L181-L228): CocoaGlfwRepairs.cs (`Covers`, `IsLostKey`): a frame covers the work area it equals, a frame that starts right of it does not, and only Ctrl+Tab, Ctrl+Esc and Cmd+. are claimed. -/
+theorem cocoa_glfw_repairs_covers_and_lost_keys (start length : Int) (keyCode : Nat) (control command : Bool) :
+    cocoaFrameCoversAxis start length start length = true ∧
+    cocoaFrameCoversAxis (start + 2) length start length = false ∧
+    (cocoaIsLostKey keyCode control command = true →
+      (keyCode = 48 ∨ keyCode = 53) ∧ control = true ∨ keyCode = 47 ∧ command = true) := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [cocoaFrameCoversAxis, Bool.and_eq_true, decide_eq_true_eq]; omega
+  · simp [cocoaFrameCoversAxis]
+  · unfold cocoaIsLostKey
+    by_cases h : keyCode = 48 ∨ keyCode = 53
+    · simp [h]; exact fun c => Or.inl c
+    · by_cases k : keyCode = 47 <;> simp [h, k]
+
+/-- Whether the Objective-C runtime may keep function pointers into this assembly. -/
+def cocoaRuntimeSupported (isMacOS knownArchitecture collectible : Bool) : Bool :=
+  isMacOS && knownArchitecture && !collectible
+
+/-- `src/ProGPU.Backend/CocoaRuntime.cs` (L12-L15): CocoaRuntime.cs (`IsSupported`): classes are amended only on macOS, on arm64 or x64, from an assembly that cannot be unloaded. -/
+theorem cocoa_runtime_supported_needs_all_three (isMacOS knownArchitecture collectible : Bool) :
+    cocoaRuntimeSupported isMacOS knownArchitecture collectible = true ↔
+      isMacOS = true ∧ knownArchitecture = true ∧ collectible = false := by
+  simp [cocoaRuntimeSupported, and_assoc]
+
+/-- The answer to a quit request: `none` while the application is still deciding. -/
+def quitRequestAnswer (pending handled completed accepted : Bool) : Option Bool :=
+  if pending then some false
+  else if handled then (if completed then some accepted else none)
+  else some false
+
+/-- `src/ProGPU.Backend/NativeApplicationQuit.cs` (L68-L131): NativeApplicationQuit.cs (`OnQuit`): a request that arrives while one is pending is cancelled and leaves the pending one alone, and a completed request is accepted exactly when the application accepted. -/
+theorem native_application_quit_pending_request_cancels_the_next (handled completed accepted : Bool) :
+    quitRequestAnswer true handled completed accepted = some false ∧
+    quitRequestAnswer false true true accepted = some accepted ∧
+    quitRequestAnswer false true false accepted = none := by
+  simp [quitRequestAnswer]
+
+/-- The window state asked of the windowing library; 3 is full screen and 2 is maximized. -/
+def nativeFullscreenResolve (requested : Nat) (hasPrimaryMonitor : Bool) : Nat :=
+  if requested = 3 ∧ hasPrimaryMonitor = false then 2 else requested
+
+/-- `src/ProGPU.Backend/NativeFullscreen.cs` (L16-L17): NativeFullscreen.cs (`Resolve`): full screen without a primary monitor becomes maximized, and every other request is passed on unchanged. -/
+theorem native_fullscreen_resolve_needs_a_primary_monitor (requested : Nat) (hasPrimaryMonitor : Bool) :
+    nativeFullscreenResolve 3 false = 2 ∧
+    nativeFullscreenResolve requested true = requested ∧
+    (requested ≠ 3 → nativeFullscreenResolve requested hasPrimaryMonitor = requested) := by
+  refine ⟨by simp [nativeFullscreenResolve], by simp [nativeFullscreenResolve], ?_⟩
+  intro h; simp [nativeFullscreenResolve, h]
+
+/-- Whether GLFW's `zoom:` call must lend the window the resizable style. -/
+def cocoaZoomNeedsResizableStyle (resizable hasSender : Bool) : Bool :=
+  !hasSender && !resizable
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L103-L179): CocoaGlfwRepairs.cs (`Zoom`, `NeedsResizableStyle`): the resizable style is lent only to a window that lacks it and only for a call without a sender, and a window that had it is never touched. -/
+theorem cocoa_glfw_repairs_zoom_lends_resizable_only_to_glfw (resizable hasSender : Bool) :
+    (cocoaZoomNeedsResizableStyle resizable hasSender = true ↔ resizable = false ∧ hasSender = false) ∧
+    cocoaZoomNeedsResizableStyle true hasSender = false ∧
+    cocoaZoomNeedsResizableStyle resizable true = false := by
+  cases resizable <;> cases hasSender <;> simp [cocoaZoomNeedsResizableStyle]
+
+/-- Whether the content of a window ends below a title bar: titled, and the content does not reach under it. -/
+def cocoaHasTitleBarInset (titled fullSizeContent : Bool) : Bool :=
+  titled && !fullSizeContent
+
+/-- Whether a style change moves the edge of the content. -/
+def cocoaChangesContentSize (oldTitled oldFull newTitled newFull : Bool) : Bool :=
+  cocoaHasTitleBarInset oldTitled oldFull != cocoaHasTitleBarInset newTitled newFull
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L133-L176): CocoaGlfwRepairs.cs (`SetStyleMask`, `ChangesContentSize`): the frame is set back exactly when the title bar inset appears or disappears, which does not depend on the direction of the change and never holds for an unchanged style. -/
+theorem cocoa_glfw_repairs_title_bar_inset_change_is_symmetric (a b c e : Bool) :
+    cocoaChangesContentSize a b c e = cocoaChangesContentSize c e a b ∧
+    cocoaChangesContentSize a b a b = false ∧
+    cocoaChangesContentSize true false true true = true ∧
+    cocoaChangesContentSize true true false false = false := by
+  cases a <;> cases b <;> cases c <;> cases e <;> decide
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart04
