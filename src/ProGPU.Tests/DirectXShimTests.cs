@@ -3066,7 +3066,10 @@ fn fs_main() -> @location(0) vec4<f32> {
             Stage = DxShaderStage.Pixel,
             SourceKind = DxShaderSourceKind.HlslText,
             Source = """
-TextureCube SourceTexture : register(t0);
+tbuffer UnsupportedBuffer : register(t0)
+{
+    float4 Value;
+};
 
 float4 PSMain(float3 uv : TEXCOORD0) : SV_Target
 {
@@ -3166,7 +3169,7 @@ float4 PSMain(float3 shadow : TEXCOORD0) : SV_Target
         Assert.Contains("@binding(578) var ShadowMap: texture_depth_2d;", shader.BackendSource, StringComparison.Ordinal);
         Assert.Contains("@binding(771) var ShadowSampler: sampler_comparison;", shader.BackendSource, StringComparison.Ordinal);
         Assert.Contains("var visibility: f32 = textureSampleCompare(ShadowMap, ShadowSampler, shadow.xy, shadow.z);", shader.BackendSource, StringComparison.Ordinal);
-        Assert.Contains("var visibilityLevelZero: f32 = textureSampleCompare(ShadowMap, ShadowSampler, shadow.xy, shadow.z);", shader.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("var visibilityLevelZero: f32 = textureSampleCompareLevel(ShadowMap, ShadowSampler, shadow.xy, shadow.z);", shader.BackendSource, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -12197,6 +12200,672 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         {
             return null;
         }
+    }
+
+    [Fact]
+    public void HlslCompilerSupportsPreprocessorControlFlowHelpersGroupSharedAndExtendedTextures()
+    {
+        using var device = ProGpuDirectXDevice.CreateMetadataDevice();
+
+        // 1. Preprocessor (#define, function macro, #ifdef/#if/#elif/#else/#endif, #undef) + control flow + helpers with inout + C casts + new intrinsics
+        const string hlslPixel = """
+#define SCALE_FACTOR 2.0
+#define DOUBLE_IT(x) ((x) * SCALE_FACTOR)
+#define MODE 2
+#ifdef UNUSED_FLAG
+#define EXTRA_BIAS 99.0
+#elif MODE == 2
+#define EXTRA_BIAS 0.25
+#else
+#define EXTRA_BIAS 0.0
+#endif
+
+Texture1D<float4> LutTex : register(t0);
+TextureCube<float4> EnvCube : register(t1);
+TextureCubeArray<float4> EnvCubeArr : register(t2);
+Texture2DMS<float4, 4> MsTex : register(t3);
+Texture2D<uint4> IdTex : register(t4);
+SamplerState LinearSampler : register(s0);
+
+struct PSInput
+{
+    float4 Position : SV_Position;
+    nointerpolation uint MaterialId : TEXCOORD0;
+    noperspective float2 Uv : TEXCOORD1;
+    float3 Dir : TEXCOORD2;
+};
+
+void AccumulateChannel(inout float acc, float delta)
+{
+    acc += DOUBLE_IT(delta);
+}
+
+float4 PSMain(PSInput input) : SV_Target
+{
+    float total = EXTRA_BIAS;
+    for (int i = 0; i < 3; i++)
+    {
+        if (i == 1)
+        {
+            continue;
+        }
+        AccumulateChannel(total, (float)i * 0.1);
+    }
+
+    int count = 0;
+    while (count < 2)
+    {
+        count++;
+    }
+
+    do
+    {
+        count--;
+    } while (count > 0);
+
+    float modeBias = 0.0;
+    switch (input.MaterialId)
+    {
+        case 0u:
+            modeBias = 0.1;
+            break;
+        default:
+            modeBias = 0.2;
+            break;
+    }
+
+    float weights[2] = { 0.5, 0.5 };
+    float4 lut = LutTex.Load(int2(0, 0));
+    float4 env = EnvCube.Sample(LinearSampler, input.Dir);
+    float4 envArr = EnvCubeArr.SampleLevel(LinearSampler, float4(input.Dir, 0.0), 0.0);
+    float4 ms = MsTex.Load(int2(0, 0), 0);
+    uint4 ids = IdTex.Load(int3(0, 0, 0));
+    uint bits = countbits(ids.x);
+    float fw = fwidth(input.Uv.x);
+    half h = (half)step(0.5, total);
+    return float4(total + modeBias + weights[0] + fw + (float)bits, lut.r + env.r + envArr.r + ms.r, h, 1.0);
+}
+""";
+        using var ps = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.HlslText,
+            Source = hlslPixel,
+            EntryPoint = "PSMain"
+        });
+
+        Assert.NotNull(ps.BackendSource);
+        Assert.Contains("texture_1d<f32>", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("texture_cube<f32>", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("texture_cube_array<f32>", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("texture_multisampled_2d<f32>", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("texture_2d<u32>", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("@interpolate(flat)", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("@interpolate(linear)", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("fn AccumulateChannel(acc: ptr<function, f32>, delta: f32)", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("AccumulateChannel(&total,", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("for (var i: i32 = 0; i < 3; i++)", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("while (count < 2)", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("switch (input.MaterialId)", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("countOneBits(", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("fwidth(", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("step(", ps.BackendSource, StringComparison.Ordinal);
+        Assert.Contains("var weights: array<f32, 2> = array<f32, 2>(0.5, 0.5);", ps.BackendSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LiveGpuHlslComputeWithGroupSharedBarriersControlFlowAndHelpersExecutesCorrectly()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+        using var context = device.CreateImmediateContext();
+
+        const string computeHlsl = """
+#define GROUP_SIZE 4
+#define ADD_ONE(x) ((x) + 1u)
+
+RWStructuredBuffer<uint> Output : register(u0);
+groupshared uint s_sharedValues[GROUP_SIZE];
+groupshared uint s_atomicSum;
+
+void AccumulateLoop(uint limit, inout uint result)
+{
+    for (uint i = 0u; i < limit; i++)
+    {
+        result += 2u;
+    }
+}
+
+[numthreads(GROUP_SIZE, 1, 1)]
+void CSMain(uint3 tid : SV_GroupThreadID)
+{
+    if (tid.x == 0u)
+    {
+        s_atomicSum = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint val = ADD_ONE(tid.x);
+    AccumulateLoop(tid.x, val);
+    s_sharedValues[tid.x] = val;
+    InterlockedAdd(s_atomicSum, val);
+    GroupMemoryBarrierWithGroupSync();
+
+    // val for tid 0..3: 1, 4, 7, 10 -> atomicSum = 22
+    Output[tid.x] = s_sharedValues[tid.x] * 100u + s_atomicSum;
+}
+""";
+
+        using var cs = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Compute,
+            SourceKind = DxShaderSourceKind.HlslText,
+            Source = computeHlsl,
+            EntryPoint = "CSMain"
+        });
+        Assert.True(cs.HasBackendShaderModule, $"WGSL failed to compile:\n{cs.BackendSource}");
+
+        using var pipeline = device.CreateComputePipeline(new DxComputePipelineDescriptor
+        {
+            ComputeShader = cs,
+            Label = "GroupShared Compute Pipeline"
+        });
+
+        using var outBuffer = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            StrideInBytes = 4,
+            Usage = DxBufferUsage.Structured | DxBufferUsage.UnorderedAccess | DxBufferUsage.CopySource
+        });
+        using var outStaging = device.CreateBuffer(new DxBufferDescriptor
+        {
+            SizeInBytes = 16,
+            Usage = DxBufferUsage.CopyDestination,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+        using var uav = device.CreateUnorderedAccessView(outBuffer, new DxUnorderedAccessViewDescriptor
+        {
+            Dimension = DxResourceViewDimension.Buffer,
+            FirstElement = 0,
+            ElementCount = 4,
+            ElementStrideInBytes = 4
+        });
+
+        context.SetComputePipeline(pipeline);
+        context.SetUnorderedAccessView(DxShaderStage.Compute, 0, uav);
+        context.Dispatch(1, 1, 1);
+        context.CopyResource(outStaging, outBuffer);
+        context.Flush();
+
+        var results = await outStaging.ReadAsync<uint>(4);
+        Assert.Equal(new uint[] { 122u, 422u, 722u, 1022u }, results);
+    }
+
+    [Fact]
+    public void BytecodeReflectionSupportsIsg1Osg1Sm51RdefAndDxilPsv0()
+    {
+        // ISG1 / OSG1 32-byte signature entries
+        static byte[] CreateSig1Chunk(params (uint Stream, string Semantic, uint Index, uint SysVal, uint CompType, uint Reg, byte Mask, byte RwMask, uint MinPrec)[] items)
+        {
+            const int headerSize = 8;
+            const int entrySize = 32;
+            var bytes = Enumerable.Repeat((byte)0, headerSize + items.Length * entrySize).ToList();
+            WriteUInt32(bytes, 0, (uint)items.Length);
+            WriteUInt32(bytes, 4, headerSize);
+            for (var i = 0; i < items.Length; i++)
+            {
+                var off = headerSize + i * entrySize;
+                var nameOff = (uint)bytes.Count;
+                AppendNullTerminatedAscii(bytes, items[i].Semantic);
+                WriteUInt32(bytes, off + 0, items[i].Stream);
+                WriteUInt32(bytes, off + 4, nameOff);
+                WriteUInt32(bytes, off + 8, items[i].Index);
+                WriteUInt32(bytes, off + 12, items[i].SysVal);
+                WriteUInt32(bytes, off + 16, items[i].CompType);
+                WriteUInt32(bytes, off + 20, items[i].Reg);
+                bytes[off + 24] = items[i].Mask;
+                bytes[off + 25] = items[i].RwMask;
+                WriteUInt32(bytes, off + 28, items[i].MinPrec);
+            }
+
+            return bytes.ToArray();
+        }
+
+        // SM5.1 RDEF 40-byte entries with RD11 magic
+        static byte[] CreateSm51RdefChunk(params (string Name, uint Type, uint ReturnType, uint Dim, uint BindPoint, uint BindCount, uint Flags, uint Space, uint RangeId)[] resources)
+        {
+            const int headerSize = 60;
+            const int entrySize = 40;
+            var bytes = Enumerable.Repeat((byte)0, headerSize + resources.Length * entrySize).ToList();
+            WriteUInt32(bytes, 8, (uint)resources.Length);
+            WriteUInt32(bytes, 12, headerSize);
+            bytes[16] = 1; // minor
+            bytes[17] = 5; // major (SM 5.1)
+            WriteAscii(bytes, 28, "RD11");
+            for (var i = 0; i < resources.Length; i++)
+            {
+                var off = headerSize + i * entrySize;
+                var nameOff = (uint)bytes.Count;
+                AppendNullTerminatedAscii(bytes, resources[i].Name);
+                WriteUInt32(bytes, off + 0, nameOff);
+                WriteUInt32(bytes, off + 4, resources[i].Type);
+                WriteUInt32(bytes, off + 8, resources[i].ReturnType);
+                WriteUInt32(bytes, off + 12, resources[i].Dim);
+                WriteUInt32(bytes, off + 20, resources[i].BindPoint);
+                WriteUInt32(bytes, off + 24, resources[i].BindCount);
+                WriteUInt32(bytes, off + 28, resources[i].Flags);
+                WriteUInt32(bytes, off + 32, resources[i].Space);
+                WriteUInt32(bytes, off + 36, resources[i].RangeId);
+            }
+
+            return bytes.ToArray();
+        }
+
+        // PSV0 DXIL chunk (runtimeInfoSize=36 with shader stage=Pixel(0) at offset 24, plus 2 resources)
+        static byte[] CreatePsv0Chunk(byte stage, params (uint ResType, uint Space, uint Lower, uint Upper, uint Kind, uint Flags)[] binds)
+        {
+            var bytes = new List<byte>();
+            AppendUInt32(bytes, 36u);
+            var runtimeInfo = new byte[36];
+            runtimeInfo[24] = stage;
+            bytes.AddRange(runtimeInfo);
+            AppendUInt32(bytes, (uint)binds.Length);
+            AppendUInt32(bytes, 24u);
+            foreach (var b in binds)
+            {
+                AppendUInt32(bytes, b.ResType);
+                AppendUInt32(bytes, b.Space);
+                AppendUInt32(bytes, b.Lower);
+                AppendUInt32(bytes, b.Upper);
+                AppendUInt32(bytes, b.Kind);
+                AppendUInt32(bytes, b.Flags);
+            }
+
+            return bytes.ToArray();
+        }
+
+        var sm51Dxbc = CreateDxbcBytecode(
+            ("ISG1", CreateSig1Chunk((0, "POSITION", 0, 0, 3, 0, 0xF, 0xF, 0))),
+            ("OSG1", CreateSig1Chunk((0, "SV_Position", 0, 1, 3, 0, 0xF, 0xF, 0))),
+            ("RDEF", CreateSm51RdefChunk(("PerFrame", 0u, 0u, 0u, 2u, 1u, 0u, 3u, 7u))),
+            ("SHEX", CreateProgramChunk(DxShaderProgramKind.Vertex, 5, 1)));
+
+        using var device = ProGpuDirectXDevice.CreateMetadataDevice();
+        using var sm51Shader = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Vertex,
+            SourceKind = DxShaderSourceKind.HlslBytecode,
+            Bytecode = sm51Dxbc
+        });
+
+        Assert.NotNull(sm51Shader.BytecodeInfo);
+        Assert.True(sm51Shader.BytecodeInfo!.IsValid);
+        Assert.True(sm51Shader.BytecodeInfo.HasInputSignature);
+        Assert.True(sm51Shader.BytecodeInfo.HasOutputSignature);
+        Assert.Single(sm51Shader.BytecodeInfo.InputSignature);
+        Assert.Equal("POSITION", sm51Shader.BytecodeInfo.InputSignature[0].SemanticName);
+        Assert.Single(sm51Shader.BytecodeInfo.ResourceBindings);
+        Assert.Equal(3u, sm51Shader.BytecodeInfo.ResourceBindings[0].Space);
+        Assert.Equal(7u, sm51Shader.BytecodeInfo.ResourceBindings[0].RangeId);
+        Assert.Single(sm51Shader.ReflectedBindingRequirements);
+        Assert.Equal(3u, sm51Shader.ReflectedBindingRequirements[0].RegisterSpace);
+
+        var dxilContainer = CreateDxbcBytecode(
+            ("PSV0", CreatePsv0Chunk(0, (2u, 1u, 0u, 0u, 0u, 0u), (3u, 2u, 4u, 5u, 2u, 0u))),
+            ("RDAT", new byte[] { 1, 0, 0, 0 }));
+
+        using var dxilShader = device.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.HlslBytecode,
+            Bytecode = dxilContainer
+        });
+
+        Assert.NotNull(dxilShader.BytecodeInfo);
+        Assert.True(dxilShader.BytecodeInfo!.HasPipelineStateValidation);
+        Assert.True(dxilShader.BytecodeInfo.HasRuntimeData);
+        Assert.Equal(DxShaderProgramKind.Pixel, dxilShader.BytecodeInfo.ProgramKind);
+        Assert.Equal(2, dxilShader.BytecodeInfo.ResourceBindings.Count);
+        Assert.Equal(1u, dxilShader.BytecodeInfo.ResourceBindings[0].Space);
+        Assert.Equal(2u, dxilShader.BytecodeInfo.ResourceBindings[1].Space);
+        Assert.Equal(4u, dxilShader.BytecodeInfo.ResourceBindings[1].BindPoint);
+        Assert.Equal(2u, dxilShader.BytecodeInfo.ResourceBindings[1].BindCount);
+    }
+
+    [Fact]
+    public async Task LiveGpuExecutesTranslatedSm5DxbcTokenizedBytecodeGraphicsAndComputeShaders()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+
+        static byte[] BuildShex(uint programKind, uint major, uint minor, params uint[] instructionDwords)
+        {
+            var words = new List<uint>
+            {
+                (programKind << 16) | ((major & 0xFu) << 4) | (minor & 0xFu),
+                (uint)(2 + instructionDwords.Length)
+            };
+            words.AddRange(instructionDwords);
+            var bytes = new List<byte>(words.Count * 4);
+            foreach (var w in words)
+            {
+                AppendUInt32(bytes, w);
+            }
+
+            return bytes.ToArray();
+        }
+
+        static uint OpDst(uint opType, uint mask, uint indexDim = 1) =>
+            2u | (0u << 2) | ((mask & 0xFu) << 4) | (opType << 12) | (indexDim << 20);
+        static uint OpSrc(uint opType, uint swizzle = 0xE4u, uint indexDim = 1) =>
+            2u | (1u << 2) | ((swizzle & 0xFFu) << 4) | (opType << 12) | (indexDim << 20);
+        static uint OpImm4() => 2u | (0u << 2) | (4u << 12);
+        static uint OpImm1() => 1u | (0u << 2) | (4u << 12);
+
+        // Vertex shader DXBC: mov o0.xyzw, v0.xyzw; ret
+        var vsDxbc = CreateDxbcBytecode(
+            ("ISGN", CreateSignatureChunk(("POSITION", 0, 0, 3, 0, 0xF, 0xF))),
+            ("OSGN", CreateSignatureChunk(("SV_Position", 0, 1, 3, 0, 0xF, 0xF))),
+            ("SHEX", BuildShex(1, 5, 0,
+                0x5Fu | (3u << 24), OpDst(1, 0xF), 0u, // dcl_input v0.xyzw
+                0x67u | (4u << 24), OpDst(2, 0xF), 0u, 1u, // dcl_output_siv o0.xyzw, position
+                0x36u | (5u << 24), OpDst(2, 0xF), 0u, OpSrc(1), 0u, // mov o0, v0
+                0x3Eu | (1u << 24)))); // ret
+
+        // Pixel shader DXBC: dcl_constantbuffer cb0[1]; mov o0.xyzw, cb0[0].xyzw; ret
+        var psDxbc = CreateDxbcBytecode(
+            ("ISGN", CreateSignatureChunk(("SV_Position", 0, 1, 3, 0, 0xF, 0xF))),
+            ("OSGN", CreateSignatureChunk(("SV_Target", 0, 0, 3, 0, 0xF, 0xF))),
+            ("RDEF", CreateResourceDefinitionChunk(("ColorCb", 0u, 0u, 0u, 0u, 1u, 0u))),
+            ("SHEX", BuildShex(0, 5, 0,
+                0x59u | (4u << 24), OpSrc(8, 0xE4u, 2), 0u, 1u, // dcl_constantbuffer cb0[1]
+                0x65u | (3u << 24), OpDst(2, 0xF), 0u, // dcl_output o0.xyzw
+                0x36u | (6u << 24), OpDst(2, 0xF), 0u, OpSrc(8, 0xE4u, 2), 0u, 0u, // mov o0, cb0[0]
+                0x3Eu | (1u << 24)))); // ret
+
+        // Compute shader DXBC: dcl_thread_group 1,1,1; dcl_uav_raw u0; dcl_temps 1; add r0, l(10.0,20.0,30.0,40.0), l(1.0,2.0,3.0,4.0); store_raw u0.xyzw, l(0), r0; ret
+        var csDxbc = CreateDxbcBytecode(
+            ("RDEF", CreateResourceDefinitionChunk(("OutBuf", 8u, 0u, 0u, 0u, 1u, 0u))),
+            ("SHEX", BuildShex(5, 5, 0,
+                0x9Bu | (4u << 24), 1u, 1u, 1u, // dcl_thread_group 1, 1, 1
+                0x9Du | (3u << 24), OpDst(30, 0xF), 0u, // dcl_uav_raw u0
+                0x68u | (2u << 24), 1u, // dcl_temps 1
+                0x00u | (13u << 24), OpDst(0, 0xF), 0u,
+                    OpImm4(), BitConverter.SingleToUInt32Bits(10f), BitConverter.SingleToUInt32Bits(20f), BitConverter.SingleToUInt32Bits(30f), BitConverter.SingleToUInt32Bits(40f),
+                    OpImm4(), BitConverter.SingleToUInt32Bits(1f), BitConverter.SingleToUInt32Bits(2f), BitConverter.SingleToUInt32Bits(3f), BitConverter.SingleToUInt32Bits(4f),
+                0xA6u | (7u << 24), OpDst(30, 0xF), 0u, OpImm1(), 0u, OpSrc(0), 0u, // store_raw u0, 0, r0
+                0x3Eu | (1u << 24))));
+
+        using var device = ProGpuDirectXDevice.FromContext(wgpu);
+        using var context = device.CreateImmediateContext();
+
+        using var vs = device.CreateShader(new DxShaderDescriptor { Stage = DxShaderStage.Vertex, SourceKind = DxShaderSourceKind.HlslBytecode, Bytecode = vsDxbc });
+        using var ps = device.CreateShader(new DxShaderDescriptor { Stage = DxShaderStage.Pixel, SourceKind = DxShaderSourceKind.HlslBytecode, Bytecode = psDxbc });
+        using var cs = device.CreateShader(new DxShaderDescriptor { Stage = DxShaderStage.Compute, SourceKind = DxShaderSourceKind.HlslBytecode, Bytecode = csDxbc });
+
+        Assert.True(vs.HasBackendShaderModule, $"VS DXBC WGSL:\n{vs.BackendSource}");
+        Assert.True(ps.HasBackendShaderModule, $"PS DXBC WGSL:\n{ps.BackendSource}");
+        Assert.True(cs.HasBackendShaderModule, $"CS DXBC WGSL:\n{cs.BackendSource}");
+
+        // Execute graphics pipeline backed by DXBC shaders
+        var inputLayout = device.CreateInputLayout(new DxInputLayoutDescriptor
+        {
+            Elements = new[]
+            {
+                new DxInputElementDescriptor
+                {
+                    SemanticName = "POSITION",
+                    Format = DxResourceFormat.R32G32B32A32Float,
+                    InputSlot = 0,
+                    AlignedByteOffset = 0,
+                    ShaderLocation = 0
+                }
+            }
+        });
+        using var pipeline = device.CreateGraphicsPipeline(new DxGraphicsPipelineDescriptor
+        {
+            VertexShader = vs,
+            PixelShader = ps,
+            InputLayout = inputLayout,
+            RenderTargetFormat = DxResourceFormat.R8G8B8A8Unorm
+        });
+
+        using var vb = device.CreateBuffer(new DxBufferDescriptor { SizeInBytes = 48, Usage = DxBufferUsage.Vertex | DxBufferUsage.CopyDestination });
+        vb.Write<float>(new float[] { -1f, -1f, 0f, 1f, -1f, 3f, 0f, 1f, 3f, -1f, 0f, 1f });
+
+        using var cb = device.CreateBuffer(new DxBufferDescriptor { SizeInBytes = 16, Usage = DxBufferUsage.Constant | DxBufferUsage.CopyDestination });
+        cb.Write<float>(new float[] { 0.2f, 0.8f, 0.4f, 1.0f });
+
+        using var rt = device.CreateTexture2D(new DxTexture2DDescriptor
+        {
+            Width = 4,
+            Height = 4,
+            Format = DxResourceFormat.R8G8B8A8Unorm,
+            Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource,
+            CpuAccess = DxCpuAccessFlags.Read
+        });
+
+        context.SetRenderTargets(rt);
+        context.SetViewport(new DxViewport(0, 0, 4, 4));
+        context.SetGraphicsPipeline(pipeline);
+        context.SetVertexBuffer(0, vb, 16);
+        context.SetConstantBuffer(DxShaderStage.Pixel, 0, cb);
+        context.ClearRenderTarget(rt, new DxColor(0, 0, 0, 1));
+        context.Draw(3);
+        context.Flush();
+
+        var pixels = await rt.ReadPixelsAsync();
+        var center = ReadRgbaPixel(pixels, 4, 2, 2);
+        Assert.InRange(center.R, 48, 55);
+        Assert.InRange(center.G, 200, 208);
+        Assert.InRange(center.B, 98, 106);
+        Assert.Equal(255, center.A);
+
+        // Execute compute pipeline backed by DXBC shader
+        using var compPipeline = device.CreateComputePipeline(new DxComputePipelineDescriptor { ComputeShader = cs });
+        using var uavBuf = device.CreateBuffer(new DxBufferDescriptor { SizeInBytes = 16, StrideInBytes = 4, Usage = DxBufferUsage.Structured | DxBufferUsage.UnorderedAccess | DxBufferUsage.CopySource });
+        using var uavStaging = device.CreateBuffer(new DxBufferDescriptor { SizeInBytes = 16, Usage = DxBufferUsage.CopyDestination, CpuAccess = DxCpuAccessFlags.Read });
+        using var uav = device.CreateUnorderedAccessView(uavBuf, new DxUnorderedAccessViewDescriptor { Dimension = DxResourceViewDimension.Buffer, FirstElement = 0, ElementCount = 4, ElementStrideInBytes = 4 });
+        context.SetComputePipeline(compPipeline);
+        context.SetUnorderedAccessView(DxShaderStage.Compute, 0, uav);
+        context.Dispatch(1, 1, 1);
+        context.CopyResource(uavStaging, uavBuf);
+        context.Flush();
+
+        var floats = await uavStaging.ReadAsync<float>(4);
+        Assert.Equal(new[] { 11f, 22f, 33f, 44f }, floats);
+    }
+
+    [Fact]
+    public async Task LiveGpuDirectX12LayerExecutesGraphicsAndComputeCommandListsWithFencesAndDescriptorHeaps()
+    {
+        using var wgpu = new WgpuContext();
+        wgpu.Initialize(null);
+
+        using var d3d12 = ProGpuDirectX12Device.FromContext(wgpu, DxFeatureLevel.Direct3D12_2);
+        Assert.True(d3d12.IsGpuBacked);
+        Assert.Equal(DxFeatureLevel.Direct3D12_2, d3d12.FeatureLevel);
+        Assert.True(d3d12.UnderlyingDevice.Capabilities.SupportsDirect3D12);
+        Assert.True(d3d12.UnderlyingDevice.Capabilities.SupportsFeatureLevel(DxFeatureLevel.Direct3D12_2));
+
+        using var queue = d3d12.CreateCommandQueue(Dx12CommandListType.Direct);
+        using var allocator = d3d12.CreateCommandAllocator(Dx12CommandListType.Direct);
+        using var fence = d3d12.CreateFence(0);
+
+        using var rootSig = d3d12.CreateRootSignature(new Dx12RootSignatureDescriptor
+        {
+            Parameters = new[]
+            {
+                new Dx12RootParameter
+                {
+                    ParameterType = Dx12RootParameterType.DescriptorTable,
+                    ShaderRegister = 0,
+                    DescriptorCount = 1,
+                    ShaderVisibility = DxShaderStageFlags.Pixel,
+                    DescriptorBindingKind = ProGpuDirectXBindingKind.ConstantBuffer
+                }
+            }
+        });
+
+        using var heap = d3d12.CreateDescriptorHeap(new Dx12DescriptorHeapDescriptor
+        {
+            Type = Dx12DescriptorHeapType.CbvSrvUav,
+            NumDescriptors = 4,
+            ShaderVisible = true
+        });
+
+        using var vs = d3d12.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Vertex,
+            SourceKind = DxShaderSourceKind.HlslText,
+            Source = """
+float4 VSMain(float4 pos : POSITION) : SV_Position
+{
+    return pos;
+}
+""",
+            EntryPoint = "VSMain"
+        });
+        using var ps = d3d12.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Pixel,
+            SourceKind = DxShaderSourceKind.HlslText,
+            Source = """
+cbuffer Tint : register(b0)
+{
+    float4 Color;
+};
+float4 PSMain() : SV_Target
+{
+    return Color;
+}
+""",
+            EntryPoint = "PSMain"
+        });
+        var layout = d3d12.CreateInputLayout(new DxInputLayoutDescriptor
+        {
+            Elements = new[]
+            {
+                new DxInputElementDescriptor
+                {
+                    SemanticName = "POSITION",
+                    Format = DxResourceFormat.R32G32B32A32Float,
+                    InputSlot = 0,
+                    AlignedByteOffset = 0,
+                    ShaderLocation = 0
+                }
+            }
+        });
+        using var pso = d3d12.CreateGraphicsPipelineState(new DxGraphicsPipelineDescriptor
+        {
+            VertexShader = vs,
+            PixelShader = ps,
+            InputLayout = layout,
+            RenderTargetFormat = DxResourceFormat.R8G8B8A8Unorm
+        }, rootSig);
+
+        using var vb = d3d12.CreateCommittedBuffer(
+            new DxBufferDescriptor { SizeInBytes = 48, Usage = DxBufferUsage.Vertex | DxBufferUsage.CopyDestination },
+            Dx12ResourceStates.VertexAndConstantBuffer);
+        vb.Write<float>(new float[] { -1f, -1f, 0f, 1f, -1f, 3f, 0f, 1f, 3f, -1f, 0f, 1f });
+
+        using var cb = d3d12.CreateCommittedBuffer(
+            new DxBufferDescriptor { SizeInBytes = 16, Usage = DxBufferUsage.Constant | DxBufferUsage.CopyDestination },
+            Dx12ResourceStates.VertexAndConstantBuffer);
+        cb.Write<float>(new float[] { 1.0f, 0.25f, 0.5f, 1.0f });
+        heap.SetConstantBufferView(0, cb);
+
+        using var rt = d3d12.CreateCommittedTexture2D(
+            new DxTexture2DDescriptor { Width = 4, Height = 4, Format = DxResourceFormat.R8G8B8A8Unorm, Usage = DxTextureUsage.RenderTarget | DxTextureUsage.CopySource, CpuAccess = DxCpuAccessFlags.Read },
+            Dx12ResourceStates.Common);
+        using var rtv = d3d12.CreateRenderTargetView(rt);
+
+        using var cmdList = d3d12.CreateCommandList(Dx12CommandListType.Direct, allocator, pso);
+        cmdList.ResourceBarrier(Dx12ResourceBarrier.Transition(rt, Dx12ResourceStates.Common, Dx12ResourceStates.RenderTarget));
+        cmdList.SetGraphicsRootSignature(rootSig);
+        cmdList.SetDescriptorHeaps(heap);
+        cmdList.SetGraphicsRootDescriptorTable(0, heap.GetGpuDescriptorHandle(0));
+        cmdList.OMSetRenderTargets(new[] { rtv });
+        cmdList.RSSetViewports(new DxViewport(0, 0, 4, 4));
+        cmdList.RSSetScissorRects(new DxRect(0, 0, 4, 4));
+        cmdList.ClearRenderTargetView(rtv, new DxColor(0, 0, 0, 1));
+        cmdList.IASetPrimitiveTopology(DxPrimitiveTopology.TriangleList);
+        cmdList.IASetVertexBuffers(0, vb, 16);
+        cmdList.DrawInstanced(3);
+        cmdList.ResourceBarrier(Dx12ResourceBarrier.Transition(rt, Dx12ResourceStates.RenderTarget, Dx12ResourceStates.CopySource));
+        cmdList.Close();
+
+        queue.ExecuteCommandLists(cmdList);
+        queue.Signal(fence, 1);
+        await queue.WaitAsync(fence, 1);
+
+        Assert.Equal(1ul, fence.CompletedValue);
+        Assert.Equal(1ul, queue.ExecutedSubmissionCount);
+        Assert.Equal(Dx12ResourceStates.CopySource, d3d12.GetTrackedResourceState(rt));
+
+        var pixels = await rt.ReadPixelsAsync();
+        var px = ReadRgbaPixel(pixels, 4, 1, 1);
+        Assert.Equal(255, px.R);
+        Assert.InRange(px.G, 60, 68);
+        Assert.InRange(px.B, 124, 132);
+        Assert.Equal(255, px.A);
+
+        // Compute execution via D3D12 CommandList + DescriptorTable + Fence
+        using var cs = d3d12.CreateShader(new DxShaderDescriptor
+        {
+            Stage = DxShaderStage.Compute,
+            SourceKind = DxShaderSourceKind.HlslText,
+            Source = """
+RWStructuredBuffer<uint> OutValues : register(u0);
+[numthreads(4, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    OutValues[id.x] = (id.x + 1u) * 10u;
+}
+""",
+            EntryPoint = "CSMain"
+        });
+        using var computeRootSig = d3d12.CreateRootSignature(new Dx12RootSignatureDescriptor
+        {
+            Parameters = new[]
+            {
+                new Dx12RootParameter
+                {
+                    ParameterType = Dx12RootParameterType.DescriptorTable,
+                    ShaderRegister = 0,
+                    DescriptorCount = 1,
+                    ShaderVisibility = DxShaderStageFlags.Compute,
+                    DescriptorBindingKind = ProGpuDirectXBindingKind.UnorderedAccessView
+                }
+            }
+        });
+        using var computePso = d3d12.CreateComputePipelineState(new DxComputePipelineDescriptor { ComputeShader = cs }, computeRootSig);
+        using var uavBuf = d3d12.CreateCommittedBuffer(
+            new DxBufferDescriptor { SizeInBytes = 16, StrideInBytes = 4, Usage = DxBufferUsage.Structured | DxBufferUsage.UnorderedAccess | DxBufferUsage.CopySource },
+            Dx12ResourceStates.UnorderedAccess);
+        using var uavStaging = d3d12.CreateCommittedBuffer(
+            new DxBufferDescriptor { SizeInBytes = 16, Usage = DxBufferUsage.CopyDestination, CpuAccess = DxCpuAccessFlags.Read },
+            Dx12ResourceStates.CopyDest);
+        using var uav = d3d12.CreateUnorderedAccessView(uavBuf, new DxUnorderedAccessViewDescriptor { Dimension = DxResourceViewDimension.Buffer, FirstElement = 0, ElementCount = 4, ElementStrideInBytes = 4 });
+        heap.SetUnorderedAccessView(1, uav);
+
+        allocator.Reset();
+        cmdList.Reset(allocator, computePso);
+        cmdList.SetComputeRootSignature(computeRootSig);
+        cmdList.SetDescriptorHeaps(heap);
+        cmdList.SetComputeRootDescriptorTable(0, heap.GetGpuDescriptorHandle(1));
+        cmdList.Dispatch(1, 1, 1);
+        cmdList.ResourceBarrier(Dx12ResourceBarrier.Uav(uavBuf));
+        cmdList.CopyResource(uavStaging, uavBuf);
+        cmdList.Close();
+
+        queue.ExecuteCommandLists(cmdList);
+        queue.Signal(fence, 2);
+        await queue.WaitAsync(fence, 2);
+
+        Assert.Equal(2ul, fence.CompletedValue);
+        Assert.Equal(new uint[] { 10u, 20u, 30u, 40u }, await uavStaging.ReadAsync<uint>(4));
     }
 
     private static (byte R, byte G, byte B, byte A) ReadRgbaPixel(byte[] pixels, int width, int x, int y)

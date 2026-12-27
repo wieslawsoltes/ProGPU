@@ -123,7 +123,7 @@
     {
       "path": "src/ProGPU.DirectX",
       "domain": "backendsRuntime",
-      "fileCount": 32,
+      "fileCount": 34,
       "primaryLaw": "ProGpuLean.Src.ProGPUDirectX.Root.directx_binding_map_injective"
     },
     {

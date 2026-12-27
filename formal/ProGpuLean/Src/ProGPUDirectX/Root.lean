@@ -169,4 +169,43 @@ def dxStencilReadOnly (hasStencil : Bool) : Bool := !hasStencil
 theorem dx_depth_only_stencil_readonly :
     dxStencilReadOnly false = true ∧ dxStencilReadOnly true = false := by decide
 
+/-- Binary signature parameter stride (`ISGN`/`OSGN`/`PCSG`=24, `OSG5`=28, `ISG1`/`OSG1`/`PSG1`=32)
+    and `RDEF` resource binding stride (SM4/5.0=32, SM5.1 `RD11`=40). -/
+def dxSignatureEntryStride (hasStream hasMinPrecision : Bool) : Nat :=
+  match hasStream, hasMinPrecision with
+  | true, true => 32
+  | true, false => 28
+  | _, _ => 24
+
+def dxRdefEntryStride (isSm51 : Bool) : Nat :=
+  if isSm51 then 40 else 32
+
+theorem dx_signature_entry_stride_exact :
+    dxSignatureEntryStride false false = 24 ∧
+    dxSignatureEntryStride true false = 28 ∧
+    dxSignatureEntryStride true true = 32 ∧
+    dxRdefEntryStride false = 32 ∧
+    dxRdefEntryStride true = 40 := by decide
+
+/-- **DXBC Token Stream Progress Theorem (`ProGpuDirectXBytecodeTranslator.cs`)**:
+    every validated SM4/SM5 instruction token (`instLen ≥ 1`, `cursor + instLen ≤ total`)
+    strictly advances the decoder cursor while remaining within the declared dword buffer. -/
+theorem dx_dxbc_token_cursor_progress (cursor instLen total : Nat)
+    (hlen : instLen ≥ 1) (hbound : cursor + instLen ≤ total) :
+    cursor < cursor + instLen ∧ cursor + instLen ≤ total := by
+  omega
+
+/-- **Direct3D 12 Fence Monotonicity Theorem (`ProGpuDirectX12.cs`)**:
+    signaling a fence with `sig` updates completed value to `max cur sig`, which is never
+    less than the previous value or the signaled value, and preserves wait satisfaction. -/
+def dx12FenceAdvance (cur sig : Nat) : Nat :=
+  if sig > cur then sig else cur
+
+theorem dx12_fence_signal_monotonic (cur sig target : Nat) (hwait : cur ≥ target) :
+    dx12FenceAdvance cur sig ≥ cur ∧
+    dx12FenceAdvance cur sig ≥ sig ∧
+    dx12FenceAdvance cur sig ≥ target := by
+  unfold dx12FenceAdvance
+  split <;> omega
+
 end ProGpuLean.Src.ProGPUDirectX.Root
