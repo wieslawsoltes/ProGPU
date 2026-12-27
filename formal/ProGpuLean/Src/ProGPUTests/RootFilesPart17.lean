@@ -188,4 +188,11 @@ theorem curve_crossing_raster_tests_closed_contour_leaves_no_winding (startBelow
       (if endBelow = startBelow then (0 : Int) else if endBelow then 1 else -1) = 0 := by
   cases startBelow <;> cases endBelow <;> decide
 
+/-- `src/ProGPU.Tests/CocoaGlfwRepairsTests.cs` (L25-L36): CocoaGlfwRepairsTests.cs (`OnlyTheCombinationsAppKitSwallowsAreClaimed`): the Control and Command modifier bits of the cases do not overlap, and adding Shift keeps Control set. -/
+theorem cocoa_glfw_repairs_tests_modifier_bits_do_not_overlap :
+    (1 <<< 18 : Nat) &&& (1 <<< 20) = 0 ∧
+    ((1 <<< 18 : Nat) ||| (1 <<< 17)) &&& (1 <<< 18) = 1 <<< 18 ∧
+    ((1 <<< 18 : Nat) ||| (1 <<< 17)) &&& (1 <<< 20) = 0 := by
+  decide
+
 end ProGpuLean.Src.ProGPUTests.RootFilesPart17
