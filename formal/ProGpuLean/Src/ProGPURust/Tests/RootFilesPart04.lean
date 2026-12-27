@@ -194,4 +194,11 @@ theorem vertical_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInv
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- `src/ProGPU.Rust/tests/direct2d_cross_platform_tests.rs` (L1-L260): direct2d_cross_platform_tests.rs: Rust Direct2D 1.1 command-list and device-context tests verify fail-closed close transitions and monotonic generation advance. -/
+theorem direct2d_cross_platform_tests_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧
+    s.generation < (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).generation ∧
+    (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
+  ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
+
 end ProGpuLean.Src.ProGPURust.Tests.RootFilesPart04

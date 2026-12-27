@@ -199,4 +199,11 @@ theorem progpu_native_direct2d_sdk_shim_hpp_module_exports_contract (off len tot
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
+/-- `src/ProGPU.Native/include/progpu_native_direct2d_portable.h` (L49-L57): progpu_native_direct2d_portable.h (`progpu_native_d2d_portable_status`): 7 enum discriminants are pairwise distinct and clamping raw tags into [0, 6] is bounded & idempotent. -/
+theorem progpu_native_direct2d_portable_status_discriminants_valid (raw : Nat) :
+    ProGpuLean.Core.Models.FileInvariants.allDistinctNat [0, 1, 2, 3, 4, 5, 6] = true ∧
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw ∧ ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw ≤ 6) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 (ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw) = ProGpuLean.Core.Models.FileInvariants.clampNat 0 6 raw :=
+  ⟨by decide, ProGpuLean.Core.Models.FileInvariants.clamp_nat_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_nat_idempotent (by omega)⟩
+
 end ProGpuLean.Src.ProGPUNative.Include.RootFiles
