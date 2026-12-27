@@ -275,6 +275,12 @@ pub const NATIVE_LAYER_EFFECT_MATERIAL_NOISE: &str = concat!(
     "\n",
     native_shader!("NativeLayerEffectMaterialNoise")
 );
+/// HDR UI compositing (scRGB RGBA16_FLOAT, HDR10 ST.2084 PQ BT.2020, pre/post-tonemap).
+pub const NATIVE_HDR_COMPOSITE: &str = native_shader!("NativeHdrComposite");
+/// AMD FSR 4.1.2 / Lite reactive-mask pass from UI alpha channel.
+pub const NATIVE_FSR_REACTIVE_MASK: &str = native_shader!("NativeFsrReactiveMask");
+/// Accessibility color-vision Daltonization and Simulation post-process pass.
+pub const NATIVE_COLOR_VISION_POST_PROCESS: &str = native_shader!("NativeColorVisionPostProcess");
 
 /// Named modules available for validation. Inclusion does not qualify host replay.
 pub const MODULES: &[(&str, &str)] = &[
@@ -315,6 +321,12 @@ pub const MODULES: &[(&str, &str)] = &[
     (
         "native_layer_effect_material_noise",
         NATIVE_LAYER_EFFECT_MATERIAL_NOISE,
+    ),
+    ("native_hdr_composite", NATIVE_HDR_COMPOSITE),
+    ("native_fsr_reactive_mask", NATIVE_FSR_REACTIVE_MASK),
+    (
+        "native_color_vision_post_process",
+        NATIVE_COLOR_VISION_POST_PROCESS,
     ),
     ("mesh3d_solid", MESH_3D_SOLID),
     ("mesh3d_wireframe", MESH_3D_WIREFRAME),

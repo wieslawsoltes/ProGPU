@@ -268,6 +268,22 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_get_asd_stats(
     const progpu_native_dx12_engine* engine,
     progpu_native_asd_stats* stats);
 
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_set_hdr_options(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_hdr_options* options);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_set_upscale_options(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_upscale_options* options);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_set_color_vision_options(
+    progpu_native_dx12_engine* engine,
+    const progpu_native_color_vision_options* options);
+
+PROGPU_NATIVE_API uint8_t progpu_native_dx12_should_skip_hudless_frame(
+    const progpu_native_dx12_engine* engine,
+    uint64_t hud_layer_generation);
+
 #ifdef __cplusplus
 }
 #endif

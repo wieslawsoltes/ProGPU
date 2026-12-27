@@ -60,4 +60,16 @@ public sealed class NativeRhiInteropContractTests
             NativeAcoOptimizationFlags.StaticRootSignature |
             NativeAcoOptimizationFlags.BranchlessSdf));
     }
+
+    [Fact]
+    public void HdrFsrAndColorVisionContracts_HaveExpectedAbiSizesAndValues()
+    {
+        Assert.Equal(5U, (uint)NativeRendererTextureFormat.Rgba16Float);
+        Assert.Equal(6U, (uint)NativeRendererTextureFormat.Rgb10A2Unorm);
+        Assert.Equal(1UL << 61, NativeGamingCapabilities.HdrCompositing);
+        Assert.Equal(1UL << 62, NativeGamingCapabilities.FsrUpscalingOverlay);
+        Assert.Equal(32, Marshal.SizeOf<NativeMethods.HdrOptions>());
+        Assert.Equal(40, Marshal.SizeOf<NativeMethods.UpscaleOptions>());
+        Assert.Equal(20, Marshal.SizeOf<NativeMethods.ColorVisionOptions>());
+    }
 }

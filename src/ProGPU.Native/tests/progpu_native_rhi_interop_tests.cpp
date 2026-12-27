@@ -507,6 +507,64 @@ void test_dx12_cooked_pack_sodb_and_pipeline_library() {
     progpu_native_dx12_engine_destroy(eng);
 }
 
+void test_hdr_fsr_and_color_vision_accessibility() {
+    require(progpu::rhi::is_valid_rhi_texture_format(PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT));
+    require(progpu::rhi::is_valid_rhi_texture_format(PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM));
+    require(!progpu::rhi::is_valid_rhi_texture_format(7U));
+
+    // Create HDR10 PQ BT.2020 (RGB10A2_UNORM) DX12 engine.
+    progpu_native_dx12_engine_options opts{};
+    opts.struct_size = sizeof(opts);
+    opts.native_abi_version = PROGPU_NATIVE_ABI_VERSION;
+    opts.adapter_abi_version = PROGPU_NATIVE_DX12_ADAPTER_ABI_VERSION;
+    opts.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM;
+    opts.frames_in_flight = 3U;
+    opts.upload_ring_bytes_per_frame = 128U * 1024U;
+    opts.feature_flags = PROGPU_NATIVE_DX12_FEATURE_AGILITY_SDK | PROGPU_NATIVE_DX12_FEATURE_ENHANCED_BARRIERS;
+
+    progpu_native_dx12_engine* eng = nullptr;
+    require(progpu_native_dx12_engine_create(&opts, nullptr, &eng) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    progpu_native_hdr_options hdr{};
+    hdr.struct_size = sizeof(hdr);
+    hdr.color_space = PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020;
+    hdr.composite_mode = PROGPU_NATIVE_HDR_COMPOSITE_POST_TONEMAP;
+    hdr.paper_white_nits = 250.0F;
+    hdr.max_luminance_nits = 1000.0F;
+    hdr.min_luminance_nits = 0.005F;
+    require(progpu_native_dx12_set_hdr_options(eng, &hdr) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    // Reject out-of-range paper white.
+    hdr.paper_white_nits = 50.0F;
+    require(progpu_native_dx12_set_hdr_options(eng, &hdr) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+
+    // AMD FSR 4.1.2 Frame-Gen HUD-less overlay skips unchanged generation cleanly.
+    progpu_native_upscale_options up{};
+    up.struct_size = sizeof(up);
+    up.mode = PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS;
+    up.emit_reactive_mask = 1U;
+    up.skip_clean_frames = 1U;
+    up.preserve_upscaled_target = 1U;
+    up.reactive_mask_strength = 0.85F;
+    up.hud_layer_generation = 77U;
+    require(progpu_native_dx12_set_upscale_options(eng, &up) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(progpu_native_dx12_should_skip_hudless_frame(eng, 77U) == 1U);
+    require(progpu_native_dx12_should_skip_hudless_frame(eng, 78U) == 0U);
+    require(progpu_native_dx12_should_skip_hudless_frame(eng, 0U) == 0U);
+
+    // Accessibility colorblind Daltonization & Simulation bounds check.
+    progpu_native_color_vision_options cv{};
+    cv.struct_size = sizeof(cv);
+    cv.mode = PROGPU_NATIVE_COLOR_VISION_DEUTERANOPIA;
+    cv.simulate = 0U;
+    cv.severity = 0.75F;
+    require(progpu_native_dx12_set_color_vision_options(eng, &cv) == PROGPU_NATIVE_STATUS_SUCCESS);
+    cv.severity = 1.5F;
+    require(progpu_native_dx12_set_color_vision_options(eng, &cv) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+
+    progpu_native_dx12_engine_destroy(eng);
+}
+
 } // namespace
 
 int main() {
@@ -514,5 +572,6 @@ int main() {
     test_dx12_external_and_xbox_gdkx();
     test_vulkan_metal_and_custom_partner_spi();
     test_dx12_cooked_pack_sodb_and_pipeline_library();
+    test_hdr_fsr_and_color_vision_accessibility();
     return 0;
 }

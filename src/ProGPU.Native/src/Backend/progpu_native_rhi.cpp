@@ -291,7 +291,7 @@ parsed_scene_summary stage_scene_stream_for_rhi(
 
 bool is_valid_rhi_texture_format(std::uint32_t format) noexcept {
     return format >= PROGPU_NATIVE_TEXTURE_FORMAT_RGBA8_UNORM &&
-        format <= PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM_SRGB;
+        format <= PROGPU_NATIVE_TEXTURE_FORMAT_RGB10A2_UNORM;
 }
 
 bool is_valid_profiler_hooks(const progpu_native_profiler_hooks* hooks) noexcept {
