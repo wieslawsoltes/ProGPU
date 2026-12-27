@@ -8286,6 +8286,12 @@
       "pattern": "bool\\ valid_rect\\(const\\ progpu_native_image_rect\\&\\ rect,\\ bool\\ positive\\)\\ noexcept\\ \\{"
     },
     {
+      "id": "src.scene.semantic_image_patch_keeps_address_modes",
+      "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_image.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Scene.RootFilesPart02.progpu_native_semantic_image_patch_keeps_address_modes",
+      "pattern": "patch_kind = 0\\.0F;[^}]*color_blend_mode = static_cast<float>\\(\\s*\\(image\\.flags & PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_MASK\\) >>\\s*PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_U_SHIFT\\);\\s*patch_opacity = static_cast<float>\\(\\s*\\(image\\.flags & PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_MASK\\) >>\\s*PROGPU_NATIVE_SCENE_IMAGE_ADDRESS_V_SHIFT\\);"
+    },
+    {
       "id": "src.scene.scene_progpu_native_semantic_image_2",
       "file": "src/ProGPU.Native/src/Scene/progpu_native_semantic_image.hpp",
       "law": "ProGpuLean.Src.ProGPUNative.Scene.RootFilesPart02.progpu_native_semantic_image_semantic_image_options_type_contract",
@@ -10302,6 +10308,12 @@
       "pattern": ">\\ bytes\\.len\\(\\)\\.checked_sub\\(cursor\\)\\?\\ /\\ wire::ImagePatch::WIRE_SIZE"
     },
     {
+      "id": "src.native_scene.image_payload_patch_keeps_address_modes",
+      "file": "src/ProGPU.Rust/src/native_scene/semantic/image_payload.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.SemanticFiles.semantic_image_payload_patch_keeps_address_modes",
+      "pattern": "let address = \\|mask: u32, shift: u32\\| \\(\\(image\\.flags & mask\\) >> shift\\) as f32;[\\s\\S]*?color_blend_mode: address\\(SCENE_IMAGE_ADDRESS_U_MASK, SCENE_IMAGE_ADDRESS_U_SHIFT\\),\\s*opacity: address\\(SCENE_IMAGE_ADDRESS_V_MASK, SCENE_IMAGE_ADDRESS_V_SHIFT\\),"
+    },
+    {
       "id": "src.native_scene.native_scene_inventory_2",
       "file": "src/ProGPU.Rust/src/native_scene/semantic/inventory.rs",
       "law": "ProGpuLean.Src.ProGPURust.NativeScene.SemanticFiles.semantic_inventory_native_scene_mask_discriminants_valid",
@@ -10792,6 +10804,12 @@
       "file": "src/ProGPU.Scene/Compositor.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_release_idle_frame_textures_frees_all_once",
       "pattern": "public bool ReleaseIdleFrameTextures\\(\\)[\\s\\S]*?_msaaTexture == null && _advancedBlendScratchTexture == null && _advancedBlendSourceTexture == null[\\s\\S]*?return false;[\\s\\S]*?ReleaseMsaaResources\\(\\);[\\s\\S]*?_advancedBlendScratchTexture = null;[\\s\\S]*?_advancedBlendSourceTexture = null;[\\s\\S]*?return true;"
+    },
+    {
+      "id": "src.pro_gpu_scene.image_quad_keeps_address_modes",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_image_quad_keeps_address_modes",
+      "pattern": "var addressModeU = \\(float\\)cmd\\.TextureAddressModeU;\\s*var addressModeV = \\(float\\)cmd\\.TextureAddressModeV;[\\s\\S]*?colorBlendMode: addressModeU,\\s*patchOpacity: addressModeV,[\\s\\S]*?colorBlendMode: addressModeU,\\s*patchOpacity: addressModeV,"
     },
     {
       "id": "src.pro_gpu_scene.hit_test_index_describes",
