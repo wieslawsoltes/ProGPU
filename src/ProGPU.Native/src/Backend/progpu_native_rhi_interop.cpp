@@ -19,6 +19,7 @@ struct progpu_native_vk_engine final {
     progpu::rhi::resource_barrier_tracker barriers;
     std::vector<progpu_rhi_custom_draw_packet> scratch_packets;
     std::unordered_map<std::uint64_t, progpu_native_vk_external_image> external_images;
+    std::unordered_map<std::uint64_t, progpu_native_video_surface_desc> video_surfaces;
     std::uint64_t recorded_frames = 0U;
     std::uint64_t recorded_draw_packets = 0U;
 };
@@ -31,6 +32,7 @@ struct progpu_native_mtl_engine final {
     progpu::rhi::upload_ring_arena upload_ring;
     std::vector<progpu_rhi_custom_draw_packet> scratch_packets;
     std::unordered_map<std::uint64_t, progpu_native_mtl_external_texture> external_textures;
+    std::unordered_map<std::uint64_t, progpu_native_video_surface_desc> video_surfaces;
     std::uint64_t recorded_frames = 0U;
     std::uint64_t recorded_draw_packets = 0U;
 };
@@ -515,6 +517,58 @@ progpu_native_status progpu_native_custom_rhi_get_stats(
     stats->bound_external_images = 0U;
     stats->upload_ring_capacity_bytes = engine->upload_ring.total_capacity_bytes();
     stats->upload_ring_peak_bytes = engine->upload_ring.peak_used_bytes();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+namespace {
+
+bool validate_video_desc(const progpu_native_video_surface_desc* video) noexcept {
+    if (video == nullptr ||
+        video->struct_size < sizeof(progpu_native_video_surface_desc) ||
+        video->resource_id == 0U ||
+        (video->pixel_format != PROGPU_NATIVE_VIDEO_FORMAT_NV12 &&
+         video->pixel_format != PROGPU_NATIVE_VIDEO_FORMAT_P010) ||
+        video->color_matrix > PROGPU_NATIVE_VIDEO_MATRIX_BT2020 ||
+        video->transfer_function > PROGPU_NATIVE_VIDEO_TRANSFER_HLG ||
+        video->full_range > 1U ||
+        video->width < 2U || video->height < 2U ||
+        (video->width & 1U) != 0U || (video->height & 1U) != 0U ||
+        !std::isfinite(video->max_cll_nits) || !std::isfinite(video->max_fall_nits) ||
+        video->max_cll_nits < 0.0F || video->max_fall_nits < 0.0F ||
+        (video->shared_handle_or_fd == 0U &&
+         (video->y_plane_handle == 0U || video->uv_plane_handle == 0U))) {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+progpu_native_status progpu_native_vk_import_external_video_surface(
+    progpu_native_vk_engine* engine,
+    const progpu_native_video_surface_desc* video) {
+    if (engine == nullptr || !validate_video_desc(video)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        engine->video_surfaces[video->resource_id] = *video;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    }
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_mtl_import_iosurface_video(
+    progpu_native_mtl_engine* engine,
+    const progpu_native_video_surface_desc* video) {
+    if (engine == nullptr || !validate_video_desc(video)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        engine->video_surfaces[video->resource_id] = *video;
+    } catch (const std::bad_alloc&) {
+        return PROGPU_NATIVE_STATUS_OUT_OF_MEMORY;
+    }
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 

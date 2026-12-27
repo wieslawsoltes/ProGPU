@@ -275,3 +275,42 @@ pub unsafe fn dx12_should_skip_hudless_frame(
     // SAFETY: Caller guarantees `engine` is valid.
     unsafe { gaming::progpu_native_dx12_should_skip_hudless_frame(engine, hud_layer_generation) != 0 }
 }
+
+/// Imports a zero-copy NV12 or P010 HDR10 shared video surface into a DX12 engine.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_dx12_engine` pointer.
+pub unsafe fn dx12_import_shared_video_surface(
+    engine: *mut gaming::progpu_native_dx12_engine,
+    mut desc: gaming::progpu_native_video_surface_desc,
+) -> progpu::progpu_native_status {
+    desc.struct_size = core::mem::size_of::<gaming::progpu_native_video_surface_desc>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid.
+    unsafe { gaming::progpu_native_dx12_import_shared_video_surface(engine, &desc) }
+}
+
+/// Imports a zero-copy NV12 or P010 DMA-BUF/VkImage video surface into a Vulkan external engine.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_vk_engine` pointer.
+pub unsafe fn vk_import_external_video_surface(
+    engine: *mut gaming::progpu_native_vk_engine,
+    mut desc: gaming::progpu_native_video_surface_desc,
+) -> progpu::progpu_native_status {
+    desc.struct_size = core::mem::size_of::<gaming::progpu_native_video_surface_desc>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid.
+    unsafe { gaming::progpu_native_vk_import_external_video_surface(engine, &desc) }
+}
+
+/// Imports a zero-copy NV12 or P010 IOSurface video into a Metal external engine.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_mtl_engine` pointer.
+pub unsafe fn mtl_import_iosurface_video(
+    engine: *mut gaming::progpu_native_mtl_engine,
+    mut desc: gaming::progpu_native_video_surface_desc,
+) -> progpu::progpu_native_status {
+    desc.struct_size = core::mem::size_of::<gaming::progpu_native_video_surface_desc>() as u32;
+    // SAFETY: Caller guarantees `engine` is valid.
+    unsafe { gaming::progpu_native_mtl_import_iosurface_video(engine, &desc) }
+}

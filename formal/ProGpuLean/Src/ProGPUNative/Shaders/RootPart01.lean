@@ -220,4 +220,31 @@ theorem color_vision_matrix_rows_and_dalton_clamped (r g b : Nat)
     (2126 * r + 7152 * g + 722 * b) / 10000 ≤ 10000 := by
   refine ⟨rfl, by omega⟩
 
+/-- `src/ProGPU.Native/Shaders/NativeVideoYuvSurface.wgsl`: even 4:2:0 NV12/P010 luma dimensions
+    `(2*w, 2*h)` have exact half-resolution chroma `(w, h)` and P010 uses exactly 2x the bytes
+    of NV12 (`6 * w * h` vs `12 * w * h`). -/
+theorem video_yuv_420_plane_bytes_and_range_bounds (w h : Nat) :
+    let lumaW := 2 * w
+    let lumaH := 2 * h
+    let nv12Bytes := lumaW * lumaH + (lumaW / 2) * (lumaH / 2) * 2
+    let p010Bytes := nv12Bytes * 2
+    lumaW / 2 = w ∧ lumaH / 2 = h ∧ nv12Bytes = 6 * w * h ∧ p010Bytes = 12 * w * h := by
+  dsimp only
+  have h1 : 2 * w / 2 = w := by omega
+  have h2 : 2 * h / 2 = h := by omega
+  rw [h1, h2]
+  refine ⟨rfl, rfl, ?_, ?_⟩
+  · have : 2 * w * (2 * h) = 4 * (w * h) := by
+      calc 2 * w * (2 * h) = (2 * 2) * (w * h) := by ac_rfl
+        _ = 4 * (w * h) := rfl
+    have : w * h * 2 = 2 * (w * h) := by ac_rfl
+    have : 6 * w * h = 6 * (w * h) := by ac_rfl
+    omega
+  · have : 2 * w * (2 * h) = 4 * (w * h) := by
+      calc 2 * w * (2 * h) = (2 * 2) * (w * h) := by ac_rfl
+        _ = 4 * (w * h) := rfl
+    have : w * h * 2 = 2 * (w * h) := by ac_rfl
+    have : 12 * w * h = 12 * (w * h) := by ac_rfl
+    omega
+
 end ProGpuLean.Src.ProGPUNative.Shaders.RootPart01

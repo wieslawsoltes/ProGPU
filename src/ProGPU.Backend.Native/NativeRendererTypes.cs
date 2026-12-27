@@ -46,6 +46,30 @@ public static class NativeGamingCapabilities
     public const ulong CustomRhiSpi = 1UL << 60;
     public const ulong HdrCompositing = 1UL << 61;
     public const ulong FsrUpscalingOverlay = 1UL << 62;
+    public const ulong Nv12P010VideoImport = 1UL << 63;
+}
+
+/// <summary>Zero-copy hardware video pixel format (Epic E6.3).</summary>
+public enum NativeVideoPixelFormat : uint
+{
+    Nv12 = 1,
+    P010 = 2
+}
+
+/// <summary>YCbCr-to-RGB color matrix selector (Epic E6.3).</summary>
+public enum NativeVideoColorMatrix : uint
+{
+    Bt601 = 0,
+    Bt709 = 1,
+    Bt2020 = 2
+}
+
+/// <summary>Video transfer function selector (Epic E6.3).</summary>
+public enum NativeVideoTransfer : uint
+{
+    SdrBt709 = 0,
+    St2084Pq = 1,
+    Hlg = 2
 }
 
 /// <summary>HDR target color space selector (Epic E3.1-E3.2).</summary>

@@ -565,6 +565,69 @@ void test_hdr_fsr_and_color_vision_accessibility() {
     progpu_native_dx12_engine_destroy(eng);
 }
 
+void test_zero_copy_nv12_p010_video_import() {
+    progpu_native_dx12_engine_options dx_opts{};
+    dx_opts.struct_size = sizeof(dx_opts);
+    dx_opts.native_abi_version = PROGPU_NATIVE_ABI_VERSION;
+    dx_opts.adapter_abi_version = PROGPU_NATIVE_DX12_ADAPTER_ABI_VERSION;
+    dx_opts.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT;
+    dx_opts.frames_in_flight = 3U;
+    dx_opts.upload_ring_bytes_per_frame = 128U * 1024U;
+    progpu_native_dx12_engine* dx_eng = nullptr;
+    require(progpu_native_dx12_engine_create(&dx_opts, nullptr, &dx_eng) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    progpu_native_video_surface_desc p010{};
+    p010.struct_size = sizeof(p010);
+    p010.pixel_format = PROGPU_NATIVE_VIDEO_FORMAT_P010;
+    p010.color_matrix = PROGPU_NATIVE_VIDEO_MATRIX_BT2020;
+    p010.transfer_function = PROGPU_NATIVE_VIDEO_TRANSFER_ST2084_PQ;
+    p010.full_range = 0U;
+    p010.width = 3840U;
+    p010.height = 2160U;
+    p010.max_cll_nits = 1000.0F;
+    p010.max_fall_nits = 400.0F;
+    p010.resource_id = 9001U;
+    p010.generation = 1U;
+    p010.shared_handle_or_fd = 0xCAFE0001ULL;
+    require(progpu_native_dx12_import_shared_video_surface(dx_eng, &p010) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(progpu_native_dx12_unbind_video_surface(dx_eng, 9001U) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    // Odd 4:2:0 width must fail closed.
+    p010.width = 3841U;
+    require(progpu_native_dx12_import_shared_video_surface(dx_eng, &p010) == PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    p010.width = 3840U;
+    progpu_native_dx12_engine_destroy(dx_eng);
+
+    // Vulkan DMA-BUF NV12 & Metal IOSurface P010 import tests.
+    progpu_native_vk_external_options vk_opts{};
+    vk_opts.struct_size = sizeof(vk_opts);
+    vk_opts.native_abi_version = PROGPU_NATIVE_ABI_VERSION;
+    vk_opts.interop_abi_version = PROGPU_NATIVE_RHI_INTEROP_ABI_VERSION;
+    vk_opts.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM;
+    vk_opts.vk_device = 0xAA01U;
+    vk_opts.vk_queue = 0xAA02U;
+    vk_opts.frames_in_flight = 3U;
+    vk_opts.upload_ring_bytes_per_frame = 64U * 1024U;
+    progpu_native_vk_engine* vk_eng = nullptr;
+    require(progpu_native_vk_engine_create_external(&vk_opts, &vk_eng) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(progpu_native_vk_import_external_video_surface(vk_eng, &p010) == PROGPU_NATIVE_STATUS_SUCCESS);
+    progpu_native_vk_engine_destroy(vk_eng);
+
+    progpu_native_mtl_external_options mtl_opts{};
+    mtl_opts.struct_size = sizeof(mtl_opts);
+    mtl_opts.native_abi_version = PROGPU_NATIVE_ABI_VERSION;
+    mtl_opts.interop_abi_version = PROGPU_NATIVE_RHI_INTEROP_ABI_VERSION;
+    mtl_opts.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_RGBA16_FLOAT;
+    mtl_opts.mtl_device = 0xDD01U;
+    mtl_opts.mtl_command_queue = 0xDD02U;
+    mtl_opts.frames_in_flight = 3U;
+    mtl_opts.upload_ring_bytes_per_frame = 64U * 1024U;
+    progpu_native_mtl_engine* mtl_eng = nullptr;
+    require(progpu_native_mtl_engine_create_external(&mtl_opts, &mtl_eng) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(progpu_native_mtl_import_iosurface_video(mtl_eng, &p010) == PROGPU_NATIVE_STATUS_SUCCESS);
+    progpu_native_mtl_engine_destroy(mtl_eng);
+}
+
 } // namespace
 
 int main() {
@@ -573,5 +636,6 @@ int main() {
     test_vulkan_metal_and_custom_partner_spi();
     test_dx12_cooked_pack_sodb_and_pipeline_library();
     test_hdr_fsr_and_color_vision_accessibility();
+    test_zero_copy_nv12_p010_video_import();
     return 0;
 }

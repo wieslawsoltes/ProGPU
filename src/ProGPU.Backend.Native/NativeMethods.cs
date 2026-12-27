@@ -1090,6 +1090,30 @@ internal static unsafe partial class NativeMethods
         nint engine,
         ulong hudLayerGeneration);
 
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_import_shared_video_surface")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ImportSharedVideoSurface(
+        nint engine,
+        VideoSurfaceDesc* video);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_unbind_video_surface")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12UnbindVideoSurface(
+        nint engine,
+        ulong resourceId);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_vk_import_external_video_surface")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus VkImportExternalVideoSurface(
+        nint engine,
+        VideoSurfaceDesc* video);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_mtl_import_iosurface_video")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus MtlImportIosurfaceVideo(
+        nint engine,
+        VideoSurfaceDesc* video);
+
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_rhi_interop_get_abi_version")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint GetRhiInteropAbiVersion();
