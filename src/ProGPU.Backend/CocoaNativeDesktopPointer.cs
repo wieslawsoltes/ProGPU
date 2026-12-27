@@ -47,6 +47,104 @@ internal static unsafe partial class CocoaNativeDesktopPointer
         }
     }
 
+    /// <summary>A screen as AppKit describes it: the origin is the primary screen's bottom left, and Y goes up.</summary>
+    internal readonly record struct CocoaScreen(
+        uint Id,
+        string? Name,
+        CocoaMenuRect Frame,
+        CocoaMenuRect VisibleFrame,
+        double Scale);
+
+    /// <summary>Every screen AppKit knows, whether or not its display is awake.</summary>
+    internal static bool TryGetScreens(out IReadOnlyList<NativeDesktopScreenInfo> screens)
+    {
+        screens = [];
+        if (RuntimeInformation.ProcessArchitecture is not (Architecture.Arm64 or Architecture.X64) ||
+            typeof(CocoaNativeDesktopPointer).IsCollectible ||
+            !NativeLibrary.TryLoad("/System/Library/Frameworks/AppKit.framework/AppKit", out _))
+            return false;
+
+        nint poolClass = Class("NSAutoreleasePool\0"u8);
+        nint screenClass = Class("NSScreen\0"u8);
+        if (poolClass == 0 || screenClass == 0)
+            return false;
+
+        nint pool = Send(Send(poolClass, "alloc\0"u8), "init\0"u8);
+        if (pool == 0)
+            return false;
+
+        try
+        {
+            nint array = Send(screenClass, "screens\0"u8);
+            nint numberKey = MessageObjectText(Class("NSString\0"u8), Selector("stringWithUTF8String:\0"u8), "NSScreenNumber\0"u8);
+            nuint count = array == 0 ? 0 : (nuint)Send(array, "count\0"u8);
+            var found = new List<CocoaScreen>();
+            for (nuint index = 0; index < count; index++)
+            {
+                nint screen = MessageObjectIndex(array, Selector("objectAtIndex:\0"u8), index);
+                nint number = MessageObjectObject(Send(screen, "deviceDescription\0"u8), Selector("objectForKey:\0"u8), numberKey);
+                nint name = Send(screen, "localizedName\0"u8);
+                found.Add(new CocoaScreen(
+                    number == 0 ? 0 : (uint)Send(number, "unsignedIntValue\0"u8),
+                    name == 0 ? null : Marshal.PtrToStringUTF8(Send(name, "UTF8String\0"u8)),
+                    ReadRect(screen, "frame\0"u8),
+                    ReadRect(screen, "visibleFrame\0"u8),
+                    MessageDouble(screen, Selector("backingScaleFactor\0"u8))));
+            }
+
+            screens = MapScreens(found);
+            return screens.Count != 0;
+        }
+        finally
+        {
+            MessageVoid(pool, Selector("release\0"u8));
+        }
+    }
+
+    /// <summary>
+    /// The same screens in desktop coordinates. The first one is the primary screen, whichever has the focus; a screen
+    /// without a usable frame is left out.
+    /// </summary>
+    internal static IReadOnlyList<NativeDesktopScreenInfo> MapScreens(IReadOnlyList<CocoaScreen> screens)
+    {
+        var result = new List<NativeDesktopScreenInfo>(screens.Count);
+        foreach (CocoaScreen screen in screens)
+        {
+            CocoaMenuRect primary = screens[0].Frame;
+            if (!TryMapRect(screen.Frame, primary, out NativeWindowPoint position, out NativeWindowSize size))
+                continue;
+            if (!TryMapRect(screen.VisibleFrame, primary, out NativeWindowPoint workPosition, out NativeWindowSize workSize))
+                (workPosition, workSize) = (position, size);
+            result.Add(new NativeDesktopScreenInfo(screen.Id, screen.Name, position, size, workPosition, workSize,
+                screen.Scale is > 0 and <= 8 ? screen.Scale : 1, IsPrimary: result.Count == 0));
+        }
+        return result;
+    }
+
+    private static bool TryMapRect(
+        CocoaMenuRect rect,
+        CocoaMenuRect primaryFrame,
+        out NativeWindowPoint position,
+        out NativeWindowSize size)
+    {
+        position = default;
+        size = default;
+        if (!(rect.Width > 0 && rect.Height > 0) ||
+            !TryRoundCoordinate(rect.Width, out int width) || !TryRoundCoordinate(rect.Height, out int height) ||
+            !TryMapToDesktop(new CocoaMenuPoint(rect.X, rect.Y + rect.Height), primaryFrame, out position))
+            return false;
+        size = new NativeWindowSize(width, height);
+        return true;
+    }
+
+    private static CocoaMenuRect ReadRect(nint receiver, ReadOnlySpan<byte> selector)
+    {
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            return MessageRect(receiver, Selector(selector));
+        MessageRectStret(out CocoaMenuRect rect, receiver, Selector(selector));
+        return rect;
+    }
+
     internal static bool TryMapToDesktop(
         CocoaMenuPoint nativePoint,
         CocoaMenuRect primaryFrame,
@@ -123,4 +221,22 @@ internal static unsafe partial class CocoaNativeDesktopPointer
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial void MessageVoid(nint receiver, nint selector);
+
+    private static nint MessageObjectText(nint receiver, nint selector, ReadOnlySpan<byte> text)
+    {
+        fixed (byte* value = text)
+            return MessageObjectObject(receiver, selector, (nint)value);
+    }
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial nint MessageObjectObject(nint receiver, nint selector, nint argument);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial nint MessageObjectIndex(nint receiver, nint selector, nuint index);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial double MessageDouble(nint receiver, nint selector);
 }

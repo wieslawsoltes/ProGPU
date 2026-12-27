@@ -25,44 +25,62 @@ pub(super) fn quadratic(a: f32, b: f32, c: f32) -> Roots {
     }
     result
 }
-fn shader_cbrt(value: f32) -> f32 {
-    if value < 0.0 {
-        -(-value).powf(1.0 / 3.0)
+pub(super) const CURVE_ROOT_STEPS: usize = 8;
+/// The cubic with these Bernstein values, at `t`.
+///
+/// A cubic crosses the sample row where the cubic with the Bernstein values of y - sample_y is
+/// zero. Closed-form roots lose the crossings of nearly straight curves to rounding, which leaves
+/// a row's winding open and draws a line across the glyph. The curve is split where it turns in y
+/// instead: whether a part crosses the row follows from the side of its two ends alone,
+/// neighbouring parts share an end, and the ends of the curve are compared as those of a line
+/// are. The crossings of a closed contour therefore cancel whatever the rounding is.
+pub(super) fn cubic_value(k: [f32; 4], t: f32) -> f32 {
+    let s = 1.0 - t;
+    ((k[0] * s + 3.0 * k[1] * t) * s + 3.0 * k[2] * t * t) * s + k[3] * t * t * t
+}
+/// The parameters where the cubic turns, in order. One that is absent is 0.
+pub(super) fn cubic_turns(k: [f32; 4]) -> [f32; 2] {
+    let d0 = k[1] - k[0];
+    let d1 = k[2] - k[1];
+    let d2 = k[3] - k[2];
+    let discriminant = d1 * d1 - d0 * d2;
+    if discriminant <= 0.0 {
+        return [0.0, 0.0];
+    }
+    // Roots of d0 (1-t)^2 + 2 d1 t (1-t) + d2 t^2 as t / (1-t), without cancellation.
+    let sign = if d1 >= 0.0 { 1.0 } else { -1.0 };
+    let q = -(d1 + sign * discriminant.sqrt());
+    let first = if q * d2 > 0.0 { q / (q + d2) } else { 0.0 };
+    let second = if q * d0 > 0.0 { d0 / (d0 + q) } else { 0.0 };
+    if second < first {
+        [second, first]
     } else {
-        value.powf(1.0 / 3.0)
+        [first, second]
     }
 }
-pub(super) fn cubic(a_in: f32, b_in: f32, c_in: f32, d_in: f32) -> Roots {
-    if a_in.abs() < 0.00001 {
-        return quadratic(b_in, c_in, d_in);
+/// The crossing between two parameters whose values lie on different sides of zero.
+pub(super) fn cubic_root_between(k: [f32; 4], start: f32, end: f32, rising: bool) -> f32 {
+    let mut low = start;
+    let mut high = end;
+    let mut t = 0.5 * (start + end);
+    for _ in 0..CURVE_ROOT_STEPS {
+        let value = cubic_value(k, t);
+        if (value <= 0.0) == rising {
+            low = t;
+        } else {
+            high = t;
+        }
+        let s = 1.0 - t;
+        let slope =
+            3.0 * ((k[1] - k[0]) * s * s + 2.0 * (k[2] - k[1]) * s * t + (k[3] - k[2]) * t * t);
+        let next = t - value / if slope == 0.0 { 1.0 } else { slope };
+        t = if slope != 0.0 && (low..=high).contains(&next) {
+            next
+        } else {
+            0.5 * (low + high)
+        };
     }
-    let mut result = Roots::default();
-    let a = b_in / a_in;
-    let b = c_in / a_in;
-    let c = d_in / a_in;
-    let p = b - a * a / 3.0;
-    let q = c - a * b / 3.0 + 2.0 * a * a * a / 27.0;
-    let discriminant = q * q / 4.0 + p * p * p / 27.0;
-    if discriminant > 0.0 {
-        let root = discriminant.sqrt();
-        let u = shader_cbrt(-q / 2.0 + root);
-        let v = shader_cbrt(-q / 2.0 - root);
-        result.values[0] = u + v - a / 3.0;
-        result.count = 1;
-    } else if p < 0.0 {
-        let pi = std::f32::consts::PI;
-        let radius = 2.0 * (-p / 3.0).sqrt();
-        let ratio = (-q / (2.0 * (-p * p * p / 27.0).sqrt())).clamp(-1.0, 1.0);
-        let theta = ratio.acos();
-        result.values[0] = radius * (theta / 3.0).cos() - a / 3.0;
-        result.values[1] = radius * ((theta + 2.0 * pi) / 3.0).cos() - a / 3.0;
-        result.values[2] = radius * ((theta + 4.0 * pi) / 3.0).cos() - a / 3.0;
-        result.count = 3;
-    } else {
-        result.values[0] = -a / 3.0;
-        result.count = 1;
-    }
-    result
+    t
 }
 pub(super) fn valid(t: f32, derivative_y: f32, sample_y: f32, start_y: f32, end_y: f32) -> bool {
     if t < 0.005 {

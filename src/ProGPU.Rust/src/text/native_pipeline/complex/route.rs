@@ -27,6 +27,11 @@ impl NativeShapingRoute {
             arabic_shaper: self.arabic_joining,
         }
     }
+    /// Whether the Arabic stages apply the joining forms. The Universal Shaping
+    /// Engine applies the forms of a joining script in its own stages.
+    pub(super) fn arabic_stages(self) -> bool {
+        self.arabic_joining && self.complex != NativeComplexKind::Use
+    }
 }
 fn has(font: &SfntFace, table: Tag, offset: usize, requested: Tag) -> bool {
     let Some(table) = font.table(table) else {
@@ -69,6 +74,13 @@ const USE: &[[u8; 4]] = &[
     *b"maka", *b"medf", *b"sogo", *b"sogd", *b"elym", *b"nand", *b"hmnp", *b"wcho", *b"chrs",
     *b"diak", *b"kits", *b"yezi", *b"cpmn", *b"ougr", *b"tnsa", *b"toto", *b"vith", *b"kawi",
     *b"nagm",
+];
+/// The scripts that Unicode writes from right to left.
+const RIGHT_TO_LEFT: &[[u8; 4]] = &[
+    *b"arab", *b"hebr", *b"syrc", *b"thaa", *b"nkoo", *b"adlm", *b"rohg", *b"cprt", *b"khar",
+    *b"phnx", *b"lydi", *b"avst", *b"armi", *b"phli", *b"prti", *b"sarb", *b"orkh", *b"samr",
+    *b"mand", *b"merc", *b"mero", *b"mani", *b"mend", *b"nbat", *b"narb", *b"palm", *b"phlp",
+    *b"hatr", *b"sogo", *b"sogd", *b"elym", *b"chrs", *b"yezi", *b"ougr", *b"gara", *b"sidt",
 ];
 pub(super) fn joining(script: Tag) -> bool {
     [
@@ -124,11 +136,7 @@ pub fn resolve_native_shaping_route(
     };
     let direction = if requested != GposDirection::Unspecified {
         requested
-    } else if [
-        *b"arab", *b"hebr", *b"syrc", *b"thaa", *b"nkoo", *b"adlm", *b"rohg",
-    ]
-    .contains(&script.bytes())
-    {
+    } else if RIGHT_TO_LEFT.contains(&script.bytes()) {
         GposDirection::RightToLeft
     } else {
         GposDirection::LeftToRight

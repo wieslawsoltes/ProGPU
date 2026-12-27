@@ -96,6 +96,42 @@ theorem glyph_atlas_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.File
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- How many regions of one size the shelf packer of `TryAllocateAtlasRegion` places in a square atlas: the
+    first region starts two texels in on both axes and every region is followed by two more. -/
+def atlasRegionCapacity (atlasSize width height : Nat) : Nat :=
+  ((atlasSize - 2) / (width + 2)) * ((atlasSize - 2) / (height + 2))
+
+/-- Whether a color bitmap refused in frame `missFrame` is tried again in `frame`. `regions` are the color
+    regions of the atlas as (frame last drawn in, width, height). Only a region no glyph of this frame draws
+    can be taken, and only one that is large enough. -/
+def retriesColorBitmap (missFrame frame width height : Nat) (regions : List (Nat × Nat × Nat)) : Bool :=
+  missFrame != frame &&
+    regions.any (fun region => region.1 != frame && decide (width ≤ region.2.1) && decide (height ≤ region.2.2))
+
+/-- `src/ProGPU.Text/GlyphAtlas.cs` (L41-L1748): the color atlas maximum of 2048 holds
+    210 bitmaps of 136x128, the size of every Noto Color Emoji bitmap, where 512 held 9. A color bitmap that
+    found no room is tried again only in a later frame and only when a region can be taken, which is never one
+    drawn in the current frame; when every region is drawn in the current frame nothing is tried and the bitmap
+    is not decoded again. -/
+theorem glyph_atlas_color_bitmap_capacity_and_retry
+    (missFrame frame width height : Nat) (regions : List (Nat × Nat × Nat)) :
+    atlasRegionCapacity 512 136 128 = 9 ∧ atlasRegionCapacity 2048 136 128 = 210 ∧
+    retriesColorBitmap frame frame width height regions = false ∧
+    (retriesColorBitmap missFrame frame width height regions = true →
+      ∃ region ∈ regions, region.1 ≠ frame ∧ width ≤ region.2.1 ∧ height ≤ region.2.2) ∧
+    ((∀ region ∈ regions, region.1 = frame) →
+      retriesColorBitmap missFrame frame width height regions = false) := by
+  refine ⟨by decide, by decide, by simp [retriesColorBitmap], ?_, ?_⟩
+  · intro hretry
+    simp only [retriesColorBitmap, Bool.and_eq_true, List.any_eq_true, bne_iff_ne, ne_eq,
+      decide_eq_true_eq] at hretry
+    obtain ⟨_, region, hmember, ⟨hstale, hwidth⟩, hheight⟩ := hretry
+    exact ⟨region, hmember, hstale, hwidth, hheight⟩
+  · intro hinuse
+    simp only [retriesColorBitmap, Bool.and_eq_false_iff, bne_eq_false_iff_eq, List.any_eq_false,
+      Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, not_and]
+    exact Or.inr (fun region hmember hstale => absurd (hinuse region hmember) hstale.1)
+
 /-- `src/ProGPU.Text/HintedGlyphGeometry.cs` (L27-L47): HintedGlyphGeometry.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed. -/
 theorem hinted_glyph_geometry_lifecycle_close_fail_closed (s : ProGpuLean.Core.Models.FileInvariants.LifecycleState) :
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s).isOpen = false ∧

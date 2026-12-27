@@ -139,7 +139,15 @@ pub(super) fn advance(glyph: ShapingGlyph, scale: f32, width: f32, tabs: NativeT
     if remainder < 0.0 {
         remainder += f64::from(tabs.interval);
     }
-    let value = (f64::from(tabs.interval) - remainder) as f32;
+    let mut distance = f64::from(tabs.interval) - remainder;
+    // The position is a rounded sum, so a line that stands on a tab stop can be a
+    // little before it. That is the stop itself: the tab goes on to the next one.
+    let largest = width.abs().max(tabs.origin.abs()).max(tabs.interval);
+    let rounding = 4.0 * f64::from(f32::EPSILON) * f64::from(largest);
+    if distance <= rounding {
+        distance += f64::from(tabs.interval);
+    }
+    let value = distance as f32;
     if (width + value).is_finite() && width + value > width {
         value
     } else {

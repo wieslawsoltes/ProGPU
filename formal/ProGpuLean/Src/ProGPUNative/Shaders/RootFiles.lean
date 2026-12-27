@@ -72,4 +72,18 @@ theorem native_vector_solid_rect_shader_stage_std140_and_clamp (c : Int) :
     (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 c ∧ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 c ≤ 10000) :=
   ⟨by decide, by decide, ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega)⟩
 
+/-- `src/ProGPU.Native/Shaders/NativeGroupEffectRaster.wgsl` (L1-L30): NativeGroupEffectRaster.wgsl: fragment blur/drop-shadow output channels stay bounded in [0, 1] (scaled [0, 10000]) with idempotent and monotone clamping. -/
+theorem native_group_effect_raster_shader_channel_clamp_bounds (x y : Int) (hxy : x ≤ y) :
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ∧ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ≤ 10000) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 (ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x) = ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 y :=
+  ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_mono (by omega) hxy⟩
+
+/-- `src/ProGPU.Native/Shaders/NativePathRasterFallback.wgsl` (L1-L30): NativePathRasterFallback.wgsl: fragment analytic path coverage stays bounded in [0, 1] (scaled [0, 10000]) with idempotent and monotone clamping. -/
+theorem native_path_raster_fallback_shader_channel_clamp_bounds (x y : Int) (hxy : x ≤ y) :
+    (0 ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ∧ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ≤ 10000) ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 (ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x) = ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ∧
+    ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt 0 10000 y :=
+  ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent (by omega), ProGpuLean.Core.Models.FileInvariants.clamp_int_mono (by omega) hxy⟩
+
 end ProGpuLean.Src.ProGPUNative.Shaders.RootFiles

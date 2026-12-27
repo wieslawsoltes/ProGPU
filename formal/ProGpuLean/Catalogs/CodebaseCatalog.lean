@@ -43,7 +43,7 @@ private def cbChunk0 : List CodebaseUnit := [
   ⟨"src/ProGPU.Avalonia.SilkNet", .sceneCompositor, 19, "ProGpuLean.Src.ProGPUAvaloniaSilkNet.Root.silknet_fb_growth_ge_req_and_no_overflow"⟩,
   ⟨"src/ProGPU.Avalonia.SilkNet.V11", .sceneCompositor, 1, "ProGpuLean.Src.ProGPUAvaloniaSilkNetV11.Root.avalonia_silknet_v11_contract_valid"⟩,
   ⟨"src/ProGPU.Avalonia.Skia.BinaryCompatibility", .imagingArchive, 1, "ProGpuLean.Src.ProGPUAvaloniaSkiaBinaryCompatibility.Root.avalonia_skia_compat_forwards_complete_and_unique"⟩,
-  ⟨"src/ProGPU.Backend", .backendsRuntime, 145, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
+  ⟨"src/ProGPU.Backend", .backendsRuntime, 155, "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"⟩,
   ⟨"src/ProGPU.Backend.Dawn", .backendsRuntime, 17, "ProGpuLean.Src.ProGPUBackendDawn.Root.dawn_present_mode_in_inventory"⟩
 ]
 
@@ -70,8 +70,8 @@ private def cbChunk2 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native.Benchmarks", .samplesTestsBench, 20, "ProGpuLean.Src.ProGPUNativeBenchmarks.Root.benchmarks_stereo_interleave_disjoint_in_bounds"⟩,
   ⟨"src/ProGPU.Native.ManagedSample", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUNativeManagedSample.Root.managed_sample_dims_positive_and_exact_half"⟩,
   ⟨"src/ProGPU.Native.Sdk", .backendsRuntime, 1, "ProGpuLean.Src.ProGPUNativeSdk.Root.native_sdk_archive_only_policy"⟩,
-  ⟨"src/ProGPU.Native/Shaders", .shaders, 20, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
-  ⟨"src/ProGPU.Native/browser", .backendsRuntime, 12, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
+  ⟨"src/ProGPU.Native/Shaders", .shaders, 22, "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.gpu_solid_box_clip_flags_offset_60"⟩,
+  ⟨"src/ProGPU.Native/browser", .backendsRuntime, 14, "ProGpuLean.Src.ProGPUNative.Browser.Root.native_browser_readback_row_256_aligned"⟩,
   ⟨"src/ProGPU.Native/browser/npm", .backendsRuntime, 8, "ProGpuLean.Src.ProGPUNative.Browser.Npm.Root.browser_writer_grow_rejects_over_64mib"⟩,
   ⟨"src/ProGPU.Native/include", .coreAbi, 28, "ProGpuLean.Src.ProGPUNative.Include.Root.native_include_conv_kernel_indices_in_bounds"⟩,
   ⟨"src/ProGPU.Native/src/Backend", .sceneCompositor, 79, "ProGpuLean.Src.ProGPUNative.Backend.Root.buffer_capacity_encloses_required"⟩,
@@ -81,7 +81,7 @@ private def cbChunk2 : List CodebaseUnit := [
 
 private def cbChunk3 : List CodebaseUnit := [
   ⟨"src/ProGPU.Native/src/Geometry", .geometryRayTracing, 11, "ProGpuLean.Src.ProGPUNative.Geometry.Root.native_geometry_dash_effective_count_even"⟩,
-  ⟨"src/ProGPU.Native/src/HitTesting", .geometryRayTracing, 5, "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"⟩,
+  ⟨"src/ProGPU.Native/src/HitTesting", .geometryRayTracing, 6, "ProGpuLean.Src.ProGPUNative.HitTesting.Root.hit_bvh_forward_child_acyclic"⟩,
   ⟨"src/ProGPU.Native/src/Image", .imagingArchive, 14, "ProGpuLean.Src.ProGPUNative.Image.Root.native_image_png_paeth_range_and_roundtrip"⟩,
   ⟨"src/ProGPU.Native/src/Mil", .sceneCompositor, 5, "ProGpuLean.Src.ProGPUNative.Mil.Root.native_mil_cache_raster_axis_bounded"⟩,
   ⟨"src/ProGPU.Native/src/Scene", .sceneCompositor, 82, "ProGpuLean.Src.ProGPUNative.Scene.Root.path_bool_flag_pack_injective"⟩,
@@ -137,7 +137,7 @@ private def cbChunk6 : List CodebaseUnit := [
   ⟨"src/ProGPU.Samples.iOS", .samplesTestsBench, 1, "ProGpuLean.Src.ProGPUSamplesIOS.Root.samples_ios_release_device_is_pure_aot"⟩,
   ⟨"src/ProGPU.Scene", .sceneCompositor, 107, "ProGpuLean.Src.ProGPUScene.Root.path_atlas_exact_f32_bound"⟩,
   ⟨"src/ProGPU.Scene.Native", .sceneCompositor, 15, "ProGpuLean.Src.ProGPUSceneNative.Root.scene_arena_slice_in_bounds"⟩,
-  ⟨"src/ProGPU.Tests", .samplesTestsBench, 479, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
+  ⟨"src/ProGPU.Tests", .samplesTestsBench, 484, "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"⟩,
   ⟨"src/ProGPU.Tests.Headless", .samplesTestsBench, 22, "ProGpuLean.Src.ProGPUTestsHeadless.Root.tests_headless_adler32_pack_lossless"⟩,
   ⟨"src/ProGPU.Text", .textStack, 61, "ProGpuLean.Src.ProGPUText.Root.gsub_extension_forbids_self_recursion"⟩,
   ⟨"src/ProGPU.Text.Shaping", .textStack, 3, "ProGpuLean.Src.ProGPUTextShaping.Root.text_shaping_buffer_growth_bounded"⟩,
