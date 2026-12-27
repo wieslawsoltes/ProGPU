@@ -83,7 +83,9 @@ public:
         case WGPUTextureFormat_RGBA8Unorm:
         case WGPUTextureFormat_RGBA8UnormSrgb:
         case WGPUTextureFormat_BGRA8Unorm:
-        case WGPUTextureFormat_BGRA8UnormSrgb: texel_bytes = 4U; break;
+        case WGPUTextureFormat_BGRA8UnormSrgb:
+        case WGPUTextureFormat_RGB10A2Unorm: texel_bytes = 4U; break;
+        case WGPUTextureFormat_RGBA16Float: texel_bytes = 8U; break;
         case WGPUTextureFormat_RGBA32Uint: texel_bytes = 16U; break;
         default: break; // Includes implementation-dependent Depth24Plus.
         }

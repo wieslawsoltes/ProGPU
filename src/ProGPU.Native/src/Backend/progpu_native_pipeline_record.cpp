@@ -17,6 +17,9 @@
 #include "ImageEffectWgsl.generated.hpp"
 #include "LayerEffectsWgsl.generated.hpp"
 #include "Native3DWgsl.generated.hpp"
+#include "NativeColorVisionPostProcessWgsl.generated.hpp"
+#include "NativeFsrReactiveMaskWgsl.generated.hpp"
+#include "NativeHdrCompositeWgsl.generated.hpp"
 #include "NativeLayerEffectColorMatrixWgsl.generated.hpp"
 #include "NativeLayerEffectCompositeWgsl.generated.hpp"
 #include "NativeLayerEffectConvolutionWgsl.generated.hpp"
@@ -33,6 +36,7 @@
 #include "NativeUiBatchWgsl.generated.hpp"
 #include "NativeVectorSolidBoxFamilyWgsl.generated.hpp"
 #include "NativeVectorSolidRectWgsl.generated.hpp"
+#include "NativeVideoYuvSurfaceWgsl.generated.hpp"
 #include "PathRasterizerWgsl.generated.hpp"
 #include "PathSignedWindingCoverageWgsl.generated.hpp"
 #include "PathSignedWindingEvaluateWgsl.generated.hpp"
@@ -74,6 +78,9 @@ std::uint64_t build_identity() noexcept {
         std::string_view(reinterpret_cast<const char*>(generated::image_effect_wgsl), generated::image_effect_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::layer_effects_wgsl), generated::layer_effects_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_3d_wgsl), generated::native_3d_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_color_vision_post_process_wgsl), generated::native_color_vision_post_process_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_fsr_reactive_mask_wgsl), generated::native_fsr_reactive_mask_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_hdr_composite_wgsl), generated::native_hdr_composite_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_color_matrix_wgsl), generated::native_layer_effect_color_matrix_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_composite_wgsl), generated::native_layer_effect_composite_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_layer_effect_convolution_wgsl), generated::native_layer_effect_convolution_wgsl_size),
@@ -91,6 +98,7 @@ std::uint64_t build_identity() noexcept {
         std::string_view(reinterpret_cast<const char*>(generated::native_ui_batch_wgsl), generated::native_ui_batch_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_box_family_wgsl), generated::native_vector_solid_box_family_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::native_vector_solid_rect_wgsl), generated::native_vector_solid_rect_wgsl_size),
+        std::string_view(reinterpret_cast<const char*>(generated::native_video_yuv_surface_wgsl), generated::native_video_yuv_surface_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_rasterizer_wgsl), generated::path_rasterizer_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_signed_winding_coverage_wgsl), generated::path_signed_winding_coverage_wgsl_size),
         std::string_view(reinterpret_cast<const char*>(generated::path_signed_winding_evaluate_wgsl), generated::path_signed_winding_evaluate_wgsl_size),

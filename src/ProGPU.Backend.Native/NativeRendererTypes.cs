@@ -20,7 +20,155 @@ public enum NativeRendererTextureFormat : uint
     Rgba8Unorm = 1,
     Bgra8Unorm = 2,
     Rgba8UnormSrgb = 3,
-    Bgra8UnormSrgb = 4
+    Bgra8UnormSrgb = 4,
+    Rgba16Float = 5,
+    Rgb10A2Unorm = 6
+}
+
+/// <summary>GPU profiler marker backend selector (Epic E1.6).</summary>
+public enum NativeProfilerBackend : uint
+{
+    None = 0,
+    Pix = 1,
+    RenderDoc = 2,
+    Tracy = 3,
+    Custom = 4
+}
+
+/// <summary>Gaming RHI capability masks matching progpu_native.h bits 55..62.</summary>
+public static class NativeGamingCapabilities
+{
+    public const ulong D3d12Native = 1UL << 55;
+    public const ulong ExternalCommandList = 1UL << 56;
+    public const ulong XboxGdkxShim = 1UL << 57;
+    public const ulong MemoryBudgetGovernance = 1UL << 58;
+    public const ulong ZeroAllocFrameMode = 1UL << 59;
+    public const ulong CustomRhiSpi = 1UL << 60;
+    public const ulong HdrCompositing = 1UL << 61;
+    public const ulong FsrUpscalingOverlay = 1UL << 62;
+    public const ulong Nv12P010VideoImport = 1UL << 63;
+}
+
+/// <summary>Zero-copy hardware video pixel format (Epic E6.3).</summary>
+public enum NativeVideoPixelFormat : uint
+{
+    Nv12 = 1,
+    P010 = 2
+}
+
+/// <summary>YCbCr-to-RGB color matrix selector (Epic E6.3).</summary>
+public enum NativeVideoColorMatrix : uint
+{
+    Bt601 = 0,
+    Bt709 = 1,
+    Bt2020 = 2
+}
+
+/// <summary>Video transfer function selector (Epic E6.3).</summary>
+public enum NativeVideoTransfer : uint
+{
+    SdrBt709 = 0,
+    St2084Pq = 1,
+    Hlg = 2
+}
+
+/// <summary>HDR target color space selector (Epic E3.1-E3.2).</summary>
+public enum NativeHdrColorSpace : uint
+{
+    SdrSrgb = 0,
+    ScRgbLinear = 1,
+    Hdr10PqBt2020 = 2
+}
+
+/// <summary>UI compositing order relative to game tonemapping (Epic E3.2).</summary>
+public enum NativeHdrCompositeMode : uint
+{
+    PostTonemap = 0,
+    PreTonemapDiegetic = 1
+}
+
+/// <summary>AMD FSR 4.1.2 / Lite and Frame-Generation HUD overlay mode (Epic E3.4).</summary>
+public enum NativeFsrMode : uint
+{
+    Off = 0,
+    Fsr412PostUpscale = 1,
+    Fsr412LiteHandheld = 2,
+    FrameGenHudless = 3
+}
+
+/// <summary>Color-vision deficiency accessibility filter mode (Epic E3.5).</summary>
+public enum NativeColorVisionMode : uint
+{
+    None = 0,
+    Protanopia = 1,
+    Deuteranopia = 2,
+    Tritanopia = 3,
+    Achromatopsia = 4
+}
+
+/// <summary>Offline cooked shader target format (Epic E2.1).</summary>
+public enum NativeCookedShaderFormat : uint
+{
+    DxilSm66 = 1,
+    SpirV = 2,
+    MetalLib = 3,
+    HlslSm66 = 4
+}
+
+/// <summary>Xbox Mesa ACO / RDNA 2 optimization profile flags (Epic E2.2).</summary>
+[Flags]
+public enum NativeAcoOptimizationFlags : uint
+{
+    None = 0,
+    Fp16Math = 1U << 0,
+    ScalarizedUniforms = 1U << 1,
+    StaticRootSignature = 1U << 2,
+    BranchlessSdf = 1U << 3
+}
+
+/// <summary>One deterministic PSO entry in a Microsoft ASD SODB manifest (Epic E2.3).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeSodbEntry
+{
+    public uint StructSize;
+    public ushort Family;
+    public ushort BlendFlags;
+    public uint Variant;
+    public uint ColorFormat;
+    public uint Recipe;
+    public NativeAcoOptimizationFlags AcoFlags;
+    public uint AcoVgprEstimate;
+    public uint RootConstantDwords;
+    public ulong RootSignatureHash;
+    public ulong VsDxilHash;
+    public ulong PsDxilHash;
+    public ulong CsDxilHash;
+}
+
+/// <summary>Summary metadata returned when exporting an ASD SODB archive (Epic E2.3).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeSodbSummary
+{
+    public uint StructSize;
+    public uint SchemaVersion;
+    public uint EntryCount;
+    public uint ClosedSetComplete;
+    public ulong TotalBytes;
+    public ulong BuildIdentity;
+    public ulong SodbHash;
+}
+
+/// <summary>Diagnostics for DXIL cooked shader pack and ID3D12PipelineLibrary1 cache (Epic E2.1-E2.3).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeAsdStats
+{
+    public uint StructSize;
+    public uint CookedPackLoaded;
+    public uint PipelineLibraryLoaded;
+    public uint ZeroRuntimeWgslTranslation;
+    public ulong CookedShaderCount;
+    public ulong CachedPsoCount;
+    public ulong ColdPsoStalls;
 }
 
 /// <summary>Physical movement values of the native fragment-caret C contract.</summary>
