@@ -3106,6 +3106,12 @@
       "pattern": "state\\.framebufferScale = metrics\\.scale;[\\s\\S]*?view\\.setFloat64\\(8, state\\.framebufferScale, true\\);"
     },
     {
+      "id": "src.pro_gpu_browser.device_loss_reloads_once",
+      "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
+      "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_device_loss_reloads_once",
+      "pattern": "if \\(last > 0 && now - last < deviceLossReloadWindowMs\\) \\{[\\s\\S]*?return;[\\s\\S]*?if \\(!stored\\) \\{[\\s\\S]*?return;[\\s\\S]*?location\\?\\.reload\\(\\), 250\\);"
+    },
+    {
       "id": "src.pro_gpu_browser.pro_gpu_browser_progpu_browser",
       "file": "src/ProGPU.Browser/BrowserAssets/progpu-browser.js",
       "law": "ProGpuLean.Src.ProGPUBrowser.AssetsFiles.browser_assets_progpu_browser_bounded_clamp_order_safe",

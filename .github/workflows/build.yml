@@ -2124,6 +2124,9 @@ jobs:
       - name: Verify browser canvas metrics
         run: node --experimental-vm-modules eng/progpu-test-browser-canvas-metrics.mjs
 
+      - name: Verify browser device loss handling
+        run: node --experimental-vm-modules eng/progpu-test-browser-device-loss.mjs
+
       - name: Compare ordered GPU query stages with original shader
         if: runner.os != 'Windows'
         shell: bash
