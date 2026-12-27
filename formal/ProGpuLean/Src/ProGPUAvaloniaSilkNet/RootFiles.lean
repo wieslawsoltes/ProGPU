@@ -131,4 +131,16 @@ theorem x11_touch_input_source_lifecycle_close_fail_closed (s : ProGpuLean.Core.
     (ProGpuLean.Core.Models.FileInvariants.closeLifecycle (ProGpuLean.Core.Models.FileInvariants.closeLifecycle s)).isOpen = false :=
   ProGpuLean.Core.Models.FileInvariants.close_lifecycle_laws s
 
+/-- The window state a host hands to the windowing library; 3 is full screen and 2 is maximized. -/
+def hostWindowStateRequest (requested : Nat) (hasPrimaryMonitor : Bool) : Nat :=
+  if requested = 3 ∧ hasPrimaryMonitor = false then 2 else requested
+
+/-- `src/ProGPU.Avalonia.SilkNet/SilkNetDesktopWindow.cs` (L346-L350): SilkNetDesktopWindow.cs (`WindowState`): a full screen request never reaches the windowing library without a primary monitor, and every other request is passed on unchanged. -/
+theorem silk_net_desktop_window_full_screen_request_needs_a_primary_monitor (requested : Nat) (hasPrimaryMonitor : Bool) :
+    hostWindowStateRequest 3 false ≠ 3 ∧
+    hostWindowStateRequest requested true = requested ∧
+    (requested ≠ 3 → hostWindowStateRequest requested hasPrimaryMonitor = requested) := by
+  refine ⟨by simp [hostWindowStateRequest], by simp [hostWindowStateRequest], ?_⟩
+  intro h; simp [hostWindowStateRequest, h]
+
 end ProGpuLean.Src.ProGPUAvaloniaSilkNet.RootFiles
