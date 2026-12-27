@@ -44,6 +44,71 @@ public static class NativeGamingCapabilities
     public const ulong CustomRhiSpi = 1UL << 60;
 }
 
+/// <summary>Offline cooked shader target format (Epic E2.1).</summary>
+public enum NativeCookedShaderFormat : uint
+{
+    DxilSm66 = 1,
+    SpirV = 2,
+    MetalLib = 3,
+    HlslSm66 = 4
+}
+
+/// <summary>Xbox Mesa ACO / RDNA 2 optimization profile flags (Epic E2.2).</summary>
+[Flags]
+public enum NativeAcoOptimizationFlags : uint
+{
+    None = 0,
+    Fp16Math = 1U << 0,
+    ScalarizedUniforms = 1U << 1,
+    StaticRootSignature = 1U << 2,
+    BranchlessSdf = 1U << 3
+}
+
+/// <summary>One deterministic PSO entry in a Microsoft ASD SODB manifest (Epic E2.3).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeSodbEntry
+{
+    public uint StructSize;
+    public ushort Family;
+    public ushort BlendFlags;
+    public uint Variant;
+    public uint ColorFormat;
+    public uint Recipe;
+    public NativeAcoOptimizationFlags AcoFlags;
+    public uint AcoVgprEstimate;
+    public uint RootConstantDwords;
+    public ulong RootSignatureHash;
+    public ulong VsDxilHash;
+    public ulong PsDxilHash;
+    public ulong CsDxilHash;
+}
+
+/// <summary>Summary metadata returned when exporting an ASD SODB archive (Epic E2.3).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeSodbSummary
+{
+    public uint StructSize;
+    public uint SchemaVersion;
+    public uint EntryCount;
+    public uint ClosedSetComplete;
+    public ulong TotalBytes;
+    public ulong BuildIdentity;
+    public ulong SodbHash;
+}
+
+/// <summary>Diagnostics for DXIL cooked shader pack and ID3D12PipelineLibrary1 cache (Epic E2.1-E2.3).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeAsdStats
+{
+    public uint StructSize;
+    public uint CookedPackLoaded;
+    public uint PipelineLibraryLoaded;
+    public uint ZeroRuntimeWgslTranslation;
+    public ulong CookedShaderCount;
+    public ulong CachedPsoCount;
+    public ulong ColdPsoStalls;
+}
+
 /// <summary>Physical movement values of the native fragment-caret C contract.</summary>
 public enum NativeTextCaretMovement : uint
 {

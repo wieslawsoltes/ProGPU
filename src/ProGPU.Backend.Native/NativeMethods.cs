@@ -981,6 +981,55 @@ internal static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint GetDx12AdapterAbiVersion();
 
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_load_cooked_shader_pack")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12LoadCookedShaderPack(
+        nint engine,
+        void* packBytes,
+        nuint packSize,
+        uint* loadedShaderCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_enumerate_closed_pso_set")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12EnumerateClosedPsoSet(
+        nint engine,
+        uint targetFormat,
+        NativeSodbEntry* entries,
+        nuint entryCapacity,
+        nuint* totalCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_export_sodb")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ExportSodb(
+        nint engine,
+        uint targetFormat,
+        void* buffer,
+        nuint capacity,
+        nuint* written,
+        NativeSodbSummary* summary);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_export_pipeline_library")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ExportPipelineLibrary(
+        nint engine,
+        void* buffer,
+        nuint capacity,
+        nuint* written);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_import_pipeline_library")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ImportPipelineLibrary(
+        nint engine,
+        void* bytes,
+        nuint byteSize,
+        uint* importedPsoCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_get_asd_stats")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12GetAsdStats(
+        nint engine,
+        NativeAsdStats* stats);
+
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_rhi_interop_get_abi_version")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial uint GetRhiInteropAbiVersion();

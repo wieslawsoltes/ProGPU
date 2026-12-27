@@ -105,3 +105,122 @@ pub unsafe fn get_frame_alloc_stats(
         Err(status)
     }
 }
+
+/// Loads an offline-cooked DXIL/HLSL shader pack (`SCPK`) into a DX12 engine so runtime
+/// WGSL translation is completely bypassed.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_dx12_engine` pointer.
+pub unsafe fn dx12_load_cooked_shader_pack(
+    engine: *mut gaming::progpu_native_dx12_engine,
+    pack_bytes: &[u8],
+) -> Result<u32, progpu::progpu_native_status> {
+    let mut loaded = 0u32;
+    // SAFETY: Caller guarantees `engine` is valid and `pack_bytes` stays alive during the call.
+    let status = unsafe {
+        gaming::progpu_native_dx12_load_cooked_shader_pack(
+            engine,
+            pack_bytes.as_ptr().cast(),
+            pack_bytes.len(),
+            &mut loaded,
+        )
+    };
+    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+        Ok(loaded)
+    } else {
+        Err(status)
+    }
+}
+
+/// Queries ASD/SODB and pipeline-library warm-cache diagnostics on a DX12 engine.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_dx12_engine` pointer.
+pub unsafe fn dx12_get_asd_stats(
+    engine: *const gaming::progpu_native_dx12_engine,
+) -> Result<gaming::progpu_native_asd_stats, progpu::progpu_native_status> {
+    let mut stats = gaming::progpu_native_asd_stats {
+        struct_size: core::mem::size_of::<gaming::progpu_native_asd_stats>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Caller guarantees `engine` is valid.
+    let status = unsafe { gaming::progpu_native_dx12_get_asd_stats(engine, &mut stats) };
+    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+        Ok(stats)
+    } else {
+        Err(status)
+    }
+}
+
+/// Exports the deterministic closed PSO SODB archive and summary for Microsoft ASD.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_dx12_engine` pointer.
+pub unsafe fn dx12_export_sodb(
+    engine: *const gaming::progpu_native_dx12_engine,
+    target_format: u32,
+) -> Result<(Vec<u8>, gaming::progpu_native_sodb_summary), progpu::progpu_native_status> {
+    let mut required = 0usize;
+    let mut summary = gaming::progpu_native_sodb_summary {
+        struct_size: core::mem::size_of::<gaming::progpu_native_sodb_summary>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Size query with null output buffer.
+    let _ = unsafe {
+        gaming::progpu_native_dx12_export_sodb(
+            engine,
+            target_format,
+            core::ptr::null_mut(),
+            0,
+            &mut required,
+            &mut summary,
+        )
+    };
+    if required == 0 {
+        return Err(progpu::progpu_native_status_PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    }
+    let mut buf = vec![0u8; required];
+    let mut written = 0usize;
+    // SAFETY: `buf` has length `required`.
+    let status = unsafe {
+        gaming::progpu_native_dx12_export_sodb(
+            engine,
+            target_format,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            &mut written,
+            &mut summary,
+        )
+    };
+    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+        buf.truncate(written);
+        Ok((buf, summary))
+    } else {
+        Err(status)
+    }
+}
+
+/// Imports a serialized `ID3D12PipelineLibrary1` (`DPLB`) cache blob into a DX12 engine.
+///
+/// # Safety
+/// `engine` must be a live `progpu_native_dx12_engine` pointer.
+pub unsafe fn dx12_import_pipeline_library(
+    engine: *mut gaming::progpu_native_dx12_engine,
+    bytes: &[u8],
+) -> Result<u32, progpu::progpu_native_status> {
+    let mut imported = 0u32;
+    // SAFETY: Caller guarantees `engine` is valid.
+    let status = unsafe {
+        gaming::progpu_native_dx12_import_pipeline_library(
+            engine,
+            bytes.as_ptr().cast(),
+            bytes.len(),
+            &mut imported,
+        )
+    };
+    if status == progpu::progpu_native_status_PROGPU_NATIVE_STATUS_SUCCESS {
+        Ok(imported)
+    } else {
+        Err(status)
+    }
+}

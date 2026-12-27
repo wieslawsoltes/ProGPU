@@ -165,4 +165,28 @@ theorem conv_block_index_344_in_bounds (tapIdx : Nat) (h : tapIdx < 344) :
 def clampFilterWidth (fw fwMin : Nat) : Nat :=
   max fw fwMin
 
+/-- Branchless Xbox Mesa ACO quad corner sign mapping in `NativeSolidBox.wgsl` (`vs_main`)
+    matches the branched triangle-list corner assignment for every vertex index `0..5`,
+    and branchless `TextUpright.wgsl` UV mapping matches the branched quad UVs identically. -/
+theorem aco_branchless_quad_mapping_exact (v : Fin 6) :
+    let sx : Int := if v.val == 1 || v.val == 2 || v.val == 3 then 1 else -1
+    let sy : Int := if v.val >= 2 && v.val <= 4 then 1 else -1
+    let refSign : Int × Int :=
+      if v.val == 1 then (1, -1)
+      else if v.val == 2 || v.val == 3 then (1, 1)
+      else if v.val == 4 then (-1, 1)
+      else (-1, -1)
+    let u : Nat := if v.val == 1 || v.val == 2 || v.val == 4 then 1 else 0
+    let uvY : Nat := if v.val == 2 || v.val == 4 || v.val == 5 then 1 else 0
+    let refUv : Nat × Nat :=
+      if v.val == 1 then (1, 0)
+      else if v.val == 2 || v.val == 4 then (1, 1)
+      else if v.val == 5 then (0, 1)
+      else (0, 0)
+    (sx, sy) = refSign ∧ (u, uvY) = refUv := by
+  rcases v with ⟨k, hk⟩
+  match k with
+  | 0 | 1 | 2 | 3 | 4 | 5 => exact ⟨rfl, rfl⟩
+  | _ + 6 => omega
+
 end ProGpuLean.Src.ProGPUNative.Shaders.RootPart01

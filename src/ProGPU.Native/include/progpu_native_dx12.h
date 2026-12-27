@@ -166,6 +166,108 @@ PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_get_rhi_diagnostics(
     const progpu_native_dx12_engine* engine,
     progpu_native_dx12_rhi_diagnostics* diagnostics);
 
+/*
+ * Static DXIL Cooked Shader Pack (SCPK), Deterministic Closed PSO Matrix,
+ * Microsoft Advanced Shader Delivery (ASD SODB/PSDB) Export, and
+ * ID3D12PipelineLibrary1 Disk Cache Serialization (Epic E2.1-E2.3).
+ */
+enum {
+    PROGPU_NATIVE_COOKED_PACK_MAGIC = 0x4B504353U, /* 'SCPK' */
+    PROGPU_NATIVE_ASD_SODB_MAGIC = 0x42444F53U,    /* 'SODB' */
+    PROGPU_NATIVE_DX12_PIPELINE_LIB_MAGIC = 0x424C5044U, /* 'DPLB' */
+    PROGPU_NATIVE_ASD_SCHEMA_VERSION = 1U,
+    PROGPU_NATIVE_DX12_SHADER_MODEL_MAJOR = 6U,
+    PROGPU_NATIVE_DX12_SHADER_MODEL_MINOR = 6U,
+    PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT = 32U
+};
+
+typedef enum progpu_native_cooked_shader_format {
+    PROGPU_NATIVE_COOKED_FORMAT_DXIL_SM66 = 1U,
+    PROGPU_NATIVE_COOKED_FORMAT_SPIRV = 2U,
+    PROGPU_NATIVE_COOKED_FORMAT_METALLIB = 3U,
+    PROGPU_NATIVE_COOKED_FORMAT_HLSL_SM66 = 4U
+} progpu_native_cooked_shader_format;
+
+typedef enum progpu_native_aco_optimization_flag {
+    PROGPU_NATIVE_ACO_FP16_MATH = 1U << 0U,
+    PROGPU_NATIVE_ACO_SCALARIZED_UNIFORMS = 1U << 1U,
+    PROGPU_NATIVE_ACO_STATIC_ROOT_SIGNATURE = 1U << 2U,
+    PROGPU_NATIVE_ACO_BRANCHLESS_SDF = 1U << 3U
+} progpu_native_aco_optimization_flag;
+
+typedef struct progpu_native_sodb_entry {
+    uint32_t struct_size;
+    uint16_t family;
+    uint16_t blend_flags;
+    uint32_t variant;
+    uint32_t color_format;
+    uint32_t recipe;
+    uint32_t aco_flags;
+    uint32_t aco_vgpr_estimate;
+    uint32_t root_constant_dwords;
+    uint64_t root_signature_hash;
+    uint64_t vs_dxil_hash;
+    uint64_t ps_dxil_hash;
+    uint64_t cs_dxil_hash;
+} progpu_native_sodb_entry;
+
+typedef struct progpu_native_sodb_summary {
+    uint32_t struct_size;
+    uint32_t schema_version;
+    uint32_t entry_count;
+    uint32_t closed_set_complete;
+    uint64_t total_bytes;
+    uint64_t build_identity;
+    uint64_t sodb_hash;
+} progpu_native_sodb_summary;
+
+typedef struct progpu_native_asd_stats {
+    uint32_t struct_size;
+    uint32_t cooked_pack_loaded;
+    uint32_t pipeline_library_loaded;
+    uint32_t zero_runtime_wgsl_translation;
+    uint64_t cooked_shader_count;
+    uint64_t cached_pso_count;
+    uint64_t cold_pso_stalls;
+} progpu_native_asd_stats;
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_load_cooked_shader_pack(
+    progpu_native_dx12_engine* engine,
+    const void* pack_bytes,
+    size_t pack_size,
+    uint32_t* loaded_shader_count);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_enumerate_closed_pso_set(
+    const progpu_native_dx12_engine* engine,
+    uint32_t target_format,
+    progpu_native_sodb_entry* entries,
+    size_t entry_capacity,
+    size_t* total_count);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_export_sodb(
+    const progpu_native_dx12_engine* engine,
+    uint32_t target_format,
+    void* buffer,
+    size_t capacity,
+    size_t* written,
+    progpu_native_sodb_summary* summary);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_export_pipeline_library(
+    const progpu_native_dx12_engine* engine,
+    void* buffer,
+    size_t capacity,
+    size_t* written);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_import_pipeline_library(
+    progpu_native_dx12_engine* engine,
+    const void* bytes,
+    size_t byte_size,
+    uint32_t* imported_pso_count);
+
+PROGPU_NATIVE_API progpu_native_status progpu_native_dx12_get_asd_stats(
+    const progpu_native_dx12_engine* engine,
+    progpu_native_asd_stats* stats);
+
 #ifdef __cplusplus
 }
 #endif

@@ -381,7 +381,7 @@
     {
       "path": "src/ProGPU.Rust/src/native_scene",
       "domain": "sceneCompositor",
-      "fileCount": 314,
+      "fileCount": 315,
       "primaryLaw": "ProGpuLean.Src.ProGPURust.NativeScene.Builder.scene_builder_push_layer_preserves_bounds"
     },
     {

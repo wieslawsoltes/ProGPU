@@ -413,11 +413,106 @@ void test_vulkan_metal_and_custom_partner_spi() {
     progpu_native_custom_rhi_engine_destroy(custom_eng);
 }
 
+void test_dx12_cooked_pack_sodb_and_pipeline_library() {
+    progpu_native_dx12_engine_options opts{};
+    opts.struct_size = sizeof(opts);
+    opts.native_abi_version = PROGPU_NATIVE_ABI_VERSION;
+    opts.adapter_abi_version = PROGPU_NATIVE_DX12_ADAPTER_ABI_VERSION;
+    opts.target_format = PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM;
+    opts.frames_in_flight = 3U;
+    opts.upload_ring_bytes_per_frame = 128U * 1024U;
+    opts.feature_flags = PROGPU_NATIVE_DX12_FEATURE_AGILITY_SDK | PROGPU_NATIVE_DX12_FEATURE_ENHANCED_BARRIERS;
+
+    progpu_native_dx12_engine* eng = nullptr;
+    require(progpu_native_dx12_engine_create(&opts, nullptr, &eng) == PROGPU_NATIVE_STATUS_SUCCESS);
+
+    // Build a valid SCPK cooked shader pack header + payload.
+    struct pack_hdr {
+        std::uint32_t magic;
+        std::uint32_t version;
+        std::uint32_t count;
+        std::uint32_t format;
+        std::uint64_t payload_hash;
+    };
+    std::vector<std::byte> pack(sizeof(pack_hdr) + 16U, std::byte{0x5A});
+    pack_hdr hdr{
+        PROGPU_NATIVE_COOKED_PACK_MAGIC,
+        PROGPU_NATIVE_ASD_SCHEMA_VERSION,
+        136U,
+        PROGPU_NATIVE_COOKED_FORMAT_DXIL_SM66,
+        0x1122334455667788ULL,
+    };
+    std::memcpy(pack.data(), &hdr, sizeof(hdr));
+    std::uint32_t loaded_shaders = 0U;
+    require(progpu_native_dx12_load_cooked_shader_pack(eng, pack.data(), pack.size(), &loaded_shaders) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(loaded_shaders == 136U);
+
+    // Enumerate deterministic 32-family closed PSO matrix.
+    std::size_t total_count = 0U;
+    require(progpu_native_dx12_enumerate_closed_pso_set(
+        eng, PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM, nullptr, 0U, &total_count) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(total_count == PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT);
+
+    std::vector<progpu_native_sodb_entry> entries(total_count);
+    require(progpu_native_dx12_enumerate_closed_pso_set(
+        eng, PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM, entries.data(), entries.size(), &total_count) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    for (const auto& e : entries) {
+        require(e.aco_vgpr_estimate <= 32U);
+        require(e.vs_dxil_hash != 0U && e.ps_dxil_hash != 0U);
+        require((e.aco_flags & PROGPU_NATIVE_ACO_FP16_MATH) != 0U);
+    }
+
+    // Export ASD SODB binary archive + summary.
+    std::size_t sodb_bytes = 0U;
+    progpu_native_sodb_summary summary{};
+    summary.struct_size = sizeof(summary);
+    require(progpu_native_dx12_export_sodb(
+        eng, PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM, nullptr, 0U, &sodb_bytes, &summary) ==
+        PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    require(sodb_bytes > 24U && summary.entry_count == PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT &&
+        summary.closed_set_complete == 1U);
+    std::vector<std::byte> sodb(sodb_bytes);
+    require(progpu_native_dx12_export_sodb(
+        eng, PROGPU_NATIVE_TEXTURE_FORMAT_BGRA8_UNORM, sodb.data(), sodb.size(), &sodb_bytes, &summary) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+
+    // Export + import ID3D12PipelineLibrary1 cache (and reject corrupted bytes).
+    std::size_t plib_bytes = 0U;
+    require(progpu_native_dx12_export_pipeline_library(eng, nullptr, 0U, &plib_bytes) ==
+        PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+    std::vector<std::byte> plib(plib_bytes);
+    require(progpu_native_dx12_export_pipeline_library(eng, plib.data(), plib.size(), &plib_bytes) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+
+    std::uint32_t imported = 0U;
+    require(progpu_native_dx12_import_pipeline_library(eng, plib.data(), plib.size(), &imported) ==
+        PROGPU_NATIVE_STATUS_SUCCESS);
+    require(imported == PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT);
+
+    // Corrupted byte must fail closed.
+    plib[25] ^= std::byte{0xFF};
+    require(progpu_native_dx12_import_pipeline_library(eng, plib.data(), plib.size(), &imported) ==
+        PROGPU_NATIVE_STATUS_INVALID_ARGUMENT);
+
+    progpu_native_asd_stats asd_stats{};
+    asd_stats.struct_size = sizeof(asd_stats);
+    require(progpu_native_dx12_get_asd_stats(eng, &asd_stats) == PROGPU_NATIVE_STATUS_SUCCESS);
+    require(asd_stats.cooked_pack_loaded == 1U && asd_stats.pipeline_library_loaded == 1U);
+    require(asd_stats.zero_runtime_wgsl_translation == 1U && asd_stats.cold_pso_stalls == 0U);
+    require(asd_stats.cooked_shader_count == 136U && asd_stats.cached_pso_count == PROGPU_NATIVE_CLOSED_PSO_FAMILY_COUNT);
+
+    progpu_native_dx12_engine_destroy(eng);
+}
+
 } // namespace
 
 int main() {
     test_upload_ring_zero_alloc_steady_state();
     test_dx12_external_and_xbox_gdkx();
     test_vulkan_metal_and_custom_partner_spi();
+    test_dx12_cooked_pack_sodb_and_pipeline_library();
     return 0;
 }
