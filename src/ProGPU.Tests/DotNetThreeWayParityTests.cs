@@ -209,6 +209,7 @@ public sealed class DotNetThreeWayParityTests
         Assert.Equal(64UL, NativeMethods.EngineGroupsBeforeRootPass);
         Assert.Equal(128UL, NativeMethods.EngineTrustedSceneStream);
         Assert.Equal(256UL, NativeMethods.EngineMemoryProfileBrowser);
+        Assert.Equal(512UL, NativeMethods.EngineNoComputeRasterFallback);
 
         Assert.Equal(19U, (uint)NativeSceneResourceKind.WpfShaderEffect);
         Assert.Equal(20U, (uint)NativeSceneResourceKind.PerspectiveComposite);

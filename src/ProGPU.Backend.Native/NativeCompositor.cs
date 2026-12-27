@@ -36,6 +36,8 @@ public sealed unsafe class NativeCompositor : IDisposable
     private ulong _installedSceneGeneration;
     private nint _engine;
     private int _disposeState;
+    private NativeMethods.SceneBand[]? _pooledNativeBands;
+    private System.Buffers.MemoryHandle[]? _pooledBandHandles;
 
     /// <summary>Resolved occupied-page sampling policy, independent of ordinary image sampling.</summary>
     public GpuTilePageSamplingPath TilePageSamplingPath =>
@@ -694,6 +696,53 @@ public sealed unsafe class NativeCompositor : IDisposable
     }
 
     /// <summary>
+    /// Renders a scene stream stored in a pre-pinned <see cref="NativeSharedCommandRing"/>
+    /// across the C-ABI boundary in a single raw-pointer FFI call with zero per-frame
+    /// <c>GCHandle</c> pinning or byte copies.
+    /// </summary>
+    public NativeSceneFrameMetrics RenderScenePinnedRing(
+        GpuTexture target,
+        float dpiScale,
+        Vector4 clearColor,
+        NativeSharedCommandRing ring,
+        int streamLength,
+        out NativeSceneUpdateMetrics sceneMetrics,
+        bool preserveTarget = false,
+        NativeSceneDamageRect? damage = null,
+        bool bandPreculled = false)
+    {
+        ArgumentNullException.ThrowIfNull(ring);
+        if (streamLength <= 0 || streamLength > ring.CapacityBytes)
+        {
+            throw new ArgumentOutOfRangeException(nameof(streamLength));
+        }
+        ValidateTarget(target);
+        if (bandPreculled && !damage.HasValue)
+        {
+            throw new ArgumentException("BandPreculled requires a damage rectangle.", nameof(bandPreculled));
+        }
+        var localSceneMetrics = new NativeMethods.SceneMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneMetrics>() };
+        var frameMetrics = new NativeMethods.SceneFrameMetrics { StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneFrameMetrics>() };
+        var frame = BuildSceneFrame(target, dpiScale, clearColor, preserveTarget, damage, bandPreculled);
+        lock (_context.RenderLock)
+        {
+            ThrowIfGpuUnavailable();
+            ThrowForStatus(NativeRendererInterop.RenderSceneBorrowed(
+                _interopKind,
+                _engine,
+                &frame,
+                ring.PinnedPointer,
+                (nuint)streamLength,
+                &localSceneMetrics,
+                &frameMetrics));
+        }
+        GC.KeepAlive(ring);
+        target.NotifyExternalContentChanged();
+        sceneMetrics = ToSceneMetrics(localSceneMetrics);
+        return ToSceneFrameMetrics(in frameMetrics);
+    }
+
+    /// <summary>
     /// Renders an array of caller-owned pre-culled horizontal band streams into <paramref name="target"/>
     /// using exact hardware band damage scissors (<c>progpu_native_engine_render_scene_bands_borrowed</c>).
     /// </summary>
@@ -716,8 +765,14 @@ public sealed unsafe class NativeCompositor : IDisposable
         }
 
         var count = bands.Length;
-        var nativeBands = new NativeMethods.SceneBand[count];
-        var handles = new System.Buffers.MemoryHandle[count];
+        if (_pooledNativeBands == null || _pooledNativeBands.Length < count)
+        {
+            _pooledNativeBands = new NativeMethods.SceneBand[count];
+            _pooledBandHandles = new System.Buffers.MemoryHandle[count];
+        }
+        var nativeBands = _pooledNativeBands;
+        var handles = _pooledBandHandles!;
+        int pinnedCount = 0;
         try
         {
             for (var i = 0; i < count; i++)
@@ -728,6 +783,7 @@ public sealed unsafe class NativeCompositor : IDisposable
                     throw new ArgumentOutOfRangeException(nameof(bands), "Band row range or stream is invalid.");
                 }
                 handles[i] = band.Stream.Pin();
+                pinnedCount = i + 1;
                 nativeBands[i] = new NativeMethods.SceneBand
                 {
                     StructSize = (uint)Unsafe.SizeOf<NativeMethods.SceneBand>(),
@@ -759,9 +815,10 @@ public sealed unsafe class NativeCompositor : IDisposable
         }
         finally
         {
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < pinnedCount; i++)
             {
                 handles[i].Dispose();
+                handles[i] = default;
             }
         }
 

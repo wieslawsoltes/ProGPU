@@ -178,7 +178,14 @@ float layout_advance(const shaping_glyph& glyph, float scale, float width, text_
     if (tabs.interval <= 0.0F || glyph.glyph_id != text_tab_glyph_id) return horizontal_advance(glyph, scale);
     double remainder = std::fmod(static_cast<double>(width) + tabs.origin, static_cast<double>(tabs.interval));
     if (remainder < 0.0) remainder += tabs.interval;
-    const float advance = static_cast<float>(static_cast<double>(tabs.interval) - remainder);
+    double distance = static_cast<double>(tabs.interval) - remainder;
+    // The position is a rounded sum, so a line that stands on a tab stop can be a
+    // little before it. That is the stop itself: the tab goes on to the next one.
+    const double rounding = 4.0 * std::numeric_limits<float>::epsilon() *
+        std::max({static_cast<double>(std::fabs(width)), static_cast<double>(std::fabs(tabs.origin)),
+            static_cast<double>(tabs.interval)});
+    if (distance <= rounding) distance += tabs.interval;
+    const float advance = static_cast<float>(distance);
     return std::isfinite(width + advance) && width + advance > width ? advance : std::numeric_limits<float>::infinity();
 }
 

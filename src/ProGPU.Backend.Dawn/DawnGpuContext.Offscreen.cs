@@ -25,7 +25,16 @@ public sealed unsafe partial class DawnGpuContext
     /// </remarks>
     public static DawnGpuContext CreateOffscreen(
         SW.BackendType backendType,
-        bool forceFallbackAdapter)
+        bool forceFallbackAdapter) =>
+        CreateOffscreen(
+            backendType,
+            forceFallbackAdapter,
+            WgpuAdapterSelectionPolicy.ReadSoftwareDriverPreferenceFromEnvironment());
+
+    public static DawnGpuContext CreateOffscreen(
+        SW.BackendType backendType,
+        bool forceFallbackAdapter,
+        WgpuSoftwareDriverPreference softwareDriverPreference)
     {
         W.BackendType requestedBackend = backendType switch
         {
@@ -36,6 +45,11 @@ public sealed unsafe partial class DawnGpuContext
                 nameof(backendType), backendType,
                 "An explicit Metal, D3D12, or Vulkan backend is required.")
         };
+        if (forceFallbackAdapter && softwareDriverPreference == WgpuSoftwareDriverPreference.DisallowSoftware)
+        {
+            throw new NotSupportedException(
+                "ForceFallbackAdapter cannot be combined with WgpuSoftwareDriverPreference.DisallowSoftware.");
+        }
 
         W.InstanceFeatureName timedWaitAny = W.InstanceFeatureName.TimedWaitAny;
         var descriptor = new InstanceDescriptorFFI
@@ -90,6 +104,12 @@ public sealed unsafe partial class DawnGpuContext
                 adapterDescription = Message(information.Description);
                 vendorId = information.VendorID;
                 deviceId = information.DeviceID;
+                WgpuAdapterSelectionPolicy.ValidateSelectedAdapter(
+                    adapterType,
+                    adapterName,
+                    adapterDescription,
+                    forceFallbackAdapter,
+                    softwareDriverPreference);
             }
             finally
             {

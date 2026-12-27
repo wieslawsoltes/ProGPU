@@ -63,7 +63,7 @@ async function fixture(directory, options = {}) {
     buildRunId: '123', buildRunAttempt: '2', licenses};
   const wasmMarker = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]), Buffer.alloc(64)]);
   const entries = [entry('package/package.json', JSON.stringify(manifest)),
-    ...['index.js', 'scene.js', 'index.d.ts', 'progpu-native.mjs', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
+    ...['index.js', 'scene.js', 'index.d.ts', 'progpu-native.mjs', 'progpu-wgsl-to-glsl300.js', 'progpu-webgl2-backend.js', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
       .map(name => entry(`package/${name}`, `fixture ${name}`)),
     entry('package/progpu-native.wasm', wasmMarker), entry('package/build-info.json', JSON.stringify(info)),
     ...noticeNames.map(name => entry(`package/${name}`, `notice ${name}`))];

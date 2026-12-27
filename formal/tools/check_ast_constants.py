@@ -260,7 +260,7 @@ def main() -> int:
         "EngineGlyphScalarCpuFallback", "EngineImageExplicitShaderSampling",
         "EngineImageRequireNativeSampling", "EngineOrderedHitQueries",
         "EngineGroupsBeforeRootPass", "EngineTrustedSceneStream",
-        "EngineMemoryProfileBrowser",
+        "EngineMemoryProfileBrowser", "EngineNoComputeRasterFallback",
     ]
     cs_flags_or = 0
     for fn in engine_flag_names:

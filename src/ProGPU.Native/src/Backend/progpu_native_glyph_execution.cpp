@@ -30,7 +30,6 @@ struct cpu_crossing {
 struct cpu_curve_y_metadata {
     float minimum = 0.0F;
     float maximum = 0.0F;
-    float cubic = 0.0F;
     float quadratic = 0.0F;
     float linear = 0.0F;
 };
@@ -68,53 +67,67 @@ cpu_roots solve_quadratic_cpu(float a, float b, float c) noexcept {
     return result;
 }
 
-float shader_cbrt_cpu(float value) noexcept {
-    return value < 0.0F
-        ? -std::pow(-value, 1.0F / 3.0F)
-        : std::pow(value, 1.0F / 3.0F);
+constexpr std::uint32_t curve_root_steps = 8U;
+
+// A cubic crosses the sample row where the cubic with these Bernstein values
+// of y - sample_y is zero. Closed-form roots lose the crossings of nearly
+// straight curves to rounding, which leaves a row's winding open and draws a
+// line across the glyph. The curve is split where it turns in y instead:
+// whether a part crosses the row follows from the side of its two ends alone,
+// neighbouring parts share an end, and the ends of the curve are compared as
+// those of a line are. The crossings of a closed contour therefore cancel
+// whatever the rounding is.
+float cubic_value_cpu(const std::array<float, 4U>& k, float t) noexcept {
+    const float s = 1.0F - t;
+    return ((k[0] * s + 3.0F * k[1] * t) * s + 3.0F * k[2] * t * t) * s +
+        k[3] * t * t * t;
 }
 
-cpu_roots solve_cubic_cpu(
-    float a_in,
-    float b_in,
-    float c_in,
-    float d_in) noexcept {
-    if (std::abs(a_in) < 0.00001F) {
-        return solve_quadratic_cpu(b_in, c_in, d_in);
+// The parameters where the cubic turns, in order. One that is absent is 0.
+std::array<float, 2U> cubic_turns_cpu(
+    const std::array<float, 4U>& k) noexcept {
+    const float d0 = k[1] - k[0];
+    const float d1 = k[2] - k[1];
+    const float d2 = k[3] - k[2];
+    const float discriminant = d1 * d1 - d0 * d2;
+    if (discriminant <= 0.0F) {
+        return {0.0F, 0.0F};
     }
-    cpu_roots result{};
-    const float a = b_in / a_in;
-    const float b = c_in / a_in;
-    const float c = d_in / a_in;
-    const float p = b - a * a / 3.0F;
-    const float q = c - a * b / 3.0F +
-        2.0F * a * a * a / 27.0F;
-    const float discriminant = q * q / 4.0F + p * p * p / 27.0F;
-    if (discriminant > 0.0F) {
-        const float root = std::sqrt(discriminant);
-        const float u = shader_cbrt_cpu(-q / 2.0F + root);
-        const float v = shader_cbrt_cpu(-q / 2.0F - root);
-        result.values[0] = u + v - a / 3.0F;
-        result.count = 1U;
-    } else if (p < 0.0F) {
-        constexpr float pi = 3.14159265359F;
-        const float radius = 2.0F * std::sqrt(-p / 3.0F);
-        const float ratio = std::clamp(
-            -q / (2.0F * std::sqrt(-p * p * p / 27.0F)),
-            -1.0F,
-            1.0F);
-        const float theta = std::acos(ratio);
-        result.values[0] = radius * std::cos(theta / 3.0F) - a / 3.0F;
-        result.values[1] = radius *
-            std::cos((theta + 2.0F * pi) / 3.0F) - a / 3.0F;
-        result.values[2] = radius *
-            std::cos((theta + 4.0F * pi) / 3.0F) - a / 3.0F;
-        result.count = 3U;
-    } else {
-        result.values[0] = -a / 3.0F;
-        result.count = 1U;
+    // Roots of d0 (1-t)^2 + 2 d1 t (1-t) + d2 t^2 as t / (1-t), without
+    // cancellation.
+    const float q =
+        -(d1 + (d1 >= 0.0F ? 1.0F : -1.0F) * std::sqrt(discriminant));
+    const float first = q * d2 > 0.0F ? q / (q + d2) : 0.0F;
+    const float second = q * d0 > 0.0F ? d0 / (d0 + q) : 0.0F;
+    return {std::min(first, second), std::max(first, second)};
+}
+
+// The crossing between two parameters whose values lie on different sides of
+// zero.
+float cubic_root_between_cpu(
+    const std::array<float, 4U>& k,
+    float start,
+    float end,
+    bool rising) noexcept {
+    float low = start;
+    float high = end;
+    float t = 0.5F * (start + end);
+    for (std::uint32_t step = 0U; step < curve_root_steps; ++step) {
+        const float value = cubic_value_cpu(k, t);
+        if ((value <= 0.0F) == rising) {
+            low = t;
+        } else {
+            high = t;
+        }
+        const float s = 1.0F - t;
+        const float slope = 3.0F * ((k[1] - k[0]) * s * s +
+            2.0F * (k[2] - k[1]) * s * t + (k[3] - k[2]) * t * t);
+        const float next = t - value / (slope == 0.0F ? 1.0F : slope);
+        t = slope != 0.0F && next >= low && next <= high
+            ? next
+            : 0.5F * (low + high);
     }
-    return result;
+    return t;
 }
 
 bool is_winding_root_valid(
@@ -228,44 +241,36 @@ void visit_glyph_crossings_cpu(
         if (sample_y < minimum_y || sample_y > maximum_y) {
             continue;
         }
-        const float ca = UseCurveMetadata
-            ? curve_metadata[index].cubic
-            : -a.y + 3.0F * b.y - 3.0F * c.y + d.y;
-        const float cb = UseCurveMetadata
-            ? curve_metadata[index].quadratic
-            : 3.0F * a.y - 6.0F * b.y + 3.0F * c.y;
-        const float cc = UseCurveMetadata
-            ? curve_metadata[index].linear
-            : -3.0F * a.y + 3.0F * b.y;
-        const float cd = a.y - sample_y;
-        const cpu_roots roots = solve_cubic_cpu(ca, cb, cc, cd);
-        for (std::uint32_t root_index = 0U;
-             root_index < roots.count;
-             ++root_index) {
-            const float t = roots.values[root_index];
-            if (t < -0.01F || t > 1.01F) {
+        // Bernstein values of y - sample_y and of x.
+        const std::array<float, 4U> ky{
+            a.y - sample_y, b.y - sample_y, c.y - sample_y, d.y - sample_y};
+        const std::array<float, 4U> kx{a.x, b.x, c.x, d.x};
+        const std::array<float, 2U> turns = cubic_turns_cpu(ky);
+        // At most three monotone parts. The ends of the curve are compared as
+        // the ends of a line are: upward [0,1), downward (0,1].
+        float start = 0.0F;
+        bool start_below = a.y <= sample_y;
+        for (std::uint32_t part = 0U; part < 3U; ++part) {
+            const bool is_last = part == 2U;
+            const float part_end = is_last ? 1.0F : turns[part];
+            if (part_end <= start) {
                 continue;
             }
-            const float evaluated_t = std::clamp(t, 0.00001F, 0.99999F);
-            const float derivative_y = 3.0F * ca * evaluated_t * evaluated_t +
-                2.0F * cb * evaluated_t + cc;
-            if (!is_winding_root_valid(
-                    t, derivative_y, sample_y, a.y, d.y)) {
-                continue;
+            const bool end_below = is_last
+                ? d.y <= sample_y
+                : cubic_value_cpu(ky, part_end) <= 0.0F;
+            if (start_below != end_below) {
+                // An end of the curve that lies on the row is the crossing
+                // itself, as it is for a line.
+                const float t = start == 0.0F && ky[0] == 0.0F
+                    ? 0.0F
+                    : is_last && ky[3] == 0.0F
+                        ? 1.0F
+                        : cubic_root_between_cpu(ky, start, part_end, start_below);
+                visitor(cubic_value_cpu(kx, t), start_below ? 1 : -1);
             }
-            const float clamped_t = std::clamp(t, 0.0F, 1.0F);
-            const float one_minus_t = 1.0F - clamped_t;
-            const float crossing_x =
-                one_minus_t * one_minus_t * one_minus_t * a.x +
-                3.0F * one_minus_t * one_minus_t * clamped_t * b.x +
-                3.0F * one_minus_t * clamped_t * clamped_t * c.x +
-                clamped_t * clamped_t * clamped_t * d.x;
-            const int direction = derivative_y > 0.0F
-                ? 1
-                : derivative_y < 0.0F ? -1 : 0;
-            if (direction != 0) {
-                visitor(crossing_x, direction);
-            }
+            start = part_end;
+            start_below = end_below;
         }
     }
 }
@@ -676,11 +681,6 @@ bool rasterize_glyph_coverage_cpu(
                         std::min(a.y, b.y), std::min(c.y, d.y));
                     metadata.maximum = std::max(
                         std::max(a.y, b.y), std::max(c.y, d.y));
-                    metadata.cubic =
-                        -a.y + 3.0F * b.y - 3.0F * c.y + d.y;
-                    metadata.quadratic =
-                        3.0F * a.y - 6.0F * b.y + 3.0F * c.y;
-                    metadata.linear = -3.0F * a.y + 3.0F * b.y;
                 }
             }
         }
@@ -1143,7 +1143,8 @@ progpu_native_status render_glyphs(
                         original_segments.front().pad0 != 0U;
                     if (binary && (engine->engine_flags & (PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK |
                             PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
-                            PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) != 0U)
+                            PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK |
+                            PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK)) != 0U)
                         return engine->fail(PROGPU_NATIVE_STATUS_UNSUPPORTED,
                             "Binary glyph scan conversion requires native compute; vector coverage is not a substitute.");
                     has_binary_glyphs = has_binary_glyphs || binary;
@@ -1708,7 +1709,15 @@ progpu_native_status render_glyphs(
                 &progpu::native::frame_counter_values::glyph_atlas_growths);
         }
     }
-    if (!create_glyph_resources(*engine, has_vector_glyphs) ||
+    const bool glyph_raster_shader_fallback = engine->glyph_uses_raster_shader();
+    const bool glyph_cpu_fallback =
+        (engine->engine_flags &
+            (PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
+             PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) != 0U;
+    const bool glyph_intrinsic_simd_fallback =
+        (engine->engine_flags &
+            PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK) != 0U;
+    if (!create_glyph_resources(*engine, has_vector_glyphs && !glyph_cpu_fallback) ||
         (has_binary_glyphs && !create_binary_glyph_resources(*engine)) ||
         !resize_glyph_atlas(
             *engine,
@@ -1841,16 +1850,6 @@ progpu_native_status render_glyphs(
     std::vector<std::byte> uniform_bytes;
     std::vector<gpu_glyph_record> work_records;
     std::vector<std::byte> cpu_coverage;
-    const bool glyph_raster_shader_fallback =
-        (engine->engine_flags &
-            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK) != 0U;
-    const bool glyph_cpu_fallback =
-        (engine->engine_flags &
-            (PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK |
-             PROGPU_NATIVE_ENGINE_GLYPH_SCALAR_CPU_FALLBACK)) != 0U;
-    const bool glyph_intrinsic_simd_fallback =
-        (engine->engine_flags &
-            PROGPU_NATIVE_ENGINE_GLYPH_INTRINSIC_SIMD_CPU_FALLBACK) != 0U;
     if (raster_work) {
         if (glyph_cpu_fallback) {
             if (!rasterize_glyph_coverage_cpu(
@@ -1896,8 +1895,11 @@ progpu_native_status render_glyphs(
         // uniforms, records and segments are uploaded, in work order, and not
         // those of the outlines the atlas already holds. A uniform names its
         // record by its place in that order.
+        const std::size_t uniform_stride = glyph_raster_shader_fallback
+            ? sizeof(gpu_glyph_uniforms)
+            : 256U;
         try {
-            uniform_bytes.resize(raster_work_indices.size() * 256U);
+            uniform_bytes.resize(raster_work_indices.size() * uniform_stride);
             work_records.reserve(raster_work_indices.size());
             if (outline_entries == nullptr) {
                 // The segments are the frame's: gather those of the work. (With
@@ -1913,6 +1915,7 @@ progpu_native_status render_glyphs(
                 PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
                 "The glyph uniform staging arena could not be allocated.");
         }
+        const float glyph_atlas_edge = static_cast<float>(engine->glyph_atlas_size);
         for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
             const auto index = raster_work_indices[work];
             auto record = records[index];
@@ -1924,8 +1927,11 @@ progpu_native_status render_glyphs(
             work_records.push_back(record);
             auto uniform = uniforms[index];
             uniform.glyph_index = static_cast<std::uint32_t>(work);
+            if (glyph_raster_shader_fallback) {
+                uniform.pad2 = glyph_atlas_edge;
+            }
             std::memcpy(
-                uniform_bytes.data() + work * 256U,
+                uniform_bytes.data() + work * uniform_stride,
                 &uniform,
                 sizeof(gpu_glyph_uniforms));
         }
@@ -1937,9 +1943,13 @@ progpu_native_status render_glyphs(
             return engine->acquire_raster_staging(temporary, label, size, usage);
         };
         temporary.uniforms = staging_buffer(
-            "ProGPU native glyph uniform ring",
+            glyph_raster_shader_fallback
+                ? "ProGPU native glyph raster batch uniforms"
+                : "ProGPU native glyph uniform ring",
             uniform_bytes.size(),
-            WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+            (glyph_raster_shader_fallback
+                ? WGPUBufferUsage_Storage
+                : WGPUBufferUsage_Uniform) | WGPUBufferUsage_CopyDst);
         temporary.records = staging_buffer(
             "ProGPU native glyph records",
             work_records.size() * sizeof(gpu_glyph_record),
@@ -1999,6 +2009,14 @@ progpu_native_status render_glyphs(
             {nullptr, 3U, temporary.coverage, 0U,
                 coverage_staging_bytes, nullptr, nullptr}
         }};
+        const std::array<WGPUBindGroupEntry, 3U> fallback_entries{{
+            {nullptr, 5U, temporary.uniforms, 0U,
+                uniform_bytes.size(), nullptr, nullptr},
+            {nullptr, 1U, temporary.records, 0U,
+                record_bytes, nullptr, nullptr},
+            {nullptr, 2U, temporary.segments, 0U,
+                segment_bytes, nullptr, nullptr}
+        }};
         WGPUBindGroupDescriptor bind_group_descriptor{};
         bind_group_descriptor.label = progpu::native::webgpu::string_view(
             glyph_raster_shader_fallback
@@ -2008,9 +2026,11 @@ progpu_native_status render_glyphs(
             ? engine->glyph_raster_fallback_layout
             : engine->glyph_raster_layout;
         bind_group_descriptor.entryCount = glyph_raster_shader_fallback
-            ? 3U
+            ? fallback_entries.size()
             : entries.size();
-        bind_group_descriptor.entries = entries.data();
+        bind_group_descriptor.entries = glyph_raster_shader_fallback
+            ? fallback_entries.data()
+            : entries.data();
         if (has_vector_glyphs)
             temporary.bind_group = wgpuDeviceCreateBindGroup(engine->device, &bind_group_descriptor);
         if (has_vector_glyphs && temporary.bind_group == nullptr) {
@@ -2077,37 +2097,18 @@ progpu_native_status render_glyphs(
             wgpuRenderPassEncoderSetPipeline(
                 render_pass,
                 engine->glyph_raster_fallback_pipeline);
-            for (std::size_t work = 0U; work < raster_work_indices.size(); ++work) {
-                const auto index = raster_work_indices[work];
-                const std::uint32_t dynamic_offset = static_cast<std::uint32_t>(work) * 256U;
-                wgpuRenderPassEncoderSetBindGroup(
-                    render_pass,
-                    0U,
-                    temporary.bind_group,
-                    1U,
-                    &dynamic_offset);
-                const auto& raster = engine->glyph_rasters[index];
-                wgpuRenderPassEncoderSetViewport(
-                    render_pass,
-                    static_cast<float>(raster.atlas_x),
-                    static_cast<float>(raster.atlas_y),
-                    static_cast<float>(raster.width),
-                    static_cast<float>(raster.height),
-                    0.0F,
-                    1.0F);
-                wgpuRenderPassEncoderSetScissorRect(
-                    render_pass,
-                    raster.atlas_x,
-                    raster.atlas_y,
-                    raster.width,
-                    raster.height);
-                wgpuRenderPassEncoderDraw(
-                    render_pass,
-                    3U,
-                    1U,
-                    0U,
-                    0U);
-            }
+            wgpuRenderPassEncoderSetBindGroup(
+                render_pass,
+                0U,
+                temporary.bind_group,
+                0U,
+                nullptr);
+            wgpuRenderPassEncoderDraw(
+                render_pass,
+                6U,
+                static_cast<std::uint32_t>(raster_work_indices.size()),
+                0U,
+                0U);
             wgpuRenderPassEncoderEnd(render_pass);
             wgpuRenderPassEncoderRelease(render_pass);
         } else {

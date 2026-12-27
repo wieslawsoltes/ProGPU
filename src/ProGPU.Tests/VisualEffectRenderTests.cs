@@ -121,6 +121,10 @@ public sealed class VisualEffectRenderTests
     public void BlurredShadowPacksFourIntermediateCoveragesPerTexel()
     {
         using var window = new HeadlessWindow(40, 32);
+        using var compositor = new Compositor(
+            window.Context,
+            renderFormat: null,
+            new CompositorOptions { EnableAnalyticDropShadowFastPath = false });
         using var target = new GpuTexture(
             window.Context,
             40,
@@ -130,7 +134,7 @@ public sealed class VisualEffectRenderTests
             "Blurred Shadow Residency Test Target");
         var visual = CreateEffectVisual(new DropShadowEffect(4f));
 
-        window.Compositor.RenderOffscreen(
+        compositor.RenderOffscreen(
             visual,
             width: 40,
             height: 32,
@@ -144,7 +148,7 @@ public sealed class VisualEffectRenderTests
         const ulong packedTemporaryBytes = ((paddedWidth + 3u) / 4u) * paddedHeight * 4u;
         Assert.Equal(
             sourceAndDestinationBytes + packedTemporaryBytes,
-            window.Compositor.Metrics.EffectTextureBytes);
+            compositor.Metrics.EffectTextureBytes);
     }
 
     [Fact]

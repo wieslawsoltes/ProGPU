@@ -2,6 +2,7 @@
 
 #include "progpu_native_gpu_records.hpp"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -68,6 +69,113 @@ inline path_raster_dispatch_plan group_single_path_dispatches(
             static_cast<std::uint32_t>(end - first)});
         first = end;
     }
+    return result;
+}
+
+// Per-path specialization bucketing for no-compute fragment rasterization.
+// Buckets: 0=linear, 1=cubic, 2=single, 3=ordinary, 4=signed, 5=linear_winding.
+// Reorders path_uniforms in place into at most 6 contiguous slices so mixed
+// frames never downgrade simple linear/cubic paths into curved/boolean megashaders.
+struct no_compute_path_buckets {
+    std::array<std::uint32_t, 6U> offsets{};
+    std::array<std::uint32_t, 6U> counts{};
+};
+
+inline no_compute_path_buckets bucket_no_compute_path_uniforms(
+    std::vector<gpu_path_uniforms>& uniforms,
+    std::span<const gpu_path_record> records,
+    std::span<const progpu_native_path_segment> segments) {
+    no_compute_path_buckets result{};
+    if (uniforms.empty()) {
+        return result;
+    }
+    constexpr std::uint32_t program_flag = 0x80000000U;
+    constexpr std::uint32_t signed_flag = 0x40000000U;
+    constexpr std::uint32_t empty_token = 0x40000000U;
+    constexpr std::uint32_t token_value_mask = 0x3FFFFFFFU;
+    constexpr std::uint32_t leaf_index_mask = 0x1FFFFFFFU;
+
+    const auto classify_record = [&](std::uint32_t rec_idx, bool& all_linear, bool& all_line_or_cubic) noexcept {
+        if (rec_idx >= records.size()) {
+            all_linear = false;
+            all_line_or_cubic = false;
+            return;
+        }
+        const auto& rec = records[rec_idx];
+        const std::size_t start = rec.start_segment;
+        const std::size_t count = rec.segment_count;
+        if (start > segments.size() || count > segments.size() - start) {
+            all_linear = false;
+            all_line_or_cubic = false;
+            return;
+        }
+        for (std::size_t s = 0U; s < count; ++s) {
+            const auto kind = segments[start + s].kind;
+            if (kind != PROGPU_NATIVE_PATH_SEGMENT_LINE) {
+                all_linear = false;
+                if (kind != PROGPU_NATIVE_PATH_SEGMENT_CUBIC) {
+                    all_line_or_cubic = false;
+                    return;
+                }
+            }
+        }
+    };
+
+    const auto classify_uniform = [&](const gpu_path_uniforms& u) noexcept -> std::uint32_t {
+        if (u.path_op_kind == 0U) {
+            bool all_linear = true;
+            bool all_line_or_cubic = true;
+            classify_record(u.path_index, all_linear, all_line_or_cubic);
+            return all_linear ? 0U : (all_line_or_cubic ? 1U : 2U);
+        }
+        const bool is_program = (u.path_op_kind & program_flag) != 0U;
+        const bool is_signed = is_program && ((u.path_op_kind & signed_flag) != 0U);
+        if (!is_signed) {
+            return 3U;
+        }
+        bool all_linear = true;
+        bool all_line_or_cubic = true;
+        const std::uint32_t prog_count = u.path_op_kind & token_value_mask;
+        for (std::uint32_t i = 0U; i < prog_count && all_linear; ++i) {
+            const std::uint32_t idx = u.path_index_b + i;
+            if (idx >= records.size()) {
+                all_linear = false;
+                break;
+            }
+            const std::uint32_t token = records[idx].start_segment;
+            if ((token & program_flag) == 0U && token != empty_token) {
+                classify_record(u.path_index + (token & leaf_index_mask), all_linear, all_line_or_cubic);
+            }
+        }
+        return all_linear ? 5U : 4U;
+    };
+
+    std::vector<std::uint8_t> buckets;
+    buckets.resize(uniforms.size());
+    std::uint32_t non_empty_buckets = 0U;
+    for (std::size_t i = 0U; i < uniforms.size(); ++i) {
+        const std::uint32_t b = classify_uniform(uniforms[i]);
+        buckets[i] = static_cast<std::uint8_t>(b);
+        if (result.counts[b] == 0U) {
+            ++non_empty_buckets;
+        }
+        ++result.counts[b];
+    }
+    std::uint32_t cursor = 0U;
+    for (std::size_t b = 0U; b < 6U; ++b) {
+        result.offsets[b] = cursor;
+        cursor += result.counts[b];
+    }
+    if (non_empty_buckets <= 1U) {
+        return result;
+    }
+    std::vector<gpu_path_uniforms> reordered(uniforms.size());
+    std::array<std::uint32_t, 6U> write_pos = result.offsets;
+    for (std::size_t i = 0U; i < uniforms.size(); ++i) {
+        const std::uint32_t b = buckets[i];
+        reordered[write_pos[b]++] = uniforms[i];
+    }
+    uniforms = std::move(reordered);
     return result;
 }
 

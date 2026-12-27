@@ -184,21 +184,19 @@ impl Executor<'_, '_, '_, '_> {
             s + 6,
         );
         if format == 2 {
-            let input_at = if chain { s + 6 } else { s + 4 };
-            let classes =
-                ClassDefinition::parse(data, relative(s, u32::from(self.word(input_at)))?)?;
+            // A chained context may leave a class definition out (a null offset).
+            let optional = |at| ClassDefinition::parse_optional(data, s, self.word(at));
+            let classes = if chain {
+                optional(s + 6)?
+            } else {
+                ClassDefinition::parse(data, relative(s, u32::from(self.word(s + 4)))?)?
+            };
             input_match = Matcher::Class(classes);
             set_index = usize::from(classes.get(self.glyphs[frame.position].glyph_id as u16));
             if chain {
                 // Original complete class inventories are admitted before set selection.
-                back_match = Matcher::Class(ClassDefinition::parse(
-                    data,
-                    relative(s, u32::from(self.word(s + 4)))?,
-                )?);
-                look_match = Matcher::Class(ClassDefinition::parse(
-                    data,
-                    relative(s, u32::from(self.word(s + 8)))?,
-                )?);
+                back_match = Matcher::Class(optional(s + 4)?);
+                look_match = Matcher::Class(optional(s + 8)?);
                 count = usize::from(self.word(s + 10));
                 offsets = s + 12;
             } else {
