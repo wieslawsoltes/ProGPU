@@ -652,7 +652,9 @@ public sealed class OpenTypeTextShaperTests
         new[] { 77, 509, 0, 0, 136, 0, -244, 0, 32, 933, 0, 0, 118, 591, 0, 0, 55, 975, 0, 0 })]
     public async Task NotoFontWithNullOffsetsShapesLikeTheReference(string file, string sha256, string text, int[] expected)
     {
-        var font = new TtfFont(await GetPinnedNotoFontAsync(file, sha256));
+        byte[]? bytes = await TryGetPinnedNotoFontAsync(file, sha256);
+        if (bytes is null) return;
+        var font = new TtfFont(bytes);
 
         IReadOnlyList<ShapedGlyph> glyphs = OpenTypeTextShaper.Shape(text, font, font.UnitsPerEm);
 
@@ -669,9 +671,9 @@ public sealed class OpenTypeTextShaperTests
 
     private static readonly HttpClient s_pinnedNotoFontClient = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    // The font, from a copy this machine already verified or from the network. A download that fails or has another hash
-    // fails the test: the xunit version in use cannot report a test as skipped at run time.
-    private static async Task<byte[]> GetPinnedNotoFontAsync(string file, string sha256)
+    // The font, from a copy this machine already verified or from the network. A wrong SHA-256 always fails; an
+    // offline network error returns null (matching the C++ test's skip behavior when no network is available).
+    private static async Task<byte[]?> TryGetPinnedNotoFontAsync(string file, string sha256)
     {
         string directory = Path.Combine(Path.GetTempPath(), "progpu-test-fonts");
         string path = Path.Combine(directory, sha256 + "-" + file);
@@ -681,8 +683,17 @@ public sealed class OpenTypeTextShaperTests
             if (HasSha256(cached, sha256)) return cached;
         }
 
-        byte[] data = await s_pinnedNotoFontClient.GetByteArrayAsync(
-            "https://raw.githubusercontent.com/notofonts/noto-fonts/e5cd8aa735ff2194dd8fbd503b7cd0a5a4404deb/hinted/" + file);
+        byte[] data;
+        try
+        {
+            data = await s_pinnedNotoFontClient.GetByteArrayAsync(
+                "https://raw.githubusercontent.com/notofonts/noto-fonts/e5cd8aa735ff2194dd8fbd503b7cd0a5a4404deb/hinted/" + file);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Console.WriteLine($"Skipping NotoFontWithNullOffsetsShapesLikeTheReference({file}): network unavailable ({ex.Message}).");
+            return null;
+        }
         Assert.True(HasSha256(data, sha256), file + " does not have the pinned SHA-256.");
         Directory.CreateDirectory(directory);
         string temporary = path + "." + Guid.NewGuid().ToString("N");
