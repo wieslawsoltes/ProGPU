@@ -2458,6 +2458,30 @@
       "pattern": "public\\ static\\ class\\ NativeDesktopPointer"
     },
     {
+      "id": "src.pro_gpu_backend.native_fullscreen_resolve",
+      "file": "src/ProGPU.Backend/NativeFullscreen.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_fullscreen_resolve_needs_a_primary_monitor",
+      "pattern": "requested == WindowState\\.Fullscreen && !hasPrimaryMonitor\\(\\) \\? WindowState\\.Maximized : requested;"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_application_quit_pending",
+      "file": "src/ProGPU.Backend/NativeApplicationQuit.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.native_application_quit_pending_request_cancels_the_next",
+      "pattern": "if \\(s_pending\\)\\s+\\{[\\s\\S]*?SetCanceled\\(reply\\);\\s+return;[\\s\\S]*?if \\(!completed\\)\\s+suspension = [\\s\\S]*?else if \\(!accepted\\)\\s+SetCanceled\\(reply\\);"
+    },
+    {
+      "id": "src.pro_gpu_backend.cocoa_runtime_supported",
+      "file": "src/ProGPU.Backend/CocoaRuntime.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.cocoa_runtime_supported_needs_all_three",
+      "pattern": "OperatingSystem\\.IsMacOS\\(\\) &&\\s+RuntimeInformation\\.ProcessArchitecture is Architecture\\.Arm64 or Architecture\\.X64 &&\\s+!typeof\\(CocoaRuntime\\)\\.IsCollectible;"
+    },
+    {
+      "id": "src.pro_gpu_backend.cocoa_glfw_repairs_covers_and_lost_keys",
+      "file": "src/ProGPU.Backend/CocoaGlfwRepairs.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.cocoa_glfw_repairs_covers_and_lost_keys",
+      "pattern": "frame\\.X <= workArea\\.X \\+ Tolerance &&[\\s\\S]*?frame\\.Y \\+ frame\\.Height >= workArea\\.Y \\+ workArea\\.Height - Tolerance;[\\s\\S]*?KeyTab or KeyEscape => \\(modifiers & ModifierControl\\) != 0,\\s+KeyPeriod => \\(modifiers & ModifierCommand\\) != 0,\\s+_ => false,"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_native_mouse_button_packet",
       "file": "src/ProGPU.Backend/NativeMouseButtonPacket.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_mouse_button_packet_struct_type_contract",
@@ -21470,6 +21494,12 @@
       "file": "src/ProGPU.Tests/NativeAliasedCompositeBoundsTests.cs",
       "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart06.native_aliased_composite_bounds_tests_rect_extents_nonneg",
       "pattern": "NativeSceneLayerFlags\\.Bounds\\ \\|\\ NativeSceneLayerFlags\\.AliasedCompositeBounds;"
+    },
+    {
+      "id": "src.pro_gpu_tests.cocoa_glfw_repairs_tests_modifier_bits",
+      "file": "src/ProGPU.Tests/CocoaGlfwRepairsTests.cs",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.cocoa_glfw_repairs_tests_modifier_bits_do_not_overlap",
+      "pattern": "\\[InlineData\\(48, 1 << 18, true\\)\\][\\s\\S]*?\\[InlineData\\(48, \\(1 << 18\\) \\| \\(1 << 17\\), true\\)\\][\\s\\S]*?\\[InlineData\\(47, 1 << 20, true\\)\\]"
     },
     {
       "id": "src.pro_gpu_tests.pro_gpu_tests_native_analytic_primitive_replay_tests",

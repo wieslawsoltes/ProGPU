@@ -1,0 +1,109 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace ProGPU.Backend;
+
+/// <summary>
+/// Corrects what GLFW's Cocoa windows report, by adding methods to GLFW's own classes. A class that
+/// already implements a method (a later GLFW) is left alone.
+/// </summary>
+internal static unsafe class CocoaGlfwRepairs
+{
+    private const nint StyleResizable = 1 << 3;
+    private const nint ModifierControl = 1 << 18;
+    private const nint ModifierCommand = 1 << 20;
+    private const ushort KeyPeriod = 47;
+    private const ushort KeyTab = 48;
+    private const ushort KeyEscape = 53;
+
+    private static readonly Lock s_lock = new();
+    private static bool s_installed;
+    private static delegate* unmanaged[Cdecl]<nint, nint, byte> s_windowIsZoomed;
+    private static delegate* unmanaged[Cdecl]<nint, nint, nint, byte> s_viewPerformKeyEquivalent;
+
+    /// <summary>Idempotent; does nothing until GLFW has registered its classes.</summary>
+    internal static void Install()
+    {
+        if (!CocoaRuntime.IsSupported)
+            return;
+
+        lock (s_lock)
+        {
+            if (s_installed)
+                return;
+
+            nint window = CocoaRuntime.Class("GLFWWindow\0"u8);
+            nint view = CocoaRuntime.Class("GLFWContentView\0"u8);
+            if (window == 0 || view == 0)
+                return;
+
+            s_windowIsZoomed = (delegate* unmanaged[Cdecl]<nint, nint, byte>)CocoaRuntime.MethodImplementation(
+                CocoaRuntime.Class("NSWindow\0"u8), CocoaRuntime.Selector("isZoomed\0"u8));
+            s_viewPerformKeyEquivalent = (delegate* unmanaged[Cdecl]<nint, nint, nint, byte>)CocoaRuntime.MethodImplementation(
+                CocoaRuntime.Class("NSView\0"u8), CocoaRuntime.Selector("performKeyEquivalent:\0"u8));
+            CocoaRuntime.AddMethod(window, "isZoomed\0"u8,
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte>)&IsZoomed, "c@:\0"u8);
+            CocoaRuntime.AddMethod(view, "performKeyEquivalent:\0"u8,
+                (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, byte>)&PerformKeyEquivalent, "c@:@\0"u8);
+            s_installed = true;
+        }
+    }
+
+    /// <summary>
+    /// AppKit calls every window that cannot be resized zoomed, and GLFW turns that into "maximized" on
+    /// the window's next resize. Such a window is maximized only when it covers its screen's work area.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte IsZoomed(nint self, nint command)
+    {
+        if ((CocoaRuntime.Send(self, "styleMask\0"u8) & StyleResizable) != 0)
+            return s_windowIsZoomed(self, command);
+
+        nint screen = CocoaRuntime.Send(self, "screen\0"u8);
+        return screen != 0 && Covers(
+            CocoaRuntime.SendRect(self, "frame\0"u8),
+            CocoaRuntime.SendRect(screen, "visibleFrame\0"u8)) ? (byte)1 : (byte)0;
+    }
+
+    internal static bool Covers(CocoaMenuRect frame, CocoaMenuRect workArea)
+    {
+        // Frames are whole points; the work area of a scaled display need not be.
+        const double Tolerance = 1;
+        return frame.X <= workArea.X + Tolerance &&
+            frame.Y <= workArea.Y + Tolerance &&
+            frame.X + frame.Width >= workArea.X + workArea.Width - Tolerance &&
+            frame.Y + frame.Height >= workArea.Y + workArea.Height - Tolerance;
+    }
+
+    /// <summary>
+    /// AppKit consumes these combinations after offering them as key equivalents, so keyDown: never sees
+    /// them (GLFW 3.5 claims the same ones). Native views hosted in the window and menu items that use one
+    /// still come first.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte PerformKeyEquivalent(nint self, nint command, nint nativeEvent)
+    {
+        // NSView's own implementation offers the event to the subviews.
+        if (s_viewPerformKeyEquivalent(self, command, nativeEvent) != 0)
+            return 1;
+
+        if (!IsLostKey(
+                (ushort)CocoaRuntime.Send(nativeEvent, "keyCode\0"u8),
+                CocoaRuntime.Send(nativeEvent, "modifierFlags\0"u8)) ||
+            CocoaRuntime.Send(CocoaRuntime.Send(self, "window\0"u8), "firstResponder\0"u8) != self)
+            return 0;
+
+        nint application = CocoaRuntime.Send(CocoaRuntime.Class("NSApplication\0"u8), "sharedApplication\0"u8);
+        nint menu = CocoaRuntime.Send(application, "mainMenu\0"u8);
+        if (menu == 0 || CocoaRuntime.MessageBoolArgument(menu, command, nativeEvent) == 0)
+            CocoaRuntime.MessageArgument(self, CocoaRuntime.Selector("keyDown:\0"u8), nativeEvent);
+        return 1;
+    }
+
+    internal static bool IsLostKey(ushort keyCode, nint modifiers) => keyCode switch
+    {
+        KeyTab or KeyEscape => (modifiers & ModifierControl) != 0,
+        KeyPeriod => (modifiers & ModifierCommand) != 0,
+        _ => false,
+    };
+}
