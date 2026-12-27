@@ -213,4 +213,15 @@ theorem native_fullscreen_resolve_needs_a_primary_monitor (requested : Nat) (has
   refine ⟨by simp [nativeFullscreenResolve], by simp [nativeFullscreenResolve], ?_⟩
   intro h; simp [nativeFullscreenResolve, h]
 
+/-- Whether GLFW's `zoom:` call must lend the window the resizable style. -/
+def cocoaZoomNeedsResizableStyle (resizable hasSender : Bool) : Bool :=
+  !hasSender && !resizable
+
+/-- `src/ProGPU.Backend/CocoaGlfwRepairs.cs` (L79-L100): CocoaGlfwRepairs.cs (`Zoom`, `NeedsResizableStyle`): the resizable style is lent only to a window that lacks it and only for a call without a sender, and a window that had it is never touched. -/
+theorem cocoa_glfw_repairs_zoom_lends_resizable_only_to_glfw (resizable hasSender : Bool) :
+    (cocoaZoomNeedsResizableStyle resizable hasSender = true ↔ resizable = false ∧ hasSender = false) ∧
+    cocoaZoomNeedsResizableStyle true hasSender = false ∧
+    cocoaZoomNeedsResizableStyle resizable true = false := by
+  cases resizable <;> cases hasSender <;> simp [cocoaZoomNeedsResizableStyle]
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart04

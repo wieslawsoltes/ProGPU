@@ -22,6 +22,16 @@ public sealed class CocoaGlfwRepairsTests
     }
 
     [Theory]
+    [InlineData(7, 0, true)] // titled, closable, miniaturizable
+    [InlineData(0, 0, true)] // borderless
+    [InlineData(15, 0, false)] // resizable: AppKit zooms it
+    [InlineData(7, 1, false)] // asked for by a control, not by GLFW
+    public void OnlyGlfwsZoomOfAFixedSizeWindowIsHelped(int style, int sender, bool expected)
+    {
+        Assert.Equal(expected, CocoaGlfwRepairs.NeedsResizableStyle(style, sender));
+    }
+
+    [Theory]
     [InlineData(48, 1 << 18, true)] // Ctrl+Tab
     [InlineData(48, (1 << 18) | (1 << 17), true)] // Ctrl+Shift+Tab
     [InlineData(53, 1 << 18, true)] // Ctrl+Esc

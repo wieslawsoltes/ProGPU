@@ -2482,6 +2482,12 @@
       "pattern": "frame\\.X <= workArea\\.X \\+ Tolerance &&[\\s\\S]*?frame\\.Y \\+ frame\\.Height >= workArea\\.Y \\+ workArea\\.Height - Tolerance;[\\s\\S]*?KeyTab or KeyEscape => \\(modifiers & ModifierControl\\) != 0,\\s+KeyPeriod => \\(modifiers & ModifierCommand\\) != 0,\\s+_ => false,"
     },
     {
+      "id": "src.pro_gpu_backend.cocoa_glfw_repairs_zoom",
+      "file": "src/ProGPU.Backend/CocoaGlfwRepairs.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart04.cocoa_glfw_repairs_zoom_lends_resizable_only_to_glfw",
+      "pattern": "style \\| StyleResizable\\);\\s+s_windowZoom\\(self, command, sender\\);[\\s\\S]*?style & ~StyleResizable\\);[\\s\\S]*?sender == 0 && \\(style & StyleResizable\\) == 0;"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_native_mouse_button_packet",
       "file": "src/ProGPU.Backend/NativeMouseButtonPacket.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_mouse_button_packet_struct_type_contract",
