@@ -134,4 +134,29 @@ theorem gpu_render_command_hit_test_cache_triangle_edges_equal_compiled_figure
   · simp [triangleEdges, closedLineFigureEdges, closedLineFigureEdges.edges, hclosed]
   · simp [triangleEdges, closedLineFigureEdges, closedLineFigureEdges.edges, hclosed]
 
+/-- The textures of the size of the target that live only within a frame, as the bytes each holds
+    (0: not created): the multisampled color target and the two scratch textures of the advanced
+    blend modes. -/
+structure IdleFrameTextures where
+  msaa : Nat
+  blendScratch : Nat
+  blendSource : Nat
+
+def IdleFrameTextures.bytes (t : IdleFrameTextures) : Nat := t.msaa + t.blendScratch + t.blendSource
+
+/-- `ReleaseIdleFrameTextures`: whether there was something to release, and the state after it. -/
+def releaseIdleFrameTextures (t : IdleFrameTextures) : Bool × IdleFrameTextures :=
+  (decide (0 < t.bytes), ⟨0, 0, 0⟩)
+
+/-- `src/ProGPU.Scene/Compositor.cs` (L16833-L16861): `ReleaseIdleFrameTextures` leaves no frame texture
+    behind, reports true exactly when one was held, and reports false when called again before the
+    next frame. -/
+theorem compositor_release_idle_frame_textures_frees_all_once (t : IdleFrameTextures) :
+    (releaseIdleFrameTextures t).2.bytes = 0 ∧
+    ((releaseIdleFrameTextures t).1 = true ↔ 0 < t.bytes) ∧
+    (releaseIdleFrameTextures (releaseIdleFrameTextures t).2).1 = false := by
+  refine ⟨rfl, ?_, ?_⟩
+  · simp [releaseIdleFrameTextures]
+  · simp [releaseIdleFrameTextures, IdleFrameTextures.bytes]
+
 end ProGpuLean.Src.ProGPUScene.RootFilesPart03

@@ -10660,6 +10660,12 @@
       "pattern": "_hitTestCacheBuilder\\.Describes\\(_reusableHitTestIndex\\)[\\s\\S]*?_hitTestCacheBuilder\\.BuildIndex\\(_reusableHitTestIndex\\);[\\s\\S]*?SetLastHitTestIndex\\(index\\);"
     },
     {
+      "id": "src.pro_gpu_scene.release_idle_frame_textures",
+      "file": "src/ProGPU.Scene/Compositor.cs",
+      "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_release_idle_frame_textures_frees_all_once",
+      "pattern": "public bool ReleaseIdleFrameTextures\\(\\)[\\s\\S]*?_msaaTexture == null && _advancedBlendScratchTexture == null && _advancedBlendSourceTexture == null[\\s\\S]*?return false;[\\s\\S]*?ReleaseMsaaResources\\(\\);[\\s\\S]*?_advancedBlendScratchTexture = null;[\\s\\S]*?_advancedBlendSourceTexture = null;[\\s\\S]*?return true;"
+    },
+    {
       "id": "src.pro_gpu_scene.hit_test_index_describes",
       "file": "src/ProGPU.Scene/GpuRenderCommandHitTestCache.cs",
       "law": "ProGpuLean.Src.ProGPUScene.RootFilesPart03.compositor_hit_test_index_publish_holds_collected_content",
