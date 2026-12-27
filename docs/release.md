@@ -59,8 +59,8 @@ See [publication recovery](https://github.com/wieslawsoltes/ProGPU/issues/369).
 The [native SDK package contract](native-sdk-packages.md) describes restoration,
 manual CMake extraction and the unchanged qualification requirements.
 
-The coordinated release uses ProGPU `0.1.0-preview.73`, Avalonia integration
-versions `12.1.1-preview.73` and `11.3.20-preview.73`, and matching LibreWPF and
+The coordinated release uses ProGPU `0.1.0-preview.74`, Avalonia integration
+versions `12.1.1-preview.74` and `11.3.20-preview.74`, and matching LibreWPF and
 LibreWinForms previews. The package manifests, project defaults and consumer
 examples advance together so newly built integration packages do not reuse an
 already published version or depend on an older ProGPU package set.
@@ -87,6 +87,28 @@ Display text policy, popup interaction, or complete source application. Existing
 unsupported rendering/input families retain their explicit admission gates;
 the companion LibreWPF and LibreWinForms packages require the same qualified
 ProGPU source and native runtime closure.
+
+### Software Vulkan Qualification Honesty & VROOOM Promotion Gate (0.8.0)
+
+ProGPU 0.8.0 integrates Google VROOOM (`libvulkan_vrooom.so`, Vulkan `1.4.369`,
+`VK_PHYSICAL_DEVICE_TYPE_CPU`, `conformanceVersion = 0.0.0.0`) strictly across the
+Khronos Vulkan Loader ICD v7 / Android 18 SP-HAL ABI boundary alongside Mesa Lavapipe
+as a dual software-Vulkan CI oracle (`eng/build-vrooom-linux.sh`,
+`eng/wgpu-xlib/vrooom-profile/`). Software runs always emit explicit telemetry
+(`[Software: Google VROOOM CPU 0.0.0.0]` or `[Software: Mesa Lavapipe CPU]`) and
+are automatically rejected by hardware-only qualification gates (`#364`).
+
+VROOOM must **not** be shipped as an optional redistributable desktop fallback
+package until all three upstream `google/vrooom` criteria are satisfied and verified:
+
+1. **`VK_EXT_robustness2` (`nullDescriptor`)**: eliminates Naga software image
+   bounds-checking workarounds and unlocks null-descriptor WebGPU parity.
+2. **Persistent on-disk shader code cache**: pairs with `VK_KHR_pipeline_binary`
+   and ProGPU's `*.pgpr` pipeline records so Frame-1 cold Cranelift JIT compilation
+   cost is amortized across process launches.
+3. **Formal Khronos Vulkan 1.4 CTS certification (`conformanceVersion > 0.0.0.0`)**:
+   required before any redistributable fallback can drop the dual-oracle Lavapipe
+   co-verification requirement.
 
 Preview.62 advances the successfully published preview.61 boundary with a
 second measured optimization round for the ProGPU-backed SkiaSharp compatibility
@@ -182,19 +204,19 @@ pinned in `docs/WINUI_API_PARITY.md` and `docs/SKIASHARP_API_PARITY.md`.
 
 ## Avalonia Integration Packages
 
-- `ProGPU.Avalonia.Rendering` `12.1.1-preview.73`
-- `ProGPU.Avalonia.SilkNet` `12.1.1-preview.73`
-- `ProGPU.Avalonia.Rendering` `11.3.20-preview.73`
-- `ProGPU.Avalonia.SilkNet` `11.3.20-preview.73`
+- `ProGPU.Avalonia.Rendering` `12.1.1-preview.74`
+- `ProGPU.Avalonia.SilkNet` `12.1.1-preview.74`
+- `ProGPU.Avalonia.Rendering` `11.3.20-preview.74`
+- `ProGPU.Avalonia.SilkNet` `11.3.20-preview.74`
 
 These packages are packed on the portable runner and published after the
-`0.1.0-preview.73` runtime package set so their exact ProGPU dependencies are
+`0.1.0-preview.74` runtime package set so their exact ProGPU dependencies are
 available first.
 
 ## Local Package Build
 
 ```bash
-PROGPU_PACKAGE_VERSION=0.1.0-preview.73 ./eng/progpu-pack.sh
+PROGPU_PACKAGE_VERSION=0.1.0-preview.74 ./eng/progpu-pack.sh
 PROGPU_PACKAGE_OUTPUT=artifacts/packages-avalonia/Release ./scripts/progpu-pack.sh
 ```
 
@@ -212,7 +234,7 @@ release workflow combines and re-verifies both outputs before publishing.
 ```bash
 read -rsp "NuGet API key: " NUGET_API_KEY
 export NUGET_API_KEY
-PROGPU_PACKAGE_VERSION=0.1.0-preview.73 ./eng/progpu-publish.sh
+PROGPU_PACKAGE_VERSION=0.1.0-preview.74 ./eng/progpu-publish.sh
 ./scripts/progpu-publish.sh
 unset NUGET_API_KEY
 ```
@@ -230,7 +252,7 @@ feed.
 - `Release` validates and packs portable packages and the Avalonia integration lanes on Linux, packs mobile packages on macOS, verifies the combined runtime dependency closure, publishes runtime packages followed by Avalonia packages, and creates a tag-driven GitHub Release.
 
 Manual releases use `workflow_dispatch` with a package version. Tag releases use tags named `v*`,
-for example `v0.1.0-preview.73`.
+for example `v0.1.0-preview.74`.
 
 ## NuGet Publishing
 

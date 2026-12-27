@@ -81,6 +81,12 @@
       <AndroidNativeLibrary Include="@(_ProGpuAndroidStagedLibrary)"
                             Exclude="@(AndroidNativeLibrary)"
                             KeepDuplicates="false" />
+      <_ProGpuDisallowedVrooomLibrary Include="@(AndroidNativeLibrary)"
+                                      Condition="'$([System.String]::Copy(&quot;%(AndroidNativeLibrary.Filename)%(AndroidNativeLibrary.Extension)&quot;).ToLowerInvariant())' == 'vulkan.vrooom.so' Or '$([System.String]::Copy(&quot;%(AndroidNativeLibrary.Filename)%(AndroidNativeLibrary.Extension)&quot;).ToLowerInvariant())' == 'libvulkan_vrooom.so'" />
     </ItemGroup>
+
+    <Error Code="PROGPUANDROID004"
+           Condition="'@(_ProGpuDisallowedVrooomLibrary)' != ''"
+           Text="ProGPU Android prohibits packaging Google VROOOM ('%(_ProGpuDisallowedVrooomLibrary.Identity)') as an app-bundled AndroidNativeLibrary. Android 12+ untrusted_app SELinux policies block execmem (PROT_EXEC) JIT pages; deploy vulkan.vrooom.so exclusively as a 64-bit AOSP/Cuttlefish vendor SP-HAL (/vendor/lib64/hw/vulkan.vrooom.so, ro.hardware.vulkan=vrooom)." />
   </Target>
 </Project>

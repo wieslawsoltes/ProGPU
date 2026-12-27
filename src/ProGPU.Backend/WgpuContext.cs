@@ -66,6 +66,15 @@ public unsafe class WgpuContext : IDisposable
     public string AdapterName { get; private set; } = string.Empty;
     /// <summary>Explicitly requires a WebGPU fallback adapter; false preserves high-performance selection.</summary>
     public bool ForceFallbackAdapter { get; init; }
+    /// <summary>Controls software CPU driver selection (Auto, PreferVrooom, PreferLavapipe, DisallowSoftware).</summary>
+    public WgpuSoftwareDriverPreference SoftwareDriverPreference { get; init; } =
+        WgpuAdapterSelectionPolicy.ReadSoftwareDriverPreferenceFromEnvironment();
+    /// <summary>Gets whether the active adapter is a CPU software rasterizer.</summary>
+    public bool IsSoftwareAdapter => AdapterSelectionDiagnostics.IsSoftwareAdapter;
+    /// <summary>Gets the software telemetry tag for the active adapter, or empty for hardware GPUs.</summary>
+    public string SoftwareTelemetryTag => AdapterSelectionDiagnostics.SoftwareTelemetryTag;
+    /// <summary>Gets whether the active adapter is admissible for hardware-only qualification gates.</summary>
+    public bool IsHardwareQualificationAdmissible => AdapterSelectionDiagnostics.IsHardwareQualified;
     /// <summary>Immutable native instance backend selection; shared surfaces must match their owner.</summary>
     public WgpuNativeBackendOptions NativeBackendOptions { get; init; } = WgpuNativeBackendOptions.FromEnvironment();
     /// <summary>Immutable before native instance creation; automatic retains the backend default.</summary>
@@ -1189,12 +1198,22 @@ public unsafe class WgpuContext : IDisposable
             $"vendor=0x{AdapterSelectionDiagnostics.VendorId:X4}, " +
             $"device=0x{AdapterSelectionDiagnostics.DeviceId:X4}, " +
             $"surfaceCompatible={AdapterSelectionDiagnostics.RequiredCompatibleSurface}, " +
-            $"reason={AdapterSelectionDiagnostics.SelectionReason}";
+            $"reason={AdapterSelectionDiagnostics.SelectionReason}, " +
+            $"softwarePreference={SoftwareDriverPreference}" +
+            (string.IsNullOrEmpty(AdapterSelectionDiagnostics.SoftwareTelemetryTag)
+                ? string.Empty
+                : $", telemetry={AdapterSelectionDiagnostics.SoftwareTelemetryTag}");
         SafeLog(adapterDiagnostic + "\n");
         ProGpuBackendDiagnostics.WriteLine(adapterDiagnostic);
         try
         {
             NativeBackendOptions.ValidateAdapter(AdapterBackendType);
+            WgpuAdapterSelectionPolicy.ValidateSelectedAdapter(
+                AdapterSelectionDiagnostics.AdapterType,
+                AdapterSelectionDiagnostics.Name,
+                AdapterSelectionDiagnostics.DriverDescription,
+                ForceFallbackAdapter,
+                SoftwareDriverPreference);
         }
         catch (NotSupportedException)
         {

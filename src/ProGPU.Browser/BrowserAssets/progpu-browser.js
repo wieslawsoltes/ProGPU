@@ -1462,6 +1462,15 @@ async function renderBrowserMediaComposition(
   try {
     phase('starting');
     const request = JSON.parse(requestJson);
+  try {
+    const params = new URLSearchParams(globalThis.location?.search || '');
+    const backend = (params.get('progpuBackend') || params.get('backend') || '').toLowerCase();
+    if (backend === 'webgl2' || backend === 'webgl') {
+      request.forceWebGL2 = true;
+    }
+  } catch {
+    // ignore non-DOM environments
+  }
     isThumbnail =
       Array.isArray(request.thumbnailPositions);
     const mimeType =
@@ -1470,7 +1479,6 @@ async function renderBrowserMediaComposition(
         : browserMp4RecorderMimeType(
             Boolean(request.includeAudio));
     if ((!isThumbnail && !mimeType) ||
-        !navigator.gpu ||
         typeof OffscreenCanvas !== 'function' ||
         (isThumbnail &&
          typeof OffscreenCanvas.prototype.convertToBlob !==
@@ -1509,12 +1517,23 @@ async function renderBrowserMediaComposition(
       await audioContext.resume();
     }
 
-    const adapter = await navigator.gpu.requestAdapter({
-      powerPreference: 'high-performance'
-    });
-    if (!adapter) return 3;
+    exportCanvas =
+      new OffscreenCanvas(
+        request.width,
+        request.height);
+    exportCanvas.width = request.width;
+    exportCanvas.height = request.height;
+    let exportGpu;
+    try {
+      exportGpu = await requestProGpuWebGpuDevice({
+        canvas: exportCanvas,
+        powerPreference: 'high-performance'
+      });
+    } catch {
+      return 3;
+    }
     phase('adapter');
-    exportDevice = await adapter.requestDevice();
+    exportDevice = exportGpu.device;
     let exportGpuError = null;
     exportDevice.addEventListener(
       'uncapturederror',
@@ -1531,12 +1550,6 @@ async function renderBrowserMediaComposition(
         console.error(
           `[ProGPU] Browser media export WebGPU validation error: ${message}`);
       });
-    exportCanvas =
-      new OffscreenCanvas(
-        request.width,
-        request.height);
-    exportCanvas.width = request.width;
-    exportCanvas.height = request.height;
     const isMemoryProbe =
       new URLSearchParams(
         globalThis.location.search)
@@ -1545,9 +1558,30 @@ async function renderBrowserMediaComposition(
       new URLSearchParams(
         globalThis.location.search)
         .get('progpuGpuClearOnly') === '1';
-    const context = exportCanvas.getContext('webgpu');
+    const context = exportGpu.backendKind === 'webgl2'
+      ? exportDevice.createCanvasContext(exportCanvas)
+      : exportCanvas.getContext('webgpu');
     if (!context) return 3;
-    const format = navigator.gpu.getPreferredCanvasFormat();
+    const format = exportGpu.format;
+    const GPUBufferUsage = globalThis.GPUBufferUsage ?? {
+      UNIFORM: 0x40,
+      COPY_DST: 0x08
+    };
+    const GPUTextureUsage = globalThis.GPUTextureUsage ?? {
+      COPY_SRC: 0x01,
+      COPY_DST: 0x02,
+      TEXTURE_BINDING: 0x04,
+      STORAGE_BINDING: 0x08,
+      RENDER_ATTACHMENT: 0x10
+    };
+    const BUF_UNIFORM_COPY_DST = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+    const TEX_BIND_COPY_RENDER =
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT;
+    const TEX_BIND_RENDER =
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.RENDER_ATTACHMENT;
     context.configure({
       device: exportDevice,
       format,
@@ -1632,9 +1666,7 @@ async function renderBrowserMediaComposition(
         texture: null,
         uniform: exportDevice.createBuffer({
           size: 80,
-          usage:
-            GPUBufferUsage.UNIFORM |
-            GPUBufferUsage.COPY_DST
+          usage: BUF_UNIFORM_COPY_DST
         }),
         bindGroup: null,
         destination,
@@ -1665,10 +1697,7 @@ async function renderBrowserMediaComposition(
         visual.texture = exportDevice.createTexture({
           size: [1, 1, 1],
           format: 'rgba8unorm',
-          usage:
-            GPUTextureUsage.TEXTURE_BINDING |
-            GPUTextureUsage.COPY_DST |
-            GPUTextureUsage.RENDER_ATTACHMENT
+          usage: TEX_BIND_COPY_RENDER
         });
         const argb = Number(clip.argb) >>> 0;
         exportDevice.queue.writeTexture(
@@ -1694,10 +1723,7 @@ async function renderBrowserMediaComposition(
             1
           ],
           format: 'rgba8unorm',
-          usage:
-            GPUTextureUsage.TEXTURE_BINDING |
-            GPUTextureUsage.COPY_DST |
-            GPUTextureUsage.RENDER_ATTACHMENT
+          usage: TEX_BIND_COPY_RENDER
         });
       }
       resources.push(visual.texture);
@@ -1722,9 +1748,7 @@ async function renderBrowserMediaComposition(
             1,
             request.height *
               Math.abs(destination.height));
-        const blurUsage =
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.RENDER_ATTACHMENT;
+        const blurUsage = TEX_BIND_RENDER;
         visual.blurIntermediate =
           exportDevice.createTexture({
             size: blurSize,
@@ -1740,16 +1764,12 @@ async function renderBrowserMediaComposition(
         visual.blurHorizontalUniform =
           exportDevice.createBuffer({
             size: 912,
-            usage:
-              GPUBufferUsage.UNIFORM |
-              GPUBufferUsage.COPY_DST
+            usage: BUF_UNIFORM_COPY_DST
           });
         visual.blurVerticalUniform =
           exportDevice.createBuffer({
             size: 912,
-            usage:
-              GPUBufferUsage.UNIFORM |
-              GPUBufferUsage.COPY_DST
+            usage: BUF_UNIFORM_COPY_DST
           });
         resources.push(
           visual.blurIntermediate,
@@ -2840,42 +2860,60 @@ function getTextureDimension2D(generation) {
 
 async function initializeGpu(request, canvas, executionMode, diagnostics,
   deviceGeneration = beginTextureLimitsInitialization()) {
-  if (!globalThis.navigator?.gpu) {
+  state.canvas = canvas;
+
+  // Defer canvas.getContext('webgpu') until AFTER requestProGpuWebGpuDevice resolves so
+  // browsers where navigator.gpu.requestAdapter() returns null do not lock the canvas
+  // before falling back to WebGL2.
+  let webGpu;
+  try {
+    webGpu = await requestProGpuWebGpuDevice({
+      canvas,
+      powerPreference: request.powerPreference,
+      gpuProfile: request.gpuProfile,
+      forceWebGL2: Boolean(request.forceWebGL2),
+      onUncapturedError: detail => {
+        globalThis.console.error(`[ProGPU] WebGPU validation error: ${detail}`);
+        if (state.firstGpuError === null) {
+          state.firstGpuError = detail;
+          reportGpuStatus('WebGPU validation error', detail, true);
+        }
+      },
+      onDeviceDestroyed: info => {
+        // This host never destroys its presentation device, so "destroyed" for the current one means the browser
+        // gave it up. A reload would only repeat it: say so instead of leaving a page that draws nothing.
+        // A page that is going away destroys its devices too, and that is no error.
+        if (deviceGeneration !== state.deviceGeneration || pageIsLeaving) return;
+        reportGpuStatus('WebGPU device destroyed', `${sentence(info.message || 'The browser destroyed the device')} ${deviceCannotDraw}`, true);
+      },
+      onDeviceLost: info => {
+        const detail = sentence(`${info.reason}: ${info.message}`);
+        if (isDispatcherWorker) globalThis.postMessage({ type: 'device-lost', detail });
+        else reloadAfterDeviceLoss(detail);
+      }
+    });
+  } catch (error) {
     return {
       isSupported: false,
       executionMode: 1,
       requestedProfile: request.gpuProfile === 'Full' ? 1 : 0,
       activeProfile: 0,
-      diagnostics: ['navigator.gpu is unavailable. Enable WebGPU or use a current WebGPU browser.']
+      diagnostics: [String(error?.message || error)]
     };
   }
-
-  state.canvas = canvas;
-  state.context = state.canvas.getContext('webgpu');
-  if (!state.context) throw new Error('The selected canvas cannot create a WebGPU context.');
-
-  const webGpu = await requestProGpuWebGpuDevice({
-    powerPreference: request.powerPreference,
-    gpuProfile: request.gpuProfile,
-    onUncapturedError: detail => {
-      globalThis.console.error(`[ProGPU] WebGPU validation error: ${detail}`);
-      if (state.firstGpuError === null) {
-        state.firstGpuError = detail;
-        reportGpuStatus('WebGPU validation error', detail, true);
-      }
-    },
-    onDeviceLost: info => {
-      reportGpuStatus('WebGPU device lost', `${info.reason}: ${info.message}. Reloading the retained application to reconstruct GPU resources.`, true);
-      if (isDispatcherWorker) globalThis.postMessage({ type: 'device-lost' });
-      else globalThis.setTimeout(() => globalThis.location?.reload(), 250);
-    }
-  });
   if (deviceGeneration !== state.deviceGeneration) {
     throw new Error('The browser device initialization was superseded.');
   }
   state.adapter = webGpu.adapter;
   state.device = webGpu.device;
   state.format = webGpu.format;
+  if (webGpu.backendKind === 'webgl2') {
+    state.context = state.device.createCanvasContext(state.canvas);
+    diagnostics.push('WebGPU unavailable; using ProGPU WebGL2 fallback.');
+  } else {
+    state.context = state.canvas.getContext('webgpu');
+  }
+  if (!state.context) throw new Error('The selected canvas cannot create a GPU context.');
   const supportsBgraStorage = webGpu.supportsBgra8UnormStorage;
   let activeProfile = webGpu.activeProfile === 'Full' ? 1 : 0;
   if (request.gpuProfile === 'Full' && !supportsBgraStorage) {
@@ -2897,6 +2935,8 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
     supportsSharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
     supportsOffscreenCanvas: typeof OffscreenCanvas !== 'undefined',
     supportsBgra8UnormStorage: supportsBgraStorage,
+    supportsCompute: webGpu.supportsCompute,
+    backendKind: webGpu.backendKind,
     maxBufferSize: state.device.limits.maxBufferSize,
     computeLimits: {
       maxStorageBufferBindingSize: state.device.limits.maxStorageBufferBindingSize,
@@ -2910,6 +2950,44 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
   };
 }
 
+const deviceCannotDraw = 'Nothing can be drawn. Check that this browser can present WebGPU, then reload the page.';
+const deviceLossReloadKey = 'progpu-device-loss-reload';
+const deviceLossReloadWindowMs = 30000;
+
+// A browser's message may or may not end with a full stop.
+function sentence(text) {
+  return `${String(text).trim().replace(/\.+$/, '')}.`;
+}
+
+// Main thread. A lost device is rebuilt by reloading the page, once: a browser that loses the device again right
+// after such a reload would reload for ever, so the second loss is reported and the page stays.
+function reloadAfterDeviceLoss(detail) {
+  const now = Date.now();
+  let last = NaN;
+  try { last = Number(globalThis.sessionStorage?.getItem(deviceLossReloadKey)); } catch { }
+  if (last > 0 && now - last < deviceLossReloadWindowMs) {
+    reportGpuStatus('WebGPU device lost again', `${detail} It was lost shortly after a reload as well. ${deviceCannotDraw}`, true);
+    return;
+  }
+  let stored = false;
+  try {
+    globalThis.sessionStorage?.setItem(deviceLossReloadKey, String(now));
+    stored = globalThis.sessionStorage?.getItem(deviceLossReloadKey) === String(now);
+  } catch { }
+  if (!stored) {
+    // Without the note the next loss could not be told from the first: do not start what cannot be stopped.
+    // Its own title: a page may rely on "WebGPU device lost" alone being followed by a reload.
+    reportGpuStatus('WebGPU device not restored', `${detail} This page cannot note a reload, so it does not start one. ${deviceCannotDraw}`, true);
+    return;
+  }
+  reportGpuStatus('WebGPU device lost', `${detail} Reloading the retained application to reconstruct GPU resources.`, true);
+  globalThis.setTimeout(() => globalThis.location?.reload(), 250);
+}
+
+let pageIsLeaving = false;
+globalThis.addEventListener?.('pagehide', () => { pageIsLeaving = true; });
+globalThis.addEventListener?.('pageshow', () => { pageIsLeaving = false; });
+
 function reportGpuStatus(title, detail, isError) {
   if (isError) globalThis.console.error(`[ProGPU] ${title}: ${detail}`);
   if (isDispatcherWorker) globalThis.postMessage({ type: 'status', title, detail, isError });
@@ -2922,7 +3000,7 @@ function handleWorkerMessage(event) {
     if (message.isError) globalThis.console.error(`[ProGPU] ${message.title}: ${message.detail}`);
     setStatus(message.title, message.detail, message.isError);
   } else if (message.type === 'device-lost') {
-    globalThis.setTimeout(() => globalThis.location.reload(), 250);
+    reloadAfterDeviceLoss(message.detail);
   } else if (message.type === 'uncapped-frame-ready') {
     const resolve = uncappedGpuFenceResolvers.get(message.id);
     uncappedGpuFenceResolvers.delete(message.id);
@@ -2959,6 +3037,15 @@ function flushWorkerPackets() {
 async function initialize(requestJson) {
   const deviceGeneration = beginTextureLimitsInitialization();
   const request = JSON.parse(requestJson);
+  try {
+    const params = new URLSearchParams(globalThis.location?.search || '');
+    const backend = (params.get('progpuBackend') || params.get('backend') || '').toLowerCase();
+    if (backend === 'webgl2' || backend === 'webgl') {
+      request.forceWebGL2 = true;
+    }
+  } catch {
+    // ignore non-DOM environments
+  }
   const diagnostics = [];
   const executionMode = chooseExecutionMode(request, diagnostics);
   state.canvas = document.querySelector(request.canvasSelector);
@@ -3747,10 +3834,16 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
       state.resources.set(handle, state.device.createComputePipeline(descriptor));
       break;
     }
-    case 20:
-      state.resources.delete(view.getUint32(payload, true));
-      state.resourceMetadata.delete(view.getUint32(payload, true));
+    case 20: {
+      const handle = view.getUint32(payload, true);
+      const resource = state.resources.get(handle);
+      state.resources.delete(handle);
+      state.resourceMetadata.delete(handle);
+      if (state.device?.isWebGL2 && resource) {
+        state.device.retireResource(resource);
+      }
       break;
+    }
     case 21:
     case 22:
       requireResource(view.getUint32(payload, true)).destroy();

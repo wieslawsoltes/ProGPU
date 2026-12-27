@@ -30,8 +30,8 @@ def nativeTextFeatureSize : Nat :=
 def nativeTextShapingGlyphSize : Nat :=
   seqStructSize [(4, 4), (4, 4), (4, 4), (4, 4), (4, 4), (4, 4), (4, 4), (4, 4)]
 
-/-- Engine flag bit masks in `NativeContract.g.cs:40-57`. -/
-def engineFlagBits : List Nat := [1, 2, 4, 8, 16, 32, 64, 128, 256]
+/-- Engine flag bit masks in `NativeContract.g.cs:40-60`. -/
+def engineFlagBits : List Nat := [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
 
 theorem managed_contract_struct_sizes_match_cpp_abi :
     nativeTextScalarSize = 16 ∧
@@ -39,9 +39,9 @@ theorem managed_contract_struct_sizes_match_cpp_abi :
     nativeTextShapingGlyphSize = 32 := by
   decide
 
-theorem managed_contract_engine_flags_disjoint_and_sum_511 :
-    engineFlagBits.foldl Nat.lor 0 = 511 ∧
-    engineFlagBits.foldl (· + ·) 0 = 511 ∧
+theorem managed_contract_engine_flags_disjoint_and_sum_1023 :
+    engineFlagBits.foldl Nat.lor 0 = 1023 ∧
+    engineFlagBits.foldl (· + ·) 0 = 1023 ∧
     (1024 : Nat) = 2 ^ 10 := by
   decide
 

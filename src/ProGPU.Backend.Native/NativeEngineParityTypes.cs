@@ -13,7 +13,8 @@ public enum NativeEngineOptionsFlags : ulong
     None = 0UL,
     GroupsBeforeRootPass = NativeMethods.EngineGroupsBeforeRootPass,
     TrustedSceneStream = NativeMethods.EngineTrustedSceneStream,
-    MemoryProfileBrowser = NativeMethods.EngineMemoryProfileBrowser
+    MemoryProfileBrowser = NativeMethods.EngineMemoryProfileBrowser,
+    NoComputeRasterFallback = NativeMethods.EngineNoComputeRasterFallback
 }
 
 /// <summary>Byte range descriptor for <c>progpu_native_scene_delta</c> (16 bytes).</summary>
