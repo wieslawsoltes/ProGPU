@@ -429,6 +429,203 @@ public partial class SfntFontFaceTests
         Assert.Equal(1UL, atlas.TextureRevision);
     }
 
+    // The size of every Noto Color Emoji bitmap, whatever the text size.
+    private const int EmojiBitmapWidth = 136;
+    private const int EmojiBitmapHeight = 128;
+
+    // A bitmap-only font: glyph 0 is empty, glyphs 1..count are bitmaps of one colour each.
+    internal static TtfFont BuildColorBitmapFont(int count)
+    {
+        var images = new byte[count][];
+        for (int index = 0; index < count; index++)
+        {
+            using var bitmap = new SKBitmap(new SKImageInfo(
+                EmojiBitmapWidth, EmojiBitmapHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+            bitmap.Erase(ColorBitmapFontColor(index + 1));
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            images[index] = encoded.ToArray();
+        }
+
+        using var strike = new MemoryStream();
+        using (var writer = new BinaryWriter(strike, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            WriteUShort(writer, 109);
+            WriteUShort(writer, 72);
+            uint offset = (uint)(4 + 4 * (count + 2));
+            WriteUInt(writer, offset);
+            WriteUInt(writer, offset);
+            foreach (byte[] image in images)
+            {
+                offset += 8u + (uint)image.Length;
+                WriteUInt(writer, offset);
+            }
+
+            foreach (byte[] image in images)
+            {
+                WriteShort(writer, 0);
+                WriteShort(writer, 0);
+                WriteTag(writer, "png ");
+                writer.Write(image);
+            }
+        }
+
+        using var sbix = new MemoryStream();
+        using (var writer = new BinaryWriter(sbix, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            WriteUShort(writer, 1);
+            WriteUShort(writer, 1);
+            WriteUInt(writer, 1);
+            WriteUInt(writer, 12);
+            writer.Write(strike.ToArray());
+        }
+
+        return new TtfFont(BuildSfntWithTables(
+            ("head", BuildHeadTable()),
+            ("maxp", BuildMaxpTable((ushort)(count + 1))),
+            ("cmap", BuildCmapFormat4Table()),
+            ("sbix", sbix.ToArray())));
+    }
+
+    internal static SKColor ColorBitmapFontColor(int glyph) =>
+        new((byte)(40 + glyph * 5), (byte)(250 - glyph * 5), (byte)(glyph * 37 % 256), 255);
+
+    private static void AssertHoldsColorBitmap(GlyphAtlas atlas, GlyphInfo info, int glyph)
+    {
+        Assert.True(info.IsColorBitmap, $"glyph {glyph} is not a color bitmap");
+        Assert.Equal((uint)EmojiBitmapWidth, info.Width);
+        Assert.Equal((uint)EmojiBitmapHeight, info.Height);
+        byte[] pixels = atlas.ColorAtlasTexture.ReadPixels();
+        int at = (int)(((info.Y + info.Height / 2) * atlas.ColorAtlasSize + info.X + info.Width / 2) * 4);
+        SKColor expected = ColorBitmapFontColor(glyph);
+        Assert.Equal((expected.Red, expected.Green, expected.Blue, (byte)255),
+            (pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]));
+    }
+
+    [Fact]
+    public void DefaultColorGlyphAtlasHoldsALineOfEmojiBitmaps()
+    {
+        const int count = 40;
+        TtfFont font = BuildColorBitmapFont(count);
+        using var atlas = new GlyphAtlas(HeadlessWindow.Shared.Context);
+        var infos = new GlyphInfo[count + 1];
+
+        atlas.BeginBatch();
+        try
+        {
+            for (int glyph = 1; glyph <= count; glyph++)
+            {
+                infos[glyph] = atlas.GetOrCreateGlyphByIndex(font, (ushort)glyph, 40f);
+            }
+        }
+        finally { atlas.EndBatch(); }
+
+        int drawn = 0;
+        for (int glyph = 1; glyph <= count; glyph++) if (infos[glyph].IsColorBitmap) drawn++;
+        Assert.Equal(count, drawn);
+        var regions = new HashSet<(uint, uint)>();
+        for (int glyph = 1; glyph <= count; glyph++)
+        {
+            Assert.True(regions.Add((infos[glyph].X, infos[glyph].Y)));
+            AssertHoldsColorBitmap(atlas, atlas.GetOrCreateGlyphByIndex(font, (ushort)glyph, 40f), glyph);
+        }
+        Assert.Equal(0UL, atlas.EvictionCount);
+        Assert.True(atlas.ColorAtlasSize <= atlas.MaxColorAtlasSize);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ColorBitmapThatDidNotFitIsDrawnInALaterFrame(bool preferGlyphAtlas)
+    {
+        TtfFont font = BuildColorBitmapFont(3);
+        // Room for exactly one bitmap.
+        using var atlas = new GlyphAtlas(
+            HeadlessWindow.Shared.Context,
+            atlasSize: 256,
+            colorAtlasSize: 256,
+            initialColorAtlasSize: 64,
+            uniformRingBufferSize: 256,
+            coverageRingBufferSize: 256);
+        GlyphInfo Get(int glyph) => atlas.GetOrCreateGlyphByIndex(font, (ushort)glyph, 40f, preferGlyphAtlas: preferGlyphAtlas);
+        void Frame(Action body)
+        {
+            atlas.BeginBatch();
+            try { body(); }
+            finally { atlas.EndBatch(); }
+        }
+
+        Frame(() =>
+        {
+            GlyphInfo first = Get(1);
+            AssertHoldsColorBitmap(atlas, first, 1);
+            // A bitmap this frame draws is never replaced within the frame.
+            GlyphInfo second = Get(2);
+            Assert.False(second.IsColorBitmap);
+            Assert.Equal(0u, second.Width);
+            Assert.Equal(font.GetAdvanceWidth(2, 40f), second.Advance);
+            Assert.False(Get(2).IsColorBitmap);
+            GlyphInfo again = Get(1);
+            Assert.Equal((first.X, first.Y), (again.X, again.Y));
+            AssertHoldsColorBitmap(atlas, again, 1);
+        });
+        Assert.Equal(256u, atlas.ColorAtlasSize);
+        Assert.Equal(0UL, atlas.EvictionCount);
+
+        // The next frame draws only the bitmap that did not fit: it takes the place of the one no longer drawn.
+        Frame(() =>
+        {
+            AssertHoldsColorBitmap(atlas, Get(2), 2);
+            Assert.False(Get(3).IsColorBitmap);
+        });
+        Assert.Equal(1UL, atlas.EvictionCount);
+
+        Frame(() => AssertHoldsColorBitmap(atlas, Get(3), 3));
+        Frame(() => AssertHoldsColorBitmap(atlas, Get(1), 1));
+        Assert.Equal(3UL, atlas.EvictionCount);
+
+        // A glyph without a bitmap or an outline is empty, and stays so without another try.
+        Frame(() => Assert.Equal(0u, Get(0).Width));
+        Frame(() =>
+        {
+            Assert.Equal(0u, Get(0).Width);
+            AssertHoldsColorBitmap(atlas, Get(1), 1);
+        });
+        Assert.Equal(3UL, atlas.EvictionCount);
+    }
+
+    [Fact]
+    public void ColorBitmapWithoutRoomIsNotDecodedAgainWhileEveryRegionIsInUse()
+    {
+        TtfFont font = BuildColorBitmapFont(2);
+        using var atlas = new GlyphAtlas(
+            HeadlessWindow.Shared.Context,
+            atlasSize: 256,
+            colorAtlasSize: 256,
+            initialColorAtlasSize: 64,
+            uniformRingBufferSize: 256,
+            coverageRingBufferSize: 256);
+        long refused = 0;
+        // Both bitmaps are drawn in every frame and there is room for one.
+        for (int frame = 0; frame < 12; frame++)
+        {
+            atlas.BeginBatch();
+            try
+            {
+                Assert.True(atlas.GetOrCreateGlyphByIndex(font, 1, 40f).IsColorBitmap);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                GlyphInfo second = atlas.GetOrCreateGlyphByIndex(font, 2, 40f);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.False(second.IsColorBitmap);
+                if (frame >= 2) refused += allocated;
+            }
+            finally { atlas.EndBatch(); }
+        }
+
+        // Decoding the bitmap once allocates its 136 * 128 * 4 = 69632 bytes of pixels.
+        Assert.True(refused < 8 * 1024, $"Ten refused lookups allocated {refused:N0} bytes.");
+        Assert.Equal(0UL, atlas.EvictionCount);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
