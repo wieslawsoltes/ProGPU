@@ -357,7 +357,16 @@ uint8_t progpu_native_get_info(progpu_native_engine_info* info) {
         PROGPU_NATIVE_CAPABILITY_SEMANTIC_IMAGE_MIPMAP_SAMPLING |
         PROGPU_NATIVE_CAPABILITY_IMAGE_FRAME_MIPMAP_SAMPLING |
         PROGPU_NATIVE_CAPABILITY_SEMANTIC_VECTOR_CLIP_MASK |
-        PROGPU_NATIVE_CAPABILITY_WPF_MIL_CHANNEL;
+        PROGPU_NATIVE_CAPABILITY_WPF_MIL_CHANNEL |
+        PROGPU_NATIVE_CAPABILITY_D3D12_NATIVE |
+        PROGPU_NATIVE_CAPABILITY_EXTERNAL_COMMAND_LIST |
+        PROGPU_NATIVE_CAPABILITY_XBOX_GDKX_SHIM |
+        PROGPU_NATIVE_CAPABILITY_MEMORY_BUDGET_GOVERNANCE |
+        PROGPU_NATIVE_CAPABILITY_ZERO_ALLOC_FRAME_MODE |
+        PROGPU_NATIVE_CAPABILITY_CUSTOM_RHI_SPI |
+        PROGPU_NATIVE_CAPABILITY_HDR_COMPOSITING |
+        PROGPU_NATIVE_CAPABILITY_FSR_UPSCALING_OVERLAY |
+        PROGPU_NATIVE_CAPABILITY_NV12_P010_VIDEO_IMPORT;
 #if defined(PROGPU_NATIVE_BROWSER)
     constexpr char name[] = "ProGPU C++ core renderer / browser WebGPU";
 #elif defined(PROGPU_NATIVE_DAWN_ABI)
@@ -826,6 +835,12 @@ progpu_native_status progpu_native_engine_render_scene(
     if (status != PROGPU_NATIVE_STATUS_SUCCESS) {
         return status;
     }
+    const progpu_native_profiler_hooks* hooks =
+        engine->has_profiler_hooks ? &engine->profiler_hooks : nullptr;
+    const progpu::rhi::profiler_scope frame_scope(hooks, 0xFF2E86C1U, "ProGPU::RenderScene");
+    if (engine->zero_alloc_mode) {
+        engine->zero_alloc_ring.begin_frame(engine->frame_counters.frames + 1U);
+    }
     const progpu::native::frame_counter_frame counted(
         *engine->webgpu_dispatch.counters);
     engine->begin_semantic_image_frame();
@@ -1122,6 +1137,293 @@ progpu_native_status progpu_native_engine_trim_memory(
     }
     engine->trim_memory();
     engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_memory_budget(
+    progpu_native_engine* engine,
+    const progpu_native_memory_budget_options* options) {
+    if (engine == nullptr || !progpu::rhi::is_valid_memory_budget(options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Memory budget configuration is owner-thread affine.");
+    }
+    engine->memory_budget = *options;
+    engine->memory_budget.struct_size = sizeof(progpu_native_memory_budget_options);
+    if (options->max_gpu_bytes > 0U && !engine->device_lost) {
+        progpu_native_gpu_memory_snapshot snap{};
+        snap.struct_size = sizeof(snap);
+        if (progpu_native_engine_get_gpu_memory_snapshot(engine, &snap) ==
+                PROGPU_NATIVE_STATUS_SUCCESS &&
+            snap.owned_buffer_bytes + snap.owned_texture_bytes > options->max_gpu_bytes) {
+            engine->trim_memory();
+        }
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_memory_budget(
+    const progpu_native_engine* engine,
+    progpu_native_memory_budget_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_memory_budget_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->memory_budget;
+    options->struct_size = out_size;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_trim_for_suspend(
+    progpu_native_engine* engine,
+    uint64_t* freed_bytes) {
+    if (engine == nullptr) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Suspend trimming is owner-thread affine.");
+    }
+    if (engine->device_lost) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_DEVICE_LOST,
+            "Suspend trimming is not valid on a lost device.");
+    }
+    const progpu_native_profiler_hooks* hooks =
+        engine->has_profiler_hooks ? &engine->profiler_hooks : nullptr;
+    const progpu::rhi::profiler_scope scope(hooks, 0xFFE67E22U, "ProGPU::TrimForSuspend");
+
+    std::uint64_t before_bytes = 0U;
+    progpu_native_gpu_memory_snapshot snap_before{};
+    snap_before.struct_size = sizeof(snap_before);
+    if (progpu_native_engine_get_gpu_memory_snapshot(engine, &snap_before) ==
+        PROGPU_NATIVE_STATUS_SUCCESS) {
+        before_bytes = snap_before.owned_buffer_bytes + snap_before.owned_texture_bytes;
+    }
+
+    engine->trim_memory();
+    const std::uint64_t ring_freed = engine->zero_alloc_ring.trim_keep_slots();
+
+    std::uint64_t after_bytes = 0U;
+    progpu_native_gpu_memory_snapshot snap_after{};
+    snap_after.struct_size = sizeof(snap_after);
+    if (progpu_native_engine_get_gpu_memory_snapshot(engine, &snap_after) ==
+        PROGPU_NATIVE_STATUS_SUCCESS) {
+        after_bytes = snap_after.owned_buffer_bytes + snap_after.owned_texture_bytes;
+    }
+    const std::uint64_t gpu_freed = before_bytes > after_bytes ? (before_bytes - after_bytes) : 0U;
+    if (freed_bytes != nullptr) {
+        *freed_bytes = gpu_freed + ring_freed;
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_zero_alloc_mode(
+    progpu_native_engine* engine,
+    uint8_t enabled,
+    uint64_t ring_capacity_bytes) {
+    if (engine == nullptr || enabled > 1U) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Zero-allocation frame mode is owner-thread affine.");
+    }
+    if (enabled == 0U) {
+        engine->zero_alloc_mode = false;
+        engine->zero_alloc_ring.trim_keep_slots();
+        engine->last_error.clear();
+        return PROGPU_NATIVE_STATUS_SUCCESS;
+    }
+    const std::uint64_t per_slot = ring_capacity_bytes == 0U
+        ? progpu::rhi::kDefaultRingBytesPerFrame
+        : std::max<std::uint64_t>(
+              progpu::rhi::kMinUploadAlignment,
+              ring_capacity_bytes / progpu::rhi::kMaxFramesInFlight);
+    if (!engine->zero_alloc_ring.configure(progpu::rhi::kMaxFramesInFlight, per_slot)) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_OUT_OF_MEMORY,
+            "Failed to pre-allocate zero-allocation frame ring buffers.");
+    }
+    engine->zero_alloc_mode = true;
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_frame_alloc_stats(
+    const progpu_native_engine* engine,
+    progpu_native_frame_alloc_stats* stats) {
+    if (engine == nullptr || stats == nullptr ||
+        stats->struct_size < sizeof(progpu_native_frame_alloc_stats)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = stats->struct_size;
+    *stats = {};
+    stats->struct_size = out_size;
+    stats->zero_alloc_enabled = engine->zero_alloc_mode ? 1U : 0U;
+    stats->steady_state_frames = engine->zero_alloc_ring.steady_state_frames();
+    stats->heap_allocs_last_frame = engine->zero_alloc_ring.heap_allocs_last_frame();
+    stats->heap_allocs_total = engine->zero_alloc_ring.heap_allocs_total();
+    stats->ring_buffer_capacity_bytes = engine->zero_alloc_ring.total_capacity_bytes();
+    stats->ring_buffer_peak_bytes = engine->zero_alloc_ring.peak_used_bytes();
+    stats->ring_slot_count = engine->zero_alloc_ring.slot_count();
+    stats->active_ring_slot = engine->zero_alloc_ring.active_slot();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_profiler_hooks(
+    progpu_native_engine* engine,
+    const progpu_native_profiler_hooks* hooks) {
+    if (engine == nullptr || !progpu::rhi::is_valid_profiler_hooks(hooks)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Profiler hook registration is owner-thread affine.");
+    }
+    if (hooks == nullptr) {
+        engine->profiler_hooks = {};
+        engine->has_profiler_hooks = false;
+    } else {
+        engine->profiler_hooks = *hooks;
+        engine->has_profiler_hooks = hooks->backend != PROGPU_NATIVE_PROFILER_NONE;
+    }
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_hdr_options(
+    progpu_native_engine* engine,
+    const progpu_native_hdr_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_hdr_options) ||
+        options->color_space > PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020 ||
+        options->composite_mode > PROGPU_NATIVE_HDR_COMPOSITE_PRE_TONEMAP_DIEGETIC ||
+        !std::isfinite(options->paper_white_nits) ||
+        !std::isfinite(options->max_luminance_nits) ||
+        !std::isfinite(options->min_luminance_nits) ||
+        !std::isfinite(options->sdr_white_scale_override) ||
+        options->paper_white_nits < 80.0F || options->paper_white_nits > 1000.0F ||
+        options->max_luminance_nits < 80.0F || options->max_luminance_nits > 10000.0F ||
+        options->min_luminance_nits < 0.0F ||
+        options->min_luminance_nits >= options->max_luminance_nits ||
+        options->sdr_white_scale_override < 0.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "HDR configuration is owner-thread affine.");
+    }
+    engine->hdr_options = *options;
+    engine->hdr_options.struct_size = sizeof(progpu_native_hdr_options);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_hdr_options(
+    const progpu_native_engine* engine,
+    progpu_native_hdr_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_hdr_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->hdr_options;
+    options->struct_size = out_size;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_upscale_options(
+    progpu_native_engine* engine,
+    const progpu_native_upscale_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_upscale_options) ||
+        options->mode > PROGPU_NATIVE_FSR_MODE_FRAME_GEN_HUDLESS ||
+        !std::isfinite(options->reactive_mask_strength) ||
+        options->reactive_mask_strength < 0.0F || options->reactive_mask_strength > 1.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Upscale configuration is owner-thread affine.");
+    }
+    engine->upscale_options = *options;
+    engine->upscale_options.struct_size = sizeof(progpu_native_upscale_options);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_upscale_options(
+    const progpu_native_engine* engine,
+    progpu_native_upscale_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_upscale_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->upscale_options;
+    options->struct_size = out_size;
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_set_color_vision_options(
+    progpu_native_engine* engine,
+    const progpu_native_color_vision_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_color_vision_options) ||
+        options->mode > PROGPU_NATIVE_COLOR_VISION_ACHROMATOPSIA ||
+        options->simulate > 1U ||
+        !std::isfinite(options->severity) ||
+        options->severity < 0.0F || options->severity > 1.0F) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return engine->fail(
+            PROGPU_NATIVE_STATUS_WRONG_THREAD,
+            "Color-vision accessibility configuration is owner-thread affine.");
+    }
+    engine->color_vision_options = *options;
+    engine->color_vision_options.struct_size = sizeof(progpu_native_color_vision_options);
+    engine->last_error.clear();
+    return PROGPU_NATIVE_STATUS_SUCCESS;
+}
+
+progpu_native_status progpu_native_engine_get_color_vision_options(
+    const progpu_native_engine* engine,
+    progpu_native_color_vision_options* options) {
+    if (engine == nullptr || options == nullptr ||
+        options->struct_size < sizeof(progpu_native_color_vision_options)) {
+        return PROGPU_NATIVE_STATUS_INVALID_ARGUMENT;
+    }
+    if (!engine->is_owner_thread()) {
+        return PROGPU_NATIVE_STATUS_WRONG_THREAD;
+    }
+    const std::uint32_t out_size = options->struct_size;
+    *options = engine->color_vision_options;
+    options->struct_size = out_size;
     return PROGPU_NATIVE_STATUS_SUCCESS;
 }
 

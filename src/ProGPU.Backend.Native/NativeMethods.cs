@@ -10,6 +10,11 @@ internal static unsafe partial class NativeMethods
     internal const uint AbiVersion = 5;
     internal const uint WgpuNativeMay2024BackendAbi = 1;
     internal const uint DawnWebScene2026JulyBackendAbi = 2;
+    internal const uint BrowserWebGpu2025OctoberBackendAbi = 3;
+    internal const uint D3d12Native2026DecemberBackendAbi = 4;
+    internal const uint VulkanInterop2026DecemberBackendAbi = 5;
+    internal const uint MetalInterop2026DecemberBackendAbi = 6;
+    internal const uint CustomPartnerSpi2026DecemberBackendAbi = 7;
     internal const uint GeometryFrameCapturePayloadHash = 1U;
     internal const uint GeometryFrameRetainCompiledPayload = 1U << 1;
     internal const uint PathFrameStagedSignedWinding = 1U << 2;
@@ -940,4 +945,176 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_wait_prewarm")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial NativeRendererStatus WaitPrewarm(nint engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_memory_budget")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetMemoryBudget(
+        nint engine,
+        MemoryBudgetOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_memory_budget")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetMemoryBudget(
+        nint engine,
+        MemoryBudgetOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_trim_for_suspend")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus TrimForSuspend(
+        nint engine,
+        ulong* freedBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_zero_alloc_mode")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetZeroAllocMode(
+        nint engine,
+        byte enabled,
+        ulong ringCapacityBytes);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_frame_alloc_stats")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetFrameAllocStats(
+        nint engine,
+        FrameAllocStats* stats);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_get_adapter_abi_version")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint GetDx12AdapterAbiVersion();
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_load_cooked_shader_pack")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12LoadCookedShaderPack(
+        nint engine,
+        void* packBytes,
+        nuint packSize,
+        uint* loadedShaderCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_enumerate_closed_pso_set")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12EnumerateClosedPsoSet(
+        nint engine,
+        uint targetFormat,
+        NativeSodbEntry* entries,
+        nuint entryCapacity,
+        nuint* totalCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_export_sodb")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ExportSodb(
+        nint engine,
+        uint targetFormat,
+        void* buffer,
+        nuint capacity,
+        nuint* written,
+        NativeSodbSummary* summary);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_export_pipeline_library")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ExportPipelineLibrary(
+        nint engine,
+        void* buffer,
+        nuint capacity,
+        nuint* written);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_import_pipeline_library")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ImportPipelineLibrary(
+        nint engine,
+        void* bytes,
+        nuint byteSize,
+        uint* importedPsoCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_get_asd_stats")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12GetAsdStats(
+        nint engine,
+        NativeAsdStats* stats);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_hdr_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetHdrOptions(
+        nint engine,
+        HdrOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_hdr_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetHdrOptions(
+        nint engine,
+        HdrOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_upscale_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetUpscaleOptions(
+        nint engine,
+        UpscaleOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_upscale_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetUpscaleOptions(
+        nint engine,
+        UpscaleOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_set_color_vision_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus SetColorVisionOptions(
+        nint engine,
+        ColorVisionOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_engine_get_color_vision_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus GetColorVisionOptions(
+        nint engine,
+        ColorVisionOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_set_hdr_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12SetHdrOptions(
+        nint engine,
+        HdrOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_set_upscale_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12SetUpscaleOptions(
+        nint engine,
+        UpscaleOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_set_color_vision_options")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12SetColorVisionOptions(
+        nint engine,
+        ColorVisionOptions* options);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_should_skip_hudless_frame")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial byte Dx12ShouldSkipHudlessFrame(
+        nint engine,
+        ulong hudLayerGeneration);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_import_shared_video_surface")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12ImportSharedVideoSurface(
+        nint engine,
+        VideoSurfaceDesc* video);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_dx12_unbind_video_surface")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus Dx12UnbindVideoSurface(
+        nint engine,
+        ulong resourceId);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_vk_import_external_video_surface")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus VkImportExternalVideoSurface(
+        nint engine,
+        VideoSurfaceDesc* video);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_mtl_import_iosurface_video")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeRendererStatus MtlImportIosurfaceVideo(
+        nint engine,
+        VideoSurfaceDesc* video);
+
+    [LibraryImport(LibraryName, EntryPoint = "progpu_native_rhi_interop_get_abi_version")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial uint GetRhiInteropAbiVersion();
 }

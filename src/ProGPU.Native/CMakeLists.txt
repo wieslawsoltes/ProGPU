@@ -1031,6 +1031,66 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
     COMMENT "Embedding the split native layer-effect material-noise shader"
     VERBATIM)
+set(generated_native_hdr_composite_shader
+    "${generated_directory}/NativeHdrCompositeWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_hdr_composite_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeHdrComposite.wgsl"
+        "-DOUTPUT=${generated_native_hdr_composite_shader}"
+        "-DSYMBOL=native_hdr_composite_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeHdrComposite.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native HDR compositing shader"
+    VERBATIM)
+set(generated_native_fsr_reactive_mask_shader
+    "${generated_directory}/NativeFsrReactiveMaskWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_fsr_reactive_mask_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeFsrReactiveMask.wgsl"
+        "-DOUTPUT=${generated_native_fsr_reactive_mask_shader}"
+        "-DSYMBOL=native_fsr_reactive_mask_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeFsrReactiveMask.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native FSR reactive-mask shader"
+    VERBATIM)
+set(generated_native_color_vision_post_process_shader
+    "${generated_directory}/NativeColorVisionPostProcessWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_color_vision_post_process_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeColorVisionPostProcess.wgsl"
+        "-DOUTPUT=${generated_native_color_vision_post_process_shader}"
+        "-DSYMBOL=native_color_vision_post_process_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeColorVisionPostProcess.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native color-vision accessibility shader"
+    VERBATIM)
+set(generated_native_video_yuv_surface_shader
+    "${generated_directory}/NativeVideoYuvSurfaceWgsl.generated.hpp")
+add_custom_command(
+    OUTPUT "${generated_native_video_yuv_surface_shader}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVideoYuvSurface.wgsl"
+        "-DOUTPUT=${generated_native_video_yuv_surface_shader}"
+        "-DSYMBOL=native_video_yuv_surface_wgsl"
+        "-DMINIFY=${PROGPU_NATIVE_MINIFY_SHADERS}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/NativeVideoYuvSurface.wgsl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
+    COMMENT "Embedding the native NV12/P010 YUV video surface shader"
+    VERBATIM)
 set(generated_native_path_scatter_shader
     "${generated_directory}/NativePathScatterWgsl.generated.hpp")
 add_custom_command(
@@ -1131,7 +1191,11 @@ add_custom_target(progpu_native_generated_shaders
         "${generated_native_layer_effect_composite_shader}"
         "${generated_native_layer_effect_lighting_shader}"
         "${generated_native_layer_effect_factor_multiply_shader}"
-        "${generated_native_layer_effect_material_noise_shader}")
+        "${generated_native_layer_effect_material_noise_shader}"
+        "${generated_native_hdr_composite_shader}"
+        "${generated_native_fsr_reactive_mask_shader}"
+        "${generated_native_color_vision_post_process_shader}"
+        "${generated_native_video_yuv_surface_shader}")
 
 set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_native_rgb_glyph_execution.cpp
@@ -1195,6 +1259,10 @@ set(PROGPU_NATIVE_BACKEND_SOURCES
     src/Backend/progpu_webgpu_compat.hpp
     src/Backend/progpu_native_frame_counters.hpp
     src/Backend/progpu_native_pipeline_trace.hpp
+    src/Backend/progpu_native_rhi.hpp
+    src/Backend/progpu_native_rhi.cpp
+    src/Backend/progpu_native_dx12.cpp
+    src/Backend/progpu_native_rhi_interop.cpp
     src/HitTesting/progpu_native_hit_testing_execution.cpp
     src/HitTesting/progpu_native_hit_testing_execution.hpp)
 
@@ -1273,6 +1341,8 @@ set(PROGPU_NATIVE_RENDERER_SOURCES
     src/Text/Interop/progpu_native_document_flow_interop.cpp
     src/Text/Interop/progpu_native_edit_word_interop.cpp
     include/progpu_native.h
+    include/progpu_native_dx12.h
+    include/progpu_native_rhi_interop.h
     include/progpu_native_mil.h)
 
 # Mirror the managed ProGPU project boundaries in the native source tree while
@@ -2359,6 +2429,21 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN)
     progpu_native_enable_sanitizers(progpu_native_com_tests)
     add_test(NAME progpu_native_com_tests COMMAND progpu_native_com_tests)
     set_tests_properties(progpu_native_com_tests PROPERTIES TIMEOUT 60)
+
+    add_executable(progpu_native_rhi_interop_tests
+        tests/progpu_native_rhi_interop_tests.cpp
+        src/Backend/progpu_native_rhi.cpp
+        src/Backend/progpu_native_dx12.cpp
+        src/Backend/progpu_native_rhi_interop.cpp)
+    target_compile_features(progpu_native_rhi_interop_tests PRIVATE cxx_std_20)
+    target_compile_definitions(progpu_native_rhi_interop_tests PRIVATE PROGPU_NATIVE_BUILD=1)
+    target_include_directories(progpu_native_rhi_interop_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Backend")
+    progpu_native_enable_warnings(progpu_native_rhi_interop_tests)
+    progpu_native_enable_sanitizers(progpu_native_rhi_interop_tests)
+    add_test(NAME progpu_native_rhi_interop_tests COMMAND progpu_native_rhi_interop_tests)
+    set_tests_properties(progpu_native_rhi_interop_tests PROPERTIES TIMEOUT 60)
 
     find_package(Threads REQUIRED)
     add_executable(progpu_native_process_synchronization_tests
