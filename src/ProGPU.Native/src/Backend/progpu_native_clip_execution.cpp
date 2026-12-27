@@ -644,17 +644,21 @@ bool rebuild_vector_clip_chain(
 
         progpu_native_engine::raster_resource_lease temporary_lease(engine, true);
         auto& temporary = temporary_lease.get();
-        const auto create_buffer = [&engine](
+        const auto create_buffer = [&engine, &temporary](
             const char* label,
             std::uint64_t size,
             ::progpu::native::webgpu::buffer_usage_flags usage) {
-            WGPUBufferDescriptor descriptor{};
-            descriptor.label = ::progpu::native::webgpu::string_view(label);
-            descriptor.size = std::max<std::uint64_t>(size, 4U);
-            descriptor.usage = usage;
-            return wgpuDeviceCreateBuffer(engine.device, &descriptor);
+            if (size == 0U) {
+                WGPUBufferDescriptor descriptor{};
+                descriptor.label = ::progpu::native::webgpu::string_view(label);
+                descriptor.size = 4U;
+                descriptor.usage = usage;
+                return wgpuDeviceCreateBuffer(engine.device, &descriptor);
+            }
+            return engine.acquire_raster_staging(temporary, label, size, usage);
         };
         path_raster_dispatch_plan size_dispatches;
+        ::progpu::native::no_compute_path_buckets fallback_buckets{};
         if (!no_compute && !has_inline_path_operation && split_leaf_uniforms.empty() &&
             split_signed_leaf_uniforms.empty() && coverage_combine_uniforms.empty() &&
             signed_coverage_combine_uniforms.empty()) {
@@ -664,6 +668,10 @@ bool rebuild_vector_clip_chain(
             for (auto& uniform : path_uniforms) {
                 uniform.output_row_words = engine.clip_atlas_size;
             }
+            fallback_buckets = ::progpu::native::bucket_no_compute_path_uniforms(
+                path_uniforms,
+                path_records,
+                std::span<const progpu_native_path_segment>(chain.segments, chain.segment_count));
         }
         const std::uint64_t path_uniform_bytes = size_dispatches.groups.empty()
             ? path_uniforms.size() * sizeof(gpu_path_uniforms)
@@ -964,24 +972,36 @@ bool rebuild_vector_clip_chain(
             return std::any_of(phases.begin(), phases.end(),
                 [](const auto& phase) { return !phase.empty(); });
         };
-        const path_raster_pipeline_requirements required{
-            .linear_path = !path_uniforms.empty() && !has_inline_path_operation &&
-                has_only_linear_segments,
-            .cubic_path = !path_uniforms.empty() && !has_inline_path_operation &&
-                !has_only_linear_segments && has_only_line_or_cubic_segments,
-            .single_path = !path_uniforms.empty() && !has_inline_path_operation &&
-                !has_only_line_or_cubic_segments,
-            .ordinary = !path_uniforms.empty() && has_inline_path_operation &&
-                !has_inline_signed_winding,
-            .inline_signed = !path_uniforms.empty() && has_inline_signed_winding &&
-                !has_only_linear_segments,
-            .linear_winding = !path_uniforms.empty() && has_inline_signed_winding &&
-                has_only_linear_segments,
-            .split_leaf = has_work(split_leaf_uniforms),
-            .split_boolean = !coverage_combine_uniforms.empty(),
-            .split_signed = has_work(split_signed_leaf_uniforms) ||
-                !signed_coverage_combine_uniforms.empty()
-        };
+        const path_raster_pipeline_requirements required = no_compute
+            ? path_raster_pipeline_requirements{
+                .linear_path = fallback_buckets.counts[0] != 0U,
+                .cubic_path = fallback_buckets.counts[1] != 0U,
+                .single_path = fallback_buckets.counts[2] != 0U,
+                .ordinary = fallback_buckets.counts[3] != 0U,
+                .inline_signed = fallback_buckets.counts[4] != 0U,
+                .linear_winding = fallback_buckets.counts[5] != 0U,
+                .split_leaf = false,
+                .split_boolean = false,
+                .split_signed = false
+            }
+            : path_raster_pipeline_requirements{
+                .linear_path = !path_uniforms.empty() && !has_inline_path_operation &&
+                    has_only_linear_segments,
+                .cubic_path = !path_uniforms.empty() && !has_inline_path_operation &&
+                    !has_only_linear_segments && has_only_line_or_cubic_segments,
+                .single_path = !path_uniforms.empty() && !has_inline_path_operation &&
+                    !has_only_line_or_cubic_segments,
+                .ordinary = !path_uniforms.empty() && has_inline_path_operation &&
+                    !has_inline_signed_winding,
+                .inline_signed = !path_uniforms.empty() && has_inline_signed_winding &&
+                    !has_only_linear_segments,
+                .linear_winding = !path_uniforms.empty() && has_inline_signed_winding &&
+                    has_only_linear_segments,
+                .split_leaf = has_work(split_leaf_uniforms),
+                .split_boolean = !coverage_combine_uniforms.empty(),
+                .split_signed = has_work(split_signed_leaf_uniforms) ||
+                    !signed_coverage_combine_uniforms.empty()
+            };
         if (!ensure_path_raster_pipelines(engine, required)) {
             return false;
         }
@@ -1045,23 +1065,19 @@ bool rebuild_vector_clip_chain(
         };
         if (no_compute) {
             if (!path_uniforms.empty()) {
-                WGPURenderPipeline fallback_pipeline = has_inline_signed_winding
-                    ? (has_only_linear_segments
-                        ? engine.path_raster_fallback_linear_winding_pipeline
-                        : engine.path_raster_fallback_signed_pipeline)
-                    : (has_inline_path_operation
-                        ? engine.path_raster_fallback_ordinary_pipeline
-                        : (has_only_linear_segments
-                            ? engine.path_raster_fallback_linear_pipeline
-                            : (has_only_line_or_cubic_segments
-                                ? engine.path_raster_fallback_cubic_pipeline
-                                : engine.path_raster_fallback_single_pipeline)));
+                const std::array<WGPURenderPipeline, 6U> bucket_pipelines{{
+                    engine.path_raster_fallback_linear_pipeline,
+                    engine.path_raster_fallback_cubic_pipeline,
+                    engine.path_raster_fallback_single_pipeline,
+                    engine.path_raster_fallback_ordinary_pipeline,
+                    engine.path_raster_fallback_signed_pipeline,
+                    engine.path_raster_fallback_linear_winding_pipeline
+                }};
                 WGPURenderPassColorAttachment raster_attachment{};
                 ::progpu::native::webgpu::initialize_color_attachment(raster_attachment);
                 raster_attachment.view = engine.clip_atlas_view;
-                raster_attachment.loadOp = WGPULoadOp_Clear;
+                raster_attachment.loadOp = WGPULoadOp_Load;
                 raster_attachment.storeOp = WGPUStoreOp_Store;
-                raster_attachment.clearValue = WGPUColor{0.0, 0.0, 0.0, 0.0};
                 WGPURenderPassDescriptor raster_descriptor{};
                 raster_descriptor.label = ::progpu::native::webgpu::string_view(
                     "ProGPU native retained clip raster fallback pass");
@@ -1069,24 +1085,33 @@ bool rebuild_vector_clip_chain(
                 raster_descriptor.colorAttachments = &raster_attachment;
                 WGPURenderPassEncoder raster_pass =
                     wgpuCommandEncoderBeginRenderPass(encoder, &raster_descriptor);
-                if (raster_pass == nullptr || fallback_pipeline == nullptr) {
-                    if (raster_pass != nullptr) {
-                        wgpuRenderPassEncoderEnd(raster_pass);
-                        wgpuRenderPassEncoderRelease(raster_pass);
-                    }
+                if (raster_pass == nullptr) {
                     if (owns_encoder && encoder != nullptr) {
                         wgpuCommandEncoderRelease(encoder);
                     }
                     return false;
                 }
-                wgpuRenderPassEncoderSetPipeline(raster_pass, fallback_pipeline);
                 wgpuRenderPassEncoderSetBindGroup(raster_pass, 0U, temporary.bind_group, 0U, nullptr);
-                wgpuRenderPassEncoderDraw(
-                    raster_pass,
-                    6U,
-                    static_cast<std::uint32_t>(path_uniforms.size()),
-                    0U,
-                    0U);
+                for (std::size_t b = 0U; b < bucket_pipelines.size(); ++b) {
+                    if (fallback_buckets.counts[b] == 0U) {
+                        continue;
+                    }
+                    if (bucket_pipelines[b] == nullptr) {
+                        wgpuRenderPassEncoderEnd(raster_pass);
+                        wgpuRenderPassEncoderRelease(raster_pass);
+                        if (owns_encoder && encoder != nullptr) {
+                            wgpuCommandEncoderRelease(encoder);
+                        }
+                        return false;
+                    }
+                    wgpuRenderPassEncoderSetPipeline(raster_pass, bucket_pipelines[b]);
+                    wgpuRenderPassEncoderDraw(
+                        raster_pass,
+                        6U,
+                        fallback_buckets.counts[b],
+                        0U,
+                        fallback_buckets.offsets[b]);
+                }
                 wgpuRenderPassEncoderEnd(raster_pass);
                 wgpuRenderPassEncoderRelease(raster_pass);
             }

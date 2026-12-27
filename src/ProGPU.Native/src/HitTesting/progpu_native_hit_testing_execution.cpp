@@ -500,27 +500,23 @@ bool ensure_hit_test_index(progpu_native_engine& engine) noexcept {
             const auto* nodes = auxiliary + page.node_offset;
             const auto* primitive_indices = auxiliary + page.primitive_index_offset;
             const auto* path_segments = auxiliary + page.path_segment_offset;
-            std::vector<progpu_native_hit_test_node> next_nodes(page.node_count);
-            std::vector<std::uint32_t> next_indices(page.primitive_index_count);
-            std::vector<progpu_native_hit_test_primitive> next_primitives(page.primitive_count);
-            std::vector<progpu_native_path_segment> next_segments(page.path_segment_count);
+            engine.release_semantic_hit_test_index();
+            engine.semantic_hit_test_cpu_nodes.resize(page.node_count);
+            engine.semantic_hit_test_cpu_primitive_indices.resize(page.primitive_index_count);
+            engine.semantic_hit_test_cpu_primitives.resize(page.primitive_count);
+            engine.semantic_hit_test_cpu_path_segments.resize(page.path_segment_count);
             if (page.node_count != 0U) {
-                std::memcpy(next_nodes.data(), nodes, page.node_count * sizeof(progpu_native_hit_test_node));
+                std::memcpy(engine.semantic_hit_test_cpu_nodes.data(), nodes, page.node_count * sizeof(progpu_native_hit_test_node));
             }
             if (page.primitive_index_count != 0U) {
-                std::memcpy(next_indices.data(), primitive_indices, page.primitive_index_count * sizeof(std::uint32_t));
+                std::memcpy(engine.semantic_hit_test_cpu_primitive_indices.data(), primitive_indices, page.primitive_index_count * sizeof(std::uint32_t));
             }
             if (page.primitive_count != 0U) {
-                std::memcpy(next_primitives.data(), primitives, page.primitive_count * sizeof(progpu_native_hit_test_primitive));
+                std::memcpy(engine.semantic_hit_test_cpu_primitives.data(), primitives, page.primitive_count * sizeof(progpu_native_hit_test_primitive));
             }
             if (page.path_segment_count != 0U) {
-                std::memcpy(next_segments.data(), path_segments, page.path_segment_count * sizeof(progpu_native_path_segment));
+                std::memcpy(engine.semantic_hit_test_cpu_path_segments.data(), path_segments, page.path_segment_count * sizeof(progpu_native_path_segment));
             }
-            engine.release_semantic_hit_test_index();
-            engine.semantic_hit_test_cpu_nodes = std::move(next_nodes);
-            engine.semantic_hit_test_cpu_primitive_indices = std::move(next_indices);
-            engine.semantic_hit_test_cpu_primitives = std::move(next_primitives);
-            engine.semantic_hit_test_cpu_path_segments = std::move(next_segments);
             engine.semantic_hit_test_cpu_index_ready = true;
             engine.semantic_hit_test_gpu_hash = engine.compiled->hashes.hit_test;
             engine.semantic_hit_test_primitive_count = page.primitive_count;

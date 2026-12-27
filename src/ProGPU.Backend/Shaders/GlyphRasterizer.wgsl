@@ -44,6 +44,7 @@ struct Segment {
 @group(0) @binding(1) var<storage, read> glyphRecords: array<GlyphRecord>;
 @group(0) @binding(2) var<storage, read> segments: array<Segment>;
 @group(0) @binding(3) var<storage, read_write> coverageOutput: array<u32>;
+@group(0) @binding(5) var<storage, read> rasterUniforms: array<GlyphUniforms>;
 
 struct QuadraticRoots {
     values: vec2<f32>,
@@ -164,11 +165,13 @@ fn cubic_root_at(roots: CubicRoots, index: u32) -> f32 {
     return roots.values.z;
 }
 
-fn glyph_sample_x(pixel_x: f32, lane: u32) -> f32 {
+fn glyph_sample_x_params(pixel_x: f32, lane: u32, subpixel_x: f32, scale: f32) -> f32 {
     let dx = 0.0625 + f32(lane) * 0.125;
-    return (
-        pixel_x + dx - uniforms.subpixelX) /
-        uniforms.scale;
+    return (pixel_x + dx - subpixel_x) / scale;
+}
+
+fn glyph_sample_x(pixel_x: f32, lane: u32) -> f32 {
+    return glyph_sample_x_params(pixel_x, lane, uniforms.subpixelX, uniforms.scale);
 }
 
 fn accumulate_crossing(
@@ -188,169 +191,300 @@ fn accumulate_crossing(
         sample_xs.high < vec4<f32>(intersect_x));
 }
 
-fn accumulate_winding_row(
+fn accumulate_line_segment_glyph(
     sample_y: f32,
     sample_xs: SampleRow,
-    record: GlyphRecord,
+    A: vec2<f32>,
+    B: vec2<f32>,
     windings: ptr<function, WindingRow>
 ) {
-    let endIdx = record.startSegment + record.segmentCount;
-    for (var i: u32 = record.startSegment; i < endIdx; i = i + 1u) {
-        let seg = segments[i];
-        if (seg.segmentType == 0u) {
-            // Line Segment from A to B
-            let A = seg.p0;
-            let B = seg.p1;
-            if (A.y == B.y) {
-                continue;
-            }
-            let upward = A.y <= sample_y;
-            if (select(B.y <= sample_y, B.y > sample_y, upward)) {
-                let t = (sample_y - A.y) / (B.y - A.y);
-                let intersectX = A.x + t * (B.x - A.x);
-                accumulate_crossing(intersectX, select(-1, 1, upward),
-                    sample_xs, windings);
-            }
-        } else if (seg.segmentType == 1u) {
-            // Quadratic Bezier from A to C with control point B
-            let A = seg.p0;
-            let B = seg.p1;
-            let C = seg.p2;
+    let upward = A.y <= sample_y;
+    if (select(B.y <= sample_y, B.y > sample_y, upward)) {
+        let t = (sample_y - A.y) / (B.y - A.y);
+        let intersectX = A.x + t * (B.x - A.x);
+        accumulate_crossing(intersectX, select(-1, 1, upward),
+            sample_xs, windings);
+    }
+}
 
-            let a = A.y - 2.0 * B.y + C.y;
-            let b = 2.0 * (B.y - A.y);
-            let c = A.y - sample_y;
+fn accumulate_quadratic_segment_glyph(
+    sample_y: f32,
+    sample_xs: SampleRow,
+    A: vec2<f32>,
+    B: vec2<f32>,
+    C: vec2<f32>,
+    windings: ptr<function, WindingRow>
+) {
+    if (sample_y < min(A.y, min(B.y, C.y)) ||
+        sample_y > max(A.y, max(B.y, C.y))) {
+        return;
+    }
+    let a = A.y - 2.0 * B.y + C.y;
+    let b = 2.0 * (B.y - A.y);
+    let c = A.y - sample_y;
 
-            let roots = solve_quadratic(a, b, c);
+    let roots = solve_quadratic(a, b, c);
 
-            for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-                let t = quadratic_root_at(roots, r);
-                if (t >= -0.01 && t <= 1.01) {
-                    let t_eval = clamp(t, 0.00001, 0.99999);
-                    let omt_eval = 1.0 - t_eval;
-                    let deriv_y = 2.0 * omt_eval * (B.y - A.y) + 2.0 * t_eval * (C.y - B.y);
+    for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
+        let t = quadratic_root_at(roots, r);
+        if (t >= -0.01 && t <= 1.01) {
+            let t_eval = clamp(t, 0.00001, 0.99999);
+            let omt_eval = 1.0 - t_eval;
+            let deriv_y = 2.0 * omt_eval * (B.y - A.y) + 2.0 * t_eval * (C.y - B.y);
 
-                    var is_valid = false;
-                    if (t < 0.005) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sample_y >= A.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sample_y < A.y);
-                        }
-                    } else if (t > 0.995) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sample_y < C.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sample_y >= C.y);
-                        }
-                    } else {
-                        is_valid = true;
-                    }
-
-                    if (is_valid) {
-                        let tc = clamp(t, 0.0, 1.0);
-                        let omt = 1.0 - tc;
-                        let x_t = omt * omt * A.x + 2.0 * omt * tc * B.x + tc * tc * C.x;
-                        if (deriv_y > 0.0 || deriv_y < 0.0) {
-                            accumulate_crossing(x_t, select(-1, 1, deriv_y > 0.0),
-                                sample_xs, windings);
-                        }
-                    }
+            var is_valid = false;
+            if (t < 0.005) {
+                if (deriv_y > 0.0) {
+                    is_valid = (sample_y >= A.y);
+                } else if (deriv_y < 0.0) {
+                    is_valid = (sample_y < A.y);
                 }
+            } else if (t > 0.995) {
+                if (deriv_y > 0.0) {
+                    is_valid = (sample_y < C.y);
+                } else if (deriv_y < 0.0) {
+                    is_valid = (sample_y >= C.y);
+                }
+            } else {
+                is_valid = true;
             }
-        } else if (seg.segmentType == 2u) {
-            let A = seg.p0;
-            let B = seg.p1;
-            let C = seg.p2;
-            let D_pt = seg.p3;
 
-            let a = -A.y + 3.0 * B.y - 3.0 * C.y + D_pt.y;
-            let b = 3.0 * A.y - 6.0 * B.y + 3.0 * C.y;
-            let c = -3.0 * A.y + 3.0 * B.y;
-            let d = A.y - sample_y;
-
-            let roots = solve_cubic(a, b, c, d);
-
-            for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
-                let t = cubic_root_at(roots, r);
-                if (t >= -0.01 && t <= 1.01) {
-                    let t_eval = clamp(t, 0.00001, 0.99999);
-                    let deriv_y = 3.0 * a * t_eval * t_eval + 2.0 * b * t_eval + c;
-
-                    var is_valid = false;
-                    if (t < 0.005) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sample_y >= A.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sample_y < A.y);
-                        }
-                    } else if (t > 0.995) {
-                        if (deriv_y > 0.0) {
-                            is_valid = (sample_y < D_pt.y);
-                        } else if (deriv_y < 0.0) {
-                            is_valid = (sample_y >= D_pt.y);
-                        }
-                    } else {
-                        is_valid = true;
-                    }
-
-                    if (is_valid) {
-                        let tc = clamp(t, 0.0, 1.0);
-                        let omt = 1.0 - tc;
-                        let x_t = omt * omt * omt * A.x
-                                + 3.0 * omt * omt * tc * B.x
-                                + 3.0 * omt * tc * tc * C.x
-                                + tc * tc * tc * D_pt.x;
-                        if (deriv_y > 0.0 || deriv_y < 0.0) {
-                            accumulate_crossing(x_t, select(-1, 1, deriv_y > 0.0),
-                                sample_xs, windings);
-                        }
-                    }
+            if (is_valid) {
+                let tc = clamp(t, 0.0, 1.0);
+                let omt = 1.0 - tc;
+                let x_t = omt * omt * A.x + 2.0 * omt * tc * B.x + tc * tc * C.x;
+                if (deriv_y > 0.0 || deriv_y < 0.0) {
+                    accumulate_crossing(x_t, select(-1, 1, deriv_y > 0.0),
+                        sample_xs, windings);
                 }
             }
         }
     }
 }
 
-fn glyph_sample_row(px: f32) -> SampleRow {
+fn accumulate_cubic_segment_glyph(
+    sample_y: f32,
+    sample_xs: SampleRow,
+    A: vec2<f32>,
+    B: vec2<f32>,
+    C: vec2<f32>,
+    D_pt: vec2<f32>,
+    windings: ptr<function, WindingRow>
+) {
+    if (sample_y < min(min(A.y, B.y), min(C.y, D_pt.y)) ||
+        sample_y > max(max(A.y, B.y), max(C.y, D_pt.y))) {
+        return;
+    }
+    let a = -A.y + 3.0 * B.y - 3.0 * C.y + D_pt.y;
+    let b = 3.0 * A.y - 6.0 * B.y + 3.0 * C.y;
+    let c = -3.0 * A.y + 3.0 * B.y;
+    let d = A.y - sample_y;
+
+    let roots = solve_cubic(a, b, c, d);
+
+    for (var r: u32 = 0u; r < roots.count; r = r + 1u) {
+        let t = cubic_root_at(roots, r);
+        if (t >= -0.01 && t <= 1.01) {
+            let t_eval = clamp(t, 0.00001, 0.99999);
+            let deriv_y = 3.0 * a * t_eval * t_eval + 2.0 * b * t_eval + c;
+
+            var is_valid = false;
+            if (t < 0.005) {
+                if (deriv_y > 0.0) {
+                    is_valid = (sample_y >= A.y);
+                } else if (deriv_y < 0.0) {
+                    is_valid = (sample_y < A.y);
+                }
+            } else if (t > 0.995) {
+                if (deriv_y > 0.0) {
+                    is_valid = (sample_y < D_pt.y);
+                } else if (deriv_y < 0.0) {
+                    is_valid = (sample_y >= D_pt.y);
+                }
+            } else {
+                is_valid = true;
+            }
+
+            if (is_valid) {
+                let tc = clamp(t, 0.0, 1.0);
+                let omt = 1.0 - tc;
+                let x_t = omt * omt * omt * A.x
+                        + 3.0 * omt * omt * tc * B.x
+                        + 3.0 * omt * tc * tc * C.x
+                        + tc * tc * tc * D_pt.x;
+                if (deriv_y > 0.0 || deriv_y < 0.0) {
+                    accumulate_crossing(x_t, select(-1, 1, deriv_y > 0.0),
+                        sample_xs, windings);
+                }
+            }
+        }
+    }
+}
+
+fn count_glyph_row_covered(windings: WindingRow) -> u32 {
+    let low_coverage = select(
+        vec4<u32>(0),
+        vec4<u32>(1),
+        windings.low != vec4<i32>(0));
+    let high_coverage = select(
+        vec4<u32>(0),
+        vec4<u32>(1),
+        windings.high != vec4<i32>(0));
+    return low_coverage.x + low_coverage.y +
+        low_coverage.z + low_coverage.w +
+        high_coverage.x + high_coverage.y +
+        high_coverage.z + high_coverage.w;
+}
+
+fn glyph_sample_row_params(px: f32, subpixel_x: f32, scale: f32) -> SampleRow {
     return SampleRow(
         vec4<f32>(
-            glyph_sample_x(px, 0u),
-            glyph_sample_x(px, 1u),
-            glyph_sample_x(px, 2u),
-            glyph_sample_x(px, 3u)),
+            glyph_sample_x_params(px, 0u, subpixel_x, scale),
+            glyph_sample_x_params(px, 1u, subpixel_x, scale),
+            glyph_sample_x_params(px, 2u, subpixel_x, scale),
+            glyph_sample_x_params(px, 3u, subpixel_x, scale)),
         vec4<f32>(
-            glyph_sample_x(px, 4u),
-            glyph_sample_x(px, 5u),
-            glyph_sample_x(px, 6u),
-            glyph_sample_x(px, 7u)));
+            glyph_sample_x_params(px, 4u, subpixel_x, scale),
+            glyph_sample_x_params(px, 5u, subpixel_x, scale),
+            glyph_sample_x_params(px, 6u, subpixel_x, scale),
+            glyph_sample_x_params(px, 7u, subpixel_x, scale)));
+}
+
+fn glyph_sample_row(px: f32) -> SampleRow {
+    return glyph_sample_row_params(px, uniforms.subpixelX, uniforms.scale);
+}
+
+fn accumulate_winding_row(
+    sample_y: f32,
+    sample_xs: SampleRow,
+    start_segment: u32,
+    segment_count: u32) -> WindingRow {
+    var windings = WindingRow(vec4<i32>(0), vec4<i32>(0));
+    let endIdx = start_segment + segment_count;
+    for (var i: u32 = start_segment; i < endIdx; i = i + 1u) {
+        let segType = segments[i].segmentType;
+        if (segType == 0u) {
+            let A = segments[i].p0;
+            let B = segments[i].p1;
+            if (A.y != B.y) {
+                accumulate_line_segment_glyph(sample_y, sample_xs, A, B, &windings);
+            }
+        } else if (segType == 1u) {
+            accumulate_quadratic_segment_glyph(
+                sample_y, sample_xs, segments[i].p0, segments[i].p1, segments[i].p2, &windings);
+        } else if (segType == 2u) {
+            accumulate_cubic_segment_glyph(
+                sample_y, sample_xs, segments[i].p0, segments[i].p1, segments[i].p2, segments[i].p3, &windings);
+        }
+    }
+    return windings;
+}
+
+fn glyph_row_coverage_byte_params(
+    sample_xs: SampleRow,
+    py: f32,
+    scale: f32,
+    start_segment: u32,
+    segment_count: u32) -> u32 {
+    var covered_samples = 0u;
+    let endIdx = start_segment + segment_count;
+
+    // Inverted 4-row blocks: loads each segment twice across all 8 rows (4x less
+    // segment bandwidth) and skips curves outside the pixel's exact Y band.
+    for (var rowBase = 0u; rowBase < 8u; rowBase = rowBase + 4u) {
+        let y0 = -(py + (0.0625 + f32(rowBase) * 0.125)) / scale;
+        let y1 = -(py + (0.0625 + f32(rowBase + 1u) * 0.125)) / scale;
+        let y2 = -(py + (0.0625 + f32(rowBase + 2u) * 0.125)) / scale;
+        let y3 = -(py + (0.0625 + f32(rowBase + 3u) * 0.125)) / scale;
+        let blockMinY = min(y0, y3);
+        let blockMaxY = max(y0, y3);
+
+        var w0 = WindingRow(vec4<i32>(0), vec4<i32>(0));
+        var w1 = WindingRow(vec4<i32>(0), vec4<i32>(0));
+        var w2 = WindingRow(vec4<i32>(0), vec4<i32>(0));
+        var w3 = WindingRow(vec4<i32>(0), vec4<i32>(0));
+
+        for (var i: u32 = start_segment; i < endIdx; i = i + 1u) {
+            let segType = segments[i].segmentType;
+            if (segType == 0u) {
+                let A = segments[i].p0;
+                let B = segments[i].p1;
+                if (A.y == B.y) {
+                    continue;
+                }
+                if (blockMaxY < min(A.y, B.y) || blockMinY >= max(A.y, B.y)) {
+                    continue;
+                }
+                accumulate_line_segment_glyph(y0, sample_xs, A, B, &w0);
+                accumulate_line_segment_glyph(y1, sample_xs, A, B, &w1);
+                accumulate_line_segment_glyph(y2, sample_xs, A, B, &w2);
+                accumulate_line_segment_glyph(y3, sample_xs, A, B, &w3);
+            } else if (segType == 1u) {
+                let A = segments[i].p0;
+                let B = segments[i].p1;
+                let C = segments[i].p2;
+                if (blockMaxY < min(A.y, min(B.y, C.y)) || blockMinY > max(A.y, max(B.y, C.y))) {
+                    continue;
+                }
+                accumulate_quadratic_segment_glyph(y0, sample_xs, A, B, C, &w0);
+                accumulate_quadratic_segment_glyph(y1, sample_xs, A, B, C, &w1);
+                accumulate_quadratic_segment_glyph(y2, sample_xs, A, B, C, &w2);
+                accumulate_quadratic_segment_glyph(y3, sample_xs, A, B, C, &w3);
+            } else if (segType == 2u) {
+                let A = segments[i].p0;
+                let B = segments[i].p1;
+                let C = segments[i].p2;
+                let D_pt = segments[i].p3;
+                if (blockMaxY < min(min(A.y, B.y), min(C.y, D_pt.y)) ||
+                    blockMinY > max(max(A.y, B.y), max(C.y, D_pt.y))) {
+                    continue;
+                }
+                for (var k = 0u; k < 4u; k = k + 1u) {
+                    var sy = y0;
+                    if (k == 1u) { sy = y1; }
+                    else if (k == 2u) { sy = y2; }
+                    else if (k == 3u) { sy = y3; }
+                    var wk = WindingRow(vec4<i32>(0), vec4<i32>(0));
+                    accumulate_cubic_segment_glyph(sy, sample_xs, A, B, C, D_pt, &wk);
+                    if (k == 0u) {
+                        w0.low = w0.low + wk.low;
+                        w0.high = w0.high + wk.high;
+                    } else if (k == 1u) {
+                        w1.low = w1.low + wk.low;
+                        w1.high = w1.high + wk.high;
+                    } else if (k == 2u) {
+                        w2.low = w2.low + wk.low;
+                        w2.high = w2.high + wk.high;
+                    } else {
+                        w3.low = w3.low + wk.low;
+                        w3.high = w3.high + wk.high;
+                    }
+                }
+            }
+        }
+
+        covered_samples = covered_samples +
+            count_glyph_row_covered(w0) +
+            count_glyph_row_covered(w1) +
+            count_glyph_row_covered(w2) +
+            count_glyph_row_covered(w3);
+    }
+
+    return min(255u, u32(round(f32(covered_samples) * 3.984375)));
 }
 
 fn glyph_row_coverage_byte(sample_xs: SampleRow, py: f32, record: GlyphRecord) -> u32 {
     var covered_samples = 0u;
-
-    // Fixed 8x8 sampling matches the previous quality policy exactly. Curve roots
-    // depend on sample y, not sample x, so one row traversal serves all eight x taps.
-    for (var sample_y = 0u; sample_y < 8u; sample_y = sample_y + 1u) {
-        let dy = 0.0625 + f32(sample_y) * 0.125;
-        let glyph_y = -(py + dy) / uniforms.scale;
-        var windings = WindingRow(vec4<i32>(0), vec4<i32>(0));
-        accumulate_winding_row(glyph_y, sample_xs, record, &windings);
-        let low_coverage = select(
-            vec4<u32>(0),
-            vec4<u32>(1),
-            windings.low != vec4<i32>(0));
-        let high_coverage = select(
-            vec4<u32>(0),
-            vec4<u32>(1),
-            windings.high != vec4<i32>(0));
-        covered_samples = covered_samples +
-            low_coverage.x + low_coverage.y +
-            low_coverage.z + low_coverage.w +
-            high_coverage.x + high_coverage.y +
-            high_coverage.z + high_coverage.w;
+    for (var subY = 0u; subY < 8u; subY = subY + 1u) {
+        let dy = 0.0625 + f32(subY) * 0.125;
+        let sample_y = -(py + dy) / uniforms.scale;
+        let windings = accumulate_winding_row(
+            sample_y,
+            sample_xs,
+            record.startSegment,
+            record.segmentCount);
+        covered_samples = covered_samples + count_glyph_row_covered(windings);
     }
-
     return min(255u, u32(round(f32(covered_samples) * 3.984375)));
 }
 
@@ -402,8 +536,66 @@ fn vs_raster_fallback(@builtin(vertex_index) vertex_index: u32) ->
 @fragment
 fn fs_raster_fallback(@builtin(position) position: vec4<f32>) ->
     @location(0) vec4<f32> {
-    let local_x = u32(position.x - uniforms.atlasX);
-    let local_y = u32(position.y - uniforms.atlasY);
-    let coverage = f32(glyph_coverage_byte(local_x, local_y)) / 255.0;
+    let lx = i32(position.x) - i32(uniforms.atlasX);
+    let ly = i32(position.y) - i32(uniforms.atlasY);
+    if (lx < 0 || ly < 0 || u32(lx) >= uniforms.width || u32(ly) >= uniforms.height) {
+        discard;
+    }
+    let coverage = f32(glyph_coverage_byte(u32(lx), u32(ly))) / 255.0;
     return vec4<f32>(coverage, 0.0, 0.0, 1.0);
+}
+
+struct GlyphRasterInstancedVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) origin_scale_subx: vec4<f32>,
+    @location(1) @interpolate(flat) atlas_rect: vec4<u32>,
+    @location(2) @interpolate(flat) seg_range: vec2<u32>,
+};
+
+// Instanced single-draw batch entry point for ProGPU.Native no-compute glyph raster:
+// rasterizes all N glyphs in one Draw(6, N, 0, 0) without per-glyph viewport/scissor/UBO churn.
+// _pad2 carries the R8 atlas edge length in texels.
+@vertex
+fn vs_raster_fallback_instanced(
+    @builtin(vertex_index) vertex: u32,
+    @builtin(instance_index) instance: u32) -> GlyphRasterInstancedVertex {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+        vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0));
+    let u = rasterUniforms[instance];
+    let rec = glyphRecords[u.glyphIndex];
+    let size = u._pad2;
+    let texel = vec2<f32>(u.atlasX, u.atlasY) +
+        corners[vertex] * vec2<f32>(f32(u.width), f32(u.height));
+    var output: GlyphRasterInstancedVertex;
+    output.position = vec4<f32>(
+        texel.x / size * 2.0 - 1.0,
+        1.0 - texel.y / size * 2.0,
+        0.0,
+        1.0);
+    output.origin_scale_subx = vec4<f32>(u.xStart, u.yStart, u.scale, u.subpixelX);
+    output.atlas_rect = vec4<u32>(u32(u.atlasX), u32(u.atlasY), u.width, u.height);
+    output.seg_range = vec2<u32>(rec.startSegment, rec.segmentCount);
+    return output;
+}
+
+@fragment
+fn fs_raster_fallback_instanced(input: GlyphRasterInstancedVertex) ->
+    @location(0) vec4<f32> {
+    let lx = i32(input.position.x) - i32(input.atlas_rect.x);
+    let ly = i32(input.position.y) - i32(input.atlas_rect.y);
+    if (lx < 0 || ly < 0 || u32(lx) >= input.atlas_rect.z || u32(ly) >= input.atlas_rect.w) {
+        discard;
+    }
+    let px = input.origin_scale_subx.x + f32(u32(lx));
+    let py = input.origin_scale_subx.y + f32(u32(ly));
+    let scale = input.origin_scale_subx.z;
+    let subx = input.origin_scale_subx.w;
+    let cov = glyph_row_coverage_byte_params(
+        glyph_sample_row_params(px, subx, scale),
+        py,
+        scale,
+        input.seg_range.x,
+        input.seg_range.y);
+    return vec4<f32>(f32(cov) / 255.0, 0.0, 0.0, 1.0);
 }

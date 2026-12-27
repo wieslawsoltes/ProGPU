@@ -92,9 +92,9 @@ async function createWebGL2FallbackResult(options, reason) {
   if (!device) {
     throw new Error(reason || 'Neither WebGPU nor WebGL2 is available in this browser.');
   }
-  if (options.installCanvasHook && options.canvas) {
-    installWebGL2CanvasHook(options.canvas, device);
-  }
+  const uninstallCanvasHook = (options.installCanvasHook && options.canvas)
+    ? installWebGL2CanvasHook(options.canvas, device)
+    : null;
   device.addEventListener('uncapturederror', event => {
     const detail = String(event.error?.message || event.error);
     options.onUncapturedError?.(detail);
@@ -118,7 +118,8 @@ async function createWebGL2FallbackResult(options, reason) {
     supportsBgra8UnormStorage: false,
     supportsCompute: false,
     backendKind: 'webgl2',
-    activeProfile: 'Portable'
+    activeProfile: 'Portable',
+    uninstallCanvasHook
   });
 }
 
@@ -159,7 +160,8 @@ export async function requestProGpuWebGpuDevice(options = {}) {
             backendKind: 'webgpu',
             activeProfile: wantsFullProfile && supportsBgra8UnormStorage
               ? 'Full'
-              : 'Portable'
+              : 'Portable',
+            uninstallCanvasHook: null
           });
         }
         webGpuFailure = 'WebGPU requestDevice returned null.';

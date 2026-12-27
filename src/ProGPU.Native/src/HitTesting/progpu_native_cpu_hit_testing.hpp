@@ -37,7 +37,7 @@ inline vec2 vmin(vec2 a, vec2 b) noexcept { return {std::min(a.x, b.x), std::min
 inline vec2 vmax(vec2 a, vec2 b) noexcept { return {std::max(a.x, b.x), std::max(a.y, b.y)}; }
 inline vec2 vabs(vec2 a) noexcept { return {std::fabs(a.x), std::fabs(a.y)}; }
 inline vec2 vclamp(vec2 v, vec2 lo, vec2 hi) noexcept {
-    return {std::clamp(v.x, lo.x, hi.x), std::clamp(v.y, lo.y, hi.y)};
+    return {std::min(std::max(v.x, lo.x), hi.x), std::min(std::max(v.y, lo.y), hi.y)};
 }
 inline float vdot(vec2 a, vec2 b) noexcept { return a.x * b.x + a.y * b.y; }
 inline float vlength(vec2 a) noexcept { return std::sqrt(vdot(a, a)); }
@@ -789,6 +789,37 @@ struct evaluator final {
         return primitive_has_clip(p) || (primitive_is_axis_aligned(p) && p.kind <= KIND_PATH_STROKE);
     }
 
+    static bool segment_convex_hull_bounds(
+        const progpu_native_path_segment& seg,
+        vec2& min_out,
+        vec2& max_out) noexcept {
+        if (seg.kind == SEGMENT_LINE) {
+            const vec2 p0 = to_vec2(seg.p0);
+            const vec2 p1 = to_vec2(seg.p1);
+            min_out = vmin(p0, p1);
+            max_out = vmax(p0, p1);
+            return true;
+        }
+        if (seg.kind == SEGMENT_QUADRATIC || seg.kind == SEGMENT_RATIONAL_QUADRATIC) {
+            const vec2 p0 = to_vec2(seg.p0);
+            const vec2 p1 = to_vec2(seg.p1);
+            const vec2 p2 = to_vec2(seg.p2);
+            min_out = vmin(vmin(p0, p1), p2);
+            max_out = vmax(vmax(p0, p1), p2);
+            return true;
+        }
+        if (seg.kind == SEGMENT_CUBIC || seg.kind == SEGMENT_RATIONAL_CUBIC) {
+            const vec2 p0 = to_vec2(seg.p0);
+            const vec2 p1 = to_vec2(seg.p1);
+            const vec2 p2 = to_vec2(seg.p2);
+            const vec2 p3 = to_vec2(seg.p3);
+            min_out = vmin(vmin(p0, p1), vmin(p2, p3));
+            max_out = vmax(vmax(p0, p1), vmax(p2, p3));
+            return true;
+        }
+        return false;
+    }
+
     bool contains_path_fill_segments(vec2 point, std::uint32_t start_segment, std::uint32_t segment_count, std::uint32_t fill_rule) const noexcept {
         if (segment_count == 0U || start_segment >= query.path_segment_count) return false;
         const std::uint32_t end_segment = std::min(start_segment + segment_count, query.path_segment_count);
@@ -802,7 +833,7 @@ struct evaluator final {
             const float sdy = point.y - start.y;
             float dist2 = sdx * sdx + sdy * sdy;
             if (len2 > 0.00000001F) {
-                const float t = std::clamp((sdx * seg.x + sdy * seg.y) / len2, 0.0F, 1.0F);
+                const float t = std::min(std::max((sdx * seg.x + sdy * seg.y) / len2, 0.0F), 1.0F);
                 const float dx = point.x - (start.x + seg.x * t);
                 const float dy = point.y - (start.y + seg.y * t);
                 dist2 = dx * dx + dy * dy;
@@ -825,6 +856,12 @@ struct evaluator final {
         };
         for (std::uint32_t idx = start_segment; idx < end_segment; ++idx) {
             const auto& seg = path_segments[idx];
+            vec2 bmin{}, bmax{};
+            if (segment_convex_hull_bounds(seg, bmin, bmax) &&
+                (point.y < bmin.y - 0.0002F || point.y > bmax.y + 0.0002F ||
+                 point.x > bmax.x + 0.0002F)) {
+                continue;
+            }
             const std::uint32_t count = path_stroke_sample_count(seg);
             vec2 prev = to_vec2(seg.p0);
             for (std::uint32_t step = 1U; step <= count; ++step) {
@@ -837,11 +874,93 @@ struct evaluator final {
         return fill_rule == FILL_RULE_EVEN_ODD ? (boundary || even_odd) : (boundary || winding != 0);
     }
 
+    // Evaluate all 4 rectangle corners + boundary intersection in ONE pass over path segments (4x faster!).
+    std::uint32_t classify_path_fill_rect_intersection_detail_range(vec2 rmin, vec2 rmax, std::uint32_t start_segment, std::uint32_t segment_count, std::uint32_t fill_rule) const noexcept {
+        if (segment_count == 0U || start_segment >= query.path_segment_count) return INTERSECTION_DETAIL_EMPTY;
+        const std::uint32_t end_segment = std::min(start_segment + segment_count, query.path_segment_count);
+        const std::array<vec2, 4U> corners{{{rmin.x, rmin.y}, {rmax.x, rmin.y}, {rmax.x, rmax.y}, {rmin.x, rmax.y}}};
+        std::array<bool, 4U> on_boundary{};
+        std::array<bool, 4U> even_odd{};
+        std::array<std::int32_t, 4U> winding{};
+        bool rect_boundary_hit = false;
+
+        const auto accum_subseg = [&](vec2 start, vec2 end) noexcept {
+            if (!rect_boundary_hit && segment_intersects_rect(start, end, rmin, rmax)) {
+                rect_boundary_hit = true;
+            }
+            const vec2 seg = end - start;
+            const float len2 = vdot(seg, seg);
+            const float min_y = std::min(start.y, end.y);
+            const float max_y = std::max(start.y, end.y);
+            if (rmax.y < min_y - 0.0002F || rmin.y > max_y + 0.0002F) {
+                return;
+            }
+            for (std::size_t k = 0U; k < 4U; ++k) {
+                if (on_boundary[k]) continue;
+                const vec2 pt = corners[k];
+                const float sdx = pt.x - start.x;
+                const float sdy = pt.y - start.y;
+                float dist2 = sdx * sdx + sdy * sdy;
+                if (len2 > 0.00000001F) {
+                    const float t = std::min(std::max((sdx * seg.x + sdy * seg.y) / len2, 0.0F), 1.0F);
+                    const float dx = pt.x - (start.x + seg.x * t);
+                    const float dy = pt.y - (start.y + seg.y * t);
+                    dist2 = dx * dx + dy * dy;
+                }
+                if (dist2 <= (0.0001F * 0.0001F)) {
+                    on_boundary[k] = true;
+                    continue;
+                }
+                if (seg.y != 0.0F && ((start.y > pt.y) != (end.y > pt.y))) {
+                    if (fill_rule == FILL_RULE_EVEN_ODD) {
+                        const float ix = (seg.x * sdy / seg.y) + start.x;
+                        if (pt.x < ix) even_odd[k] = !even_odd[k];
+                    } else {
+                        const float c = seg.x * sdy - seg.y * sdx;
+                        if (start.y <= pt.y && end.y > pt.y && c > 0.0F) ++winding[k];
+                        if (start.y > pt.y && end.y <= pt.y && c < 0.0F) --winding[k];
+                    }
+                }
+            }
+        };
+
+        for (std::uint32_t idx = start_segment; idx < end_segment; ++idx) {
+            const auto& seg = path_segments[idx];
+            vec2 bmin{}, bmax{};
+            if (segment_convex_hull_bounds(seg, bmin, bmax) &&
+                (rmax.y < bmin.y - 0.0002F || rmin.y > bmax.y + 0.0002F ||
+                 rmin.x > bmax.x + 0.0002F)) {
+                continue;
+            }
+            const std::uint32_t count = path_stroke_sample_count(seg);
+            vec2 prev = to_vec2(seg.p0);
+            for (std::uint32_t step = 1U; step <= count; ++step) {
+                const vec2 next = path_stroke_sample(seg, step, count);
+                accum_subseg(prev, next);
+                prev = next;
+            }
+        }
+        const auto inside = [&](std::size_t k) noexcept {
+            return fill_rule == FILL_RULE_EVEN_ODD
+                ? (on_boundary[k] || even_odd[k])
+                : (on_boundary[k] || winding[k] != 0);
+        };
+        const bool c0 = inside(0U), c1 = inside(1U), c2 = inside(2U), c3 = inside(3U);
+        if (c0 && c1 && c2 && c3) return rect_boundary_hit ? INTERSECTION_DETAIL_INTERSECTS : INTERSECTION_DETAIL_FULLY_CONTAINS;
+        if (c0 || c1 || c2 || c3 || rect_boundary_hit) return INTERSECTION_DETAIL_INTERSECTS;
+        return INTERSECTION_DETAIL_EMPTY;
+    }
+
     bool path_fill_segments_intersect_rect_range(vec2 rmin, vec2 rmax, std::uint32_t start_segment, std::uint32_t segment_count) const noexcept {
         if (segment_count == 0U || start_segment >= query.path_segment_count) return false;
         const std::uint32_t end_segment = std::min(start_segment + segment_count, query.path_segment_count);
         for (std::uint32_t idx = start_segment; idx < end_segment; ++idx) {
             const auto& seg = path_segments[idx];
+            vec2 bmin{}, bmax{};
+            if (segment_convex_hull_bounds(seg, bmin, bmax) &&
+                !intersects_bounds(rmin, rmax, bmin, bmax)) {
+                continue;
+            }
             const std::uint32_t count = path_stroke_sample_count(seg);
             vec2 prev = to_vec2(seg.p0);
             for (std::uint32_t step = 1U; step <= count; ++step) {
@@ -867,17 +986,6 @@ struct evaluator final {
             }
         }
         return false;
-    }
-
-    std::uint32_t classify_path_fill_rect_intersection_detail_range(vec2 rmin, vec2 rmax, std::uint32_t start_segment, std::uint32_t segment_count, std::uint32_t fill_rule) const noexcept {
-        const bool c0 = contains_path_fill_segments(rmin, start_segment, segment_count, fill_rule);
-        const bool c1 = contains_path_fill_segments({rmax.x, rmin.y}, start_segment, segment_count, fill_rule);
-        const bool c2 = contains_path_fill_segments(rmax, start_segment, segment_count, fill_rule);
-        const bool c3 = contains_path_fill_segments({rmin.x, rmax.y}, start_segment, segment_count, fill_rule);
-        const bool boundary = path_fill_segments_intersect_rect_range(rmin, rmax, start_segment, segment_count);
-        if (c0 && c1 && c2 && c3) return boundary ? INTERSECTION_DETAIL_INTERSECTS : INTERSECTION_DETAIL_FULLY_CONTAINS;
-        if (c0 || c1 || c2 || c3 || boundary) return INTERSECTION_DETAIL_INTERSECTS;
-        return INTERSECTION_DETAIL_EMPTY;
     }
 
     std::uint32_t classify_path_fill_ellipse_region_intersection_detail_range(vec2 q_center, vec2 q_inv, std::uint32_t start_segment, std::uint32_t segment_count, std::uint32_t fill_rule) const noexcept {

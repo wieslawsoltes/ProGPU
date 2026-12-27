@@ -10,7 +10,8 @@ Module.preRun.push(function () {
   };
   addRunDependency(dependency);
   const params = new URLSearchParams(window.location.search);
-  const forceWebGL2 = (params.get("progpuBackend") || params.get("backend") || "").toLowerCase() === "webgl2";
+  const requestedBackend = (params.get("progpuBackend") || params.get("backend") || "").toLowerCase();
+  const forceWebGL2 = requestedBackend === "webgl2" || requestedBackend === "webgl";
   const acquireDevice = async () => {
     if (!forceWebGL2 && navigator.gpu) {
       try {

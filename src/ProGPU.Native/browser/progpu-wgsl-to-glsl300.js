@@ -43,8 +43,32 @@ const GLSL_RESERVED = new Set([
     "noinline", "public", "static", "extern", "external", "interface", "long", "short",
     "half", "fixed", "unsigned", "superp", "input", "output", "hvec2", "hvec3", "hvec4",
     "fvec2", "fvec3", "fvec4", "sampler3DRect", "filter", "sizeof", "cast", "namespace",
-    "using", "texture", "sampler", "main"
+    "using", "texture", "sampler", "main",
+    // GLSL ES 3.00 built-in functions that WGSL shaders may shadow as local variables/params
+    "dFdx", "dFdy", "fwidth", "inversesqrt", "roundEven", "atan",
+    "texelFetch", "textureSize", "textureLod", "textureGrad",
+    "textureOffset", "textureLodOffset", "textureGradOffset",
+    "packHalf2x16", "unpackHalf2x16", "packUnorm2x16", "unpackUnorm2x16",
+    "packSnorm2x16", "unpackSnorm2x16",
+    "floatBitsToUint", "floatBitsToInt", "uintBitsToFloat", "intBitsToFloat",
+    "lessThan", "lessThanEqual", "greaterThan", "greaterThanEqual",
+    "equal", "notEqual", "not",
+    "step", "smoothstep", "mix", "clamp", "mod",
+    "inverse", "determinant", "transpose", "outerProduct", "matrixCompMult",
+    "radians", "degrees", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+    "faceforward", "reflect", "refract", "cross", "dot", "distance", "length", "normalize",
+    "abs", "sign", "floor", "trunc", "round", "ceil", "fract",
+    "min", "max", "pow", "exp", "log", "exp2", "log2", "sqrt",
+    "sin", "cos", "tan", "asin", "acos", "all", "any", "isnan", "isinf"
 ]);
+
+const T_F32 = Object.freeze({ kind: "scalar", name: "f32" });
+const T_I32 = Object.freeze({ kind: "scalar", name: "i32" });
+const T_U32 = Object.freeze({ kind: "scalar", name: "u32" });
+const T_BOOL = Object.freeze({ kind: "scalar", name: "bool" });
+const T_VOID = Object.freeze({ kind: "void" });
+const T_ABS_INT = Object.freeze({ kind: "abstractInt" });
+const T_ABS_FLOAT = Object.freeze({ kind: "abstractFloat" });
 
 const TEMPLATE_HEADS = new Set([
     "vec2", "vec3", "vec4",
@@ -58,30 +82,56 @@ const TEMPLATE_HEADS = new Set([
     "texture_storage_1d", "texture_storage_2d", "texture_storage_2d_array", "texture_storage_3d"
 ]);
 
-const SHORTHAND_TYPES = {
-    vec2f: { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } },
-    vec3f: { kind: "vec", n: 3, elem: { kind: "scalar", name: "f32" } },
-    vec4f: { kind: "vec", n: 4, elem: { kind: "scalar", name: "f32" } },
-    vec2i: { kind: "vec", n: 2, elem: { kind: "scalar", name: "i32" } },
-    vec3i: { kind: "vec", n: 3, elem: { kind: "scalar", name: "i32" } },
-    vec4i: { kind: "vec", n: 4, elem: { kind: "scalar", name: "i32" } },
-    vec2u: { kind: "vec", n: 2, elem: { kind: "scalar", name: "u32" } },
-    vec3u: { kind: "vec", n: 3, elem: { kind: "scalar", name: "u32" } },
-    vec4u: { kind: "vec", n: 4, elem: { kind: "scalar", name: "u32" } },
-    mat2x2f: { kind: "mat", c: 2, r: 2, elem: { kind: "scalar", name: "f32" } },
-    mat2x3f: { kind: "mat", c: 2, r: 3, elem: { kind: "scalar", name: "f32" } },
-    mat2x4f: { kind: "mat", c: 2, r: 4, elem: { kind: "scalar", name: "f32" } },
-    mat3x2f: { kind: "mat", c: 3, r: 2, elem: { kind: "scalar", name: "f32" } },
-    mat3x3f: { kind: "mat", c: 3, r: 3, elem: { kind: "scalar", name: "f32" } },
-    mat3x4f: { kind: "mat", c: 3, r: 4, elem: { kind: "scalar", name: "f32" } },
-    mat4x2f: { kind: "mat", c: 4, r: 2, elem: { kind: "scalar", name: "f32" } },
-    mat4x3f: { kind: "mat", c: 4, r: 3, elem: { kind: "scalar", name: "f32" } },
-    mat4x4f: { kind: "mat", c: 4, r: 4, elem: { kind: "scalar", name: "f32" } }
-};
+const SHORTHAND_TYPES = Object.freeze({
+    vec2f: Object.freeze({ kind: "vec", n: 2, elem: T_F32 }),
+    vec3f: Object.freeze({ kind: "vec", n: 3, elem: T_F32 }),
+    vec4f: Object.freeze({ kind: "vec", n: 4, elem: T_F32 }),
+    vec2i: Object.freeze({ kind: "vec", n: 2, elem: T_I32 }),
+    vec3i: Object.freeze({ kind: "vec", n: 3, elem: T_I32 }),
+    vec4i: Object.freeze({ kind: "vec", n: 4, elem: T_I32 }),
+    vec2u: Object.freeze({ kind: "vec", n: 2, elem: T_U32 }),
+    vec3u: Object.freeze({ kind: "vec", n: 3, elem: T_U32 }),
+    vec4u: Object.freeze({ kind: "vec", n: 4, elem: T_U32 }),
+    vec2h: Object.freeze({ kind: "vec", n: 2, elem: T_F32 }),
+    vec3h: Object.freeze({ kind: "vec", n: 3, elem: T_F32 }),
+    vec4h: Object.freeze({ kind: "vec", n: 4, elem: T_F32 }),
+    mat2x2f: Object.freeze({ kind: "mat", c: 2, r: 2, elem: T_F32 }),
+    mat2x3f: Object.freeze({ kind: "mat", c: 2, r: 3, elem: T_F32 }),
+    mat2x4f: Object.freeze({ kind: "mat", c: 2, r: 4, elem: T_F32 }),
+    mat3x2f: Object.freeze({ kind: "mat", c: 3, r: 2, elem: T_F32 }),
+    mat3x3f: Object.freeze({ kind: "mat", c: 3, r: 3, elem: T_F32 }),
+    mat3x4f: Object.freeze({ kind: "mat", c: 3, r: 4, elem: T_F32 }),
+    mat4x2f: Object.freeze({ kind: "mat", c: 4, r: 2, elem: T_F32 }),
+    mat4x3f: Object.freeze({ kind: "mat", c: 4, r: 3, elem: T_F32 }),
+    mat4x4f: Object.freeze({ kind: "mat", c: 4, r: 4, elem: T_F32 })
+});
+
+const INTERNAL_IDENT_PREFIXES = [
+    "_w_", "_sb_", "_ub_", "_tex_", "_v_loc_", "_v_pk_", "_in_loc_", "_frag_out_",
+    "_wgsl_", "_load_", "_lbrk_", "_sh_"
+];
+const INTERNAL_IDENT_EXACT = new Set([
+    "_ret", "_r", "_baseInstance", "_baseVertex"
+]);
 
 function escIdent(name) {
-    if (GLSL_RESERVED.has(name) || name.startsWith("gl_") || name.includes("__")) {
-        return "_w_" + name.replace(/__/g, "_u_");
+    let needsEscape = GLSL_RESERVED.has(name) ||
+        name.startsWith("gl_") ||
+        name.includes("__") ||
+        INTERNAL_IDENT_EXACT.has(name) ||
+        /^_c\d+$/.test(name);
+    if (!needsEscape && name.charCodeAt(0) === 95) {
+        for (let i = 0; i < INTERNAL_IDENT_PREFIXES.length; i++) {
+            if (name.startsWith(INTERNAL_IDENT_PREFIXES[i])) {
+                needsEscape = true;
+                break;
+            }
+        }
+    }
+    if (needsEscape) {
+        let safe = name;
+        while (safe.includes("__")) safe = safe.replace(/__/g, "_u_");
+        return "_w_" + safe;
     }
     return name;
 }
@@ -90,10 +140,9 @@ function escIdent(name) {
 // 1. Tokenizer
 // ============================================================================
 
-const MULTI_OPS = [
-    "<<=", ">>=", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
-    "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "++", "--"
-];
+function isHexDigit(c) {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
 
 function tokenize(src) {
     const tokens = [];
@@ -153,13 +202,14 @@ function tokenize(src) {
                 isHex = true;
                 i += 2;
                 const intStart = i;
-                while (i < n && /[0-9a-fA-F]/.test(src[i])) i++;
+                while (i < n && isHexDigit(src.charCodeAt(i))) i++;
+                const intEnd = i;
                 let fracStart = i, fracEnd = i;
                 if (i < n && src.charCodeAt(i) === 46) {
                     isFloat = true;
                     i++;
                     fracStart = i;
-                    while (i < n && /[0-9a-fA-F]/.test(src[i])) i++;
+                    while (i < n && isHexDigit(src.charCodeAt(i))) i++;
                     fracEnd = i;
                 }
                 let expVal = 0;
@@ -172,7 +222,8 @@ function tokenize(src) {
                     expVal = parseInt(src.slice(expStart, i), 10) || 0;
                 }
                 if (isFloat) {
-                    const intPart = parseInt(src.slice(intStart, fracStart > intStart ? fracStart - 1 : i), 16) || 0;
+                    const intStr = src.slice(intStart, intEnd);
+                    const intPart = intStr.length > 0 ? parseInt(intStr, 16) : 0;
                     const fracStr = src.slice(fracStart, fracEnd);
                     let fracPart = 0;
                     if (fracStr.length > 0) {
@@ -228,18 +279,59 @@ function tokenize(src) {
             });
             continue;
         }
-        // Multi-char operators
-        let matched = false;
-        for (let k = 0; k < MULTI_OPS.length; k++) {
-            const op = MULTI_OPS[k];
-            if (src.startsWith(op, i)) {
-                tokens.push({ kind: "op", val: op, line });
-                i += op.length;
-                matched = true;
+        // Fast O(1) multi-char operator dispatch
+        const next = i + 1 < n ? src.charCodeAt(i + 1) : 0;
+        switch (ch) {
+            case 60: // <
+                if (next === 60) {
+                    if (i + 2 < n && src.charCodeAt(i + 2) === 61) { tokens.push({ kind: "op", val: "<<=", line }); i += 3; continue; }
+                    tokens.push({ kind: "op", val: "<<", line }); i += 2; continue;
+                }
+                if (next === 61) { tokens.push({ kind: "op", val: "<=", line }); i += 2; continue; }
                 break;
-            }
+            case 62: // >
+                if (next === 62) {
+                    if (i + 2 < n && src.charCodeAt(i + 2) === 61) { tokens.push({ kind: "op", val: ">>=", line }); i += 3; continue; }
+                    tokens.push({ kind: "op", val: ">>", line }); i += 2; continue;
+                }
+                if (next === 61) { tokens.push({ kind: "op", val: ">=", line }); i += 2; continue; }
+                break;
+            case 45: // -
+                if (next === 62) { tokens.push({ kind: "op", val: "->", line }); i += 2; continue; }
+                if (next === 61) { tokens.push({ kind: "op", val: "-=", line }); i += 2; continue; }
+                if (next === 45) { tokens.push({ kind: "op", val: "--", line }); i += 2; continue; }
+                break;
+            case 43: // +
+                if (next === 61) { tokens.push({ kind: "op", val: "+=", line }); i += 2; continue; }
+                if (next === 43) { tokens.push({ kind: "op", val: "++", line }); i += 2; continue; }
+                break;
+            case 42: // *
+                if (next === 61) { tokens.push({ kind: "op", val: "*=", line }); i += 2; continue; }
+                break;
+            case 47: // /
+                if (next === 61) { tokens.push({ kind: "op", val: "/=", line }); i += 2; continue; }
+                break;
+            case 37: // %
+                if (next === 61) { tokens.push({ kind: "op", val: "%=", line }); i += 2; continue; }
+                break;
+            case 38: // &
+                if (next === 38) { tokens.push({ kind: "op", val: "&&", line }); i += 2; continue; }
+                if (next === 61) { tokens.push({ kind: "op", val: "&=", line }); i += 2; continue; }
+                break;
+            case 124: // |
+                if (next === 124) { tokens.push({ kind: "op", val: "||", line }); i += 2; continue; }
+                if (next === 61) { tokens.push({ kind: "op", val: "|=", line }); i += 2; continue; }
+                break;
+            case 94: // ^
+                if (next === 61) { tokens.push({ kind: "op", val: "^=", line }); i += 2; continue; }
+                break;
+            case 61: // =
+                if (next === 61) { tokens.push({ kind: "op", val: "==", line }); i += 2; continue; }
+                break;
+            case 33: // !
+                if (next === 61) { tokens.push({ kind: "op", val: "!=", line }); i += 2; continue; }
+                break;
         }
-        if (matched) continue;
         // Single char punctuation / operator
         tokens.push({ kind: "op", val: src[i], line });
         i++;
@@ -317,8 +409,8 @@ class Parser {
         const decls = [];
         while (!this.is("eof")) {
             if (this.match("op", ";")) continue;
-            // Skip enable / requires / diagnostic directives
-            if (this.is("id", "enable") || this.is("id", "requires") || this.is("id", "diagnostic")) {
+            // Skip enable / requires / diagnostic / const_assert directives
+            if (this.is("id", "enable") || this.is("id", "requires") || this.is("id", "diagnostic") || this.is("id", "const_assert")) {
                 while (!this.is("eof") && !this.match("op", ";")) this.next();
                 continue;
             }
@@ -448,17 +540,18 @@ class Parser {
         const tok = this.expect("id");
         const name = tok.val;
         if (SHORTHAND_TYPES[name]) {
-            return structuredClone(SHORTHAND_TYPES[name]);
+            return SHORTHAND_TYPES[name];
         }
-        if (name === "f32" || name === "i32" || name === "u32" || name === "bool" || name === "f16") {
-            return { kind: "scalar", name: name === "f16" ? "f32" : name };
-        }
+        if (name === "f32" || name === "f16") return T_F32;
+        if (name === "i32") return T_I32;
+        if (name === "u32") return T_U32;
+        if (name === "bool") return T_BOOL;
         if (name === "sampler" || name === "sampler_comparison") {
             return { kind: "sampler", comparison: name === "sampler_comparison" };
         }
         if (name === "vec2" || name === "vec3" || name === "vec4") {
             const n = Number(name[3]);
-            let elem = { kind: "scalar", name: "f32" };
+            let elem = T_F32;
             if (this.match("op", "<")) {
                 elem = this.parseType();
                 this.expectTemplateClose();
@@ -468,7 +561,7 @@ class Parser {
         if (/^mat([234])x([234])$/.test(name)) {
             const c = Number(name[3]);
             const r = Number(name[5]);
-            let elem = { kind: "scalar", name: "f32" };
+            let elem = T_F32;
             if (this.match("op", "<")) {
                 elem = this.parseType();
                 this.expectTemplateClose();
@@ -481,6 +574,9 @@ class Parser {
             let countExpr = null;
             if (this.match("op", ",")) {
                 countExpr = this.parseAdditive();
+                while (this.match("op", "<<")) {
+                    countExpr = { kind: "binary", op: "<<", left: countExpr, right: this.parseAdditive() };
+                }
             }
             this.expectTemplateClose();
             return { kind: "array", elem, countExpr };
@@ -519,7 +615,7 @@ class Parser {
             return { kind: "texture", texKind: name, elem, format, access };
         }
         if (this.aliases.has(name)) {
-            return structuredClone(this.aliases.get(name));
+            return this.aliases.get(name);
         }
         return { kind: "structRef", name };
     }
@@ -588,6 +684,10 @@ class Parser {
         }
         if (this.is("id", "switch")) {
             return this.parseSwitch();
+        }
+        if (this.is("id", "const_assert")) {
+            while (!this.is("eof") && !this.match("op", ";")) this.next();
+            return null;
         }
         if (this.is("id", "let") || this.is("id", "var") || this.is("id", "const")) {
             const stmt = this.parseLocalDecl();
@@ -659,7 +759,11 @@ class Parser {
         this.expect("op", "(");
         let init = null;
         if (!this.is("op", ";")) {
-            if (this.is("id", "let") || this.is("id", "var") || this.is("id", "const")) {
+            if (this.is("id", "const_assert")) {
+            while (!this.is("eof") && !this.match("op", ";")) this.next();
+            return null;
+        }
+        if (this.is("id", "let") || this.is("id", "var") || this.is("id", "const")) {
                 init = this.parseLocalDecl();
             } else {
                 init = this.parseSimpleStmt();
@@ -875,7 +979,19 @@ class Parser {
             }
             if (SHORTHAND_TYPES[t.val] && this.peek(1).kind === "op" && this.peek(1).val === "(") {
                 this.next();
-                const typeNode = structuredClone(SHORTHAND_TYPES[t.val]);
+                const typeNode = SHORTHAND_TYPES[t.val];
+                this.expect("op", "(");
+                const args = [];
+                while (!this.is("op", ")") && !this.is("eof")) {
+                    args.push(this.parseExpr());
+                    if (!this.match("op", ",")) break;
+                }
+                this.expect("op", ")");
+                return { kind: "typeCtor", type: typeNode, args };
+            }
+            if (this.aliases.has(t.val) && this.peek(1).kind === "op" && this.peek(1).val === "(") {
+                this.next();
+                const typeNode = this.aliases.get(t.val);
                 this.expect("op", "(");
                 const args = [];
                 while (!this.is("op", ")") && !this.is("eof")) {
@@ -909,12 +1025,13 @@ function getAttr(attrs, name) {
 }
 
 class Translator {
-    constructor(ast) {
+    constructor(ast, { constants = null } = {}) {
         this.structs = new Map();
         this.functions = new Map();
         this.globalVars = new Map();
         this.consts = new Map();
         this.constValues = new Map();
+        this.overrideValues = constants || null;
         this.declOrder = [];
 
         for (const d of ast.decls) {
@@ -931,8 +1048,20 @@ class Translator {
             }
         }
 
-        // Pre-evaluate integer/float consts for array sizes and std140 layout
+        // Pre-evaluate integer/float consts & overrides for array sizes and std140 layout
         for (const [name, c] of this.consts) {
+            if (c.isOverride && this.overrideValues) {
+                const idAttr = getAttr(c.attrs, "id");
+                const ovId = idAttr && idAttr.args[0] ? this.evalConstExpr(idAttr.args[0]) : null;
+                if (Object.prototype.hasOwnProperty.call(this.overrideValues, name)) {
+                    this.constValues.set(name, Number(this.overrideValues[name]));
+                    continue;
+                }
+                if (ovId !== null && Object.prototype.hasOwnProperty.call(this.overrideValues, String(ovId))) {
+                    this.constValues.set(name, Number(this.overrideValues[String(ovId)]));
+                    continue;
+                }
+            }
             const v = this.evalConstExpr(c.init);
             if (v !== null) this.constValues.set(name, v);
         }
@@ -940,11 +1069,28 @@ class Translator {
         this.layoutCache = new Map();
     }
 
+    isConstExprFloat(expr) {
+        if (!expr) return false;
+        if (expr.kind === "num") return expr.tok.isFloat || expr.tok.suffix === "f" || expr.tok.suffix === "h";
+        if (expr.kind === "paren" || expr.kind === "unary") return this.isConstExprFloat(expr.expr);
+        if (expr.kind === "binary") return this.isConstExprFloat(expr.left) || this.isConstExprFloat(expr.right);
+        if (expr.kind === "call" && expr.callee.kind === "ident") return expr.callee.name === "f32";
+        if (expr.kind === "ident" && this.consts.has(expr.name)) {
+            const c = this.consts.get(expr.name);
+            if (c.type?.kind === "scalar") return c.type.name === "f32";
+            return this.isConstExprFloat(c.init);
+        }
+        return false;
+    }
+
     evalConstExpr(expr) {
         if (!expr) return null;
         if (expr.kind === "num") {
             const n = Number(expr.tok.rawNum);
             return Number.isFinite(n) ? n : null;
+        }
+        if (expr.kind === "bool") {
+            return expr.val ? 1 : 0;
         }
         if (expr.kind === "ident") {
             return this.constValues.has(expr.name) ? this.constValues.get(expr.name) : null;
@@ -955,7 +1101,16 @@ class Translator {
             if (v === null) return null;
             if (expr.op === "-") return -v;
             if (expr.op === "~") return ~v;
+            if (expr.op === "!") return v ? 0 : 1;
             return null;
+        }
+        if (expr.kind === "call" && expr.callee.kind === "ident" && expr.args.length === 1) {
+            const v = this.evalConstExpr(expr.args[0]);
+            if (v === null) return null;
+            if (expr.callee.name === "u32") return (v >>> 0);
+            if (expr.callee.name === "i32") return (v | 0);
+            if (expr.callee.name === "f32") return v;
+            if (expr.callee.name === "bool") return v ? 1 : 0;
         }
         if (expr.kind === "binary") {
             const l = this.evalConstExpr(expr.left);
@@ -965,7 +1120,10 @@ class Translator {
                 case "+": return l + r;
                 case "-": return l - r;
                 case "*": return l * r;
-                case "/": return r !== 0 ? Math.trunc(l / r) : null;
+                case "/": {
+                    if (r === 0) return null;
+                    return this.isConstExprFloat(expr) ? (l / r) : Math.trunc(l / r);
+                }
                 case "%": return r !== 0 ? l % r : null;
                 case "<<": return l << r;
                 case ">>": return l >> r;
@@ -1044,8 +1202,48 @@ class Translator {
         return info;
     }
 
+    std140TypeLayout(type) {
+        switch (type.kind) {
+            case "scalar":
+            case "atomic":
+                return { size: 4, align: 4 };
+            case "vec":
+                if (type.n === 2) return { size: 8, align: 8 };
+                if (type.n === 3) return { size: 12, align: 16 };
+                return { size: 16, align: 16 };
+            case "mat":
+                // In GLSL ES 3.00 std140, every column of a matrix is aligned/strided to 16 bytes (vec4)
+                return { size: type.c * 16, align: 16 };
+            case "array": {
+                const el = this.std140TypeLayout(type.elem);
+                const stride = roundUp(16, roundUp(el.align, el.size));
+                const count = type.countExpr ? this.resolveArrayCount(type) : 0;
+                return { size: count * stride, align: 16, stride };
+            }
+            case "structRef": {
+                const s = this.structs.get(type.name);
+                if (!s) return { size: 0, align: 16 };
+                let cursor = 0;
+                let maxAlign = 16;
+                for (const f of s.fields) {
+                    const fl = this.std140TypeLayout(f.type);
+                    const off = roundUp(fl.align, cursor);
+                    cursor = off + fl.size;
+                    if (fl.align > maxAlign) maxAlign = fl.align;
+                }
+                return { size: roundUp(maxAlign, cursor), align: maxAlign };
+            }
+            default:
+                return { size: 0, align: 4 };
+        }
+    }
+
     isStd140Compatible(type) {
-        if (type.kind === "scalar" || type.kind === "vec" || type.kind === "mat") return true;
+        if (type.kind === "scalar" || type.kind === "vec") return true;
+        if (type.kind === "mat") {
+            // WGSL matCx2 has 8-byte column stride, while GLSL std140 rounds every matrix column to 16 bytes!
+            return type.r !== 2;
+        }
         if (type.kind === "array") {
             const el = this.typeLayout(type.elem);
             const stride = roundUp(el.align, el.size);
@@ -1054,16 +1252,35 @@ class Translator {
         if (type.kind === "structRef") {
             const s = this.structs.get(type.name);
             if (!s) return false;
+            const wgslLayout = this.structLayout(type.name);
+            let glslCursor = 0;
             for (const f of s.fields) {
-                if (f.type.kind === "structRef") {
-                    const sl = this.structLayout(f.type.name);
-                    if (sl.align < 16 || sl.size % 16 !== 0) return false;
-                }
                 if (!this.isStd140Compatible(f.type)) return false;
+                const fl = this.std140TypeLayout(f.type);
+                const glslOff = roundUp(fl.align, glslCursor);
+                const wf = wgslLayout.fields.get(f.name);
+                if (!wf || wf.offset !== glslOff || wf.size !== fl.size) return false;
+                glslCursor = glslOff + fl.size;
             }
             return true;
         }
         return false;
+    }
+
+    glslSamplerType(texType, isComparison = false) {
+        const tk = texType?.texKind || "texture_2d";
+        const elemName = texType?.elem?.name || "f32";
+        const prefix = elemName === "u32" ? "u" : elemName === "i32" ? "i" : "";
+        switch (tk) {
+            case "texture_2d": return `${prefix}sampler2D`;
+            case "texture_2d_array": return `${prefix}sampler2DArray`;
+            case "texture_3d": return `${prefix}sampler3D`;
+            case "texture_cube": return `${prefix}samplerCube`;
+            case "texture_depth_2d": return isComparison ? "sampler2DShadow" : "sampler2D";
+            case "texture_depth_2d_array": return isComparison ? "sampler2DArrayShadow" : "sampler2DArray";
+            case "texture_depth_cube": return isComparison ? "samplerCubeShadow" : "samplerCube";
+            default: return `${prefix}sampler2D`;
+        }
     }
 
     glslType(type) {
@@ -1090,7 +1307,7 @@ class Translator {
             case "ptr":
                 return this.glslType(type.elem);
             case "texture":
-                return "sampler2D";
+                return this.glslSamplerType(type, false);
             case "sampler":
                 return "/*sampler*/";
             case "abstractInt":
@@ -1233,7 +1450,7 @@ class Translator {
                         const cname = e.callee.name;
                         if (this.functions.has(cname)) {
                             visitFn(cname);
-                            // Track tex/sampler arguments passed to helper functions
+                            // Track tex/sampler arguments passed to helper functions (including multi-hop chains!)
                             const targetFn = this.functions.get(cname);
                             const paramPairs = fnTexParamPairs.get(cname);
                             if (paramPairs) {
@@ -1246,6 +1463,9 @@ class Translator {
                                         if (this.globalVars.has(tn) && this.globalVars.has(sn)) {
                                             if (!texSamplerPairs.has(tn)) texSamplerPairs.set(tn, new Set());
                                             texSamplerPairs.get(tn).add(sn);
+                                        } else if (curFn) {
+                                            if (!fnTexParamPairs.has(curFn.name)) fnTexParamPairs.set(curFn.name, new Map());
+                                            fnTexParamPairs.get(curFn.name).set(tn, sn);
                                         }
                                     }
                                 }
@@ -1256,17 +1476,25 @@ class Translator {
                             cname === "textureSample" ||
                             cname === "textureSampleLevel" ||
                             cname === "textureSampleGrad" ||
-                            cname === "textureSampleBias"
+                            cname === "textureSampleBias" ||
+                            cname === "textureSampleCompare" ||
+                            cname === "textureSampleCompareLevel" ||
+                            cname === "textureGather" ||
+                            cname === "textureGatherCompare"
                         ) {
-                            if (e.args.length >= 2 && e.args[0].kind === "ident" && e.args[1].kind === "ident") {
-                                const tn = e.args[0].name;
-                                const sn = e.args[1].name;
+                            const isComp = cname === "textureSampleCompare" || cname === "textureSampleCompareLevel" || cname === "textureGatherCompare";
+                            const tIdx = (cname === "textureGather" && e.args.length >= 4 && this.inferSimpleConst(e.args[0])) ? 1 : 0;
+                            const sIdx = tIdx + 1;
+                            if (e.args.length > sIdx && e.args[tIdx].kind === "ident" && e.args[sIdx].kind === "ident") {
+                                const tn = e.args[tIdx].name;
+                                const sn = e.args[sIdx].name;
                                 if (this.globalVars.has(tn) && this.globalVars.has(sn)) {
                                     if (!texSamplerPairs.has(tn)) texSamplerPairs.set(tn, new Set());
                                     texSamplerPairs.get(tn).add(sn);
                                 } else if (curFn) {
                                     if (!fnTexParamPairs.has(curFn.name)) fnTexParamPairs.set(curFn.name, new Map());
                                     fnTexParamPairs.get(curFn.name).set(tn, sn);
+                                    if (isComp) fnTexParamPairs.get(curFn.name).set(tn + "#comp", "1");
                                 }
                             }
                         }
@@ -1344,53 +1572,38 @@ class Translator {
 
         visitFn(entryName);
 
-        // Include types of used global vars
-        for (const gname of usedGlobals) {
-            const g = this.globalVars.get(gname);
-            if (g && g.type) {
-                visitType(g.type);
-                if (g.type.kind === "texture" && !texSamplerPairs.has(gname)) {
-                    texSamplerPairs.set(gname, new Set([""]));
+        // Include types & initializers of used global vars (loop until fixed point for var<private> init refs)
+        const visitedGlobals = new Set();
+        let addedGlobal = true;
+        while (addedGlobal) {
+            addedGlobal = false;
+            for (const gname of [...usedGlobals]) {
+                if (visitedGlobals.has(gname)) continue;
+                visitedGlobals.add(gname);
+                addedGlobal = true;
+                const g = this.globalVars.get(gname);
+                if (g) {
+                    if (g.type) {
+                        visitType(g.type);
+                        if (g.type.kind === "texture" && !texSamplerPairs.has(gname)) {
+                            texSamplerPairs.set(gname, new Set([""]));
+                        }
+                    }
+                    if (g.init) visitExpr(g.init, null);
                 }
             }
         }
 
-        return { fnOrder, structOrder, usedGlobals, usedConsts, texSamplerPairs };
+        return { fnOrder, structOrder, usedGlobals, usedConsts, texSamplerPairs, fnTexParamPairs };
     }
 
-    translatePipeline({ vertexEntry, fragmentEntry }) {
-        const vsAnalysis = this.analyzeStage(vertexEntry);
-        const fsAnalysis = fragmentEntry ? this.analyzeStage(fragmentEntry) : null;
+    inferSimpleConst(e) {
+        return e && (e.kind === "num" || (e.kind === "ident" && this.consts.has(e.name)));
+    }
 
-        // Assign shared resource bindings across VS + FS
-        const ubos = [];
-        const uboMap = new Map(); // "g:b" -> info
-        const storageTextures = [];
-        const storageMap = new Map(); // "g:b" -> info
-        const samplers = [];
-        const samplerMap = new Map(); // "g:tb:sg:sb" -> info
-        let nextTexUnit = 0;
-
-        const allUsedGlobals = new Set(vsAnalysis.usedGlobals);
-        if (fsAnalysis) {
-            for (const g of fsAnalysis.usedGlobals) allUsedGlobals.add(g);
-        }
-
-        const mergedTexPairs = new Map();
-        const addPairs = (map) => {
-            if (!map) return;
-            for (const [tn, sset] of map) {
-                if (!mergedTexPairs.has(tn)) mergedTexPairs.set(tn, new Set());
-                for (const sn of sset) {
-                    if (sn !== "") mergedTexPairs.get(tn).add(sn);
-                }
-            }
-        };
-        addPairs(vsAnalysis.texSamplerPairs);
-        addPairs(fsAnalysis?.texSamplerPairs);
-
-        // Sort globals deterministically by (group, binding)
-        const sortedGlobals = [...allUsedGlobals]
+    collectStageBindings(analysis, state) {
+        const { uboMap, ubos, storageMap, storageTextures, samplerMap, samplers } = state;
+        const sortedGlobals = [...analysis.usedGlobals]
             .map(name => this.globalVars.get(name))
             .filter(Boolean)
             .sort((a, b) => {
@@ -1403,6 +1616,7 @@ class Translator {
             });
 
         for (const g of sortedGlobals) {
+            if (g.addrSpace === "private" || g.addrSpace === "workgroup") continue;
             const group = this.evalConstExpr(getAttr(g.attrs, "group")?.args[0]) ?? 0;
             const binding = this.evalConstExpr(getAttr(g.attrs, "binding")?.args[0]) ?? 0;
             const key = `${group}:${binding}`;
@@ -1434,31 +1648,35 @@ class Translator {
                         group,
                         binding,
                         uniformName: `_sb_g${group}_b${binding}`,
-                        texUnit: nextTexUnit++,
+                        texUnit: state.nextTexUnit++,
                         isArray: g.type.kind === "array",
                         elemType,
                         strideBytes,
-                        strideWords: strideBytes >> 2
+                        strideWords: strideBytes >> 2,
+                        usesLength: false
                     };
                     storageMap.set(key, info);
                     storageTextures.push(info);
                 }
             } else if (g.type?.kind === "texture") {
-                const pairSet = mergedTexPairs.get(g.name);
+                const pairSet = state.mergedTexPairs.get(g.name);
                 const pairedSamplers = pairSet && pairSet.size > 0 ? [...pairSet] : [""];
                 for (const sname of pairedSamplers) {
                     let sg = -1;
                     let sb = -1;
+                    let isComparison = false;
                     if (sname) {
                         const sv = this.globalVars.get(sname);
                         sg = this.evalConstExpr(getAttr(sv?.attrs, "group")?.args[0]) ?? 0;
                         sb = this.evalConstExpr(getAttr(sv?.attrs, "binding")?.args[0]) ?? 0;
+                        isComparison = sv?.type?.comparison === true;
                     }
                     const skey = `${group}:${binding}:${sg}:${sb}`;
                     if (!samplerMap.has(skey)) {
                         const uniformName = pairedSamplers.length === 1
                             ? `_tex_g${group}_b${binding}`
                             : `_tex_g${group}_b${binding}_s${sg}_${sb}`;
+                        const glslType = this.glslSamplerType(g.type, isComparison);
                         const info = {
                             group,
                             texBinding: binding,
@@ -1467,7 +1685,10 @@ class Translator {
                             texVarName: g.name,
                             sampVarName: sname,
                             uniformName,
-                            texUnit: nextTexUnit++
+                            glslType,
+                            texKind: g.type.texKind || "texture_2d",
+                            isComparison,
+                            texUnit: state.nextTexUnit++
                         };
                         samplerMap.set(skey, info);
                         samplers.push(info);
@@ -1475,13 +1696,67 @@ class Translator {
                 }
             }
         }
+    }
 
-        const bindingCtx = { uboMap, storageMap, samplerMap, mergedTexPairs };
+    translatePipeline({ vertexEntry, fragmentEntry, fragmentTranslator = null }) {
+        const fsTrans = fragmentTranslator || this;
+        const vsAnalysis = this.analyzeStage(vertexEntry);
+        const fsAnalysis = fragmentEntry ? fsTrans.analyzeStage(fragmentEntry) : null;
+
+        // Assign shared resource bindings across VS + FS
+        const state = {
+            ubos: [],
+            uboMap: new Map(), // "g:b" -> info
+            storageTextures: [],
+            storageMap: new Map(), // "g:b" -> info
+            samplers: [],
+            samplerMap: new Map(), // "g:tb:sg:sb" -> info
+            mergedTexPairs: new Map(),
+            nextTexUnit: 0
+        };
+
+        const addPairs = (map) => {
+            if (!map) return;
+            for (const [tn, sset] of map) {
+                if (!state.mergedTexPairs.has(tn)) state.mergedTexPairs.set(tn, new Set());
+                for (const sn of sset) {
+                    if (sn !== "") state.mergedTexPairs.get(tn).add(sn);
+                }
+            }
+        };
+        addPairs(vsAnalysis.texSamplerPairs);
+        if (fsTrans === this) {
+            addPairs(fsAnalysis?.texSamplerPairs);
+            this.collectStageBindings({ usedGlobals: new Set([...vsAnalysis.usedGlobals, ...(fsAnalysis?.usedGlobals ?? [])]) }, state);
+        } else {
+            // Separate VS & FS modules: collect VS bindings, then merge FS tex pairs and collect FS bindings
+            this.collectStageBindings(vsAnalysis, state);
+            if (fsAnalysis) {
+                const fsState = {
+                    ...state,
+                    mergedTexPairs: new Map()
+                };
+                for (const [tn, sset] of fsAnalysis.texSamplerPairs) {
+                    const clean = new Set();
+                    for (const sn of sset) if (sn !== "") clean.add(sn);
+                    fsState.mergedTexPairs.set(tn, clean);
+                }
+                fsTrans.collectStageBindings(fsAnalysis, fsState);
+                state.nextTexUnit = fsState.nextTexUnit;
+            }
+        }
+
+        const bindingCtx = {
+            uboMap: state.uboMap,
+            storageMap: state.storageMap,
+            samplerMap: state.samplerMap,
+            mergedTexPairs: state.mergedTexPairs
+        };
 
         const vsResult = this.emitStage("vertex", vertexEntry, vsAnalysis, bindingCtx);
         let fsResult = null;
         if (fragmentEntry) {
-            fsResult = this.emitStage("fragment", fragmentEntry, fsAnalysis, bindingCtx, vsResult.varyingTypes);
+            fsResult = fsTrans.emitStage("fragment", fragmentEntry, fsAnalysis, bindingCtx, vsResult.varyingTypes, vsResult.varyingPackMap);
         } else {
             fsResult = {
                 glsl: "#version 300 es\nprecision highp float;\nvoid main() {}\n"
@@ -1491,12 +1766,12 @@ class Translator {
         return {
             vertexGlsl: vsResult.glsl,
             fragmentGlsl: fsResult.glsl,
-            ubos: ubos.map(({ group, binding, blockName, sizeBytes }) => ({ group, binding, blockName, sizeBytes })),
-            storageTextures: storageTextures.map(({ group, binding, uniformName, texUnit, strideBytes }) => ({
-                group, binding, uniformName, texUnit, strideBytes
+            ubos: state.ubos.map(({ group, binding, blockName, sizeBytes }) => ({ group, binding, blockName, sizeBytes })),
+            storageTextures: state.storageTextures.map(({ group, binding, uniformName, texUnit, strideBytes, usesLength }) => ({
+                group, binding, uniformName, texUnit, strideBytes, usesLength: !!usesLength
             })),
-            samplers: samplers.map(({ group, texBinding, sampGroup, sampBinding, uniformName, texUnit }) => ({
-                group, texBinding, sampGroup, sampBinding, uniformName, texUnit
+            samplers: state.samplers.map(({ group, texBinding, sampGroup, sampBinding, uniformName, texUnit, texKind, isComparison }) => ({
+                group, texBinding, sampGroup, sampBinding, uniformName, texUnit, texKind, isComparison: !!isComparison
             })),
             vertexAttributes: vsResult.vertexAttributes,
             usesBaseInstance: vsResult.usesBaseInstance,
@@ -1504,31 +1779,62 @@ class Translator {
         };
     }
 
-    emitStage(stage, entryName, analysis, bindingCtx, vsVaryingTypes = null) {
+    emitStage(stage, entryName, analysis, bindingCtx, vsVaryingTypes = null, vsVaryingPackMap = null) {
         const ctx = {
             stage,
             entryName,
             analysis,
             bindingCtx,
             helpersNeeded: new Set(),
-            structLoadersNeeded: new Map(), // structName -> { strideAligned16: bool }
+            structLoadersNeeded: new Map(), // structName -> true
+            rawUboStructLoadersNeeded: new Map(), // "instName:structName" -> { instName, structName }
             usesBaseInstance: false,
             usesBaseVertex: false,
             vertexAttributes: [],
-            varyingTypes: new Map(), // location -> { type, flat }
+            varyingTypes: new Map(), // location -> { type, flat, centroid }
+            varyingPackMap: vsVaryingPackMap || null,
             scopes: [],
-            currentFn: null
+            renameScopes: [],
+            renameCounter: 0,
+            loopCtxStack: [],
+            currentFn: null,
+            privateInits: [],
+            extraSamplerPrecisions: new Set(),
+            inlinedConsts: new Set()
         };
 
         const globalTypes = new Map();
         for (const [name, c] of this.consts) {
-            globalTypes.set(name, c.type ?? this.inferExprType(c.init, ctx));
+            const ct = c.type ?? this.inferExprType(c.init, ctx);
+            globalTypes.set(name, ct);
+            // Inline untyped abstract scalar consts at use sites so they coerce cleanly to f32/u32/i32!
+            if (!c.type && !c.isOverride && (ct.kind === "abstractInt" || ct.kind === "abstractFloat")) {
+                ctx.inlinedConsts.add(name);
+            }
         }
         for (const gname of analysis.usedGlobals) {
             const g = this.globalVars.get(gname);
-            if (g) globalTypes.set(gname, g.type);
+            if (g) {
+                const gt = g.type ?? (g.init ? this.concretizeType(this.inferExprType(g.init, ctx)) : T_F32);
+                globalTypes.set(gname, gt);
+            }
         }
         ctx.globalTypes = globalTypes;
+
+        // Collect non-constant var<private> initializers to run at start of main()
+        const privateGlobals = [];
+        for (const gname of analysis.usedGlobals) {
+            const g = this.globalVars.get(gname);
+            if (g && g.addrSpace === "private") {
+                const gt = globalTypes.get(gname);
+                privateGlobals.push({ g, type: gt });
+                if (g.init) {
+                    ctx.privateInits.push(`    ${escIdent(g.name)} = ${this.emitExpr(g.init, ctx, gt)};`);
+                } else {
+                    ctx.privateInits.push(`    ${escIdent(g.name)} = ${this.glslZero(gt)};`);
+                }
+            }
+        }
 
         // Emit body of all reachable non-entry functions + entry point first (so we know which helpers/loaders are needed)
         const fnBlocks = [];
@@ -1541,6 +1847,26 @@ class Translator {
             }
         }
 
+        // Expand transitive struct loaders (inner structs emitted BEFORE outer structs!)
+        const orderedStructLoaders = [];
+        const emittedStructLoaders = new Set();
+        const structLoaderCodes = new Map();
+        const ensureStructLoader = (sname) => {
+            if (emittedStructLoaders.has(sname)) return;
+            emittedStructLoaders.add(sname);
+            const subNeeded = new Map();
+            const subCtx = { ...ctx, structLoadersNeeded: subNeeded };
+            const code = this.emitStructLoader(sname, subCtx);
+            for (const dep of subNeeded.keys()) {
+                ensureStructLoader(dep);
+            }
+            orderedStructLoaders.push(sname);
+            structLoaderCodes.set(sname, code);
+        };
+        for (const sname of [...ctx.structLoadersNeeded.keys()]) {
+            ensureStructLoader(sname);
+        }
+
         // Assemble final GLSL ES 3.00 source
         const lines = [];
         lines.push("#version 300 es");
@@ -1548,6 +1874,25 @@ class Translator {
         lines.push("precision highp int;");
         lines.push("precision highp sampler2D;");
         lines.push("precision highp usampler2D;");
+
+        // Collect extra sampler precision declarations required by GLSL ES 3.00
+        for (const gname of analysis.usedGlobals) {
+            const g = this.globalVars.get(gname);
+            if (g && g.type?.kind === "texture") {
+                const group = this.evalConstExpr(getAttr(g.attrs, "group")?.args[0]) ?? 0;
+                const binding = this.evalConstExpr(getAttr(g.attrs, "binding")?.args[0]) ?? 0;
+                for (const sInfo of bindingCtx.samplerMap.values()) {
+                    if (sInfo.group === group && sInfo.texBinding === binding) {
+                        if (sInfo.glslType !== "sampler2D" && sInfo.glslType !== "usampler2D") {
+                            ctx.extraSamplerPrecisions.add(sInfo.glslType);
+                        }
+                    }
+                }
+            }
+        }
+        for (const st of ctx.extraSamplerPrecisions) {
+            lines.push(`precision highp ${st};`);
+        }
         lines.push("");
 
         // Base-instance / base-vertex uniforms if used
@@ -1566,7 +1911,65 @@ class Translator {
                 "    v = (v & 0x33333333u) + ((v >> 2u) & 0x33333333u);",
                 "    return (((v + (v >> 4u)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24u;",
                 "}",
-                "int _wgsl_countOneBits(int v) { return int(_wgsl_countOneBits(uint(v))); }"
+                "int _wgsl_countOneBits(int v) { return int(_wgsl_countOneBits(uint(v))); }",
+                "uvec2 _wgsl_countOneBits(uvec2 v) { return uvec2(_wgsl_countOneBits(v.x), _wgsl_countOneBits(v.y)); }",
+                "uvec3 _wgsl_countOneBits(uvec3 v) { return uvec3(_wgsl_countOneBits(v.x), _wgsl_countOneBits(v.y), _wgsl_countOneBits(v.z)); }",
+                "uvec4 _wgsl_countOneBits(uvec4 v) { return uvec4(_wgsl_countOneBits(v.x), _wgsl_countOneBits(v.y), _wgsl_countOneBits(v.z), _wgsl_countOneBits(v.w)); }",
+                "ivec2 _wgsl_countOneBits(ivec2 v) { return ivec2(_wgsl_countOneBits(uvec2(v))); }",
+                "ivec3 _wgsl_countOneBits(ivec3 v) { return ivec3(_wgsl_countOneBits(uvec3(v))); }",
+                "ivec4 _wgsl_countOneBits(ivec4 v) { return ivec4(_wgsl_countOneBits(uvec4(v))); }"
+            );
+        }
+        if (ctx.helpersNeeded.has("bitOps")) {
+            lines.push(
+                "uint _wgsl_reverseBits(uint v) {",
+                "    v = ((v >> 1u) & 0x55555555u) | ((v & 0x55555555u) << 1u);",
+                "    v = ((v >> 2u) & 0x33333333u) | ((v & 0x33333333u) << 2u);",
+                "    v = ((v >> 4u) & 0x0F0F0F0Fu) | ((v & 0x0F0F0F0Fu) << 4u);",
+                "    v = ((v >> 8u) & 0x00FF00FFu) | ((v & 0x00FF00FFu) << 8u);",
+                "    return (v >> 16u) | (v << 16u);",
+                "}",
+                "int _wgsl_reverseBits(int v) { return int(_wgsl_reverseBits(uint(v))); }",
+                "uint _wgsl_clz(uint x) {",
+                "    if (x == 0u) return 32u;",
+                "    uint n = 0u;",
+                "    if ((x & 0xFFFF0000u) == 0u) { n += 16u; x <<= 16u; }",
+                "    if ((x & 0xFF000000u) == 0u) { n += 8u; x <<= 8u; }",
+                "    if ((x & 0xF0000000u) == 0u) { n += 4u; x <<= 4u; }",
+                "    if ((x & 0xC0000000u) == 0u) { n += 2u; x <<= 2u; }",
+                "    if ((x & 0x80000000u) == 0u) { n += 1u; }",
+                "    return n;",
+                "}",
+                "int _wgsl_clz(int x) { return int(_wgsl_clz(uint(x))); }",
+                "uint _wgsl_ctz(uint x) {",
+                "    if (x == 0u) return 32u;",
+                "    uint n = 0u;",
+                "    if ((x & 0x0000FFFFu) == 0u) { n += 16u; x >>= 16u; }",
+                "    if ((x & 0x000000FFu) == 0u) { n += 8u; x >>= 8u; }",
+                "    if ((x & 0x0000000Fu) == 0u) { n += 4u; x >>= 4u; }",
+                "    if ((x & 0x00000003u) == 0u) { n += 2u; x >>= 2u; }",
+                "    if ((x & 0x00000001u) == 0u) { n += 1u; }",
+                "    return n;",
+                "}",
+                "int _wgsl_ctz(int x) { return int(_wgsl_ctz(uint(x))); }",
+                "uint _wgsl_flb(uint x) { return x == 0u ? 0xFFFFFFFFu : (31u - _wgsl_clz(x)); }",
+                "int _wgsl_flb(int x) { uint u = x < 0 ? ~uint(x) : uint(x); return u == 0u ? -1 : int(31u - _wgsl_clz(u)); }",
+                "uint _wgsl_ftb(uint x) { return x == 0u ? 0xFFFFFFFFu : _wgsl_ctz(x); }",
+                "int _wgsl_ftb(int x) { return x == 0 ? -1 : int(_wgsl_ctz(uint(x))); }",
+                "uint _wgsl_extractBits(uint e, uint o, uint c) { if (c == 0u) return 0u; uint s = min(o, 32u); uint w = min(c, 32u - s); return w == 32u ? e : ((e >> s) & ((1u << w) - 1u)); }",
+                "int _wgsl_extractBits(int e, uint o, uint c) { if (c == 0u) return 0; uint s = min(o, 32u); uint w = min(c, 32u - s); uint u = uint(e) << (32u - s - w); return int(u) >> int(32u - w); }",
+                "uint _wgsl_insertBits(uint e, uint n, uint o, uint c) { if (c == 0u) return e; uint s = min(o, 32u); uint w = min(c, 32u - s); uint m = w == 32u ? 0xFFFFFFFFu : (((1u << w) - 1u) << s); return (e & ~m) | ((n << s) & m); }",
+                "int _wgsl_insertBits(int e, int n, uint o, uint c) { return int(_wgsl_insertBits(uint(e), uint(n), o, c)); }"
+            );
+        }
+        if (ctx.helpersNeeded.has("intDot")) {
+            lines.push(
+                "int _wgsl_idot(ivec2 a, ivec2 b) { return a.x * b.x + a.y * b.y; }",
+                "int _wgsl_idot(ivec3 a, ivec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }",
+                "int _wgsl_idot(ivec4 a, ivec4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }",
+                "uint _wgsl_idot(uvec2 a, uvec2 b) { return a.x * b.x + a.y * b.y; }",
+                "uint _wgsl_idot(uvec3 a, uvec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }",
+                "uint _wgsl_idot(uvec4 a, uvec4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }"
             );
         }
         if (ctx.helpersNeeded.has("frem")) {
@@ -1574,7 +1977,13 @@ class Translator {
                 "float _wgsl_frem(float a, float b) { return a - b * trunc(a / b); }",
                 "vec2 _wgsl_frem(vec2 a, vec2 b) { return a - b * trunc(a / b); }",
                 "vec3 _wgsl_frem(vec3 a, vec3 b) { return a - b * trunc(a / b); }",
-                "vec4 _wgsl_frem(vec4 a, vec4 b) { return a - b * trunc(a / b); }"
+                "vec4 _wgsl_frem(vec4 a, vec4 b) { return a - b * trunc(a / b); }",
+                "vec2 _wgsl_frem(vec2 a, float b) { return a - b * trunc(a / b); }",
+                "vec3 _wgsl_frem(vec3 a, float b) { return a - b * trunc(a / b); }",
+                "vec4 _wgsl_frem(vec4 a, float b) { return a - b * trunc(a / b); }",
+                "vec2 _wgsl_frem(float a, vec2 b) { return a - b * trunc(a / b); }",
+                "vec3 _wgsl_frem(float a, vec3 b) { return a - b * trunc(a / b); }",
+                "vec4 _wgsl_frem(float a, vec4 b) { return a - b * trunc(a / b); }"
             );
         }
         if (ctx.helpersNeeded.has("vselect")) {
@@ -1622,24 +2031,34 @@ class Translator {
                 "int _sb_i32(highp usampler2D s, uint wordIdx) { return int(_sb_u32(s, wordIdx)); }",
                 "float _sb_f32(highp usampler2D s, uint wordIdx) { return uintBitsToFloat(_sb_u32(s, wordIdx)); }",
                 "uvec2 _sb_uvec2(highp usampler2D s, uint wordIdx) {",
+                "    uvec4 t0 = _sb_texel(s, wordIdx);",
                 "    uint l = wordIdx & 3u;",
-                "    if (l == 0u) return _sb_texel(s, wordIdx).xy;",
-                "    if (l == 2u) return _sb_texel(s, wordIdx).zw;",
-                "    return uvec2(_sb_u32(s, wordIdx), _sb_u32(s, wordIdx + 1u));",
+                "    if (l == 0u) return t0.xy;",
+                "    if (l == 1u) return t0.yz;",
+                "    if (l == 2u) return t0.zw;",
+                "    uvec4 t1 = _sb_texel(s, wordIdx + 4u);",
+                "    return uvec2(t0.w, t1.x);",
                 "}",
                 "vec2 _sb_vec2(highp usampler2D s, uint wordIdx) { return uintBitsToFloat(_sb_uvec2(s, wordIdx)); }",
                 "ivec2 _sb_ivec2(highp usampler2D s, uint wordIdx) { return ivec2(_sb_uvec2(s, wordIdx)); }",
                 "uvec3 _sb_uvec3(highp usampler2D s, uint wordIdx) {",
+                "    uvec4 t0 = _sb_texel(s, wordIdx);",
                 "    uint l = wordIdx & 3u;",
-                "    if (l == 0u) return _sb_texel(s, wordIdx).xyz;",
-                "    if (l == 1u) return _sb_texel(s, wordIdx).yzw;",
-                "    return uvec3(_sb_u32(s, wordIdx), _sb_u32(s, wordIdx + 1u), _sb_u32(s, wordIdx + 2u));",
+                "    if (l == 0u) return t0.xyz;",
+                "    if (l == 1u) return t0.yzw;",
+                "    uvec4 t1 = _sb_texel(s, wordIdx + 4u);",
+                "    return l == 2u ? uvec3(t0.zw, t1.x) : uvec3(t0.w, t1.xy);",
                 "}",
                 "vec3 _sb_vec3(highp usampler2D s, uint wordIdx) { return uintBitsToFloat(_sb_uvec3(s, wordIdx)); }",
                 "ivec3 _sb_ivec3(highp usampler2D s, uint wordIdx) { return ivec3(_sb_uvec3(s, wordIdx)); }",
                 "uvec4 _sb_uvec4(highp usampler2D s, uint wordIdx) {",
-                "    if ((wordIdx & 3u) == 0u) return _sb_texel(s, wordIdx);",
-                "    return uvec4(_sb_u32(s, wordIdx), _sb_u32(s, wordIdx + 1u), _sb_u32(s, wordIdx + 2u), _sb_u32(s, wordIdx + 3u));",
+                "    uvec4 t0 = _sb_texel(s, wordIdx);",
+                "    uint l = wordIdx & 3u;",
+                "    if (l == 0u) return t0;",
+                "    uvec4 t1 = _sb_texel(s, wordIdx + 4u);",
+                "    if (l == 1u) return uvec4(t0.yzw, t1.x);",
+                "    if (l == 2u) return uvec4(t0.zw, t1.xy);",
+                "    return uvec4(t0.w, t1.xyz);",
                 "}",
                 "vec4 _sb_vec4(highp usampler2D s, uint wordIdx) { return uintBitsToFloat(_sb_uvec4(s, wordIdx)); }",
                 "ivec4 _sb_ivec4(highp usampler2D s, uint wordIdx) { return ivec4(_sb_uvec4(s, wordIdx)); }",
@@ -1649,21 +2068,10 @@ class Translator {
             );
         }
 
-        // Const declarations (in original declaration order)
-        for (const d of this.declOrder) {
-            if (d.kind === "const" && analysis.usedConsts.has(d.name)) {
-                const cType = d.type ?? this.inferExprType(d.init, ctx);
-                const initCode = this.emitExpr(d.init, ctx, cType);
-                lines.push(`const ${this.glslDecl(cType, escIdent(d.name))} = ${initCode};`);
-            }
-        }
-
-        // Struct declarations (in dependency order)
+        // Struct declarations FIRST (in dependency order) so const structs can reference them!
         for (const sname of analysis.structOrder) {
             const s = this.structs.get(sname);
             if (!s) continue;
-            // Skip pure IO-only structs with zero non-builtin/non-location fields? No, keep them as valid GLSL structs
-            // because entry points construct and return them cleanly!
             const fieldLines = [];
             for (const f of s.fields) {
                 fieldLines.push(`    ${this.glslDecl(f.type, escIdent(f.name))};`);
@@ -1675,18 +2083,46 @@ class Translator {
             }
         }
 
-        // Generated coalesced struct loaders for storage buffers
-        for (const sname of ctx.structLoadersNeeded.keys()) {
-            lines.push(this.emitStructLoader(sname));
+        // Const declarations (skip untyped abstract scalar consts which are inlined at use sites)
+        for (const d of this.declOrder) {
+            if (d.kind === "const" && analysis.usedConsts.has(d.name) && !ctx.inlinedConsts.has(d.name)) {
+                const cType = this.concretizeType(d.type ?? this.inferExprType(d.init, ctx));
+                let initCode;
+                if (d.isOverride && this.constValues.has(d.name)) {
+                    const ovVal = this.constValues.get(d.name);
+                    if (cType.kind === "scalar" && cType.name === "bool") initCode = ovVal ? "true" : "false";
+                    else if (cType.kind === "scalar" && cType.name === "u32") initCode = `${ovVal >>> 0}u`;
+                    else if (cType.kind === "scalar" && cType.name === "i32") initCode = `${ovVal | 0}`;
+                    else {
+                        let fs = String(ovVal);
+                        if (!fs.includes(".") && !fs.includes("e") && !fs.includes("E")) fs += ".0";
+                        initCode = fs;
+                    }
+                } else {
+                    initCode = d.init ? this.emitExpr(d.init, ctx, cType) : this.glslZero(cType);
+                }
+                lines.push(`const ${this.glslDecl(cType, escIdent(d.name))} = ${initCode};`);
+            }
+        }
+
+        // Module-scope var<private> declarations
+        for (const { g, type } of privateGlobals) {
+            lines.push(`${this.glslDecl(type, escIdent(g.name))};`);
+        }
+
+        // Generated coalesced struct loaders for storage buffers (topologically inner-first)
+        for (const sname of orderedStructLoaders) {
+            lines.push(structLoaderCodes.get(sname));
         }
 
         // Stage interface declarations (vertex inputs, varyings, fragment outputs)
         lines.push(...ctx.stageDecls);
 
-        // Uniform blocks, storage-buffer usampler2Ds, texture sampler2Ds
+        // Uniform blocks, storage-buffer usampler2Ds, texture samplers
+        const emittedUboRawHelpers = new Set();
         for (const gname of analysis.usedGlobals) {
             const g = this.globalVars.get(gname);
-            if (!g) continue;
+            if (!g || g.addrSpace === "private" || g.addrSpace === "workgroup") continue;
             const group = this.evalConstExpr(getAttr(g.attrs, "group")?.args[0]) ?? 0;
             const binding = this.evalConstExpr(getAttr(g.attrs, "binding")?.args[0]) ?? 0;
             const key = `${group}:${binding}`;
@@ -1701,18 +2137,32 @@ class Translator {
                     lines.push(`layout(std140) uniform ${info.blockName} {`);
                     lines.push(`    uvec4 _raw[${vecCount}];`);
                     lines.push(`} ${info.instName};`);
+                    if (!emittedUboRawHelpers.has(info.instName)) {
+                        emittedUboRawHelpers.add(info.instName);
+                        lines.push(
+                            `uint _ub_u32_${info.instName}(uint w) { uvec4 t = ${info.instName}._raw[w >> 2u]; uint l = w & 3u; return l == 0u ? t.x : (l == 1u ? t.y : (l == 2u ? t.z : t.w)); }`
+                        );
+                    }
                 }
             } else if (g.addrSpace === "storage") {
                 const info = bindingCtx.storageMap.get(key);
                 lines.push(`uniform highp usampler2D ${info.uniformName};`);
                 lines.push(`uniform uint ${info.uniformName}_baseWord;`);
+                if (info.usesLength) {
+                    lines.push(`uniform uint ${info.uniformName}_len;`);
+                }
             } else if (g.type?.kind === "texture") {
                 for (const sInfo of bindingCtx.samplerMap.values()) {
                     if (sInfo.group === group && sInfo.texBinding === binding) {
-                        lines.push(`uniform highp sampler2D ${sInfo.uniformName};`);
+                        lines.push(`uniform highp ${sInfo.glslType} ${sInfo.uniformName};`);
                     }
                 }
             }
+        }
+
+        // Generated struct loaders for non-std140 UBOs (after UBO declarations so _raw[] is in scope!)
+        for (const { instName, structName } of ctx.rawUboStructLoadersNeeded.values()) {
+            lines.push(this.emitRawUboStructLoader(instName, structName));
         }
 
         lines.push("");
@@ -1722,24 +2172,100 @@ class Translator {
             glsl: lines.join("\n") + "\n",
             vertexAttributes: ctx.vertexAttributes,
             varyingTypes: ctx.varyingTypes,
+            varyingPackMap: ctx.varyingPackMap,
             usesBaseInstance: ctx.usesBaseInstance,
             usesBaseVertex: ctx.usesBaseVertex
         };
     }
 
-    emitStructLoader(sname) {
+    emitRawUboReadExpr(type, instName, wordExpr, constWord = -1, ctx = null) {
+        const comps = ["x", "y", "z", "w"];
+        const readU32 = (wExpr, cw) => {
+            if (cw >= 0) return `${instName}._raw[${cw >> 2}u].${comps[cw & 3]}`;
+            return `_ub_u32_${instName}(${wExpr})`;
+        };
+        if (type.kind === "scalar") {
+            const raw = readU32(wordExpr, constWord);
+            if (type.name === "f32") return `uintBitsToFloat(${raw})`;
+            if (type.name === "i32") return `int(${raw})`;
+            if (type.name === "bool") return `(${raw} != 0u)`;
+            return raw;
+        }
+        if (type.kind === "vec") {
+            let uExpr;
+            if (constWord >= 0 && (constWord & 3) + type.n <= 4) {
+                const swz = comps.slice(constWord & 3, (constWord & 3) + type.n).join("");
+                uExpr = `${instName}._raw[${constWord >> 2}u].${swz}`;
+            } else {
+                const parts = [];
+                for (let k = 0; k < type.n; k++) {
+                    parts.push(readU32(`(${wordExpr}) + ${k}u`, constWord >= 0 ? constWord + k : -1));
+                }
+                uExpr = `uvec${type.n}(${parts.join(", ")})`;
+            }
+            if (type.elem.name === "f32") return `uintBitsToFloat(${uExpr})`;
+            if (type.elem.name === "i32") return `ivec${type.n}(${uExpr})`;
+            if (type.elem.name === "bool") return `notEqual(${uExpr}, uvec${type.n}(0u))`;
+            return uExpr;
+        }
+        if (type.kind === "mat") {
+            const colType = { kind: "vec", n: type.r, elem: type.elem };
+            const colLayout = this.typeLayout(colType);
+            const colStrideWords = roundUp(colLayout.align, colLayout.size) >> 2;
+            const cols = [];
+            for (let c = 0; c < type.c; c++) {
+                cols.push(this.emitRawUboReadExpr(colType, instName, `(${wordExpr}) + ${c * colStrideWords}u`, constWord >= 0 ? constWord + c * colStrideWords : -1, ctx));
+            }
+            return `${this.glslType(type)}(${cols.join(", ")})`;
+        }
+        if (type.kind === "array") {
+            const count = this.resolveArrayCount(type);
+            const elLayout = this.typeLayout(type.elem);
+            const strideWords = roundUp(elLayout.align, elLayout.size) >> 2;
+            const elems = [];
+            for (let k = 0; k < count; k++) {
+                elems.push(this.emitRawUboReadExpr(type.elem, instName, `(${wordExpr}) + ${k * strideWords}u`, constWord >= 0 ? constWord + k * strideWords : -1, ctx));
+            }
+            return `${this.glslType(type.elem)}[${count}](${elems.join(", ")})`;
+        }
+        if (type.kind === "structRef") {
+            const key = `${instName}:${type.name}`;
+            if (ctx) ctx.rawUboStructLoadersNeeded.set(key, { instName, structName: type.name });
+            return `_load_ub_${instName}_${escIdent(type.name)}(${wordExpr})`;
+        }
+        return `uintBitsToFloat(${readU32(wordExpr, constWord)})`;
+    }
+
+    emitRawUboStructLoader(instName, sname) {
+        const s = this.structs.get(sname);
+        const layout = this.structLayout(sname);
+        const lines = [`${escIdent(sname)} _load_ub_${instName}_${escIdent(sname)}(uint baseWord) {`];
+        lines.push(`    ${escIdent(sname)} _r;`);
+        for (const f of s.fields) {
+            const finfo = layout.fields.get(f.name);
+            const wordOff = finfo.offset >> 2;
+            lines.push(`    _r.${escIdent(f.name)} = ${this.emitRawUboReadExpr(f.type, instName, `baseWord + ${wordOff}u`, -1, null)};`);
+        }
+        lines.push("    return _r;");
+        lines.push("}");
+        return lines.join("\n");
+    }
+
+    emitStructLoader(sname, ctx = null) {
         const s = this.structs.get(sname);
         const layout = this.structLayout(sname);
         const lines = [`${escIdent(sname)} _load_${escIdent(sname)}(highp usampler2D s, uint baseWord) {`];
         lines.push(`    ${escIdent(sname)} _r;`);
-        const isAligned16 = (layout.size % 16) === 0;
+        // Only use chunked _sb_texel when BOTH size AND alignment are 16-byte multiples (so baseWord % 4 == 0 always!)
+        const isAligned16 = (layout.size % 16) === 0 && layout.align >= 16;
         if (isAligned16) {
             const numChunks = layout.size >> 4;
-            // Cache each 16-byte chunk only if used
             const usedChunks = new Set();
             const emitField = (f, fieldOffBytes) => {
+                const fl = this.typeLayout(f.type);
+                if (fl.size <= 0) return;
                 const startWord = fieldOffBytes >> 2;
-                const endWord = (fieldOffBytes + this.typeLayout(f.type).size - 1) >> 2;
+                const endWord = (fieldOffBytes + fl.size - 1) >> 2;
                 for (let w = startWord; w <= endWord; w++) usedChunks.add(w >> 2);
             };
             for (const f of s.fields) {
@@ -1752,13 +2278,13 @@ class Translator {
             }
             for (const f of s.fields) {
                 const finfo = layout.fields.get(f.name);
-                lines.push(`    _r.${escIdent(f.name)} = ${this.emitChunkFieldRead(f.type, finfo.offset, "s", "baseWord")};`);
+                lines.push(`    _r.${escIdent(f.name)} = ${this.emitChunkFieldRead(f.type, finfo.offset, "s", "baseWord", ctx)};`);
             }
         } else {
             for (const f of s.fields) {
                 const finfo = layout.fields.get(f.name);
                 const wordOff = finfo.offset >> 2;
-                lines.push(`    _r.${escIdent(f.name)} = ${this.emitStorageReadExpr(f.type, "s", `baseWord + ${wordOff}u`)};`);
+                lines.push(`    _r.${escIdent(f.name)} = ${this.emitStorageReadExpr(f.type, "s", `baseWord + ${wordOff}u`, ctx)};`);
             }
         }
         lines.push("    return _r;");
@@ -1766,7 +2292,7 @@ class Translator {
         return lines.join("\n");
     }
 
-    emitChunkFieldRead(type, byteOffset, samplerVar, baseWordExpr) {
+    emitChunkFieldRead(type, byteOffset, samplerVar, baseWordExpr, ctx = null) {
         const word = byteOffset >> 2;
         const c = word >> 2;
         const l = word & 3;
@@ -1793,10 +2319,18 @@ class Translator {
             }
             if (type.elem.name === "f32") return `uintBitsToFloat(${uExpr})`;
             if (type.elem.name === "i32") return `ivec${type.n}(${uExpr})`;
+            if (type.elem.name === "bool") return `notEqual(${uExpr}, uvec${type.n}(0u))`;
             return uExpr;
         }
-        if (type.kind === "mat" && type.c === 4 && type.r === 4 && l === 0) {
-            return `mat4(uintBitsToFloat(_c${c}), uintBitsToFloat(_c${c + 1}), uintBitsToFloat(_c${c + 2}), uintBitsToFloat(_c${c + 3}))`;
+        if (type.kind === "mat") {
+            const colType = { kind: "vec", n: type.r, elem: type.elem };
+            const colLayout = this.typeLayout(colType);
+            const colStrideBytes = roundUp(colLayout.align, colLayout.size);
+            const cols = [];
+            for (let col = 0; col < type.c; col++) {
+                cols.push(this.emitChunkFieldRead(colType, byteOffset + col * colStrideBytes, samplerVar, baseWordExpr, ctx));
+            }
+            return `${this.glslType(type)}(${cols.join(", ")})`;
         }
         if (type.kind === "array") {
             const count = this.resolveArrayCount(type);
@@ -1804,27 +2338,55 @@ class Translator {
             const stride = roundUp(elLayout.align, elLayout.size);
             const elems = [];
             for (let k = 0; k < count; k++) {
-                elems.push(this.emitChunkFieldRead(type.elem, byteOffset + k * stride, samplerVar, baseWordExpr));
+                elems.push(this.emitChunkFieldRead(type.elem, byteOffset + k * stride, samplerVar, baseWordExpr, ctx));
             }
             return `${this.glslType(type.elem)}[${count}](${elems.join(", ")})`;
         }
-        return this.emitStorageReadExpr(type, samplerVar, `${baseWordExpr} + ${word}u`);
+        return this.emitStorageReadExpr(type, samplerVar, `${baseWordExpr} + ${word}u`, ctx);
     }
 
-    emitStorageReadExpr(type, samplerVar, wordExpr, ctx = null) {
+    emitStorageReadExpr(type, samplerVar, wordExpr, ctx = null, knownMod4 = -1, alignedWordExpr = null) {
         if (ctx) ctx.helpersNeeded.add("sb");
+        const comps = ["x", "y", "z", "w"];
+        const texWord = alignedWordExpr ?? wordExpr;
         if (type.kind === "scalar") {
+            if (knownMod4 >= 0) {
+                const raw = `_sb_texel(${samplerVar}, ${texWord}).${comps[knownMod4]}`;
+                if (type.name === "f32") return `uintBitsToFloat(${raw})`;
+                if (type.name === "i32") return `int(${raw})`;
+                if (type.name === "bool") return `(${raw} != 0u)`;
+                return raw;
+            }
             if (type.name === "f32") return `_sb_f32(${samplerVar}, ${wordExpr})`;
             if (type.name === "i32") return `_sb_i32(${samplerVar}, ${wordExpr})`;
             if (type.name === "bool") return `(_sb_u32(${samplerVar}, ${wordExpr}) != 0u)`;
             return `_sb_u32(${samplerVar}, ${wordExpr})`;
         }
         if (type.kind === "vec") {
+            if (knownMod4 >= 0 && knownMod4 + type.n <= 4) {
+                const swz = type.n === 4 ? "" : "." + comps.slice(knownMod4, knownMod4 + type.n).join("");
+                const raw = `_sb_texel(${samplerVar}, ${texWord})${swz}`;
+                if (type.elem.name === "f32") return `uintBitsToFloat(${raw})`;
+                if (type.elem.name === "i32") return `ivec${type.n}(${raw})`;
+                if (type.elem.name === "bool") return `notEqual(${raw}, uvec${type.n}(0u))`;
+                return raw;
+            }
             const p = type.elem.name === "f32" ? "" : type.elem.name === "i32" ? "i" : "u";
             return `_sb_${p}vec${type.n}(${samplerVar}, ${wordExpr})`;
         }
-        if (type.kind === "mat" && type.c === 4 && type.r === 4) {
-            return `_sb_mat4(${samplerVar}, ${wordExpr})`;
+        if (type.kind === "mat") {
+            if (type.c === 4 && type.r === 4) {
+                return `_sb_mat4(${samplerVar}, ${wordExpr})`;
+            }
+            const colType = { kind: "vec", n: type.r, elem: type.elem };
+            const colLayout = this.typeLayout(colType);
+            const colStrideWords = roundUp(colLayout.align, colLayout.size) >> 2;
+            const cols = [];
+            for (let col = 0; col < type.c; col++) {
+                const km = knownMod4 >= 0 ? (knownMod4 + col * colStrideWords) & 3 : -1;
+                cols.push(this.emitStorageReadExpr(colType, samplerVar, `(${wordExpr}) + ${col * colStrideWords}u`, ctx, km));
+            }
+            return `${this.glslType(type)}(${cols.join(", ")})`;
         }
         if (type.kind === "structRef") {
             if (ctx) ctx.structLoadersNeeded.set(type.name, true);
@@ -1836,7 +2398,8 @@ class Translator {
             const strideWords = roundUp(elLayout.align, elLayout.size) >> 2;
             const elems = [];
             for (let k = 0; k < count; k++) {
-                elems.push(this.emitStorageReadExpr(type.elem, samplerVar, `(${wordExpr}) + ${k * strideWords}u`, ctx));
+                const km = knownMod4 >= 0 ? (knownMod4 + k * strideWords) & 3 : -1;
+                elems.push(this.emitStorageReadExpr(type.elem, samplerVar, `(${wordExpr}) + ${k * strideWords}u`, ctx, km));
             }
             return `${this.glslType(type.elem)}[${count}](${elems.join(", ")})`;
         }
@@ -1884,23 +2447,100 @@ class Translator {
                     }
                 }
             }
-            // Declare VS output varyings from retType
+            // Declare VS output varyings from retType (auto-pack when >15 locations to stay within WebGL2 MAX_VARYING_VECTORS=15)
             if (fn.retType.kind === "structRef") {
                 const s = this.structs.get(fn.retType.name);
+                const locFields = [];
                 for (const f of s.fields) {
+                    if (getAttr(f.attrs, "invariant") && getAttr(f.attrs, "builtin")?.args[0]?.name === "position") {
+                        ctx.stageDecls.push("invariant gl_Position;");
+                    }
                     const fl = getAttr(f.attrs, "location");
                     if (fl) {
                         const loc = this.evalConstExpr(fl.args[0]);
                         const interp = getAttr(f.attrs, "interpolate");
                         const isFlat = (interp && interp.args[0]?.name === "flat") || this.isIntType(f.type);
-                        const qual = isFlat ? "flat " : "";
-                        ctx.stageDecls.push(`${qual}out ${this.glslType(f.type)} _v_loc_${loc};`);
-                        ctx.varyingTypes.set(loc, { type: f.type, flat: isFlat });
+                        const isCentroid = !isFlat && interp && interp.args[1]?.name === "centroid";
+                        locFields.push({ f, loc, isFlat, isCentroid });
+                        ctx.varyingTypes.set(loc, { type: f.type, flat: isFlat, centroid: isCentroid });
                     }
                 }
+                if (locFields.length > 15) {
+                    // Pack scalar/vec2/vec3 float and flat u32/i32 varyings into 4-wide vectors
+                    const packMap = new Map(); // loc -> { varName, swz, castFrom, castTo, glslType, qual }
+                    const slots = []; // { varName, baseKind: "f"|"u", flat, centroid, used }
+                    const comps = ["x", "y", "z", "w"];
+                    const allocSlot = (baseKind, flat, centroid, count) => {
+                        for (let i = 0; i < slots.length; i++) {
+                            const sl = slots[i];
+                            if (sl.baseKind === baseKind && sl.flat === flat && sl.centroid === centroid && sl.used + count <= 4) {
+                                const start = sl.used;
+                                sl.used += count;
+                                return { varName: sl.varName, swz: comps.slice(start, start + count).join("") };
+                            }
+                        }
+                        const varName = `_v_pk_${slots.length}`;
+                        slots.push({ varName, baseKind, flat, centroid, used: count });
+                        return { varName, swz: comps.slice(0, count).join("") };
+                    };
+                    for (const { f, loc, isFlat, isCentroid } of locFields) {
+                        const t = f.type;
+                        const count = t.kind === "scalar" ? 1 : t.kind === "vec" ? t.n : 4;
+                        if (count < 4 && (t.kind === "scalar" || t.kind === "vec")) {
+                            const elemName = t.kind === "scalar" ? t.name : t.elem.name;
+                            if (elemName === "f32") {
+                                const alloc = allocSlot("f", isFlat, isCentroid, count);
+                                packMap.set(loc, { varName: alloc.varName, swz: alloc.swz, kind: "f", elemName, count });
+                                continue;
+                            } else if (elemName === "u32" || elemName === "i32") {
+                                const alloc = allocSlot("u", true, false, count);
+                                packMap.set(loc, { varName: alloc.varName, swz: alloc.swz, kind: "u", elemName, count });
+                                continue;
+                            }
+                        }
+                        const qual = isFlat ? "flat " : (isCentroid ? "centroid " : "");
+                        ctx.stageDecls.push(`${qual}out ${this.glslType(t)} _v_loc_${loc};`);
+                    }
+                    for (const sl of slots) {
+                        const qual = sl.flat ? "flat " : (sl.centroid ? "centroid " : "");
+                        const vecT = sl.baseKind === "u"
+                            ? (sl.used === 1 ? "uint" : `uvec${sl.used}`)
+                            : (sl.used === 1 ? "float" : `vec${sl.used}`);
+                        sl.glslType = vecT;
+                        sl.qual = qual;
+                        ctx.stageDecls.push(`${qual}out ${vecT} ${sl.varName};`);
+                    }
+                    ctx.varyingPackMap = { packMap, slots };
+                } else {
+                    for (const { f, loc, isFlat, isCentroid } of locFields) {
+                        const qual = isFlat ? "flat " : (isCentroid ? "centroid " : "");
+                        ctx.stageDecls.push(`${qual}out ${this.glslType(f.type)} _v_loc_${loc};`);
+                    }
+                }
+            } else if (getAttr(fn.retAttrs, "invariant")) {
+                ctx.stageDecls.push("invariant gl_Position;");
             }
         } else {
             // Fragment stage inputs
+            if (ctx.varyingPackMap) {
+                for (const sl of ctx.varyingPackMap.slots) {
+                    ctx.stageDecls.push(`${sl.qual}in ${sl.glslType} ${sl.varName};`);
+                }
+            }
+            const readVarying = (loc, type, isFlat, isCentroid) => {
+                const pk = ctx.varyingPackMap?.packMap.get(loc);
+                if (pk) {
+                    const sl = ctx.varyingPackMap.slots.find(s => s.varName === pk.varName);
+                    const raw = sl.used === 1 ? pk.varName : `${pk.varName}.${pk.swz}`;
+                    if (pk.kind === "u" && pk.elemName === "i32") {
+                        return pk.count === 1 ? `int(${raw})` : `ivec${pk.count}(${raw})`;
+                    }
+                    return raw;
+                }
+                const qual = isFlat ? "flat " : (isCentroid ? "centroid " : "");
+                ctx.stageDecls.push(`${qual}in ${this.glslType(type)} _v_loc_${loc};`);
+                return `_v_loc_${loc}`;
+            };
             for (const p of fn.params) {
                 scope.set(p.name, p.type);
                 const locAttr = getAttr(p.attrs, "location");
@@ -1910,9 +2550,9 @@ class Translator {
                     const interp = getAttr(p.attrs, "interpolate");
                     const vsInfo = vsVaryingTypes?.get(loc);
                     const isFlat = (interp && interp.args[0]?.name === "flat") || this.isIntType(p.type) || !!vsInfo?.flat;
-                    const qual = isFlat ? "flat " : "";
-                    ctx.stageDecls.push(`${qual}in ${this.glslType(p.type)} _v_loc_${loc};`);
-                    prologue.push(`    ${this.glslDecl(p.type, escIdent(p.name))} = _v_loc_${loc};`);
+                    const isCentroid = !isFlat && ((interp && interp.args[1]?.name === "centroid") || !!vsInfo?.centroid);
+                    const expr = readVarying(loc, p.type, isFlat, isCentroid);
+                    prologue.push(`    ${this.glslDecl(p.type, escIdent(p.name))} = ${expr};`);
                 } else if (builtinAttr) {
                     const bname = builtinAttr.args[0]?.name;
                     prologue.push(`    ${this.glslDecl(p.type, escIdent(p.name))} = ${this.emitFsBuiltin(bname)};`);
@@ -1927,9 +2567,9 @@ class Translator {
                             const interp = getAttr(f.attrs, "interpolate");
                             const vsInfo = vsVaryingTypes?.get(loc);
                             const isFlat = (interp && interp.args[0]?.name === "flat") || this.isIntType(f.type) || !!vsInfo?.flat;
-                            const qual = isFlat ? "flat " : "";
-                            ctx.stageDecls.push(`${qual}in ${this.glslType(f.type)} _v_loc_${loc};`);
-                            prologue.push(`    ${escIdent(p.name)}.${escIdent(f.name)} = _v_loc_${loc};`);
+                            const isCentroid = !isFlat && ((interp && interp.args[1]?.name === "centroid") || !!vsInfo?.centroid);
+                            const expr = readVarying(loc, f.type, isFlat, isCentroid);
+                            prologue.push(`    ${escIdent(p.name)}.${escIdent(f.name)} = ${expr};`);
                         } else if (fb) {
                             const bname = fb.args[0]?.name;
                             prologue.push(`    ${escIdent(p.name)}.${escIdent(f.name)} = ${this.emitFsBuiltin(bname)};`);
@@ -1941,7 +2581,6 @@ class Translator {
             const retLoc = getAttr(fn.retAttrs, "location");
             if (retLoc) {
                 const loc = this.evalConstExpr(retLoc.args[0]);
-                // Always emit vec4 for scalar f32 outputs too so R8/RGBA8 attachments work uniformly on ANGLE
                 const outType = (fn.retType.kind === "scalar" && fn.retType.name === "f32")
                     ? "vec4"
                     : this.glslType(fn.retType);
@@ -1964,16 +2603,22 @@ class Translator {
         // Emit entry point body as a helper function `_wgsl_entry(...)` called by `void main()`,
         // so early `return ...;` statements inside the entry point always run the output assignment
         // and clip-space Y/Z epilogue cleanly!
+        ctx.renameScopes = [new Map()];
+        for (const p of fn.params) {
+            ctx.renameScopes[0].set(p.name, escIdent(p.name));
+        }
         const retGlsl = this.glslType(fn.retType);
         const bodyLines = this.emitBlockStmts(fn.body.stmts, ctx, "    ");
         const entryHelperLines = [];
-        const hasParams = fn.params.length > 0;
         const helperParams = fn.params.map(p => this.glslDecl(p.type, escIdent(p.name))).join(", ");
         entryHelperLines.push(`${retGlsl} _wgsl_entry(${helperParams}) {`);
         entryHelperLines.push(...bodyLines);
         entryHelperLines.push("}");
 
         const mainLines = ["void main() {"];
+        if (ctx.privateInits.length > 0) {
+            mainLines.push(...ctx.privateInits);
+        }
         mainLines.push(...prologue);
         const callArgs = fn.params.map(p => escIdent(p.name)).join(", ");
         if (fn.retType.kind === "void") {
@@ -1993,7 +2638,18 @@ class Translator {
                             mainLines.push(`    gl_Position = _ret.${escIdent(f.name)};`);
                         } else if (fl) {
                             const loc = this.evalConstExpr(fl.args[0]);
-                            mainLines.push(`    _v_loc_${loc} = _ret.${escIdent(f.name)};`);
+                            const pk = ctx.varyingPackMap?.packMap.get(loc);
+                            if (pk) {
+                                const sl = ctx.varyingPackMap.slots.find(x => x.varName === pk.varName);
+                                const lhs = sl.used === 1 ? pk.varName : `${pk.varName}.${pk.swz}`;
+                                let rhs = `_ret.${escIdent(f.name)}`;
+                                if (pk.kind === "u" && pk.elemName === "i32") {
+                                    rhs = pk.count === 1 ? `uint(${rhs})` : `uvec${pk.count}(${rhs})`;
+                                }
+                                mainLines.push(`    ${lhs} = ${rhs};`);
+                            } else {
+                                mainLines.push(`    _v_loc_${loc} = _ret.${escIdent(f.name)};`);
+                            }
                         }
                     }
                 }
@@ -2002,7 +2658,10 @@ class Translator {
                 mainLines.push("    gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;");
             } else {
                 const retLoc = getAttr(fn.retAttrs, "location");
-                if (retLoc) {
+                const retBuiltin = getAttr(fn.retAttrs, "builtin");
+                if (retBuiltin && retBuiltin.args[0]?.name === "frag_depth") {
+                    mainLines.push("    gl_FragDepth = _ret;");
+                } else if (retLoc) {
                     const loc = this.evalConstExpr(retLoc.args[0]);
                     if (fn.retType.kind === "scalar" && fn.retType.name === "f32") {
                         mainLines.push(`    _frag_out_${loc} = vec4(_ret, 0.0, 0.0, 1.0);`);
@@ -2013,7 +2672,10 @@ class Translator {
                     const s = this.structs.get(fn.retType.name);
                     for (const f of s.fields) {
                         const fl = getAttr(f.attrs, "location");
-                        if (fl) {
+                        const fb = getAttr(f.attrs, "builtin");
+                        if (fb && fb.args[0]?.name === "frag_depth") {
+                            mainLines.push(`    gl_FragDepth = _ret.${escIdent(f.name)};`);
+                        } else if (fl) {
                             const loc = this.evalConstExpr(fl.args[0]);
                             if (f.type.kind === "scalar" && f.type.name === "f32") {
                                 mainLines.push(`    _frag_out_${loc} = vec4(_ret.${escIdent(f.name)}, 0.0, 0.0, 1.0);`);
@@ -2051,13 +2713,24 @@ class Translator {
     emitHelperFn(fn, ctx) {
         ctx.currentFn = fn;
         const scope = new Map();
+        const rScope = new Map();
         ctx.scopes = [scope];
+        ctx.renameScopes = [rScope];
         const params = [];
+        const fnTexPairs = ctx.analysis?.fnTexParamPairs?.get(fn.name);
         for (const p of fn.params) {
             scope.set(p.name, p.type);
-            if (p.type.kind === "sampler") continue; // Combined into sampler2D in GLSL
-            if (p.type.kind === "ptr") {
-                params.push(`inout ${this.glslDecl(p.type.elem, escIdent(p.name))}`);
+            rScope.set(p.name, escIdent(p.name));
+            if (p.type.kind === "sampler") continue; // Combined into sampler in GLSL
+            if (p.type.kind === "texture") {
+                const isComp = fnTexPairs?.has(p.name + "#comp") === true;
+                const st = this.glslSamplerType(p.type, isComp);
+                if (st !== "sampler2D" && st !== "usampler2D") ctx.extraSamplerPrecisions.add(st);
+                params.push(`highp ${st} ${escIdent(p.name)}`);
+            } else if (p.type.kind === "ptr") {
+                // Only mutable function/private pointers map to `inout`; read-only storage/uniform pointers map to `in` (value)!
+                const isMutablePtr = p.type.addrSpace === "function" || p.type.addrSpace === "private";
+                params.push(`${isMutablePtr ? "inout " : ""}${this.glslDecl(p.type.elem, escIdent(p.name))}`);
             } else {
                 params.push(this.glslDecl(p.type, escIdent(p.name)));
             }
@@ -2075,11 +2748,38 @@ class Translator {
         return null;
     }
 
+    lookupVarName(name, ctx) {
+        for (let i = ctx.renameScopes.length - 1; i >= 0; i--) {
+            if (ctx.renameScopes[i].has(name)) return ctx.renameScopes[i].get(name);
+        }
+        return escIdent(name);
+    }
+
     isLocalOrParam(name, ctx) {
         for (let i = ctx.scopes.length - 1; i >= 0; i--) {
             if (ctx.scopes[i].has(name)) return true;
         }
         return false;
+    }
+
+    stmtHasContinueForCurrentLoop(stmts) {
+        const scan = (st) => {
+            if (!st) return false;
+            switch (st.kind) {
+                case "continue": return true;
+                case "block": return st.stmts.some(scan);
+                case "if": return scan(st.thenBody) || scan(st.elseBody);
+                case "switch": return st.cases.some(c => scan(c.body));
+                // Do not descend into nested loops (their continue targets them, not us)
+                case "for":
+                case "while":
+                case "loop":
+                    return false;
+                default:
+                    return false;
+            }
+        };
+        return stmts.some(scan);
     }
 
     emitBlockStmts(stmts, ctx, indent) {
@@ -2096,19 +2796,34 @@ class Translator {
         switch (s.kind) {
             case "block": {
                 ctx.scopes.push(new Map());
+                ctx.renameScopes.push(new Map());
                 const inner = this.emitBlockStmts(s.stmts, ctx, indent + "    ");
                 ctx.scopes.pop();
+                ctx.renameScopes.pop();
                 return `${indent}{\n${inner.join("\n")}\n${indent}}`;
             }
             case "varDecl": {
+                // Evaluate initializer BEFORE registering s.name in current scope (fixes `let x = u32(x);` & shadowing!)
                 let type = s.type;
                 if (!type && s.init) {
                     type = this.concretizeType(this.inferExprType(s.init, ctx));
                 }
-                if (!type) type = { kind: "scalar", name: "i32" };
-                ctx.scopes[ctx.scopes.length - 1].set(s.name, type);
+                if (!type) type = T_I32;
                 const initCode = s.init ? this.emitExpr(s.init, ctx, type) : this.glslZero(type);
-                return `${indent}${this.glslDecl(type, escIdent(s.name))} = ${initCode};`;
+                const topScope = ctx.scopes[ctx.scopes.length - 1];
+                const topRename = ctx.renameScopes[ctx.renameScopes.length - 1];
+                let glslName = escIdent(s.name);
+                // GLSL ES 3.00 forbids shadowing function params or redeclaring same name in nested scope when initializer reads outer
+                let shadowsOuter = false;
+                for (let i = 0; i < ctx.scopes.length; i++) {
+                    if (ctx.scopes[i].has(s.name)) { shadowsOuter = true; break; }
+                }
+                if (shadowsOuter) {
+                    glslName = `_sh_${ctx.renameCounter++}_${escIdent(s.name)}`;
+                }
+                topScope.set(s.name, type);
+                topRename.set(s.name, glslName);
+                return `${indent}${this.glslDecl(type, glslName)} = ${initCode};`;
             }
             case "assign": {
                 const lhsType = this.inferExprType(s.lhs, ctx);
@@ -2124,8 +2839,11 @@ class Translator {
                 const lhsCode = this.emitExpr(s.lhs, ctx);
                 return `${indent}${lhsCode}${s.op};`;
             }
-            case "phony":
+            case "phony": {
+                const pt = this.inferExprType(s.expr, ctx);
+                if (pt.kind === "sampler" || pt.kind === "texture") return "";
                 return `${indent}${this.emitExpr(s.expr, ctx)};`;
+            }
             case "exprStmt":
                 return `${indent}${this.emitExpr(s.expr, ctx)};`;
             case "return": {
@@ -2135,21 +2853,37 @@ class Translator {
             }
             case "discard":
                 return `${indent}discard;`;
-            case "break":
+            case "break": {
+                const lc = ctx.loopCtxStack.length > 0 ? ctx.loopCtxStack[ctx.loopCtxStack.length - 1] : null;
+                if (lc && lc.inDoWrapper) {
+                    return `${indent}{ ${lc.brkVar} = true; break; }`;
+                }
                 return `${indent}break;`;
-            case "continue":
+            }
+            case "continue": {
+                // Find innermost loop context (ignoring switch contexts)
+                for (let i = ctx.loopCtxStack.length - 1; i >= 0; i--) {
+                    const lc = ctx.loopCtxStack[i];
+                    if (lc.kind === "loop") {
+                        if (lc.inDoWrapper) return `${indent}break;`;
+                        break;
+                    }
+                }
                 return `${indent}continue;`;
+            }
             case "breakIf":
-                return `${indent}if (${this.emitExpr(s.cond, ctx, { kind: "scalar", name: "bool" })}) { break; }`;
+                return `${indent}if (${this.emitExpr(s.cond, ctx, T_BOOL)}) { break; }`;
             case "continuing": {
                 const inner = this.emitBlockStmts(s.body.stmts, ctx, indent);
                 return inner.join("\n");
             }
             case "if": {
-                const cond = this.emitExpr(s.cond, ctx, { kind: "scalar", name: "bool" });
+                const cond = this.emitExpr(s.cond, ctx, T_BOOL);
                 ctx.scopes.push(new Map());
+                ctx.renameScopes.push(new Map());
                 const thenLines = this.emitBlockStmts(s.thenBody.stmts, ctx, indent + "    ");
                 ctx.scopes.pop();
+                ctx.renameScopes.pop();
                 let code = `${indent}if (${cond}) {\n${thenLines.join("\n")}\n${indent}}`;
                 if (s.elseBody) {
                     if (s.elseBody.kind === "if") {
@@ -2157,18 +2891,24 @@ class Translator {
                         code += ` else ${elseCode}`;
                     } else {
                         ctx.scopes.push(new Map());
+                        ctx.renameScopes.push(new Map());
                         const elseLines = this.emitBlockStmts(s.elseBody.stmts, ctx, indent + "    ");
                         ctx.scopes.pop();
+                        ctx.renameScopes.pop();
                         code += ` else {\n${elseLines.join("\n")}\n${indent}}`;
                     }
                 }
                 return code;
             }
             case "while": {
-                const cond = this.emitExpr(s.cond, ctx, { kind: "scalar", name: "bool" });
+                const cond = this.emitExpr(s.cond, ctx, T_BOOL);
                 ctx.scopes.push(new Map());
+                ctx.renameScopes.push(new Map());
+                ctx.loopCtxStack.push({ kind: "loop", inDoWrapper: false });
                 const bodyLines = this.emitBlockStmts(s.body.stmts, ctx, indent + "    ");
+                ctx.loopCtxStack.pop();
                 ctx.scopes.pop();
+                ctx.renameScopes.pop();
                 return `${indent}while (${cond}) {\n${bodyLines.join("\n")}\n${indent}}`;
             }
             case "loop": {
@@ -2180,32 +2920,88 @@ class Translator {
                     else normalStmts.push(st);
                 }
                 ctx.scopes.push(new Map());
-                const bodyLines = this.emitBlockStmts(normalStmts, ctx, indent + "    ");
-                if (continuingStmt) {
-                    bodyLines.push(...this.emitBlockStmts(continuingStmt.body.stmts, ctx, indent + "    "));
+                ctx.renameScopes.push(new Map());
+                const needsContGuard = continuingStmt && this.stmtHasContinueForCurrentLoop(normalStmts);
+                if (!needsContGuard) {
+                    ctx.loopCtxStack.push({ kind: "loop", inDoWrapper: false });
+                    const bodyLines = this.emitBlockStmts(normalStmts, ctx, indent + "    ");
+                    if (continuingStmt) {
+                        bodyLines.push(...this.emitBlockStmts(continuingStmt.body.stmts, ctx, indent + "    "));
+                    }
+                    ctx.loopCtxStack.pop();
+                    ctx.scopes.pop();
+                    ctx.renameScopes.pop();
+                    return `${indent}while (true) {\n${bodyLines.join("\n")}\n${indent}}`;
                 }
+                // Lower `loop { ... continue; ... continuing { ... } }` so `continue` always runs `continuing`!
+                // Hoist top-level loop declarations so variables remain in scope for `continuing`.
+                const brkVar = `_lbrk_${ctx.renameCounter++}`;
+                const hoistedDecls = [];
+                const doBodyLines = [];
+                const lc = { kind: "loop", inDoWrapper: true, brkVar };
+                ctx.loopCtxStack.push(lc);
+                for (const st of normalStmts) {
+                    if (st.kind === "varDecl") {
+                        let type = st.type;
+                        if (!type && st.init) type = this.concretizeType(this.inferExprType(st.init, ctx));
+                        if (!type) type = T_I32;
+                        const initCode = st.init ? this.emitExpr(st.init, ctx, type) : this.glslZero(type);
+                        let glslName = escIdent(st.name);
+                        let shadowsOuter = false;
+                        for (let i = 0; i < ctx.scopes.length; i++) {
+                            if (ctx.scopes[i].has(st.name)) { shadowsOuter = true; break; }
+                        }
+                        if (shadowsOuter) glslName = `_sh_${ctx.renameCounter++}_${escIdent(st.name)}`;
+                        ctx.scopes[ctx.scopes.length - 1].set(st.name, type);
+                        ctx.renameScopes[ctx.renameScopes.length - 1].set(st.name, glslName);
+                        hoistedDecls.push(`${indent}    ${this.glslDecl(type, glslName)};`);
+                        doBodyLines.push(`${indent}        ${glslName} = ${initCode};`);
+                    } else {
+                        const c = this.emitStmt(st, ctx, indent + "        ");
+                        if (c) doBodyLines.push(c);
+                    }
+                }
+                lc.inDoWrapper = false;
+                const contLines = this.emitBlockStmts(continuingStmt.body.stmts, ctx, indent + "    ");
+                ctx.loopCtxStack.pop();
                 ctx.scopes.pop();
-                return `${indent}while (true) {\n${bodyLines.join("\n")}\n${indent}}`;
+                ctx.renameScopes.pop();
+                return [
+                    `${indent}while (true) {`,
+                    `${indent}    bool ${brkVar} = false;`,
+                    ...hoistedDecls,
+                    `${indent}    do {`,
+                    ...doBodyLines,
+                    `${indent}    } while (false);`,
+                    `${indent}    if (${brkVar}) { break; }`,
+                    ...contLines,
+                    `${indent}}`
+                ].join("\n");
             }
             case "for": {
                 ctx.scopes.push(new Map());
+                ctx.renameScopes.push(new Map());
                 let initStr = "";
                 if (s.init) {
                     initStr = this.emitStmt(s.init, ctx, "").replace(/;\s*$/, "");
                 }
-                const condStr = s.cond ? this.emitExpr(s.cond, ctx, { kind: "scalar", name: "bool" }) : "";
+                const condStr = s.cond ? this.emitExpr(s.cond, ctx, T_BOOL) : "";
                 let updStr = "";
                 if (s.update) {
                     updStr = this.emitStmt(s.update, ctx, "").replace(/;\s*$/, "");
                 }
+                ctx.loopCtxStack.push({ kind: "loop", inDoWrapper: false });
                 const bodyLines = this.emitBlockStmts(s.body.stmts, ctx, indent + "    ");
+                ctx.loopCtxStack.pop();
                 ctx.scopes.pop();
+                ctx.renameScopes.pop();
                 return `${indent}for (${initStr}; ${condStr}; ${updStr}) {\n${bodyLines.join("\n")}\n${indent}}`;
             }
             case "switch": {
                 const selType = this.concretizeType(this.inferExprType(s.expr, ctx));
                 const selCode = this.emitExpr(s.expr, ctx, selType);
                 const lines = [`${indent}switch (${selCode}) {`];
+                ctx.loopCtxStack.push({ kind: "switch", inDoWrapper: false });
                 for (const c of s.cases) {
                     for (const sel of c.selectors) {
                         lines.push(`${indent}    case ${this.emitExpr(sel, ctx, selType)}:`);
@@ -2214,13 +3010,16 @@ class Translator {
                         lines.push(`${indent}    default:`);
                     }
                     ctx.scopes.push(new Map());
+                    ctx.renameScopes.push(new Map());
                     const bodyLines = this.emitBlockStmts(c.body.stmts, ctx, indent + "        ");
                     ctx.scopes.pop();
+                    ctx.renameScopes.pop();
                     lines.push(`${indent}    {`);
                     lines.push(...bodyLines);
                     lines.push(`${indent}        break;`);
                     lines.push(`${indent}    }`);
                 }
+                ctx.loopCtxStack.pop();
                 lines.push(`${indent}}`);
                 return lines.join("\n");
             }
@@ -2236,25 +3035,47 @@ class Translator {
         return t;
     }
 
+    unifyNumericTypes(types, expectedType = null) {
+        let hasFloat = false;
+        let concrete = null;
+        for (let i = 0; i < types.length; i++) {
+            const t = types[i];
+            if (!t) continue;
+            if (t.kind === "vec" || t.kind === "mat") return t;
+            if (t.kind === "scalar") {
+                concrete = t;
+                if (t.name === "f32") return t;
+            } else if (t.kind === "abstractFloat") {
+                hasFloat = true;
+            }
+        }
+        if (concrete) return concrete;
+        if (hasFloat) return T_F32;
+        if (expectedType && expectedType.kind !== "abstractInt" && expectedType.kind !== "abstractFloat") {
+            return expectedType.kind === "vec" ? expectedType.elem : expectedType;
+        }
+        return T_I32;
+    }
+
     inferExprType(e, ctx) {
-        if (!e) return { kind: "scalar", name: "f32" };
+        if (!e) return T_F32;
         switch (e.kind) {
             case "bool":
-                return { kind: "scalar", name: "bool" };
+                return T_BOOL;
             case "num":
-                if (e.tok.suffix === "u") return { kind: "scalar", name: "u32" };
-                if (e.tok.suffix === "i") return { kind: "scalar", name: "i32" };
-                if (e.tok.suffix === "f" || e.tok.suffix === "h") return { kind: "scalar", name: "f32" };
-                return e.tok.isFloat ? { kind: "abstractFloat" } : { kind: "abstractInt" };
+                if (e.tok.suffix === "u") return T_U32;
+                if (e.tok.suffix === "i") return T_I32;
+                if (e.tok.suffix === "f" || e.tok.suffix === "h") return T_F32;
+                return e.tok.isFloat ? T_ABS_FLOAT : T_ABS_INT;
             case "ident": {
                 const t = this.lookupVar(e.name, ctx);
-                if (!t) return { kind: "scalar", name: "f32" };
+                if (!t) return T_F32;
                 return t.kind === "ptr" ? t.elem : t;
             }
             case "paren":
                 return this.inferExprType(e.expr, ctx);
             case "unary": {
-                if (e.op === "!") return { kind: "scalar", name: "bool" };
+                if (e.op === "!") return T_BOOL;
                 const inner = this.inferExprType(e.expr, ctx);
                 if (e.op === "*" && inner.kind === "ptr") return inner.elem;
                 return inner;
@@ -2263,13 +3084,13 @@ class Translator {
                 if (e.op === "==" || e.op === "!=" || e.op === "<" || e.op === "<=" || e.op === ">" || e.op === ">=" || e.op === "&&" || e.op === "||") {
                     const lt = this.inferExprType(e.left, ctx);
                     if (lt.kind === "vec" && e.op !== "&&" && e.op !== "||") {
-                        return { kind: "vec", n: lt.n, elem: { kind: "scalar", name: "bool" } };
+                        return { kind: "vec", n: lt.n, elem: T_BOOL };
                     }
-                    return { kind: "scalar", name: "bool" };
+                    return T_BOOL;
                 }
                 const lt = this.inferExprType(e.left, ctx);
                 const rt = this.inferExprType(e.right, ctx);
-                if (e.op === "<<" || e.op === ">>") return this.concretizeType(lt);
+                if (e.op === "<<" || e.op === ">>") return lt;
                 if (lt.kind === "mat" && rt.kind === "vec") return { kind: "vec", n: lt.r, elem: lt.elem };
                 if (lt.kind === "vec" && rt.kind === "mat") return { kind: "vec", n: rt.c, elem: rt.elem };
                 if (lt.kind === "mat" && rt.kind === "mat") return { kind: "mat", c: rt.c, r: lt.r, elem: lt.elem };
@@ -2294,7 +3115,7 @@ class Translator {
                     if (len === 1) return ot.elem;
                     return { kind: "vec", n: len, elem: ot.elem };
                 }
-                return { kind: "scalar", name: "f32" };
+                return T_F32;
             }
             case "index": {
                 let ot = this.inferExprType(e.obj, ctx);
@@ -2302,7 +3123,7 @@ class Translator {
                 if (ot.kind === "array") return ot.elem;
                 if (ot.kind === "vec") return ot.elem;
                 if (ot.kind === "mat") return { kind: "vec", n: ot.r, elem: ot.elem };
-                return { kind: "scalar", name: "f32" };
+                return T_F32;
             }
             case "bitcast":
                 return e.targetType;
@@ -2311,14 +3132,26 @@ class Translator {
             case "call": {
                 if (e.callee.kind === "ident") {
                     const name = e.callee.name;
-                    if (name === "f32" || name === "i32" || name === "u32" || name === "bool") {
-                        return { kind: "scalar", name };
-                    }
+                    if (name === "f32") return T_F32;
+                    if (name === "i32") return T_I32;
+                    if (name === "u32") return T_U32;
+                    if (name === "bool") return T_BOOL;
                     if (name === "vec2" || name === "vec3" || name === "vec4") {
                         const n = Number(name[3]);
-                        const first = e.args[0] ? this.concretizeType(this.inferExprType(e.args[0], ctx)) : { kind: "scalar", name: "f32" };
-                        const elem = first.kind === "vec" ? first.elem : first;
+                        if (e.args.length === 0) return { kind: "vec", n, elem: T_F32 };
+                        const argTypes = e.args.map(a => {
+                            const t = this.inferExprType(a, ctx);
+                            return t.kind === "vec" ? t.elem : t;
+                        });
+                        const elem = this.unifyNumericTypes(argTypes, T_F32);
                         return { kind: "vec", n, elem };
+                    }
+                    if (/^mat([234])x([234])$/.test(name)) {
+                        return { kind: "mat", c: Number(name[3]), r: Number(name[5]), elem: T_F32 };
+                    }
+                    if (name === "array" && e.args.length > 0) {
+                        const elem = this.unifyNumericTypes(e.args.map(a => this.inferExprType(a, ctx)));
+                        return { kind: "array", elem, countExpr: { kind: "num", tok: { rawNum: String(e.args.length), suffix: "", isFloat: false } } };
                     }
                     if (this.functions.has(name)) {
                         return this.functions.get(name).retType;
@@ -2332,38 +3165,79 @@ class Translator {
                         case "textureSampleLevel":
                         case "textureSampleGrad":
                         case "textureSampleBias":
-                        case "textureLoad":
+                        case "textureLoad": {
+                            const t0 = e.args[0] ? this.inferExprType(e.args[0], ctx) : null;
+                            if (t0?.kind === "texture") {
+                                if (t0.texKind?.startsWith("texture_depth_")) return T_F32;
+                                return { kind: "vec", n: 4, elem: t0.elem || T_F32 };
+                            }
+                            return { kind: "vec", n: 4, elem: T_F32 };
+                        }
+                        case "textureSampleCompare":
+                        case "textureSampleCompareLevel":
+                            return T_F32;
+                        case "textureGather": {
+                            const t0 = e.args[0] ? this.inferExprType(e.args[0], ctx) : null;
+                            const t1 = e.args[1] ? this.inferExprType(e.args[1], ctx) : null;
+                            const tex = t0?.kind === "texture" ? t0 : (t1?.kind === "texture" ? t1 : null);
+                            return { kind: "vec", n: 4, elem: tex?.elem || T_F32 };
+                        }
+                        case "textureGatherCompare":
                         case "unpack4x8unorm":
                         case "unpack4x8snorm":
-                            return { kind: "vec", n: 4, elem: { kind: "scalar", name: "f32" } };
+                            return { kind: "vec", n: 4, elem: T_F32 };
                         case "unpack2x16float":
                         case "unpack2x16unorm":
                         case "unpack2x16snorm":
-                            return { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } };
+                            return { kind: "vec", n: 2, elem: T_F32 };
                         case "pack2x16float":
                         case "pack4x8unorm":
                         case "pack4x8snorm":
                         case "pack2x16unorm":
                         case "pack2x16snorm":
                         case "arrayLength":
-                            return { kind: "scalar", name: "u32" };
-                        case "textureDimensions":
-                            return { kind: "vec", n: 2, elem: { kind: "scalar", name: "u32" } };
-                        case "dot":
+                        case "textureNumLayers":
+                        case "textureNumLevels":
+                            return T_U32;
+                        case "textureDimensions": {
+                            const t0 = e.args[0] ? this.inferExprType(e.args[0], ctx) : null;
+                            if (t0?.texKind === "texture_3d") return { kind: "vec", n: 3, elem: T_U32 };
+                            if (t0?.texKind === "texture_1d") return T_U32;
+                            return { kind: "vec", n: 2, elem: T_U32 };
+                        }
+                        case "dot": {
+                            const t0 = e.args[0] ? this.inferExprType(e.args[0], ctx) : T_F32;
+                            return t0.kind === "vec" ? t0.elem : T_F32;
+                        }
                         case "length":
                         case "distance":
                         case "determinant":
-                            return { kind: "scalar", name: "f32" };
+                            return T_F32;
+                        case "transpose": {
+                            const t0 = e.args[0] ? this.inferExprType(e.args[0], ctx) : null;
+                            if (t0?.kind === "mat") return { kind: "mat", c: t0.r, r: t0.c, elem: t0.elem };
+                            return { kind: "mat", c: 4, r: 4, elem: T_F32 };
+                        }
+                        case "inverse":
+                            return this.concretizeType(this.inferExprType(e.args[0], ctx));
                         case "any":
                         case "all":
-                            return { kind: "scalar", name: "bool" };
+                            return T_BOOL;
                         case "select":
-                            return this.concretizeType(this.inferExprType(e.args[0], ctx));
-                        case "countOneBits":
-                        case "abs":
+                            return this.unifyNumericTypes([this.inferExprType(e.args[0], ctx), this.inferExprType(e.args[1], ctx)]);
                         case "min":
                         case "max":
                         case "clamp":
+                            return this.unifyNumericTypes(e.args.map(a => this.inferExprType(a, ctx)));
+                        case "countOneBits":
+                        case "countLeadingZeros":
+                        case "countTrailingZeros":
+                        case "firstLeadingBit":
+                        case "firstTrailingBit":
+                        case "reverseBits":
+                        case "extractBits":
+                        case "insertBits":
+                        case "abs":
                         case "sign":
                         case "mix":
                         case "step":
@@ -2389,10 +3263,21 @@ class Translator {
                         case "acos":
                         case "atan":
                         case "atan2":
+                        case "sinh":
+                        case "cosh":
+                        case "tanh":
+                        case "asinh":
+                        case "acosh":
+                        case "atanh":
+                        case "degrees":
+                        case "radians":
+                        case "ldexp":
+                        case "quantizeToF16":
                         case "normalize":
                         case "reflect":
                         case "refract":
                         case "cross":
+                        case "faceForward":
                         case "dpdx":
                         case "dpdy":
                         case "dpdxFine":
@@ -2400,19 +3285,20 @@ class Translator {
                         case "dpdxCoarse":
                         case "dpdyCoarse":
                         case "fwidth":
+                        case "fwidthFine":
+                        case "fwidthCoarse":
                             return this.concretizeType(this.inferExprType(e.args[0], ctx));
                     }
                 }
-                return { kind: "scalar", name: "f32" };
+                return T_F32;
             }
         }
-        return { kind: "scalar", name: "f32" };
+        return T_F32;
     }
 
     // Attempt to resolve a direct storage-buffer field/element chain (e.g. `brushes[i].color.r` or `segments[i]`)
     // into a single minimal texelFetch chain rather than copying an entire struct!
     tryResolveStorageAccess(e, ctx) {
-        // Unwrap member/index chain down to root storage global
         const chain = [];
         let cur = e;
         while (cur) {
@@ -2440,7 +3326,10 @@ class Translator {
 
         chain.reverse();
         let curType = g.type;
-        let wordOffsetParts = [];
+        let dynWordParts = [];
+        let constWordOffset = 0;
+        // Track compile-time alignment mod 4 (baseWord is always a multiple of 4 since WebGPU storage offset align >= 16!)
+        let knownMod4 = 0;
         let i = 0;
 
         while (i < chain.length) {
@@ -2449,13 +3338,22 @@ class Translator {
                 if (curType.kind === "array") {
                     const elLayout = this.typeLayout(curType.elem);
                     const strideWords = roundUp(elLayout.align, elLayout.size) >> 2;
-                    const idxCode = this.emitExpr(step.index, ctx, { kind: "scalar", name: "u32" });
-                    const idxU = this.isUnsignedType(this.inferExprType(step.index, ctx)) ? idxCode : `uint(${idxCode})`;
-                    wordOffsetParts.push(strideWords === 1 ? `(${idxU})` : `((${idxU}) * ${strideWords}u)`);
+                    const cIdx = this.evalConstExpr(step.index);
+                    if (cIdx !== null && cIdx >= 0) {
+                        const addW = cIdx * strideWords;
+                        constWordOffset += addW;
+                        if (knownMod4 >= 0) knownMod4 = (knownMod4 + addW) & 3;
+                    } else {
+                        const idxCode = this.emitExpr(step.index, ctx, T_U32);
+                        const idxU = this.isUnsignedType(this.inferExprType(step.index, ctx)) ? idxCode : `uint(${idxCode})`;
+                        dynWordParts.push(strideWords === 1 ? `(${idxU})` : `((${idxU}) * ${strideWords}u)`);
+                        if (knownMod4 >= 0 && (strideWords & 3) !== 0) {
+                            knownMod4 = -1;
+                        }
+                    }
                     curType = curType.elem;
                     i++;
                 } else {
-                    // Vector / matrix component indexing: read the vec/mat and apply remaining postfix!
                     break;
                 }
             } else if (step.kind === "member") {
@@ -2464,26 +3362,119 @@ class Translator {
                     const finfo = sl.fields.get(step.field);
                     if (!finfo) break;
                     const fw = finfo.offset >> 2;
-                    if (fw !== 0) wordOffsetParts.push(`${fw}u`);
+                    if (fw !== 0) {
+                        constWordOffset += fw;
+                        if (knownMod4 >= 0) knownMod4 = (knownMod4 + fw) & 3;
+                    }
                     curType = finfo.type;
                     i++;
                 } else {
-                    // Swizzle on vector (.x, .xy, .rgba): read the vector and apply swizzle!
                     break;
                 }
             }
         }
 
-        const wordExpr = wordOffsetParts.length === 0
-            ? `${sbInfo.uniformName}_baseWord`
-            : `(${sbInfo.uniformName}_baseWord + ${wordOffsetParts.join(" + ")})`;
-        let code = this.emitStorageReadExpr(curType, sbInfo.uniformName, wordExpr, ctx);
+        const buildWordExpr = (cOff) => {
+            const parts = cOff > 0 ? [...dynWordParts, `${cOff}u`] : dynWordParts;
+            return parts.length === 0
+                ? `${sbInfo.uniformName}_baseWord`
+                : `(${sbInfo.uniformName}_baseWord + ${parts.join(" + ")})`;
+        };
+        const wordExpr = buildWordExpr(constWordOffset);
+        const alignedWordExpr = knownMod4 >= 0 ? buildWordExpr(constWordOffset & ~3) : null;
+        let code = this.emitStorageReadExpr(curType, sbInfo.uniformName, wordExpr, ctx, knownMod4, alignedWordExpr);
         for (; i < chain.length; i++) {
             const step = chain[i];
             if (step.kind === "member") {
                 code = `(${code}).${step.field}`;
             } else if (step.kind === "index") {
-                const idxCode = this.emitExpr(step.index, ctx, { kind: "scalar", name: "i32" });
+                const idxCode = this.emitExpr(step.index, ctx, T_I32);
+                code = `(${code})[${idxCode}]`;
+            }
+        }
+        return code;
+    }
+
+    // Resolve accesses into non-std140 uniform buffers backed by `uvec4 _raw[N]`
+    tryResolveRawUboAccess(e, ctx) {
+        const chain = [];
+        let cur = e;
+        while (cur) {
+            if (cur.kind === "member") {
+                chain.push({ kind: "member", field: cur.field });
+                cur = cur.obj;
+            } else if (cur.kind === "index") {
+                chain.push({ kind: "index", index: cur.index });
+                cur = cur.obj;
+            } else if (cur.kind === "paren") {
+                cur = cur.expr;
+            } else {
+                break;
+            }
+        }
+        if (!cur || cur.kind !== "ident") return null;
+        if (this.isLocalOrParam(cur.name, ctx)) return null;
+        const g = this.globalVars.get(cur.name);
+        if (!g || g.addrSpace !== "uniform") return null;
+
+        const group = this.evalConstExpr(getAttr(g.attrs, "group")?.args[0]) ?? 0;
+        const binding = this.evalConstExpr(getAttr(g.attrs, "binding")?.args[0]) ?? 0;
+        const info = ctx.bindingCtx.uboMap.get(`${group}:${binding}`);
+        if (!info || info.std140Ok) return null;
+
+        chain.reverse();
+        let curType = g.type;
+        let wordOffsetParts = [];
+        let constWord = 0;
+        let i = 0;
+
+        while (i < chain.length) {
+            const step = chain[i];
+            if (step.kind === "index") {
+                if (curType.kind === "array") {
+                    const elLayout = this.typeLayout(curType.elem);
+                    const strideWords = roundUp(elLayout.align, elLayout.size) >> 2;
+                    const cIdx = this.evalConstExpr(step.index);
+                    if (cIdx !== null && constWord >= 0) {
+                        constWord += cIdx * strideWords;
+                        if (cIdx * strideWords !== 0) wordOffsetParts.push(`${cIdx * strideWords}u`);
+                    } else {
+                        constWord = -1;
+                        const idxCode = this.emitExpr(step.index, ctx, T_U32);
+                        const idxU = this.isUnsignedType(this.inferExprType(step.index, ctx)) ? idxCode : `uint(${idxCode})`;
+                        wordOffsetParts.push(strideWords === 1 ? `(${idxU})` : `((${idxU}) * ${strideWords}u)`);
+                    }
+                    curType = curType.elem;
+                    i++;
+                } else {
+                    break;
+                }
+            } else if (step.kind === "member") {
+                if (curType.kind === "structRef") {
+                    const sl = this.structLayout(curType.name);
+                    const finfo = sl.fields.get(step.field);
+                    if (!finfo) break;
+                    const fw = finfo.offset >> 2;
+                    if (fw !== 0) {
+                        if (constWord >= 0) constWord += fw;
+                        wordOffsetParts.push(`${fw}u`);
+                    }
+                    curType = finfo.type;
+                    i++;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        const wordExpr = wordOffsetParts.length === 0 ? "0u" : `(${wordOffsetParts.join(" + ")})`;
+        let code = this.emitRawUboReadExpr(curType, info.instName, wordExpr, constWord, ctx);
+        for (; i < chain.length; i++) {
+            const step = chain[i];
+            if (step.kind === "member") {
+                code = `(${code}).${step.field}`;
+            } else if (step.kind === "index") {
+                const idxCode = this.emitExpr(step.index, ctx, T_I32);
                 code = `(${code})[${idxCode}]`;
             }
         }
@@ -2494,6 +3485,7 @@ class Translator {
         const expScalar = expectedType?.kind === "vec" ? expectedType.elem
             : expectedType?.kind === "mat" ? expectedType.elem
             : expectedType?.kind === "scalar" ? expectedType
+            : expectedType?.kind === "abstractFloat" ? T_F32
             : null;
 
         if (tok.suffix === "u") {
@@ -2522,10 +3514,12 @@ class Translator {
     emitExpr(e, ctx, expectedType = null) {
         if (!e) return "";
 
-        // Intercept storage buffer accesses before descending
+        // Intercept storage buffer and non-std140 UBO accesses before descending
         if (e.kind === "index" || e.kind === "member") {
             const sbCode = this.tryResolveStorageAccess(e, ctx);
             if (sbCode !== null) return sbCode;
+            const ubCode = this.tryResolveRawUboAccess(e, ctx);
+            if (ubCode !== null) return ubCode;
         }
 
         switch (e.kind) {
@@ -2534,22 +3528,50 @@ class Translator {
             case "num":
                 return this.formatNumLiteral(e.tok, expectedType);
             case "ident": {
-                if (!this.isLocalOrParam(e.name, ctx) && this.globalVars.has(e.name)) {
+                if (this.isLocalOrParam(e.name, ctx)) {
+                    return this.lookupVarName(e.name, ctx);
+                }
+                // Inline untyped abstract scalar consts coerced to expectedType
+                if (ctx.inlinedConsts?.has(e.name)) {
+                    const c = this.consts.get(e.name);
+                    if (c && c.init) {
+                        const cv = this.constValues.get(e.name);
+                        if (cv !== undefined && cv !== null) {
+                            const expScalar = expectedType?.kind === "vec" ? expectedType.elem
+                                : expectedType?.kind === "mat" ? expectedType.elem
+                                : expectedType?.kind === "scalar" ? expectedType
+                                : expectedType?.kind === "abstractFloat" ? T_F32
+                                : null;
+                            const isF = this.isConstExprFloat(c.init) || expScalar?.name === "f32";
+                            if (isF) {
+                                let fs = String(cv);
+                                if (!fs.includes(".") && !fs.includes("e") && !fs.includes("E")) fs += ".0";
+                                return fs;
+                            }
+                            if (expScalar?.name === "u32") return `${cv >>> 0}u`;
+                            return `${cv | 0}`;
+                        }
+                        return `(${this.emitExpr(c.init, ctx, expectedType)})`;
+                    }
+                }
+                if (this.globalVars.has(e.name)) {
                     const g = this.globalVars.get(e.name);
+                    if (g.addrSpace === "private") {
+                        return escIdent(e.name);
+                    }
                     const group = this.evalConstExpr(getAttr(g.attrs, "group")?.args[0]) ?? 0;
                     const binding = this.evalConstExpr(getAttr(g.attrs, "binding")?.args[0]) ?? 0;
                     const key = `${group}:${binding}`;
                     if (g.addrSpace === "uniform") {
                         const info = ctx.bindingCtx.uboMap.get(key);
-                        return `${info.instName}._val`;
+                        if (info.std140Ok) return `${info.instName}._val`;
+                        return this.emitRawUboReadExpr(g.type, info.instName, "0u", 0, ctx);
                     }
                     if (g.addrSpace === "storage") {
-                        // Single non-array storage struct accessed directly
                         const sbInfo = ctx.bindingCtx.storageMap.get(key);
-                        return this.emitStorageReadExpr(sbInfo.elemType, sbInfo.uniformName, `${sbInfo.uniformName}_baseWord`, ctx);
+                        return this.emitStorageReadExpr(sbInfo.elemType, sbInfo.uniformName, `${sbInfo.uniformName}_baseWord`, ctx, 0);
                     }
                     if (g.type?.kind === "texture") {
-                        // Texture global passed directly to textureLoad / textureDimensions / helper
                         for (const sInfo of ctx.bindingCtx.samplerMap.values()) {
                             if (sInfo.group === group && sInfo.texBinding === binding) {
                                 return sInfo.uniformName;
@@ -2571,7 +3593,6 @@ class Translator {
                         return `not(${this.emitExpr(e.expr, ctx, innerT)})`;
                     }
                 }
-                // Handle -2147483648i safely in GLSL ES 3.00
                 if (e.op === "-" && e.expr.kind === "num" && e.expr.tok.rawNum === "2147483648" && !e.expr.tok.isFloat && e.expr.tok.suffix !== "u") {
                     return "(-2147483647 - 1)";
                 }
@@ -2584,8 +3605,8 @@ class Translator {
                 let rExp = null;
                 const isCmp = e.op === "==" || e.op === "!=" || e.op === "<" || e.op === "<=" || e.op === ">" || e.op === ">=";
                 if (e.op === "<<" || e.op === ">>") {
-                    lExp = this.concretizeType(lt);
-                    rExp = { kind: "scalar", name: "u32" };
+                    lExp = (lt.kind === "abstractInt" && expectedType) ? expectedType : this.concretizeType(lt);
+                    rExp = T_U32;
                 } else {
                     if (lt.kind === "abstractInt" && rt.kind !== "abstractInt") lExp = rt;
                     else if (rt.kind === "abstractInt" && lt.kind !== "abstractInt") rExp = lt;
@@ -2628,8 +3649,7 @@ class Translator {
             case "index": {
                 const objCode = this.emitExpr(e.obj, ctx);
                 const idxType = this.inferExprType(e.index, ctx);
-                let idxCode = this.emitExpr(e.index, ctx, idxType.kind === "abstractInt" ? { kind: "scalar", name: "i32" } : idxType);
-                // GLSL ES 3.00 allows int or uint array index; cast uint->int for widest driver compatibility on fixed arrays
+                let idxCode = this.emitExpr(e.index, ctx, idxType.kind === "abstractInt" ? T_I32 : idxType);
                 return `${objCode}[${idxCode}]`;
             }
             case "bitcast": {
@@ -2662,9 +3682,8 @@ class Translator {
 
     resolveCombinedSampler(texArg, sampArg, ctx) {
         if (texArg.kind === "ident") {
-            // Local/param texture (already a GLSL sampler2D!)
             if (this.isLocalOrParam(texArg.name, ctx)) {
-                return escIdent(texArg.name);
+                return this.lookupVarName(texArg.name, ctx);
             }
             const tg = this.globalVars.get(texArg.name);
             const sg = sampArg?.kind === "ident" ? this.globalVars.get(sampArg.name) : null;
@@ -2691,16 +3710,36 @@ class Translator {
 
         // Scalar constructors: f32(x), u32(x), i32(x), bool(x)
         if (name === "f32" || name === "u32" || name === "i32" || name === "bool") {
-            const target = { kind: "scalar", name };
+            const target = name === "f32" ? T_F32 : name === "u32" ? T_U32 : name === "i32" ? T_I32 : T_BOOL;
             if (e.args.length === 0) return this.glslZero(target);
             return `${this.glslType(target)}(${this.emitExpr(e.args[0], ctx, target)})`;
         }
-        // Untyped vec2/vec3/vec4 constructors
+        // Untyped vec2/vec3/vec4 constructors (respect expectedType if all args are abstract!)
         if (name === "vec2" || name === "vec3" || name === "vec4") {
-            const t = this.inferExprType(e, ctx);
+            const n = Number(name[3]);
+            const argTypes = e.args.map(a => {
+                const t = this.inferExprType(a, ctx);
+                return t.kind === "vec" ? t.elem : t;
+            });
+            const elem = this.unifyNumericTypes(argTypes, expectedType?.kind === "vec" ? expectedType.elem : T_F32);
+            const t = { kind: "vec", n, elem };
             if (e.args.length === 0) return this.glslZero(t);
-            const args = e.args.map(a => this.emitExpr(a, ctx, t.elem)).join(", ");
+            const args = e.args.map(a => this.emitExpr(a, ctx, elem)).join(", ");
             return `${this.glslType(t)}(${args})`;
+        }
+        // Untyped matCxR constructors
+        if (/^mat([234])x([234])$/.test(name)) {
+            const c = Number(name[3]), r = Number(name[5]);
+            const t = { kind: "mat", c, r, elem: T_F32 };
+            if (e.args.length === 0) return this.glslZero(t);
+            const args = e.args.map(a => this.emitExpr(a, ctx, T_F32)).join(", ");
+            return `${this.glslType(t)}(${args})`;
+        }
+        // Untyped array(...) constructor
+        if (name === "array") {
+            const elem = this.unifyNumericTypes(e.args.map(a => this.inferExprType(a, ctx)), expectedType?.elem);
+            const args = e.args.map(a => this.emitExpr(a, ctx, elem)).join(", ");
+            return `${this.glslType(elem)}[${e.args.length}](${args})`;
         }
         // Struct constructor
         if (this.structs.has(name)) {
@@ -2709,20 +3748,35 @@ class Translator {
             const args = e.args.map((a, idx) => this.emitExpr(a, ctx, s.fields[idx]?.type)).join(", ");
             return `${escIdent(name)}(${args})`;
         }
-        // User function call (drop sampler args, pair tex+sampler if applicable)
+        // User function call (drop sampler args, pair exact tex+sampler using fnTexParamPairs)
         if (this.functions.has(name)) {
             const targetFn = this.functions.get(name);
+            const paramPairs = ctx.analysis?.fnTexParamPairs?.get(name);
             const emittedArgs = [];
             for (let i = 0; i < targetFn.params.length; i++) {
                 const p = targetFn.params[i];
                 if (p.type.kind === "sampler") continue;
                 if (p.type.kind === "texture") {
-                    // Find matching sampler param if one follows
                     let sampArg = null;
-                    for (let j = 0; j < targetFn.params.length; j++) {
-                        if (targetFn.params[j].type.kind === "sampler" && e.args[j]) {
-                            sampArg = e.args[j];
-                            break;
+                    const pairedSampName = paramPairs?.get(p.name);
+                    if (pairedSampName) {
+                        const si = targetFn.params.findIndex(pp => pp.name === pairedSampName);
+                        if (si >= 0 && e.args[si]) sampArg = e.args[si];
+                    }
+                    if (!sampArg) {
+                        for (let j = i + 1; j < targetFn.params.length; j++) {
+                            if (targetFn.params[j].type.kind === "sampler" && e.args[j]) {
+                                sampArg = e.args[j];
+                                break;
+                            }
+                        }
+                    }
+                    if (!sampArg) {
+                        for (let j = 0; j < targetFn.params.length; j++) {
+                            if (targetFn.params[j].type.kind === "sampler" && e.args[j]) {
+                                sampArg = e.args[j];
+                                break;
+                            }
                         }
                     }
                     emittedArgs.push(this.resolveCombinedSampler(e.args[i], sampArg, ctx));
@@ -2735,45 +3789,146 @@ class Translator {
         }
 
         // WGSL Builtins -> GLSL ES 3.00
+        const t0Type = e.args[0] ? this.inferExprType(e.args[0], ctx) : null;
+        const texKind = t0Type?.kind === "texture" ? (t0Type.texKind || "texture_2d") : "texture_2d";
+        const isArrayTex = texKind === "texture_2d_array" || texKind === "texture_depth_2d_array";
+        const is3dOrCube = texKind === "texture_3d" || texKind === "texture_cube" || texKind === "texture_depth_cube";
+        const isDepthTex = texKind.startsWith("texture_depth_");
+
         switch (name) {
+            case "arrayLength": {
+                let target = e.args[0];
+                if (target?.kind === "unary" && target.op === "&") target = target.expr;
+                if (target?.kind === "paren") target = target.expr;
+                if (target?.kind === "ident" && this.globalVars.has(target.name)) {
+                    const g = this.globalVars.get(target.name);
+                    const group = this.evalConstExpr(getAttr(g.attrs, "group")?.args[0]) ?? 0;
+                    const binding = this.evalConstExpr(getAttr(g.attrs, "binding")?.args[0]) ?? 0;
+                    const sbInfo = ctx.bindingCtx.storageMap.get(`${group}:${binding}`);
+                    if (sbInfo) {
+                        sbInfo.usesLength = true;
+                        return `${sbInfo.uniformName}_len`;
+                    }
+                }
+                return "0u";
+            }
             case "textureSample": {
                 const s = this.resolveCombinedSampler(e.args[0], e.args[1], ctx);
-                const uv = this.emitExpr(e.args[2], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } });
-                return `texture(${s}, ${uv})`;
+                const coordT = is3dOrCube ? SHORTHAND_TYPES.vec3f : SHORTHAND_TYPES.vec2f;
+                let coord = this.emitExpr(e.args[2], ctx, coordT);
+                let nextIdx = 3;
+                if (isArrayTex && e.args[nextIdx]) {
+                    const layer = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec3(${coord}, float(${layer}))`;
+                }
+                const call = e.args[nextIdx]
+                    ? `textureOffset(${s}, ${coord}, ${this.emitExpr(e.args[nextIdx], ctx, SHORTHAND_TYPES.vec2i)})`
+                    : `texture(${s}, ${coord})`;
+                return isDepthTex ? `(${call}).x` : call;
             }
             case "textureSampleLevel": {
                 const s = this.resolveCombinedSampler(e.args[0], e.args[1], ctx);
-                const uv = this.emitExpr(e.args[2], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } });
-                const lod = this.emitExpr(e.args[3], ctx, { kind: "scalar", name: "f32" });
-                return `textureLod(${s}, ${uv}, ${lod})`;
+                const coordT = is3dOrCube ? SHORTHAND_TYPES.vec3f : SHORTHAND_TYPES.vec2f;
+                let coord = this.emitExpr(e.args[2], ctx, coordT);
+                let nextIdx = 3;
+                if (isArrayTex && e.args[nextIdx]) {
+                    const layer = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec3(${coord}, float(${layer}))`;
+                }
+                const lod = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                const call = e.args[nextIdx]
+                    ? `textureLodOffset(${s}, ${coord}, float(${lod}), ${this.emitExpr(e.args[nextIdx], ctx, SHORTHAND_TYPES.vec2i)})`
+                    : `textureLod(${s}, ${coord}, float(${lod}))`;
+                return isDepthTex ? `(${call}).x` : call;
             }
             case "textureSampleGrad": {
                 const s = this.resolveCombinedSampler(e.args[0], e.args[1], ctx);
-                const uv = this.emitExpr(e.args[2], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } });
-                const dx = this.emitExpr(e.args[3], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } });
-                const dy = this.emitExpr(e.args[4], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } });
-                return `textureGrad(${s}, ${uv}, ${dx}, ${dy})`;
+                const coordT = is3dOrCube ? SHORTHAND_TYPES.vec3f : SHORTHAND_TYPES.vec2f;
+                let coord = this.emitExpr(e.args[2], ctx, coordT);
+                let nextIdx = 3;
+                if (isArrayTex && e.args[nextIdx]) {
+                    const layer = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec3(${coord}, float(${layer}))`;
+                }
+                const dx = this.emitExpr(e.args[nextIdx++], ctx, coordT);
+                const dy = this.emitExpr(e.args[nextIdx++], ctx, coordT);
+                return e.args[nextIdx]
+                    ? `textureGradOffset(${s}, ${coord}, ${dx}, ${dy}, ${this.emitExpr(e.args[nextIdx], ctx, SHORTHAND_TYPES.vec2i)})`
+                    : `textureGrad(${s}, ${coord}, ${dx}, ${dy})`;
             }
             case "textureSampleBias": {
                 const s = this.resolveCombinedSampler(e.args[0], e.args[1], ctx);
-                const uv = this.emitExpr(e.args[2], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } });
-                const bias = this.emitExpr(e.args[3], ctx, { kind: "scalar", name: "f32" });
-                return `texture(${s}, ${uv}, ${bias})`;
+                const coordT = is3dOrCube ? SHORTHAND_TYPES.vec3f : SHORTHAND_TYPES.vec2f;
+                let coord = this.emitExpr(e.args[2], ctx, coordT);
+                let nextIdx = 3;
+                if (isArrayTex && e.args[nextIdx]) {
+                    const layer = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec3(${coord}, float(${layer}))`;
+                }
+                const bias = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                return e.args[nextIdx]
+                    ? `textureOffset(${s}, ${coord}, ${this.emitExpr(e.args[nextIdx], ctx, SHORTHAND_TYPES.vec2i)}, ${bias})`
+                    : `texture(${s}, ${coord}, ${bias})`;
+            }
+            case "textureSampleCompare":
+            case "textureSampleCompareLevel": {
+                const s = this.resolveCombinedSampler(e.args[0], e.args[1], ctx);
+                let nextIdx = 3;
+                let coord;
+                if (isArrayTex) {
+                    const uv = this.emitExpr(e.args[2], ctx, SHORTHAND_TYPES.vec2f);
+                    const layer = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    const depthRef = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec4(${uv}, float(${layer}), ${depthRef})`;
+                } else if (is3dOrCube) {
+                    const dir = this.emitExpr(e.args[2], ctx, SHORTHAND_TYPES.vec3f);
+                    const depthRef = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec4(${dir}, ${depthRef})`;
+                } else {
+                    const uv = this.emitExpr(e.args[2], ctx, SHORTHAND_TYPES.vec2f);
+                    const depthRef = this.emitExpr(e.args[nextIdx++], ctx, T_F32);
+                    coord = `vec3(${uv}, ${depthRef})`;
+                }
+                if (e.args[nextIdx] && !is3dOrCube && !isArrayTex) {
+                    return `textureOffset(${s}, ${coord}, ${this.emitExpr(e.args[nextIdx], ctx, SHORTHAND_TYPES.vec2i)})`;
+                }
+                return `texture(${s}, ${coord})`;
             }
             case "textureLoad": {
                 const s = this.resolveCombinedSampler(e.args[0], null, ctx);
-                const coord = this.emitExpr(e.args[1], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "i32" } });
-                const lod = e.args[2] ? this.emitExpr(e.args[2], ctx, { kind: "scalar", name: "i32" }) : "0";
-                return `texelFetch(${s}, ivec2(${coord}), int(${lod}))`;
+                let call;
+                if (isArrayTex) {
+                    const coord = this.emitExpr(e.args[1], ctx, SHORTHAND_TYPES.vec2i);
+                    const layer = this.emitExpr(e.args[2], ctx, T_I32);
+                    const lod = e.args[3] ? this.emitExpr(e.args[3], ctx, T_I32) : "0";
+                    call = `texelFetch(${s}, ivec3(ivec2(${coord}), int(${layer})), int(${lod}))`;
+                } else if (texKind === "texture_3d") {
+                    const coord = this.emitExpr(e.args[1], ctx, SHORTHAND_TYPES.vec3i);
+                    const lod = e.args[2] ? this.emitExpr(e.args[2], ctx, T_I32) : "0";
+                    call = `texelFetch(${s}, ivec3(${coord}), int(${lod}))`;
+                } else {
+                    const coord = this.emitExpr(e.args[1], ctx, SHORTHAND_TYPES.vec2i);
+                    const lod = e.args[2] ? this.emitExpr(e.args[2], ctx, T_I32) : "0";
+                    call = `texelFetch(${s}, ivec2(${coord}), int(${lod}))`;
+                }
+                return isDepthTex ? `(${call}).x` : call;
             }
             case "textureDimensions": {
                 const s = this.resolveCombinedSampler(e.args[0], null, ctx);
-                const lod = e.args[1] ? this.emitExpr(e.args[1], ctx, { kind: "scalar", name: "i32" }) : "0";
+                const lod = e.args[1] ? this.emitExpr(e.args[1], ctx, T_I32) : "0";
+                if (isArrayTex) return `uvec2(textureSize(${s}, int(${lod})).xy)`;
+                if (texKind === "texture_3d") return `uvec3(textureSize(${s}, int(${lod})))`;
                 return `uvec2(textureSize(${s}, int(${lod})))`;
             }
+            case "textureNumLayers": {
+                const s = this.resolveCombinedSampler(e.args[0], null, ctx);
+                return `uint(textureSize(${s}, 0).z)`;
+            }
+            case "textureNumLevels":
+                return "1u";
             case "select": {
                 // WGSL: select(falseVal, trueVal, cond)
-                const valType = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                const valType = this.unifyNumericTypes([this.inferExprType(e.args[0], ctx), this.inferExprType(e.args[1], ctx)], expectedType);
                 const condType = this.inferExprType(e.args[2], ctx);
                 const fVal = this.emitExpr(e.args[0], ctx, valType);
                 const tVal = this.emitExpr(e.args[1], ctx, valType);
@@ -2799,71 +3954,115 @@ class Translator {
                 const c = this.emitExpr(e.args[2], ctx, t);
                 return `((${a}) * (${b}) + (${c}))`;
             }
+            case "dot": {
+                const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                const a = this.emitExpr(e.args[0], ctx, t);
+                const b = this.emitExpr(e.args[1], ctx, t);
+                if (this.isIntType(t)) {
+                    ctx.helpersNeeded.add("intDot");
+                    return `_wgsl_idot(${a}, ${b})`;
+                }
+                return `dot(${a}, ${b})`;
+            }
             case "countOneBits": {
                 ctx.helpersNeeded.add("countOneBits");
                 const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
                 return `_wgsl_countOneBits(${this.emitExpr(e.args[0], ctx, t)})`;
             }
+            case "reverseBits":
+            case "countLeadingZeros":
+            case "countTrailingZeros":
+            case "firstLeadingBit":
+            case "firstTrailingBit": {
+                ctx.helpersNeeded.add("bitOps");
+                const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                const fnMap = {
+                    reverseBits: "_wgsl_reverseBits",
+                    countLeadingZeros: "_wgsl_clz",
+                    countTrailingZeros: "_wgsl_ctz",
+                    firstLeadingBit: "_wgsl_flb",
+                    firstTrailingBit: "_wgsl_ftb"
+                };
+                return `${fnMap[name]}(${this.emitExpr(e.args[0], ctx, t)})`;
+            }
+            case "extractBits": {
+                ctx.helpersNeeded.add("bitOps");
+                const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                return `_wgsl_extractBits(${this.emitExpr(e.args[0], ctx, t)}, ${this.emitExpr(e.args[1], ctx, T_U32)}, ${this.emitExpr(e.args[2], ctx, T_U32)})`;
+            }
+            case "insertBits": {
+                ctx.helpersNeeded.add("bitOps");
+                const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                return `_wgsl_insertBits(${this.emitExpr(e.args[0], ctx, t)}, ${this.emitExpr(e.args[1], ctx, t)}, ${this.emitExpr(e.args[2], ctx, T_U32)}, ${this.emitExpr(e.args[3], ctx, T_U32)})`;
+            }
+            case "quantizeToF16": {
+                const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                const x = this.emitExpr(e.args[0], ctx, t);
+                if (t.kind === "scalar") return `unpackHalf2x16(packHalf2x16(vec2(${x}, 0.0))).x`;
+                if (t.kind === "vec" && t.n === 2) return `unpackHalf2x16(packHalf2x16(${x}))`;
+                if (t.kind === "vec" && t.n === 3) return `vec3(unpackHalf2x16(packHalf2x16((${x}).xy)), unpackHalf2x16(packHalf2x16(vec2((${x}).z, 0.0))).x)`;
+                return `vec4(unpackHalf2x16(packHalf2x16((${x}).xy)), unpackHalf2x16(packHalf2x16((${x}).zw)))`;
+            }
+            case "ldexp": {
+                const t = this.concretizeType(this.inferExprType(e.args[0], ctx));
+                return `((${this.emitExpr(e.args[0], ctx, t)}) * exp2(float(${this.emitExpr(e.args[1], ctx, T_I32)})))`;
+            }
             case "atan2":
-                return `atan(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "f32" })}, ${this.emitExpr(e.args[1], ctx, { kind: "scalar", name: "f32" })})`;
+                return `atan(${this.emitExpr(e.args[0], ctx, T_F32)}, ${this.emitExpr(e.args[1], ctx, T_F32)})`;
             case "inverseSqrt":
-                return `inversesqrt(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "f32" })})`;
+                return `inversesqrt(${this.emitExpr(e.args[0], ctx, T_F32)})`;
             case "round":
-                return `roundEven(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "f32" })})`;
+                return `roundEven(${this.emitExpr(e.args[0], ctx, T_F32)})`;
+            case "faceForward":
+                return `faceforward(${e.args.map(a => this.emitExpr(a, ctx, T_F32)).join(", ")})`;
             case "dpdx":
             case "dpdxFine":
             case "dpdxCoarse":
-                return `dFdx(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "f32" })})`;
+                return `dFdx(${this.emitExpr(e.args[0], ctx, T_F32)})`;
             case "dpdy":
             case "dpdyFine":
             case "dpdyCoarse":
-                return `dFdy(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "f32" })})`;
+                return `dFdy(${this.emitExpr(e.args[0], ctx, T_F32)})`;
+            case "fwidth":
+            case "fwidthFine":
+            case "fwidthCoarse":
+                return `fwidth(${this.emitExpr(e.args[0], ctx, T_F32)})`;
             case "unpack2x16float":
-                return `unpackHalf2x16(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "u32" })})`;
+                return `unpackHalf2x16(${this.emitExpr(e.args[0], ctx, T_U32)})`;
             case "unpack4x8unorm":
                 ctx.helpersNeeded.add("pack4x8");
-                return `_wgsl_unpack4x8unorm(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "u32" })})`;
+                return `_wgsl_unpack4x8unorm(${this.emitExpr(e.args[0], ctx, T_U32)})`;
             case "unpack4x8snorm":
                 ctx.helpersNeeded.add("pack4x8");
-                return `_wgsl_unpack4x8snorm(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "u32" })})`;
+                return `_wgsl_unpack4x8snorm(${this.emitExpr(e.args[0], ctx, T_U32)})`;
             case "unpack2x16unorm":
-                return `unpackUnorm2x16(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "u32" })})`;
+                return `unpackUnorm2x16(${this.emitExpr(e.args[0], ctx, T_U32)})`;
             case "unpack2x16snorm":
-                return `unpackSnorm2x16(${this.emitExpr(e.args[0], ctx, { kind: "scalar", name: "u32" })})`;
+                return `unpackSnorm2x16(${this.emitExpr(e.args[0], ctx, T_U32)})`;
             case "pack2x16float":
-                return `packHalf2x16(${this.emitExpr(e.args[0], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } })})`;
+                return `packHalf2x16(${this.emitExpr(e.args[0], ctx, SHORTHAND_TYPES.vec2f)})`;
             case "pack4x8unorm":
                 ctx.helpersNeeded.add("pack4x8");
-                return `_wgsl_pack4x8unorm(${this.emitExpr(e.args[0], ctx, { kind: "vec", n: 4, elem: { kind: "scalar", name: "f32" } })})`;
+                return `_wgsl_pack4x8unorm(${this.emitExpr(e.args[0], ctx, SHORTHAND_TYPES.vec4f)})`;
             case "pack4x8snorm":
                 ctx.helpersNeeded.add("pack4x8");
-                return `_wgsl_pack4x8snorm(${this.emitExpr(e.args[0], ctx, { kind: "vec", n: 4, elem: { kind: "scalar", name: "f32" } })})`;
+                return `_wgsl_pack4x8snorm(${this.emitExpr(e.args[0], ctx, SHORTHAND_TYPES.vec4f)})`;
             case "pack2x16unorm":
-                return `packUnorm2x16(${this.emitExpr(e.args[0], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } })})`;
+                return `packUnorm2x16(${this.emitExpr(e.args[0], ctx, SHORTHAND_TYPES.vec2f)})`;
             case "pack2x16snorm":
-                return `packSnorm2x16(${this.emitExpr(e.args[0], ctx, { kind: "vec", n: 2, elem: { kind: "scalar", name: "f32" } })})`;
+                return `packSnorm2x16(${this.emitExpr(e.args[0], ctx, SHORTHAND_TYPES.vec2f)})`;
             case "min":
             case "max":
             case "clamp": {
-                // Determine unified type across args so abstract ints match float/uint args
-                let unified = null;
-                for (const a of e.args) {
-                    const at = this.inferExprType(a, ctx);
-                    if (at.kind !== "abstractInt" && at.kind !== "abstractFloat") {
-                        unified = at;
-                        break;
-                    }
-                }
-                if (!unified) unified = expectedType ?? { kind: "scalar", name: "f32" };
+                const unified = this.unifyNumericTypes(e.args.map(a => this.inferExprType(a, ctx)), expectedType);
                 return `${name}(${e.args.map(a => this.emitExpr(a, ctx, unified)).join(", ")})`;
             }
             default: {
-                // Standard GLSL math builtins (sin, cos, mix, smoothstep, step, pow, sqrt, abs, dot, length, etc.)
                 let argHint = null;
                 if (e.args.length > 0) {
                     const t0 = this.inferExprType(e.args[0], ctx);
                     if (t0.kind !== "abstractInt" && t0.kind !== "abstractFloat") argHint = t0;
-                    else argHint = { kind: "scalar", name: "f32" };
+                    else argHint = T_F32;
                 }
                 return `${name}(${e.args.map(a => this.emitExpr(a, ctx, argHint)).join(", ")})`;
             }
@@ -2871,19 +4070,70 @@ class Translator {
     }
 }
 
-const _moduleAstCache = new WeakMap();
+// Global bounded LRU caches shared across GlShaderModule / WebGL2GpuDevice instances
+const _astCache = new Map();
+const _translationCache = new Map();
+const MAX_AST_CACHE = 256;
+const MAX_TRANSLATION_CACHE = 512;
 
 export function parseWgslModule(wgslSource) {
+    let cached = _astCache.get(wgslSource);
+    if (cached) {
+        _astCache.delete(wgslSource);
+        _astCache.set(wgslSource, cached);
+        return cached;
+    }
     const tokens = tokenize(wgslSource);
     const parser = new Parser(tokens);
-    return parser.parseModule();
+    const ast = parser.parseModule();
+    if (_astCache.size >= MAX_AST_CACHE) {
+        _astCache.delete(_astCache.keys().next().value);
+    }
+    _astCache.set(wgslSource, ast);
+    return ast;
 }
 
-export function translateWgslToGlsl300(wgslSource, { vertexEntry, fragmentEntry = null, parsedAst = null } = {}) {
+export function translateWgslToGlsl300(wgslSource, {
+    vertexEntry,
+    fragmentEntry = null,
+    parsedAst = null,
+    fragmentSource = null,
+    fragmentAst = null,
+    constants = null
+} = {}) {
     if (!vertexEntry) {
         throw new Error("translateWgslToGlsl300 requires vertexEntry");
     }
-    const ast = parsedAst ?? parseWgslModule(wgslSource);
-    const translator = new Translator(ast);
-    return translator.translatePipeline({ vertexEntry, fragmentEntry });
+    const hasCustomConsts = constants && Object.keys(constants).length > 0;
+    const isSeparateFs = (fragmentSource && fragmentSource !== wgslSource) || (fragmentAst && fragmentAst !== parsedAst);
+    const cacheKey = !hasCustomConsts
+        ? `${vertexEntry}\0${fragmentEntry || ""}\0${wgslSource}\0${isSeparateFs ? (fragmentSource || "") : ""}`
+        : null;
+    if (cacheKey) {
+        const hit = _translationCache.get(cacheKey);
+        if (hit) {
+            _translationCache.delete(cacheKey);
+            _translationCache.set(cacheKey, hit);
+            return hit;
+        }
+    }
+    const vsAst = parsedAst ?? parseWgslModule(wgslSource);
+    const vsTranslator = new Translator(vsAst, { constants });
+    let fsTranslator = null;
+    if (fragmentEntry && isSeparateFs) {
+        const fAst = fragmentAst ?? parseWgslModule(fragmentSource);
+        fsTranslator = new Translator(fAst, { constants });
+    }
+    const result = vsTranslator.translatePipeline({
+        vertexEntry,
+        fragmentEntry,
+        fragmentTranslator: fsTranslator
+    });
+    if (cacheKey) {
+        if (_translationCache.size >= MAX_TRANSLATION_CACHE) {
+            _translationCache.delete(_translationCache.keys().next().value);
+        }
+        _translationCache.set(cacheKey, result);
+    }
+    return result;
 }

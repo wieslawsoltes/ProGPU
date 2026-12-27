@@ -353,6 +353,7 @@ struct BridgeState {
     uint64_t max_buffer_size = 256ULL * 1024ULL * 1024ULL;
     uint64_t max_storage_buffer_binding_size = 128ULL * 1024ULL * 1024ULL;
     uint32_t max_bind_groups = 4U;
+    int supports_compute_override = -1;
 
     BridgeState() {
         packet.reserve_initial(kPacketInitialCapacity);
@@ -744,8 +745,6 @@ void progpu_native_browser_bridge_set_async_pipelines(int enabled) {
     st.async_pipelines = next;
 }
 
-static int g_bridge_supports_compute_override = -1;
-
 void progpu_native_browser_bridge_reset(void) {
     auto& st = bridge();
     st.async_pipelines = false;
@@ -755,7 +754,7 @@ void progpu_native_browser_bridge_reset(void) {
     st.free_handles.clear();
     st.pending_commit_handles.clear();
     st.reset_packet();
-    g_bridge_supports_compute_override = -1;
+    st.supports_compute_override = -1;
 }
 
 int progpu_native_browser_bridge_is_ready(void) {
@@ -775,12 +774,13 @@ void progpu_native_browser_bridge_sync_limits(void) {
 }
 
 void progpu_native_browser_bridge_set_supports_compute(int supported) {
-    g_bridge_supports_compute_override = supported != 0 ? 1 : 0;
+    bridge().supports_compute_override = supported != 0 ? 1 : 0;
 }
 
 int progpu_native_browser_bridge_supports_compute(void) {
-    if (g_bridge_supports_compute_override >= 0) {
-        return g_bridge_supports_compute_override;
+    const int override_val = bridge().supports_compute_override;
+    if (override_val >= 0) {
+        return override_val;
     }
 #if defined(__EMSCRIPTEN__)
     return progpu_browser_js_supports_compute();
@@ -857,22 +857,23 @@ WGPUStatus wgpuDeviceGetLimits(WGPUDevice /*device*/, WGPULimits* limits) {
         return WGPUStatus_Error;
     }
     const auto& st = bridge();
+    const bool supports_compute = progpu_native_browser_bridge_supports_compute() != 0;
     std::memset(limits, 0, sizeof(*limits));
     limits->maxTextureDimension1D = st.max_texture_dimension_2d;
     limits->maxTextureDimension2D = st.max_texture_dimension_2d;
-    limits->maxTextureDimension3D = 2048U;
+    limits->maxTextureDimension3D = supports_compute ? 2048U : 256U;
     limits->maxTextureArrayLayers = 256U;
     limits->maxBindGroups = st.max_bind_groups;
     limits->maxBindGroupsPlusVertexBuffers = 24U;
-    limits->maxBindingsPerBindGroup = 1000U;
+    limits->maxBindingsPerBindGroup = supports_compute ? 1000U : 64U;
     limits->maxDynamicUniformBuffersPerPipelineLayout = 8U;
     limits->maxDynamicStorageBuffersPerPipelineLayout = 4U;
     limits->maxSampledTexturesPerShaderStage = 16U;
     limits->maxSamplersPerShaderStage = 16U;
     limits->maxStorageBuffersPerShaderStage = 8U;
-    limits->maxStorageTexturesPerShaderStage = 4U;
+    limits->maxStorageTexturesPerShaderStage = supports_compute ? 4U : 0U;
     limits->maxUniformBuffersPerShaderStage = 12U;
-    limits->maxUniformBufferBindingSize = 65536U;
+    limits->maxUniformBufferBindingSize = supports_compute ? 65536U : 16384U;
     limits->maxStorageBufferBindingSize = st.max_storage_buffer_binding_size;
     limits->minUniformBufferOffsetAlignment = 256U;
     limits->minStorageBufferOffsetAlignment = 256U;
@@ -880,15 +881,15 @@ WGPUStatus wgpuDeviceGetLimits(WGPUDevice /*device*/, WGPULimits* limits) {
     limits->maxBufferSize = st.max_buffer_size;
     limits->maxVertexAttributes = 16U;
     limits->maxVertexBufferArrayStride = 2048U;
-    limits->maxInterStageShaderVariables = 16U;
-    limits->maxColorAttachments = 8U;
+    limits->maxInterStageShaderVariables = supports_compute ? 16U : 15U;
+    limits->maxColorAttachments = supports_compute ? 8U : 4U;
     limits->maxColorAttachmentBytesPerSample = 32U;
-    limits->maxComputeWorkgroupStorageSize = 16384U;
-    limits->maxComputeInvocationsPerWorkgroup = 256U;
-    limits->maxComputeWorkgroupSizeX = 256U;
-    limits->maxComputeWorkgroupSizeY = 256U;
-    limits->maxComputeWorkgroupSizeZ = 64U;
-    limits->maxComputeWorkgroupsPerDimension = 65535U;
+    limits->maxComputeWorkgroupStorageSize = supports_compute ? 16384U : 0U;
+    limits->maxComputeInvocationsPerWorkgroup = supports_compute ? 256U : 0U;
+    limits->maxComputeWorkgroupSizeX = supports_compute ? 256U : 0U;
+    limits->maxComputeWorkgroupSizeY = supports_compute ? 256U : 0U;
+    limits->maxComputeWorkgroupSizeZ = supports_compute ? 64U : 0U;
+    limits->maxComputeWorkgroupsPerDimension = supports_compute ? 65535U : 0U;
     return WGPUStatus_Success;
 }
 

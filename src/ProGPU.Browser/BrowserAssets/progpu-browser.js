@@ -1462,6 +1462,15 @@ async function renderBrowserMediaComposition(
   try {
     phase('starting');
     const request = JSON.parse(requestJson);
+  try {
+    const params = new URLSearchParams(globalThis.location?.search || '');
+    const backend = (params.get('progpuBackend') || params.get('backend') || '').toLowerCase();
+    if (backend === 'webgl2' || backend === 'webgl') {
+      request.forceWebGL2 = true;
+    }
+  } catch {
+    // ignore non-DOM environments
+  }
     isThumbnail =
       Array.isArray(request.thumbnailPositions);
     const mimeType =
@@ -1470,7 +1479,6 @@ async function renderBrowserMediaComposition(
         : browserMp4RecorderMimeType(
             Boolean(request.includeAudio));
     if ((!isThumbnail && !mimeType) ||
-        !navigator.gpu ||
         typeof OffscreenCanvas !== 'function' ||
         (isThumbnail &&
          typeof OffscreenCanvas.prototype.convertToBlob !==
@@ -1509,12 +1517,23 @@ async function renderBrowserMediaComposition(
       await audioContext.resume();
     }
 
-    const adapter = await navigator.gpu.requestAdapter({
-      powerPreference: 'high-performance'
-    });
-    if (!adapter) return 3;
+    exportCanvas =
+      new OffscreenCanvas(
+        request.width,
+        request.height);
+    exportCanvas.width = request.width;
+    exportCanvas.height = request.height;
+    let exportGpu;
+    try {
+      exportGpu = await requestProGpuWebGpuDevice({
+        canvas: exportCanvas,
+        powerPreference: 'high-performance'
+      });
+    } catch {
+      return 3;
+    }
     phase('adapter');
-    exportDevice = await adapter.requestDevice();
+    exportDevice = exportGpu.device;
     let exportGpuError = null;
     exportDevice.addEventListener(
       'uncapturederror',
@@ -1531,12 +1550,6 @@ async function renderBrowserMediaComposition(
         console.error(
           `[ProGPU] Browser media export WebGPU validation error: ${message}`);
       });
-    exportCanvas =
-      new OffscreenCanvas(
-        request.width,
-        request.height);
-    exportCanvas.width = request.width;
-    exportCanvas.height = request.height;
     const isMemoryProbe =
       new URLSearchParams(
         globalThis.location.search)
@@ -1545,9 +1558,30 @@ async function renderBrowserMediaComposition(
       new URLSearchParams(
         globalThis.location.search)
         .get('progpuGpuClearOnly') === '1';
-    const context = exportCanvas.getContext('webgpu');
+    const context = exportGpu.backendKind === 'webgl2'
+      ? exportDevice.createCanvasContext(exportCanvas)
+      : exportCanvas.getContext('webgpu');
     if (!context) return 3;
-    const format = navigator.gpu.getPreferredCanvasFormat();
+    const format = exportGpu.format;
+    const GPUBufferUsage = globalThis.GPUBufferUsage ?? {
+      UNIFORM: 0x40,
+      COPY_DST: 0x08
+    };
+    const GPUTextureUsage = globalThis.GPUTextureUsage ?? {
+      COPY_SRC: 0x01,
+      COPY_DST: 0x02,
+      TEXTURE_BINDING: 0x04,
+      STORAGE_BINDING: 0x08,
+      RENDER_ATTACHMENT: 0x10
+    };
+    const BUF_UNIFORM_COPY_DST = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+    const TEX_BIND_COPY_RENDER =
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT;
+    const TEX_BIND_RENDER =
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.RENDER_ATTACHMENT;
     context.configure({
       device: exportDevice,
       format,
@@ -1632,9 +1666,7 @@ async function renderBrowserMediaComposition(
         texture: null,
         uniform: exportDevice.createBuffer({
           size: 80,
-          usage:
-            GPUBufferUsage.UNIFORM |
-            GPUBufferUsage.COPY_DST
+          usage: BUF_UNIFORM_COPY_DST
         }),
         bindGroup: null,
         destination,
@@ -1665,10 +1697,7 @@ async function renderBrowserMediaComposition(
         visual.texture = exportDevice.createTexture({
           size: [1, 1, 1],
           format: 'rgba8unorm',
-          usage:
-            GPUTextureUsage.TEXTURE_BINDING |
-            GPUTextureUsage.COPY_DST |
-            GPUTextureUsage.RENDER_ATTACHMENT
+          usage: TEX_BIND_COPY_RENDER
         });
         const argb = Number(clip.argb) >>> 0;
         exportDevice.queue.writeTexture(
@@ -1694,10 +1723,7 @@ async function renderBrowserMediaComposition(
             1
           ],
           format: 'rgba8unorm',
-          usage:
-            GPUTextureUsage.TEXTURE_BINDING |
-            GPUTextureUsage.COPY_DST |
-            GPUTextureUsage.RENDER_ATTACHMENT
+          usage: TEX_BIND_COPY_RENDER
         });
       }
       resources.push(visual.texture);
@@ -1722,9 +1748,7 @@ async function renderBrowserMediaComposition(
             1,
             request.height *
               Math.abs(destination.height));
-        const blurUsage =
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.RENDER_ATTACHMENT;
+        const blurUsage = TEX_BIND_RENDER;
         visual.blurIntermediate =
           exportDevice.createTexture({
             size: blurSize,
@@ -1740,16 +1764,12 @@ async function renderBrowserMediaComposition(
         visual.blurHorizontalUniform =
           exportDevice.createBuffer({
             size: 912,
-            usage:
-              GPUBufferUsage.UNIFORM |
-              GPUBufferUsage.COPY_DST
+            usage: BUF_UNIFORM_COPY_DST
           });
         visual.blurVerticalUniform =
           exportDevice.createBuffer({
             size: 912,
-            usage:
-              GPUBufferUsage.UNIFORM |
-              GPUBufferUsage.COPY_DST
+            usage: BUF_UNIFORM_COPY_DST
           });
         resources.push(
           visual.blurIntermediate,
@@ -2851,6 +2871,7 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
       canvas,
       powerPreference: request.powerPreference,
       gpuProfile: request.gpuProfile,
+      forceWebGL2: Boolean(request.forceWebGL2),
       onUncapturedError: detail => {
         globalThis.console.error(`[ProGPU] WebGPU validation error: ${detail}`);
         if (state.firstGpuError === null) {
@@ -2907,6 +2928,8 @@ async function initializeGpu(request, canvas, executionMode, diagnostics,
     supportsSharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
     supportsOffscreenCanvas: typeof OffscreenCanvas !== 'undefined',
     supportsBgra8UnormStorage: supportsBgraStorage,
+    supportsCompute: webGpu.supportsCompute,
+    backendKind: webGpu.backendKind,
     maxBufferSize: state.device.limits.maxBufferSize,
     computeLimits: {
       maxStorageBufferBindingSize: state.device.limits.maxStorageBufferBindingSize,
@@ -2969,6 +2992,15 @@ function flushWorkerPackets() {
 async function initialize(requestJson) {
   const deviceGeneration = beginTextureLimitsInitialization();
   const request = JSON.parse(requestJson);
+  try {
+    const params = new URLSearchParams(globalThis.location?.search || '');
+    const backend = (params.get('progpuBackend') || params.get('backend') || '').toLowerCase();
+    if (backend === 'webgl2' || backend === 'webgl') {
+      request.forceWebGL2 = true;
+    }
+  } catch {
+    // ignore non-DOM environments
+  }
   const diagnostics = [];
   const executionMode = chooseExecutionMode(request, diagnostics);
   state.canvas = document.querySelector(request.canvasSelector);
@@ -3757,10 +3789,16 @@ function execute(opcode, view, payload, payloadLength, absoluteBase) {
       state.resources.set(handle, state.device.createComputePipeline(descriptor));
       break;
     }
-    case 20:
-      state.resources.delete(view.getUint32(payload, true));
-      state.resourceMetadata.delete(view.getUint32(payload, true));
+    case 20: {
+      const handle = view.getUint32(payload, true);
+      const resource = state.resources.get(handle);
+      state.resources.delete(handle);
+      state.resourceMetadata.delete(handle);
+      if (state.device?.isWebGL2 && resource) {
+        state.device.retireResource(resource);
+      }
       break;
+    }
     case 21:
     case 22:
       requireResource(view.getUint32(payload, true)).destroy();
