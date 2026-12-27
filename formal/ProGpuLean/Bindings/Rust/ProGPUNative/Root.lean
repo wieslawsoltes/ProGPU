@@ -82,4 +82,16 @@ theorem scope_build_requires_empty (stack : List SceneScope) :
     canBuildScene stack = true ↔ stack = [] := by
   cases stack <;> simp [canBuildScene]
 
+def gamingMemoryBudgetValid (maxGpu suspendTarget : Nat) : Bool :=
+  !(decide (0 < suspendTarget) && decide (0 < maxGpu) && decide (maxGpu < suspendTarget))
+
+/-- `bindings/rust/progpu-native/src/gaming.rs`: `MemoryBudget::is_valid` accepts any budget
+    where `suspendTarget <= maxGpu` or either bound is zero (unbounded). -/
+theorem gaming_memory_budget_valid_iff (maxGpu suspendTarget : Nat) :
+    gamingMemoryBudgetValid maxGpu suspendTarget = true ↔
+      ¬ (0 < suspendTarget ∧ 0 < maxGpu ∧ maxGpu < suspendTarget) := by
+  unfold gamingMemoryBudgetValid
+  simp
+  omega
+
 end ProGpuLean.Bindings.Rust.ProGPUNative.Root

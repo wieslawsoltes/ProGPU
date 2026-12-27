@@ -27,6 +27,7 @@
 #include "progpu_native_submission_resources.hpp"
 #include "progpu_native_webgpu_resources.hpp"
 #include "progpu_native_memory_inventory.hpp"
+#include "progpu_native_rhi.hpp"
 #include "progpu_native_worker_pool.hpp"
 
 #include <algorithm>
@@ -1448,6 +1449,36 @@ struct progpu_native_engine {
     std::uint64_t submission_count = 0;
     std::uint64_t last_submission_index = 0U;
     std::uint64_t engine_flags = 0U;
+    progpu_native_memory_budget_options memory_budget{
+        sizeof(progpu_native_memory_budget_options), 0U, 0U, 0U, 0U};
+    progpu_native_profiler_hooks profiler_hooks{};
+    bool has_profiler_hooks = false;
+    bool zero_alloc_mode = false;
+    progpu::rhi::upload_ring_arena zero_alloc_ring;
+    progpu_native_hdr_options hdr_options{
+        sizeof(progpu_native_hdr_options),
+        PROGPU_NATIVE_HDR_COLOR_SPACE_SDR_SRGB,
+        PROGPU_NATIVE_HDR_COMPOSITE_POST_TONEMAP,
+        200.0F,
+        1000.0F,
+        0.005F,
+        0.0F,
+        0U};
+    progpu_native_upscale_options upscale_options{
+        sizeof(progpu_native_upscale_options),
+        PROGPU_NATIVE_FSR_MODE_OFF,
+        0U,
+        0U,
+        1U,
+        1.0F,
+        0U,
+        0U};
+    progpu_native_color_vision_options color_vision_options{
+        sizeof(progpu_native_color_vision_options),
+        PROGPU_NATIVE_COLOR_VISION_NONE,
+        0U,
+        1.0F,
+        0U};
     progpu::native::webgpu::submission_retirement_tracker
         submission_retirement;
     std::uint64_t device_loss_generation = 0U;
