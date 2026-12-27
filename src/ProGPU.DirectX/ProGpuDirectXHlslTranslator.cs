@@ -119,11 +119,12 @@ internal static class ProGpuDirectXHlslTranslator
                 return false;
             }
 
+            var layoutMode = descriptor.BindingLayoutMode ?? DxBindingLayoutMode.Flat512;
             wgsl = descriptor.Stage switch
             {
-                DxShaderStage.Vertex => TranslateVertexShader(descriptor.Stage, constantBuffers, shaderResources, structs, function),
-                DxShaderStage.Pixel => TranslatePixelShader(descriptor.Stage, constantBuffers, shaderResources, structs, function),
-                DxShaderStage.Compute => TranslateComputeShader(descriptor.Stage, constantBuffers, shaderResources, structs, function),
+                DxShaderStage.Vertex => TranslateVertexShader(descriptor.Stage, layoutMode, constantBuffers, shaderResources, structs, function),
+                DxShaderStage.Pixel => TranslatePixelShader(descriptor.Stage, layoutMode, constantBuffers, shaderResources, structs, function),
+                DxShaderStage.Compute => TranslateComputeShader(descriptor.Stage, layoutMode, constantBuffers, shaderResources, structs, function),
                 _ => string.Empty
             };
 
@@ -138,15 +139,16 @@ internal static class ProGpuDirectXHlslTranslator
 
     private static string TranslateVertexShader(
         DxShaderStage stage,
+        DxBindingLayoutMode layoutMode,
         IReadOnlyList<HlslConstantBuffer> constantBuffers,
         IReadOnlyList<HlslShaderResource> shaderResources,
         IReadOnlyDictionary<string, HlslStruct> structs,
         HlslFunction function)
     {
         var builder = new StringBuilder();
-        AppendConstantBuffers(builder, stage, constantBuffers);
+        AppendConstantBuffers(builder, stage, layoutMode, constantBuffers);
         AppendStructs(builder, structs);
-        AppendShaderResources(builder, stage, shaderResources, structs);
+        AppendShaderResources(builder, stage, layoutMode, shaderResources, structs);
         builder.Append("@vertex\n");
         builder
             .Append("fn ")
@@ -180,15 +182,16 @@ internal static class ProGpuDirectXHlslTranslator
 
     private static string TranslatePixelShader(
         DxShaderStage stage,
+        DxBindingLayoutMode layoutMode,
         IReadOnlyList<HlslConstantBuffer> constantBuffers,
         IReadOnlyList<HlslShaderResource> shaderResources,
         IReadOnlyDictionary<string, HlslStruct> structs,
         HlslFunction function)
     {
         var builder = new StringBuilder();
-        AppendConstantBuffers(builder, stage, constantBuffers);
+        AppendConstantBuffers(builder, stage, layoutMode, constantBuffers);
         AppendStructs(builder, structs);
-        AppendShaderResources(builder, stage, shaderResources, structs);
+        AppendShaderResources(builder, stage, layoutMode, shaderResources, structs);
         builder.Append("@fragment\n");
         builder
             .Append("fn ")
@@ -222,6 +225,7 @@ internal static class ProGpuDirectXHlslTranslator
 
     private static string TranslateComputeShader(
         DxShaderStage stage,
+        DxBindingLayoutMode layoutMode,
         IReadOnlyList<HlslConstantBuffer> constantBuffers,
         IReadOnlyList<HlslShaderResource> shaderResources,
         IReadOnlyDictionary<string, HlslStruct> structs,
@@ -234,9 +238,9 @@ internal static class ProGpuDirectXHlslTranslator
 
         var (x, y, z) = function.NumThreads ?? (1u, 1u, 1u);
         var builder = new StringBuilder();
-        AppendConstantBuffers(builder, stage, constantBuffers);
+        AppendConstantBuffers(builder, stage, layoutMode, constantBuffers);
         AppendStructs(builder, structs);
-        AppendShaderResources(builder, stage, shaderResources, structs);
+        AppendShaderResources(builder, stage, layoutMode, shaderResources, structs);
         builder
             .Append("@compute @workgroup_size(")
             .Append(x)
@@ -263,6 +267,7 @@ internal static class ProGpuDirectXHlslTranslator
     private static void AppendConstantBuffers(
         StringBuilder builder,
         DxShaderStage stage,
+        DxBindingLayoutMode layoutMode,
         IReadOnlyList<HlslConstantBuffer> constantBuffers)
     {
         for (var constantBufferIndex = 0; constantBufferIndex < constantBuffers.Count; constantBufferIndex++)
@@ -296,7 +301,7 @@ internal static class ProGpuDirectXHlslTranslator
             builder
                 .Append("}\n")
                 .Append("@group(0) @binding(")
-                .Append(ProGpuDirectXNativeBindingMap.GetConstantBufferBinding(stage, constantBuffer.Register))
+                .Append(ProGpuDirectXNativeBindingMap.GetConstantBufferBindingForLayout(stage, constantBuffer.Register, layoutMode))
                 .Append(") var<uniform> ")
                 .Append(constantBuffer.VariableName)
                 .Append(": ")
@@ -308,6 +313,7 @@ internal static class ProGpuDirectXHlslTranslator
     private static void AppendShaderResources(
         StringBuilder builder,
         DxShaderStage stage,
+        DxBindingLayoutMode layoutMode,
         IReadOnlyList<HlslShaderResource> shaderResources,
         IReadOnlyDictionary<string, HlslStruct> structs)
     {
@@ -319,7 +325,7 @@ internal static class ProGpuDirectXHlslTranslator
                 case HlslShaderResourceKind.Texture2D:
                     builder
                         .Append("@group(0) @binding(")
-                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBinding(stage, resource.Register))
+                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBindingForLayout(stage, resource.Register, layoutMode))
                         .Append(") var ")
                         .Append(resource.Name)
                         .Append(resource.UsesComparisonSampling ? ": texture_depth_2d;\n" : ": texture_2d<f32>;\n");
@@ -327,7 +333,7 @@ internal static class ProGpuDirectXHlslTranslator
                 case HlslShaderResourceKind.Texture2DArray:
                     builder
                         .Append("@group(0) @binding(")
-                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBinding(stage, resource.Register))
+                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBindingForLayout(stage, resource.Register, layoutMode))
                         .Append(") var ")
                         .Append(resource.Name)
                         .Append(resource.UsesComparisonSampling ? ": texture_depth_2d_array;\n" : ": texture_2d_array<f32>;\n");
@@ -335,7 +341,7 @@ internal static class ProGpuDirectXHlslTranslator
                 case HlslShaderResourceKind.Texture3D:
                     builder
                         .Append("@group(0) @binding(")
-                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBinding(stage, resource.Register))
+                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBindingForLayout(stage, resource.Register, layoutMode))
                         .Append(") var ")
                         .Append(resource.Name)
                         .Append(": texture_3d<f32>;\n");
@@ -344,7 +350,7 @@ internal static class ProGpuDirectXHlslTranslator
                 case HlslShaderResourceKind.Buffer:
                     builder
                         .Append("@group(0) @binding(")
-                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBinding(stage, resource.Register))
+                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBindingForLayout(stage, resource.Register, layoutMode))
                         .Append(") var<storage, read> ")
                         .Append(resource.Name)
                         .Append(": array<")
@@ -354,16 +360,16 @@ internal static class ProGpuDirectXHlslTranslator
                 case HlslShaderResourceKind.ByteAddressBuffer:
                     builder
                         .Append("@group(0) @binding(")
-                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBinding(stage, resource.Register))
+                        .Append(ProGpuDirectXNativeBindingMap.GetShaderResourceBindingForLayout(stage, resource.Register, layoutMode))
                         .Append(") var<storage, read> ")
                         .Append(resource.Name)
                         .Append(": array<u32>;\n");
                     break;
                 case HlslShaderResourceKind.RWStructuredBuffer:
                 case HlslShaderResourceKind.RWBuffer:
-                    if (stage != DxShaderStage.Compute)
+                    if (stage is not (DxShaderStage.Compute or DxShaderStage.Pixel))
                     {
-                        throw new NotSupportedException($"HLSL {resource.Kind} resources are currently supported only for compute shaders.");
+                        throw new NotSupportedException($"HLSL {resource.Kind} resources are supported for compute and pixel shaders.");
                     }
 
                     builder
@@ -371,7 +377,8 @@ internal static class ProGpuDirectXHlslTranslator
                         .Append(ProGpuDirectXNativeBindingMap.GetNativeBinding(
                             stage,
                             ProGpuDirectXBindingKind.UnorderedAccessView,
-                            resource.Register))
+                            resource.Register,
+                            layoutMode))
                         .Append(") var<storage, read_write> ")
                         .Append(resource.Name)
                         .Append(": array<")
@@ -379,9 +386,9 @@ internal static class ProGpuDirectXHlslTranslator
                         .Append(">;\n");
                     break;
                 case HlslShaderResourceKind.RWTexture2D:
-                    if (stage != DxShaderStage.Compute)
+                    if (stage is not (DxShaderStage.Compute or DxShaderStage.Pixel))
                     {
-                        throw new NotSupportedException($"HLSL {resource.Kind} resources are currently supported only for compute shaders.");
+                        throw new NotSupportedException($"HLSL {resource.Kind} resources are supported for compute and pixel shaders.");
                     }
 
                     builder
@@ -389,7 +396,8 @@ internal static class ProGpuDirectXHlslTranslator
                         .Append(ProGpuDirectXNativeBindingMap.GetNativeBinding(
                             stage,
                             ProGpuDirectXBindingKind.UnorderedAccessView,
-                            resource.Register))
+                            resource.Register,
+                            layoutMode))
                         .Append(") var ")
                         .Append(resource.Name)
                         .Append(": texture_storage_2d<")
@@ -397,9 +405,9 @@ internal static class ProGpuDirectXHlslTranslator
                         .Append(resource.UsesStorageTextureRead ? ", read_write>;\n" : ", write>;\n");
                     break;
                 case HlslShaderResourceKind.RWByteAddressBuffer:
-                    if (stage != DxShaderStage.Compute)
+                    if (stage is not (DxShaderStage.Compute or DxShaderStage.Pixel))
                     {
-                        throw new NotSupportedException($"HLSL {resource.Kind} resources are currently supported only for compute shaders.");
+                        throw new NotSupportedException($"HLSL {resource.Kind} resources are supported for compute and pixel shaders.");
                     }
 
                     builder
@@ -407,7 +415,8 @@ internal static class ProGpuDirectXHlslTranslator
                         .Append(ProGpuDirectXNativeBindingMap.GetNativeBinding(
                             stage,
                             ProGpuDirectXBindingKind.UnorderedAccessView,
-                            resource.Register))
+                            resource.Register,
+                            layoutMode))
                         .Append(") var<storage, read_write> ")
                         .Append(resource.Name)
                         .Append(": array<atomic<u32>>;\n");
@@ -416,7 +425,7 @@ internal static class ProGpuDirectXHlslTranslator
                 case HlslShaderResourceKind.SamplerComparisonState:
                     builder
                         .Append("@group(0) @binding(")
-                        .Append(ProGpuDirectXNativeBindingMap.GetSamplerBinding(stage, resource.Register))
+                        .Append(ProGpuDirectXNativeBindingMap.GetSamplerBindingForLayout(stage, resource.Register, layoutMode))
                         .Append(") var ")
                         .Append(resource.Name)
                         .Append(resource.Kind == HlslShaderResourceKind.SamplerComparisonState

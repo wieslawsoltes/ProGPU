@@ -2117,7 +2117,7 @@ public sealed class Direct2DInteropContractTests
                 [directory.FullName, .. pathParts]);
             if (File.Exists(candidate))
             {
-                return File.ReadAllText(candidate);
+                return File.ReadAllText(candidate).Replace("\r\n", "\n");
             }
         }
 

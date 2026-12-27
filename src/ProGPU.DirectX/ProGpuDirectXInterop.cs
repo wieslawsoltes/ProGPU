@@ -27,6 +27,12 @@ public sealed unsafe class ProGpuDirectXBackendInterop : IProGpuDirectXNativeInt
             case ProGpuDirectXTexture2D { BackendTexture.TexturePtr: not null } texture:
                 handle = new ProGpuDirectXNativeHandle("WebGPU.Texture", (IntPtr)texture.BackendTexture.TexturePtr);
                 return true;
+            case ProGpuDirectXTexture3D { BackendTexture.TexturePtr: not null } texture3D:
+                handle = new ProGpuDirectXNativeHandle("WebGPU.Texture3D", (IntPtr)texture3D.BackendTexture.TexturePtr);
+                return true;
+            case ProGpuDirectXTexture1D { BackingTexture.BackendTexture.TexturePtr: not null } texture1D:
+                handle = new ProGpuDirectXNativeHandle("WebGPU.Texture1D", (IntPtr)texture1D.BackingTexture.BackendTexture.TexturePtr);
+                return true;
             case ProGpuDirectXBuffer { BackendBuffer.BufferPtr: not null } buffer:
                 handle = new ProGpuDirectXNativeHandle("WebGPU.Buffer", (IntPtr)buffer.BackendBuffer.BufferPtr);
                 return true;
@@ -34,6 +40,12 @@ public sealed unsafe class ProGpuDirectXBackendInterop : IProGpuDirectXNativeInt
                 handle = new ProGpuDirectXNativeHandle("None", IntPtr.Zero);
                 return false;
         }
+    }
+
+    public bool TryGetSwapChainBackBufferHandle(ProGpuDirectXSwapChain swapChain, out ProGpuDirectXNativeHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(swapChain);
+        return TryGetNativeHandle(swapChain.BackBuffer, out handle);
     }
 
     public bool TryGetShaderHandle(ProGpuDirectXShader shader, out ProGpuDirectXNativeHandle handle)
@@ -88,6 +100,12 @@ public sealed unsafe class ProGpuDirectXBackendInterop : IProGpuDirectXNativeInt
             return true;
         }
 
+        if (view.Buffer?.BackendBuffer?.BufferPtr != null)
+        {
+            handle = new ProGpuDirectXNativeHandle("WebGPU.Buffer", (IntPtr)view.Buffer.BackendBuffer.BufferPtr);
+            return true;
+        }
+
         handle = new ProGpuDirectXNativeHandle("None", IntPtr.Zero);
         return false;
     }
@@ -99,6 +117,12 @@ public sealed unsafe class ProGpuDirectXBackendInterop : IProGpuDirectXNativeInt
         if (view.BackendTextureViewHandle != IntPtr.Zero)
         {
             handle = new ProGpuDirectXNativeHandle("WebGPU.TextureView", view.BackendTextureViewHandle);
+            return true;
+        }
+
+        if (view.Buffer?.BackendBuffer?.BufferPtr != null)
+        {
+            handle = new ProGpuDirectXNativeHandle("WebGPU.Buffer", (IntPtr)view.Buffer.BackendBuffer.BufferPtr);
             return true;
         }
 

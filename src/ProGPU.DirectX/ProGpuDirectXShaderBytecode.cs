@@ -130,6 +130,14 @@ public sealed record ProGpuDirectXShaderBytecodeInfo
         DxShaderStage stage,
         out IReadOnlyList<DxReflectedShaderBindingRequirement> requirements)
     {
+        return TryCreateBindingRequirements(stage, DxBindingLayoutMode.Flat512, out requirements);
+    }
+
+    public bool TryCreateBindingRequirements(
+        DxShaderStage stage,
+        DxBindingLayoutMode layoutMode,
+        out IReadOnlyList<DxReflectedShaderBindingRequirement> requirements)
+    {
         var entries = new List<DxReflectedShaderBindingRequirement>();
         var resourceCount = ResourceBindings.Count;
         for (var resourceIndex = 0; resourceIndex < resourceCount; resourceIndex++)
@@ -147,7 +155,7 @@ public sealed record ProGpuDirectXShaderBytecodeInfo
                 stage,
                 resource.BindPoint,
                 resource.BindCount,
-                ProGpuDirectXNativeBindingMap.GetNativeBinding(stage, kind, resource.BindPoint),
+                ProGpuDirectXNativeBindingMap.GetNativeBinding(stage, kind, resource.BindPoint, layoutMode),
                 resource.Type,
                 resource.ReturnType,
                 resource.Dimension,

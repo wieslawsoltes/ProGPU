@@ -16,7 +16,12 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
     internal ProGpuDirectXShader(ProGpuDirectXDevice device, DxShaderDescriptor descriptor)
     {
         _device = device;
-        Descriptor = descriptor with { EntryPoint = ResolveEntryPoint(descriptor) };
+        EffectiveBindingLayoutMode = descriptor.BindingLayoutMode ?? device.Capabilities.PreferredBindingLayoutMode;
+        Descriptor = descriptor with
+        {
+            EntryPoint = ResolveEntryPoint(descriptor),
+            BindingLayoutMode = EffectiveBindingLayoutMode
+        };
         ValidateDescriptor(Descriptor);
         SourceHash = ComputeSourceHash(Descriptor);
         BytecodeInfo = Descriptor.SourceKind == DxShaderSourceKind.HlslBytecode
@@ -30,6 +35,7 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
         ReflectedBindingRequirementsSupported = reflectedBindingRequirementsSupported;
         ReflectedBindingRequirementsFailureReason = reflectedBindingRequirementsFailureReason;
         BackendSource = ResolveBackendSource(Descriptor);
+        DeclaredNativeBindings = ExtractDeclaredNativeBindings(BackendSource);
 
         if (device.Context is { } context &&
             device.IsGpuBacked &&
@@ -40,6 +46,8 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
     }
 
     public DxShaderDescriptor Descriptor { get; }
+
+    public DxBindingLayoutMode EffectiveBindingLayoutMode { get; }
 
     public string EntryPoint => Descriptor.EntryPoint!;
 
@@ -57,6 +65,8 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
 
     public string? BackendSource { get; }
 
+    internal IReadOnlySet<uint> DeclaredNativeBindings { get; }
+
     internal bool UsesRwByteAddressBufferInterlockedCompareExchange =>
         BackendSource?.Contains("atomicCompareExchangeWeak(", StringComparison.Ordinal) == true;
 
@@ -69,6 +79,71 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
     public IntPtr BackendShaderModuleHandle => _backendShaderModule;
 
     internal ShaderModule* BackendShaderModule => (ShaderModule*)_backendShaderModule;
+
+    private static IReadOnlySet<uint> ExtractDeclaredNativeBindings(string? backendSource)
+    {
+        if (string.IsNullOrEmpty(backendSource))
+        {
+            return Array.Empty<uint>().ToHashSet();
+        }
+
+        var result = new HashSet<uint>();
+        var i = 0;
+        var len = backendSource.Length;
+        while (i < len)
+        {
+            if (backendSource[i] == '/' && i + 1 < len && backendSource[i + 1] == '/')
+            {
+                var nl = backendSource.IndexOf('\n', i + 2);
+                if (nl < 0)
+                {
+                    break;
+                }
+
+                i = nl + 1;
+                continue;
+            }
+
+            if (backendSource[i] == '/' && i + 1 < len && backendSource[i + 1] == '*')
+            {
+                var close = backendSource.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (close < 0)
+                {
+                    break;
+                }
+
+                i = close + 2;
+                continue;
+            }
+
+            if (backendSource[i] == '@' &&
+                i + 8 <= len &&
+                backendSource.AsSpan(i, 8).SequenceEqual("@binding"))
+            {
+                var cursor = i + 8;
+                while (cursor < len && char.IsWhiteSpace(backendSource[cursor]))
+                {
+                    cursor++;
+                }
+
+                if (cursor < len && backendSource[cursor] == '(')
+                {
+                    var end = backendSource.IndexOf(')', cursor + 1);
+                    if (end > cursor &&
+                        uint.TryParse(backendSource.AsSpan(cursor + 1, end - cursor - 1).Trim(), out var binding))
+                    {
+                        result.Add(binding);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+
+            i++;
+        }
+
+        return result;
+    }
 
     internal static ShaderModule* CreateWgslShaderModule(
         WgpuContext context,
@@ -181,7 +256,8 @@ public sealed unsafe class ProGpuDirectXShader : IDisposable
             return Array.Empty<DxReflectedShaderBindingRequirement>();
         }
 
-        if (!bytecodeInfo.TryCreateBindingRequirements(descriptor.Stage, out var requirements))
+        var layoutMode = descriptor.BindingLayoutMode ?? DxBindingLayoutMode.Flat512;
+        if (!bytecodeInfo.TryCreateBindingRequirements(descriptor.Stage, layoutMode, out var requirements))
         {
             supported = false;
             failureReason = "Shader bytecode contains unsupported resource binding types.";
@@ -327,6 +403,7 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
     private readonly IntPtr _frontFacingBackPipeline;
     private readonly IntPtr _frontFacingTrueShaderModule;
     private readonly IntPtr _frontFacingFalseShaderModule;
+    private readonly IntPtr _interfaceMatchedPixelShaderModule;
     private readonly string? _frontFacingEmulationFailureReason;
     private bool _isDisposed;
 
@@ -348,6 +425,9 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         ReflectedBindingRequirements = CombineReflectedBindingRequirements(
             descriptor.VertexShader,
             descriptor.PixelShader);
+        RequiredNativeBindings = CombineDeclaredNativeBindings(
+            descriptor.VertexShader,
+            descriptor.PixelShader);
         ReflectedBindingRequirementsSupported = AreReflectedBindingRequirementsSupported(
             descriptor.VertexShader,
             descriptor.PixelShader);
@@ -357,6 +437,23 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
 
         if (device.Context is { } context && device.IsGpuBacked)
         {
+            string? effectivePixelSource = descriptor.PixelShader?.BackendSource;
+            if (descriptor.VertexShader.BackendSource is { } vsSource &&
+                effectivePixelSource is not null &&
+                TryCreateInterfaceMatchedPixelShaderSource(
+                    vsSource,
+                    descriptor.VertexShader.EntryPoint,
+                    effectivePixelSource,
+                    descriptor.PixelShader!.EntryPoint,
+                    out var matchedPixelSource))
+            {
+                effectivePixelSource = matchedPixelSource;
+                _interfaceMatchedPixelShaderModule = (IntPtr)ProGpuDirectXShader.CreateWgslShaderModule(
+                    context,
+                    descriptor.PixelShader.Descriptor with { Label = $"{descriptor.PixelShader.Descriptor.Label} InterfaceMatched" },
+                    matchedPixelSource);
+            }
+
             if (descriptor.PixelShader is { UsesFragmentFrontFacingBuiltin: true } &&
                 !device.Capabilities.SupportsFragmentFrontFacingBuiltin)
             {
@@ -365,6 +462,7 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
                     descriptor,
                     EffectiveInputLayout,
                     PipelineKey,
+                    effectivePixelSource,
                     out _frontFacingFrontPipeline,
                     out _frontFacingBackPipeline,
                     out _frontFacingTrueShaderModule,
@@ -378,7 +476,14 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
                 return;
             }
 
-            _backendPipeline = (IntPtr)CreateBackendPipeline(context, descriptor, EffectiveInputLayout, PipelineKey);
+            _backendPipeline = (IntPtr)CreateBackendPipeline(
+                context,
+                descriptor,
+                EffectiveInputLayout,
+                PipelineKey,
+                pixelShaderModuleOverride: _interfaceMatchedPixelShaderModule != IntPtr.Zero
+                    ? (ShaderModule*)_interfaceMatchedPixelShaderModule
+                    : null);
         }
     }
 
@@ -397,6 +502,8 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
     internal IReadOnlyDictionary<uint, uint> InputSlotToBackendSlot { get; }
 
     public IReadOnlyList<DxReflectedShaderBindingRequirement> ReflectedBindingRequirements { get; }
+
+    internal IReadOnlySet<uint> RequiredNativeBindings { get; }
 
     public bool HasReflectedBindingRequirements => ReflectedBindingRequirements.Count > 0;
 
@@ -423,6 +530,19 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
     internal bool TryGetBackendVertexBufferSlot(uint directXInputSlot, out uint backendInputSlot)
     {
         return InputSlotToBackendSlot.TryGetValue(directXInputSlot, out backendInputSlot);
+    }
+
+    private static IReadOnlySet<uint> CombineDeclaredNativeBindings(
+        ProGpuDirectXShader vertexShader,
+        ProGpuDirectXShader? pixelShader)
+    {
+        var result = new HashSet<uint>(vertexShader.DeclaredNativeBindings);
+        if (pixelShader is not null)
+        {
+            result.UnionWith(pixelShader.DeclaredNativeBindings);
+        }
+
+        return result;
     }
 
     private static RenderPipeline* CreateBackendPipeline(
@@ -514,41 +634,57 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
             };
 
             FragmentState fragmentState = default;
-            BlendState blendState = default;
-            ColorTargetState colorTarget = default;
+            var targetCount = descriptor.PixelShader is null
+                ? 0
+                : descriptor.RenderTargetFormats is { Count: > 0 } mrtFormats
+                    ? Math.Min(8, mrtFormats.Count)
+                    : 1;
+            var blendStates = stackalloc BlendState[Math.Max(1, targetCount)];
+            var colorTargets = stackalloc ColorTargetState[Math.Max(1, targetCount)];
             if (descriptor.PixelShader is not null)
             {
-                var blendComponentColor = new BlendComponent
+                for (var t = 0; t < targetCount; t++)
                 {
-                    SrcFactor = ProGpuDirectXFormatConverter.ToBlendFactor(descriptor.BlendState.SourceColor),
-                    DstFactor = ProGpuDirectXFormatConverter.ToBlendFactor(descriptor.BlendState.DestinationColor),
-                    Operation = ProGpuDirectXFormatConverter.ToBlendOperation(descriptor.BlendState.ColorOperation)
-                };
-                var blendComponentAlpha = new BlendComponent
-                {
-                    SrcFactor = ProGpuDirectXFormatConverter.ToBlendFactor(descriptor.BlendState.SourceAlpha),
-                    DstFactor = ProGpuDirectXFormatConverter.ToBlendFactor(descriptor.BlendState.DestinationAlpha),
-                    Operation = ProGpuDirectXFormatConverter.ToBlendOperation(descriptor.BlendState.AlphaOperation)
-                };
-                blendState = new BlendState
-                {
-                    Color = blendComponentColor,
-                    Alpha = blendComponentAlpha
-                };
-                colorTarget = new ColorTargetState
-                {
-                    Format = ProGpuDirectXFormatConverter.ToTextureFormat(descriptor.RenderTargetFormat),
-                    Blend = descriptor.BlendState.EnableBlend ? &blendState : null,
-                    WriteMask = ProGpuDirectXFormatConverter.ToColorWriteMask(descriptor.BlendState.WriteMask)
-                };
+                    var rtFormat = descriptor.RenderTargetFormats is { Count: > 0 } mrt
+                        ? mrt[t]
+                        : descriptor.RenderTargetFormat;
+                    var rtBlend = descriptor.BlendState.IndependentBlendEnable &&
+                        descriptor.BlendState.RenderTargetBlendStates is { Count: > 0 } rtBlends &&
+                        t < rtBlends.Count
+                        ? rtBlends[t]
+                        : descriptor.BlendState;
+
+                    blendStates[t] = new BlendState
+                    {
+                        Color = new BlendComponent
+                        {
+                            SrcFactor = ProGpuDirectXFormatConverter.ToBlendFactor(rtBlend.SourceColor),
+                            DstFactor = ProGpuDirectXFormatConverter.ToBlendFactor(rtBlend.DestinationColor),
+                            Operation = ProGpuDirectXFormatConverter.ToBlendOperation(rtBlend.ColorOperation)
+                        },
+                        Alpha = new BlendComponent
+                        {
+                            SrcFactor = ProGpuDirectXFormatConverter.ToBlendFactor(rtBlend.SourceAlpha),
+                            DstFactor = ProGpuDirectXFormatConverter.ToBlendFactor(rtBlend.DestinationAlpha),
+                            Operation = ProGpuDirectXFormatConverter.ToBlendOperation(rtBlend.AlphaOperation)
+                        }
+                    };
+                    colorTargets[t] = new ColorTargetState
+                    {
+                        Format = ProGpuDirectXFormatConverter.ToTextureFormat(rtFormat),
+                        Blend = rtBlend.EnableBlend ? &blendStates[t] : null,
+                        WriteMask = ProGpuDirectXFormatConverter.ToColorWriteMask(rtBlend.WriteMask)
+                    };
+                }
+
                 fragmentState = new FragmentState
                 {
                     Module = pixelShaderModuleOverride != null
                         ? pixelShaderModuleOverride
                         : descriptor.PixelShader.BackendShaderModule,
                     EntryPoint = (byte*)fsEntryPtr,
-                    TargetCount = 1,
-                    Targets = &colorTarget
+                    TargetCount = (uint)targetCount,
+                    Targets = colorTargets
                 };
             }
 
@@ -576,6 +712,12 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
                 };
             }
 
+            var backendTopology = GetBackendPrimitiveTopology(descriptor);
+            var stripIndexFormat = backendTopology is PrimitiveTopology.LineStrip or PrimitiveTopology.TriangleStrip &&
+                descriptor.StripIndexFormat.HasValue
+                ? ProGpuDirectXFormatConverter.ToIndexFormat(descriptor.StripIndexFormat.Value)
+                : IndexFormat.Undefined;
+
             var pipelineDesc = new RenderPipelineDescriptor
             {
                 Label = (byte*)labelPtr,
@@ -583,8 +725,8 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
                 Vertex = vertexState,
                 Primitive = new PrimitiveState
                 {
-                    Topology = GetBackendPrimitiveTopology(descriptor),
-                    StripIndexFormat = IndexFormat.Undefined,
+                    Topology = backendTopology,
+                    StripIndexFormat = stripIndexFormat,
                     FrontFace = ProGpuDirectXFormatConverter.ToFrontFace(rasterizerState.FrontFace),
                     CullMode = ProGpuDirectXFormatConverter.ToCullMode(rasterizerState.CullMode)
                 },
@@ -592,8 +734,8 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
                 Multisample = new MultisampleState
                 {
                     Count = descriptor.SampleCount,
-                    Mask = 0xFFFFFFFF,
-                    AlphaToCoverageEnabled = false
+                    Mask = descriptor.SampleMask,
+                    AlphaToCoverageEnabled = descriptor.BlendState.AlphaToCoverageEnable
                 },
                 Fragment = descriptor.PixelShader is null ? null : &fragmentState
             };
@@ -617,11 +759,271 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         }
     }
 
+    private static bool TryCreateInterfaceMatchedPixelShaderSource(
+        string vertexSource,
+        string vertexEntryPoint,
+        string pixelSource,
+        string pixelEntryPoint,
+        out string matchedPixelSource)
+    {
+        matchedPixelSource = pixelSource;
+        var vertexOutputs = ExtractVertexOutputLocations(vertexSource, vertexEntryPoint);
+        if (vertexOutputs.Count == 0)
+        {
+            return false;
+        }
+
+        if (!TryFindFunctionSignature(pixelSource, pixelEntryPoint, out var openParenIndex, out var closeParenIndex))
+        {
+            return false;
+        }
+
+        var paramsText = pixelSource.Substring(openParenIndex + 1, closeParenIndex - openParenIndex - 1);
+        var consumedLocations = ExtractFragmentInputLocations(pixelSource, paramsText);
+
+        var missing = new List<(uint Location, string Type, bool IsFlat)>();
+        foreach (var pair in vertexOutputs)
+        {
+            if (!consumedLocations.Contains(pair.Key))
+            {
+                missing.Add((pair.Key, pair.Value.Type, pair.Value.IsFlat));
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return false;
+        }
+
+        missing.Sort(static (left, right) => left.Location.CompareTo(right.Location));
+        var injection = new StringBuilder();
+        var hasExistingParams = !string.IsNullOrWhiteSpace(paramsText);
+        var needsComma = hasExistingParams && !paramsText.TrimEnd().EndsWith(',');
+        for (var i = 0; i < missing.Count; i++)
+        {
+            var item = missing[i];
+            if (needsComma || i > 0)
+            {
+                injection.Append(", ");
+            }
+
+            injection.Append("@location(").Append(item.Location).Append(") ");
+            if (item.IsFlat || IsIntegerWgslType(item.Type))
+            {
+                injection.Append("@interpolate(flat) ");
+            }
+
+            injection.Append("_progpu_unused_loc").Append(item.Location).Append(": ").Append(item.Type);
+        }
+
+        matchedPixelSource = pixelSource.Insert(closeParenIndex, injection.ToString());
+        return true;
+    }
+
+    private static Dictionary<uint, (string Type, bool IsFlat)> ExtractVertexOutputLocations(
+        string vertexSource,
+        string vertexEntryPoint)
+    {
+        var result = new Dictionary<uint, (string Type, bool IsFlat)>();
+        if (!TryFindFunctionSignature(vertexSource, vertexEntryPoint, out _, out var closeParenIndex))
+        {
+            return result;
+        }
+
+        var braceIndex = vertexSource.IndexOf('{', closeParenIndex);
+        if (braceIndex < 0)
+        {
+            return result;
+        }
+
+        var returnClause = vertexSource.Substring(closeParenIndex + 1, braceIndex - closeParenIndex - 1);
+        var arrowIndex = returnClause.IndexOf("->", StringComparison.Ordinal);
+        if (arrowIndex < 0)
+        {
+            return result;
+        }
+
+        var returnType = returnClause[(arrowIndex + 2)..].Trim();
+        if (returnType.Contains("@location", StringComparison.Ordinal))
+        {
+            ParseLocationDeclarations(returnType, result);
+            return result;
+        }
+
+        var structName = ExtractLeadingIdentifier(returnType);
+        if (!string.IsNullOrEmpty(structName) &&
+            TryExtractStructBody(vertexSource, structName, out var structBody))
+        {
+            ParseLocationDeclarations(structBody, result);
+        }
+
+        return result;
+    }
+
+    private static HashSet<uint> ExtractFragmentInputLocations(string pixelSource, string paramsText)
+    {
+        var consumed = new HashSet<uint>();
+        var direct = new Dictionary<uint, (string Type, bool IsFlat)>();
+        ParseLocationDeclarations(paramsText, direct);
+        foreach (var loc in direct.Keys)
+        {
+            consumed.Add(loc);
+        }
+
+        // Also inspect any struct-typed parameter (`input: PixelInput`).
+        var segments = paramsText.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            if (seg.Contains("@location", StringComparison.Ordinal) ||
+                seg.Contains("@builtin", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var colon = seg.IndexOf(':');
+            if (colon < 0)
+            {
+                continue;
+            }
+
+            var typeName = ExtractLeadingIdentifier(seg[(colon + 1)..].Trim());
+            if (!string.IsNullOrEmpty(typeName) &&
+                TryExtractStructBody(pixelSource, typeName, out var structBody))
+            {
+                var fields = new Dictionary<uint, (string Type, bool IsFlat)>();
+                ParseLocationDeclarations(structBody, fields);
+                foreach (var loc in fields.Keys)
+                {
+                    consumed.Add(loc);
+                }
+            }
+        }
+
+        return consumed;
+    }
+
+    private static void ParseLocationDeclarations(
+        string text,
+        Dictionary<uint, (string Type, bool IsFlat)> output)
+    {
+        var matches = System.Text.RegularExpressions.Regex.Matches(
+            text,
+            @"@location\s*\(\s*(\d+)\s*\)([^,;\)]*)");
+        for (var i = 0; i < matches.Count; i++)
+        {
+            var match = matches[i];
+            if (!uint.TryParse(match.Groups[1].Value, out var loc))
+            {
+                continue;
+            }
+
+            var tail = match.Groups[2].Value;
+            var isFlat = tail.Contains("@interpolate", StringComparison.Ordinal) &&
+                tail.Contains("flat", StringComparison.Ordinal);
+            var colon = tail.IndexOf(':');
+            var rawType = colon >= 0 ? tail[(colon + 1)..] : tail;
+            // Strip any leading attributes before bare return type (e.g. `@location(0) @interpolate(flat) vec4<f32>`).
+            rawType = System.Text.RegularExpressions.Regex.Replace(rawType, @"@\w+\s*(?:\([^)]*\))?", string.Empty).Trim();
+            if (!string.IsNullOrEmpty(rawType))
+            {
+                output[loc] = (rawType, isFlat);
+            }
+        }
+    }
+
+    private static bool TryFindFunctionSignature(
+        string source,
+        string entryPoint,
+        out int openParenIndex,
+        out int closeParenIndex)
+    {
+        openParenIndex = -1;
+        closeParenIndex = -1;
+        var pattern = $@"\bfn\s+{System.Text.RegularExpressions.Regex.Escape(entryPoint)}\s*\(";
+        var match = System.Text.RegularExpressions.Regex.Match(source, pattern);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        openParenIndex = match.Index + match.Length - 1;
+        var depth = 0;
+        for (var i = openParenIndex; i < source.Length; i++)
+        {
+            if (source[i] == '(')
+            {
+                depth++;
+            }
+            else if (source[i] == ')')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    closeParenIndex = i;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryExtractStructBody(string source, string structName, out string body)
+    {
+        body = string.Empty;
+        var pattern = $@"\bstruct\s+{System.Text.RegularExpressions.Regex.Escape(structName)}\s*\{{";
+        var match = System.Text.RegularExpressions.Regex.Match(source, pattern);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var openBrace = match.Index + match.Length - 1;
+        var depth = 0;
+        for (var i = openBrace; i < source.Length; i++)
+        {
+            if (source[i] == '{')
+            {
+                depth++;
+            }
+            else if (source[i] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    body = source.Substring(openBrace + 1, i - openBrace - 1);
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string ExtractLeadingIdentifier(string text)
+    {
+        var i = 0;
+        while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
+        {
+            i++;
+        }
+
+        return i == 0 ? string.Empty : text[..i];
+    }
+
+    private static bool IsIntegerWgslType(string wgslType)
+    {
+        return wgslType.Contains("i32", StringComparison.Ordinal) ||
+            wgslType.Contains("u32", StringComparison.Ordinal);
+    }
+
     private static bool TryCreateFrontFacingEmulationPipelines(
         WgpuContext context,
         DxGraphicsPipelineDescriptor descriptor,
         ProGpuDirectXInputLayout? effectiveInputLayout,
         string pipelineKey,
+        string? effectivePixelSource,
         out IntPtr frontPipeline,
         out IntPtr backPipeline,
         out IntPtr trueShaderModule,
@@ -634,7 +1036,7 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         falseShaderModule = IntPtr.Zero;
         failureReason = null;
 
-        if (descriptor.PixelShader?.BackendSource is not { } pixelSource)
+        if ((effectivePixelSource ?? descriptor.PixelShader?.BackendSource) is not { } pixelSource)
         {
             failureReason = "Fragment front-facing emulation requires a translated WGSL pixel shader source.";
             return false;
@@ -659,7 +1061,7 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         {
             trueShaderModule = (IntPtr)ProGpuDirectXShader.CreateWgslShaderModule(
                 context,
-                descriptor.PixelShader.Descriptor with { Label = $"{descriptor.PixelShader.Descriptor.Label} FrontFacingTrue" },
+                descriptor.PixelShader!.Descriptor with { Label = $"{descriptor.PixelShader.Descriptor.Label} FrontFacingTrue" },
                 trueSource);
             if (trueShaderModule != IntPtr.Zero)
             {
@@ -678,7 +1080,7 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         {
             falseShaderModule = (IntPtr)ProGpuDirectXShader.CreateWgslShaderModule(
                 context,
-                descriptor.PixelShader.Descriptor with { Label = $"{descriptor.PixelShader.Descriptor.Label} FrontFacingFalse" },
+                descriptor.PixelShader!.Descriptor with { Label = $"{descriptor.PixelShader.Descriptor.Label} FrontFacingFalse" },
                 falseSource);
             if (falseShaderModule != IntPtr.Zero)
             {
@@ -814,10 +1216,17 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
             throw new ArgumentException("Graphics pipeline pixel shader must use the pixel shader stage.", nameof(descriptor));
         }
 
+        var hasMrtFormats = descriptor.RenderTargetFormats is { Count: > 0 };
         if (descriptor.PixelShader is not null &&
-            descriptor.RenderTargetFormat == DxResourceFormat.Unknown)
+            descriptor.RenderTargetFormat == DxResourceFormat.Unknown &&
+            !hasMrtFormats)
         {
             throw new ArgumentException("Graphics pipelines with a pixel shader require a render-target format.", nameof(descriptor));
+        }
+
+        if (descriptor.RenderTargetFormats is { Count: > 8 })
+        {
+            throw new ArgumentOutOfRangeException(nameof(descriptor), "Graphics pipelines support at most 8 color render-target formats.");
         }
 
         if (descriptor.SampleCount == 0)
@@ -832,7 +1241,7 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         }
 
         if (descriptor.DepthStencilState.StencilEnable &&
-            descriptor.DepthStencilFormat != DxResourceFormat.D24UnormS8UInt)
+            !ProGpuDirectXFormatConverter.HasStencilAspect(descriptor.DepthStencilFormat))
         {
             throw new ArgumentException("Stencil enabled pipelines require a stencil-capable depth-stencil format.", nameof(descriptor));
         }
@@ -887,6 +1296,9 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
         DxGraphicsPipelineDescriptor descriptor,
         ProGpuDirectXInputLayout? effectiveInputLayout)
     {
+        var rtFormatsKey = descriptor.RenderTargetFormats is { Count: > 0 } mrtFormats
+            ? string.Join(",", mrtFormats)
+            : descriptor.RenderTargetFormat.ToString();
         return string.Join(
             "|",
             descriptor.VertexShader.SourceHash,
@@ -895,9 +1307,11 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
             descriptor.PixelShader?.EntryPoint ?? "no-ps",
             effectiveInputLayout?.LayoutKey ?? "no-layout",
             descriptor.Topology,
-            descriptor.RenderTargetFormat,
+            descriptor.StripIndexFormat?.ToString() ?? "no-strip",
+            rtFormatsKey,
             descriptor.DepthStencilFormat,
             descriptor.SampleCount,
+            descriptor.SampleMask,
             descriptor.RasterizerState,
             descriptor.BlendState,
             descriptor.DepthStencilState);
@@ -1024,6 +1438,12 @@ public sealed unsafe class ProGpuDirectXGraphicsPipeline : IDisposable
             falseContext.QueueShaderModuleDisposal(_frontFacingFalseShaderModule);
         }
 
+        if (_interfaceMatchedPixelShaderModule != IntPtr.Zero &&
+            _device.Context is { IsDisposed: false } interfaceContext)
+        {
+            interfaceContext.QueueShaderModuleDisposal(_interfaceMatchedPixelShaderModule);
+        }
+
         _isDisposed = true;
     }
 }
@@ -1045,6 +1465,7 @@ public sealed unsafe class ProGpuDirectXComputePipeline : IDisposable
 
         PipelineKey = $"{descriptor.ComputeShader.SourceHash}|{descriptor.ComputeShader.EntryPoint}";
         ReflectedBindingRequirements = descriptor.ComputeShader.ReflectedBindingRequirements;
+        RequiredNativeBindings = descriptor.ComputeShader.DeclaredNativeBindings;
         ReflectedBindingRequirementsSupported = descriptor.ComputeShader.ReflectedBindingRequirementsSupported;
         ReflectedBindingRequirementsFailureReason = descriptor.ComputeShader.ReflectedBindingRequirementsFailureReason;
         if (device.Context is { } context && device.IsGpuBacked)
@@ -1069,6 +1490,8 @@ public sealed unsafe class ProGpuDirectXComputePipeline : IDisposable
     public string PipelineKey { get; }
 
     public IReadOnlyList<DxReflectedShaderBindingRequirement> ReflectedBindingRequirements { get; }
+
+    internal IReadOnlySet<uint> RequiredNativeBindings { get; }
 
     public bool HasReflectedBindingRequirements => ReflectedBindingRequirements.Count > 0;
 

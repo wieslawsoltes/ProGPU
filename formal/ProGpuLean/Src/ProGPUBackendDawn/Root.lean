@@ -76,4 +76,12 @@ theorem dawn_software_adapter_policy_sound (kind : Nat) :
   unfold dawnValidateSoftwareAdapter
   simp
 
+/-- Dawn extended render-pass indirect argument strides (DrawIndirect=16B, DrawIndexedIndirect=20B). -/
+def dawnIndirectDrawStride (isIndexed : Bool) : Nat :=
+  if isIndexed then 20 else 16
+
+theorem dawn_render_pass_extended_indirect_stride_aligned (isIndexed : Bool) :
+    dawnIndirectDrawStride isIndexed % 4 = 0 ∧ dawnIndirectDrawStride isIndexed ≥ 16 := by
+  cases isIndexed <;> decide
+
 end ProGpuLean.Src.ProGPUBackendDawn.Root

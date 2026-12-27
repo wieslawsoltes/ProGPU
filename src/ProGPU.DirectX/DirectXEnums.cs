@@ -31,7 +31,29 @@ public enum DxResourceFormat
     R32G32B32A32UInt,
     R32G32B32A32SInt,
     D24UnormS8UInt,
-    D32Float
+    D32Float,
+    R8G8Unorm,
+    R16Unorm,
+    R16UInt,
+    R16SInt,
+    R16G16Float,
+    R16G16B16A16Float,
+    R16G16B16A16Unorm,
+    R10G10B10A2Unorm,
+    R11G11B10Float,
+    D16Unorm,
+    D32FloatS8X24UInt,
+    BC1Unorm,
+    BC1UnormSrgb,
+    BC2Unorm,
+    BC2UnormSrgb,
+    BC3Unorm,
+    BC3UnormSrgb,
+    BC4Unorm,
+    BC5Unorm,
+    BC6HUf16,
+    BC7Unorm,
+    BC7UnormSrgb
 }
 
 public enum DxShaderStage
@@ -61,6 +83,12 @@ public enum DxShaderSourceKind
     HlslBytecode
 }
 
+public enum DxBindingLayoutMode
+{
+    Flat512,
+    CompactWebGpu
+}
+
 public enum DxPrimitiveTopology
 {
     Undefined,
@@ -82,7 +110,8 @@ public enum DxBufferUsage
     ShaderResource = 1 << 4,
     UnorderedAccess = 1 << 5,
     CopySource = 1 << 6,
-    CopyDestination = 1 << 7
+    CopyDestination = 1 << 7,
+    IndirectArguments = 1 << 8
 }
 
 [Flags]
@@ -125,7 +154,15 @@ public enum DxTextureUsage
 public enum DxPresentMode
 {
     Immediate,
-    Fifo
+    Fifo,
+    Mailbox
+}
+
+public enum DxSwapChainColorSpace
+{
+    Srgb,
+    Hdr10Pq,
+    ScRgbLinear
 }
 
 public enum DxIndexFormat
@@ -209,7 +246,9 @@ public enum DxBlendFactor
     DestinationColor,
     InverseDestinationColor,
     DestinationAlpha,
-    InverseDestinationAlpha
+    InverseDestinationAlpha,
+    BlendFactor,
+    InverseBlendFactor
 }
 
 public enum DxBlendOperation
@@ -238,7 +277,11 @@ public enum DxResourceViewDimension
     Buffer,
     Texture2D,
     Texture2DArray,
-    Texture3D
+    Texture3D,
+    Texture1D,
+    TextureCube,
+    TextureCubeArray,
+    Texture2DMS
 }
 
 public enum DxUnorderedAccessViewAccess
