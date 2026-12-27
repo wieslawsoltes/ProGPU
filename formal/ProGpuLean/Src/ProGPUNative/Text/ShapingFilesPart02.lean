@@ -209,43 +209,33 @@ theorem shaping_progpu_native_vowel_constraints_internal_module_exports_contract
     ProGpuLean.Core.Models.FileInvariants.sliceSafe (off + subOff) subLen total :=
   ⟨by decide, rfl, ProGpuLean.Core.Models.FileInvariants.subslice_safe h1 h2⟩
 
-/-- The positional forms that the Universal Shaping Engine gives a glyph
-    (`progpu_native_open_type_use.cpp`). -/
-inductive UseForm where
-  | none | isolated | initial | medial | final
-  deriving DecidableEq, Repr
+/-- Positional forms for USE (`progpu_native_open_type_use.cpp`). -/
+inductive UseForm where | none | isolated | initial | medial | final deriving DecidableEq, Repr
 
-/-- The feature bit of a form (`use_isolated_feature` ... `use_final_feature`); bit 1 is the repha. -/
+/-- Feature bit of a form (`use_isolated_feature` ... `use_final_feature`); bit 1 is repha. -/
 def useFormBit : UseForm → Nat
   | .none => 0 | .isolated => 2 | .initial => 4 | .medial => 8 | .final => 16
 
-/-- The form of a joining action (`move_joining_forms`): isolated 0, final 1, medial 4, initial 6. No other
-    action, such as none (7) or a stretch (8, 9), is a form. -/
+/-- Form of a joining action (`move_joining_forms`): isolated 0, final 1, medial 4, initial 6. -/
 def useFormOfJoiningAction : Nat → UseForm
   | 0 => .isolated | 1 => .final | 4 => .medial | 6 => .initial | _ => .none
 
-/-- One more syllable in a row (`assign_syllable_forms`): the form that the previous syllable changes to,
-    and the form of the new one. `none` says that there is no previous syllable to join. -/
+/-- One more syllable in a row (`assign_syllable_forms`): previous updated form and new form. -/
 def useJoinSyllable : UseForm → UseForm × UseForm
-  | .none => (.none, .isolated)
-  | .final => (.medial, .final)
-  | _ => (.initial, .final)
+  | .none => (.none, .isolated) | .final => (.medial, .final) | _ => (.initial, .final)
 
-/-- The forms of a row of syllables after one more. -/
+/-- Forms of a row of syllables after appending one more. -/
 def useAppendSyllable (forms : List UseForm) : List UseForm :=
   match forms.reverse with
   | [] => [(useJoinSyllable .none).2]
   | last :: rest => rest.reverse ++ [(useJoinSyllable last).1, (useJoinSyllable last).2]
 
-/-- The forms of a row of `count` syllables. -/
+/-- Forms of a row of `count` syllables. -/
 def useRowForms : Nat → List UseForm
-  | 0 => []
-  | count + 1 => useAppendSyllable (useRowForms count)
+  | 0 => [] | count + 1 => useAppendSyllable (useRowForms count)
 
-/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp`: the four form bits are distinct, are
-    not the repha bit, fit the seven feature bits and stay below the joining action in bit 28; each joining
-    form has its own bit and no other action has one; a syllable alone is isolated, and a row of syllables is
-    an initial one, medial ones and a final one. -/
+/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_open_type_use.cpp`: USE form bits are distinct and below bit 28;
+    joining actions map cleanly; a single syllable is isolated and rows are initial, medial..., final. -/
 theorem shaping_progpu_native_open_type_use_positional_forms (form : UseForm) :
     ProGpuLean.Core.Models.FileInvariants.allDistinctNat
       [1, useFormBit .isolated, useFormBit .initial, useFormBit .medial, useFormBit .final] = true ∧
@@ -256,9 +246,39 @@ theorem shaping_progpu_native_open_type_use_positional_forms (form : UseForm) :
     (useJoinSyllable form).2 ≠ .none ∧
     useRowForms 1 = [.isolated] ∧ useRowForms 2 = [.initial, .final] ∧
     useRowForms 4 = [.initial, .medial, .medial, .final] := by
-  refine ⟨by decide, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl⟩
-  · cases form <;> decide
-  · cases form <;> decide
-  · cases form <;> decide
+  refine ⟨by decide, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl⟩ <;> cases form <;> decide
+
+/-- Direction of a shaping run (`shaping_direction`); `unspecified` uses the script's default. -/
+inductive RunDirection where
+  | unspecified | leftToRight | rightToLeft | topToBottom | bottomToTop deriving DecidableEq, Repr
+
+/-- The 36 Unicode 17 RTL scripts (`rtl_scripts` in `resolve_direction`). -/
+def rightToLeftScripts : List String :=
+  ["arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg", "cprt", "khar",
+   "phnx", "lydi", "avst", "armi", "phli", "prti", "sarb", "orkh", "samr",
+   "mand", "merc", "mero", "mani", "mend", "nbat", "narb", "palm", "phlp",
+   "hatr", "sogo", "sogd", "elym", "chrs", "yezi", "ougr", "gara", "sidt"]
+
+/-- `resolve_direction`: an explicit direction stays; otherwise the script decides. -/
+def resolveRunDirection (requested : RunDirection) (script : String) : RunDirection :=
+  if requested ≠ .unspecified then requested
+  else if script ∈ rightToLeftScripts then .rightToLeft else .leftToRight
+
+/-- `src/ProGPU.Native/src/Text/Shaping/progpu_native_shaping_route.cpp`: 36 unique RTL scripts; explicit direction
+    is preserved; unspecified resolves to rightToLeft iff in `rightToLeftScripts`. -/
+theorem shaping_progpu_native_shaping_route_default_direction (requested : RunDirection) (script : String) :
+    rightToLeftScripts.length = 36 ∧ rightToLeftScripts.Nodup ∧
+    (requested ≠ .unspecified → resolveRunDirection requested script = requested) ∧
+    resolveRunDirection .unspecified script ≠ .unspecified ∧
+    (resolveRunDirection .unspecified script = .rightToLeft ↔ script ∈ rightToLeftScripts) ∧
+    resolveRunDirection .unspecified "mand" = .rightToLeft ∧
+    resolveRunDirection .unspecified "phnx" = .rightToLeft ∧
+    resolveRunDirection .unspecified "latn" = .leftToRight ∧
+    resolveRunDirection .unspecified "mong" = .leftToRight ∧
+    resolveRunDirection .unspecified "runr" = .leftToRight := by
+  refine ⟨rfl, by decide, ?_, ?_, ?_, by decide, by decide, by decide, by decide, by decide⟩
+  · intro hrequested; simp [resolveRunDirection, hrequested]
+  · unfold resolveRunDirection; by_cases hmember : script ∈ rightToLeftScripts <;> simp [hmember]
+  · unfold resolveRunDirection; by_cases hmember : script ∈ rightToLeftScripts <;> simp [hmember]
 
 end ProGpuLean.Src.ProGPUNative.Text.ShapingFilesPart02

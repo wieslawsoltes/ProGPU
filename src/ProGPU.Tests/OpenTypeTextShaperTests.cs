@@ -298,6 +298,30 @@ public sealed class OpenTypeTextShaperTests
     }
 
     [Theory]
+    [InlineData("\u0800\u0801", 1)] // Samaritan
+    [InlineData("\u0840\u0841", 1)] // Mandaic
+    [InlineData("\U00010900\U00010901", 2)] // Phoenician
+    [InlineData("\U00010B00\U00010B01", 2)] // Avestan
+    [InlineData("\U00010AC0\U00010AC1", 2)] // Manichaean
+    [InlineData("\U0001E800\U0001E801", 2)] // Mende Kikakui
+    public void InferredDirectionOfARightToLeftScriptIsRightToLeft(string text, int secondCluster)
+    {
+        IReadOnlyList<ShapedGlyph> glyphs = OpenTypeTextShaper.Shape(text, InterFontFamily.Regular, 32f);
+
+        Assert.Equal(new[] { secondCluster, 0 }, glyphs.Select(static glyph => glyph.Cluster));
+    }
+
+    [Theory]
+    [InlineData("\u1820\u1821")] // Mongolian
+    [InlineData("\u16A0\u16A1")] // Runic
+    public void InferredDirectionOfOtherScriptsIsLeftToRight(string text)
+    {
+        IReadOnlyList<ShapedGlyph> glyphs = OpenTypeTextShaper.Shape(text, InterFontFamily.Regular, 32f);
+
+        Assert.Equal(new[] { 0, 1 }, glyphs.Select(static glyph => glyph.Cluster));
+    }
+
+    [Theory]
     [InlineData(ShapingDirection.TopToBottom)]
     [InlineData(ShapingDirection.BottomToTop)]
     public void TextLayoutAdvancesVerticalRunsOnTheYAxis(ShapingDirection direction)
