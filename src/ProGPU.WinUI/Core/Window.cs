@@ -237,7 +237,7 @@ public class Window : DependencyObject
         {
             _nativeWindowState = value;
             if (_silkWindow is not null)
-                _silkWindow.WindowState = value;
+                _silkWindow.WindowState = NativeFullscreen.Resolve(value);
         }
     }
 
@@ -493,7 +493,7 @@ public class Window : DependencyObject
             new Windows.Graphics.PointInt32(
                 _silkWindow.Position.X,
                 _silkWindow.Position.Y));
-        _silkWindow.WindowState = _nativeWindowState;
+        _silkWindow.WindowState = NativeFullscreen.Resolve(_nativeWindowState);
         WindowManager.Register(this);
         UpdateBounds(_silkWindow.Size.X, _silkWindow.Size.Y);
         NotifyHostVisibilityChanged(true);

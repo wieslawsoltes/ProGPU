@@ -69,7 +69,7 @@
     {
       "path": "src/ProGPU.Backend",
       "domain": "backendsRuntime",
-      "fileCount": 151,
+      "fileCount": 155,
       "primaryLaw": "ProGpuLean.Src.ProGPUBackend.Root.webgpu_aligned_readback_encloses"
     },
     {
@@ -525,7 +525,7 @@
     {
       "path": "src/ProGPU.Tests",
       "domain": "samplesTestsBench",
-      "fileCount": 483,
+      "fileCount": 484,
       "primaryLaw": "ProGpuLean.Src.ProGPUTests.Root.binary_glyph_visit_trace_lane_bounds"
     },
     {
