@@ -4,6 +4,7 @@ namespace ProGpuLean.Registry.SamplesTestsBenchPart04
 open ProGpuLean.Core.LawEntry
 
 def laws : List LawEntry := [
+  LawEntry.mk "ProGpuLean.Src.ProGPUTests.RootFilesPart16.glyph_curve_crossing_raster_tests_closed_contour_leaves_no_winding" "samplesTestsBench" "src/ProGPU.Tests/GlyphCurveCrossingRasterTests.cs" "L53-L66" "GlyphCurveCrossingRasterTests.cs: a closed glyph contour crosses a sample row once in each direction or not at all, so the winding left of it is zero.",
   LawEntry.mk "ProGpuLean.Src.ProGPUTests.RootFilesPart17.windows_dpi_awareness_tests_windows_dpi_awareness_tests_type_contract" "samplesTestsBench" "src/ProGPU.Tests/WindowsDpiAwarenessTests.cs" "L6-L31" "WindowsDpiAwarenessTests.cs (`WindowsDpiAwarenessTests` + 0 more): 1 distinct declared types satisfy PropSlot state-update & reset laws.",
   LawEntry.mk "ProGpuLean.Src.ProGPUTests.RootFilesPart17.windows_gdi_bitmap_tests_lifecycle_close_fail_closed" "samplesTestsBench" "src/ProGPU.Tests/WindowsGdiBitmapTests.cs" "L125-L145" "WindowsGdiBitmapTests.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
   LawEntry.mk "ProGpuLean.Src.ProGPUTests.RootFilesPart17.windows_media_provider_contract_tests_lifecycle_close_fail_closed" "samplesTestsBench" "src/ProGPU.Tests/WindowsMediaProviderContractTests.cs" "L675-L695" "WindowsMediaProviderContractTests.cs: resource lifecycle closes fail-closed, strictly advances generation, and keeps repeated close closed.",
