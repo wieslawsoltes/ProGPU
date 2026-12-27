@@ -24457,6 +24457,41 @@
       "law": "ProGpuLean.Src.ProGPURust.Browser.Root.rust_browser_canonical_shader_inventory_count",
       "pattern": "check\\(shaders\\s*===\\s*53,",
       "description": "Browser WebGPU shader validation verifies all 53 canonical WGSL modules on PR #608."
+    },
+    {
+      "id": "rust_bindings.hdr_fsr_color_vision_setters",
+      "file": "bindings/rust/progpu-native/src/gaming.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_hdr_fsr_color_vision_discriminants_valid",
+      "pattern": "progpu_native_engine_set_hdr_options\\(",
+      "description": "Safe Rust gaming bindings wrap HDR10/scRGB, FSR 4.1.2, and color-vision post-process configuration."
+    },
+    {
+      "id": "rust_bindings_sys.hdr_fsr_color_vision_abi",
+      "file": "bindings/rust/progpu-native-sys/src/gaming.rs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_hdr_fsr_color_vision_discriminants_valid",
+      "pattern": "pub\\s+const\\s+PROGPU_NATIVE_HDR_COLOR_SPACE_HDR10_PQ_BT2020:\\s*u32\\s*=\\s*2",
+      "description": "Rust FFI bindings expose exact HDR color space, FSR mode, and CVD option structs."
+    },
+    {
+      "id": "managed_native.hdr_fsr_color_vision_pinvokes",
+      "file": "src/ProGPU.Backend.Native/NativeMethods.cs",
+      "law": "ProGpuLean.Src.ProGPURust.NativeScene.EngineFiles.engine_hdr_fsr_color_vision_discriminants_valid",
+      "pattern": "progpu_native_engine_set_hdr_options",
+      "description": "Managed NativeMethods exposes HDR, FSR upscale, and color-vision P/Invoke entry points."
+    },
+    {
+      "id": "native_include.hdr_fsr_color_vision_header",
+      "file": "src/ProGPU.Native/include/progpu_native_dx12.h",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.hdr_composite_paper_white_and_pq_bounds",
+      "pattern": "progpu_native_hdr_options",
+      "description": "Native DX12/engine headers declare HDR10/scRGB, FSR reactive mask, and CVD ABI structures."
+    },
+    {
+      "id": "native_backend.hdr_fsr_color_vision_dx12",
+      "file": "src/ProGPU.Native/src/Backend/progpu_native_dx12.cpp",
+      "law": "ProGpuLean.Src.ProGPUNative.Shaders.RootPart01.hdr_composite_paper_white_and_pq_bounds",
+      "pattern": "progpu_native_hdr_options",
+      "description": "Native DX12 backend enforces HDR/FSR/CVD state invariants and paper-white clamping."
     }
   ]
 }
