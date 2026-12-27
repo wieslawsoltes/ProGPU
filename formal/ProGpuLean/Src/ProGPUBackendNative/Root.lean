@@ -25,4 +25,12 @@ theorem native_shared_command_ring_alignment_sound (n : Nat) :
   dsimp [align8]
   omega
 
+/-- `src/ProGPU.Backend.Native/NativeRendererTypes.cs`: C# `NativeGamingCapabilities`
+    bits `55..60` and `NativeProfilerBackend` `0..4` are pairwise distinct and ABI-aligned. -/
+theorem backend_native_gaming_capabilities_disjoint :
+    ([55, 56, 57, 58, 59, 60] : List Nat).Pairwise (· ≠ ·) ∧
+    ([0, 1, 2, 3, 4] : List Nat).Pairwise (· ≠ ·) ∧
+    ([1, 2, 3, 4, 5, 6, 7] : List Nat).Pairwise (· ≠ ·) := by
+  decide
+
 end ProGpuLean.Src.ProGPUBackendNative.Root

@@ -7,6 +7,42 @@ pub const BACKEND_ABI_WGPU_NATIVE_2024_05: u32 = 1;
 pub const BACKEND_ABI_DAWN_WEBSCENE_2026_07: u32 = 2;
 /// Provider identifier for the browser WebGPU ABI.
 pub const BACKEND_ABI_BROWSER_WEBGPU_2025_10: u32 = 3;
+/// Provider identifier for the native DirectX 12 (PC Agility SDK / Xbox d3d12_x) RHI ABI.
+pub const BACKEND_ABI_D3D12_2026_12: u32 = 4;
+/// Provider identifier for the native Vulkan external command-buffer RHI ABI.
+pub const BACKEND_ABI_VULKAN_2026_12: u32 = 5;
+/// Provider identifier for the native Metal external command-buffer RHI ABI.
+pub const BACKEND_ABI_METAL_2026_12: u32 = 6;
+/// Provider identifier for the NDA-free Closed-Console Partner Custom RHI SPI.
+pub const BACKEND_ABI_CUSTOM_SPI_2026_12: u32 = 7;
+/// Adapter ABI version for `progpu_native_dx12.h`.
+pub const DX12_ADAPTER_ABI_VERSION: u32 = 1;
+/// Adapter ABI version for `progpu_native_rhi_interop.h`.
+pub const RHI_INTEROP_ABI_VERSION: u32 = 1;
+/// Closed-console partner custom RHI SPI version.
+pub const RHI_CUSTOM_SPI_VERSION: u32 = 1;
+/// Capability bitmask for native DirectX 12 execution.
+pub const CAPABILITY_D3D12_NATIVE: u64 = 1u64 << 55;
+/// Capability bitmask for inline host engine command-list / command-buffer injection.
+pub const CAPABILITY_EXTERNAL_COMMAND_LIST: u64 = 1u64 << 56;
+/// Capability bitmask for Xbox Series X|S `d3d12_x` / `PresentX` shim support.
+pub const CAPABILITY_XBOX_GDKX_SHIM: u64 = 1u64 << 57;
+/// Capability bitmask for VRAM memory budget governance and suspend trimming.
+pub const CAPABILITY_MEMORY_BUDGET_GOVERNANCE: u64 = 1u64 << 58;
+/// Capability bitmask for zero-allocation steady-state frame ring mode.
+pub const CAPABILITY_ZERO_ALLOC_FRAME_MODE: u64 = 1u64 << 59;
+/// Capability bitmask for closed-console partner custom RHI SPI support.
+pub const CAPABILITY_CUSTOM_RHI_SPI: u64 = 1u64 << 60;
+/// Profiler backend constant: disabled.
+pub const PROFILER_NONE: u32 = 0;
+/// Profiler backend constant: PIX for Windows / Xbox.
+pub const PROFILER_PIX: u32 = 1;
+/// Profiler backend constant: RenderDoc.
+pub const PROFILER_RENDERDOC: u32 = 2;
+/// Profiler backend constant: Tracy.
+pub const PROFILER_TRACY: u32 = 3;
+/// Profiler backend constant: custom host callback.
+pub const PROFILER_CUSTOM: u32 = 4;
 /// Magic word at the beginning of a native scene stream.
 pub const SCENE_STREAM_MAGIC: u32 = 827541328;
 /// Version in the canonical scene stream header.
@@ -921,3 +957,17 @@ pub const PATH_BOOLEAN_WINDING_ADD: u32 = 8;
 pub const PATH_BOOLEAN_WINDING_NEGATE: u32 = 9;
 /// Begin-frame availability flag for a valid damage rectangle.
 pub const SCENE_FRAME_DAMAGE_RECT_AVAILABLE: u32 = 1;
+/// Native target format identifier for linear extended-range scRGB (`RGBA16_FLOAT`).
+pub const TEXTURE_FORMAT_RGBA16_FLOAT: u32 = 5;
+/// Native target format identifier for HDR10 ST.2084 PQ BT.2020 (`RGB10A2_UNORM`).
+pub const TEXTURE_FORMAT_RGB10A2_UNORM: u32 = 6;
+/// Native engine capability mask for HDR compositing (`scRGB` & `HDR10 PQ`).
+pub const CAPABILITY_HDR_COMPOSITING: u64 = 1u64 << 61;
+/// Native engine capability mask for AMD FSR 4.1.2 / Lite & Frame-Gen HUD-less overlay.
+pub const CAPABILITY_FSR_UPSCALING_OVERLAY: u64 = 1u64 << 62;
+/// Native engine capability mask for zero-copy dual-plane NV12 & P010 HDR10 video import.
+pub const CAPABILITY_NV12_P010_VIDEO_IMPORT: u64 = 1u64 << 63;
+/// Scene image flag selecting dual-plane 8-bit 4:2:0 NV12 video sampling.
+pub const SCENE_IMAGE_NV12: u32 = 1u32 << 9;
+/// Scene image flag selecting dual-plane 10-bit HDR10 4:2:0 P010 video sampling.
+pub const SCENE_IMAGE_P010: u32 = 1u32 << 10;
