@@ -177,6 +177,36 @@
       "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.halfplane_i32_no_overflow"
     },
     {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_part_crossing_direction",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "select\\(-1, 1, startBelow\\)\\);",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_part_shares_end",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "startBelow = endBelow;",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_part_side_test",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "if \\(startBelow != endBelow\\) \\{",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_backend.pro_gpu_backend_cubic_three_parts",
+      "file": "src/ProGPU.Backend/Shaders/PathRasterizerCommon.wgsl",
+      "pattern": "for \\(var part = 0u; part < 3u; part = part \\+ 1u\\) \\{",
+      "law": "ProGpuLean.Src.ProGPUBackend.ShadersPart05.cubic_row_winding_depends_only_on_ends"
+    },
+    {
+      "id": "src.pro_gpu_tests.pro_gpu_tests_curve_crossing_raster_tests",
+      "file": "src/ProGPU.Tests/CurveCrossingRasterTests.cs",
+      "pattern": "private static void AssertClosed\\(byte\\[\\] coverage, List<float> starts\\)",
+      "law": "ProGpuLean.Src.ProGPUTests.RootFilesPart17.curve_crossing_raster_tests_closed_contour_leaves_no_winding"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_rgb_fir5",
       "file": "src/ProGPU.Backend/Shaders/GlyphRgbRasterizer.wgsl",
       "pattern": "208u\\s*\\*\\s*center\\s*\\+\\s*24u\\s*\\*\\s*before\\s*\\+\\s*24u\\s*\\*\\s*after\\s*\\+\\s*128u",
