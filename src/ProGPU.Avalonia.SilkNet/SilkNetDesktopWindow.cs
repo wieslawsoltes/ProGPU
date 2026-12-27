@@ -346,7 +346,7 @@ public sealed class WindowImpl :
             if (_window is not null)
             {
                 _windowController?.PrepareForStateTransition();
-                _window.WindowState = ToSilkState(value);
+                _window.WindowState = NativeFullscreen.Resolve(ToSilkState(value));
             }
         }
     }

@@ -28,6 +28,7 @@ internal sealed class MacOsNativeWindowPlatform : GlfwNativeWindowPlatform
         : base(window)
     {
         _nsWindow = nsWindow;
+        CocoaGlfwRepairs.Install();
     }
 
     public override NativeWindowHandle Handle => new(NativeWindowKind.Cocoa, _nsWindow, 0, "NSWindow");
