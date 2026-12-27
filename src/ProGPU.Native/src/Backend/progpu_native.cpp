@@ -2,6 +2,11 @@
 #if defined(PROGPU_NATIVE_BROWSER)
 #include "progpu_native_browser.h"
 #endif
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+#include "progpu_native_browser_bridge.h"
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 #include "progpu_native_frame_execution.hpp"
 #include "progpu_native_device_recovery.hpp"
 #include "progpu_native_gpu_records.hpp"
@@ -49,7 +54,8 @@ constexpr bool valid_engine_flags(std::uint64_t flags) noexcept {
         PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
         PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
         PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
-        PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER;
+        PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER |
+        PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
     return (flags & ~supported_flags) == 0U &&
         std::popcount(flags & glyph_flags) <= 1 &&
         std::popcount(flags & (PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
@@ -88,6 +94,21 @@ progpu_native_status create_engine(
         result->device = device;
         result->queue = queue;
         result->target_format = target_format;
+#if defined(PROGPU_NATIVE_BROWSER_BRIDGE)
+        if (progpu_native_browser_bridge_supports_compute() == 0) {
+            engine_flags |= PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
+        }
+#elif defined(__EMSCRIPTEN__)
+        const int device_supports_compute = EM_ASM_INT({
+            return (typeof Module !== 'undefined' &&
+                    Module.preinitializedWebGPUDevice &&
+                    Module.preinitializedWebGPUDevice.supportsCompute === false)
+                ? 0 : 1;
+        });
+        if (device_supports_compute == 0) {
+            engine_flags |= PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK;
+        }
+#endif
         result->engine_flags = engine_flags;
         if ((engine_flags & PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER) != 0U) {
             result->path_atlas_size = 512U;
@@ -496,12 +517,14 @@ progpu_native_status progpu_native_browser_engine_create(
             PROGPU_NATIVE_BROWSER_ADAPTER_ABI_VERSION ||
         options->reserved0 != 0U || options->reserved1 != 0U ||
         (options->flags & ~static_cast<std::uint64_t>(
+            PROGPU_NATIVE_ENGINE_GLYPH_RASTER_SHADER_FALLBACK |
             PROGPU_NATIVE_ENGINE_IMAGE_EXPLICIT_SHADER_SAMPLING |
             PROGPU_NATIVE_ENGINE_IMAGE_REQUIRE_NATIVE_SAMPLING |
             PROGPU_NATIVE_ENGINE_ORDERED_HIT_QUERIES |
             PROGPU_NATIVE_ENGINE_GROUPS_BEFORE_ROOT_PASS |
             PROGPU_NATIVE_ENGINE_TRUSTED_SCENE_STREAM |
-            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER)) != 0U ||
+            PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER |
+            PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK)) != 0U ||
         !valid_engine_flags(options->flags) ||
         options->device == 0U ||
         options->queue == 0U ||
@@ -1919,6 +1942,187 @@ size_t progpu_native_engine_get_last_error(
         destination[copy_size] = '\0';
     }
     return required;
+}
+
+uint32_t progpu_native_adapter_identify_software_driver(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id) {
+    if (adapter_type != static_cast<uint32_t>(PROGPU_NATIVE_ADAPTER_CPU)) {
+        return static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_NONE);
+    }
+    auto contains_ci = [](const char* haystack, const char* needle) noexcept -> bool {
+        if (haystack == nullptr || needle == nullptr || *needle == '\0') {
+            return false;
+        }
+        const std::size_t nlen = std::strlen(needle);
+        for (const char* p = haystack; *p != '\0'; ++p) {
+            std::size_t i = 0U;
+            while (i < nlen && p[i] != '\0') {
+                unsigned char a = static_cast<unsigned char>(p[i]);
+                unsigned char b = static_cast<unsigned char>(needle[i]);
+                if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a + ('a' - 'A'));
+                if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b + ('a' - 'A'));
+                if (a != b) break;
+                ++i;
+            }
+            if (i == nlen) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (driver_id == 39U ||
+        contains_ci(adapter_name, "vrooom") ||
+        contains_ci(driver_description, "vrooom")) {
+        return static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM);
+    }
+    if (contains_ci(adapter_name, "lavapipe") ||
+        contains_ci(adapter_name, "llvmpipe") ||
+        contains_ci(driver_description, "lavapipe") ||
+        contains_ci(driver_description, "llvmpipe")) {
+        return static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE);
+    }
+    if (contains_ci(adapter_name, "warp") ||
+        contains_ci(adapter_name, "microsoft basic render") ||
+        contains_ci(driver_description, "warp") ||
+        contains_ci(driver_description, "microsoft basic render")) {
+        return static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_MICROSOFT_WARP);
+    }
+    if (contains_ci(adapter_name, "swiftshader") ||
+        contains_ci(driver_description, "swiftshader")) {
+        return static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_SWIFTSHADER);
+    }
+    return static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_OTHER);
+}
+
+int32_t progpu_native_adapter_score_candidate(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id,
+    uint8_t force_fallback_adapter,
+    uint32_t software_driver_preference) {
+    const bool forced = force_fallback_adapter != 0U;
+    const uint32_t driver = progpu_native_adapter_identify_software_driver(
+        adapter_type,
+        adapter_name,
+        driver_description,
+        driver_id);
+
+    if (forced) {
+        if (software_driver_preference ==
+                static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW) ||
+            adapter_type != static_cast<uint32_t>(PROGPU_NATIVE_ADAPTER_CPU)) {
+            return -1;
+        }
+        if (software_driver_preference ==
+            static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM)) {
+            return driver == static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM)
+                ? 100
+                : -1;
+        }
+        if (software_driver_preference ==
+            static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE)) {
+            return driver == static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE)
+                ? 100
+                : -1;
+        }
+        switch (driver) {
+            case PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM: return 60;
+            case PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE: return 50;
+            case PROGPU_NATIVE_SOFTWARE_KIND_MICROSOFT_WARP: return 40;
+            case PROGPU_NATIVE_SOFTWARE_KIND_SWIFTSHADER: return 30;
+            default: return 20;
+        }
+    }
+
+    if (adapter_type == static_cast<uint32_t>(PROGPU_NATIVE_ADAPTER_CPU)) {
+        if (software_driver_preference ==
+            static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_DRIVER_DISALLOW)) {
+            return -1;
+        }
+        if (software_driver_preference ==
+            static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_VROOOM)) {
+            return driver == static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM)
+                ? 40
+                : 10;
+        }
+        if (software_driver_preference ==
+            static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_DRIVER_PREFER_LAVAPIPE)) {
+            return driver == static_cast<uint32_t>(PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE)
+                ? 40
+                : 10;
+        }
+        switch (driver) {
+            case PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM: return 30;
+            case PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE: return 25;
+            case PROGPU_NATIVE_SOFTWARE_KIND_MICROSOFT_WARP: return 20;
+            case PROGPU_NATIVE_SOFTWARE_KIND_SWIFTSHADER: return 15;
+            default: return 10;
+        }
+    }
+
+    switch (adapter_type) {
+        case PROGPU_NATIVE_ADAPTER_DISCRETE_GPU: return 400;
+        case PROGPU_NATIVE_ADAPTER_INTEGRATED_GPU: return 300;
+        case PROGPU_NATIVE_ADAPTER_VIRTUAL_GPU: return 200;
+        default: return 100;
+    }
+}
+
+size_t progpu_native_adapter_format_software_telemetry(
+    uint32_t adapter_type,
+    const char* adapter_name,
+    const char* driver_description,
+    uint32_t driver_id,
+    char* destination,
+    size_t destination_size) {
+    const char* tag = "";
+    if (adapter_type == static_cast<uint32_t>(PROGPU_NATIVE_ADAPTER_CPU)) {
+        switch (progpu_native_adapter_identify_software_driver(
+            adapter_type,
+            adapter_name,
+            driver_description,
+            driver_id)) {
+            case PROGPU_NATIVE_SOFTWARE_KIND_GOOGLE_VROOOM:
+                tag = "[Software: Google VROOOM CPU 0.0.0.0]";
+                break;
+            case PROGPU_NATIVE_SOFTWARE_KIND_MESA_LAVAPIPE:
+                tag = "[Software: Mesa Lavapipe CPU]";
+                break;
+            case PROGPU_NATIVE_SOFTWARE_KIND_MICROSOFT_WARP:
+                tag = "[Software: Microsoft WARP CPU]";
+                break;
+            case PROGPU_NATIVE_SOFTWARE_KIND_SWIFTSHADER:
+                tag = "[Software: SwiftShader CPU]";
+                break;
+            default:
+                tag = "[Software: CPU]";
+                break;
+        }
+    }
+    const std::size_t len = std::strlen(tag);
+    if (destination != nullptr && destination_size != 0U) {
+        const std::size_t copy_size = std::min(len, destination_size - 1U);
+        std::memcpy(destination, tag, copy_size);
+        destination[copy_size] = '\0';
+    }
+    return len + 1U;
+}
+
+uint8_t progpu_native_adapter_is_hardware_qualified(
+    uint32_t adapter_type,
+    const char* observed_presentation_path) {
+    if (adapter_type == static_cast<uint32_t>(PROGPU_NATIVE_ADAPTER_CPU)) {
+        return 0U;
+    }
+    if (observed_presentation_path != nullptr &&
+        std::strstr(observed_presentation_path, "[Software:") != nullptr) {
+        return 0U;
+    }
+    return 1U;
 }
 
 } // extern "C"

@@ -357,7 +357,14 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
                    MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_pathSegments)));
     }
 
-    public GpuHitTestIndex BuildIndex(int maxDepth = 8, int maxPrimitivesPerNode = 32)
+    public GpuHitTestIndex BuildIndex(int maxDepth = 8, int maxPrimitivesPerNode = 32) =>
+        BuildIndex(previous: null, maxDepth, maxPrimitivesPerNode);
+
+    /// <summary>
+    /// Builds the index, taking from <paramref name="previous"/> the arrays whose content did not change. A frame
+    /// whose hit-test content changed has usually changed only its primitives or only its path segments.
+    /// </summary>
+    internal GpuHitTestIndex BuildIndex(GpuHitTestIndex? previous, int maxDepth = 8, int maxPrimitivesPerNode = 32)
     {
         if (_sourceCaptureFailed)
             throw new InvalidOperationException("Clear the hit-test builder after a failed source capture before publishing an index.");
@@ -368,6 +375,7 @@ public sealed partial class GpuRenderCommandHitTestCacheBuilder : IDisposable
         return GpuHitTestIndex.Build(
             CollectionsMarshal.AsSpan(_primitives),
             CollectionsMarshal.AsSpan(_pathSegments),
+            previous,
             maxDepth,
             maxPrimitivesPerNode);
     }

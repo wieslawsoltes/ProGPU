@@ -1120,6 +1120,39 @@ void open_type_common_layout_views_are_borrowed_and_bounded() {
         malformed_layout, table, &error));
     require(!table.try_get_lookup(0U, lookup, &error));
     require(error == font_error::invalid_face && lookup.table.empty());
+
+    // A null LookupList offset is a table without lookups, not a broken face.
+    auto without_lookups = layout;
+    write_u16(without_lookups, 8U, 0U);
+    require(open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(error == font_error::none && table.lookup_count() == 0U);
+    require(!table.try_get_lookup(0U, lookup, &error));
+    require(error == font_error::invalid_argument);
+    open_type_layout_table_view::lookup_selection_requirements selection{};
+    require(table.try_get_lookup_selection_requirements(
+        open_type_tag::from_chars('l', 'a', 't', 'n'), {}, {},
+        selection, &error));
+    require(error == font_error::none && selection.lookup_capacity == 0U);
+    // Null FeatureList and ScriptList offsets are empty lists as well.
+    write_u16(without_lookups, 6U, 0U);
+    require(open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(table.try_get_lookup_selection_requirements(
+        open_type_tag::from_chars('l', 'a', 't', 'n'), {}, {},
+        selection, &error));
+    write_u16(without_lookups, 4U, 0U);
+    require(open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(table.try_get_lookup_selection_requirements(
+        open_type_tag::from_chars('l', 'a', 't', 'n'), {}, {},
+        selection, &error));
+    require(error == font_error::none && selection.lookup_capacity == 0U);
+    // A LookupList beyond the end of the table stays malformed.
+    write_u16(without_lookups, 8U, 30U);
+    require(!open_type_layout_table_view::try_create(
+        without_lookups, table, &error));
+    require(error == font_error::invalid_face);
 }
 
 void open_type_gdef_classes_and_mark_sets_are_borrowed_and_bounded() {
@@ -1829,6 +1862,23 @@ void open_type_gsub_context_format3_applies_bounded_nested_lookups() {
         class_chaining, gsub, &error));
     glyphs = {shaping_glyph{1U}, shaping_glyph{5U}, shaping_glyph{7U}};
     count = 3U;
+    require(try_apply_open_type_gsub_lookup(
+        gsub, 0U, glyphs, count, {}, applied, &error));
+    require(applied && glyphs[1U].glyph_id == 12U);
+
+    // Null backtrack and lookahead class definitions put every glyph in class
+    // zero: this rule, which asks for class one before the glyph, never
+    // matches, and one that asks for class zero does.
+    write_u16(class_chaining, 32U, 0U);
+    write_u16(class_chaining, 36U, 0U);
+    glyphs = {shaping_glyph{1U}, shaping_glyph{5U}, shaping_glyph{7U}};
+    count = 3U;
+    require(try_apply_open_type_gsub_lookup(
+        gsub, 0U, glyphs, count, {}, applied, &error));
+    require(!applied && error == font_error::none &&
+        glyphs[1U].glyph_id == 5U);
+    write_u16(class_chaining, 80U, 0U);
+    write_u16(class_chaining, 86U, 0U);
     require(try_apply_open_type_gsub_lookup(
         gsub, 0U, glyphs, count, {}, applied, &error));
     require(applied && glyphs[1U].glyph_id == 12U);
@@ -4832,6 +4882,65 @@ void open_type_shaping_route_matches_managed_plan_selection() {
         route,
         &error));
     require(route.compose_hebrew_presentation_forms);
+    // With no direction given, a script runs the way Unicode writes it.
+    constexpr std::array right_to_left_scripts{
+        open_type_tag::from_chars('c', 'p', 'r', 't'),
+        open_type_tag::from_chars('k', 'h', 'a', 'r'),
+        open_type_tag::from_chars('p', 'h', 'n', 'x'),
+        open_type_tag::from_chars('l', 'y', 'd', 'i'),
+        open_type_tag::from_chars('a', 'v', 's', 't'),
+        open_type_tag::from_chars('a', 'r', 'm', 'i'),
+        open_type_tag::from_chars('p', 'h', 'l', 'i'),
+        open_type_tag::from_chars('p', 'r', 't', 'i'),
+        open_type_tag::from_chars('s', 'a', 'r', 'b'),
+        open_type_tag::from_chars('o', 'r', 'k', 'h'),
+        open_type_tag::from_chars('s', 'a', 'm', 'r'),
+        open_type_tag::from_chars('m', 'a', 'n', 'd'),
+        open_type_tag::from_chars('m', 'e', 'r', 'c'),
+        open_type_tag::from_chars('m', 'e', 'r', 'o'),
+        open_type_tag::from_chars('m', 'a', 'n', 'i'),
+        open_type_tag::from_chars('m', 'e', 'n', 'd'),
+        open_type_tag::from_chars('n', 'b', 'a', 't'),
+        open_type_tag::from_chars('n', 'a', 'r', 'b'),
+        open_type_tag::from_chars('p', 'a', 'l', 'm'),
+        open_type_tag::from_chars('p', 'h', 'l', 'p'),
+        open_type_tag::from_chars('h', 'a', 't', 'r'),
+        open_type_tag::from_chars('s', 'o', 'g', 'o'),
+        open_type_tag::from_chars('s', 'o', 'g', 'd'),
+        open_type_tag::from_chars('e', 'l', 'y', 'm'),
+        open_type_tag::from_chars('c', 'h', 'r', 's'),
+        open_type_tag::from_chars('y', 'e', 'z', 'i'),
+        open_type_tag::from_chars('o', 'u', 'g', 'r'),
+        open_type_tag::from_chars('g', 'a', 'r', 'a'),
+        open_type_tag::from_chars('s', 'i', 'd', 't'),
+        open_type_tag::from_chars('s', 'y', 'r', 'c'),
+        open_type_tag::from_chars('t', 'h', 'a', 'a'),
+        open_type_tag::from_chars('n', 'k', 'o', 'o'),
+        open_type_tag::from_chars('a', 'd', 'l', 'm'),
+        open_type_tag::from_chars('r', 'o', 'h', 'g')};
+    for (const auto script : right_to_left_scripts) {
+        require(try_resolve_open_type_shaping_route(
+            plain_font, script, shaping_direction::unspecified, route, &error));
+        require(route.direction == shaping_direction::right_to_left);
+        require(try_resolve_open_type_shaping_route(
+            plain_font, script, shaping_direction::left_to_right, route, &error));
+        require(route.direction == shaping_direction::left_to_right);
+    }
+    // Old Hungarian, Old Italic, Runic and Tifinagh run either way.
+    constexpr std::array left_to_right_scripts{
+        open_type_tag::from_chars('l', 'a', 't', 'n'),
+        open_type_tag::from_chars('g', 'r', 'e', 'k'),
+        open_type_tag::from_chars('m', 'o', 'n', 'g'),
+        open_type_tag::from_chars('p', 'h', 'a', 'g'),
+        open_type_tag::from_chars('i', 't', 'a', 'l'),
+        open_type_tag::from_chars('r', 'u', 'n', 'r'),
+        open_type_tag::from_chars('t', 'f', 'n', 'g'),
+        open_type_tag::from_chars('h', 'u', 'n', 'g')};
+    for (const auto script : left_to_right_scripts) {
+        require(try_resolve_open_type_shaping_route(
+            plain_font, script, shaping_direction::unspecified, route, &error));
+        require(route.direction == shaping_direction::left_to_right);
+    }
     const std::array mark_tables{table_data{
         open_type_tag::from_chars('G', 'P', 'O', 'S'),
         make_feature_table(open_type_tag::from_chars('m', 'a', 'r', 'k'))}};
@@ -13072,6 +13181,422 @@ void production_inter_variable_font_matches_fvar_axes() {
         untouched_points[0].y == 99.0F);
 }
 
+// SHA-256 (FIPS 180-4) of a downloaded file.
+std::array<std::uint8_t, 32U> sha256(std::span<const std::byte> data) {
+    constexpr std::array<std::uint32_t, 64U> k{
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
+        0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U,
+        0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U,
+        0xc19bf174U, 0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
+        0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU, 0x983e5152U,
+        0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+        0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU,
+        0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U,
+        0xd6990624U, 0xf40e3585U, 0x106aa070U, 0x19a4c116U, 0x1e376c08U,
+        0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU,
+        0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+        0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
+    std::array<std::uint32_t, 8U> state{
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
+    std::vector<std::uint8_t> message(data.size());
+    for (std::size_t index = 0U; index < data.size(); ++index) {
+        message[index] = std::to_integer<std::uint8_t>(data[index]);
+    }
+    message.push_back(0x80U);
+    while (message.size() % 64U != 56U) {
+        message.push_back(0U);
+    }
+    const std::uint64_t bits = static_cast<std::uint64_t>(data.size()) * 8U;
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        message.push_back(static_cast<std::uint8_t>(bits >> shift));
+    }
+    for (std::size_t block = 0U; block < message.size(); block += 64U) {
+        std::array<std::uint32_t, 64U> w{};
+        for (std::size_t index = 0U; index < 16U; ++index) {
+            const std::size_t at = block + index * 4U;
+            w[index] = (static_cast<std::uint32_t>(message[at]) << 24U) |
+                (static_cast<std::uint32_t>(message[at + 1U]) << 16U) |
+                (static_cast<std::uint32_t>(message[at + 2U]) << 8U) |
+                static_cast<std::uint32_t>(message[at + 3U]);
+        }
+        for (std::size_t index = 16U; index < 64U; ++index) {
+            const std::uint32_t s0 = std::rotr(w[index - 15U], 7) ^
+                std::rotr(w[index - 15U], 18) ^ (w[index - 15U] >> 3U);
+            const std::uint32_t s1 = std::rotr(w[index - 2U], 17) ^
+                std::rotr(w[index - 2U], 19) ^ (w[index - 2U] >> 10U);
+            w[index] = w[index - 16U] + s0 + w[index - 7U] + s1;
+        }
+        std::array<std::uint32_t, 8U> v = state;
+        for (std::size_t index = 0U; index < 64U; ++index) {
+            const std::uint32_t s1 = std::rotr(v[4U], 6) ^
+                std::rotr(v[4U], 11) ^ std::rotr(v[4U], 25);
+            const std::uint32_t choice = (v[4U] & v[5U]) ^ (~v[4U] & v[6U]);
+            const std::uint32_t first =
+                v[7U] + s1 + choice + k[index] + w[index];
+            const std::uint32_t s0 = std::rotr(v[0U], 2) ^
+                std::rotr(v[0U], 13) ^ std::rotr(v[0U], 22);
+            const std::uint32_t majority =
+                (v[0U] & v[1U]) ^ (v[0U] & v[2U]) ^ (v[1U] & v[2U]);
+            v = {first + s0 + majority, v[0U], v[1U], v[2U],
+                v[3U] + first, v[4U], v[5U], v[6U]};
+        }
+        for (std::size_t index = 0U; index < 8U; ++index) {
+            state[index] += v[index];
+        }
+    }
+    std::array<std::uint8_t, 32U> digest{};
+    for (std::size_t index = 0U; index < 8U; ++index) {
+        for (std::size_t byte = 0U; byte < 4U; ++byte) {
+            digest[index * 4U + byte] = static_cast<std::uint8_t>(
+                state[index] >> (24U - byte * 8U));
+        }
+    }
+    return digest;
+}
+
+bool has_sha256(std::span<const std::byte> data, std::string_view hex) {
+    constexpr std::string_view digits = "0123456789abcdef";
+    const auto digest = sha256(data);
+    std::string actual{};
+    for (const std::uint8_t byte : digest) {
+        actual.push_back(digits[byte >> 4U]);
+        actual.push_back(digits[byte & 15U]);
+    }
+    return actual == hex;
+}
+
+bool try_read_file(
+    const std::filesystem::path& path,
+    std::vector<std::byte>& data) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream.good()) {
+        return false;
+    }
+    const std::vector<char> source{
+        std::istreambuf_iterator<char>(stream),
+        std::istreambuf_iterator<char>()};
+    data.resize(source.size());
+    for (std::size_t index = 0U; index < source.size(); ++index) {
+        data[index] = static_cast<std::byte>(source[index]);
+    }
+    return true;
+}
+
+// A font of the Noto project (SIL Open Font License 1.1) from one commit of its
+// archived repository: a copy this machine already verified, or a download
+// with curl. False when it cannot be downloaded; a file with another SHA-256
+// fails the test. The managed tests keep the same files in the same folder.
+bool try_get_pinned_noto_font(
+    std::string_view file,
+    std::string_view sha256_hex,
+    std::vector<std::byte>& data) {
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "progpu-test-fonts";
+    const std::filesystem::path path =
+        directory / (std::string(sha256_hex) + "-" + std::string(file));
+    if (try_read_file(path, data) && has_sha256(data, sha256_hex)) {
+        return true;
+    }
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path download =
+        directory / (std::string(sha256_hex) + "-" + std::string(file) +
+            ".native-download");
+    const std::string command =
+        "curl --silent --show-error --fail --location --max-time 60 "
+        "--output \"" + download.string() + "\" "
+        "\"https://raw.githubusercontent.com/notofonts/noto-fonts/"
+        "e5cd8aa735ff2194dd8fbd503b7cd0a5a4404deb/hinted/" +
+        std::string(file) + "\"";
+    if (std::system(command.c_str()) != 0 || !try_read_file(download, data)) {
+        return false;
+    }
+    require(has_sha256(data, sha256_hex));
+    std::filesystem::rename(download, path);
+    return true;
+}
+
+// Noto fonts with a null LookupList or FeatureList offset (Rejang, Phags-pa)
+// and with null class definitions in chained contexts (Lepcha). The expected
+// glyphs, advances and offsets are those of HarfBuzz 15.0.0.
+void noto_fonts_with_null_offsets_shape_like_the_reference() {
+    require(has_sha256(
+        std::as_bytes(std::span<const char>("abc", 3U)),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    struct expected_glyph final {
+        std::uint32_t glyph_id;
+        std::int32_t advance_x;
+        std::int32_t offset_x;
+        std::int32_t offset_y;
+    };
+    struct sample final {
+        const char* file;
+        const char* sha256;
+        std::array<std::uint32_t, 5U> text;
+        std::array<expected_glyph, 5U> glyphs;
+    };
+    constexpr std::array samples{
+        sample{"NotoSansRejang-Regular.ttf",
+            "d4692c20ee33dadb2d1187dd2a6022e087dec011ccef869ab6553ff5771fb6fe",
+            {0xA93DU, 0xA94BU, 0xA931U, 0xA951U, 0xA93EU},
+            {{{18U, 651, 0, 0}, {32U, 0, -695, 29}, {6U, 458, 0, 0},
+                {38U, 0, -478, 0}, {19U, 709, 0, 0}}}},
+        sample{"NotoSansPhagsPa-Regular.ttf",
+            "dc6975773e7c2707d36cd1018ec1c93a396a19d68ae484360b551ec5157dac2d",
+            {0xA873U, 0xA84EU, 0xA865U, 0xA846U, 0xA854U},
+            {{{271U, 563, 0, 0}, {299U, 823, 0, 0}, {212U, 658, 0, 0},
+                {115U, 748, 0, 0}, {101U, 635, 0, 0}}}},
+        sample{"NotoSansLepcha-Regular.ttf",
+            "6019ed0497ddf6d07bd9310976e591898f46ea3f4a45782b6e3e901ab3a53bdc",
+            {0x1C1BU, 0x1C36U, 0x1C03U, 0x1C46U, 0x1C1CU},
+            {{{77U, 509, 0, 0}, {136U, 0, -244, 0}, {32U, 933, 0, 0},
+                {118U, 591, 0, 0}, {55U, 975, 0, 0}}}}};
+    // The features the managed shaper turns on by default.
+    constexpr std::array features{
+        open_type_tag::from_chars('l', 't', 'r', 'a'),
+        open_type_tag::from_chars('l', 't', 'r', 'm'),
+        open_type_tag::from_chars('r', 'v', 'r', 'n'),
+        open_type_tag::from_chars('f', 'r', 'a', 'c'),
+        open_type_tag::from_chars('n', 'u', 'm', 'r'),
+        open_type_tag::from_chars('d', 'n', 'o', 'm'),
+        open_type_tag::from_chars('c', 'c', 'm', 'p'),
+        open_type_tag::from_chars('l', 'o', 'c', 'l'),
+        open_type_tag::from_chars('i', 's', 'o', 'l'),
+        open_type_tag::from_chars('f', 'i', 'n', 'a'),
+        open_type_tag::from_chars('f', 'i', 'n', '2'),
+        open_type_tag::from_chars('f', 'i', 'n', '3'),
+        open_type_tag::from_chars('m', 'e', 'd', 'i'),
+        open_type_tag::from_chars('m', 'e', 'd', '2'),
+        open_type_tag::from_chars('i', 'n', 'i', 't'),
+        open_type_tag::from_chars('r', 'l', 'i', 'g'),
+        open_type_tag::from_chars('m', 'a', 'r', 'k'),
+        open_type_tag::from_chars('m', 'k', 'm', 'k'),
+        open_type_tag::from_chars('c', 'a', 'l', 't'),
+        open_type_tag::from_chars('c', 'l', 'i', 'g'),
+        open_type_tag::from_chars('c', 'u', 'r', 's'),
+        open_type_tag::from_chars('d', 'i', 's', 't'),
+        open_type_tag::from_chars('a', 'b', 'v', 'm'),
+        open_type_tag::from_chars('b', 'l', 'w', 'm'),
+        open_type_tag::from_chars('k', 'e', 'r', 'n'),
+        open_type_tag::from_chars('l', 'i', 'g', 'a'),
+        open_type_tag::from_chars('r', 'c', 'l', 't'),
+        open_type_tag::from_chars('r', 'a', 'n', 'd')};
+    for (const sample& item : samples) {
+        std::vector<std::byte> data{};
+        if (!try_get_pinned_noto_font(item.file, item.sha256, data)) {
+            std::fprintf(stderr,
+                "skipped noto_fonts_with_null_offsets_shape_like_the_"
+                "reference: %s could not be downloaded\n",
+                item.file);
+            return;
+        }
+        sfnt_font_view font{};
+        font_error error = font_error::none;
+        require(sfnt_font_view::try_create(data, 0U, font, &error));
+        std::array<unicode_scalar, 5U> input{};
+        for (std::uint32_t index = 0U; index < input.size(); ++index) {
+            input[index] = unicode_scalar{item.text[index], index, 1U};
+            input[index].script = get_unicode_script(item.text[index]);
+        }
+        auto options = open_type_shape_run_options{input[0U].script};
+        options.unicode_script = input[0U].script;
+        options.requested_features = features;
+        open_type_shape_run_requirements needs{};
+        require(try_get_open_type_shape_run_requirements(
+            font, input, options, needs, &error));
+        require(error == font_error::none);
+        std::vector<shaping_glyph> glyphs(needs.glyph_capacity);
+        std::vector<unicode_grapheme_cluster> graphemes(
+            needs.grapheme_capacity);
+        std::vector<std::uint16_t> gsub_lookups(needs.gsub_lookup_capacity);
+        std::vector<std::uint16_t> gpos_lookups(needs.gpos_lookup_capacity);
+        std::vector<shaping_attachment> attachments(needs.glyph_capacity);
+        std::vector<std::uint8_t> states(needs.glyph_capacity);
+        std::vector<open_type_arabic_action> actions(
+            needs.script_action_capacity);
+        std::vector<shaping_glyph_flags> flags(needs.script_action_capacity);
+        std::vector<std::uint8_t> categories(needs.complex_script_capacity);
+        std::vector<std::uint8_t> syllables(needs.complex_script_capacity);
+        std::vector<std::uint32_t> indices(
+            needs.complex_script_index_capacity);
+        std::vector<unicode_scalar> normalized(
+            needs.normalization_scalar_capacity);
+        open_type_shape_run_scratch scratch{
+            graphemes, gsub_lookups, gpos_lookups, attachments, states,
+            actions, categories, syllables, indices};
+        scratch.arabic_flags = flags;
+        scratch.normalization_scalars = normalized;
+        std::uint32_t count = 0U;
+        require(try_shape_open_type_run(
+            font, input, options, glyphs, scratch, count, &error));
+        require(error == font_error::none && count == item.glyphs.size());
+        for (std::uint32_t index = 0U; index < count; ++index) {
+            require(glyphs[index].glyph_id == item.glyphs[index].glyph_id &&
+                glyphs[index].advance_x == item.glyphs[index].advance_x &&
+                glyphs[index].offset_x == item.glyphs[index].offset_x &&
+                glyphs[index].offset_y == item.glyphs[index].offset_y);
+        }
+    }
+}
+
+// One script with one language system; every feature has one lookup, which has
+// the given type and subtable. The tags are in alphabetical order.
+struct single_lookup_feature final {
+    open_type_tag tag{};
+    std::uint16_t lookup_type = 1U;
+    std::vector<std::uint16_t> subtable{};
+};
+
+std::vector<std::byte> make_feature_gsub(
+    open_type_tag script,
+    std::span<const single_lookup_feature> features) {
+    std::vector<std::uint16_t> words{};
+    const auto push = [&](auto... values) {
+        (words.push_back(static_cast<std::uint16_t>(values)), ...);
+    };
+    const auto push_tag = [&](open_type_tag tag) {
+        push(tag.value >> 16U, tag.value & 0xFFFFU);
+    };
+    const auto count = features.size();
+    const std::size_t feature_list = 28U + count * 2U;
+    const std::size_t lookup_list = feature_list + 2U + count * 12U;
+    push(1U, 0U, 10U, feature_list, lookup_list);
+    push(1U);
+    push_tag(script);
+    push(8U, 4U, 0U, 0U, 0xFFFFU, count);
+    for (std::size_t index = 0U; index < count; ++index) push(index);
+    require(words.size() * 2U == feature_list);
+    push(count);
+    for (std::size_t index = 0U; index < count; ++index) {
+        push_tag(features[index].tag);
+        push(2U + count * 6U + index * 6U);
+    }
+    for (std::size_t index = 0U; index < count; ++index) push(0U, 1U, index);
+    push(count);
+    std::size_t offset = 2U + count * 2U;
+    for (const auto& feature : features) {
+        push(offset);
+        offset += 8U + feature.subtable.size() * 2U;
+    }
+    for (const auto& feature : features) {
+        push(feature.lookup_type, 0U, 1U, 8U);
+        for (const auto word : feature.subtable) push(word);
+    }
+    std::vector<std::byte> result(words.size() * 2U);
+    for (std::size_t index = 0U; index < words.size(); ++index) {
+        write_u16(result, index * 2U, words[index]);
+    }
+    return result;
+}
+
+std::vector<std::uint32_t> shape_with_gsub(
+    std::vector<std::byte> gsub,
+    open_type_tag script,
+    open_type_complex_script complex_script,
+    std::span<const open_type_tag> features,
+    std::uint32_t letter,
+    std::size_t length) {
+    const std::array mappings{std::pair{letter, 2U}};
+    const std::array tables{table_data{
+        open_type_tag::from_chars('G', 'S', 'U', 'B'), std::move(gsub)}};
+    const auto data = make_font(
+        0U, 22U, 0U, false, false, false, tables, make_cmap_groups(mappings));
+    sfnt_font_view font{};
+    font_error error = font_error::none;
+    require(sfnt_font_view::try_create(data, 0U, font, &error));
+    std::vector<unicode_scalar> input{};
+    for (std::uint32_t index = 0U; index < length; ++index) {
+        input.push_back(unicode_scalar{letter, index, 1U});
+    }
+    auto options = open_type_shape_run_options{script};
+    options.unicode_script = script;
+    options.complex_script = complex_script;
+    options.requested_features = features;
+    const normalization_fixture normalization{};
+    options.normalization_data = &normalization.data;
+    open_type_shape_run_requirements needs{};
+    require(try_get_open_type_shape_run_requirements(
+        font, input, options, needs, &error));
+    std::vector<shaping_glyph> glyphs(needs.glyph_capacity);
+    std::vector<unicode_grapheme_cluster> graphemes(needs.grapheme_capacity);
+    std::vector<std::uint16_t> lookups(needs.gsub_lookup_capacity);
+    std::vector<shaping_attachment> attachments(needs.glyph_capacity);
+    std::vector<std::uint8_t> states(needs.glyph_capacity);
+    std::vector<open_type_arabic_action> actions(needs.script_action_capacity);
+    std::vector<shaping_glyph_flags> flags(needs.script_action_capacity);
+    std::vector<std::uint8_t> categories(needs.complex_script_capacity);
+    std::vector<std::uint8_t> syllables(needs.complex_script_capacity);
+    std::vector<std::uint32_t> indices(needs.complex_script_index_capacity);
+    std::vector<unicode_scalar> normalized(needs.normalization_scalar_capacity);
+    std::uint32_t count = 0U;
+    require(try_shape_open_type_run(
+        font, input, options, glyphs,
+        open_type_shape_run_scratch{
+            .grapheme_clusters = graphemes,
+            .gsub_lookups = lookups,
+            .attachments = attachments,
+            .attachment_states = states,
+            .arabic_actions = actions,
+            .script_categories = categories,
+            .script_syllables = syllables,
+            .script_indices = indices,
+            .arabic_flags = flags,
+            .normalization_scalars = normalized},
+        count, &error));
+    constexpr std::uint32_t public_flags =
+        static_cast<std::uint32_t>(shaping_glyph_flags::unsafe_to_break) |
+        static_cast<std::uint32_t>(shaping_glyph_flags::unsafe_to_concat) |
+        static_cast<std::uint32_t>(
+            shaping_glyph_flags::safe_to_insert_tatweel);
+    std::vector<std::uint32_t> result{};
+    for (std::uint32_t index = 0U; index < count; ++index) {
+        require((static_cast<std::uint32_t>(glyphs[index].flags) &
+            ~public_flags) == 0U);
+        result.push_back(glyphs[index].glyph_id);
+    }
+    return result;
+}
+
+// The Universal Shaping Engine gives a letter one of the four positional forms:
+// by the joining of its letters in a joining script, by syllable in the others.
+void open_type_use_applies_forms_by_position() {
+    // Each form adds its own number to the glyph id, whatever that is, so that
+    // a second form on the same glyph would show.
+    const auto add = [](std::uint16_t delta) {
+        return std::vector<std::uint16_t>{
+            1U, 6U, delta, 2U, 1U, 0U, 200U, 0U};
+    };
+    const std::array features{
+        single_lookup_feature{
+            open_type_tag::from_chars('f', 'i', 'n', 'a'), 1U, add(10U)},
+        single_lookup_feature{
+            open_type_tag::from_chars('i', 'n', 'i', 't'), 1U, add(20U)},
+        single_lookup_feature{
+            open_type_tag::from_chars('i', 's', 'o', 'l'), 1U, add(40U)},
+        single_lookup_feature{
+            open_type_tag::from_chars('m', 'e', 'd', 'i'), 1U, add(80U)}};
+    constexpr std::array requested{
+        open_type_tag::from_chars('i', 's', 'o', 'l'),
+        open_type_tag::from_chars('i', 'n', 'i', 't'),
+        open_type_tag::from_chars('m', 'e', 'd', 'i'),
+        open_type_tag::from_chars('f', 'i', 'n', 'a')};
+    // N'Ko joins by its letters, Sinhala has a syllable for each of these.
+    const std::array scripts{
+        std::pair{open_type_tag::from_chars('n', 'k', 'o', 'o'), 0x07DEU},
+        std::pair{open_type_tag::from_chars('s', 'i', 'n', 'h'), 0x0D9AU}};
+    for (const auto& [script, letter] : scripts) {
+        const auto gsub = make_feature_gsub(script, features);
+        const auto shape = [&](std::size_t length) {
+            return shape_with_gsub(gsub, script, open_type_complex_script::use,
+                requested, letter, length);
+        };
+        require(shape(1U) == std::vector<std::uint32_t>{42U});
+        require(shape(2U) == std::vector<std::uint32_t>{22U, 12U});
+        require(shape(4U) == std::vector<std::uint32_t>{22U, 82U, 82U, 12U});
+    }
+}
+
 void production_inter_shaping_is_stable_and_reusable() {
     std::ifstream stream(PROGPU_NATIVE_TEST_INTER_FONT, std::ios::binary);
     require(stream.good());
@@ -13561,6 +14086,39 @@ static void incremental_tabs_keep_logical_width_after_bidi_and_wrap() {
     // One tab at an exact stop advances a full interval, not zero.
     glyphs[0].advance_x = 32;
     require(run(0, {32, 0}) && output[1].advance_x == 32 && output[2].x == 64);
+}
+
+// The width of a line is a rounded sum: after a few tabs it can be a little less than the
+// stop it stands on. The next tab must not end there, with next to no width or an error.
+static void consecutive_tabs_each_reach_the_next_stop() {
+    using progpu::native::text::text_tab_glyph_id;
+    constexpr std::size_t tab_count = 64U;
+    std::array<shaping_glyph, tab_count> glyphs{};
+    std::array<std::int8_t, tab_count> levels{};
+    std::array<text_line_break_kind, tab_count> breaks{};
+    for (std::uint32_t i = 0U; i < tab_count; ++i) {
+        glyphs[i].glyph_id = text_tab_glyph_id;
+        glyphs[i].code_point = 9U;
+        glyphs[i].cluster = static_cast<std::int32_t>(i);
+        breaks[i] = text_line_break_kind::opportunity;
+    }
+    text_layout_options options{};
+    options.line_height = 20.0F;
+    std::array<positioned_text_glyph, tab_count> output{};
+    std::array<positioned_text_line, tab_count> lines{};
+    std::array<text_visual_cluster_group, tab_count> groups{};
+    std::array<std::uint32_t, tab_count> indices{};
+    std::array<float, tab_count> advances{};
+    for (const float interval : {31.3F, 31.304688F, 28.8F, 7.7F, 4.0F / 3.0F, 0.1F, 32.0F}) {
+        for (const float origin : {0.0F, 100.0F * interval}) {
+            std::uint32_t count = 0U, line_count = 0U;
+            require(try_layout_tabbed_logical_shaped_text(glyphs, breaks, levels, {}, 0, options,
+                {interval, origin}, advances, {groups, indices}, output, lines, count, line_count));
+            require(count == tab_count && line_count == 1U);
+            for (const auto& glyph : output)
+                require(std::fabs(glyph.advance_x - interval) <= interval * 0.001F);
+        }
+    }
 }
 
 static void intrinsic_widths_use_legal_clusters_and_exclude_trailing_space() {
@@ -14650,6 +15208,7 @@ int main() {
     trimming_preserves_tab_metrics_and_safe_shaping_boundaries();
     intrinsic_widths_use_legal_clusters_and_exclude_trailing_space();
     incremental_tabs_keep_logical_width_after_bidi_and_wrap();
+    consecutive_tabs_each_reach_the_next_stop();
     mixed_scales_drive_wrapping_and_visual_positions();
     unicode_contract_and_strict_decoders_are_transactional();
     unicode_bidi_resolution_is_bounded_and_source_preserving();
@@ -14750,6 +15309,8 @@ int main() {
     production_noto_cff1_container_matches_sfnt_glyph_count();
     production_inter_font_decodes_real_simple_outline();
     production_inter_variable_font_matches_fvar_axes();
+    noto_fonts_with_null_offsets_shape_like_the_reference();
+    open_type_use_applies_forms_by_position();
     production_inter_shaping_is_stable_and_reusable();
     outline_weight_grows_contours_by_a_box();
     return 0;

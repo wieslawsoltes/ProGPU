@@ -38,7 +38,9 @@ public unsafe partial class GlyphAtlas : IDisposable
     // A 256x256 usable coverage area plus the packer's two-texel perimeter.
     public const uint DefaultInitialAtlasSize = 260;
     public const uint DefaultInitialColorAtlasSize = 64;
-    public const uint DefaultColorAtlasSize = 512;
+    // The color atlas starts at DefaultInitialColorAtlasSize and doubles on demand up to this. A color font keeps
+    // one bitmap size whatever the text size (136x128 in Noto Color Emoji), so 512 held nine of them.
+    public const uint DefaultColorAtlasSize = 2048;
     private const int InitialRecordCapacity = 48;
     private const int InitialSegmentCapacity = 896;
     public const ulong DefaultGpuOutlineCacheBudgetBytes = 4UL * 1024UL * 1024UL;
@@ -110,6 +112,10 @@ public unsafe partial class GlyphAtlas : IDisposable
         public GlyphInfo Info;
         public ulong LastUsedFrame;
         public bool IsCapacityFallback;
+        // Not zero for a color bitmap of this size that found no room. It has no other form to draw, so a later
+        // frame tries again once a region of another bitmap can be taken.
+        public uint ColorBitmapMissWidth;
+        public uint ColorBitmapMissHeight;
     }
 
     private readonly Dictionary<GlyphKey, CachedGlyph> _glyphs = new();
@@ -973,8 +979,11 @@ public unsafe partial class GlyphAtlas : IDisposable
             // Capacity sentinels are retryable on a later frame. A newly visible glyph
             // can then reuse a least-recently-used region instead of remaining on the
             // slower vector fallback forever.
-            if (!cached.IsCapacityFallback ||
-                !preferGlyphAtlas || cached.LastUsedFrame == _frameNumber)
+            bool retry = cached.IsCapacityFallback && cached.LastUsedFrame != _frameNumber &&
+                (cached.ColorBitmapMissWidth != 0
+                    ? HasReusableColorRegion(cached.ColorBitmapMissWidth, cached.ColorBitmapMissHeight)
+                    : preferGlyphAtlas);
+            if (!retry)
             {
                 if (cached.LastUsedFrame != _frameNumber)
                 {
@@ -990,10 +999,19 @@ public unsafe partial class GlyphAtlas : IDisposable
 
         GlyphInfo info;
         {
-            if (TryCreateColorBitmapGlyph(font, glyphIdx, size, preferGlyphAtlas, out info))
+            if (TryCreateColorBitmapGlyph(font, glyphIdx, size, preferGlyphAtlas, out info,
+                    out uint missWidth, out uint missHeight))
             {
                 CacheGlyph(key, info);
                 RecordBatchGlyphUsage(key, info);
+                return info;
+            }
+            if (missWidth != 0 && !font.HasColorLayers(glyphIdx) &&
+                font.GetGlyphOutline(glyphIdx) is not { Figures.Count: > 0 })
+            {
+                // The bitmap is all this glyph has. Caching it as an empty glyph would leave it blank for good.
+                info = CreateEmptyGlyphInfo(font, glyphIdx, size);
+                CacheGlyph(key, info, isCapacityFallback: true, missWidth, missHeight);
                 return info;
             }
             // Color vector glyphs are emitted as paths by the compositor.
@@ -1216,7 +1234,12 @@ public unsafe partial class GlyphAtlas : IDisposable
         }
     }
 
-    private void CacheGlyph(GlyphKey key, GlyphInfo info, bool isCapacityFallback = false)
+    private void CacheGlyph(
+        GlyphKey key,
+        GlyphInfo info,
+        bool isCapacityFallback = false,
+        uint colorBitmapMissWidth = 0,
+        uint colorBitmapMissHeight = 0)
     {
         if (_batchEncoder != null && !info.IsColorBitmap && !isCapacityFallback &&
             info.Width != 0 && info.Height != 0 && _rasterizationPath is
@@ -1229,7 +1252,9 @@ public unsafe partial class GlyphAtlas : IDisposable
         {
             Info = info,
             LastUsedFrame = _frameNumber,
-            IsCapacityFallback = isCapacityFallback
+            IsCapacityFallback = isCapacityFallback,
+            ColorBitmapMissWidth = colorBitmapMissWidth,
+            ColorBitmapMissHeight = colorBitmapMissHeight
         };
     }
 
@@ -1354,9 +1379,13 @@ public unsafe partial class GlyphAtlas : IDisposable
         ushort glyphIndex,
         float size,
         bool preferGlyphAtlas,
-        out GlyphInfo info)
+        out GlyphInfo info,
+        out uint missWidth,
+        out uint missHeight)
     {
         info = default;
+        missWidth = 0;
+        missHeight = 0;
         if (!font.TryDecodeBitmapGlyph(
                 glyphIndex,
                 size,
@@ -1377,6 +1406,8 @@ public unsafe partial class GlyphAtlas : IDisposable
                 out var regionWidth,
                 out var regionHeight))
         {
+            missWidth = width;
+            missHeight = height;
             return false;
         }
 
@@ -1489,7 +1520,8 @@ public unsafe partial class GlyphAtlas : IDisposable
                     out regionHeight);
             }
 
-            if (preferGlyphAtlas && TryReuseLeastRecentlyUsedRegion(
+            // A coverage glyph refused here is drawn as a path. A color bitmap would not be drawn at all.
+            if ((preferGlyphAtlas || colorBitmap) && TryReuseLeastRecentlyUsedRegion(
                     allocationWidth,
                     allocationHeight,
                     colorBitmap,
@@ -1639,6 +1671,16 @@ public unsafe partial class GlyphAtlas : IDisposable
         return Math.Min(alignedExtent, atlasSize - 4);
     }
 
+    // Whether a color bitmap of this size, refused in an earlier frame, would now get the region of another one.
+    // Asked before the bitmap is decoded again.
+    private bool HasReusableColorRegion(uint width, uint height) =>
+        TryFindLeastRecentlyUsedRegion(
+            GetPreferredAllocationExtent(width, _colorAtlasSize),
+            GetPreferredAllocationExtent(height, _colorAtlasSize),
+            colorBitmap: true,
+            out _,
+            out _);
+
     private bool TryReuseLeastRecentlyUsedRegion(
         uint width,
         uint height,
@@ -1652,9 +1694,36 @@ public unsafe partial class GlyphAtlas : IDisposable
         y = 0;
         regionWidth = 0;
         regionHeight = 0;
+        if (!TryFindLeastRecentlyUsedRegion(width, height, colorBitmap, out GlyphKey candidateKey,
+                out CachedGlyph candidate))
+        {
+            return false;
+        }
 
-        GlyphKey candidateKey = default;
-        CachedGlyph candidate = default;
+        _glyphs.Remove(candidateKey);
+        _hintedGpuSlots.Remove(candidateKey);
+        x = candidate.Info.X;
+        y = candidate.Info.Y;
+        regionWidth = candidate.Info.AtlasRegionWidth > 0
+            ? candidate.Info.AtlasRegionWidth
+            : candidate.Info.Width;
+        regionHeight = candidate.Info.AtlasRegionHeight > 0
+            ? candidate.Info.AtlasRegionHeight
+            : candidate.Info.Height;
+        EvictionCount++;
+        Generation++;
+        return true;
+    }
+
+    private bool TryFindLeastRecentlyUsedRegion(
+        uint width,
+        uint height,
+        bool colorBitmap,
+        out GlyphKey candidateKey,
+        out CachedGlyph candidate)
+    {
+        candidateKey = default;
+        candidate = default;
         bool found = false;
         ulong bestWaste = ulong.MaxValue;
 
@@ -1683,24 +1752,7 @@ public unsafe partial class GlyphAtlas : IDisposable
             }
         }
 
-        if (!found)
-        {
-            return false;
-        }
-
-        _glyphs.Remove(candidateKey);
-        _hintedGpuSlots.Remove(candidateKey);
-        x = candidate.Info.X;
-        y = candidate.Info.Y;
-        regionWidth = candidate.Info.AtlasRegionWidth > 0
-            ? candidate.Info.AtlasRegionWidth
-            : candidate.Info.Width;
-        regionHeight = candidate.Info.AtlasRegionHeight > 0
-            ? candidate.Info.AtlasRegionHeight
-            : candidate.Info.Height;
-        EvictionCount++;
-        Generation++;
-        return true;
+        return found;
     }
 
     private static bool IsWhitespaceCodePoint(uint codePoint)

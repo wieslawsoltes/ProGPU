@@ -182,7 +182,7 @@ internal partial class DrawingContextImpl :
             _physicalScale = Matrix.CreateScale(scaleX, scaleY);
         }
 
-        _presentationPath =
+        string basePresentationPath =
             createInfo.PresentationPath ??
             (_framebuffer is IPlatformHandle
              {
@@ -202,6 +202,9 @@ internal partial class DrawingContextImpl :
             AvaloniaGpuDevicePool.ResolveOrCreate(
                 GetSurfaceHandle(_framebuffer),
                 desiredFormat);
+        _presentationPath = WgpuAdapterSelectionPolicy.FormatObservedPresentationPath(
+            basePresentationPath,
+            GpuContext.AdapterSelectionDiagnostics);
     }
 
     public ProGPU.Scene.DrawingContext DrawingContext { get; private set; }

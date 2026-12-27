@@ -3446,6 +3446,72 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
         Assert.Equal(beforeProjection, GetCompositorField<Matrix4x4>(window.Compositor, "_currentProjection"));
     }
 
+    // Draws color bitmap glyphs 20 pixels apart, eight to a row, and counts those whose own colour reached the target.
+    private static unsafe int DrawnColorBitmapGlyphs(Compositor compositor, GpuTexture target, TtfFont font, params ushort[] glyphs)
+    {
+        const int cell = 20, columns = 8;
+        const float fontSize = 16f;
+        var positions = new Vector2[glyphs.Length];
+        for (int index = 0; index < glyphs.Length; index++)
+            positions[index] = new Vector2(index % columns * cell + 2f, index / columns * cell + cell - 2f);
+        var visual = new DrawingVisual();
+        visual.Context.DrawGlyphRun(glyphs, positions, font, fontSize, new SolidColorBrush(Vector4.One), Vector2.Zero);
+        compositor.RenderScene(visual, target.Width, target.Height, target.ViewPtr);
+        byte[] pixels = target.ReadPixels();
+        int drawn = 0;
+        for (int index = 0; index < glyphs.Length; index++)
+        {
+            SKColor expected = SfntFontFaceTests.ColorBitmapFontColor(glyphs[index]);
+            int matching = 0;
+            for (int y = index / columns * cell; y < (index / columns + 1) * cell; y++)
+            for (int x = index % columns * cell; x < (index % columns + 1) * cell; x++)
+            {
+                int at = (int)((y * target.Width + x) * 4);
+                if (Math.Abs(pixels[at] - expected.Red) <= 3 && Math.Abs(pixels[at + 1] - expected.Green) <= 3 &&
+                    Math.Abs(pixels[at + 2] - expected.Blue) <= 3 && pixels[at + 3] == 255)
+                    matching++;
+            }
+            if (matching >= 100) drawn++;
+        }
+        return drawn;
+    }
+
+    [Fact]
+    public unsafe void CompositorDrawsEveryColorBitmapGlyphOfALine()
+    {
+        TtfFont font = SfntFontFaceTests.BuildColorBitmapFont(40);
+        using var window = new HeadlessWindow(160, 100);
+        using var target = new GpuTexture(window.Context, 160, 100, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "Color Glyph Line Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var glyphs = new ushort[40];
+        for (int index = 0; index < glyphs.Length; index++) glyphs[index] = (ushort)(index + 1);
+
+        Assert.Equal(40, DrawnColorBitmapGlyphs(compositor, target, font, glyphs));
+        Assert.Equal(40, DrawnColorBitmapGlyphs(compositor, target, font, glyphs));
+    }
+
+    [Fact]
+    public unsafe void CompositorDrawsAColorBitmapGlyphThatTakesTheRegionOfAnEarlierOne()
+    {
+        TtfFont font = SfntFontFaceTests.BuildColorBitmapFont(3);
+        using var window = new HeadlessWindow(160, 100);
+        using var target = new GpuTexture(window.Context, 160, 100, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "Color Glyph Reuse Target");
+        // A color atlas with room for one bitmap.
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm,
+            new CompositorOptions { ColorGlyphAtlasSize = 256 });
+
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 1));
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 2));
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 3));
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 1));
+        // Two in one frame: one is drawn, and it is still drawn when the frame repeats.
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 1, 2));
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 1, 2));
+        Assert.Equal(1, DrawnColorBitmapGlyphs(compositor, target, font, 3));
+    }
+
     [Fact]
     public void DrawGlyphRunFlushesActualTextCountBeforeColorLayerPaths()
     {
@@ -6706,6 +6772,63 @@ fn mainImage(fragCoord: vec2<f32>) -> vec4<f32> {
         Assert.NotSame(index, compositor.LastHitTestIndex);
         Assert.NotSame(deviceIndex, compositor.LastHitTestDeviceIndex);
         Assert.True(compositor.TryHitTestPoint(new Vector2(25f, 25f), out hit) && hit.HasHit);
+    }
+
+    [Fact]
+    public unsafe void CompositorSharesTheUnchangedArraysOfTheLastIndexWhenHitContentChanges()
+    {
+        using var window = new HeadlessWindow(60, 60);
+        using var target = new GpuTexture(window.Context, 60, 60, TextureFormat.Rgba8Unorm,
+            TextureUsage.RenderAttachment | TextureUsage.CopySrc, "GPU Hit Test Share Target");
+        using var compositor = new Compositor(window.Context, TextureFormat.Rgba8Unorm);
+        var brush = new SolidColorBrush(Vector4.One);
+        var visual = new DrawingVisual();
+        void Draw(bool otherHalf, float rectangleSize)
+        {
+            visual.Context.Clear();
+            visual.Context.DrawPath(brush, null, otherHalf
+                ? HitTestTriangle(new(20f, 20f), new(0f, 20f), new(20f, 0f))
+                : HitTestTriangle(new(0f, 0f), new(20f, 0f), new(0f, 20f)));
+            visual.Context.DrawRectangle(brush, null, new Rect(30f, 30f, rectangleSize, rectangleSize));
+        }
+
+        Draw(otherHalf: false, rectangleSize: 10f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var first = compositor.LastHitTestIndex!;
+        Assert.NotEqual(0, first.PathSegmentSpan.Length);
+
+        // Only the rectangle changed: other primitives, the same path segments.
+        Draw(otherHalf: false, rectangleSize: 20f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var second = compositor.LastHitTestIndex!;
+        Assert.NotSame(first, second);
+        Assert.False(first.PrimitiveSpan == second.PrimitiveSpan);
+        Assert.True(first.PathSegmentSpan == second.PathSegmentSpan);
+        Assert.True(HitsAt(compositor, 3f, 3f));
+        Assert.False(HitsAt(compositor, 17f, 17f));
+        Assert.True(HitsAt(compositor, 45f, 45f));
+
+        // Only the triangle's edges changed: the same primitives and tree, other path segments.
+        Draw(otherHalf: true, rectangleSize: 20f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var third = compositor.LastHitTestIndex!;
+        Assert.NotSame(second, third);
+        Assert.True(second.PrimitiveSpan == third.PrimitiveSpan);
+        Assert.True(second.NodeSpan == third.NodeSpan);
+        Assert.True(second.PrimitiveIndexSpan == third.PrimitiveIndexSpan);
+        Assert.False(second.PathSegmentSpan == third.PathSegmentSpan);
+        Assert.False(HitsAt(compositor, 3f, 3f));
+        Assert.True(HitsAt(compositor, 17f, 17f));
+        Assert.True(HitsAt(compositor, 45f, 45f));
+
+        // Both changed: nothing to take.
+        Draw(otherHalf: false, rectangleSize: 10f);
+        compositor.RenderScene(visual, 60, 60, target.ViewPtr);
+        var fourth = compositor.LastHitTestIndex!;
+        Assert.False(third.PrimitiveSpan == fourth.PrimitiveSpan);
+        Assert.False(third.PathSegmentSpan == fourth.PathSegmentSpan);
+        Assert.True(HitsAt(compositor, 3f, 3f));
+        Assert.False(HitsAt(compositor, 45f, 45f));
     }
 
     private static PathGeometry HitTestTriangle(Vector2 a, Vector2 b, Vector2 c)

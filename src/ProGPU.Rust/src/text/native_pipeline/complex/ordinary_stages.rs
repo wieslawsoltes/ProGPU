@@ -252,7 +252,7 @@ impl Context<'_> {
         scratch: &mut [u16],
         indices: &mut [u32],
     ) -> Result<(), FontError> {
-        let arabic = self.route.arabic_joining;
+        let arabic = self.route.arabic_stages();
         let actual_arabic = self.route.unicode_script == Tag::new(*b"arab");
         let hangul = self.route.unicode_script == Tag::new(*b"hang");
         let has_table = self.table.is_some_and(|t| t.lookup_count() != 0);

@@ -49,8 +49,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 eng/progpu-prepare-framework-sources.py
-      - name: Verify evidence parser contracts
-        run: python3 -m unittest discover -s eng/tests -p 'test_android_*.py' -v
+      - name: Verify evidence parser and VROOOM SP-HAL contracts
+        run: |
+          python3 -m unittest discover -s eng/tests -p 'test_android_*.py' -v
+          python3 -m unittest discover -s eng/tests -p test_vrooom_builder.py -v
+          ./eng/progpu-test-android-vrooom-sphal.sh --emit-aosp-config "${PROGPU_ANDROID_EVIDENCE_ROOT}/vrooom-sphal-config"
 
       - name: Setup repository .NET SDK
         uses: actions/setup-dotnet@v5

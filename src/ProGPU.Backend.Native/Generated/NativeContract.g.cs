@@ -55,6 +55,8 @@ internal static unsafe partial class NativeMethods
     internal const ulong EngineTrustedSceneStream = 128UL;
     // Native source: PROGPU_NATIVE_ENGINE_MEMORY_PROFILE_BROWSER.
     internal const ulong EngineMemoryProfileBrowser = 256UL;
+    // Native source: PROGPU_NATIVE_ENGINE_NO_COMPUTE_RASTER_FALLBACK.
+    internal const ulong EngineNoComputeRasterFallback = 512UL;
     // Native source: PROGPU_NATIVE_SCENE_FRAME_PRESENTATION.
     internal const ulong SceneFramePresentationFlag = 4UL;
     // Native source: PROGPU_NATIVE_SCENE_FRAME_CAPTURE_CPU_STAGES.
