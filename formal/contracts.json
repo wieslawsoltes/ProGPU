@@ -2200,6 +2200,12 @@
       "pattern": "private\\ static\\ nint\\ Class\\(ReadOnlySpan<byte>\\ name\\)"
     },
     {
+      "id": "src.pro_gpu_backend.cocoa_screens_map_to_desktop",
+      "file": "src/ProGPU.Backend/CocoaNativeDesktopPointer.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart01.cocoa_native_desktop_pointer_screens_map_to_top_left_desktop",
+      "pattern": "CocoaMenuRect primary = screens\\[0\\]\\.Frame;[\\s\\S]*?IsPrimary: result\\.Count == 0[\\s\\S]*?TryMapToDesktop\\(new CocoaMenuPoint\\(rect\\.X, rect\\.Y \\+ rect\\.Height\\), primaryFrame, out position\\)"
+    },
+    {
       "id": "src.pro_gpu_backend.pro_gpu_backend_cocoa_native_modal_session",
       "file": "src/ProGPU.Backend/CocoaNativeModalSession.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart01.cocoa_native_modal_session_lifecycle_close_fail_closed",
@@ -2456,6 +2462,12 @@
       "file": "src/ProGPU.Backend/NativeDesktopPointer.cs",
       "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_desktop_pointer_native_desktop_pointer_type_contract",
       "pattern": "public\\ static\\ class\\ NativeDesktopPointer"
+    },
+    {
+      "id": "src.pro_gpu_backend.native_desktop_screen_only_cocoa",
+      "file": "src/ProGPU.Backend/NativeDesktopScreen.cs",
+      "law": "ProGpuLean.Src.ProGPUBackend.RootFilesPart02.native_desktop_screen_only_cocoa_lists_its_screens",
+      "pattern": "return OperatingSystem\\.IsMacOS\\(\\) && platformKind == NativeWindowKind\\.Cocoa &&\\s+CocoaNativeDesktopPointer\\.TryGetScreens\\(out screens\\);"
     },
     {
       "id": "src.pro_gpu_backend.pro_gpu_backend_native_mouse_button_packet",

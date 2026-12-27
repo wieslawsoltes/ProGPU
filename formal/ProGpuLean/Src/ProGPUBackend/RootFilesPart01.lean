@@ -241,4 +241,30 @@ theorem gpu_nv12_processor_bounded_clamp_order_safe (lo hi x y : Int) (h : lo �
     ProGpuLean.Core.Models.FileInvariants.clampInt lo hi x ≤ ProGpuLean.Core.Models.FileInvariants.clampInt lo hi y :=
   ⟨ProGpuLean.Core.Models.FileInvariants.clamp_int_bounds h, ProGpuLean.Core.Models.FileInvariants.clamp_int_idempotent h, ProGpuLean.Core.Models.FileInvariants.clamp_int_mono h hxy⟩
 
+/-- The desktop top edge of an AppKit rectangle: AppKit measures Y upwards from the primary screen's
+    bottom edge, the desktop measures it downwards from the primary screen's top edge. -/
+def cocoaScreenDesktopTop (primaryY primaryHeight y height : Int) : Int :=
+  primaryY + primaryHeight - (y + height)
+
+/-- The desktop left edge of an AppKit rectangle. -/
+def cocoaScreenDesktopLeft (primaryX x : Int) : Int :=
+  x - primaryX
+
+/-- Whether the next screen kept is the primary one, given how many were kept before it. -/
+def cocoaScreenIsPrimary (keptBefore : Nat) : Bool :=
+  keptBefore == 0
+
+/-- `src/ProGPU.Backend/CocoaNativeDesktopPointer.cs` (L108-L136): CocoaNativeDesktopPointer.cs (`MapScreens`): the primary screen maps to the desktop origin, a screen that sits on top of it maps to minus its height, and only the first screen kept is marked primary. -/
+theorem cocoa_native_desktop_pointer_screens_map_to_top_left_desktop
+    (primaryX primaryY primaryHeight height : Int) (keptBefore : Nat) :
+    cocoaScreenDesktopLeft primaryX primaryX = 0 ∧
+    cocoaScreenDesktopTop primaryY primaryHeight primaryY primaryHeight = 0 ∧
+    cocoaScreenDesktopTop primaryY primaryHeight (primaryY + primaryHeight) height = -height ∧
+    (cocoaScreenIsPrimary keptBefore = true ↔ keptBefore = 0) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp [cocoaScreenDesktopLeft]
+  · simp [cocoaScreenDesktopTop]
+  · unfold cocoaScreenDesktopTop; omega
+  · simp [cocoaScreenIsPrimary]
+
 end ProGpuLean.Src.ProGPUBackend.RootFilesPart01
